@@ -266,6 +266,9 @@ void ReplaceAlphaWithFogFactor(int i);
 void TexGen(float *s, float *t);
 void InitVertexTextureConstants(void);
 bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2);
+/* the line @dwV0 to @dwV1, @halfWidth N64 pixels to each side, as two
+   triangles (RenderBase.c) */
+bool PrepareLine(uint32_t dwV0, uint32_t dwV1, float halfWidth);
 void SetVertexXYZ(uint32_t vertex, float x, float y, float z);
 void SetLightDirection(uint32_t dwLight, float x, float y, float z, float range);
 void SetAmbientLight(uint32_t color);

@@ -261,37 +261,6 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
     return true;
 }
 
-/* a line is drawn only when both ends are at one depth; GL draws
-   nothing of it, the state is set as for one */
-bool RiceRender_Line3D(uint32_t dwV0, uint32_t dwV1, uint32_t dwWidth)
-{
-    float z0, z1;
-
-    (void)dwWidth;
-
-    if (!status.bCIBufferIsRendered)
-        RiceFB_ActiveTextureBuffer();
-
-    z0 = (g_vecProjected[dwV0].z + 1.0f) * 0.5f;
-    z1 = (g_vecProjected[dwV1].z + 1.0f) * 0.5f;
-    if (z0 != z1)
-        return false;
-
-    if (status.bHandleN64RenderTexture)
-    {
-        g_pRenderTextureInfo->maxUsedHeight = g_pRenderTextureInfo->N64Height;
-        if (!status.bDirectWriteIntoRDRAM)
-        {
-            status.bFrameBufferIsDrawn = true;
-            status.bFrameBufferDrawnByTriangles = true;
-        }
-    }
-
-    RiceRender_SetCombinerAndBlender();
-
-    return true;
-}
-
 /* a span of texels mapped into one repeat of the tile, when it fits
    in one */
 static bool RiceRender_RemapTextureCoordinate(float t0, float t1,

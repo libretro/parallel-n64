@@ -159,6 +159,7 @@ typedef struct {
     uint32_t  ucode;
     uint32_t  minor_ver;
     uint32_t  variant;
+    bool      lines;    /* a line ucode, L3DEX or L3DEX2 */
     char    rspstr[200];
 
     uint32_t  ucStart;
@@ -402,7 +403,8 @@ void DisplayVertexInfo(uint32_t dwAddr, uint32_t dwV0, uint32_t dwN);
 void RDP_NOIMPL_WARN(const char* op);
 void RSP_GFX_Force_Matrix(uint32_t dwAddr);
 void RSP_GFX_InitGeometryMode();
-void RSP_SetUcode(int ucode, uint32_t ucStart, uint32_t ucDStart, uint32_t cdSize);
+/* @lines: the ucode is a line one, L3DEX or L3DEX2 */
+void RSP_SetUcode(int ucode, bool lines, uint32_t ucStart, uint32_t ucDStart, uint32_t cdSize);
 void RDP_GFX_PopDL();
 
 #ifdef __cplusplus

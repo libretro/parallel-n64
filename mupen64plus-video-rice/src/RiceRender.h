@@ -98,8 +98,6 @@ void RiceRender_SetClipRatio(uint32_t type, uint32_t w1);
 /* a textured rectangle, its corners' texture coordinates flipped */
 bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fScaleS, float fScaleT, bool colorFlag, uint32_t diffuseColor);
 bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fS1, float fT1);
-/* a line between two vertices; false when its ends are at two depths */
-bool RiceRender_Line3D(uint32_t dwV0, uint32_t dwV1, uint32_t dwWidth);
 /* the frame the CPU wrote, at the VI origin, put on screen (RenderExt.c) */
 void RiceRender_DrawFrameBufferVI(void);
 

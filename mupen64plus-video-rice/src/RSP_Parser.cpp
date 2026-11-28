@@ -55,6 +55,8 @@ char* LoadedUcodeNameMap[256];
 
 OSTask *g_pOSTask = NULL;
 UcodeInfo lastUcodeInfo;
+/* the ucode DLParser_CheckUcode last found is a line one, L3DEX or L3DEX2 */
+static bool ucodeCheckedLines;
 UcodeInfo UsedUcodes[MAX_UCODE_INFO];
 const uint32_t maxUsedUcodes = sizeof(UsedUcodes)/sizeof(UcodeInfo);
 
@@ -576,9 +578,35 @@ void RDP_SetUcodeMap(int ucode)
 
 }
 
-void RSP_SetUcode(int ucode, uint32_t ucStart, uint32_t ucDStart, uint32_t ucSize)
+/* the ucode set draws lines: L3DEX or L3DEX2 */
+static bool ucodeLines;
+
+/* the line ucodes' commands over F3DEX's (GBI1) or F3DEX2's: lines, and
+   triangles as outlines */
+static void RDP_SetLineUcodeMap(int ucode)
 {
-    if( status.ucodeHasBeenSet && gRSP.ucode == ucode )
+   if (!status.bUseModifiedUcodeMap)
+      memcpy( &LoadedUcodeMap, ucodeMaps[ucode], sizeof(UcodeMap));
+   if (ucode == 5)
+   {
+      LoadedUcodeMap[0x05] = RSP_L3DEX2_Tri1;
+      LoadedUcodeMap[0x06] = RSP_L3DEX2_Tri2;
+      LoadedUcodeMap[0x08] = RSP_L3DEX2_Line3D;
+   }
+   else
+   {
+      LoadedUcodeMap[0xbf] = RSP_L3DEX_Tri1;
+      LoadedUcodeMap[0xb1] = RSP_L3DEX_Tri2;
+      LoadedUcodeMap[0xb5] = RSP_L3DEX_Line3D;
+   }
+   status.bUseModifiedUcodeMap = true;
+}
+
+void RSP_SetUcode(int ucode, bool lines, uint32_t ucStart, uint32_t ucDStart, uint32_t ucSize)
+{
+    /* the line ucodes are F3DEX's and F3DEX2's (ucodes 1 and 5) */
+    lines = lines && (ucode == 1 || ucode == 5);
+    if( status.ucodeHasBeenSet && gRSP.ucode == ucode && ucodeLines == lines )
         return;
 
     status.ucodeHasBeenSet = true;
@@ -587,6 +615,9 @@ void RSP_SetUcode(int ucode, uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
         ucode = 5;
 
     RDP_SetUcodeMap(ucode);
+    ucodeLines = lines;
+    if( lines )
+        RDP_SetLineUcodeMap(ucode);
     if( status.bUseModifiedUcodeMap )
         currentUcodeMap = &LoadedUcodeMap[0];
     else
@@ -666,7 +697,10 @@ static uint32_t DLParser_IdentifyUcode( uint32_t crc_size, uint32_t crc_800, cha
 uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSize, uint32_t ucDSize)
 {
     if( options.enableHackForGames == HACK_FOR_ROGUE_SQUADRON )
+    {
+        ucodeCheckedLines = false;
         return 17;
+    }
 
     // Check the used ucode table first
     int usedUcodeIndex = 0;
@@ -682,6 +716,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
             lastUcodeInfo.used = true;
             lastUcodeInfo.ucDStart = ucDStart;
             lastUcodeInfo.ucSize = ucSize;
+            ucodeCheckedLines = UsedUcodes[usedUcodeIndex].lines;
             return UsedUcodes[usedUcodeIndex].ucode;
         }
     }
@@ -733,6 +768,8 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
        //DLParser_SetuCode( ucode );
 
        strcpy( (char*)gLastMicrocodeString, (char*)str );
+       /* the line ucodes say so: "RSP Gfx ucode L3DEX ..." */
+       ucodeCheckedLines = strstr((char*)str, "L3DEX") != NULL;
 
        if( usedUcodeIndex >= MAX_UCODE_INFO )
           usedUcodeIndex = rand()%MAX_UCODE_INFO;
@@ -745,6 +782,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
        UsedUcodes[usedUcodeIndex].crc_800 = crc_800;
        UsedUcodes[usedUcodeIndex].crc_size = crc_size;
        UsedUcodes[usedUcodeIndex].used = true;
+       UsedUcodes[usedUcodeIndex].lines = ucodeCheckedLines;
        strcpy( UsedUcodes[usedUcodeIndex].rspstr, (char*)str );
 
        TRACE2("New ucode has been detected:\n%s, ucode=%d", str, ucode);
@@ -784,7 +822,7 @@ void DLParser_Process(OSTask * pTask)
     if ( lastUcodeInfo.ucStart != (uint32_t)(pTask->t.ucode) )
     {
         uint32_t ucode = DLParser_CheckUcode(pTask->t.ucode, pTask->t.ucode_data, pTask->t.ucode_size, pTask->t.ucode_data_size);
-        RSP_SetUcode(ucode, pTask->t.ucode, pTask->t.ucode_data, pTask->t.ucode_size);
+        RSP_SetUcode(ucode, ucodeCheckedLines, pTask->t.ucode, pTask->t.ucode_data, pTask->t.ucode_size);
     }
 
     // Initialize stack

@@ -738,6 +738,88 @@ static uint32_t run_setters(void)
    return hash;
 }
 
+#ifndef RICE_RB_GOLDEN
+/* ---- lines (no C++ to hold them to: Rice drew none) ---- */
+static void line_end(uint32_t v, float x, float y, float z, float w)
+{
+   g_vtxTransformed[v].x = x * w; g_vtxTransformed[v].y = y * w;
+   g_vtxTransformed[v].z = z * w; g_vtxTransformed[v].w = w;
+   g_vecProjected[v].x = x; g_vecProjected[v].y = y;
+   g_vecProjected[v].z = z; g_vecProjected[v].w = 1.0f / w;
+}
+
+/* vertex @i of the line, in N64 pixels from the view's centre */
+static float px(uint32_t i) { return g_vtxProjected5[i][0] / g_vtxProjected5[i][3] * 160.0f; }
+static float py(uint32_t i) { return g_vtxProjected5[i][1] / g_vtxProjected5[i][3] * 120.0f; }
+
+static float cross3(uint32_t a, uint32_t b, uint32_t c)
+{
+   return (px(b) - px(a)) * (py(c) - py(a)) - (py(b) - py(a)) * (px(c) - px(a));
+}
+
+static int near(float a, float b) { float d = a - b; return d < 0.001f && d > -0.001f; }
+
+static void test_lines(void)
+{
+   uint32_t i;
+   float dx, dy;
+   reset_state();
+   gRSP.nVPWidthN = 320;
+   gRSP.nVPHeightN = 240;
+   gRSP.vtxXMul = 320.0f;
+   gRSP.vtxYMul = -240.0f;
+   gRSP.vtxXAdd = gRSP.vtxYAdd = 0;
+   options.bOGLVertexClipper = true;
+   rice_combiner.tex0Enabled = rice_combiner.tex1Enabled = false;
+   g_dwVtxDifColor[0] = 0x11223344u;
+   g_dwVtxDifColor[1] = 0x55667788u;
+
+   /* across the screen: the quad 2 pixels above and below, each end
+      at its own depth and colour */
+   line_end(0, -0.5f, 0.25f, 0.1f, 2.0f);
+   line_end(1,  0.5f, 0.25f, 0.7f, 4.0f);
+   gRSP.numVertices = 0;
+   status.dwNumTrisRendered = 0;
+   CHECK(PrepareLine(0, 1, 2.0f));
+   CHECK(gRSP.numVertices == 6 && status.dwNumTrisRendered == 2);
+   CHECK(near(px(0), -80) && near(px(1), -80) && near(px(4), -80));
+   CHECK(near(px(2),  80) && near(px(3),  80) && near(px(5),  80));
+   CHECK(near(py(0), 32) && near(py(2), 32) && near(py(3), 32));
+   CHECK(near(py(1), 28) && near(py(4), 28) && near(py(5), 28));
+   CHECK(near(g_vtxProjected5[0][2], 0.2f) && near(g_vtxProjected5[2][2], 2.8f));
+   CHECK(g_vtxBuffer[0].dcDiffuse == 0x11223344u && g_vtxBuffer[5].dcDiffuse == 0x55667788u);
+   /* the clipper's screen positions moved as far, in window pixels */
+   CHECK(near(g_vtxBuffer[0].y - g_vtxBuffer[1].y, 2 * (2.0f / 120.0f) * -240.0f));
+   CHECK(near(g_vtxBuffer[0].x, g_vtxBuffer[1].x));
+   /* the two triangles turn the same way */
+   CHECK(cross3(0, 1, 2) * cross3(3, 4, 5) > 0);
+
+   /* on a slant: each end's corners the half width either side of it,
+      straight across the line */
+   line_end(0, -0.25f, -0.5f, 0.0f, 1.0f);
+   line_end(1,  0.25f,  0.5f, 0.0f, 3.0f);
+   gRSP.numVertices = 0;
+   CHECK(PrepareLine(0, 1, 1.5f));
+   dx = 0.5f * 160.0f; dy = 1.0f * 120.0f;
+   for (i = 0; i < 6; i++)
+   {
+      uint32_t end = (i == 0 || i == 1 || i == 4) ? 0 : 1;
+      float ex = g_vecProjected[end].x * 160.0f, ey = g_vecProjected[end].y * 120.0f;
+      float ox = px(i) - ex, oy = py(i) - ey;
+      CHECK(near(ox * dx + oy * dy, 0));
+      CHECK(near(ox * ox + oy * oy, 1.5f * 1.5f));
+   }
+   CHECK(cross3(0, 1, 2) * cross3(3, 4, 5) > 0);
+
+   /* nothing for ends that meet, or one behind the eye */
+   line_end(1, -0.25f, -0.5f, 0.5f, 2.0f);
+   gRSP.numVertices = 0;
+   CHECK(!PrepareLine(0, 1, 1.5f) && gRSP.numVertices == 0);
+   line_end(1, 0.5f, 0.5f, 0.5f, -1.0f);
+   CHECK(!PrepareLine(0, 1, 1.5f) && !PrepareLine(1, 0, 1.5f) && gRSP.numVertices == 0);
+}
+#endif
+
 int main(void)
 {
    static uint32_t (*const parts[])(void) = {
@@ -767,6 +849,9 @@ int main(void)
       }
 #endif
    }
+#ifndef RICE_RB_GOLDEN
+   test_lines();
+#endif
    if (failures)
    {
       printf("test_rice_renderbase: %d failed\n", failures);

@@ -736,6 +736,65 @@ bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)
    return true;
 }
 
+/* vertex @idx of a line, moved (@ox,@oy) in the view's -1 to 1 */
+static void LineCorner(uint32_t idx, float ox, float oy, float w)
+{
+   g_vtxProjected5[idx][0] += ox * w;
+   g_vtxProjected5[idx][1] += oy * w;
+   if (options.bOGLVertexClipper == true)
+   {
+      g_vtxBuffer[idx].x += ox * gRSP.vtxXMul;
+      g_vtxBuffer[idx].y += oy * gRSP.vtxYMul;
+   }
+}
+
+/* the line from @dwV0 to @dwV1 as a quad of two triangles, @halfWidth
+ * N64 pixels to each side of it, as GLideN64 draws a thick line: each
+ * end keeps its depth, colour and texture coordinates. False, and
+ * nothing added, when an end is behind the eye or the ends meet on
+ * the screen */
+bool PrepareLine(uint32_t dwV0, uint32_t dwV1, float halfWidth)
+{
+   const float hx = gRSP.nVPWidthN * 0.5f, hy = gRSP.nVPHeightN * 0.5f;
+   const float w0 = g_vtxTransformed[dwV0].w, w1 = g_vtxTransformed[dwV1].w;
+   float dx, dy, len, ox, oy;
+   bool textureFlag;
+   uint32_t n = gRSP.numVertices;
+
+   if (w0 <= 0 || w1 <= 0 || hx <= 0 || hy <= 0)
+      return false;
+
+   /* the line in N64 pixels, and the step across it */
+   dx = (g_vecProjected[dwV1].x - g_vecProjected[dwV0].x) * hx;
+   dy = (g_vecProjected[dwV1].y - g_vecProjected[dwV0].y) * hy;
+   len = sqrtf(dx*dx + dy*dy);
+   if (len < 0.0001f)
+      return false;
+   ox = -dy * halfWidth / (len * hx);
+   oy =  dx * halfWidth / (len * hy);
+
+   textureFlag = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled || gRSP.ucode == 6 );
+
+   /* (v0+, v0-, v1+) and (v1+, v0-, v1-) */
+   InitVertex(dwV0, n,   textureFlag);
+   InitVertex(dwV0, n+1, textureFlag);
+   InitVertex(dwV1, n+2, textureFlag);
+   InitVertex(dwV1, n+3, textureFlag);
+   InitVertex(dwV0, n+4, textureFlag);
+   InitVertex(dwV1, n+5, textureFlag);
+   LineCorner(n,    ox,  oy, w0);
+   LineCorner(n+1, -ox, -oy, w0);
+   LineCorner(n+2,  ox,  oy, w1);
+   LineCorner(n+3,  ox,  oy, w1);
+   LineCorner(n+4, -ox, -oy, w0);
+   LineCorner(n+5, -ox, -oy, w1);
+
+   gRSP.numVertices += 6;
+   status.dwNumTrisRendered += 2;
+
+   return true;
+}
+
 /* true when the triangle may be seen: false when it is culled, or when
  * all three vertices are past the same side of the view */
 bool IsTriangleVisible(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)

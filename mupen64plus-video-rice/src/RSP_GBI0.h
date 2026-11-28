@@ -168,6 +168,8 @@ void RSP_GBI1_RDPHalf_1(Gfx *gfx)
     SP_Timing(RSP_GBI1_RDPHalf_1);
 }
 
+/* 0xB5 outside the line ucodes: a quad, as two triangles. The line
+   ucodes (L3DEX) have their own, RSP_L3DEX_Line3D */
 void RSP_GBI1_Line3D(Gfx *gfx)
 {
     status.primitiveType = PRIM_LINE3D;
@@ -176,77 +178,179 @@ void RSP_GBI1_Line3D(Gfx *gfx)
 
     bool bTrisAdded = false;
 
-    if( gfx->ln3dtri2.v3 == 0 )
+    do {
+        uint32_t dwV3  = gfx->ln3dtri2.v3/gRSP.vertexMult;
+        uint32_t dwV0  = gfx->ln3dtri2.v0/gRSP.vertexMult;
+        uint32_t dwV1  = gfx->ln3dtri2.v1/gRSP.vertexMult;
+        uint32_t dwV2  = gfx->ln3dtri2.v2/gRSP.vertexMult;
+
+        // Do first tri
+        if (IsTriangleVisible(dwV0, dwV1, dwV2))
+        {
+            DEBUG_DUMP_VERTEXES("Line3D 1/2", dwV0, dwV1, dwV2);
+            if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
+            {
+                PrepareTextures();
+                InitVertexTextureConstants();
+            }
+
+            if( !bTrisAdded )
+            {
+                RiceRender_SetCombinerAndBlender();
+            }
+
+            bTrisAdded = true;
+            PrepareTriangle(dwV0, dwV1, dwV2);
+        }
+
+        // Do second tri
+        if (IsTriangleVisible(dwV2, dwV3, dwV0))
+        {
+            DEBUG_DUMP_VERTEXES("Line3D 2/2", dwV0, dwV1, dwV2);
+            if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
+            {
+                PrepareTextures();
+                InitVertexTextureConstants();
+            }
+
+            if( !bTrisAdded )
+            {
+                RiceRender_SetCombinerAndBlender();
+            }
+
+            bTrisAdded = true;
+            PrepareTriangle(dwV2, dwV3, dwV0);
+        }
+
+        gfx++;
+        dwPC += 8;
+    } while (gfx->words.cmd == (uint8_t)RSP_LINE3D);
+
+    __RSP.PC[__RSP.PCi] = dwPC-8;
+
+    if (bTrisAdded)
+        RiceRender_DrawTriangles();
+}
+
+/* ---- the line ucodes, L3DEX and L3DEX2: lines, and triangles drawn as
+   their outlines, each line a quad on the screen (PrepareLine) ---- */
+
+/* room in g_vtxBuffer for one more command's lines: three of six vertices */
+#define LINES_ROOM (1000 - 18)
+
+/* the lines added so far drawn, with no culling: a line has no facing */
+static void RSP_Lines_Draw(void)
+{
+    bool cullFront = gRSP.bCullFront, cullBack = gRSP.bCullBack;
+
+    if (gRSP.numVertices == 0)
+        return;
+    if (cullFront || cullBack)
+        RiceGL_SetCullMode(false, false);
+    RiceRender_DrawTriangles();
+    if (cullFront || cullBack)
+        RiceGL_SetCullMode(cullFront, cullBack);
+}
+
+/* the line @dwV0 to @dwV1, @wd as the ucode gives it: 1.5 + @wd/2 N64
+   pixels wide, as GLideN64 has it; textures, combiner and blender set
+   for the first */
+static void RSP_Lines_Add(uint32_t dwV0, uint32_t dwV1, int wd, bool *bStarted)
+{
+    if (dwV0 >= MAX_VERTS || dwV1 >= MAX_VERTS || dwV0 == dwV1)
+        return;
+    if (!*bStarted)
     {
-        // Flying Dragon
-        uint32_t dwV0     = gfx->ln3dtri2.v0/gRSP.vertexMult;
-        uint32_t dwV1     = gfx->ln3dtri2.v1/gRSP.vertexMult;
-        uint32_t dwWidth  = gfx->ln3dtri2.v2;
-        //uint32_t dwFlag = gfx->ln3dtri2.v3/gRSP.vertexMult; 
-        
+        if (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled)
+        {
+            PrepareTextures();
+            InitVertexTextureConstants();
+        }
         RiceRender_SetCombinerAndBlender();
-
-        status.dwNumTrisRendered++;
-
-        RiceRender_Line3D(dwV0, dwV1, dwWidth);
-        SP_Timing(RSP_GBI1_Line3D);
-        DP_Timing(RSP_GBI1_Line3D);
+        *bStarted = true;
     }
-    else
-    {
-        do {
-            uint32_t dwV3  = gfx->ln3dtri2.v3/gRSP.vertexMult;        
-            uint32_t dwV0  = gfx->ln3dtri2.v0/gRSP.vertexMult;
-            uint32_t dwV1  = gfx->ln3dtri2.v1/gRSP.vertexMult;
-            uint32_t dwV2  = gfx->ln3dtri2.v2/gRSP.vertexMult;
+    if (gRSP.numVertices > LINES_ROOM)
+        RSP_Lines_Draw();
+    PrepareLine(dwV0, dwV1, (1.5f + wd * 0.5f) * 0.5f);
+}
 
-            // Do first tri
-            if (IsTriangleVisible(dwV0, dwV1, dwV2))
-            {
-                DEBUG_DUMP_VERTEXES("Line3D 1/2", dwV0, dwV1, dwV2);
-                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
-                {
-                    PrepareTextures();
-                    InitVertexTextureConstants();
-                }
+/* the outline of the triangle @dwV0, @dwV1, @dwV2 */
+static void RSP_Lines_AddTri(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2, int wd, bool *bStarted)
+{
+    RSP_Lines_Add(dwV0, dwV1, wd, bStarted);
+    RSP_Lines_Add(dwV1, dwV2, wd, bStarted);
+    RSP_Lines_Add(dwV2, dwV0, wd, bStarted);
+}
 
-                if( !bTrisAdded )
-                {
-                    RiceRender_SetCombinerAndBlender();
-                }
+/* a run of one command, @gfx the first, its commands taken; the
+   lines drawn */
+#define RSP_LINES_RUN(gfx, body) \
+    do { \
+        uint32_t dwPC = __RSP.PC[__RSP.PCi]; \
+        uint8_t cmd = (gfx)->words.cmd; \
+        bool bStarted = false; \
+        do { \
+            body; \
+            (gfx)++; \
+            dwPC += 8; \
+        } while ((gfx)->words.cmd == cmd); \
+        __RSP.PC[__RSP.PCi] = dwPC - 8; \
+        RSP_Lines_Draw(); \
+    } while (0)
 
-                bTrisAdded = true;
-                PrepareTriangle(dwV0, dwV1, dwV2);
-            }
+/* L3DEX's line: the ends, its width in the low byte */
+void RSP_L3DEX_Line3D(Gfx *gfx)
+{
+    status.primitiveType = PRIM_LINE3D;
+    RSP_LINES_RUN(gfx, RSP_Lines_Add(gfx->ln3dtri2.v0/gRSP.vertexMult,
+          gfx->ln3dtri2.v1/gRSP.vertexMult, (int8_t)gfx->ln3dtri2.v2, &bStarted));
+}
 
-            // Do second tri
-            if (IsTriangleVisible(dwV2, dwV3, dwV0))
-            {
-                DEBUG_DUMP_VERTEXES("Line3D 2/2", dwV0, dwV1, dwV2);
-                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
-                {
-                    PrepareTextures();
-                    InitVertexTextureConstants();
-                }
+/* L3DEX's triangle, its outline */
+void RSP_L3DEX_Tri1(Gfx *gfx)
+{
+    status.primitiveType = PRIM_LINE3D;
+    RSP_LINES_RUN(gfx, RSP_Lines_AddTri(gfx->tri1.v0/gRSP.vertexMult,
+          gfx->tri1.v1/gRSP.vertexMult, gfx->tri1.v2/gRSP.vertexMult, 0, &bStarted));
+}
 
-                if( !bTrisAdded )
-                {
-                    RiceRender_SetCombinerAndBlender();
-                }
+/* L3DEX's two triangles, their outlines */
+void RSP_L3DEX_Tri2(Gfx *gfx)
+{
+    status.primitiveType = PRIM_LINE3D;
+    RSP_LINES_RUN(gfx,
+          RSP_Lines_AddTri(gfx->gbi1tri2.v0/gRSP.vertexMult,
+             gfx->gbi1tri2.v1/gRSP.vertexMult, gfx->gbi1tri2.v2/gRSP.vertexMult, 0, &bStarted);
+          RSP_Lines_AddTri(gfx->gbi1tri2.v3/gRSP.vertexMult,
+             gfx->gbi1tri2.v4/gRSP.vertexMult, gfx->gbi1tri2.v5/gRSP.vertexMult, 0, &bStarted));
+}
 
-                bTrisAdded = true;
-                PrepareTriangle(dwV2, dwV3, dwV0);
-            }
+/* L3DEX2's line: the ends and the width in the first word */
+void RSP_L3DEX2_Line3D(Gfx *gfx)
+{
+    status.primitiveType = PRIM_LINE3D;
+    RSP_LINES_RUN(gfx, RSP_Lines_Add(((gfx->words.w0 >> 16) & 0xFF)/gRSP.vertexMult,
+          ((gfx->words.w0 >> 8) & 0xFF)/gRSP.vertexMult, (int8_t)(gfx->words.w0 & 0xFF), &bStarted));
+}
 
-            gfx++;
-            dwPC += 8;
-        } while (gfx->words.cmd == (uint8_t)RSP_LINE3D);
+/* L3DEX2's triangle, its outline, the width in the top byte */
+void RSP_L3DEX2_Tri1(Gfx *gfx)
+{
+    status.primitiveType = PRIM_LINE3D;
+    RSP_LINES_RUN(gfx, RSP_Lines_AddTri(gfx->gbi2tri1.v0/gRSP.vertexMult,
+          gfx->gbi2tri1.v1/gRSP.vertexMult, gfx->gbi2tri1.v2/gRSP.vertexMult,
+          (int8_t)(gfx->words.w1 >> 24), &bStarted));
+}
 
-        __RSP.PC[__RSP.PCi] = dwPC-8;
-
-        if (bTrisAdded) 
-            RiceRender_DrawTriangles();
-    }
+/* L3DEX2's two triangles, their outlines, the width in the top byte */
+void RSP_L3DEX2_Tri2(Gfx *gfx)
+{
+    status.primitiveType = PRIM_LINE3D;
+    RSP_LINES_RUN(gfx,
+          RSP_Lines_AddTri(gfx->gbi2tri2.v0, gfx->gbi2tri2.v1, gfx->gbi2tri2.v2,
+             (int8_t)(gfx->words.w1 >> 24), &bStarted);
+          RSP_Lines_AddTri(gfx->gbi2tri2.v3, gfx->gbi2tri2.v4, gfx->gbi2tri2.v5,
+             (int8_t)(gfx->words.w1 >> 24), &bStarted));
 }
 
 
