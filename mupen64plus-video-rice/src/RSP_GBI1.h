@@ -82,7 +82,7 @@ void RSP_GBI1_Tri2(Gfx *gfx)
 {
     status.primitiveType = PRIM_TRI2;
     bool bTrisAdded = false;
-    bool bTexturesAreEnabled = CRender::g_pRender->IsTextureEnabled();
+    bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
     // While the next command pair is Tri2, add vertices
     uint32_t dwPC = __RSP.PC[__RSP.PCi];
@@ -142,7 +142,7 @@ void RSP_GBI1_Tri2(Gfx *gfx)
 
 
     if (bTrisAdded) 
-        CRender::g_pRender->DrawTriangles();
+        RiceRender_DrawTriangles();
 }
 
 extern XVECTOR4 g_vtxNonTransformed[MAX_VERTS];
@@ -193,7 +193,7 @@ void RSP_GFX_Force_Matrix(uint32_t dwAddr)
     // Load matrix from dwAddr
     LoadMatrix(dwAddr);
 
-    CRender::g_pRender->SetWorldProjectMatrix(matToLoad);
+    RiceRender_SetWorldProjectMatrix(&matToLoad);
 }
 
 

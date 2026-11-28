@@ -762,7 +762,7 @@ void DLParser_Process(OSTask * pTask)
     dlistMtxCount = 0;
     bHalfTxtScale = false;
 
-    if ( CRender::g_pRender == NULL)
+    if ( !rice_render.started)
     {
         TriggerDPInterrupt();
         TriggerSPInterrupt();
@@ -808,13 +808,13 @@ void DLParser_Process(OSTask * pTask)
 
     if( g_curRomInfo.bForceScreenClear && rice_gc_need_clean_scene )
     {
-        CRender::g_pRender->ClearBuffer(true,true);
+        RiceGL_ClearBuffer(true,true);
         rice_gc_need_clean_scene = false;
     }
 
     SetVIScales();
-    CRender::g_pRender->RenderReset();
-    CRender::g_pRender->SetViewport(0, 0, windowSetting.uViWidth, windowSetting.uViHeight, 0x3FF);
+    RiceRender_RenderReset();
+    RiceRender_SetViewport(0, 0, windowSetting.uViWidth, windowSetting.uViHeight, 0x3FF);
 
     {
         // The main loop
@@ -868,12 +868,12 @@ void RSP_GFX_InitGeometryMode()
     if( bCullFront && bCullBack ) // should never cull front
         bCullFront = false;
 
-    CRender::g_pRender->SetCullMode(bCullFront, bCullBack);
+    RiceGL_SetCullMode(bCullFront, bCullBack);
     
-    CRender::g_pRender->SetFogEnable( gSP.geometryMode & G_FOG ? true : false );
+    RiceRender_SetFogEnable( gSP.geometryMode & G_FOG ? true : false );
     SetTextureGen((gSP.geometryMode & G_TEXTURE_GEN) ? true : false );
     SetLighting( (gSP.geometryMode & G_LIGHTING ) ? true : false );
-    CRender::g_pRender->ZBufferEnable( gSP.geometryMode & G_ZBUFFER );
+    RiceGL_ZBufferEnable( gSP.geometryMode & G_ZBUFFER );
 }
 
 //////////////////////////////////////////////////////////
@@ -961,9 +961,9 @@ void DLParser_RDPSetOtherMode(Gfx *gfx)
         if( (gDP.otherMode.l & ZMODE_DECAL) != ((gfx->words.w1) & ZMODE_DECAL) )
         {
             if( ((gfx->words.w1) & ZMODE_DECAL) == ZMODE_DECAL )
-                CRender::g_pRender->SetZBias( 2 );
+                RiceRender_SetZBias( 2 );
             else
-                CRender::g_pRender->SetZBias( 0 );
+                RiceRender_SetZBias( 0 );
         }
 
         gDP.otherMode.l = (gfx->words.w1);
@@ -971,15 +971,15 @@ void DLParser_RDPSetOtherMode(Gfx *gfx)
         bool bZCompare      = (gDP.otherMode.l & Z_COMPARE) ? true : false;
         bool bZUpdate       = (gDP.otherMode.l & Z_UPDATE)  ? true : false;
 
-        CRender::g_pRender->SetZCompare( bZCompare );
-        CRender::g_pRender->SetZUpdate( bZUpdate );
+        RiceGL_SetZCompare( bZCompare );
+        RiceGL_SetZUpdate( bZUpdate );
 
         uint32_t dwAlphaTestMode = (gDP.otherMode.l >> G_MDSFT_ALPHACOMPARE) & 0x3;
 
         if ((dwAlphaTestMode) != 0)
-            CRender::g_pRender->SetAlphaTestEnable( true );
+            rice_combiner.alphaTest = true;
         else
-            CRender::g_pRender->SetAlphaTestEnable( false );
+            rice_combiner.alphaTest = false;
     }
 
     uint16_t blender = gRDP.otherMode.blender;
@@ -1065,12 +1065,12 @@ void DLParser_SetScissor(Gfx *gfx)
          // right half screen
          gRDP.scissor.left += 160;
          gRDP.scissor.right += 160;
-         CRender::g_pRender->SetViewport(160, 0, 320, 240, 0xFFFF);
+         RiceRender_SetViewport(160, 0, 320, 240, 0xFFFF);
       }
 
-      CRender::g_pRender->UpdateClipRectangle();
-      CRender::g_pRender->UpdateScissor();
-      CRender::g_pRender->SetViewportRender();
+      RiceGL_UpdateClipRectangle();
+      RiceRender_UpdateScissor();
+      RiceGL_ViewportN64();
    }
 
    ///TXTRBUF_DETAIL_DUMP(DebuggerAppendMsg("SetScissor: x0=%d y0=%d x1=%d y1=%d mode=%d", gRDP.scissor.left, gRDP.scissor.top,
@@ -1158,17 +1158,17 @@ void DLParser_SetCImg(Gfx *gfx)
                 // Left half screen
                 gRDP.scissor.left = 0;
                 gRDP.scissor.right = 160;
-                CRender::g_pRender->SetViewport(0, 0, 160, 240, 0xFFFF);
-                CRender::g_pRender->UpdateClipRectangle();
-                CRender::g_pRender->UpdateScissor();
+                RiceRender_SetViewport(0, 0, 160, 240, 0xFFFF);
+                RiceGL_UpdateClipRectangle();
+                RiceRender_UpdateScissor();
             }
             else
             {
                 gRDP.scissor.left = 0;
                 gRDP.scissor.right = 320;
-                CRender::g_pRender->SetViewport(0, 0, 320, 240, 0xFFFF);
-                CRender::g_pRender->UpdateClipRectangle();
-                CRender::g_pRender->UpdateScissor();
+                RiceRender_SetViewport(0, 0, 320, 240, 0xFFFF);
+                RiceGL_UpdateClipRectangle();
+                RiceRender_UpdateScissor();
             }
         }
         else
@@ -1178,9 +1178,9 @@ void DLParser_SetCImg(Gfx *gfx)
             gRDP.scissor.right = 320;
             gRSP.nVPLeftN = 160;
             gRSP.nVPRightN = 320;
-            CRender::g_pRender->UpdateClipRectangle();
-            CRender::g_pRender->UpdateScissor();
-            CRender::g_pRender->SetViewport(160, 0, 320, 240, 0xFFFF);
+            RiceGL_UpdateClipRectangle();
+            RiceRender_UpdateScissor();
+            RiceRender_SetViewport(160, 0, 320, 240, 0xFFFF);
         }
     }
 
@@ -1253,7 +1253,7 @@ void DLParser_SetCombine(Gfx *gfx)
     DP_Timing(DLParser_SetCombine);
     uint32_t dwMux0 = (gfx->words.w0)&0x00FFFFFF;
     uint32_t dwMux1 = (gfx->words.w1);
-    CRender::g_pRender->SetMux(dwMux0, dwMux1);
+    RiceRender_SetMux(dwMux0, dwMux1);
 }
 
 
@@ -1276,7 +1276,7 @@ void DLParser_SetBlendColor(Gfx *gfx)
 {
     DP_Timing(DLParser_SetBlendColor);
     gRDP.blendColor = gfx->words.w1;
-    CRender::g_pRender->SetAlphaRef(gfx->setcolor.a);
+    RiceRender_SetAlphaRef(gfx->setcolor.a);
 }
 
 
@@ -1321,8 +1321,8 @@ void RDP_DLParser_Process(void)
 
     SetVIScales();
 
-    CRender::g_pRender->RenderReset();
-    CRender::g_pRender->SetViewport(0, 0, windowSetting.uViWidth, windowSetting.uViHeight, 0x3FF);
+    RiceRender_RenderReset();
+    RiceRender_SetViewport(0, 0, windowSetting.uViWidth, windowSetting.uViHeight, 0x3FF);
 
     while( __RSP.PC[__RSP.PCi] < end )
     {

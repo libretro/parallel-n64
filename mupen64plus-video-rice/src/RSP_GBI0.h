@@ -45,9 +45,9 @@ void RSP_GBI0_Mtx(Gfx *gfx)
     LoadMatrix(addr);
     
     if (gfx->gbi0matrix.projection)
-        CRender::g_pRender->SetProjection(matToLoad, gfx->gbi0matrix.push, gfx->gbi0matrix.load);
+        RiceRender_SetProjection(&matToLoad, gfx->gbi0matrix.push, gfx->gbi0matrix.load);
     else
-        CRender::g_pRender->SetWorldView(matToLoad, gfx->gbi0matrix.push, gfx->gbi0matrix.load);
+        RiceRender_SetWorldView(&matToLoad, gfx->gbi0matrix.push, gfx->gbi0matrix.load);
 }
 
 
@@ -188,7 +188,7 @@ void RSP_GBI1_Line3D(Gfx *gfx)
 
         status.dwNumTrisRendered++;
 
-        CRender::g_pRender->Line3D(dwV0, dwV1, dwWidth);
+        RiceRender_Line3D(dwV0, dwV1, dwWidth);
         SP_Timing(RSP_GBI1_Line3D);
         DP_Timing(RSP_GBI1_Line3D);
     }
@@ -204,7 +204,7 @@ void RSP_GBI1_Line3D(Gfx *gfx)
             if (IsTriangleVisible(dwV0, dwV1, dwV2))
             {
                 DEBUG_DUMP_VERTEXES("Line3D 1/2", dwV0, dwV1, dwV2);
-                if (!bTrisAdded && CRender::g_pRender->IsTextureEnabled())
+                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
                 {
                     PrepareTextures();
                     InitVertexTextureConstants();
@@ -223,7 +223,7 @@ void RSP_GBI1_Line3D(Gfx *gfx)
             if (IsTriangleVisible(dwV2, dwV3, dwV0))
             {
                 DEBUG_DUMP_VERTEXES("Line3D 2/2", dwV0, dwV1, dwV2);
-                if (!bTrisAdded && CRender::g_pRender->IsTextureEnabled())
+                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
                 {
                     PrepareTextures();
                     InitVertexTextureConstants();
@@ -245,7 +245,7 @@ void RSP_GBI1_Line3D(Gfx *gfx)
         __RSP.PC[__RSP.PCi] = dwPC-8;
 
         if (bTrisAdded) 
-            CRender::g_pRender->DrawTriangles();
+            RiceRender_DrawTriangles();
     }
 }
 
@@ -340,7 +340,7 @@ void RSP_GBI1_Texture(Gfx *gfx)
         if( fTextureScaleT == 0 )   fTextureScaleT = 1.0f/32.0f;
     }
 
-    CRender::g_pRender->SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi0, fTextureScaleS, fTextureScaleT);
+    RiceRender_SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi0, fTextureScaleS, fTextureScaleT);
 
     /* What happens if these are 0? Interpret as 1.0f? */
 }
@@ -372,7 +372,7 @@ void RSP_GBI1_MoveWord(Gfx *gfx)
                case G_MWO_CLIP_RNY:
                case G_MWO_CLIP_RPX:
                case G_MWO_CLIP_RPY:
-                  CRender::g_pRender->SetClipRatio(gfx->gbi0moveword.offset, gfx->gbi0moveword.value);
+                  RiceRender_SetClipRatio(gfx->gbi0moveword.offset, gfx->gbi0moveword.value);
                   break;
                default:
                   break;
@@ -463,9 +463,9 @@ void RSP_GBI1_PopMtx(Gfx *gfx)
     // So far only Extreme-G seems to Push/Pop projection matrices
 
     if (gfx->gbi0popmatrix.projection)
-        CRender::g_pRender->PopProjection();
+        RiceRender_PopProjection();
     else
-        CRender::g_pRender->PopWorldView();
+        RiceRender_PopWorldView();
 }
 
 
@@ -510,7 +510,7 @@ void RSP_GBI1_Tri1(Gfx *gfx)
 {
     status.primitiveType = PRIM_TRI1;
     bool bTrisAdded = false;
-    bool bTexturesAreEnabled = CRender::g_pRender->IsTextureEnabled();
+    bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
     // While the next command pair is Tri1, add vertices
     uint32_t dwPC = __RSP.PC[__RSP.PCi];
@@ -544,7 +544,7 @@ void RSP_GBI1_Tri1(Gfx *gfx)
     __RSP.PC[__RSP.PCi] = dwPC-8;
 
     if (bTrisAdded) 
-        CRender::g_pRender->DrawTriangles();
+        RiceRender_DrawTriangles();
 }
 
 
@@ -575,7 +575,7 @@ void RSP_GBI0_Tri4(Gfx *gfx)
           if (bVisible)
           {
              DEBUG_DUMP_VERTEXES("Tri4_PerfectDark 1/2", v0, v1, v2);
-             if (!bTrisAdded && CRender::g_pRender->IsTextureEnabled())
+             if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
              {
                 PrepareTextures();
                 InitVertexTextureConstants();
@@ -598,7 +598,7 @@ void RSP_GBI0_Tri4(Gfx *gfx)
     __RSP.PC[__RSP.PCi] = dwPC-8;
 
     if (bTrisAdded) 
-        CRender::g_pRender->DrawTriangles();
+        RiceRender_DrawTriangles();
     
     gRSP.DKRVtxCount=0;
 }

@@ -81,10 +81,7 @@ extern "C" {
 extern ALIGN(16, RDP_Options gRDP);
 extern RenderTexture g_textures[MAX_TEXTURES];
 
-/* Render.cpp's, the renderer's to C: the fog colour; the depth buffer
-   cleared, in rect or (NULL) all of it; a rectangle filled */
-void RiceRender_SetFogColor(uint32_t r, uint32_t g, uint32_t b, uint32_t a);
-void RiceRender_ClearDepth(COORDRECT *rect);
+/* Render.c's: a rectangle filled */
 bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor);
 #ifdef __cplusplus
 }
@@ -274,7 +271,7 @@ void SetLightDirection(uint32_t dwLight, float x, float y, float z, float range)
 void SetAmbientLight(uint32_t color);
 /* RDP_Texture.h's: the tiles' textures for what is drawn next */
 void PrepareTextures(void);
-/* Render.cpp's, the renderer's to C */
+/* Render.c's and RiceRender.c's */
 void RiceRender_SetCombinerAndBlender(void);
 bool RiceRender_DrawTriangles(void);
 void RiceRender_SetViewport(int nLeft, int nTop, int nRight, int nBottom, int maxZ);

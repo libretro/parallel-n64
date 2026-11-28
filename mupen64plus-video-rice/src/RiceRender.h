@@ -40,6 +40,7 @@ typedef struct RiceRenderState
     uint64_t mux;      /* the combiner mux drawn with, for the hacks */
     CBlender *blender; /* the GL blender */
     TextureFilter filter; /* the textures' filter, min and mag alike */
+    bool started;      /* RiceRender_Start has made the renderer */
 } RiceRenderState;
 
 extern RiceRenderState rice_render;
@@ -76,10 +77,29 @@ void RiceRender_RenderReset(void);
 /* the RE2 scissor, or else the scissor with the clip ratio */
 void RiceRender_UpdateScissor(void);
 
-/* the renderer made and readied for drawing (Render.cpp) */
+/* the renderer made and readied for drawing (Render.c) */
 void RiceRender_Start(void);
 /* the renderer gone; nothing happens when there is none */
 void RiceRender_Stop(void);
+
+/* the matrix stacks: a matrix loaded or multiplied in, pushed or not;
+   the top popped; the combined matrix given whole */
+void RiceRender_SetProjection(const XMATRIX *mat, bool bPush, bool bReplace);
+void RiceRender_SetWorldView(const XMATRIX *mat, bool bPush, bool bReplace);
+void RiceRender_PopProjection(void);
+void RiceRender_PopWorldView(void);
+void RiceRender_SetWorldProjectMatrix(const XMATRIX *mtx);
+/* the combiner for the mux, made when it changed */
+void RiceRender_SetMux(uint32_t dwMux0, uint32_t dwMux1);
+/* the tile textured with and its scale, when texturing is on */
+void RiceRender_SetTextureEnableAndScale(int dwTile, bool bEnable, float fScaleX, float fScaleY);
+/* a clip ratio from G_MW_CLIP's offset and value */
+void RiceRender_SetClipRatio(uint32_t type, uint32_t w1);
+/* a textured rectangle, its corners' texture coordinates flipped */
+bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fScaleS, float fScaleT, bool colorFlag, uint32_t diffuseColor);
+bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fS1, float fT1);
+/* a line between two vertices; false when its ends are at two depths */
+bool RiceRender_Line3D(uint32_t dwV0, uint32_t dwV1, uint32_t dwWidth);
 /* the frame the CPU wrote, at the VI origin, put on screen (RenderExt.c) */
 void RiceRender_DrawFrameBufferVI(void);
 

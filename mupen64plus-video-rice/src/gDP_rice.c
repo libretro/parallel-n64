@@ -8,6 +8,7 @@
 #include "ConvertImage.h"
 #include "FrameBuffer.h"
 #include "RenderBase.h"
+#include "RiceGLState.h"
 #include "Timing.h"
 #include "Video.h"
 
@@ -225,7 +226,7 @@ void ricegDPSetFillColor(uint32_t c)
 void ricegDPSetFogColor(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 {
    DP_Timing(DLParser_SetFogColor);
-   RiceRender_SetFogColor(r, g, b, a);
+   RiceGL_SetFogColor(r, g, b, a);
 }
 
 void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
@@ -250,48 +251,9 @@ void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
 
    if (IsUsedAsDI(g_CI.dwAddr))
    {
-      /* Clear the Z Buffer */
-      if( ulx != 0 || uly != 0 || windowSetting.uViWidth- lrx > 1 || windowSetting.uViHeight - lry > 1)
-      {
-         if( options.enableHackForGames == HACK_FOR_GOLDEN_EYE )
-         {
-            /* GoldenEye is using double zbuffer */
-            if( g_CI.dwAddr == g_ZI.dwAddr )
-            {
-               /* The zbuffer is the upper screen */
-               COORDRECT rect;
-               rect.x1 = (int)(ulx * windowSetting.fMultX);
-               rect.y1 = (int)(uly * windowSetting.fMultY);
-               rect.x2 = (int)(lrx * windowSetting.fMultX);
-               rect.y2 = (int)(lry * windowSetting.fMultY);
-               RiceRender_ClearDepth(&rect);   /* Check me */
-            }
-            else
-            {
-               /* The zbuffer is the lower screen */
-               int h = (g_CI.dwAddr-g_ZI.dwAddr)/g_CI.dwWidth/2;
-               COORDRECT rect;
-               rect.x1 = (int)(ulx * windowSetting.fMultX);
-               rect.y1 = (int)((uly + h)*windowSetting.fMultY);
-               rect.x2 = (int)(lrx * windowSetting.fMultX);
-               rect.y2 = (int)((lry + h)*windowSetting.fMultY);
-               RiceRender_ClearDepth(&rect);   /* Check me */
-            }
-         }
-         else
-         {
-            COORDRECT rect;
-               rect.x1 = (int)(ulx * windowSetting.fMultX);
-               rect.y1 = (int)(uly * windowSetting.fMultY);
-               rect.x2 = (int)(lrx * windowSetting.fMultX);
-               rect.y2 = (int)(lry * windowSetting.fMultY);
-            RiceRender_ClearDepth(&rect);   /* Check me */
-         }
-      }
-      else
-      {
-         RiceRender_ClearDepth(NULL);    /* Check me */
-      }
+      /* the depth buffer cleared, all of it, whatever part is filled:
+         GoldenEye's double depth buffer included */
+      RiceGL_ClearBuffer(false, true);
 
       if( g_curRomInfo.bEmulateClear )
       {

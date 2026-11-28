@@ -472,7 +472,7 @@
     <ClCompile Include="..\..\..\mupen64plus-video-rice\src\RiceCombinerText.c" />
     <ClCompile Include="..\..\..\mupen64plus-video-rice\src\RiceRender.c" />
     <ClCompile Include="..\..\..\mupen64plus-video-rice\src\OGLTexture.c" />
-    <ClCompile Include="..\..\..\mupen64plus-video-rice\src\Render.cpp" />
+    <ClCompile Include="..\..\..\mupen64plus-video-rice\src\Render.c" />
     <ClCompile Include="..\..\..\mupen64plus-video-rice\src\RenderBase.c" />
     <ClCompile Include="..\..\..\mupen64plus-video-rice\src\RenderExt.c" />
     <ClCompile Include="..\..\..\mupen64plus-video-rice\src\RenderTexture.c" />

@@ -693,12 +693,12 @@ void PrepareTextures()
         status.UseLargerTile[1]=false;
 
         int tilenos[2];
-        if( CRender::g_pRender->IsTexel0Enable() || gRDP.otherMode.cycle_type  == G_CYC_COPY )
+        if( rice_combiner.tex0Enabled || gRDP.otherMode.cycle_type  == G_CYC_COPY )
             tilenos[0] = gRSP.curTile;
         else
             tilenos[0] = -1;
 
-        if( gRSP.curTile<7 && CRender::g_pRender->IsTexel1Enable() )
+        if( gRSP.curTile<7 && rice_combiner.tex1Enabled )
             tilenos[1] = gRSP.curTile+1;
         else
             tilenos[1] = -1;
@@ -711,14 +711,14 @@ void PrepareTextures()
             TxtrCacheEntry *pEntry = LoadTexture(tilenos[i]);
             if (pEntry && pEntry->pTexture )
             {
-                CRender::g_pRender->SetCurrentTexture( tilenos[i], 
+                RiceRender_SetCurrentTexture( tilenos[i],
                     pEntry->pTexture,
                     pEntry->ti.WidthToLoad, pEntry->ti.HeightToLoad, pEntry);
             }
             else
             {
                 pEntry = TextureManager_GetBlackTexture();
-                CRender::g_pRender->SetCurrentTexture( tilenos[i], pEntry->pTexture, 4, 4, pEntry);
+                RiceRender_SetCurrentTexture( tilenos[i], pEntry->pTexture, 4, 4, pEntry);
                 _VIDEO_DisplayTemporaryMessage("Fail to load texture, use black to replace");
             }
         }
@@ -1055,7 +1055,7 @@ void DLParser_TexRect(Gfx *gfx)
 
             if( !status.bDirectWriteIntoRDRAM )
             {
-               CRender::g_pRender->TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
+               RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
 
                status.dwNumTrisRendered += 2;
             }
@@ -1063,7 +1063,7 @@ void DLParser_TexRect(Gfx *gfx)
       }
       else
       {
-         CRender::g_pRender->TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
+         RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
          status.bFrameBufferDrawnByTriangles = true;
 
          status.dwNumTrisRendered += 2;
@@ -1133,7 +1133,7 @@ void DLParser_TexRectFlip(Gfx *gfx)
     float t0u1 = t0u0 + (fDSDX * (lr_y - ul_y))*gRDP.tilesinfo[tileno].fShiftScaleS;
     float t0v1 = t0v0 + (fDTDY * (lr_x - ul_x))*gRDP.tilesinfo[tileno].fShiftScaleT;
 
-    CRender::g_pRender->TexRectFlip(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1);
+    RiceRender_TexRectFlip(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1);
     status.dwNumTrisRendered += 2;
 
     if( status.bHandleN64RenderTexture )

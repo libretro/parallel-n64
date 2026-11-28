@@ -4,8 +4,8 @@
  *   * fill, fog and environment colours, the scissor;
  *   * a fill rectangle: copy and fill cycles one wider and taller; one and
  *     two cycles their memory coverage; into a depth image, the depth
- *     cleared (in a rectangle where it is not the screen's; GoldenEye's
- *     double depth buffer), the clear written to RDRAM where the game
+ *     cleared, all of it, the colour not (GL clears it whole, GoldenEye's
+ *     double depth buffer too), the clear written to RDRAM where the game
  *     asks it emulated; into a render texture, its rendered bounds, the
  *     fill written in RDRAM (8 and 16 bits) when written directly or the
  *     whole width, filled with the fill colour or the primitive's;
@@ -57,14 +57,13 @@ RenderTextureInfo *g_pRenderTextureInfo;
 /* ---- a renderer of its own ---- */
 static int fogs, clears, fills, actives, coverages, usedAsDI;
 static uint32_t fog[4], fillColour;
-static int clearRect;               /* 1 a rectangle, 0 all */
-static COORDRECT cleared;
+static int clearColour, clearDepth; /* what the last clear cleared */
 static int filled[4];
 
-void RiceRender_SetFogColor(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
+void RiceGL_SetFogColor(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 { fog[0] = r; fog[1] = g; fog[2] = b; fog[3] = a; fogs++; }
-void RiceRender_ClearDepth(COORDRECT *rect)
-{ clears++; clearRect = rect != NULL; if (rect) cleared = *rect; }
+void RiceGL_ClearBuffer(bool cbuffer, bool zbuffer)
+{ clears++; clearColour = cbuffer; clearDepth = zbuffer; }
 bool RiceRender_FillRect(int x0, int y0, int x1, int y1, uint32_t c)
 { filled[0] = x0; filled[1] = y0; filled[2] = x1; filled[3] = y1; fillColour = c; fills++; return true; }
 void RiceFB_ActiveTextureBuffer(void) { actives++; }
@@ -76,7 +75,7 @@ void rice_coverage_fill(int32_t a, int32_t b, int32_t c, int32_t d)
 static void reset(void)
 {
    fogs = clears = fills = actives = coverages = 0;
-   clearRect = -1;
+   clearColour = clearDepth = -1;
    memset(filled, 0, sizeof(filled));
    fillColour = 0;
 }
@@ -192,42 +191,31 @@ static void fill_rect(void)
    CHECK(status.leftRendered == 8);
    frameBufferOptions.bCheckBackBufs = false;
 
-   /* into a depth image: cleared, in the rectangle unless it is the screen */
+   /* into a depth image: the depth cleared, whole, whatever is filled */
    usedAsDI = 1;
+#define DEPTH_CLEARED (clears == 1 && clearColour == 0 && clearDepth == 1 && fills == 0)
    reset();
    ricegDPFillRect(0, 0, 319, 239);
-   CHECK(clears == 1 && clearRect == 0 && fills == 0);
+   CHECK(DEPTH_CLEARED);
    reset();
    ricegDPFillRect(0, 0, 317, 239);          /* 318 wide: 2 short */
-   CHECK(clears == 1 && clearRect == 1);
-   CHECK(cleared.x1 == 0 && cleared.y1 == 0 && cleared.x2 == 636 && cleared.y2 == 360);
-   reset();
-   ricegDPFillRect(0, 0, 318, 237);          /* 319 by 238: 2 short */
-   CHECK(clears == 1 && clearRect == 1);
-   reset();
-   ricegDPFillRect(0, 0, 318, 238);          /* 319 by 239: whole */
-   CHECK(clears == 1 && clearRect == 0);
+   CHECK(DEPTH_CLEARED);
    reset();
    ricegDPFillRect(1, 0, 319, 239);
-   CHECK(clears == 1 && clearRect == 1 && cleared.x1 == 2);
-   reset();
-   ricegDPFillRect(0, 3, 319, 239);
-   CHECK(clears == 1 && clearRect == 1 && cleared.y1 == 4);
-   /* GoldenEye: the upper half where the colour image is the depth's, the lower its offset on */
+   CHECK(DEPTH_CLEARED);
+   /* GoldenEye: the upper half and the lower, cleared alike */
    options.enableHackForGames = HACK_FOR_GOLDEN_EYE;
    g_CI.dwAddr = g_ZI.dwAddr = 0x8000;
    g_CI.dwWidth = 320;
    reset();
    ricegDPFillRect(2, 3, 9, 19);
-   CHECK(clears == 1 && clearRect == 1 && cleared.x1 == 4 && cleared.y1 == 4 && cleared.x2 == 20 && cleared.y2 == 30);
+   CHECK(DEPTH_CLEARED);
    g_CI.dwAddr = 0x8000 + 10 * 320 * 2;
    reset();
    ricegDPFillRect(2, 3, 9, 19);
-   CHECK(clears == 1 && clearRect == 1 && cleared.x1 == 4 && cleared.y1 == 19 && cleared.x2 == 20 && cleared.y2 == 45);
+   CHECK(DEPTH_CLEARED);
    options.enableHackForGames = NO_HACK_FOR_GAME;
-   reset();
-   ricegDPFillRect(2, 3, 9, 19);
-   CHECK(cleared.y1 == 4 && cleared.y2 == 30);
+#undef DEPTH_CLEARED
    /* emulated: the fill colour written, rows from uly to lry, from ulx */
    g_curRomInfo.bEmulateClear = true;
    g_CI.dwAddr = 0x1000;

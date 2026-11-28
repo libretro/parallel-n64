@@ -362,9 +362,9 @@ void RSP_DMA_Tri_DKR(Gfx *gfx)
    uint32_t flag   = ((gfx->words.w0) & 0xFF0000) >> 16;
 
    if (flag & 1) 
-      CRender::g_pRender->SetCullMode(false,true);
+      RiceGL_SetCullMode(false,true);
    else
-      CRender::g_pRender->SetCullMode(false,false);
+      RiceGL_SetCullMode(false,false);
 
    ricegSPDMATriangles(
          gfx->words.w1,
@@ -422,7 +422,7 @@ void RSP_Tri4_PD(Gfx *gfx)
             if (bVisible)
             {
                 DEBUG_DUMP_VERTEXES("Tri4_PerfectDark 1/2", v0, v1, v2);
-                if (!bTrisAdded && CRender::g_pRender->IsTextureEnabled())
+                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
                 {
                     PrepareTextures();
                     InitVertexTextureConstants();
@@ -445,7 +445,7 @@ void RSP_Tri4_PD(Gfx *gfx)
     __RSP.PC[__RSP.PCi] = dwPC-8;
 
     if (bTrisAdded) 
-        CRender::g_pRender->DrawTriangles();
+        RiceRender_DrawTriangles();
 
     DEBUG_TRIANGLE(TRACE0("Pause at PD Tri4"));
 }
@@ -492,7 +492,7 @@ void DLParser_Tri4_Conker(Gfx *gfx)
             if (bVisible)
             {
                 DEBUG_DUMP_VERTEXES("Tri4 Conker:", v0, v1, v2);
-                if (!bTrisAdded && CRender::g_pRender->IsTextureEnabled())
+                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
                 {
                     PrepareTextures();
                     InitVertexTextureConstants();
@@ -515,7 +515,7 @@ void DLParser_Tri4_Conker(Gfx *gfx)
     __RSP.PC[__RSP.PCi] = dwPC-8;
 
     if (bTrisAdded) 
-        CRender::g_pRender->DrawTriangles();
+        RiceRender_DrawTriangles();
 
     DEBUG_TRIANGLE(TRACE0("Pause at Conker Tri4"));
 }
@@ -1031,7 +1031,7 @@ void DLParser_RDPHalf_1_0xb4_GoldenEye(Gfx *gfx)
       float yscale = g_textures[0].m_pCTexture->m_dwHeight / (float)(y1-y0);
       //float fs0 = (short)(dw3&0xFFFF)/32768.0f*g_textures[0].m_pCTexture->m_dwWidth;
       //float ft0 = (short)(dw3>>16)/32768.0f*256;
-      CRender::g_pRender->TexRect(x0, y0, x1, y1, 0, 0, xscale, yscale, true, color);
+      RiceRender_TexRect(x0, y0, x1, y1, 0, 0, xscale, yscale, true, color);
 
       __RSP.PC[__RSP.PCi] += 312;
    }
@@ -1222,7 +1222,7 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
 
                 if( !status.bDirectWriteIntoRDRAM )
                 {
-                    CRender::g_pRender->TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
+                    RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
 
                     status.dwNumTrisRendered += 2;
                 }
@@ -1230,7 +1230,7 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
         }
         else
         {
-            CRender::g_pRender->TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
+            RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
             status.bFrameBufferDrawnByTriangles = true;
 
             status.dwNumTrisRendered += 2;

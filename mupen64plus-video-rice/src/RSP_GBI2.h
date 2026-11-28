@@ -111,7 +111,7 @@ void RSP_GBI2_MoveWord(Gfx *gfx)
                case G_MWO_CLIP_RNY:
                case G_MWO_CLIP_RPX:
                case G_MWO_CLIP_RPY:
-                  CRender::g_pRender->SetClipRatio(gfx->gbi2moveword.offset, gfx->gbi2moveword.value);
+                  RiceRender_SetClipRatio(gfx->gbi2moveword.offset, gfx->gbi2moveword.value);
                default:
                   break;
             }
@@ -200,7 +200,7 @@ void RSP_GBI2_Tri1(Gfx *gfx)
     {
         status.primitiveType = PRIM_TRI1;
         bool bTrisAdded = false;
-        bool bTexturesAreEnabled = CRender::g_pRender->IsTextureEnabled();
+        bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
         // While the next command pair is Tri1, add vertices
         uint32_t dwPC = __RSP.PC[__RSP.PCi];
@@ -235,7 +235,7 @@ void RSP_GBI2_Tri1(Gfx *gfx)
         __RSP.PC[__RSP.PCi] = dwPC-8;
 
         if (bTrisAdded) 
-            CRender::g_pRender->DrawTriangles();
+            RiceRender_DrawTriangles();
     }
 }
 
@@ -254,7 +254,7 @@ void RSP_GBI2_Tri2(Gfx *gfx)
 
         // While the next command pair is Tri2, add vertices
         uint32_t dwPC = __RSP.PC[__RSP.PCi];
-        bool bTexturesAreEnabled = CRender::g_pRender->IsTextureEnabled();
+        bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
         do {
             uint32_t dwV2 = gfx->gbi2tri2.v2;
@@ -312,7 +312,7 @@ void RSP_GBI2_Tri2(Gfx *gfx)
         __RSP.PC[__RSP.PCi] = dwPC-8;
 
         if (bTrisAdded) 
-            CRender::g_pRender->DrawTriangles();
+            RiceRender_DrawTriangles();
     }
 }
 
@@ -343,7 +343,7 @@ void RSP_GBI2_Line3D(Gfx *gfx)
             if (IsTriangleVisible(dwV0, dwV1, dwV2))
             {
                 DEBUG_DUMP_VERTEXES("ZeldaTri3 1/2", dwV0, dwV1, dwV2);
-                if (!bTrisAdded && CRender::g_pRender->IsTextureEnabled())
+                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
                 {
                     PrepareTextures();
                     InitVertexTextureConstants();
@@ -359,7 +359,7 @@ void RSP_GBI2_Line3D(Gfx *gfx)
             // Do second tri
             if (IsTriangleVisible(dwV3, dwV4, dwV5))
             {
-                if (!bTrisAdded && CRender::g_pRender->IsTextureEnabled())
+                if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
                 {
                     PrepareTextures();
                     InitVertexTextureConstants();
@@ -381,7 +381,7 @@ void RSP_GBI2_Line3D(Gfx *gfx)
 
 
         if (bTrisAdded) 
-            CRender::g_pRender->DrawTriangles();
+            RiceRender_DrawTriangles();
     }
 }
 
@@ -401,7 +401,7 @@ void RSP_GBI2_Texture(Gfx *gfx)
     else if( (((gfx->words.w1)    )&0xFFFF) == 0x8000 )
         fTextureScaleT = 1/64.0f;
 
-    CRender::g_pRender->SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi2, fTextureScaleS, fTextureScaleT);
+    RiceRender_SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi2, fTextureScaleS, fTextureScaleT);
 
     /*
     if( g_curRomInfo.bTextureScaleHack )
@@ -429,7 +429,7 @@ void RSP_GBI2_Texture(Gfx *gfx)
     }
     */
 
-    CRender::g_pRender->SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi2, fTextureScaleS, fTextureScaleT);
+    RiceRender_SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi2, fTextureScaleS, fTextureScaleT);
 }
 
 
@@ -449,11 +449,11 @@ void RSP_GBI2_PopMtx(Gfx *gfx)
 
    /*  if (nCommand & G_MTX_PROJECTION)
        {
-       CRender::g_pRender->PopProjection();
+       RiceRender_PopProjection();
        }
        else*/
    {
-      CRender::g_pRender->PopWorldView();
+      RiceRender_PopWorldView();
    }
 
 }
@@ -488,13 +488,13 @@ void RSP_GBI2_GeometryMode(Gfx *gfx)
     bool bLighting      = (gSP.geometryMode & RSP_ZELDA_LIGHTING) ? true : false;
     bool bZBuffer       = (gSP.geometryMode & RSP_ZELDA_ZBUFFER)  ? true : false; 
 
-    CRender::g_pRender->SetCullMode(bCullFront, bCullBack);
+    RiceGL_SetCullMode(bCullFront, bCullBack);
     
     SetTextureGen(bTextureGen);
 
     SetLighting( bLighting );
-    CRender::g_pRender->ZBufferEnable( bZBuffer );
-    CRender::g_pRender->SetFogEnable( bFog );
+    RiceGL_ZBufferEnable( bZBuffer );
+    RiceRender_SetFogEnable( bFog );
 }
 
 
@@ -524,17 +524,17 @@ void RSP_GBI2_Mtx(Gfx *gfx)
 
     // So far only Extreme-G seems to Push/Pop projection matrices  
     if (gfx->gbi2matrix.projection)
-        CRender::g_pRender->SetProjection(matToLoad, gfx->gbi2matrix.nopush==0, gfx->gbi2matrix.load);
+        RiceRender_SetProjection(&matToLoad, gfx->gbi2matrix.nopush==0, gfx->gbi2matrix.load);
     else
     {
-        CRender::g_pRender->SetWorldView(matToLoad, gfx->gbi2matrix.nopush==0, gfx->gbi2matrix.load);
+        RiceRender_SetWorldView(&matToLoad, gfx->gbi2matrix.nopush==0, gfx->gbi2matrix.load);
 
         if( options.enableHackForGames == HACK_FOR_SOUTH_PARK_RALLY )
         {
             dlistMtxCount++;
             if( dlistMtxCount == 2 )
             {
-                CRender::g_pRender->ClearZBuffer(1.0f);
+                RiceGL_ClearZBuffer(1.0f);
             }
         }
     }
