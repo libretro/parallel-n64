@@ -94,21 +94,21 @@ enum FillMode
     RICE_FILLMODE_SOLID,
 };
 
-enum { MAX_VERTS = 80 };        // F3DLP.Rej supports up to 80 verts!
+enum { MAX_VERTS = 80 };        /* F3DLP.Rej supports up to 80 verts! */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// All these arrays are moved out of the class CRender
-// to be accessed in faster speed
+/* All these arrays are moved out of the class CRender */
+/* to be accessed in faster speed */
 extern ALIGN(16, XVECTOR4 g_vtxTransformed[MAX_VERTS]);
 extern ALIGN(16, XVECTOR4 g_vecProjected[MAX_VERTS]);
 extern float        g_vtxProjected5[1000][5];
 extern float        g_vtxProjected5Clipped[2000][5];
 extern VECTOR2      g_fVtxTxtCoords[MAX_VERTS];
 extern uint32_t       g_dwVtxDifColor[MAX_VERTS];
-//extern uint32_t     g_dwVtxFlags[MAX_VERTS];            // Z_POS Z_NEG etc
+/* extern uint32_t     g_dwVtxFlags[MAX_VERTS];            // Z_POS Z_NEG etc */
 
 extern TLITVERTEX       g_vtxBuffer[1000];
 extern unsigned short   g_vtxIndex[1000];
@@ -210,7 +210,7 @@ typedef struct
     float   vtxYMul;
     float   vtxYAdd;
 
-    // Texture coordinates computation constants
+    /* Texture coordinates computation constants */
     float   tex0scaleX;
     float   tex0scaleY;
     float   tex1scaleX;
@@ -293,35 +293,10 @@ static INLINE void SetScreenMult(float fMultX, float fMultY)
         windowSetting.fMultY = fMultY;
 }
 
-/* the rest C++'s, until Rice's drawing is C */
-#ifdef __cplusplus
+static INLINE void SetLighting(bool bLighting) { gRSP.bLightingEnable = bLighting; }
 
-
-
-inline float ViewPortTranslatef_x(float x) { return ( (x+1) * windowSetting.vpWidthW/2) + windowSetting.vpLeftW; }
-inline float ViewPortTranslatef_y(float y) { return ( (1-y) * windowSetting.vpHeightW/2) + windowSetting.vpTopW; }
-inline float ViewPortTranslatei_x(int x) { return x*windowSetting.fMultX; }
-inline float ViewPortTranslatei_y(int y) { return y*windowSetting.fMultY; }
-inline float ViewPortTranslatei_x(float x) { return x*windowSetting.fMultX; }
-inline float ViewPortTranslatei_y(float y) { return y*windowSetting.fMultY; }
-
-inline float GetPrimitiveDepth() { return gRDP.fPrimitiveDepth; }
-inline uint32_t GetPrimitiveColor() { return gRDP.primitiveColor; }
-inline float* GetPrimitiveColorfv() { return gRDP.fvPrimitiveColor; }
-inline uint32_t GetLODFrac() { return gRDP.LODFrac; }
-inline uint32_t GetEnvColor() { return gRDP.envColor; }
-inline float* GetEnvColorfv() { return gRDP.fvEnvColor; }
-
-
-inline void SetLighting(bool bLighting) { gRSP.bLightingEnable = bLighting; }
-
-// Generate texture coords?
-inline void SetTextureGen(bool bTextureGen) { gRSP.bTextureGen = bTextureGen; }
-inline COLOR GetVertexDiffuseColor(uint32_t ver) { return g_dwVtxDifColor[ver]; }
-inline COLOR GetLightCol(uint32_t dwLight) { return gRSPlights[dwLight].col; }
-
-
-#endif /* __cplusplus */
+/* generate texture coords? */
+static INLINE void SetTextureGen(bool bTextureGen) { gRSP.bTextureGen = bTextureGen; }
 
 #endif
 

@@ -17,9 +17,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
-// A few ucode used in DKR and Others Special games
+/* A few ucode used in DKR and Others Special games */
 
-#include <algorithm>
 
 #include <retro_miscellaneous.h>
 
@@ -36,42 +35,44 @@ static void RDP_GFX_DumpVtxInfoDKR(uint32_t dwAddr, uint32_t dwV0, uint32_t dwN)
 
 void RSP_Mtx_DKR(Gfx *gfx)
 {   
+    int index;
+    bool mul;
     uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
     uint32_t dwCommand = ((gfx->words.w0)>>16)&0xFF;
-    //uint32_t dwLength  = ((gfx->words.w0))    &0xFFFF;
+    /* uint32_t dwLength  = ((gfx->words.w0))    &0xFFFF; */
 
     dwAddr = (gfx->words.w1)+RSPSegmentAddr(gRSP.dwDKRMatrixAddr);
 
-    //gRSP.DKRCMatrixIndex = ((gfx->words.w0)>>22)&3;
-    bool mul=false;
-    int index = 0;
+    /* gRSP.DKRCMatrixIndex = ((gfx->words.w0)>>22)&3; */
+    mul = false;
+    index = 0;
     switch( dwCommand )
     {
-    case 0xC0:  // DKR
+    case 0xC0:  /* DKR */
         gRSP.DKRCMatrixIndex = index = 3;
         break;
-    case 0x80:  // DKR
+    case 0x80:  /* DKR */
         gRSP.DKRCMatrixIndex = index = 2;
         break;
-    case 0x40:  // DKR
+    case 0x40:  /* DKR */
         gRSP.DKRCMatrixIndex = index = 1;
         break;
-    case 0x20:  // DKR
+    case 0x20:  /* DKR */
         gRSP.DKRCMatrixIndex = index = 0;
         break;
     case 0x00:
         gRSP.DKRCMatrixIndex = index = 0;
         break;
     case 0x01:
-        //mul = true;
+        /* mul = true; */
         gRSP.DKRCMatrixIndex = index = 1;
         break;
     case 0x02:
-        //mul = true;
+        /* mul = true; */
         gRSP.DKRCMatrixIndex = index = 2;
         break;
     case 0x03:
-        //mul = true;
+        /* mul = true; */
         gRSP.DKRCMatrixIndex = index = 3;
         break;
     case 0x81:
@@ -91,14 +92,13 @@ void RSP_Mtx_DKR(Gfx *gfx)
         break;
     }
 
-    // Load matrix from dwAddr
-    Matrix &mat = gRSP.DKRMatrixes[index];
+    /* Load matrix from dwAddr */
     LoadMatrix(dwAddr);
 
     if( mul )
-        mat = matToLoad*gRSP.DKRMatrixes[0];
+        MatrixMultiply(&gRSP.DKRMatrixes[index], &matToLoad, &gRSP.DKRMatrixes[0]);
     else
-        mat = matToLoad;
+        gRSP.DKRMatrixes[index] = matToLoad;
 }
 
 void RSP_Vtx_DKR(Gfx *gfx)
@@ -129,12 +129,12 @@ void RSP_Vtx_DKR(Gfx *gfx)
     }
 
     
-    //if( dwAddr == 0 || dwAddr < 0x2000)
+    /* if( dwAddr == 0 || dwAddr < 0x2000) */
     {
         dwAddr = (gfx->words.w1)+RSPSegmentAddr(gRSP.dwDKRVtxAddr);
     }
 
-    // Check that address is valid...
+    /* Check that address is valid... */
     if ((dwAddr + (dwN*16)) > g_dwRamSize)
     {
         WARNING(TRACE1("ProcessVertexData: Address out of range (0x%08x)", dwAddr));
@@ -166,12 +166,12 @@ void RSP_Vtx_Gemini(Gfx *gfx)
     }
 
 
-    //if( dwAddr == 0 || dwAddr < 0x2000)
+    /* if( dwAddr == 0 || dwAddr < 0x2000) */
     {
         dwAddr = (gfx->words.w1)+RSPSegmentAddr(gRSP.dwDKRVtxAddr);
     }
 
-    // Check that address is valid...
+    /* Check that address is valid... */
     if ((dwAddr + (dwN*16)) > g_dwRamSize)
     {
         TRACE1("ProcessVertexData: Address out of range (0x%08x)", dwAddr);
@@ -186,7 +186,7 @@ void RSP_Vtx_Gemini(Gfx *gfx)
     }
 }
 
-// DKR verts are extra 4 bytes
+/* DKR verts are extra 4 bytes */
 void RDP_GFX_DumpVtxInfoDKR(uint32_t dwAddr, uint32_t dwV0, uint32_t dwN)
 {
 }
@@ -206,11 +206,10 @@ void RSP_Vtx_WRUS(Gfx *gfx)
     uint32_t dwLength = ((gfx->words.w0))&0xFFFF;
 
     uint32_t dwN= (dwLength + 1) / 0x210;
-    //uint32_t dwN= (dwLength >> 9);
-    //uint32_t dwV0 = (((gfx->words.w0)>>16)&0x3f)/5;
+    /* uint32_t dwN= (dwLength >> 9); */
+    /* uint32_t dwV0 = (((gfx->words.w0)>>16)&0x3f)/5; */
     uint32_t dwV0 = (((gfx->words.w0)>>16)&0xFF)/5;
 
-    LOG_UCODE("    Address 0x%08x, v0: %d, Num: %d, Length: 0x%04x", dwAddr, dwV0, dwN, dwLength);
 
     if (dwV0 >= 32)
         dwV0 = 31;
@@ -231,12 +230,10 @@ void RSP_Vtx_WRUS(Gfx *gfx)
 void RSP_Vtx_ShadowOfEmpire(Gfx *gfx)
 {
     uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
-    uint32_t dwLength = ((gfx->words.w0))&0xFFFF;
 
     uint32_t dwN= (((gfx->words.w0) >> 4) & 0xFFF) / 33 + 1;
     uint32_t dwV0 = 0;
 
-    LOG_UCODE("    Address 0x%08x, v0: %d, Num: %d, Length: 0x%04x", dwAddr, dwV0, dwN, dwLength);
 
     if (dwV0 >= 32)
         dwV0 = 31;
@@ -257,8 +254,8 @@ void RSP_Vtx_ShadowOfEmpire(Gfx *gfx)
 
 void RSP_DL_In_MEM_DKR(Gfx *gfx)
 {
-   // This cmd is likely to execute number of ucode at the given address
-   uint32_t dwAddr = (gfx->words.w1);//RSPSegmentAddr((gfx->words.w1));
+   /* This cmd is likely to execute number of ucode at the given address */
+   uint32_t dwAddr = (gfx->words.w1);/* RSPSegmentAddr((gfx->words.w1)); */
    __RSP.PCi++;
    __RSP.PC[__RSP.PCi]        = dwAddr;
    __RSP.countdown[__RSP.PCi] = (((gfx->words.w0)>>16)&0xFF);
@@ -266,12 +263,13 @@ void RSP_DL_In_MEM_DKR(Gfx *gfx)
 
 void TexRectToN64FrameBuffer_YUV_16b(uint32_t x0, uint32_t y0, uint32_t width, uint32_t height)
 {
+   uint32_t y;
    /* Convert YUV image at TImg and Copy the texture into the N64 RDRAM framebuffer memory */
 
    uint32_t n64CIaddr = g_CI.dwAddr;
    uint32_t n64CIwidth = g_CI.dwWidth;
 
-   for (uint32_t y = 0; y < height; y++)
+   for (y = 0; y < height; y++)
    {
       uint32_t x;
       uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
@@ -294,59 +292,63 @@ void TexRectToN64FrameBuffer_YUV_16b(uint32_t x0, uint32_t y0, uint32_t width, u
 
 void DLParser_OgreBatter64BG(Gfx *gfx)
 {
+   CTexture *ptexture;
 
    PrepareTextures();
 
-   CTexture *ptexture = g_textures[0].m_pCTexture;
+   ptexture = g_textures[0].m_pCTexture;
    TexRectToN64FrameBuffer_16b( (uint32_t)gObjMtxReal.X, (uint32_t)gObjMtxReal.Y, ptexture->m_dwWidth, ptexture->m_dwHeight, gRSP.curTile);
 }
 
 void DLParser_Bomberman2TextRect(Gfx *gfx)
 {
-    // Bomberman 64 - The Second Attack! (U) [!]
-    // The 0x02 cmd, list a TexRect cmd
+    uObjTxSprite drawinfo;
+    uint32_t dwTile;
+    uObjSprite *info;
+    uint32_t dwAddr;
+    uint8_t *rdram_u8;
+    /* Bomberman 64 - The Second Attack! (U) [!] */
+    /* The 0x02 cmd, list a TexRect cmd */
 
     if( options.enableHackForGames == HACK_FOR_OGRE_BATTLE && gDP.tiles[7].format == G_IM_FMT_YUV )
     {
         TexRectToN64FrameBuffer_YUV_16b( (uint32_t)gObjMtxReal.X, (uint32_t)gObjMtxReal.Y, 16, 16);
-        //DLParser_OgreBatter64BG((gfx->words.w0), (gfx->words.w1));
+        /* DLParser_OgreBatter64BG((gfx->words.w0), (gfx->words.w1)); */
         return;
     }
 
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
-    uObjSprite *info = (uObjSprite*)(rdram_u8 + dwAddr);
+    rdram_u8 = (uint8_t*)gfx_info.RDRAM;
+    dwAddr = RSPSegmentAddr((gfx->words.w1));
+    info = (uObjSprite*)(rdram_u8 + dwAddr);
 
-    uint32_t dwTile   = gRSP.curTile;
+    dwTile = gRSP.curTile;
 
     PrepareTextures();
     
-    //RiceRender_SetCombinerAndBlender();
+    /* RiceRender_SetCombinerAndBlender(); */
 
-    uObjTxSprite drawinfo;
     memcpy( &(drawinfo.sprite), info, sizeof(uObjSprite));
     RiceRender_DrawSpriteR(&drawinfo, false, dwTile, 0, 0, drawinfo.sprite.imageW/32, drawinfo.sprite.imageH/32);
 }
 
 void RSP_MoveWord_DKR(Gfx *gfx)
 {
-    SP_Timing(RSP_GBI1_MoveWord);
     uint32_t dwNumLights;
+    SP_Timing(RSP_GBI1_MoveWord);
 
     switch ((gfx->words.w0) & 0xFF)
     {
        case G_MW_NUMLIGHT:
           dwNumLights = (gfx->words.w1)&0x7;
-          LOG_UCODE("    RSP_MOVE_WORD_NUMLIGHT: Val:%d", dwNumLights);
 
           gRSP.ambientLightIndex = dwNumLights;
           ricegSPNumLights(dwNumLights);
-          //gRSP.DKRBillBoard = (gfx->words.w1)&0x1 ? true : false;
+          /* gRSP.DKRBillBoard = (gfx->words.w1)&0x1 ? true : false; */
           gRSP.DKRBillBoard = (gfx->words.w1)&0x7 ? true : false;
           break;
        case G_MW_LIGHTCOL:
           gRSP.DKRCMatrixIndex = ((gfx->words.w1)>>6)&7;
-          //gRSP.DKRCMatrixIndex = ((gfx->words.w1)>>6)&3;
+          /* gRSP.DKRCMatrixIndex = ((gfx->words.w1)>>6)&3; */
           break;
        default:
           RSP_GBI1_MoveWord(gfx);
@@ -379,11 +381,14 @@ uint32_t dwPDCIAddr = 0;
 
 void RSP_Vtx_PD(Gfx *gfx)
 {
+   uint32_t n;
+   uint32_t v0;
+   uint32_t v;
    SP_Timing(RSP_GBI0_Vtx);
 
-   uint32_t v    = RSPSegmentAddr((gfx->words.w1));
-   uint32_t v0   = ((gfx->words.w0)  >> 16) &0x0F;
-   uint32_t n    = (((gfx->words.w0) >> 20) &0x0F)+1;
+   v = RSPSegmentAddr((gfx->words.w1));
+   v0 = ((gfx->words.w0)  >> 16) &0x0F;
+   n = (((gfx->words.w0) >> 20) &0x0F)+1;
 
    ricegSPCIVertex(v, n, v0);
    status.dwNumVertices += n;
@@ -391,34 +396,34 @@ void RSP_Vtx_PD(Gfx *gfx)
 
 void RSP_Set_Vtx_CI_PD(Gfx *gfx)
 {
-    // Color index buf address
+    /* Color index buf address */
     dwPDCIAddr = RSPSegmentAddr((gfx->words.w1));
 }
 
 void RSP_Tri4_PD(Gfx *gfx)
 {
+    bool bTrisAdded;
+    uint32_t dwPC;
     uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     uint32_t w0 = gfx->words.w0;
     uint32_t w1 = gfx->words.w1;
 
     status.primitiveType = PRIM_TRI2;
 
-    // While the next command pair is Tri2, add vertices
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];
+    /* While the next command pair is Tri2, add vertices */
+    dwPC = __RSP.PC[__RSP.PCi];
 
-    bool bTrisAdded = false;
+    bTrisAdded = false;
 
     do {
-        uint32_t dwFlag = (w0>>16)&0xFF;
-        LOG_UCODE("    PD Tri4: 0x%08x 0x%08x Flag: 0x%02x", w0, w1, dwFlag);
+        uint32_t i;
 
-        for( uint32_t i=0; i<4; i++)
+        for( i=0; i<4; i++)
         {
             uint32_t v0 = (w1>>(4+(i<<3))) & 0xF;
             uint32_t v1 = (w1>>(  (i<<3))) & 0xF;
             uint32_t v2 = (w0>>(  (i<<2))) & 0xF;
             bool bVisible = IsTriangleVisible(v0, v2, v1);
-            LOG_UCODE("       (%d, %d, %d) %s", v0, v1, v2, bVisible ? "": "(clipped)");
             if (bVisible)
             {
                 DEBUG_DUMP_VERTEXES("Tri4_PerfectDark 1/2", v0, v1, v2);
@@ -453,19 +458,21 @@ void RSP_Tri4_PD(Gfx *gfx)
 
 void DLParser_Tri4_Conker(Gfx *gfx)
 {
+   bool bTrisAdded;
+   uint32_t dwPC;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     uint32_t w0 = gfx->words.w0;
     uint32_t w1 = gfx->words.w1;
 
     status.primitiveType = PRIM_TRI2;
 
-    // While the next command pair is Tri2, add vertices
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];
+    /* While the next command pair is Tri2, add vertices */
+    dwPC = __RSP.PC[__RSP.PCi];
 
-    bool bTrisAdded = false;
+    bTrisAdded = false;
 
     do {
-        LOG_UCODE("    Conker Tri4: 0x%08x 0x%08x", w0, w1);
+        uint32_t i;
         uint32_t idx[12];
         idx[0] = (w1   )&0x1F;
         idx[1] = (w1>> 5)&0x1F;
@@ -482,13 +489,12 @@ void DLParser_Tri4_Conker(Gfx *gfx)
         idx[10] = (w0>>18)&0x1F;
         idx[11] = (w0>>23)&0x1F;
 
-        for( uint32_t i=0; i<4; i++)
+        for( i=0; i<4; i++)
         {
             uint32_t v0=idx[i*3  ];
             uint32_t v1=idx[i*3+1];
             uint32_t v2=idx[i*3+2];
             bool bVisible = IsTriangleVisible(v0, v1, v2);
-            LOG_UCODE("       (%d, %d, %d) %s", v0, v1, v2, bVisible ? "": "(clipped)");
             if (bVisible)
             {
                 DEBUG_DUMP_VERTEXES("Tri4 Conker:", v0, v1, v2);
@@ -534,24 +540,21 @@ void DLParser_MoveMem_Conker(Gfx *gfx)
 
     if( dwType == RSP_GBI2_MV_MEM__MATRIX )
     {
-        LOG_UCODE("    DLParser_MoveMem_Conker");
         RDP_GFX_Force_Vertex_Z_Conker(dwAddr);
     }
     else if( dwType == RSP_GBI2_MV_MEM__LIGHT )
     {
-        LOG_UCODE("    MoveMem Light Conker");
         uint32_t dwOffset2 = ((gfx->words.w0) >> 5) & 0x3FFF;
         uint32_t dwLight=0xFF;
         if( dwOffset2 >= 0x30 )
         {
             dwLight = (dwOffset2 - 0x30)/0x30;
-            LOG_UCODE("    Light %d:", dwLight);
             ricegSPLight(dwAddr, dwLight);
         }
         else
         {
-            // fix me
-            //TRACE0("Check me in DLParser_MoveMem_Conker - MoveMem Light");
+            /* fix me */
+            /* TRACE0("Check me in DLParser_MoveMem_Conker - MoveMem Light"); */
         }
     }
     else
@@ -567,7 +570,6 @@ void RSP_Vtx_Conker(Gfx *gfx)
     uint32_t dwN      = (((gfx->words.w0)>>12)&0xFFF);
     uint32_t dwV0     = dwVEnd - dwN;
 
-    LOG_UCODE("    Vtx: Address 0x%08x, vEnd: %d, v0: %d, Num: %d", dwAddr, dwVEnd, dwV0, dwN);
 
     ProcessVertexDataConker(dwAddr, dwV0, dwN);
     status.dwNumVertices += dwN;
@@ -586,7 +588,6 @@ void DLParser_MoveWord_Conker(Gfx *gfx)
     else
     {
         uint32_t dwNumLights = ((gfx->words.w1)/48);
-        LOG_UCODE("Conker RSP_MOVE_WORD_NUMLIGHT: %d", dwNumLights);
         gRSP.ambientLightIndex = dwNumLights+1;
         ricegSPNumLights(dwNumLights);
     }
@@ -594,7 +595,6 @@ void DLParser_MoveWord_Conker(Gfx *gfx)
 
 void DLParser_Ucode8_0x0(Gfx *gfx)
 {
-    LOG_UCODE("DLParser_Ucode8_0x0");
 
     if( (gfx->words.w0) == 0 && (gfx->words.w1) )
     {
@@ -605,14 +605,13 @@ void DLParser_Ucode8_0x0(Gfx *gfx)
             if( __RSP.PCi < MAX_DL_STACK_SIZE-1 )
             {
                 __RSP.PCi++;
-                __RSP.PC[__RSP.PCi]        = newaddr+8; // Always skip the first 2 entries
+                __RSP.PC[__RSP.PCi]        = newaddr+8; /* Always skip the first 2 entries */
                 __RSP.countdown[__RSP.PCi] = MAX_DL_COUNT;
             }
         }
     }
     else
     {
-        LOG_UCODE("DLParser_Ucode8_0x0, skip 0x%08X, 0x%08x", (gfx->words.w0), (gfx->words.w1));
         __RSP.PC[__RSP.PCi] += 8;
     }
 }
@@ -627,7 +626,6 @@ uint32_t GSBlkAddrSaves[100][2];
 
 void DLParser_RS_Color_Buffer(Gfx *gfx)
 {
-    uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
     uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
 
     if( dwAddr > g_dwRamSize )
@@ -639,7 +637,6 @@ void DLParser_RS_Color_Buffer(Gfx *gfx)
     Rogue_Squadron_Vtx_Color_Cmd = (gfx->words.w0);
     Rogue_Squadron_Vtx_Color_Addr = dwAddr;
 
-    LOG_UCODE("Vtx_Color at PC=%08X: 0x%08x 0x%08x\n", dwPC-8, (gfx->words.w0), (gfx->words.w1));
 
     ProcessVertexData_Rogue_Squadron(Rogue_Squadron_Vtx_XYZ_Addr, Rogue_Squadron_Vtx_Color_Addr, Rogue_Squadron_Vtx_XYZ_Cmd, Rogue_Squadron_Vtx_Color_Cmd);
 
@@ -648,7 +645,6 @@ void DLParser_RS_Color_Buffer(Gfx *gfx)
 
 void DLParser_RS_Vtx_Buffer(Gfx *gfx)
 {
-    uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
     uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
     if( dwAddr > g_dwRamSize )
     {
@@ -656,7 +652,6 @@ void DLParser_RS_Vtx_Buffer(Gfx *gfx)
         dwAddr = (gfx->words.w1)&(g_dwRamSize-1);
     }
 
-    LOG_UCODE("Vtx_XYZ at PC=%08X: 0x%08x 0x%08x\n", dwPC-8, (gfx->words.w0), (gfx->words.w1));
     Rogue_Squadron_Vtx_XYZ_Cmd = (gfx->words.w0);
     Rogue_Squadron_Vtx_XYZ_Addr = dwAddr;
 }
@@ -664,14 +659,12 @@ void DLParser_RS_Vtx_Buffer(Gfx *gfx)
 
 void DLParser_RS_Block(Gfx *gfx)
 {
-    uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-    LOG_UCODE("ucode 0x80 at PC=%08X: 0x%08x 0x%08x\n", dwPC, (gfx->words.w0), (gfx->words.w1));
 }
 
 void DLParser_RS_MoveMem(Gfx *gfx)
 {
-    //uint32_t dwPC = __RSP.PC[__RSP.PCi];
-    //uint32_t cmd1 = ((dwPC)&0x00FFFFFF)|0x80000000;
+    /* uint32_t dwPC = __RSP.PC[__RSP.PCi]; */
+    /* uint32_t cmd1 = ((dwPC)&0x00FFFFFF)|0x80000000; */
     RSP_GBI1_MoveMem(gfx);
     __RSP.PC[__RSP.PCi] += 16;
 
@@ -679,14 +672,8 @@ void DLParser_RS_MoveMem(Gfx *gfx)
 
 void DLParser_RS_0xbe(Gfx *gfx)
 {
-   uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     uint32_t dwPC    = __RSP.PC[__RSP.PCi]-8;
-    LOG_UCODE("ucode %02X, skip 1", ((gfx->words.w0)>>24));
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
-    uint32_t dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC);
-    uint32_t dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4);
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x\n", dwPC, dwCmd2, dwCmd3);
     __RSP.PC[__RSP.PCi] += 8;
 
 }
@@ -697,7 +684,7 @@ void DLParser_Ucode8_EndDL(Gfx *gfx)
     RDP_GFX_PopDL();
 }
 
-void DLParser_Ucode8_DL(Gfx *gfx)   // DL Function Call
+void DLParser_Ucode8_DL(Gfx *gfx)   /* DL Function Call */
 {
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
 
@@ -731,9 +718,8 @@ void DLParser_Ucode8_DL(Gfx *gfx)   // DL Function Call
     }
 }
 
-void DLParser_Ucode8_JUMP(Gfx *gfx) // DL Function Call
+void DLParser_Ucode8_JUMP(Gfx *gfx) /* DL Function Call */
 {
-   uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     if( ((gfx->words.w0)&0x00FFFFFF) == 0 )
     {
 
@@ -745,84 +731,64 @@ void DLParser_Ucode8_JUMP(Gfx *gfx) // DL Function Call
             dwAddr = (gfx->words.w1)&(g_dwRamSize-1);
         }
 
-        __RSP.PC[__RSP.PCi] = dwAddr+8; // Jump to new address
+        __RSP.PC[__RSP.PCi] = dwAddr+8; /* Jump to new address */
     }
     else
     {
-        uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-        LOG_UCODE("ucode 0x07 at PC=%08X: 0x%08x 0x%08x\n", dwPC, (gfx->words.w0), (gfx->words.w1));
     }
 }
 
 void DLParser_Unknown_Skip1(Gfx *gfx)
 {
     uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-    LOG_UCODE("ucode %02X, skip 1", ((gfx->words.w0)>>24));
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x\n", dwPC, (gfx->words.w0), (gfx->words.w1));
     __RSP.PC[__RSP.PCi] += 8;
 }
 
 void DLParser_Unknown_Skip2(Gfx *gfx)
 {
     uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-    LOG_UCODE("ucode %02X, skip 2", ((gfx->words.w0)>>24));
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x\n", dwPC, (gfx->words.w0), (gfx->words.w1));
     __RSP.PC[__RSP.PCi] += 16;
 }
 
 void DLParser_Unknown_Skip3(Gfx *gfx)
 {
     uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-    LOG_UCODE("ucode %02X, skip 3", ((gfx->words.w0)>>24));
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x\n", dwPC, (gfx->words.w0), (gfx->words.w1));
     __RSP.PC[__RSP.PCi] += 24;
 }
 
 void DLParser_Unknown_Skip4(Gfx *gfx)
 {
     uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-    LOG_UCODE("ucode %02X, skip 4", ((gfx->words.w0)>>24));
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x", dwPC, (gfx->words.w0), (gfx->words.w1));
     dwPC+=8;
     gfx++;
-    LOG_UCODE("\tPC=%08X: 0x%08x 0x%08x\n", dwPC, (gfx->words.w0), (gfx->words.w1));
     __RSP.PC[__RSP.PCi] += 32;
 }
 
 void DLParser_Ucode8_0x05(Gfx *gfx)
 {
-    // Be careful, 0x05 is variable length ucode
+    /* Be careful, 0x05 is variable length ucode */
     /*
     0028E4E0: 05020088, 04D0000F - Reserved1
     0028E4E8: 6BDC0306, 00000000 - G_NOTHING
@@ -863,15 +829,13 @@ void DLParser_Ucode8_0xb5(Gfx *gfx)
 {
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
    uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-   LOG_UCODE("ucode 0xB5 at PC=%08X: 0x%08x 0x%08x\n", dwPC-8, (gfx->words.w0), (gfx->words.w1));
 
    uint32_t dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+8);
    uint32_t dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+12);
-   LOG_UCODE("     : 0x%08x 0x%08x\n", dwCmd2, dwCmd3);
 
-   //if( dwCmd2 == 0 && dwCmd3 == 0 )
+   /* if( dwCmd2 == 0 && dwCmd3 == 0 ) */
    {
-      DLParser_Ucode8_EndDL(gfx); // Check me
+      DLParser_Ucode8_EndDL(gfx); /* Check me */
       return;
    }
 
@@ -881,40 +845,44 @@ void DLParser_Ucode8_0xb5(Gfx *gfx)
 
    if( GSBlkAddrSaves[__RSP.PCi][0] == 0 || GSBlkAddrSaves[__RSP.PCi][1] == 0 )
    {
-      DLParser_Ucode8_EndDL(gfx); // Check me
+      DLParser_Ucode8_EndDL(gfx); /* Check me */
       return;
    }
 
    if( ((dwCmd2>>24)!=0x80 && (dwCmd2>>24)!=0x00 ) || ((dwCmd3>>24)!=0x80 && (dwCmd3>>24)!=0x00 ) )
    {
-      DLParser_Ucode8_EndDL(gfx); // Check me
+      DLParser_Ucode8_EndDL(gfx); /* Check me */
       return;
    }
 
    if( (dwCmd2>>24)!= (dwCmd3>>24) )
    {
-      DLParser_Ucode8_EndDL(gfx); // Check me
+      DLParser_Ucode8_EndDL(gfx); /* Check me */
       return;
    }
 
 
    if( (dwCmd2>>24)==0x80 && (dwCmd3>>24)==0x80 )
    {
+      uint32_t dwCmd7;
+      uint32_t dwCmd6;
+      uint32_t dwCmd5;
+      uint32_t dwCmd4;
       if( dwCmd2 < dwCmd3  )
       {
-         // All right, the next block is not ucode, but data
-         DLParser_Ucode8_EndDL(gfx); // Check me
+         /* All right, the next block is not ucode, but data */
+         DLParser_Ucode8_EndDL(gfx); /* Check me */
          return;
       }
 
-      uint32_t dwCmd4 = *(uint32_t *)(rdram_u8 + (dwCmd2&0x00FFFFFF));
-      uint32_t dwCmd5 = *(uint32_t *)(rdram_u8 + (dwCmd2&0x00FFFFFF)+4);
-      uint32_t dwCmd6 = *(uint32_t *)(rdram_u8 + (dwCmd3&0x00FFFFFF));
-      uint32_t dwCmd7 = *(uint32_t *)(rdram_u8 + (dwCmd3&0x00FFFFFF)+4);
+      dwCmd4 = *(uint32_t *)(rdram_u8 + (dwCmd2&0x00FFFFFF));
+      dwCmd5 = *(uint32_t *)(rdram_u8 + (dwCmd2&0x00FFFFFF)+4);
+      dwCmd6 = *(uint32_t *)(rdram_u8 + (dwCmd3&0x00FFFFFF));
+      dwCmd7 = *(uint32_t *)(rdram_u8 + (dwCmd3&0x00FFFFFF)+4);
       if( (dwCmd4>>24) != 0x80 || (dwCmd5>>24) != 0x80 || (dwCmd6>>24) != 0x80 || (dwCmd7>>24) != 0x80 || dwCmd4 < dwCmd5 || dwCmd6 < dwCmd7 )
       {
-         // All right, the next block is not ucode, but data
-         DLParser_Ucode8_EndDL(gfx); // Check me
+         /* All right, the next block is not ucode, but data */
+         DLParser_Ucode8_EndDL(gfx); /* Check me */
          return;
       }
 
@@ -923,7 +891,7 @@ void DLParser_Ucode8_0xb5(Gfx *gfx)
    }
    else if( (dwCmd2>>24)==0x00 && (dwCmd3>>24)==0x00 )
    {
-      DLParser_Ucode8_EndDL(gfx); // Check me
+      DLParser_Ucode8_EndDL(gfx); /* Check me */
       return;
    }
    else if( (dwCmd2>>24)==0x00 && (dwCmd3>>24)==0x00 )
@@ -932,8 +900,8 @@ void DLParser_Ucode8_0xb5(Gfx *gfx)
       dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+20);
       if( (dwCmd2>>24)==0x80 && (dwCmd3>>24)==0x80 && dwCmd2 < dwCmd3 )
       {
-         // All right, the next block is not ucode, but data
-         DLParser_Ucode8_EndDL(gfx); // Check me
+         /* All right, the next block is not ucode, but data */
+         DLParser_Ucode8_EndDL(gfx); /* Check me */
          return;
       }
       else
@@ -952,8 +920,6 @@ void DLParser_Ucode8_0xbc(Gfx *gfx)
     }
     else
     {
-        uint32_t dwPC = __RSP.PC[__RSP.PCi]-8;
-        LOG_UCODE("ucode 0xBC at PC=%08X: 0x%08x 0x%08x\n", dwPC, (gfx->words.w0), (gfx->words.w1));
     }
 }
 
@@ -985,8 +951,6 @@ void DLParser_Ucode8_0xbd(Gfx *gfx)
         return;
     }
 
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];
-    LOG_UCODE("ucode 0xbd at PC=%08X: 0x%08x 0x%08x\n", dwPC-8, (gfx->words.w0), (gfx->words.w1));
 }
 
 void DLParser_Ucode8_0xbf(Gfx *gfx)
@@ -1002,35 +966,50 @@ void DLParser_RDPHalf_1_0xb4_GoldenEye(Gfx *gfx)
    SP_Timing(RSP_GBI1_RDPHalf_1);
    if( ((gfx->words.w1)>>24) == 0xce )
    {
+      float yscale;
+      float xscale;
+      int y1;
+      int y0;
+      int x1;
+      int x0;
+      uint32_t color;
+      uint32_t a;
+      uint32_t b;
+      uint32_t g;
+      uint32_t r;
+      uint32_t dw9;
+      uint32_t dw8;
+      uint32_t dw1;
+      uint32_t dwPC;
       uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
       PrepareTextures();
       RiceRender_SetCombinerAndBlender();
 
-      uint32_t dwPC  = __RSP.PC[__RSP.PCi];       // This points to the next instruction
+      dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
 
-      //PD_LoadMatrix_0xb4(dwPC + 8*16 - 8);
+      /* PD_LoadMatrix_0xb4(dwPC + 8*16 - 8); */
 
-      uint32_t dw1   = *(uint32_t *)(rdram_u8 + dwPC+8*0+4);
-      uint32_t dw8   = *(uint32_t *)(rdram_u8 + dwPC+8*7+4);
-      uint32_t dw9   = *(uint32_t *)(rdram_u8 + dwPC+8*8+4);
+      dw1 = *(uint32_t *)(rdram_u8 + dwPC+8*0+4);
+      dw8 = *(uint32_t *)(rdram_u8 + dwPC+8*7+4);
+      dw9 = *(uint32_t *)(rdram_u8 + dwPC+8*8+4);
 
-      uint32_t r     = (dw8>>16)&0xFF;
-      uint32_t g     = (dw8    )&0xFF;
-      uint32_t b     = (dw9>>16)&0xFF;
-      uint32_t a     = (dw9    )&0xFF;
-      uint32_t color = COLOR_RGBA(r, g, b, a);
+      r = (dw8>>16)&0xFF;
+      g = (dw8    )&0xFF;
+      b = (dw9>>16)&0xFF;
+      a = (dw9    )&0xFF;
+      color = COLOR_RGBA(r, g, b, a);
 
-      //int x0 = 0;
-      //int x1 = gRDP.scissor.right;
-      int x0 = gRSP.nVPLeftN;
-      int x1 = gRSP.nVPRightN;
-      int y0 = int(dw1&0xFFFF)/4;
-      int y1 = int(dw1>>16)/4;
+      /* int x0 = 0; */
+      /* int x1 = gRDP.scissor.right; */
+      x0 = gRSP.nVPLeftN;
+      x1 = gRSP.nVPRightN;
+      y0 = (int)(dw1&0xFFFF)/4;
+      y1 = (int)(dw1>>16)/4;
 
-      float xscale = g_textures[0].m_pCTexture->m_dwWidth / (float)(x1-x0);
-      float yscale = g_textures[0].m_pCTexture->m_dwHeight / (float)(y1-y0);
-      //float fs0 = (short)(dw3&0xFFFF)/32768.0f*g_textures[0].m_pCTexture->m_dwWidth;
-      //float ft0 = (short)(dw3>>16)/32768.0f*256;
+      xscale = g_textures[0].m_pCTexture->m_dwWidth / (float)(x1-x0);
+      yscale = g_textures[0].m_pCTexture->m_dwHeight / (float)(y1-y0);
+      /* float fs0 = (short)(dw3&0xFFFF)/32768.0f*g_textures[0].m_pCTexture->m_dwWidth; */
+      /* float ft0 = (short)(dw3>>16)/32768.0f*256; */
       RiceRender_TexRect(x0, y0, x1, y1, 0, 0, xscale, yscale, true, color);
 
       __RSP.PC[__RSP.PCi] += 312;
@@ -1046,13 +1025,10 @@ void DLParser_RSP_DL_WorldDriver(Gfx *gfx)
         dwAddr &= (g_dwRamSize-1);
     }
 
-    LOG_UCODE("    WorldDriver DisplayList 0x%08x", dwAddr);
     __RSP.PCi++;
     __RSP.PC[__RSP.PCi]        = dwAddr;
     __RSP.countdown[__RSP.PCi] = MAX_DL_COUNT;
 
-    LOG_UCODE("Level=%d", __RSP.PCi+1);
-    LOG_UCODE("^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^");
 }
 
 void DLParser_RSP_Pop_DL_WorldDriver(Gfx *gfx)
@@ -1063,17 +1039,17 @@ void DLParser_RSP_Pop_DL_WorldDriver(Gfx *gfx)
 void DLParser_RSP_Last_Legion_0x80(Gfx *gfx)
 {
     __RSP.PC[__RSP.PCi] += 16;
-    LOG_UCODE("DLParser_RSP_Last_Legion_0x80");
 }
 
 void DLParser_RSP_Last_Legion_0x00(Gfx *gfx)
 {
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-   LOG_UCODE("DLParser_RSP_Last_Legion_0x00");
    __RSP.PC[__RSP.PCi] += 16;
 
    if( (gfx->words.w0) == 0 && (gfx->words.w1) )
    {
+      uint32_t pc2;
+      uint32_t pc1;
       uint32_t newaddr = RSPSegmentAddr((gfx->words.w1));
       if( newaddr >= g_dwRamSize )
       {
@@ -1081,14 +1057,14 @@ void DLParser_RSP_Last_Legion_0x00(Gfx *gfx)
          return;
       }
 
-      uint32_t pc1 = *(uint32_t *)(rdram_u8 + newaddr+8*1+4);
-      uint32_t pc2 = *(uint32_t *)(rdram_u8 + newaddr+8*4+4);
+      pc1 = *(uint32_t *)(rdram_u8 + newaddr+8*1+4);
+      pc2 = *(uint32_t *)(rdram_u8 + newaddr+8*4+4);
       pc1 = RSPSegmentAddr(pc1);
       pc2 = RSPSegmentAddr(pc2);
 
       if( pc1 && pc1 != 0xffffff && pc1 < g_dwRamSize)
       {
-         // Need to call both DL
+         /* Need to call both DL */
          __RSP.PCi++;
          __RSP.PC[__RSP.PCi] = pc1;
          __RSP.countdown[__RSP.PCi] = MAX_DL_COUNT;
@@ -1107,7 +1083,7 @@ void DLParser_RSP_Last_Legion_0x00(Gfx *gfx)
    }
    else
    {
-      // (gfx->words.w0) != 0
+      /* (gfx->words.w0) != 0 */
       RSP_RDP_Nothing(gfx);
       RDP_GFX_PopDL();
    }
@@ -1115,60 +1091,85 @@ void DLParser_RSP_Last_Legion_0x00(Gfx *gfx)
 
 void DLParser_TexRect_Last_Legion(Gfx *gfx)
 {
+   float t0v1;
+   float t0u1;
+   float t0v0;
+   float t0u0;
+   uint32_t cycletype;
+   float fDTDY;
+   float fDSDX;
+   float fT0;
+   float fS0;
+   uint32_t curTile;
+   short s16DTDY;
+   short s16DSDX;
+   uint16_t uDTDY;
+   uint16_t uDSDX;
+   short s16T;
+   short s16S;
+   uint16_t uT;
+   uint16_t uS;
+   uint32_t dwYL;
+   uint32_t dwXL;
+   uint32_t tileno;
+   uint32_t dwYH;
+   uint32_t dwXH;
+   uint32_t dwCmd3;
+   uint32_t dwCmd2;
+   uint32_t dwPC;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     if( !status.bCIBufferIsRendered )
         RiceFB_ActiveTextureBuffer();
 
     status.primitiveType = PRIM_TEXTRECT;
 
-    // This command used 128bits, and not 64 bits. This means that we have to look one 
-    // Command ahead in the buffer, and update the PC.
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];       // This points to the next instruction
-    uint32_t dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC);
-    uint32_t dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4);
+    /* This command used 128bits, and not 64 bits. This means that we have to look one */
+    /* Command ahead in the buffer, and update the PC. */
+    dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
+    dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC);
+    dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4);
 
     __RSP.PC[__RSP.PCi] += 8;
 
 
-    LOG_UCODE("0x%08x: %08x %08x", dwPC, *(uint32_t *)(rdram_u8 + dwPC+0), *(uint32_t *)(rdram_u8 + dwPC+4));
 
-    uint32_t dwXH     = (((gfx->words.w0)>>12)&0x0FFF)/4;
-    uint32_t dwYH     = (((gfx->words.w0)    )&0x0FFF)/4;
-    uint32_t tileno   = ((gfx->words.w1)>>24)&0x07;
-    uint32_t dwXL     = (((gfx->words.w1)>>12)&0x0FFF)/4;
-    uint32_t dwYL     = (((gfx->words.w1)    )&0x0FFF)/4;
+    dwXH = (((gfx->words.w0)>>12)&0x0FFF)/4;
+    dwYH = (((gfx->words.w0)    )&0x0FFF)/4;
+    tileno = ((gfx->words.w1)>>24)&0x07;
+    dwXL = (((gfx->words.w1)>>12)&0x0FFF)/4;
+    dwYL = (((gfx->words.w1)    )&0x0FFF)/4;
 
 
     if( (int)dwXL >= gRDP.scissor.right || (int)dwYL >= gRDP.scissor.bottom || (int)dwXH < gRDP.scissor.left || (int)dwYH < gRDP.scissor.top )
     {
-        // Clipping
+        /* Clipping */
         return;
     }
 
-    uint16_t uS  = (uint16_t)(  dwCmd2>>16)&0xFFFF;
-    uint16_t uT  = (uint16_t)(  dwCmd2    )&0xFFFF;
-    short s16S = *(short*)(&uS);
-    short s16T = *(short*)(&uT);
+    uS = (uint16_t)(  dwCmd2>>16)&0xFFFF;
+    uT = (uint16_t)(  dwCmd2    )&0xFFFF;
+    s16S = *(short*)(&uS);
+    s16T = *(short*)(&uT);
 
-    uint16_t uDSDX   = (uint16_t)((  dwCmd3>>16)&0xFFFF);
-    uint16_t uDTDY   = (uint16_t)((  dwCmd3    )&0xFFFF);
-    short s16DSDX  = *(short*)(&uDSDX);
-    short s16DTDY  = *(short*)(&uDTDY);
+    uDSDX = (uint16_t)((  dwCmd3>>16)&0xFFFF);
+    uDTDY = (uint16_t)((  dwCmd3    )&0xFFFF);
+    s16DSDX = *(short*)(&uDSDX);
+    s16DTDY = *(short*)(&uDTDY);
 
-    uint32_t curTile = gRSP.curTile;
+    curTile = gRSP.curTile;
     ForceMainTextureIndex(tileno);
 
-    float fS0 = s16S / 32.0f;
-    float fT0 = s16T / 32.0f;
+    fS0 = s16S / 32.0f;
+    fT0 = s16T / 32.0f;
 
-    float fDSDX = s16DSDX / 1024.0f;
-    float fDTDY = s16DTDY / 1024.0f;
+    fDSDX = s16DSDX / 1024.0f;
+    fDTDY = s16DTDY / 1024.0f;
 
-    uint32_t cycletype = gRDP.otherMode.cycle_type;
+    cycletype = gRDP.otherMode.cycle_type;
 
     if (cycletype == G_CYC_COPY)
     {
-        fDSDX /= 4.0f;  // In copy mode 4 pixels are copied at once.
+        fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
         dwXH++;
         dwYH++;
     }
@@ -1181,34 +1182,28 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
     if( fDSDX == 0 )  fDSDX = 1;
     if( fDTDY == 0 )  fDTDY = 1;
 
-    float fS1 = fS0 + (fDSDX * (dwXH - dwXL));
-    float fT1 = fT0 + (fDTDY * (dwYH - dwYL));
 
-    LOG_UCODE("    Tile:%d Screen(%d,%d) -> (%d,%d)", tileno, dwXL, dwYL, dwXH, dwYH);
-    LOG_UCODE("           Tex:(%#5f,%#5f) -> (%#5f,%#5f) (DSDX:%#5f DTDY:%#5f)",
-        fS0, fT0, fS1, fT1, fDSDX, fDTDY);
-    LOG_UCODE("");
 
-    float t0u0 = (fS0-gRDP.tilesinfo[tileno].hilite_sl) * gRDP.tilesinfo[tileno].fShiftScaleS;
-    float t0v0 = (fT0-gRDP.tilesinfo[tileno].hilite_tl) * gRDP.tilesinfo[tileno].fShiftScaleT;
-    float t0u1 = t0u0 + (fDSDX * (dwXH - dwXL))*gRDP.tilesinfo[tileno].fShiftScaleS;
-    float t0v1 = t0v0 + (fDTDY * (dwYH - dwYL))*gRDP.tilesinfo[tileno].fShiftScaleT;
+    t0u0 = (fS0-gRDP.tilesinfo[tileno].hilite_sl) * gRDP.tilesinfo[tileno].fShiftScaleS;
+    t0v0 = (fT0-gRDP.tilesinfo[tileno].hilite_tl) * gRDP.tilesinfo[tileno].fShiftScaleT;
+    t0u1 = t0u0 + (fDSDX * (dwXH - dwXL))*gRDP.tilesinfo[tileno].fShiftScaleS;
+    t0v1 = t0v0 + (fDTDY * (dwYH - dwYL))*gRDP.tilesinfo[tileno].fShiftScaleT;
 
     if( dwXL==0 && dwYL==0 && dwXH==windowSetting.fViWidth-1 && dwYH==windowSetting.fViHeight-1 &&
         t0u0 == 0 && t0v0==0 && t0u1==0 && t0v1==0 )
     {
-        //Using TextRect to clear the screen
+        /* Using TextRect to clear the screen */
     }
     else
     {
-        if( status.bHandleN64RenderTexture && //status.bDirectWriteIntoRDRAM && 
+        if( status.bHandleN64RenderTexture && /* status.bDirectWriteIntoRDRAM && */
             g_pRenderTextureInfo->CI_Info.dwFormat == gDP.tiles[tileno].format && 
             g_pRenderTextureInfo->CI_Info.dwSize == gDP.tiles[tileno].size && 
             gDP.tiles[tileno].format == G_IM_FMT_CI && gDP.tiles[tileno].size == G_IM_SIZ_8b )
         {
             if( options.enableHackForGames == HACK_FOR_YOSHI )
             {
-                // Hack for Yoshi background image
+                /* Hack for Yoshi background image */
                 PrepareTextures();
                 TexRectToFrameBuffer_8b(dwXL, dwYL, dwXH, dwYH, t0u0, t0v0, t0u1, t0v1, tileno);
             }

@@ -31,7 +31,7 @@ typedef struct _COORDRECT
    int x1,y1;
    int x2,y2;
 } COORDRECT;
-#define COLOR_RGBA(r,g,b,a) (((r&0xFF)<<16) | ((g&0xFF)<<8) | ((b&0xFF)<<0) | ((a&0xFF)<<24))
+#define COLOR_RGBA(r,g,b,a) ((((uint32_t)(r)&0xFF)<<16) | (((uint32_t)(g)&0xFF)<<8) | ((uint32_t)(b)&0xFF) | (((uint32_t)(a)&0xFF)<<24))
 #define SURFFMT_A8R8G8B8 21
 
 #define RGBA_GETALPHA(rgb)      ((rgb) >> 24)

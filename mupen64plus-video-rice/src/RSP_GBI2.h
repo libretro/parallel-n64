@@ -54,34 +54,35 @@ void RSP_GBI2_EndDL(Gfx *gfx)
 
 void RSP_GBI2_CullDL(Gfx *gfx)
 {
+    uint32_t i;
+    uint32_t dwVLast;
+    uint32_t dwVFirst;
     SP_Timing(RSP_GBI1_CullDL);
 
     if( g_curRomInfo.bDisableCulling )
-        return; //Disable Culling
+        return; /* Disable Culling */
 
-    uint32_t dwVFirst = (((gfx->words.w0)) & 0xfff) / gRSP.vertexMult;
-    uint32_t dwVLast  = (((gfx->words.w1)) & 0xfff) / gRSP.vertexMult;
+    dwVFirst = (((gfx->words.w0)) & 0xfff) / gRSP.vertexMult;
+    dwVLast = (((gfx->words.w1)) & 0xfff) / gRSP.vertexMult;
 
-    // Mask into range
+    /* Mask into range */
     dwVFirst &= 0x1f;
     dwVLast &= 0x1f;
 
     if( dwVLast < dwVFirst ) return;
     if( !gRSP.bRejectVtx )   return;
 
-    for (uint32_t i = dwVFirst; i <= dwVLast; i++)
+    for (i = dwVFirst; i <= dwVLast; i++)
     {
-        //if (g_dwVtxFlags[i] == 0)
+        /* if (g_dwVtxFlags[i] == 0) */
         if (g_clipFlag[i] == 0)
         {
-            LOG_UCODE("    Vertex %d is visible, returning", i);
             return;
         }
     }
 
     status.dwNumDListsCulled++;
 
-    LOG_UCODE("    No vertices were visible, culling");
 
     RDP_GFX_PopDL();
 }
@@ -121,7 +122,7 @@ void RSP_GBI2_MoveWord(Gfx *gfx)
     case G_MW_SEGMENT:
         {
             uint32_t dwSeg       = gfx->gbi2moveword.offset / 4;
-            uint32_t dwAddr      = gfx->gbi2moveword.value & 0x00FFFFFF;           // Hack - convert to physical
+            uint32_t dwAddr      = gfx->gbi2moveword.value & 0x00FFFFFF;           /* Hack - convert to physical */
 
             gSP.segment[dwSeg] = dwAddr;
         }
@@ -140,7 +141,7 @@ void RSP_GBI2_MoveWord(Gfx *gfx)
 
             if( fMult <= 0 || fMax < 0 )
             {
-                // Hack
+                /* Hack */
                 fMin = 996;
                 fMax = 1000;
                 fMult = 0;
@@ -176,11 +177,9 @@ void RSP_GBI2_MoveWord(Gfx *gfx)
         break;
 
     case G_MW_PERSPNORM:
-        LOG_UCODE("     RSP_MOVE_WORD_PERSPNORM 0x%04x", (short)gfx->words.w1);
         break;
 
     case G_MW_POINTS:
-        LOG_UCODE("     2nd cmd of Force Matrix");
         break;
 
     default:
@@ -192,18 +191,21 @@ void RSP_GBI2_Tri1(Gfx *gfx)
 {
     if( gfx->words.w0 == 0x05000017 && gfx->gbi2tri1.flag == 0x80 )
     {
-        // The ObjLoadTxtr / Tlut cmd for Evangelion.v64
+        /* The ObjLoadTxtr / Tlut cmd for Evangelion.v64 */
         RSP_S2DEX_SPObjLoadTxtr(gfx);
         DebuggerAppendMsg("Fix me, SPObjLoadTxtr as RSP_GBI2_Tri2");
     }
     else
     {
+        uint32_t dwPC;
+        bool bTexturesAreEnabled;
+        bool bTrisAdded;
         status.primitiveType = PRIM_TRI1;
-        bool bTrisAdded = false;
-        bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
+        bTrisAdded = false;
+        bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
-        // While the next command pair is Tri1, add vertices
-        uint32_t dwPC = __RSP.PC[__RSP.PCi];
+        /* While the next command pair is Tri1, add vertices */
+        dwPC = __RSP.PC[__RSP.PCi];
 
         do
         {
@@ -243,18 +245,21 @@ void RSP_GBI2_Tri2(Gfx *gfx)
 {
     if( gfx->words.w0 == 0x0600002f && gfx->gbi2tri2.flag == 0x80 )
     {
-        // The ObjTxSprite cmd for Evangelion.v64
+        /* The ObjTxSprite cmd for Evangelion.v64 */
         RSP_S2DEX_SPObjLoadTxSprite(gfx);
         DebuggerAppendMsg("Fix me, SPObjLoadTxSprite as RSP_GBI2_Tri2");
     }
     else
     {
+        bool bTexturesAreEnabled;
+        uint32_t dwPC;
+        bool bTrisAdded;
         status.primitiveType = PRIM_TRI2;
-        bool bTrisAdded = false;
+        bTrisAdded = false;
 
-        // While the next command pair is Tri2, add vertices
-        uint32_t dwPC = __RSP.PC[__RSP.PCi];
-        bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
+        /* While the next command pair is Tri2, add vertices */
+        dwPC = __RSP.PC[__RSP.PCi];
+        bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
         do {
             uint32_t dwV2 = gfx->gbi2tri2.v2;
@@ -265,7 +270,7 @@ void RSP_GBI2_Tri2(Gfx *gfx)
             uint32_t dwV4 = gfx->gbi2tri2.v4;
             uint32_t dwV3 = gfx->gbi2tri2.v3;
 
-            // Do first tri
+            /* Do first tri */
             if (IsTriangleVisible(dwV0, dwV1, dwV2))
             {
                 DEBUG_DUMP_VERTEXES("ZeldaTri2 1/2", dwV0, dwV1, dwV2);
@@ -284,7 +289,7 @@ void RSP_GBI2_Tri2(Gfx *gfx)
                 PrepareTriangle(dwV0, dwV1, dwV2);
             }
 
-            // Do second tri
+            /* Do second tri */
             if (IsTriangleVisible(dwV3, dwV4, dwV5))
             {
                 DEBUG_DUMP_VERTEXES("ZeldaTri2 2/2", dwV3, dwV4, dwV5);
@@ -306,7 +311,7 @@ void RSP_GBI2_Tri2(Gfx *gfx)
             gfx++;
             dwPC += 8;
 
-        } while ( gfx->words.cmd == (uint8_t)RSP_ZELDATRI2 );//&& status.dwNumTrisRendered < 50);
+        } while ( gfx->words.cmd == (uint8_t)RSP_ZELDATRI2 );/* && status.dwNumTrisRendered < 50); */
 
 
         __RSP.PC[__RSP.PCi] = dwPC-8;
@@ -320,15 +325,17 @@ void RSP_GBI2_Line3D(Gfx *gfx)
 {
     if( gfx->words.w0 == 0x0700002f && (gfx->words.w1>>24) == 0x80 )
     {
-        // The ObjTxSprite cmd for Evangelion.v64
+        /* The ObjTxSprite cmd for Evangelion.v64 */
         RSP_S2DEX_SPObjLoadTxRect(gfx);
     }
     else
     {
+        bool bTrisAdded;
+        uint32_t dwPC;
         status.primitiveType = PRIM_TRI3;
-        uint32_t dwPC        = __RSP.PC[__RSP.PCi];
+        dwPC = __RSP.PC[__RSP.PCi];
 
-        bool bTrisAdded = false;
+        bTrisAdded = false;
 
         do {
             uint32_t dwV0 = gfx->gbi2line3d.v0/gRSP.vertexMult;
@@ -339,7 +346,7 @@ void RSP_GBI2_Line3D(Gfx *gfx)
             uint32_t dwV4 = gfx->gbi2line3d.v4/gRSP.vertexMult;
             uint32_t dwV5 = gfx->gbi2line3d.v5/gRSP.vertexMult;
 
-            // Do first tri
+            /* Do first tri */
             if (IsTriangleVisible(dwV0, dwV1, dwV2))
             {
                 DEBUG_DUMP_VERTEXES("ZeldaTri3 1/2", dwV0, dwV1, dwV2);
@@ -356,7 +363,7 @@ void RSP_GBI2_Line3D(Gfx *gfx)
                 PrepareTriangle(dwV0, dwV1, dwV2);
             }
 
-            // Do second tri
+            /* Do second tri */
             if (IsTriangleVisible(dwV3, dwV4, dwV5))
             {
                 if (!bTrisAdded && (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled))
@@ -387,10 +394,12 @@ void RSP_GBI2_Line3D(Gfx *gfx)
 
 void RSP_GBI2_Texture(Gfx *gfx)
 {
+    float fTextureScaleT;
+    float fTextureScaleS;
     SP_Timing(RSP_GBI1_Texture);
 
-    float fTextureScaleS = (float)(gfx->texture.scaleS) / (65536.0f * 32.0f);
-    float fTextureScaleT = (float)(gfx->texture.scaleT) / (65536.0f * 32.0f);
+    fTextureScaleS = (float)(gfx->texture.scaleS) / (65536.0f * 32.0f);
+    fTextureScaleT = (float)(gfx->texture.scaleT) / (65536.0f * 32.0f);
 
     if( (((gfx->words.w1)>>16)&0xFFFF) == 0xFFFF )
         fTextureScaleS = 1/32.0f;
@@ -440,11 +449,7 @@ void RSP_GBI2_PopMtx(Gfx *gfx)
 
    SP_Timing(RSP_GBI1_PopMtx);
 
-   uint8_t nCommand = (uint8_t)(gfx->words.w0 & 0xFF);
 
-   LOG_UCODE("        PopMtx: 0x%02x (%s)",
-         nCommand, 
-         (nCommand & G_MTX_PROJECTION) ? "Projection" : "ModelView");
 
 
    /*  if (nCommand & G_MTX_PROJECTION)
@@ -459,7 +464,7 @@ void RSP_GBI2_PopMtx(Gfx *gfx)
 }
 
 
-#define RSP_ZELDA_ZBUFFER             0x00000001      // Guess
+#define RSP_ZELDA_ZBUFFER             0x00000001      /* Guess */
 #define RSP_ZELDA_CULL_BACK           0x00000200
 #define RSP_ZELDA_CULL_FRONT          0x00000400
 #define RSP_ZELDA_FOG                 0x00010000
@@ -470,23 +475,31 @@ void RSP_GBI2_PopMtx(Gfx *gfx)
 
 void RSP_GBI2_GeometryMode(Gfx *gfx)
 {
+    bool bZBuffer;
+    bool bLighting;
+    bool bTextureGen;
+    bool bFog;
+    bool bCullBack;
+    bool bCullFront;
+    uint32_t dwOr;
+    uint32_t dwAnd;
     SP_Timing(RSP_GBI2_GeometryMode);
 
-    uint32_t dwAnd = ((gfx->words.w0)) & 0x00FFFFFF;
-    uint32_t dwOr  = ((gfx->words.w1)) & 0x00FFFFFF;
+    dwAnd = ((gfx->words.w0)) & 0x00FFFFFF;
+    dwOr = ((gfx->words.w1)) & 0x00FFFFFF;
 
     gSP.geometryMode &= dwAnd;
     gSP.geometryMode |= dwOr;
 
 
-    bool bCullFront     = (gSP.geometryMode & RSP_ZELDA_CULL_FRONT) ? true : false;
-    bool bCullBack      = (gSP.geometryMode & RSP_ZELDA_CULL_BACK) ? true : false;
+    bCullFront = (gSP.geometryMode & RSP_ZELDA_CULL_FRONT) ? true : false;
+    bCullBack = (gSP.geometryMode & RSP_ZELDA_CULL_BACK) ? true : false;
     
-    bool bFog           = (gSP.geometryMode & RSP_ZELDA_FOG) ? true : false;
-    bool bTextureGen    = (gSP.geometryMode & RSP_ZELDA_TEXTURE_GEN) ? true : false;
+    bFog = (gSP.geometryMode & RSP_ZELDA_FOG) ? true : false;
+    bTextureGen = (gSP.geometryMode & RSP_ZELDA_TEXTURE_GEN) ? true : false;
 
-    bool bLighting      = (gSP.geometryMode & RSP_ZELDA_LIGHTING) ? true : false;
-    bool bZBuffer       = (gSP.geometryMode & RSP_ZELDA_ZBUFFER)  ? true : false; 
+    bLighting = (gSP.geometryMode & RSP_ZELDA_LIGHTING) ? true : false;
+    bZBuffer = (gSP.geometryMode & RSP_ZELDA_ZBUFFER)  ? true : false;
 
     RiceGL_SetCullMode(bCullFront, bCullBack);
     
@@ -503,10 +516,11 @@ extern uint32_t dwConkerVtxZAddr;
 
 void RSP_GBI2_Mtx(Gfx *gfx)
 {   
+    uint32_t addr;
     SP_Timing(RSP_GBI0_Mtx);
-    dwConkerVtxZAddr = 0;   // For Conker BFD
+    dwConkerVtxZAddr = 0;   /* For Conker BFD */
 
-    uint32_t addr = RSPSegmentAddr((gfx->gbi2matrix.addr));
+    addr = RSPSegmentAddr((gfx->gbi2matrix.addr));
 
     if( gfx->gbi2matrix.param == 0 && gfx->gbi2matrix.len == 0 )
     {
@@ -522,7 +536,7 @@ void RSP_GBI2_Mtx(Gfx *gfx)
 
     LoadMatrix(addr);
 
-    // So far only Extreme-G seems to Push/Pop projection matrices  
+    /* So far only Extreme-G seems to Push/Pop projection matrices */
     if (gfx->gbi2matrix.projection)
         RiceRender_SetProjection(&matToLoad, gfx->gbi2matrix.nopush==0, gfx->gbi2matrix.load);
     else
@@ -542,13 +556,15 @@ void RSP_GBI2_Mtx(Gfx *gfx)
 
 void RSP_GBI2_MoveMem(Gfx *gfx)
 {
+   uint32_t type;
+   uint32_t addr;
    SP_Timing(RSP_GBI1_MoveMem);
 
-   uint32_t addr = RSPSegmentAddr((gfx->words.w1));
-   uint32_t type    = ((gfx->words.w0)     ) & 0xFE;
+   addr = RSPSegmentAddr((gfx->words.w1));
+   type = ((gfx->words.w0)     ) & 0xFE;
 
-   //uint32_t dwLen = ((gfx->words.w0) >> 16) & 0xFF;
-   //uint32_t dwOffset = ((gfx->words.w0) >> 8) & 0xFFFF;
+   /* uint32_t dwLen = ((gfx->words.w0) >> 16) & 0xFF; */
+   /* uint32_t dwOffset = ((gfx->words.w0) >> 8) & 0xFFFF; */
 
    switch (type)
    {
@@ -557,30 +573,19 @@ void RSP_GBI2_MoveMem(Gfx *gfx)
          break;
       case RSP_GBI2_MV_MEM__LIGHT:
          {
-            int8_t *rdram_s8 = (int8_t*)gfx_info.RDRAM;
             uint32_t dwOffset2 = ((gfx->words.w0) >> 5) & 0x3FFF;
             switch (dwOffset2)
             {
                case 0x00:
                   {
-                     int8_t * pcBase = rdram_s8 + addr;
-                     LOG_UCODE("    RSP_GBI1_MV_MEM_LOOKATX %f %f %f",
-                           (float)pcBase[8 ^ 0x3],
-                           (float)pcBase[9 ^ 0x3],
-                           (float)pcBase[10 ^ 0x3]);
 
                   }
                   break;
                case 0x18:
                   {
-                     int8_t * pcBase = rdram_s8 + addr;
-                     LOG_UCODE("    RSP_GBI1_MV_MEM_LOOKATY %f %f %f",
-                           (float)pcBase[8 ^ 0x3],
-                           (float)pcBase[9 ^ 0x3],
-                           (float)pcBase[10 ^ 0x3]);
                   }
                   break;
-               default:        //0x30/48/60
+               default:        /* 0x30/48/60 */
                   {
                      uint32_t dwLight = (dwOffset2 - 0x30)/0x18;
                      ricegSPLight(addr, dwLight);
@@ -591,7 +596,6 @@ void RSP_GBI2_MoveMem(Gfx *gfx)
 
          }
       case RSP_GBI2_MV_MEM__MATRIX:
-         LOG_UCODE("Force Matrix: addr=%08X", addr);
          RSP_GFX_Force_Matrix(addr);
          break;
       case G_MVO_L0:
@@ -602,20 +606,17 @@ void RSP_GBI2_MoveMem(Gfx *gfx)
       case G_MVO_L5:
       case G_MVO_L6:
       case G_MVO_L7:
-         LOG_UCODE("Zelda Move Light");
          RDP_NOIMPL_WARN("Zelda Move Light");
          break;
 
       case RSP_GBI2_MV_MEM__POINT:
-         LOG_UCODE("Zelda Move Point");
-         void RDP_NOIMPL_WARN(const char* op);
          RDP_NOIMPL_WARN("Zelda Move Point");
          break;
 
       case G_MVO_LOOKATX:
          if( (gfx->words.w0) == 0xDC170000 && ((gfx->words.w1)&0xFF000000) == 0x80000000 )
          {
-            // Ucode for Evangelion.v64, the ObjMatrix cmd
+            /* Ucode for Evangelion.v64, the ObjMatrix cmd */
             RSP_S2DEX_OBJ_MOVEMEM(gfx);
          }
          break;
@@ -629,7 +630,6 @@ void RSP_GBI2_MoveMem(Gfx *gfx)
             break;
          }
       default:
-         LOG_UCODE("ZeldaMoveMem Type: Unknown");
          RSP_RDP_NOIMPL("Unknown ZeldaMoveMem Type, type=0x%X, Addr=%08X", type, addr);
          break;
    }
@@ -637,10 +637,12 @@ void RSP_GBI2_MoveMem(Gfx *gfx)
 
 void RSP_GBI2_DL(Gfx *gfx)
 {
+    uint32_t dwAddr;
+    uint32_t dwPush;
     SP_Timing(RSP_GBI0_DL);
 
-    uint32_t dwPush = ((gfx->words.w0) >> 16) & 0xFF;
-    uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
+    dwPush = ((gfx->words.w0) >> 16) & 0xFF;
+    dwAddr = RSPSegmentAddr((gfx->words.w1));
 
     if( dwAddr > g_dwRamSize )
     {
@@ -651,17 +653,15 @@ void RSP_GBI2_DL(Gfx *gfx)
     switch (dwPush)
     {
        case G_DL_PUSH:
-          LOG_UCODE("    Pushing ZeldaDisplayList 0x%08x", dwAddr);
           __RSP.PCi++;
           __RSP.PC[__RSP.PCi]        = dwAddr;
           __RSP.countdown[__RSP.PCi] = MAX_DL_COUNT;
 
           break;
        case G_DL_NOPUSH:
-          LOG_UCODE("    Jumping to ZeldaDisplayList 0x%08x", dwAddr);
-          if( __RSP.PC[__RSP.PCi] == dwAddr+8 )    //Is this a loop
+          if( __RSP.PC[__RSP.PCi] == dwAddr+8 )    /* Is this a loop */
           {
-             //Hack for Gauntlet Legends
+             /* Hack for Gauntlet Legends */
              __RSP.PC[__RSP.PCi] = dwAddr+8;
           }
           else
@@ -674,20 +674,25 @@ void RSP_GBI2_DL(Gfx *gfx)
 
 void RSP_GBI2_SetOtherModeL(Gfx *gfx)
 {
+    Gfx tempgfx;
+    uint32_t modeL;
+    uint32_t dwMask;
+    uint32_t dwData;
+    uint32_t dwLength;
+    uint32_t dwShift;
     SP_Timing(RSP_GBI1_SetOtherModeL);
 
-    uint32_t dwShift = ((gfx->words.w0)>>8)&0xFF;
-    uint32_t dwLength= ((gfx->words.w0)   )&0xFF;
-    uint32_t dwData  = (gfx->words.w1);
+    dwShift = ((gfx->words.w0)>>8)&0xFF;
+    dwLength = ((gfx->words.w0)   )&0xFF;
+    dwData = (gfx->words.w1);
 
-    // Mask is constructed slightly differently
-    uint32_t dwMask = (uint32_t)((int32_t)(0x80000000)>>dwLength)>>dwShift;
+    /* Mask is constructed slightly differently */
+    dwMask = (uint32_t)((int32_t)(0x80000000)>>dwLength)>>dwShift;
     dwData &= dwMask;
 
-    uint32_t modeL = gDP.otherMode.l;
+    modeL = gDP.otherMode.l;
     modeL = (modeL&(~dwMask)) | dwData;
 
-    Gfx tempgfx;
     tempgfx.words.w0 = gDP.otherMode.h;
     tempgfx.words.w1 = modeL;
     DLParser_RDPSetOtherMode(&tempgfx );
@@ -696,17 +701,22 @@ void RSP_GBI2_SetOtherModeL(Gfx *gfx)
 
 void RSP_GBI2_SetOtherModeH(Gfx *gfx)
 {
+    Gfx tempgfx;
+    uint32_t dwModeH;
+    uint32_t dwMask2;
+    uint32_t dwData;
+    uint32_t dwShift;
+    uint32_t dwLength;
     SP_Timing(RSP_GBI1_SetOtherModeH);
 
-    uint32_t dwLength= (((gfx->words.w0))&0xFF)+1;
-    uint32_t dwShift = 32 - (((gfx->words.w0)>>8)&0xFF) - dwLength;
-    uint32_t dwData  = (gfx->words.w1);
+    dwLength = (((gfx->words.w0))&0xFF)+1;
+    dwShift = 32 - (((gfx->words.w0)>>8)&0xFF) - dwLength;
+    dwData = (gfx->words.w1);
 
-    uint32_t dwMask2 = ((1<<dwLength)-1)<<dwShift;
-    uint32_t dwModeH = gDP.otherMode.h;
+    dwMask2 = ((1<<dwLength)-1)<<dwShift;
+    dwModeH = gDP.otherMode.h;
     dwModeH = (dwModeH&(~dwMask2)) | dwData;
 
-    Gfx tempgfx;
     tempgfx.words.w0 = dwModeH;
     tempgfx.words.w1 = gDP.otherMode.l;
     DLParser_RDPSetOtherMode(&tempgfx );

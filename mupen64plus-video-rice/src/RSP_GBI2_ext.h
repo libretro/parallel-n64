@@ -17,14 +17,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
-// Some new GBI2 extension ucodes
+/* Some new GBI2 extension ucodes */
 void RSP_GBI2_DL_Count(Gfx *gfx)
 {
+    uint32_t dwAddr;
     SP_Timing(DP_Minimal);
     DP_Timing(DP_Minimal);
 
-    // This cmd is likely to execute number of ucode at the given address
-    uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
+    /* This cmd is likely to execute number of ucode at the given address */
+    dwAddr = RSPSegmentAddr((gfx->words.w1));
     {
         __RSP.PCi++;
         __RSP.PC[__RSP.PCi]        = dwAddr;
@@ -37,7 +38,7 @@ void RSP_GBI2_0x8(Gfx *gfx)
 {
     if( ((gfx->words.w0)&0x00FFFFFF) == 0x2F && ((gfx->words.w1)&0xFF000000) == 0x80000000 )
     {
-        // V-Rally 64
+        /* V-Rally 64 */
         RSP_S2DEX_SPObjLoadTxRectR(gfx);
     }
     else

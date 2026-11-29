@@ -29,15 +29,16 @@ void RSP_GBI1_SpNoop(Gfx *gfx)
     {
         RSP_RDP_NOIMPL("Double SPNOOP, Skip remain ucodes, PC=%08X, Cmd1=%08X", __RSP.PC[__RSP.PCi], gfx->words.w1);
         RDP_GFX_PopDL();
-        //if( gRSP.ucode < 17 ) TriggerDPInterrupt();
+        /* if( gRSP.ucode < 17 ) TriggerDPInterrupt(); */
     }
 }
 
 void RSP_GBI0_Mtx(Gfx *gfx)
 {   
+    uint32_t addr;
     SP_Timing(RSP_GBI0_Mtx);
 
-    uint32_t addr = RSPSegmentAddr((gfx->gbi0matrix.addr));
+    addr = RSPSegmentAddr((gfx->gbi0matrix.addr));
 
     if (addr + 64 > g_dwRamSize)
         return;
@@ -60,11 +61,12 @@ void RSP_GBI1_Reserved(Gfx *gfx)
 
 void RSP_GBI1_MoveMem(Gfx *gfx)
 {
+    uint32_t addr;
+    uint32_t type;
     SP_Timing(RSP_GBI1_MoveMem);
 
-    uint32_t type      = ((gfx->words.w0)>>16)&0xFF;
-    uint32_t dwLength  = ((gfx->words.w0))&0xFFFF;
-    uint32_t addr      = RSPSegmentAddr((gfx->words.w1));
+    type = ((gfx->words.w0)>>16)&0xFF;
+    addr = RSPSegmentAddr((gfx->words.w1));
 
     switch (type) 
     {
@@ -107,11 +109,14 @@ void RSP_GBI1_MoveMem(Gfx *gfx)
 
 void RSP_GBI0_Vtx(Gfx *gfx)
 {
+    uint32_t addr;
+    int v0;
+    int n;
     SP_Timing(RSP_GBI0_Vtx);
 
-    int n = gfx->gbi0vtx.n + 1;
-    int v0 = gfx->gbi0vtx.v0;
-    uint32_t addr = RSPSegmentAddr((gfx->gbi0vtx.addr));
+    n = gfx->gbi0vtx.n + 1;
+    v0 = gfx->gbi0vtx.v0;
+    addr = RSPSegmentAddr((gfx->gbi0vtx.addr));
 
     if ((v0 + n) > 80)
     {
@@ -119,7 +124,7 @@ void RSP_GBI0_Vtx(Gfx *gfx)
         n = 32 - v0;
     }
 
-    // Check that address is valid...
+    /* Check that address is valid... */
     if ((addr + n*16) > g_dwRamSize)
     {
         TRACE1("Vertex Data: Address out of range (0x%08x)", addr);
@@ -135,9 +140,10 @@ void RSP_GBI0_Vtx(Gfx *gfx)
 
 void RSP_GBI0_DL(Gfx *gfx)
 {
+    uint32_t addr;
     SP_Timing(RSP_GBI0_DL);
 
-    uint32_t addr = RSPSegmentAddr((gfx->gbi0dlist.addr)) & (g_dwRamSize-1);
+    addr = RSPSegmentAddr((gfx->gbi0dlist.addr)) & (g_dwRamSize-1);
 
     if( addr > g_dwRamSize )
     {
@@ -172,11 +178,13 @@ void RSP_GBI1_RDPHalf_1(Gfx *gfx)
    ucodes (L3DEX) have their own, RSP_L3DEX_Line3D */
 void RSP_GBI1_Line3D(Gfx *gfx)
 {
+    bool bTrisAdded;
+    uint32_t dwPC;
     status.primitiveType = PRIM_LINE3D;
 
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];
+    dwPC = __RSP.PC[__RSP.PCi];
 
-    bool bTrisAdded = false;
+    bTrisAdded = false;
 
     do {
         uint32_t dwV3  = gfx->ln3dtri2.v3/gRSP.vertexMult;
@@ -184,7 +192,7 @@ void RSP_GBI1_Line3D(Gfx *gfx)
         uint32_t dwV1  = gfx->ln3dtri2.v1/gRSP.vertexMult;
         uint32_t dwV2  = gfx->ln3dtri2.v2/gRSP.vertexMult;
 
-        // Do first tri
+        /* Do first tri */
         if (IsTriangleVisible(dwV0, dwV1, dwV2))
         {
             DEBUG_DUMP_VERTEXES("Line3D 1/2", dwV0, dwV1, dwV2);
@@ -203,7 +211,7 @@ void RSP_GBI1_Line3D(Gfx *gfx)
             PrepareTriangle(dwV0, dwV1, dwV2);
         }
 
-        // Do second tri
+        /* Do second tri */
         if (IsTriangleVisible(dwV2, dwV3, dwV0))
         {
             DEBUG_DUMP_VERTEXES("Line3D 2/2", dwV0, dwV1, dwV2);
@@ -356,8 +364,9 @@ void RSP_L3DEX2_Tri2(Gfx *gfx)
 
 void RSP_GBI1_ClearGeometryMode(Gfx *gfx)
 {
+    uint32_t dwMask;
     SP_Timing(RSP_GBI1_ClearGeometryMode);
-    uint32_t dwMask = ((gfx->words.w1));
+    dwMask = ((gfx->words.w1));
 
     gSP.geometryMode &= ~dwMask;
     RSP_GFX_InitGeometryMode();
@@ -367,8 +376,9 @@ void RSP_GBI1_ClearGeometryMode(Gfx *gfx)
 
 void RSP_GBI1_SetGeometryMode(Gfx *gfx)
 {
+    uint32_t dwMask;
     SP_Timing(RSP_GBI1_SetGeometryMode);
-    uint32_t dwMask = ((gfx->words.w1));
+    dwMask = ((gfx->words.w1));
 
     gSP.geometryMode |= dwMask;
     RSP_GFX_InitGeometryMode();
@@ -384,18 +394,23 @@ void RSP_GBI1_EndDL(Gfx *gfx)
 
 void RSP_GBI1_SetOtherModeL(Gfx *gfx)
 {
+    Gfx tempgfx;
+    uint32_t modeL;
+    uint32_t dwMask;
+    uint32_t dwData;
+    uint32_t dwLength;
+    uint32_t dwShift;
     SP_Timing(RSP_GBI1_SetOtherModeL);
 
-    uint32_t dwShift = ((gfx->words.w0)>>8)&0xFF;
-    uint32_t dwLength= ((gfx->words.w0)   )&0xFF;
-    uint32_t dwData  = (gfx->words.w1);
+    dwShift = ((gfx->words.w0)>>8)&0xFF;
+    dwLength = ((gfx->words.w0)   )&0xFF;
+    dwData = (gfx->words.w1);
 
-    uint32_t dwMask = ((1<<dwLength)-1)<<dwShift;
+    dwMask = ((1<<dwLength)-1)<<dwShift;
 
-    uint32_t modeL = gDP.otherMode.l;
+    modeL = gDP.otherMode.l;
     modeL = (modeL&(~dwMask)) | dwData;
 
-    Gfx tempgfx;
     tempgfx.words.w0 = gDP.otherMode.h;
     tempgfx.words.w1 = modeL;
     DLParser_RDPSetOtherMode(&tempgfx);
@@ -404,17 +419,22 @@ void RSP_GBI1_SetOtherModeL(Gfx *gfx)
 
 void RSP_GBI1_SetOtherModeH(Gfx *gfx)
 {
+    Gfx tempgfx;
+    uint32_t dwModeH;
+    uint32_t dwMask;
+    uint32_t dwData;
+    uint32_t dwLength;
+    uint32_t dwShift;
     SP_Timing(RSP_GBI1_SetOtherModeH);
 
-    uint32_t dwShift = ((gfx->words.w0)>>8)&0xFF;
-    uint32_t dwLength= ((gfx->words.w0)   )&0xFF;
-    uint32_t dwData  = (gfx->words.w1);
+    dwShift = ((gfx->words.w0)>>8)&0xFF;
+    dwLength = ((gfx->words.w0)   )&0xFF;
+    dwData = (gfx->words.w1);
 
-    uint32_t dwMask = ((1<<dwLength)-1)<<dwShift;
-    uint32_t dwModeH = gDP.otherMode.h;
+    dwMask = ((1<<dwLength)-1)<<dwShift;
+    dwModeH = gDP.otherMode.h;
 
     dwModeH = (dwModeH&(~dwMask)) | dwData;
-    Gfx tempgfx;
     tempgfx.words.w0 = dwModeH;
     tempgfx.words.w1 = gDP.otherMode.l;
     DLParser_RDPSetOtherMode(&tempgfx );
@@ -423,10 +443,12 @@ void RSP_GBI1_SetOtherModeH(Gfx *gfx)
 
 void RSP_GBI1_Texture(Gfx *gfx)
 {
+    float fTextureScaleT;
+    float fTextureScaleS;
     SP_Timing(RSP_GBI1_Texture);
 
-    float fTextureScaleS = (float)(gfx->texture.scaleS) / (65536.0f * 32.0f);
-    float fTextureScaleT = (float)(gfx->texture.scaleT) / (65536.0f * 32.0f);
+    fTextureScaleS = (float)(gfx->texture.scaleS) / (65536.0f * 32.0f);
+    fTextureScaleT = (float)(gfx->texture.scaleT) / (65536.0f * 32.0f);
 
     if( (((gfx->words.w1)>>16)&0xFFFF) == 0xFFFF )
         fTextureScaleS = 1/32.0f;
@@ -448,8 +470,6 @@ void RSP_GBI1_Texture(Gfx *gfx)
 
     /* What happens if these are 0? Interpret as 1.0f? */
 }
-
-extern void RSP_RDP_InsertMatrix(uint32_t word0, uint32_t word1);
 
 void RSP_GBI1_MoveWord(Gfx *gfx)
 {
@@ -509,7 +529,7 @@ void RSP_GBI1_MoveWord(Gfx *gfx)
             if( fMult <= 0 || fMax < 0 )
 #endif
             {
-               // Hack
+               /* Hack */
                fMin = 996;
                fMax = 1000;
                fMult = 0;
@@ -549,7 +569,7 @@ void RSP_GBI1_MoveWord(Gfx *gfx)
          }
          break;
       case G_MW_PERSPNORM:
-         //if( word1 != 0x1A ) DebuggerAppendMsg("PerspNorm: 0x%04x", (short)word1); 
+         /* if( word1 != 0x1A ) DebuggerAppendMsg("PerspNorm: 0x%04x", (short)word1); */
          break;
       default:
          RSP_RDP_NOIMPL("Unknown MoveWord, %08X, %08X", gfx->words.w0, gfx->words.w1);
@@ -563,8 +583,8 @@ void RSP_GBI1_PopMtx(Gfx *gfx)
 {
     SP_Timing(RSP_GBI1_PopMtx);
 
-    // Do any of the other bits do anything?
-    // So far only Extreme-G seems to Push/Pop projection matrices
+    /* Do any of the other bits do anything? */
+    /* So far only Extreme-G seems to Push/Pop projection matrices */
 
     if (gfx->gbi0popmatrix.projection)
         RiceRender_PopProjection();
@@ -575,15 +595,18 @@ void RSP_GBI1_PopMtx(Gfx *gfx)
 
 void RSP_GBI1_CullDL(Gfx *gfx)
 {
+    uint32_t i;
+    uint32_t dwVLast;
+    uint32_t dwVFirst;
     SP_Timing(RSP_GBI1_CullDL);
 
     if( g_curRomInfo.bDisableCulling )
-        return; //Disable Culling
+        return; /* Disable Culling */
 
-    uint32_t dwVFirst = ((gfx->words.w0) & 0xFFF) / gRSP.vertexMult;
-    uint32_t dwVLast  = (((gfx->words.w1)) & 0xFFF) / gRSP.vertexMult;
+    dwVFirst = ((gfx->words.w0) & 0xFFF) / gRSP.vertexMult;
+    dwVLast = (((gfx->words.w1)) & 0xFFF) / gRSP.vertexMult;
 
-    // Mask into range
+    /* Mask into range */
     dwVFirst &= 0x1f;
     dwVLast &= 0x1f;
 
@@ -592,18 +615,16 @@ void RSP_GBI1_CullDL(Gfx *gfx)
     if( !gRSP.bRejectVtx )
        return;
 
-    for (uint32_t i = dwVFirst; i <= dwVLast; i++)
+    for (i = dwVFirst; i <= dwVLast; i++)
     {
         if (g_clipFlag[i] == 0)
         {
-            LOG_UCODE("    Vertex %d is visible, continuing with display list processing", i);
             return;
         }
     }
 
     status.dwNumDListsCulled++;
 
-    LOG_UCODE("    No vertices were visible, culling rest of display list");
 
     RDP_GFX_PopDL();
 }
@@ -612,12 +633,15 @@ void RSP_GBI1_CullDL(Gfx *gfx)
 
 void RSP_GBI1_Tri1(Gfx *gfx)
 {
+    uint32_t dwPC;
+    bool bTexturesAreEnabled;
+    bool bTrisAdded;
     status.primitiveType = PRIM_TRI1;
-    bool bTrisAdded = false;
-    bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
+    bTrisAdded = false;
+    bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
-    // While the next command pair is Tri1, add vertices
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];
+    /* While the next command pair is Tri1, add vertices */
+    dwPC = __RSP.PC[__RSP.PCi];
     
     do
     {
@@ -654,22 +678,24 @@ void RSP_GBI1_Tri1(Gfx *gfx)
 
 void RSP_GBI0_Tri4(Gfx *gfx)
 {
+    bool bTrisAdded;
+    uint32_t dwPC;
     uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     uint32_t w0 = gfx->words.w0;
     uint32_t w1 = gfx->words.w1;
 
     status.primitiveType = PRIM_TRI2;
 
-    // While the next command pair is Tri2, add vertices
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];
+    /* While the next command pair is Tri2, add vertices */
+    dwPC = __RSP.PC[__RSP.PCi];
 
-    bool bTrisAdded = false;
+    bTrisAdded = false;
 
     do
     {
-       uint32_t dwFlag = (w0>>16)&0xFF;
+       int i;
 
-       for( int i=0; i<4; i++)
+       for( i=0; i<4; i++)
        {
           uint32_t v0   = (w1>>(4+(i<<3))) & 0xF;
           uint32_t v1   = (w1>>(  (i<<3))) & 0xF;
@@ -707,7 +733,7 @@ void RSP_GBI0_Tri4(Gfx *gfx)
     gRSP.DKRVtxCount=0;
 }
 
-//Nintro64 uses Sprite2d 
+/* Nintro64 uses Sprite2d */
 
 
 void RSP_RDP_Nothing(Gfx *gfx)
@@ -743,11 +769,12 @@ void RSP_RDP_InsertMatrix(Gfx *gfx)
     }
     else
     {
+       float integer;
        int x = ((gfx->words.w0) & 0x1F) >> 1;
        int y = x >> 2;
        x &= 3;
 
-       float integer = (float)(short)((gfx->words.w1)>>16);
+       integer = (float)(short)((gfx->words.w1)>>16);
        fraction = (float)fabs(gRSPworldProject.m[y][x] - (int)gRSPworldProject.m[y][x]);
 
        if(integer >= 0.0f)

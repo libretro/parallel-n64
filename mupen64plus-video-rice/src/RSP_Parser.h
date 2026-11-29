@@ -25,17 +25,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/RSP/gSP_funcs_prot.h"
 
-#define RSP_SPNOOP              0   // handle 0 gracefully 
+#define RSP_SPNOOP              0   /* handle 0 gracefully */
 #define RSP_MTX                 1
-#define RSP_RESERVED0           2   // unknown 
-#define RSP_MOVEMEM             3   // move a block of memory (up to 4 words) to dmem 
+#define RSP_RESERVED0           2   /* unknown */
+#define RSP_MOVEMEM             3   /* move a block of memory (up to 4 words) to dmem */
 #define RSP_VTX                 4
-#define RSP_RESERVED1           5   // unknown 
+#define RSP_RESERVED1           5   /* unknown */
 #define RSP_DL                  6
-#define RSP_RESERVED2           7   // unknown 
-#define RSP_RESERVED3           8   // unknown 
-#define RSP_SPRITE2D            9   // sprite command 
-#define RSP_SPRITE2D_BASE       9   // sprite command
+#define RSP_RESERVED2           7   /* unknown */
+#define RSP_RESERVED3           8   /* unknown */
+#define RSP_SPRITE2D            9   /* sprite command */
+#define RSP_SPRITE2D_BASE       9   /* sprite command */
 
 
 #define RSP_1ST                 0xBF
@@ -70,32 +70,32 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define RSP_ZELDATRI2               6
 #define RSP_ZELDALINE3D             7
 
-// 4 is something like a conditional DL
+/* 4 is something like a conditional DL */
 #define RSP_DMATRI  0x05
 #define G_DLINMEM   0x07
 
-// RSP_SETOTHERMODE_H gPipelineMode 
+/* RSP_SETOTHERMODE_H gPipelineMode */
 #define RSP_PIPELINE_MODE_1PRIMITIVE        (1 << RSP_SETOTHERMODE_SHIFT_PIPELINE)
 #define RSP_PIPELINE_MODE_NPRIMITIVE        (0 << RSP_SETOTHERMODE_SHIFT_PIPELINE)
 
-// RSP_SETOTHERMODE_H gSetTextureLUT: TLUT_FMT_* in TxtrInfo.h
+/* RSP_SETOTHERMODE_H gSetTextureLUT: TLUT_FMT_* in TxtrInfo.h */
 #include "TxtrInfo.h"
 
-// RSP_SETOTHERMODE_H gSetTextureFilter 
+/* RSP_SETOTHERMODE_H gSetTextureFilter */
 #define RDP_TFILTER_POINT       (0 << G_MDSFT_TEXTFILT)
 #define RDP_TFILTER_AVERAGE     (3 << G_MDSFT_TEXTFILT)
 #define RDP_TFILTER_BILERP      (2 << G_MDSFT_TEXTFILT)
 
-// RSP_SETOTHERMODE_L gSetAlphaCompare 
+/* RSP_SETOTHERMODE_L gSetAlphaCompare */
 #define RDP_ALPHA_COMPARE_NONE          (0 << RSP_SETOTHERMODE_SHIFT_ALPHACOMPARE)
 #define RDP_ALPHA_COMPARE_THRESHOLD     (1 << RSP_SETOTHERMODE_SHIFT_ALPHACOMPARE)
 #define RDP_ALPHA_COMPARE_DITHER        (3 << RSP_SETOTHERMODE_SHIFT_ALPHACOMPARE)
 
-// RSP_SETOTHERMODE_L gSetRenderMode 
+/* RSP_SETOTHERMODE_L gSetRenderMode */
 #define Z_COMPARE           0x0010
 #define Z_UPDATE            0x0020
 
-// Texturing macros
+/* Texturing macros */
 
 #define RDP_TXT_LOADTILE    7
 #define RDP_TXT_RENDERTILE  0
@@ -107,16 +107,16 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define RDP_TXT_NOMASK      0
 #define RDP_TXT_NOLOD       0
 
-// MOVEMEM indices
-//
-// Each of these indexes an entry in a dmem table
-// which points to a 1-4 word block of dmem in
-// which to store a 1-4 word DMA.
+/* MOVEMEM indices */
+
+/* Each of these indexes an entry in a dmem table */
+/* which points to a 1-4 word block of dmem in */
+/* which to store a 1-4 word DMA. */
 
 # define RSP_GBI2_MV_MEM__VIEWPORT  8
 # define RSP_GBI2_MV_MEM__LIGHT     10
 # define RSP_GBI2_MV_MEM__POINT     12
-# define RSP_GBI2_MV_MEM__MATRIX    14      // NOTE: this is in moveword table
+# define RSP_GBI2_MV_MEM__MATRIX    14      /* NOTE: this is in moveword table */
 
 typedef struct 
 {
@@ -186,12 +186,12 @@ typedef struct
 
 typedef struct TileDescriptor
 {
-    // Set by SetTile
-    unsigned int dwFormat   :3;     // e.g. RGBA, YUV etc
-    unsigned int dwSize     :2;     // e.g 4/8/16/32bpp
-    unsigned int dwLine     :9;     // Ummm...
-    unsigned int dwPalette  :4;     // 0..15 - a palette index?
-    uint32_t dwTMem;                  // Texture memory location
+    /* Set by SetTile */
+    unsigned int dwFormat   :3;     /* e.g. RGBA, YUV etc */
+    unsigned int dwSize     :2;     /* e.g 4/8/16/32bpp */
+    unsigned int dwLine     :9;     /* Ummm... */
+    unsigned int dwPalette  :4;     /* 0..15 - a palette index? */
+    uint32_t dwTMem;                  /* Texture memory location */
 
     unsigned int bClampS    :1;
     unsigned int bClampT    :1;
@@ -203,11 +203,11 @@ typedef struct TileDescriptor
     unsigned int dwShiftS   :4;
     unsigned int dwShiftT   :4;
 
-    // Set by SetTileSize
-    unsigned int sl     :10;    // Upper left S     - 8:3
-    unsigned int tl     :10;    // Upper Left T     - 8:3
-    unsigned int sh     :10;    // Lower Right S
-    unsigned int th     :10;    // Lower Right T
+    /* Set by SetTileSize */
+    unsigned int sl     :10;    /* Upper left S     - 8:3 */
+    unsigned int tl     :10;    /* Upper Left T     - 8:3 */
+    unsigned int sh     :10;    /* Lower Right S */
+    unsigned int th     :10;    /* Lower Right T */
 } TileDescriptor;
 
 typedef enum LoadType
@@ -221,14 +221,14 @@ typedef enum LoadType
 typedef struct LoadCmdInfo
 {
     LoadType    loadtype;
-    unsigned int sl     :10;    // Upper left S     - 8:3
-    unsigned int tl     :10;    // Upper Left T     - 8:3
-    unsigned int sh     :10;    // Lower Right S
-    unsigned int th     :10;    // Lower Right T
+    unsigned int sl     :10;    /* Upper left S     - 8:3 */
+    unsigned int tl     :10;    /* Upper Left T     - 8:3 */
+    unsigned int sh     :10;    /* Lower Right S */
+    unsigned int th     :10;    /* Lower Right T */
     unsigned int dxt    :12;
 } LoadCmdInfo;
 
-typedef struct {    // This is in Intel format
+typedef struct {    /* This is in Intel format */
     uint32_t SourceImagePointer;
     uint32_t TlutPointer;
 
@@ -243,7 +243,7 @@ typedef struct {    // This is in Intel format
     short SourceImageOffsetS;
 
     char  dummy[4]; 
-} SpriteStruct;         //Converted Sprint struct in Intel format
+} SpriteStruct;         /* Converted Sprint struct in Intel format */
 
 typedef struct{
     short px;
@@ -274,46 +274,46 @@ typedef struct
     {
         struct
         {
-            // Low bits
-            unsigned int        alpha_compare : 2;          // 0..1
-            unsigned int        depth_source : 1;           // 2..2
+            /* Low bits */
+            unsigned int        alpha_compare : 2;          /* 0..1 */
+            unsigned int        depth_source : 1;           /* 2..2 */
 
-        //  unsigned int        render_mode : 13;           // 3..15
-            unsigned int        aa_en : 1;                  // 3
-            unsigned int        z_cmp : 1;                  // 4
-            unsigned int        z_upd : 1;                  // 5
-            unsigned int        im_rd : 1;                  // 6
-            unsigned int        clr_on_cvg : 1;             // 7
+        /*  unsigned int        render_mode : 13;           // 3..15 */
+            unsigned int        aa_en : 1;                  /* 3 */
+            unsigned int        z_cmp : 1;                  /* 4 */
+            unsigned int        z_upd : 1;                  /* 5 */
+            unsigned int        im_rd : 1;                  /* 6 */
+            unsigned int        clr_on_cvg : 1;             /* 7 */
 
-            unsigned int        cvg_dst : 2;                // 8..9
-            unsigned int        zmode : 2;                  // 10..11
+            unsigned int        cvg_dst : 2;                /* 8..9 */
+            unsigned int        zmode : 2;                  /* 10..11 */
 
-            unsigned int        cvg_x_alpha : 1;            // 12
-            unsigned int        alpha_cvg_sel : 1;          // 13
-            unsigned int        force_bl : 1;               // 14
-            unsigned int        tex_edge : 1;               // 15 - Not used
+            unsigned int        cvg_x_alpha : 1;            /* 12 */
+            unsigned int        alpha_cvg_sel : 1;          /* 13 */
+            unsigned int        force_bl : 1;               /* 14 */
+            unsigned int        tex_edge : 1;               /* 15 - Not used */
 
-            unsigned int        blender : 16;               // 16..31
+            unsigned int        blender : 16;               /* 16..31 */
 
-            // High bits
-            unsigned int        blend_mask : 4;             // 0..3 - not supported
-            unsigned int        alpha_dither : 2;           // 4..5
-            unsigned int        rgb_dither : 2;             // 6..7
+            /* High bits */
+            unsigned int        blend_mask : 4;             /* 0..3 - not supported */
+            unsigned int        alpha_dither : 2;           /* 4..5 */
+            unsigned int        rgb_dither : 2;             /* 6..7 */
             
-            unsigned int        key_en : 1;                 // 8..8
-            unsigned int        text_conv : 3;              // 9..11
-            unsigned int        text_filt : 2;              // 12..13
-            unsigned int        text_tlut : 2;              // 14..15
+            unsigned int        key_en : 1;                 /* 8..8 */
+            unsigned int        text_conv : 3;              /* 9..11 */
+            unsigned int        text_filt : 2;              /* 12..13 */
+            unsigned int        text_tlut : 2;              /* 14..15 */
 
-            unsigned int        text_lod : 1;               // 16..16
-            unsigned int        text_sharpen : 1;           // 17..18
-            unsigned int        text_detail : 1;            // 17..18
-            unsigned int        text_persp : 1;             // 19..19
-            unsigned int        cycle_type : 2;             // 20..21
-            unsigned int        reserved : 1;               // 22..22 - not supported
-            unsigned int        atomic_prim : 1;            // 23..23
+            unsigned int        text_lod : 1;               /* 16..16 */
+            unsigned int        text_sharpen : 1;           /* 17..18 */
+            unsigned int        text_detail : 1;            /* 17..18 */
+            unsigned int        text_persp : 1;             /* 19..19 */
+            unsigned int        cycle_type : 2;             /* 20..21 */
+            unsigned int        reserved : 1;               /* 22..22 - not supported */
+            unsigned int        atomic_prim : 1;            /* 23..23 */
 
-            unsigned int        pad : 8;                    // 24..31 - padding
+            unsigned int        pad : 8;                    /* 24..31 - padding */
 
         };
         uint64_t          _u64;
@@ -334,8 +334,8 @@ typedef enum
 } SetTileCmdType;
 
 
-// The display list PC stack. Before this was an array of 10
-// items, but this way we can nest as deeply as necessary. 
+/* The display list PC stack. Before this was an array of 10 */
+/* items, but this way we can nest as deeply as necessary. */
 
 typedef struct 
 {
@@ -349,7 +349,7 @@ typedef struct
     int left, top, right, bottom;
 } ScissorType;
 
-// Mask down to 0x003FFFFF?
+/* Mask down to 0x003FFFFF? */
 #define RSPSegmentAddr(seg) ( gSP.segment[((seg)>>24)&0x0F] + ((seg)&0x00FFFFFF) )
 
 extern const char *textluttype[4];
@@ -407,9 +407,7 @@ void RSP_GFX_InitGeometryMode();
 void RSP_SetUcode(int ucode, bool lines, uint32_t ucStart, uint32_t ucDStart, uint32_t cdSize);
 void RDP_GFX_PopDL();
 
-#ifdef __cplusplus
 extern Matrix matToLoad;
-#endif
 void LoadMatrix(uint32_t addr);
 
 unsigned int ComputeCRC32(unsigned int crc, const uint8_t *buf, unsigned int len);
@@ -417,9 +415,5 @@ unsigned int ComputeCRC32(unsigned int crc, const uint8_t *buf, unsigned int len
 uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSize, uint32_t ucDSize);
 
 
-#ifdef __cplusplus
-  inline void LOG_UCODE(...) {}
-#endif
-
-#endif  // __RICE_RDP_GFX_H__
+#endif  /* __RICE_RDP_GFX_H__ */
 

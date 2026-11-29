@@ -17,7 +17,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
-// Sprite2D Ucodes
+/* Sprite2D Ucodes */
 
 #include "Render.h"
 
@@ -30,7 +30,7 @@ void RSP_GBI_Sprite2DBase(Gfx *gfx)
    uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
    dwAddr &= (g_dwRamSize-1);
 
-   //RSP_RDP_NOIMPL("RDP: Sprite2D (0x%08x 0x%08x)", (gfx->words.w0), (gfx->words.w1));
+   /* RSP_RDP_NOIMPL("RDP: Sprite2D (0x%08x 0x%08x)", (gfx->words.w0), (gfx->words.w1)); */
 
    g_Sprite2DInfo.spritePtr = (SpriteStruct *)(rdram_s8 + dwAddr);
 }
@@ -62,6 +62,8 @@ typedef struct{
 
 void RSP_GBI_Sprite2D_PuzzleMaster64(Gfx *gfx)
 {
+   PuzzleMasterSprite info;
+   SpriteStruct tempInfo;
    int8_t *rdram_s8 = (int8_t*)gfx_info.RDRAM;
     uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
     dwAddr &= (g_dwRamSize-1);
@@ -73,9 +75,7 @@ void RSP_GBI_Sprite2D_PuzzleMaster64(Gfx *gfx)
     g_Sprite2DInfo.px = 0;
     g_Sprite2DInfo.py = 0;
 
-    SpriteStruct tempInfo;
     memcpy(&tempInfo, g_Sprite2DInfo.spritePtr, sizeof(SpriteStruct));
-    PuzzleMasterSprite info;
     memcpy(&info, g_Sprite2DInfo.spritePtr, sizeof(PuzzleMasterSprite));
 
     g_Sprite2DInfo.px = info.px>>2;
@@ -93,11 +93,11 @@ void RSP_GBI_Sprite2D_PuzzleMaster64(Gfx *gfx)
 
 void RSP_GBI1_Sprite2DDraw(Gfx *gfx)
 {
-    // This ucode is shared by PopMtx and gSPSprite2DDraw
+    /* This ucode is shared by PopMtx and gSPSprite2DDraw */
     g_Sprite2DInfo.px = (short)(((gfx->words.w1)>>16)&0xFFFF)/4;
     g_Sprite2DInfo.py = (short)((gfx->words.w1)&0xFFFF)/4;
 
-    //RSP_RDP_NOIMPL("gSPSprite2DDraw is not implemented", (gfx->words.w0), (gfx->words.w1));
+    /* RSP_RDP_NOIMPL("gSPSprite2DDraw is not implemented", (gfx->words.w0), (gfx->words.w1)); */
     RiceRender_DrawSprite2D(&g_Sprite2DInfo);
 
     LoadedUcodeMap[RSP_SPRITE2D_SCALEFLIP] = &RSP_GBI1_CullDL;
@@ -108,11 +108,11 @@ void RSP_GBI1_Sprite2DDraw(Gfx *gfx)
 
 void RSP_GBI0_Sprite2DDraw(Gfx *gfx)
 {
-    // This ucode is shared by PopMtx and gSPSprite2DDraw
+    /* This ucode is shared by PopMtx and gSPSprite2DDraw */
     g_Sprite2DInfo.px = (short)(((gfx->words.w1)>>16)&0xFFFF)/4;
     g_Sprite2DInfo.py = (short)((gfx->words.w1)&0xFFFF)/4;
 
-    //RSP_RDP_NOIMPL("gSPSprite2DDraw is not implemented", (gfx->words.w0), (gfx->words.w1));
+    /* RSP_RDP_NOIMPL("gSPSprite2DDraw is not implemented", (gfx->words.w0), (gfx->words.w1)); */
     RiceRender_DrawSprite2D(&g_Sprite2DInfo);
 }
 
@@ -129,7 +129,7 @@ void RSP_GBI1_Sprite2DScaleFlip(Gfx *gfx)
 
     g_Sprite2DInfo.flipX = (uint8_t)(((gfx->words.w0)>>8)&0xFF);
     g_Sprite2DInfo.flipY = (uint8_t)((gfx->words.w0)&0xFF);
-    //RSP_RDP_NOIMPL("RSP_SPRITE2D_SCALEFLIP is not implemented", (gfx->words.w0), (gfx->words.w1));
+    /* RSP_RDP_NOIMPL("RSP_SPRITE2D_SCALEFLIP is not implemented", (gfx->words.w0), (gfx->words.w1)); */
 }
 
 
@@ -152,8 +152,8 @@ void RSP_GBI1_Sprite2DBase(Gfx *gfx)
 
 void RSP_GBI0_Sprite2DBase(Gfx *gfx)
 {
-    //Weired, this ucode 0 game is using ucode 1, but sprite2D cmd is working differently from
-    //normal ucode1 sprite2D game
+    /* Weired, this ucode 0 game is using ucode 1, but sprite2D cmd is working differently from */
+    /* normal ucode1 sprite2D game */
 
     TRACE0("Ucode 0 game is using Sprite2D, and using ucode 1 codes, create a new ucode for me");
 

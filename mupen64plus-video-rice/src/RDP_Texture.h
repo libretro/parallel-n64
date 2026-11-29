@@ -17,12 +17,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
-// Texture related ucode
+/* Texture related ucode */
 #ifndef RDP_TEXTURE_H
 #define RDP_TEXTURE_H
 
 #include <stdlib.h>
-#include <algorithm>
 
 #include <retro_miscellaneous.h>
 
@@ -35,8 +34,6 @@ void SetTmemFlag(uint32_t tmemAddr, uint32_t size);
 bool IsTmemFlagValid(uint32_t tmemAddr);
 uint32_t GetValidTmemInfoIndex(uint32_t tmemAddr);
 
-void LoadHiresTexture( TxtrCacheEntry &entry );
-
 TmemType g_Tmem;
 
 /************************************************************************/
@@ -46,31 +43,31 @@ uint32_t sizeShift[4] = {2,1,0,0};
 uint32_t sizeIncr[4] = {3,1,0,0};
 uint32_t sizeBytes[4] = {0,1,2,4};
 
-inline uint32_t Txl2Words(uint32_t width, uint32_t size)
+static INLINE uint32_t Txl2Words(uint32_t width, uint32_t size)
 {
     if( size == G_IM_SIZ_4b )
         return MAX(1, width/16);
     return MAX(1, width*sizeBytes[size]/8);
 }
 
-inline uint32_t CalculateImgSize(uint32_t width, uint32_t height, uint32_t size)
+static INLINE uint32_t CalculateImgSize(uint32_t width, uint32_t height, uint32_t size)
 {
-    //(((width)*(height) + siz##_INCR) >> siz##_SHIFT) -1
+    /* (((width)*(height) + siz##_INCR) >> siz##_SHIFT) -1 */
     return (((width)*(height) + sizeIncr[size]) >> sizeShift[size]) -1;
 }
 
 
-inline uint32_t CalculateDXT(uint32_t txl2words)
+static INLINE uint32_t CalculateDXT(uint32_t txl2words)
 {
-    //#define CALC_DXT(width, b_txl)    ((2048 + TXL2WORDS(width, b_txl) - 1) / TXL2WORDS(width, b_txl))
+    /* #define CALC_DXT(width, b_txl)    ((2048 + TXL2WORDS(width, b_txl) - 1) / TXL2WORDS(width, b_txl)) */
     if( txl2words == 0 )
         return 1;
     return (2048+txl2words-1)/txl2words;
 }
 
-inline uint32_t ReverseDXT(uint32_t val, uint32_t lrs, uint32_t width, uint32_t size)
+static INLINE uint32_t ReverseDXT(uint32_t val, uint32_t lrs, uint32_t width, uint32_t size)
 {
-    //#define TXL2WORDS(txls, b_txl)    MAX(1, ((txls)*(b_txl)/8))
+    /* #define TXL2WORDS(txls, b_txl)    MAX(1, ((txls)*(b_txl)/8)) */
     if( val == 0x800 )
         return 1;
 
@@ -89,13 +86,13 @@ inline uint32_t ReverseDXT(uint32_t val, uint32_t lrs, uint32_t width, uint32_t 
             return i;
     }
 
-    return  (low+high)/2;   //dxt = 2047 / (dxt-1);
+    return  (low+high)/2;   /* dxt = 2047 / (dxt-1); */
 }
 
-void ComputeTileDimension(int mask, int clamp, int mirror, int width, uint32_t &widthToCreate, uint32_t &widthToLoad)
+void ComputeTileDimension(int mask, int clamp, int mirror, int width, uint32_t *widthToCreate, uint32_t *widthToLoad)
 {
     int maskwidth = mask > 0 ? (1<<mask) : 0;
-    widthToCreate = widthToLoad = width;
+    *widthToCreate = *widthToLoad = width;
 
     if( mask > 0 )
     {
@@ -103,20 +100,20 @@ void ComputeTileDimension(int mask, int clamp, int mirror, int width, uint32_t &
         {
             if( clamp == 0 )
             {
-                // clamp is not used, so just use the dwTileMaskWidth as the real width
-                widthToCreate = widthToLoad = maskwidth;
+                /* clamp is not used, so just use the dwTileMaskWidth as the real width */
+                *widthToCreate = *widthToLoad = maskwidth;
             }
             else
             {
-                widthToLoad = maskwidth;
-                //gti.WidthToCreate = dwTileWidth;
-                // keep the current WidthToCreate, we will do mirror/wrap
-                // during texture loading, not during rendering
+                *widthToLoad = maskwidth;
+                /* gti.WidthToCreate = dwTileWidth; */
+                /* keep the current WidthToCreate, we will do mirror/wrap */
+                /* during texture loading, not during rendering */
             }
         }
         else if( width < maskwidth )
         {
-            // dwTileWidth < dwTileMaskWidth
+            /* dwTileWidth < dwTileMaskWidth */
 
             if( clamp == 0 )
             {
@@ -124,36 +121,36 @@ void ComputeTileDimension(int mask, int clamp, int mirror, int width, uint32_t &
                 {
                     if( (maskwidth/width)%2 == 0 || mirror == 0 )
                     {
-                        // Do nothing
-                        // gti.WidthToLoad = gti.WidthToCreate = gRDP.tiles[tileno].dwWidth = dwTileWidth
+                        /* Do nothing */
+                        /* gti.WidthToLoad = gti.WidthToCreate = gRDP.tiles[tileno].dwWidth = dwTileWidth */
                     }
                     else
                     {
-                        widthToCreate = maskwidth;
+                        *widthToCreate = maskwidth;
                     }
                 }
                 else
                 {
-                    widthToCreate = maskwidth;
-                    //widthToLoad = maskwidth;
+                    *widthToCreate = maskwidth;
+                    /* widthToLoad = maskwidth; */
                 }
             }
             else
             {
-                widthToCreate = maskwidth;
-                //widthToLoad = maskwidth;
+                *widthToCreate = maskwidth;
+                /* widthToLoad = maskwidth; */
             }
         }
-        else // dwTileWidth == dwTileMaskWidth
+        else /* dwTileWidth == dwTileMaskWidth */
         {
         }
 
-        // Some hacks, to limit the image size
+        /* Some hacks, to limit the image size */
         if( mask >= 8 )
         {
             if( maskwidth / width >= 2 )
             {
-                widthToCreate = width;
+                *widthToCreate = width;
             }
         }
     }
@@ -161,22 +158,25 @@ void ComputeTileDimension(int mask, int clamp, int mirror, int width, uint32_t &
 
 bool conkerSwapHack=false;
 
-bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gti)
+bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gti)
 {
-    gDPTile *tile = &gDP.tiles[tileno];
+    uint32_t total64BitWordsToLoad;
+    int dwTileMaskHeight;
+    int dwTileMaskWidth;
+    struct gDPTile *tile = &gDP.tiles[tileno];
     TileAdditionalInfo *tileinfo = &gRDP.tilesinfo[tileno];
-    gDPTile *loadtile = &gDP.tiles[RDP_TXT_LOADTILE];
+    struct gDPTile *loadtile = &gDP.tiles[RDP_TXT_LOADTILE];
 
     uint32_t dwPitch;
 
-    // Now Initialize the texture dimension
+    /* Now Initialize the texture dimension */
     int dwTileWidth;
     int dwTileHeight;
     if( info->bSetBy == CMD_LOADTILE )
     {
         if( tile->lrs >= tile->uls )
         {
-            dwTileWidth = info->dwWidth;    // From SetTImage
+            dwTileWidth = info->dwWidth;    /* From SetTImage */
             dwTileWidth = dwTileWidth << info->dwSize >> tile->size;
         }
         else
@@ -231,8 +231,8 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
         }
     }
 
-    int dwTileMaskWidth = tile->masks > 0 ? (1 << tile->masks ) : 0;
-    int dwTileMaskHeight = tile->maskt > 0 ? (1 << tile->maskt ) : 0;
+    dwTileMaskWidth = tile->masks > 0 ? (1 << tile->masks ) : 0;
+    dwTileMaskHeight = tile->maskt > 0 ? (1 << tile->maskt ) : 0;
 
     if( dwTileWidth < 0 || dwTileHeight < 0)
     {
@@ -251,38 +251,38 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
 
     if( dwTileWidth-dwTileMaskWidth == 1 && dwTileMaskWidth && dwTileHeight-dwTileMaskHeight == 1 && dwTileMaskHeight )
     {
-        // Hack for Mario Kart
+        /* Hack for Mario Kart */
         dwTileWidth--;
         dwTileHeight--;
     }
 
     ComputeTileDimension(tile->masks, tile->clamps,
-        tile->mirrors, dwTileWidth, gti.WidthToCreate, gti.WidthToLoad);
-    tile->width = gti.WidthToCreate;
+        tile->mirrors, dwTileWidth, &gti->WidthToCreate, &gti->WidthToLoad);
+    tile->width = gti->WidthToCreate;
 
     ComputeTileDimension(tile->maskt, tile->clampt,
-        tile->mirrort, dwTileHeight, gti.HeightToCreate, gti.HeightToLoad);
-    tile->height = gti.HeightToCreate;
+        tile->mirrort, dwTileHeight, &gti->HeightToCreate, &gti->HeightToLoad);
+    tile->height = gti->HeightToCreate;
 
-    gti.bSwapped = info->bSwapped;
+    gti->bSwapped = info->bSwapped;
 
     if( info->bSetBy == CMD_LOADTILE )
     {
-        // It was a tile - the pitch is set by LoadTile
+        /* It was a tile - the pitch is set by LoadTile */
         dwPitch = info->dwWidth<<(info->dwSize-1);
 
         if( dwPitch == 0 )
         {
-            dwPitch = 1024;     // Hack for Bust-A-Move
+            dwPitch = 1024;     /* Hack for Bust-A-Move */
         }
     }
-    else    //Set by LoadBlock
+    else    /* Set by LoadBlock */
     {
-        // It was a block load - the pitch is determined by the tile size
+        /* It was a block load - the pitch is determined by the tile size */
         if (info->dxt == 0 || info->dwTmem != tile->tmem )
         {
             dwPitch = tile->line << 3;
-            gti.bSwapped = true;
+            gti->bSwapped = true;
             if( info->dwTmem != tile->tmem && info->dxt != 0 && info->dwSize == G_IM_SIZ_16b && tile->size == G_IM_SIZ_4b )
                 conkerSwapHack = true;
         }
@@ -298,81 +298,82 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
             dwPitch = tile->line << 4;
     }
 
-    gti.Pitch = tileinfo->dwPitch = dwPitch;
+    gti->Pitch = tileinfo->dwPitch = dwPitch;
 
-    if( (gti.WidthToLoad < gti.WidthToCreate || tileinfo->bSizeIsValid == false) && tile->masks > 0 && gti.WidthToLoad != (unsigned int)dwTileMaskWidth &&
+    if( (gti->WidthToLoad < gti->WidthToCreate || tileinfo->bSizeIsValid == false) && tile->masks > 0 && gti->WidthToLoad != (unsigned int)dwTileMaskWidth &&
         info->bSetBy == CMD_LOADBLOCK )
-        //if( (gti.WidthToLoad < gti.WidthToCreate ) && tile->masks > 0 && gti.WidthToLoad != dwTileMaskWidth &&
-        //  info->bSetBy == CMD_LOADBLOCK )
+        /* if( (gti.WidthToLoad < gti.WidthToCreate ) && tile->masks > 0 && gti.WidthToLoad != dwTileMaskWidth && */
+        /*  info->bSetBy == CMD_LOADBLOCK ) */
     {
-        // We have got the pitch now, recheck the width_to_load
+        /* We have got the pitch now, recheck the width_to_load */
         uint32_t pitchwidth = dwPitch<<1>>tile->size;
         if( pitchwidth == (unsigned int)dwTileMaskWidth )
         {
-            gti.WidthToLoad = pitchwidth;
+            gti->WidthToLoad = pitchwidth;
         }
     }
-    if( (gti.HeightToLoad < gti.HeightToCreate  || tileinfo->bSizeIsValid == false) && tile->maskt > 0 && gti.HeightToLoad != (unsigned int)dwTileMaskHeight &&
+    if( (gti->HeightToLoad < gti->HeightToCreate  || tileinfo->bSizeIsValid == false) && tile->maskt > 0 && gti->HeightToLoad != (unsigned int)dwTileMaskHeight &&
         info->bSetBy == CMD_LOADBLOCK )
-        //if( (gti.HeightToLoad < gti.HeightToCreate  ) && tile->maskt > 0 && gti.HeightToLoad != dwTileMaskHeight &&
-        //  info->bSetBy == CMD_LOADBLOCK )
+        /* if( (gti.HeightToLoad < gti.HeightToCreate  ) && tile->maskt > 0 && gti.HeightToLoad != dwTileMaskHeight && */
+        /*  info->bSetBy == CMD_LOADBLOCK ) */
     {
-        //uint32_t pitchwidth = dwPitch << 1 >> tile->size;
+        /* uint32_t pitchwidth = dwPitch << 1 >> tile->size; */
         uint32_t pitchHeight = (info->dwTotalWords<<1)/dwPitch;
-        if( pitchHeight == (unsigned int)dwTileMaskHeight || gti.HeightToLoad == 1 )
+        if( pitchHeight == (unsigned int)dwTileMaskHeight || gti->HeightToLoad == 1 )
         {
-            gti.HeightToLoad = pitchHeight;
+            gti->HeightToLoad = pitchHeight;
         }
     }
-    if( gti.WidthToCreate < gti.WidthToLoad   ) gti.WidthToCreate = gti.WidthToLoad;
-    if( gti.HeightToCreate < gti.HeightToLoad ) gti.HeightToCreate = gti.HeightToLoad;
+    if( gti->WidthToCreate < gti->WidthToLoad   ) gti->WidthToCreate = gti->WidthToLoad;
+    if( gti->HeightToCreate < gti->HeightToLoad ) gti->HeightToCreate = gti->HeightToLoad;
 
     if( info->bSetBy == CMD_LOADTILE )
     {
-        gti.LeftToLoad = (info->sl<<info->dwSize) >> tile->size;
-        gti.TopToLoad = info->tl;
+        gti->LeftToLoad = (info->sl<<info->dwSize) >> tile->size;
+        gti->TopToLoad = info->tl;
     }
     else
     {
-        gti.LeftToLoad = (info->sl<<info->dwSize)>> tile->size;
-        gti.TopToLoad = (info->tl<<info->dwSize)>> tile->size;
+        gti->LeftToLoad = (info->sl<<info->dwSize)>> tile->size;
+        gti->TopToLoad = (info->tl<<info->dwSize)>> tile->size;
     }
 
-    uint32_t total64BitWordsToLoad = (gti.HeightToLoad*gti.WidthToLoad)>>(4-tile->size);
+    total64BitWordsToLoad = (gti->HeightToLoad*gti->WidthToLoad)>>(4-tile->size);
     if( total64BitWordsToLoad + tile->tmem > 0x200 )
     {
-        //TRACE0("Warning: texture loading TMEM is over range");
-        if( gti.WidthToLoad > gti.HeightToLoad )
+        /* TRACE0("Warning: texture loading TMEM is over range"); */
+        if( gti->WidthToLoad > gti->HeightToLoad )
         {
             uint32_t newheight = (dwPitch << 1 )>> tile->size;
-            tile->width = gti.WidthToLoad = gti.WidthToCreate = MIN(newheight, (gti.WidthToLoad&0xFFFFFFFE));
-            tile->height = gti.HeightToCreate = gti.HeightToLoad = ((0x200 - tile->tmem) << (4-tile->size)) / gti.WidthToLoad;
+            tile->width = gti->WidthToLoad = gti->WidthToCreate = MIN(newheight, (gti->WidthToLoad&0xFFFFFFFE));
+            tile->height = gti->HeightToCreate = gti->HeightToLoad = ((0x200 - tile->tmem) << (4-tile->size)) / gti->WidthToLoad;
         }
         else
-            tile->height = gti.HeightToCreate = gti.HeightToLoad = info->dwTotalWords / ((gti.WidthToLoad << tile->size) >> 1);
+            tile->height = gti->HeightToCreate = gti->HeightToLoad = info->dwTotalWords / ((gti->WidthToLoad << tile->size) >> 1);
     }
 
-    // Check the info
+    /* Check the info */
     if( (info->dwTotalWords>>2) < total64BitWordsToLoad+tile->tmem-info->dwTmem - 4 )
     {
-       // Hack here
+       /* Hack here */
        if( (options.enableHackForGames == HACK_FOR_ZELDA||options.enableHackForGames == HACK_FOR_ZELDA_MM) && (unsigned int)tileno != gRSP.curTile )
           return false;
     }
 
-    //Check memory boundary
-    if( gti.Address + gti.HeightToLoad*gti.Pitch >= g_dwRamSize )
-        gti.HeightToCreate = gti.HeightToLoad = tile->height = (g_dwRamSize-gti.Address)/gti.Pitch;
+    /* Check memory boundary */
+    if( gti->Address + gti->HeightToLoad*gti->Pitch >= g_dwRamSize )
+        gti->HeightToCreate = gti->HeightToLoad = tile->height = (g_dwRamSize-gti->Address)/gti->Pitch;
 
     return true;
 }
 
-bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gti)
+bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gti)
 {
-    gDPTile *tile = &gDP.tiles[tileno];
+    uint32_t total64BitWordsToLoad;
+    struct gDPTile *tile = &gDP.tiles[tileno];
     TileAdditionalInfo *tileinfo = &gRDP.tilesinfo[tileno];
 
-    // Now Initialize the texture dimension
+    /* Now Initialize the texture dimension */
     int loadwidth, loadheight;
 
     int maskwidth = tile->masks ? (1 << tile->masks ) : 0;
@@ -381,7 +382,7 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
     int clampheight = abs(tileinfo->hilite_th - tileinfo->hilite_tl) +1;
     int linewidth = tile->line << (5 - tile->size);
 
-    gti.bSwapped = info->bSwapped;
+    gti->bSwapped = info->bSwapped;
 
     if( info->bSetBy == CMD_LOADTILE )
     {
@@ -389,33 +390,33 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
         loadheight = (abs(info->th - info->tl) + 1) << info->dwSize >> tile->size;
 
         tileinfo->dwPitch = info->dwWidth << info->dwSize >> 1;
-        if( tileinfo->dwPitch == 0 ) tileinfo->dwPitch = 1024;        // Hack for Bust-A-Move
+        if( tileinfo->dwPitch == 0 ) tileinfo->dwPitch = 1024;        /* Hack for Bust-A-Move */
 
-        gti.LeftToLoad = (info->sl<<info->dwSize)>>tile->size;
-        gti.TopToLoad = info->tl;
+        gti->LeftToLoad = (info->sl<<info->dwSize)>>tile->size;
+        gti->TopToLoad = info->tl;
     }
     else
     {
-		loadwidth = abs((int(tile->uls - tile->lrs)) + 1);
+		loadwidth = abs((int)(tile->uls - tile->lrs) + 1);
         if( tile->masks )  
         {
             loadwidth = maskwidth;
         }
 
-		loadheight = abs(int(tile->ult - tile->lrt)) + 1;
+		loadheight = abs((int)(tile->ult - tile->lrt)) + 1;
         if( tile->maskt )  
         {
             loadheight = maskheight;
         }
 
 
-        // It was a block load - the pitch is determined by the tile size
+        /* It was a block load - the pitch is determined by the tile size */
         if (tile->size == G_IM_SIZ_32b)
             tileinfo->dwPitch = tile->line << 4;
         else if (info->dxt == 0 )
         {
             tileinfo->dwPitch = tile->line << 3;
-            gti.bSwapped = true;
+            gti->bSwapped = true;
             if( info->dwTmem != tile->tmem && info->dxt != 0 && info->dwSize == G_IM_SIZ_16b && tile->size == G_IM_SIZ_4b )
                 conkerSwapHack = true;
         }
@@ -429,8 +430,8 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
             tileinfo->dwPitch = DXT << 3;
         }
 
-        gti.LeftToLoad = (info->sl<<info->dwSize)>>tile->size;
-        gti.TopToLoad = (info->tl<<info->dwSize)>>tile->size;
+        gti->LeftToLoad = (info->sl<<info->dwSize)>>tile->size;
+        gti->TopToLoad = (info->tl<<info->dwSize)>>tile->size;
     }
 
     if( options.enableHackForGames == HACK_FOR_MARIO_KART )
@@ -455,7 +456,7 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
     }
 
 
-    // Limit the texture size
+    /* Limit the texture size */
     if( g_curRomInfo.bUseSmallerTexture )
     {
         if( tile->masks && tile->clamps )
@@ -520,7 +521,7 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
     }
     else
     {
-        //if( clampwidth > linewidth )  clampwidth = linewidth;
+        /* if( clampwidth > linewidth )  clampwidth = linewidth; */
         if( clampwidth > 512 && clampheight > 512 )
         {
             if( clampwidth > maskwidth && maskwidth && clampheight > 256 )  clampwidth = maskwidth;
@@ -541,76 +542,76 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
         }
     }
 
-    gti.Pitch = tileinfo->dwPitch;
+    gti->Pitch = tileinfo->dwPitch;
 
     if( tile->masks == 0 || tile->clamps )
     {
-        gti.WidthToLoad = linewidth ? MIN( linewidth, maskwidth ? MIN(clampwidth,maskwidth) : clampwidth ) : clampwidth;
+        gti->WidthToLoad = linewidth ? MIN( linewidth, maskwidth ? MIN(clampwidth,maskwidth) : clampwidth ) : clampwidth;
         if( tile->masks && clampwidth < maskwidth )
-            tile->width = gti.WidthToCreate = clampwidth;
+            tile->width = gti->WidthToCreate = clampwidth;
         else
-            tile->width = gti.WidthToCreate = MAX(clampwidth,maskwidth);
+            tile->width = gti->WidthToCreate = MAX(clampwidth,maskwidth);
     }
     else
     {
-        gti.WidthToLoad = loadwidth > 2 ? MIN(loadwidth,maskwidth) : maskwidth;
-        if( linewidth ) gti.WidthToLoad = MIN( linewidth, (int)gti.WidthToLoad );
-        tile->width = gti.WidthToCreate = maskwidth;
+        gti->WidthToLoad = loadwidth > 2 ? MIN(loadwidth,maskwidth) : maskwidth;
+        if( linewidth ) gti->WidthToLoad = MIN( linewidth, (int)gti->WidthToLoad );
+        tile->width = gti->WidthToCreate = maskwidth;
     }
 
     if( tile->maskt == 0 || tile->clampt )
     {
-        gti.HeightToLoad = maskheight ? MIN(clampheight,maskheight) : clampheight;
+        gti->HeightToLoad = maskheight ? MIN(clampheight,maskheight) : clampheight;
         if( tile->maskt && clampheight < maskheight )
-            tile->height = gti.HeightToCreate = clampheight;
+            tile->height = gti->HeightToCreate = clampheight;
         else
-            tile->height = gti.HeightToCreate = MAX(clampheight,maskheight);
+            tile->height = gti->HeightToCreate = MAX(clampheight,maskheight);
     }
     else
     {
-        gti.HeightToLoad = loadheight > 2 ? MIN(loadheight,maskheight) : maskheight;
-        tile->height     = gti.HeightToCreate = maskheight;
+        gti->HeightToLoad = loadheight > 2 ? MIN(loadheight,maskheight) : maskheight;
+        tile->height     = gti->HeightToCreate = maskheight;
     }
 
     if( options.enableHackForGames == HACK_FOR_MARIO_KART )
     {
-        if( gti.WidthToLoad - ((g_TI.dwWidth<<g_TI.dwSize)>>tile->size) == 1 )
+        if( gti->WidthToLoad - ((g_TI.dwWidth<<g_TI.dwSize)>>tile->size) == 1 )
         {
-            gti.WidthToLoad--;
-            if( gti.HeightToLoad%2 )    gti.HeightToLoad--;
+            gti->WidthToLoad--;
+            if( gti->HeightToLoad%2 )    gti->HeightToLoad--;
         }
     }
 
-    // Double check
-    uint32_t total64BitWordsToLoad = (gti.HeightToLoad*gti.WidthToLoad)>>(4-tile->size);
+    /* Double check */
+    total64BitWordsToLoad = (gti->HeightToLoad*gti->WidthToLoad)>>(4-tile->size);
     if( total64BitWordsToLoad + tile->tmem > 0x200 )
     {
-        //TRACE0("Warning: texture loading tmem is over range");
-        if( gti.WidthToLoad > gti.HeightToLoad )
+        /* TRACE0("Warning: texture loading tmem is over range"); */
+        if( gti->WidthToLoad > gti->HeightToLoad )
         {
             uint32_t newheight = (tileinfo->dwPitch << 1 )>> tile->size;
-            tile->width  = gti.WidthToLoad = gti.WidthToCreate = MIN(newheight, (gti.WidthToLoad&0xFFFFFFFE));
-            tile->height = gti.HeightToCreate = gti.HeightToLoad = ((0x200 - tile->tmem) << (4-tile->size)) / gti.WidthToLoad;
+            tile->width  = gti->WidthToLoad = gti->WidthToCreate = MIN(newheight, (gti->WidthToLoad&0xFFFFFFFE));
+            tile->height = gti->HeightToCreate = gti->HeightToLoad = ((0x200 - tile->tmem) << (4-tile->size)) / gti->WidthToLoad;
         }
         else
         {
-            tile->height = gti.HeightToCreate = gti.HeightToLoad = info->dwTotalWords / ((gti.WidthToLoad << tile->size) >> 1);
+            tile->height = gti->HeightToCreate = gti->HeightToLoad = info->dwTotalWords / ((gti->WidthToLoad << tile->size) >> 1);
         }
     }
 
-    // Check the info
+    /* Check the info */
     if( (info->dwTotalWords>>2) < total64BitWordsToLoad+tile->tmem-info->dwTmem - 4 )
     {
-        // Hack here
+        /* Hack here */
         if( (options.enableHackForGames == HACK_FOR_ZELDA||options.enableHackForGames == HACK_FOR_ZELDA_MM) && (unsigned int)tileno != gRSP.curTile )
             return false;
     }
 
-    //Check memory boundary
-    if( gti.Address + gti.HeightToLoad*gti.Pitch >= g_dwRamSize )
+    /* Check memory boundary */
+    if( gti->Address + gti->HeightToLoad*gti->Pitch >= g_dwRamSize )
     {
         WARNING(TRACE0("Warning: texture loading tmem is over range 3"));
-        gti.HeightToCreate = gti.HeightToLoad = tile->height = (g_dwRamSize-gti.Address)/gti.Pitch;
+        gti->HeightToCreate = gti->HeightToLoad = tile->height = (g_dwRamSize-gti->Address)/gti->Pitch;
     }
 
     return true;
@@ -618,13 +619,13 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo &gt
 
 TxtrCacheEntry* LoadTexture(uint32_t tileno)
 {
-    //TxtrCacheEntry *pEntry = NULL;
+    /* TxtrCacheEntry *pEntry = NULL; */
     TxtrInfo gti;
     uint32_t *rdram_uint32_t = (uint32_t*)gfx_info.RDRAM;
 
-    gDPTile *tile = &gDP.tiles[tileno];
+    struct gDPTile *tile = &gDP.tiles[tileno];
 
-    // Retrieve the tile loading info
+    /* Retrieve the tile loading info */
     uint32_t infoTmemAddr = tile->tmem;
     TMEMLoadMapInfo *info = &g_tmemLoadAddrMap[infoTmemAddr];
     if( !IsTmemFlagValid(infoTmemAddr) )
@@ -635,20 +636,20 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
 
     if( info->dwFormat != tile->format )
     {
-        // Check the tile format, hack for Zelda's road
+        /* Check the tile format, hack for Zelda's road */
         if( tileno != gRSP.curTile && tile->tmem == gDP.tiles[gRSP.curTile].tmem &&
             tile->format != gDP.tiles[gRSP.curTile].format )
         {
-            //TRACE1("Tile %d format is not matching the loaded texture format", tileno);
+            /* TRACE1("Tile %d format is not matching the loaded texture format", tileno); */
             return NULL;
         }
     }
 
-    TxtrInfo_SetTile(&gti, tile); // Copy tile info to textureInfo entry
+    TxtrInfo_SetTile(&gti, tile); /* Copy tile info to textureInfo entry */
 
     gti.TLutFmt = gRDP.otherMode.text_tlut << G_MDSFT_TEXTLUT;
     if (gti.Format == G_IM_FMT_CI && gti.TLutFmt == TLUT_FMT_NONE )
-        gti.TLutFmt = TLUT_FMT_RGBA16;      // Force RGBA
+        gti.TLutFmt = TLUT_FMT_RGBA16;      /* Force RGBA */
 
     gti.PalAddress = (uint8_t *) (&g_wRDPTlut[0]);
     if( !options.bUseFullTMEM && tile->size == G_IM_SIZ_4b )
@@ -660,18 +661,18 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
 
     if( g_curRomInfo.bTxtSizeMethod2 )
     {
-        if( !CalculateTileSizes_method_2(tileno, info, gti) )
+        if( !CalculateTileSizes_method_2(tileno, info, &gti) )
             return NULL;
     }
     else
     {
-        if( !CalculateTileSizes_method_1(tileno, info, gti) )
+        if( !CalculateTileSizes_method_1(tileno, info, &gti) )
             return NULL;
     }
 
-    // Option for faster loading tiles
+    /* Option for faster loading tiles */
     if( g_curRomInfo.bFastLoadTile && info->bSetBy == CMD_LOADTILE && ((gti.Pitch<<1)>>gti.Size) <= 0x400
-        //&& ((gti.Pitch<<1)>>gti.Size) > 128 && status.primitiveType == PRIM_TEXTRECT
+        /* && ((gti.Pitch<<1)>>gti.Size) > 128 && status.primitiveType == PRIM_TEXTRECT */
         )
     {
         uint32_t idx = tileno-gRSP.curTile;
@@ -681,18 +682,19 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
         status.UseLargerTile[idx]=true;
     }
 
-    // Loading the textures by using texture cache manager
-    return TextureManager_GetTexture(&gti, true, true, true);  // Load the texture by using texture cache
+    /* Loading the textures by using texture cache manager */
+    return TextureManager_GetTexture(&gti, true, true, true);  /* Load the texture by using texture cache */
 }
 
 void PrepareTextures()
 {
     if( gRDP.textureIsChanged || !currentRomOptions.bFastTexCRC )
     {
+        int i;
+        int tilenos[2];
         status.UseLargerTile[0]=false;
         status.UseLargerTile[1]=false;
 
-        int tilenos[2];
         if( rice_combiner.tex0Enabled || gRDP.otherMode.cycle_type  == G_CYC_COPY )
             tilenos[0] = gRSP.curTile;
         else
@@ -704,11 +706,12 @@ void PrepareTextures()
             tilenos[1] = -1;
 
 
-        for( int i=0; i<2; i++ )
+        for( i=0; i<2; i++ )
         {
+            TxtrCacheEntry *pEntry;
             if( tilenos[i] < 0 )    continue;
 
-            TxtrCacheEntry *pEntry = LoadTexture(tilenos[i]);
+            pEntry = LoadTexture(tilenos[i]);
             if (pEntry && pEntry->pTexture )
             {
                 RiceRender_SetCurrentTexture( tilenos[i],
@@ -770,11 +773,14 @@ const char *pszOnOff[2] = {"Off", "On"};
 uint32_t lastSetTile;
 void DLParser_SetTile(Gfx *gfx)
 {
+    TileAdditionalInfo *tileinfo;
+    struct gDPTile *tile;
+    uint32_t tileno;
     gRDP.textureIsChanged = true;
 
-    uint32_t tileno       = gfx->settile.tile;
-    gDPTile *tile         = &gDP.tiles[tileno];
-    TileAdditionalInfo *tileinfo = &gRDP.tilesinfo[tileno];
+    tileno = gfx->settile.tile;
+    tile = &gDP.tiles[tileno];
+    tileinfo = &gRDP.tilesinfo[tileno];
     tileinfo->bForceWrapS = tileinfo->bForceWrapT = tileinfo->bForceClampS = tileinfo->bForceClampT = false;
 
     lastSetTile = tileno;
@@ -813,7 +819,7 @@ void DLParser_SetTile(Gfx *gfx)
             tileinfo->fShiftScaleT = (float)1.0f/(1 << tile->shiftt);
     }
 
-    // Hack for DK64
+    /* Hack for DK64 */
     /*
     if( tile->masks > 0 && tile->maskt > 0 && tile->masks < 8 && tile->maskt < 8 )
     {
@@ -829,16 +835,23 @@ void DLParser_SetTile(Gfx *gfx)
 
 void DLParser_SetTileSize(Gfx *gfx)
 {
+    TileAdditionalInfo *tileinfo;
+    struct gDPTile *tile;
+    int th;
+    int sh;
+    int tl;
+    int sl;
+    uint32_t tileno;
     gRDP.textureIsChanged = true;
 
-    uint32_t tileno   = gfx->loadtile.tile;
-    int sl      = gfx->loadtile.sl;
-    int tl      = gfx->loadtile.tl;
-    int sh      = gfx->loadtile.sh;
-    int th      = gfx->loadtile.th;
+    tileno = gfx->loadtile.tile;
+    sl = gfx->loadtile.sl;
+    tl = gfx->loadtile.tl;
+    sh = gfx->loadtile.sh;
+    th = gfx->loadtile.th;
 
-    gDPTile *tile = &gDP.tiles[tileno];
-    TileAdditionalInfo *tileinfo = &gRDP.tilesinfo[tileno];
+    tile = &gDP.tiles[tileno];
+    tileinfo = &gRDP.tilesinfo[tileno];
 
     tileinfo->bForceWrapS = tileinfo->bForceWrapT = tileinfo->bForceClampS = tileinfo->bForceClampT = false;
 
@@ -897,8 +910,8 @@ void DLParser_SetTileSize(Gfx *gfx)
     }
 }
 
-extern const char *pszImgFormat[8];// = {"RGBA", "YUV", "CI", "IA", "I", "?1", "?2", "?3"};
-extern const char *pszImgSize[4];// = {"4", "8", "16", "32"};
+extern const char *pszImgFormat[8];/* = {"RGBA", "YUV", "CI", "IA", "I", "?1", "?2", "?3"}; */
+extern const char *pszImgSize[4];/* = {"4", "8", "16", "32"}; */
 
 void DLParser_SetTImg(Gfx *gfx)
 {
@@ -913,6 +926,34 @@ void DLParser_SetTImg(Gfx *gfx)
 
 void DLParser_TexRect(Gfx *gfx)
 {
+   float t0v1;
+   float t0u1;
+   float t0v0;
+   float t0u0;
+   uint32_t cycletype;
+   float fDTDY;
+   float fDSDX;
+   float fT0;
+   float fS0;
+   uint32_t curTile;
+   short s16DTDY;
+   short s16DSDX;
+   short s16T;
+   short s16S;
+   uint16_t uDTDY;
+   uint16_t uDSDX;
+   uint16_t uT;
+   uint16_t uS;
+   uint32_t ul_y;
+   uint32_t ul_x;
+   uint32_t tileno;
+   uint32_t lr_y;
+   uint32_t lr_x;
+   uint32_t dwHalf2;
+   uint32_t dwHalf1;
+   uint32_t dwCmd3;
+   uint32_t dwCmd2;
+   uint32_t dwPC;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
 
    if( !status.bCIBufferIsRendered )
@@ -920,13 +961,13 @@ void DLParser_TexRect(Gfx *gfx)
 
    status.primitiveType = PRIM_TEXTRECT;
 
-   // This command used 128bits, and not 64 bits. This means that we have to look one 
-   // Command ahead in the buffer, and update the PC.
-   uint32_t dwPC    = __RSP.PC[__RSP.PCi];       // This points to the next instruction
-   uint32_t dwCmd2  = *(uint32_t *)(rdram_u8 + dwPC+4);
-   uint32_t dwCmd3  = *(uint32_t *)(rdram_u8 + dwPC+4+8);
-   uint32_t dwHalf1 = *(uint32_t *)(rdram_u8 + dwPC);
-   uint32_t dwHalf2 = *(uint32_t *)(rdram_u8 + dwPC+8);
+   /* This command used 128bits, and not 64 bits. This means that we have to look one */
+   /* Command ahead in the buffer, and update the PC. */
+   dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
+   dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
+   dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
+   dwHalf1 = *(uint32_t *)(rdram_u8 + dwPC);
+   dwHalf2 = *(uint32_t *)(rdram_u8 + dwPC+8);
 
    /* a switch: two compares and branches, where || compiled to a sete */
    switch (options.enableHackForGames)
@@ -936,18 +977,18 @@ void DLParser_TexRect(Gfx *gfx)
       if( ((dwHalf1>>24) == 0xb4 || (dwHalf1>>24) == 0xb3 || (dwHalf1>>24) == 0xb2 || (dwHalf1>>24) == 0xe1) && 
             ((dwHalf2>>24) == 0xb4 || (dwHalf2>>24) == 0xb3 || (dwHalf2>>24) == 0xb2 || (dwHalf2>>24) == 0xf1) )
       {
-         // Increment PC so that it points to the right place
+         /* Increment PC so that it points to the right place */
          __RSP.PC[__RSP.PCi] += 16;
       }
       else
       {
-         // Hack for some games, All_Star_Baseball_2000
+         /* Hack for some games, All_Star_Baseball_2000 */
          __RSP.PC[__RSP.PCi] += 8;
          dwCmd3 = dwCmd2;
-         //dwCmd2 = dwHalf1;
-         //dwCmd2 = 0;
+         /* dwCmd2 = dwHalf1; */
+         /* dwCmd2 = 0; */
 
-         // fix me here
+         /* fix me here */
          dwCmd2 = (((dwHalf1>>12)&0x03FF)<<17) | (((dwHalf1)&0x03FF)<<1);
       }
       break;
@@ -959,47 +1000,47 @@ void DLParser_TexRect(Gfx *gfx)
    if (g_CI.dwSize == G_IM_SIZ_8b)
       coverage_texrect(gfx->words.w0, gfx->words.w1, dwCmd2, dwCmd3);
 
-   // Hack for Mario Tennis
+   /* Hack for Mario Tennis */
    if( !status.bHandleN64RenderTexture && g_CI.dwAddr == g_ZI.dwAddr )
       return;
 
-   uint32_t lr_x     = (((gfx->words.w0)>>12)&0x0FFF)/4;
-   uint32_t lr_y     = (((gfx->words.w0)    )&0x0FFF)/4;
-   uint32_t tileno   = ((gfx->words.w1)>>24)&0x07;
-   uint32_t ul_x     = (((gfx->words.w1)>>12)&0x0FFF)/4;
-   uint32_t ul_y     = (((gfx->words.w1)    )&0x0FFF)/4;
-   uint16_t uS       = (uint16_t)(  dwCmd2>>16)&0xFFFF;
-   uint16_t uT       = (uint16_t)(  dwCmd2    )&0xFFFF;
-   uint16_t  uDSDX   = (uint16_t)((  dwCmd3>>16)&0xFFFF);
-   uint16_t  uDTDY   = (uint16_t)((  dwCmd3    )&0xFFFF);
+   lr_x = (((gfx->words.w0)>>12)&0x0FFF)/4;
+   lr_y = (((gfx->words.w0)    )&0x0FFF)/4;
+   tileno = ((gfx->words.w1)>>24)&0x07;
+   ul_x = (((gfx->words.w1)>>12)&0x0FFF)/4;
+   ul_y = (((gfx->words.w1)    )&0x0FFF)/4;
+   uS = (uint16_t)(  dwCmd2>>16)&0xFFFF;
+   uT = (uint16_t)(  dwCmd2    )&0xFFFF;
+   uDSDX = (uint16_t)((  dwCmd3>>16)&0xFFFF);
+   uDTDY = (uint16_t)((  dwCmd3    )&0xFFFF);
 
 
    if( (int)ul_x >= gRDP.scissor.right || (int)ul_y >= gRDP.scissor.bottom || (int)lr_x < gRDP.scissor.left || (int)lr_y < gRDP.scissor.top )
    {
-      // Clipping
+      /* Clipping */
       return;
    }
 
-   short s16S = *(short*)(&uS);
-   short s16T = *(short*)(&uT);
+   s16S = *(short*)(&uS);
+   s16T = *(short*)(&uT);
 
-   short    s16DSDX  = *(short*)(&uDSDX);
-   short  s16DTDY  = *(short*)(&uDTDY);
+   s16DSDX = *(short*)(&uDSDX);
+   s16DTDY = *(short*)(&uDTDY);
 
-   uint32_t curTile = gRSP.curTile;
+   curTile = gRSP.curTile;
    ForceMainTextureIndex(tileno);
 
-   float fS0 = s16S / 32.0f;
-   float fT0 = s16T / 32.0f;
+   fS0 = s16S / 32.0f;
+   fT0 = s16T / 32.0f;
 
-   float fDSDX = s16DSDX / 1024.0f;
-   float fDTDY = s16DTDY / 1024.0f;
+   fDSDX = s16DSDX / 1024.0f;
+   fDTDY = s16DTDY / 1024.0f;
 
-   uint32_t cycletype = gRDP.otherMode.cycle_type;
+   cycletype = gRDP.otherMode.cycle_type;
 
    if (cycletype == G_CYC_COPY)
    {
-      fDSDX /= 4.0f;  // In copy mode 4 pixels are copied at once.
+      fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
       lr_x++;
       lr_y++;
    }
@@ -1012,13 +1053,11 @@ void DLParser_TexRect(Gfx *gfx)
    if( fDSDX == 0 )    fDSDX = 1;
    if( fDTDY == 0 )    fDTDY = 1;
 
-   float fS1 = fS0 + (fDSDX * (lr_x - ul_x));
-   float fT1 = fT0 + (fDTDY * (lr_y - ul_y));
 
-   float t0u0 = (fS0-gRDP.tilesinfo[tileno].hilite_sl) * gRDP.tilesinfo[tileno].fShiftScaleS;
-   float t0v0 = (fT0-gRDP.tilesinfo[tileno].hilite_tl) * gRDP.tilesinfo[tileno].fShiftScaleT;
-   float t0u1 = t0u0 + (fDSDX * (lr_x - ul_x)) * gRDP.tilesinfo[tileno].fShiftScaleS;
-   float t0v1 = t0v0 + (fDTDY * (lr_y - ul_y)) * gRDP.tilesinfo[tileno].fShiftScaleT;
+   t0u0 = (fS0-gRDP.tilesinfo[tileno].hilite_sl) * gRDP.tilesinfo[tileno].fShiftScaleS;
+   t0v0 = (fT0-gRDP.tilesinfo[tileno].hilite_tl) * gRDP.tilesinfo[tileno].fShiftScaleT;
+   t0u1 = t0u0 + (fDSDX * (lr_x - ul_x)) * gRDP.tilesinfo[tileno].fShiftScaleS;
+   t0v1 = t0v0 + (fDTDY * (lr_y - ul_y)) * gRDP.tilesinfo[tileno].fShiftScaleT;
 
    if( 
          ul_x ==0  && 
@@ -1030,18 +1069,18 @@ void DLParser_TexRect(Gfx *gfx)
          t0u1 == 0 && 
          t0v1==0 )
    {
-      //Using TextRect to clear the screen
+      /* Using TextRect to clear the screen */
    }
    else
    {
-      if( status.bHandleN64RenderTexture && //status.bDirectWriteIntoRDRAM && 
+      if( status.bHandleN64RenderTexture && /* status.bDirectWriteIntoRDRAM && */
             g_pRenderTextureInfo->CI_Info.dwFormat == gDP.tiles[tileno].format && 
             g_pRenderTextureInfo->CI_Info.dwSize == gDP.tiles[tileno].size && 
             gDP.tiles[tileno].format == G_IM_FMT_CI && gDP.tiles[tileno].size == G_IM_SIZ_8b )
       {
          if( options.enableHackForGames == HACK_FOR_YOSHI )
          {
-            // Hack for Yoshi background image
+            /* Hack for Yoshi background image */
             PrepareTextures();
             TexRectToFrameBuffer_8b(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1, tileno);
          }
@@ -1079,43 +1118,65 @@ void DLParser_TexRect(Gfx *gfx)
 
 void DLParser_TexRectFlip(Gfx *gfx)
 { 
+   float t0v1;
+   float t0u1;
+   float t0v0;
+   float t0u0;
+   uint32_t cycletype;
+   float fDTDY;
+   float fDSDX;
+   float fT0;
+   float fS0;
+   uint32_t curTile;
+   int nDTDY;
+   int nDSDX;
+   uint32_t dwT;
+   uint32_t dwS;
+   uint32_t ul_y;
+   uint32_t ul_x;
+   uint32_t tileno;
+   uint32_t lr_y;
+   uint32_t lr_x;
+   uint32_t dwCmd3;
+   uint32_t dwCmd2;
+   uint32_t dwPC;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     status.bCIBufferIsRendered = true;
     status.primitiveType = PRIM_TEXTRECTFLIP;
 
-    // This command used 128bits, and not 64 bits. This means that we have to look one 
-    // Command ahead in the buffer, and update the PC.
-    uint32_t dwPC   = __RSP.PC[__RSP.PCi];       // This points to the next instruction
-    uint32_t dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
-    uint32_t dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
+    /* This command used 128bits, and not 64 bits. This means that we have to look one */
+    /* Command ahead in the buffer, and update the PC. */
+    dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
+    dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
+    dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
 
-    // Increment PC so that it points to the right place
+    /* Increment PC so that it points to the right place */
     __RSP.PC[__RSP.PCi] += 16;
 
-    uint32_t lr_x        = (((gfx->words.w0)>>12)&0x0FFF)/4;
-    uint32_t lr_y        = (((gfx->words.w0)    )&0x0FFF)/4;
-    uint32_t tileno      = ((gfx->words.w1)>>24)&0x07;
-    uint32_t ul_x        = (((gfx->words.w1)>>12)&0x0FFF)/4;
-    uint32_t ul_y        = (((gfx->words.w1)    )&0x0FFF)/4;
-    uint32_t dwS         = (  dwCmd2>>16)&0xFFFF;
-    uint32_t dwT         = (  dwCmd2    )&0xFFFF;
-    int  nDSDX           = (int)(short)((  dwCmd3>>16)&0xFFFF);
-    int  nDTDY           = (int)(short)((  dwCmd3    )&0xFFFF);
+    lr_x = (((gfx->words.w0)>>12)&0x0FFF)/4;
+    lr_y = (((gfx->words.w0)    )&0x0FFF)/4;
+    tileno = ((gfx->words.w1)>>24)&0x07;
+    ul_x = (((gfx->words.w1)>>12)&0x0FFF)/4;
+    ul_y = (((gfx->words.w1)    )&0x0FFF)/4;
+    dwS = (  dwCmd2>>16)&0xFFFF;
+    dwT = (  dwCmd2    )&0xFFFF;
+    nDSDX = (int)(short)((  dwCmd3>>16)&0xFFFF);
+    nDTDY = (int)(short)((  dwCmd3    )&0xFFFF);
 
-    uint32_t curTile     = gRSP.curTile;
+    curTile = gRSP.curTile;
     ForceMainTextureIndex(tileno);
     
-    float fS0 = (float)dwS / 32.0f;
-    float fT0 = (float)dwT / 32.0f;
+    fS0 = (float)dwS / 32.0f;
+    fT0 = (float)dwT / 32.0f;
 
-    float fDSDX = (float)nDSDX / 1024.0f;
-    float fDTDY = (float)nDTDY / 1024.0f;
+    fDSDX = (float)nDSDX / 1024.0f;
+    fDTDY = (float)nDTDY / 1024.0f;
 
-    uint32_t cycletype = gRDP.otherMode.cycle_type;
+    cycletype = gRDP.otherMode.cycle_type;
 
     if (cycletype == G_CYC_COPY)
     {
-        fDSDX /= 4.0f;  // In copy mode 4 pixels are copied at once.
+        fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
         lr_x++;
         lr_y++;
     }
@@ -1125,19 +1186,17 @@ void DLParser_TexRectFlip(Gfx *gfx)
         lr_y++;
     }
 
-    float fS1 = fS0 + (fDSDX * (lr_y - ul_y));
-    float fT1 = fT0 + (fDTDY * (lr_x - ul_x));
     
-    float t0u0 = (fS0) * gRDP.tilesinfo[tileno].fShiftScaleS-gDP.tiles[tileno].lrs;
-    float t0v0 = (fT0) * gRDP.tilesinfo[tileno].fShiftScaleT-gDP.tiles[tileno].lrt;
-    float t0u1 = t0u0 + (fDSDX * (lr_y - ul_y))*gRDP.tilesinfo[tileno].fShiftScaleS;
-    float t0v1 = t0v0 + (fDTDY * (lr_x - ul_x))*gRDP.tilesinfo[tileno].fShiftScaleT;
+    t0u0 = (fS0) * gRDP.tilesinfo[tileno].fShiftScaleS-gDP.tiles[tileno].lrs;
+    t0v0 = (fT0) * gRDP.tilesinfo[tileno].fShiftScaleT-gDP.tiles[tileno].lrt;
+    t0u1 = t0u0 + (fDSDX * (lr_y - ul_y))*gRDP.tilesinfo[tileno].fShiftScaleS;
+    t0v1 = t0v0 + (fDTDY * (lr_x - ul_x))*gRDP.tilesinfo[tileno].fShiftScaleT;
 
     RiceRender_TexRectFlip(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1);
     status.dwNumTrisRendered += 2;
 
     if( status.bHandleN64RenderTexture )
-       g_pRenderTextureInfo->maxUsedHeight = MAX(g_pRenderTextureInfo->maxUsedHeight,int(ul_y + (lr_x - ul_x)));
+       g_pRenderTextureInfo->maxUsedHeight = MAX(g_pRenderTextureInfo->maxUsedHeight,(int)(ul_y + (lr_x - ul_x)));
 
     ForceMainTextureIndex(curTile);
 }
@@ -1155,18 +1214,20 @@ bool IsTmemFlagValid(uint32_t tmemAddr)
 
 uint32_t GetValidTmemInfoIndex(uint32_t tmemAddr)
 {
+   uint32_t x;
    uint32_t index = tmemAddr>>5;
    uint32_t bitIndex = (tmemAddr&0x1F);
 
-   if ((g_TmemFlag[index] & (1<<bitIndex))!=0 )    //This address is valid
+   if ((g_TmemFlag[index] & (1<<bitIndex))!=0 )    /* This address is valid */
       return tmemAddr;
 
-   for( uint32_t x=index+1; x != 0; x-- )
+   for( x=index+1; x != 0; x-- )
    {
       uint32_t i = x - 1;
       if( g_TmemFlag[i] != 0 )
       {
-         for( uint32_t y=0x20; y != 0; y-- )
+         uint32_t y;
+         for( y=0x20; y != 0; y-- )
          {
             uint32_t j = y - 1;
             if( (g_TmemFlag[i] & (1<<j)) != 0 )

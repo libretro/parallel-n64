@@ -26,7 +26,6 @@ void RSP_GBI1_Vtx(Gfx *gfx)
     uint32_t v0  = gfx->gbi1vtx.v0;
     uint32_t n   = gfx->gbi1vtx.n;
 
-    LOG_UCODE("    Address 0x%08x, v0: %d, Num: %d, Length: 0x%04x", addr, v0, n, gfx->gbi1vtx.len);
 
     if (addr > g_dwRamSize)
         return;
@@ -62,7 +61,7 @@ void RSP_GBI1_ModifyVtx(Gfx *gfx)
        if( vtx > 80 )
           return;
 
-       // Data for other commands?
+       /* Data for other commands? */
        switch (where)
        {
           case G_MWO_POINT_RGBA:
@@ -80,15 +79,18 @@ void RSP_GBI1_ModifyVtx(Gfx *gfx)
 
 void RSP_GBI1_Tri2(Gfx *gfx)
 {
+    uint32_t dwPC;
+    bool bTexturesAreEnabled;
+    bool bTrisAdded;
     status.primitiveType = PRIM_TRI2;
-    bool bTrisAdded = false;
-    bool bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
+    bTrisAdded = false;
+    bTexturesAreEnabled = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled);
 
-    // While the next command pair is Tri2, add vertices
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];
+    /* While the next command pair is Tri2, add vertices */
+    dwPC = __RSP.PC[__RSP.PCi];
 
     do {
-        // Vertex indices are multiplied by 10 for Mario64, by 2 for MarioKart
+        /* Vertex indices are multiplied by 10 for Mario64, by 2 for MarioKart */
         uint32_t dwV0 = gfx->gbi1tri2.v0/gRSP.vertexMult;
         uint32_t dwV1 = gfx->gbi1tri2.v1/gRSP.vertexMult;
         uint32_t dwV2 = gfx->gbi1tri2.v2/gRSP.vertexMult;
@@ -97,7 +99,7 @@ void RSP_GBI1_Tri2(Gfx *gfx)
         uint32_t dwV4 = gfx->gbi1tri2.v4/gRSP.vertexMult;
         uint32_t dwV5 = gfx->gbi1tri2.v5/gRSP.vertexMult;
 
-        // Do first tri
+        /* Do first tri */
         if (IsTriangleVisible(dwV0, dwV1, dwV2))
         {
             DEBUG_DUMP_VERTEXES("Tri2 1/2", dwV0, dwV1, dwV2);
@@ -115,7 +117,7 @@ void RSP_GBI1_Tri2(Gfx *gfx)
             PrepareTriangle(dwV0, dwV1, dwV2);
         }
 
-        // Do second tri
+        /* Do second tri */
         if (IsTriangleVisible(dwV3, dwV4, dwV5))
         {
             DEBUG_DUMP_VERTEXES("Tri2 2/2", dwV3, dwV4, dwV5);
@@ -149,19 +151,20 @@ extern XVECTOR4 g_vtxNonTransformed[MAX_VERTS];
 
 void RSP_GBI1_BranchZ(Gfx *gfx)
 {
+   float vtxdepth;
+   uint32_t vtx;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     SP_Timing(RSP_GBI1_BranchZ);
 
-    uint32_t vtx = ((gfx->words.w0)&0xFFF)>>1;
-    float vtxdepth = g_vecProjected[vtx].z/g_vecProjected[vtx].w;
+    vtx = ((gfx->words.w0)&0xFFF)>>1;
+    vtxdepth = g_vecProjected[vtx].z/g_vecProjected[vtx].w;
 
     if( vtxdepth <= (int32_t)(gfx->words.w1) || g_curRomInfo.bForceDepthBuffer )
     {
-        uint32_t dwPC = __RSP.PC[__RSP.PCi];       // This points to the next instruction
+        uint32_t dwPC = __RSP.PC[__RSP.PCi];       /* This points to the next instruction */
         uint32_t dwDL = *(uint32_t *)(rdram_u8 + dwPC-12);
         uint32_t dwAddr = RSPSegmentAddr(dwDL);
 
-        LOG_UCODE("BranchZ to DisplayList 0x%08x", dwAddr);
         __RSP.PC[__RSP.PCi]        = dwAddr;
         __RSP.countdown[__RSP.PCi] = MAX_DL_COUNT;
     }
@@ -169,16 +172,21 @@ void RSP_GBI1_BranchZ(Gfx *gfx)
 
 void RSP_GBI1_LoadUCode(Gfx *gfx)
 {
+   uint32_t ucode;
+   uint32_t dwUcDStart;
+   uint32_t dwSize;
+   uint32_t dwUcStart;
+   uint32_t dwPC;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     SP_Timing(RSP_GBI1_LoadUCode);
 
-    //TRACE0("Load ucode");
-    uint32_t dwPC       = __RSP.PC[__RSP.PCi];
-    uint32_t dwUcStart  = RSPSegmentAddr((gfx->words.w1));
-    uint32_t dwSize     = ((gfx->words.w0)&0xFFFF)+1;
-    uint32_t dwUcDStart = RSPSegmentAddr(*(uint32_t *)(rdram_u8 + dwPC-12));
+    /* TRACE0("Load ucode"); */
+    dwPC = __RSP.PC[__RSP.PCi];
+    dwUcStart = RSPSegmentAddr((gfx->words.w1));
+    dwSize = ((gfx->words.w0)&0xFFFF)+1;
+    dwUcDStart = RSPSegmentAddr(*(uint32_t *)(rdram_u8 + dwPC-12));
 
-    uint32_t ucode = DLParser_CheckUcode(dwUcStart, dwUcDStart, dwSize, 8);
+    ucode = DLParser_CheckUcode(dwUcStart, dwUcDStart, dwSize, 8);
     RSP_SetUcode(ucode, ucodeCheckedLines, dwUcStart, dwUcDStart, dwSize);
 }
 
@@ -190,7 +198,7 @@ void RSP_GFX_Force_Matrix(uint32_t dwAddr)
         return;
     }
 
-    // Load matrix from dwAddr
+    /* Load matrix from dwAddr */
     LoadMatrix(dwAddr);
 
     RiceRender_SetWorldProjectMatrix(&matToLoad);
@@ -201,12 +209,12 @@ void DisplayVertexInfo(uint32_t dwAddr, uint32_t dwV0, uint32_t dwN)
 {
 }
 
-// S2DEX uses this - 0xc1
+/* S2DEX uses this - 0xc1 */
 void RSP_S2DEX_SPObjLoadTxtr_Ucode1(Gfx *gfx)
 {
     SP_Timing(RSP_S2DEX_SPObjLoadTxtr_Ucode1);
 
-    // Add S2DEX ucode supporting to F3DEX, see game DT and others
+    /* Add S2DEX ucode supporting to F3DEX, see game DT and others */
     status.bUseModifiedUcodeMap = true;
     RSP_SetUcode(1, false, 0, 0, 0);
     memcpy( &LoadedUcodeMap, &ucodeMap1, sizeof(UcodeMap));
