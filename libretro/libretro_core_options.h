@@ -1160,6 +1160,21 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "auto"
     },
     {
+        CORE_NAME "-rice-API",
+        "Rice: Graphics API (Restart)",
+        NULL,
+        "Vulkan draws Rice through GLideN64's Vulkan renderer. Automatic follows the frontend's video driver.",
+        NULL,
+        "video",
+        {
+            {"opengl", "OpenGL"},
+            {"vulkan", "Vulkan"},
+            {"auto", "Automatic"},
+            {NULL, NULL},
+        },
+        "auto"
+    },
+    {
         CORE_NAME "-glide64-shared-shader",
         "Glide64: OpenGL Shared Shader (Restart)",
         NULL,

@@ -11,6 +11,7 @@
 #include <vk_spirv.h>
 #include <vk_shaders.h>
 #include "../mupen64plus-video-glide64/src/Glitch64/glitch64_vk_shaders.h"
+#include "../mupen64plus-video-rice/src/RiceVkShaders.h"
 
 static spv_module module_;
 static unsigned   checked, failures;
@@ -124,6 +125,12 @@ int main(int argc, char **argv)
    check_shade(words, count, "glitch64 combiner");
    words = glitch64_vk_fragment(&module_, 1, NULL, &count);
    validate(words, count, "glitch64 depth image");
+   /* Rice's: its vertex shader and its one combiner (its shade
+    * interpolated with perspective, as Rice's GL program has it) */
+   words = rice_vk_vertex(&module_, &count);
+   validate(words, count, "rice vertex");
+   words = rice_vk_fragment(&module_, &count);
+   validate(words, count, "rice combiner");
    /* combiners' own: random inputs, every flag on and off */
    for (i = 0; i < randoms; i++)
    {

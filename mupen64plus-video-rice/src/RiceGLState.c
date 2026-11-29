@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "FrameBuffer.h"
 #include "RenderBase.h"
 #include "RiceGLState.h"
+#include "RiceVk.h"
 #include "RSP_Parser.h"
 #include "Video.h"
 
@@ -38,13 +39,13 @@ void RiceGL_ZBufferEnable(bool zbuffer)
         zbuffer = true;
     if (zbuffer)
     {
-        glDepthMask(GL_TRUE);
-        glDepthFunc(GL_LEQUAL);
+        RGL_DepthMask(GL_TRUE);
+        RGL_DepthFunc(GL_LEQUAL);
     }
     else
     {
-        glDepthMask(GL_FALSE);
-        glDepthFunc(GL_ALWAYS);
+        RGL_DepthMask(GL_FALSE);
+        RGL_DepthFunc(GL_ALWAYS);
     }
 }
 
@@ -54,14 +55,14 @@ void RiceGL_SetZCompare(bool compare)
         compare = true;
 
     gRSP.bZBufferEnabled = compare;
-    glDepthFunc(compare ? GL_LEQUAL : GL_ALWAYS);
+    RGL_DepthFunc(compare ? GL_LEQUAL : GL_ALWAYS);
 }
 
 void RiceGL_SetZUpdate(bool update)
 {
     if (g_curRomInfo.bForceDepthBuffer)
         update = true;
-    glDepthMask(update ? GL_TRUE : GL_FALSE);
+    RGL_DepthMask(update ? GL_TRUE : GL_FALSE);
 }
 
 void RiceGL_ApplyZBias(int bias)
@@ -76,10 +77,10 @@ void RiceGL_ApplyZBias(int bias)
     old_bias = bias;
 
     if (bias > 0)
-        glEnable(GL_POLYGON_OFFSET_FILL);
+        RGL_Enable(POLYGON_OFFSET_FILL);
     else
-        glDisable(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(f, f);
+        RGL_Disable(POLYGON_OFFSET_FILL);
+    RGL_PolygonOffset(f, f);
 }
 
 void RiceGL_ClearBuffer(bool cbuffer, bool zbuffer)
@@ -91,14 +92,14 @@ void RiceGL_ClearBuffer(bool cbuffer, bool zbuffer)
        flag |= GL_COLOR_BUFFER_BIT;
     if (zbuffer)
        flag |= GL_DEPTH_BUFFER_BIT;
-    glClearDepth(depth);
-    glClear(flag);
+    RGL_ClearDepth(depth);
+    RGL_Clear(flag);
 }
 
 void RiceGL_ClearZBuffer(float depth)
 {
-    glClearDepth(depth);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    RGL_ClearDepth(depth);
+    RGL_Clear(GL_DEPTH_BUFFER_BIT);
 }
 
 void RiceGL_SetCullMode(bool cullFront, bool cullBack)
@@ -107,11 +108,11 @@ void RiceGL_SetCullMode(bool cullFront, bool cullBack)
     gRSP.bCullBack  = cullBack;
     if (cullFront || cullBack)
     {
-        glCullFace(cullFront && cullBack ? GL_FRONT_AND_BACK : cullFront ? GL_FRONT : GL_BACK);
-        glEnable(GL_CULL_FACE);
+        RGL_CullFace(cullFront && cullBack ? GL_FRONT_AND_BACK : cullFront ? GL_FRONT : GL_BACK);
+        RGL_Enable(CULL_FACE);
     }
     else
-        glDisable(GL_CULL_FACE);
+        RGL_Disable(CULL_FACE);
 }
 
 bool RiceGL_RE2Scissor(void)
@@ -123,8 +124,8 @@ bool RiceGL_RE2Scissor(void)
         return false;
 
     height = (gRDP.scissor.right*gRDP.scissor.bottom)/vi_width;
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(0, (int)(height * windowSetting.fMultY),
+    RGL_Enable(SCISSOR_TEST);
+    RGL_Scissor(0, (int)(height * windowSetting.fMultY),
           (int)(vi_width*windowSetting.fMultX), (int)(height*windowSetting.fMultY));
     return true;
 }
@@ -135,7 +136,7 @@ void RiceGL_ApplyRDPScissor(bool force)
         return;
 
     if (!RiceGL_RE2Scissor())
-        glScissor((int)(gRDP.scissor.left*windowSetting.fMultX),
+        RGL_Scissor((int)(gRDP.scissor.left*windowSetting.fMultX),
               (int)((windowSetting.uViHeight-gRDP.scissor.bottom)*windowSetting.fMultY),
               (int)((gRDP.scissor.right-gRDP.scissor.left)*windowSetting.fMultX),
               (int)((gRDP.scissor.bottom-gRDP.scissor.top)*windowSetting.fMultY));
@@ -148,8 +149,8 @@ void RiceGL_ApplyScissorWithClipRatio(bool force)
     if (!force && status.curScissor == RSP_SCISSOR)
         return;
 
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(windowSetting.clipping.left,
+    RGL_Enable(SCISSOR_TEST);
+    RGL_Scissor(windowSetting.clipping.left,
           (int)((windowSetting.uViHeight-gRSP.real_clip_scissor_bottom)*windowSetting.fMultY),
           windowSetting.clipping.width, windowSetting.clipping.height);
 

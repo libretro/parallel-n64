@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <stdlib.h>
 
 #include "OGLTexture.h"
+#include "RiceVk.h"
 
 /* RiceConfig.h's */
 #define TXT_QUALITY_DEFAULT 0
@@ -30,17 +31,24 @@ static void ogl_upload(CTexture *tex)
 {
     COGLTexture *t = (COGLTexture *)tex;
 
-    glBindTexture(GL_TEXTURE_2D, t->m_dwTextureName);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    if (RiceConfig_Mipmapping())
+    RGL_BindTexture(GL_TEXTURE_2D, t->m_dwTextureName);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    /* (the libretro build never mipmaps: RiceConfig.c) */
+    if (RiceConfig_Mipmapping() && !RICE_ON_VK)
     {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
         glGenerateMipmap(GL_TEXTURE_2D);
     }
     else
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
     /* from where the pixels were converted to the GPU */
+    if (RICE_ON_VK)
+    {
+        rice_vk_texture_upload(t->m_dwTextureName, tex->m_dwCreatedTextureWidth,
+              tex->m_dwCreatedTextureHeight, tex->m_pTexture);
+        return;
+    }
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex->m_dwCreatedTextureWidth, tex->m_dwCreatedTextureHeight,
           GL_RGBA, GL_UNSIGNED_BYTE, tex->m_pTexture);
 }
@@ -48,7 +56,10 @@ static void ogl_upload(CTexture *tex)
 static void ogl_release(CTexture *tex)
 {
     COGLTexture *t = (COGLTexture *)tex;
-    glDeleteTextures(1, &t->m_dwTextureName);
+    if (RICE_ON_VK)
+        rice_vk_texture_delete(t->m_dwTextureName);
+    else
+        glDeleteTextures(1, &t->m_dwTextureName);
 }
 
 static const CTextureOps ogl_ops = { ogl_upload, ogl_release };
@@ -66,13 +77,19 @@ CTexture *COGLTexture_New(uint32_t dwWidth, uint32_t dwHeight, TextureUsage usag
     /* always 32 bits a texel to load */
     tex->m_dwTextureFmt = TEXTURE_FMT_A8R8G8B8;
     t->m_glFmt          = GL_RGBA;
-    glGenTextures(1, &t->m_dwTextureName);
 
     /* a power of 2 each way */
     for (w = 1; w < dwWidth; w <<= 1);
     tex->m_dwCreatedTextureWidth = w;
     for (w = 1; w < dwHeight; w <<= 1);
     tex->m_dwCreatedTextureHeight = w;
+
+    /* on Vulkan its image at once, of 8 bits a channel whatever the
+     * quality asked: no narrower than the texels Rice converted */
+    if (RICE_ON_VK)
+        t->m_dwTextureName = rice_vk_texture_new(tex->m_dwCreatedTextureWidth, tex->m_dwCreatedTextureHeight);
+    else
+        glGenTextures(1, &t->m_dwTextureName);
 
     tex->m_fYScale = (float)tex->m_dwCreatedTextureHeight / (float)tex->m_dwHeight;
     tex->m_fXScale = (float)tex->m_dwCreatedTextureWidth / (float)tex->m_dwWidth;
@@ -96,7 +113,9 @@ CTexture *COGLTexture_New(uint32_t dwWidth, uint32_t dwHeight, TextureUsage usag
             break;
     }
 
-    glBindTexture(GL_TEXTURE_2D, t->m_dwTextureName);
+    RGL_BindTexture(GL_TEXTURE_2D, t->m_dwTextureName);
+    if (RICE_ON_VK)
+        return tex;
     /* storage only: the pixels come with the first update */
     glTexImage2D(GL_TEXTURE_2D, 0, t->m_glFmt, tex->m_dwCreatedTextureWidth, tex->m_dwCreatedTextureHeight, 0,
           GL_RGBA, GL_UNSIGNED_BYTE, NULL);

@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "OGLTexture.h"
 #include "RenderBase.h"
 #include "RiceGLTex.h"
+#include "RiceVk.h"
 
 RiceGLTex rice_gl_tex;
 
@@ -56,7 +57,11 @@ void RiceGLTex_Init(void)
     OGLXUVFlagMaps[TEXTURE_UV_FLAG_MIRROR].realFlag = GL_MIRRORED_REPEAT;
     OGLXUVFlagMaps[TEXTURE_UV_FLAG_CLAMP].realFlag  = GL_CLAMP_TO_EDGE;
 
-    glGetIntegerv(GL_MAX_TEXTURE_UNITS, &rice_gl_tex.maxTexUnits);
+    /* on Vulkan two are bound, of the eight tracked here */
+    if (RICE_ON_VK)
+        rice_gl_tex.maxTexUnits = 8;
+    else
+        glGetIntegerv(GL_MAX_TEXTURE_UNITS, &rice_gl_tex.maxTexUnits);
 
     for (i = 0; i < 8; i++)
         rice_gl_tex.textureUnitMap[i] = -1;
@@ -74,44 +79,50 @@ void RiceGLTex_EnableUnit(int unitno, bool flag)
     if (rice_gl_tex.texUnitEnabled[unitno] != flag)
     {
         rice_gl_tex.texUnitEnabled[unitno] = flag;
-        glActiveTexture(GL_TEXTURE0 + unitno);
+        RGL_ActiveTexture(GL_TEXTURE0 + unitno);
     }
 }
 
 void RiceGLTex_DisableMultiTexture(void)
 {
-    glActiveTexture(GL_TEXTURE1);
+    RGL_ActiveTexture(GL_TEXTURE1);
     RiceGLTex_EnableUnit(1, false);
-    glActiveTexture(GL_TEXTURE0);
+    RGL_ActiveTexture(GL_TEXTURE0);
     RiceGLTex_EnableUnit(0, false);
-    glActiveTexture(GL_TEXTURE0);
+    RGL_ActiveTexture(GL_TEXTURE0);
     RiceGLTex_EnableUnit(0, true);
 }
 
-void RiceGLTex_Bind(GLuint texture, int unitno)
+/* in set_uv_flag, where it is called most, inlined */
+static INLINE void tex_bind(GLuint texture, int unitno)
 {
     if (rice_gl_tex.enableMultiTexture)
     {
         if (unitno < rice_gl_tex.maxTexUnits && rice_gl_tex.curBoundTex[unitno] != texture)
         {
-            glActiveTexture(GL_TEXTURE0 + unitno);
-            glBindTexture(GL_TEXTURE_2D, texture);
+            RGL_ActiveTexture(GL_TEXTURE0 + unitno);
+            RGL_BindTexture(GL_TEXTURE_2D, texture);
             rice_gl_tex.curBoundTex[unitno] = texture;
         }
     }
     else if (rice_gl_tex.curBoundTex[0] != texture)
     {
-        glBindTexture(GL_TEXTURE_2D, texture);
+        RGL_BindTexture(GL_TEXTURE_2D, texture);
         rice_gl_tex.curBoundTex[0] = texture;
     }
+}
+
+void RiceGLTex_Bind(GLuint texture, int unitno)
+{
+    tex_bind(texture, unitno);
 }
 
 void RiceGLTex_Unbind(int unitno)
 {
     if (rice_gl_tex.enableMultiTexture)
     {
-        glActiveTexture(GL_TEXTURE0 + unitno);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        RGL_ActiveTexture(GL_TEXTURE0 + unitno);
+        RGL_BindTexture(GL_TEXTURE_2D, 0);
     }
 }
 
@@ -124,10 +135,10 @@ static void set_tex_wrap(int unitno, GLuint flag, GLenum pname, bool activate,
     if (rice_gl_tex.curBoundTex[unitno] != mtex[unitno] || mflag[unitno] != flag)
     {
         if (activate)
-            glActiveTexture(GL_TEXTURE0 + unitno);
+            RGL_ActiveTexture(GL_TEXTURE0 + unitno);
         mtex[unitno]  = rice_gl_tex.curBoundTex[0];
         mflag[unitno] = flag;
-        glTexParameteri(GL_TEXTURE_2D, pname, flag);
+        RGL_TexParameteri(GL_TEXTURE_2D, pname, flag);
     }
 }
 
@@ -155,7 +166,7 @@ static void set_uv_flag(TextureUVFlag flag, uint32_t tile, bool is_v)
             if (pTexture)
             {
                 RiceGLTex_EnableUnit(0, true);
-                RiceGLTex_Bind(pTexture->m_dwTextureName, 0);
+                tex_bind(pTexture->m_dwTextureName, 0);
             }
             set_tex_wrap(0, mode, pname, !is_v, mflag, mtex);
         }
@@ -181,7 +192,7 @@ static void set_uv_flag(TextureUVFlag flag, uint32_t tile, bool is_v)
             if (pTexture)
             {
                 RiceGLTex_EnableUnit(textureNo, true);
-                RiceGLTex_Bind(pTexture->m_dwTextureName, textureNo);
+                tex_bind(pTexture->m_dwTextureName, textureNo);
             }
             set_tex_wrap(textureNo, mode, pname, !is_v, mflag, mtex);
         }
@@ -238,40 +249,41 @@ void RiceGLTex_SetTileRepeat(uint32_t dwTile)
 
 void RiceGLTex_ApplyFilter(TextureFilter filter)
 {
-    static uint32_t flag[32];
-    static uint32_t mtex[32];
+    static uint32_t flag[8];
+    static uint32_t mtex[8];
+    GLint iMinFilter, iMagFilter;
     int i;
 
-    for (i = 0; i < rice_gl_tex.maxTexUnits; i++)
+    if (filter == FILTER_LINEAR)   /* the texture is filtered */
     {
-        GLint iMinFilter, iMagFilter;
-
-        if (filter == FILTER_LINEAR)   /* the texture is filtered */
+        iMagFilter = GL_LINEAR;
+        switch (options.mipmapping)
         {
-            iMagFilter = GL_LINEAR;
-            switch (options.mipmapping)
-            {
-                case TEXTURE_BILINEAR_FILTER:
-                    iMinFilter = GL_LINEAR_MIPMAP_NEAREST;
-                    break;
-                case TEXTURE_TRILINEAR_FILTER:
-                    iMinFilter = GL_LINEAR_MIPMAP_LINEAR;
-                    break;
-                case TEXTURE_NO_FILTER:
-                    iMinFilter = GL_NEAREST_MIPMAP_NEAREST;
-                    break;
-                case TEXTURE_NO_MIPMAP:
-                default:
-                    iMinFilter = GL_LINEAR;   /* bilinear without mipmaps */
-                    break;
-            }
+            case TEXTURE_BILINEAR_FILTER:
+                iMinFilter = GL_LINEAR_MIPMAP_NEAREST;
+                break;
+            case TEXTURE_TRILINEAR_FILTER:
+                iMinFilter = GL_LINEAR_MIPMAP_LINEAR;
+                break;
+            case TEXTURE_NO_FILTER:
+                iMinFilter = GL_NEAREST_MIPMAP_NEAREST;
+                break;
+            case TEXTURE_NO_MIPMAP:
+            default:
+                iMinFilter = GL_LINEAR;   /* bilinear without mipmaps */
+                break;
         }
-        else    /* no filtering, all nearest */
-        {
-            iMagFilter = GL_NEAREST;
-            iMinFilter = options.mipmapping ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST;
-        }
+    }
+    else    /* no filtering, all nearest */
+    {
+        iMagFilter = GL_NEAREST;
+        iMinFilter = options.mipmapping ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST;
+    }
 
+    /* the units tracked: past the eighth, texUnitEnabled and curBoundTex
+     * were read beyond their ends, and GL's units past it set for nothing */
+    for (i = 0; i < 8 && i < rice_gl_tex.maxTexUnits; i++)
+    {
         if (!rice_gl_tex.texUnitEnabled[i])
             continue;
 
@@ -279,9 +291,9 @@ void RiceGLTex_ApplyFilter(TextureFilter filter)
         {
             mtex[i] = rice_gl_tex.curBoundTex[i];
             flag[i] = filter;
-            glActiveTexture(GL_TEXTURE0 + i);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, iMinFilter);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, iMagFilter);
+            RGL_ActiveTexture(GL_TEXTURE0 + i);
+            RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, iMinFilter);
+            RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, iMagFilter);
         }
     }
 }

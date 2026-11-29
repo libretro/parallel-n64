@@ -24,6 +24,7 @@
 #include "osal_opengl.h"
 
 #include "OGLBlender.h"
+#include "RiceVk.h"
 
 /* by BLEND_; 0 is not one */
 static const GLenum blend_funcs[] =
@@ -47,19 +48,19 @@ static const GLenum blend_funcs[] =
 static void oglblender_func(CBlender *b, uint32_t srcFunc, uint32_t desFunc)
 {
     (void)b;
-    glBlendFunc(blend_funcs[srcFunc], blend_funcs[desFunc]);
+    RGL_BlendFunc(blend_funcs[srcFunc], blend_funcs[desFunc]);
 }
 
 static void oglblender_enable(CBlender *b)
 {
     (void)b;
-    glEnable(GL_BLEND);
+    RGL_Enable(BLEND);
 }
 
 static void oglblender_disable(CBlender *b)
 {
     (void)b;
-    glDisable(GL_BLEND);
+    RGL_Disable(BLEND);
 }
 
 static const CBlenderOps oglblender_ops = { oglblender_func, oglblender_enable, oglblender_disable };

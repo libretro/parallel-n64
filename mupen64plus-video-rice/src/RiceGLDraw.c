@@ -24,11 +24,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Config.h"
 #include "RenderBase.h"
 #include "RiceGLDraw.h"
+#include "RiceVk.h"
 #include "RSP_Parser.h"
 #include "Video.h"
 
 void RiceGL_PointVertexArrays(void)
 {
+    RICE_VK((void)0);
     glVertexAttribPointer(VS_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(uint8_t)*4, &(g_oglVtxColors[0][0]));
     glVertexAttribPointer(VS_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(float)*5, &(g_vtxProjected5[0][0]));
     glVertexAttribPointer(VS_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, sizeof(TLITVERTEX), &(g_vtxBuffer[0].tcord[0].u));
@@ -37,6 +39,7 @@ void RiceGL_PointVertexArrays(void)
 
 void RiceGL_InitVertexArrays(void)
 {
+    RICE_VK((void)0);
     glVertexAttribPointer(VS_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(float)*5, &(g_vtxProjected5[0][0]));
     glVertexAttribPointer(VS_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, sizeof(TLITVERTEX), &(g_vtxBuffer[0].tcord[0].u));
     glVertexAttribPointer(VS_TEXCOORD1, 2, GL_FLOAT, GL_FALSE, sizeof(TLITVERTEX), &(g_vtxBuffer[0].tcord[1].u));
@@ -49,18 +52,19 @@ void RiceGL_ViewportDisplay(void)
     /* Always set: glsm re-applies its own tracked viewport every frame,
      * so a cache here would skip a needed glViewport; glsm itself drops a
      * call that changes nothing. */
-    glViewport(0, 0, windowSetting.uDisplayWidth, windowSetting.uDisplayHeight);
+    RGL_Viewport(0, 0, windowSetting.uDisplayWidth, windowSetting.uDisplayHeight);
 }
 
 void RiceGL_ViewportN64(void)
 {
-    glViewport(windowSetting.vpLeftW,
+    RGL_Viewport(windowSetting.vpLeftW,
           windowSetting.uDisplayHeight - windowSetting.vpTopW - windowSetting.vpHeightW,
           windowSetting.vpWidthW, windowSetting.vpHeightW);
 }
 
 void RiceGL_DrawTris(void)
 {
+    RICE_VK(rice_vk_draw_tris());
     RiceGL_ViewportN64();
 
     /* Enable and point the vertex attribute arrays for the geometry draw.
@@ -95,6 +99,7 @@ void RiceGL_DrawTexRect(void)
     float depth, w, h;
     GLfloat colour[16], tex[8], tex2[8], vertices[16];
 
+    RICE_VK(rice_vk_draw_tex_rect());
     RiceGL_ViewportDisplay();
 
     cullface = glIsEnabled(GL_CULL_FACE);
@@ -144,6 +149,7 @@ void RiceGL_DrawFillRect(float x0, float y0, float x1, float y1, uint32_t color,
     GLboolean cullface;
     GLfloat colour[16], vertices[16];
 
+    RICE_VK(rice_vk_draw_fill_rect(x0, y0, x1, y1, color, depth));
     RiceGL_ViewportDisplay();
 
     cullface = glIsEnabled(GL_CULL_FACE);
@@ -189,6 +195,7 @@ void RiceGL_DrawSimple2DTexture(void)
     GLboolean cullface;
     GLfloat colour[24], tex[12], tex2[12], vertices[24];
 
+    RICE_VK(rice_vk_draw_simple_2d_texture());
     cullface = glIsEnabled(GL_CULL_FACE);
     glDisable(GL_CULL_FACE);
 
@@ -240,6 +247,7 @@ void RiceGL_DrawSpriteR(const float color[4])
     GLboolean cullface;
     GLfloat colour[24], tex[12], tex2[12], vertices[24];
 
+    RICE_VK(rice_vk_draw_sprite_r(color));
     RiceGL_ViewportDisplay();
 
     cullface = glIsEnabled(GL_CULL_FACE);

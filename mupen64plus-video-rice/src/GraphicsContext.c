@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Debugger.h"
 #include "FrameBuffer.h"
 #include "GraphicsContext.h"
+#include "RiceVk.h"
 #include "Video.h"
 #include "../../libretro/libretro_private.h"
 
@@ -53,7 +54,7 @@ static void gc_init_state(void)
      * on the "gl" driver and black-screen it.  Resolve the entry points through
      * the frontend's get_proc_address rather than glsm's wrappers
      * (rglBindVertexArray also re-binds a framebuffer, wrong this early). */
-    if (gc_vao == 0 && glsm_context_is_core())
+    if (gc_vao == 0 && !RICE_ON_VK && glsm_context_is_core())
     {
         void (*genVAO)(GLsizei, GLuint*) =
             (void (*)(GLsizei, GLuint*))glsm_get_proc_address("glGenVertexArrays");
@@ -66,25 +67,31 @@ static void gc_init_state(void)
         }
     }
 
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClearDepth(1.0f);
+    RGL_ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    RGL_ClearDepth(1.0f);
 
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_BLEND);
+    RGL_BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    RGL_Disable(BLEND);
 
-    glFrontFace(GL_CCW);
-    glDisable(GL_CULL_FACE);
+    /* (on Vulkan GL's counter-clockwise front, and its depth range
+     * clamped to 0..1) */
+    if (!RICE_ON_VK)
+        glFrontFace(GL_CCW);
+    RGL_Disable(CULL_FACE);
 
-    glDepthFunc(GL_LEQUAL);
-    glEnable(GL_DEPTH_TEST);
+    RGL_DepthFunc(GL_LEQUAL);
+    RGL_Enable(DEPTH_TEST);
 
-    glEnable(GL_BLEND);
-    glDepthRange(-1.0f, 1.0f);
+    RGL_Enable(BLEND);
+    if (!RICE_ON_VK)
+        glDepthRange(-1.0f, 1.0f);
 }
 
 void RiceGC_Initialize(void)
 {
     RiceFB_Initialize();
+    if (RICE_ON_VK)
+        rice_vk_open();
     gc_init_state();
 
     /* two cleared, handed-off frames, so neither buffer starts with garbage */
@@ -97,6 +104,7 @@ void RiceGC_Initialize(void)
 void RiceGC_Release(void)
 {
     gc_vao = 0;
+    rice_vk_close();
 }
 
 void RiceGC_Clear(unsigned flags, uint32_t color, float depth)
@@ -112,9 +120,9 @@ void RiceGC_Clear(unsigned flags, uint32_t color, float depth)
     if (flags & CLEAR_DEPTH_BUFFER)
        flag |= GL_DEPTH_BUFFER_BIT;
 
-    glClearColor(r, g, b, a);
-    glClearDepth(depth);
-    glClear(flag);
+    RGL_ClearColor(r, g, b, a);
+    RGL_ClearDepth(depth);
+    RGL_Clear(flag);
 }
 
 void RiceGC_UpdateFrame(void)
@@ -128,12 +136,14 @@ void RiceGC_UpdateFrame(void)
     if (renderCallback)
         (*renderCallback)(status.bScreenIsDrawn);
 
+    /* on Vulkan the frame to the window, where it is presented from */
+    rice_vk_swap();
     retro_return(true);
 
-    glDepthMask(GL_TRUE);
-    glClearDepth(1.0f);
+    RGL_DepthMask(GL_TRUE);
+    RGL_ClearDepth(1.0f);
     if (!g_curRomInfo.bForceScreenClear)
-        glClear(GL_DEPTH_BUFFER_BIT);
+        RGL_Clear(GL_DEPTH_BUFFER_BIT);
     else
         rice_gc_need_clean_scene = true;
 

@@ -62,6 +62,11 @@ typedef struct RiceCombinerProgram
     float    FogColors[4];
     float    FogMin;
     float    FogMax;
+
+    /* on Vulkan, in its place: the one program's ops and flags
+     * (RiceCombiner_Ops) */
+    int      vkOps[16];
+    int      vkFlags;
 } RiceCombinerProgram;
 
 struct combiner_journal;

@@ -35,6 +35,11 @@ extern "C" {
 #define RICE_COMBINER_TEXT_SIZE 4092
 void RiceCombiner_ProgramText(DecodedMux *mux, char *out, bool *needT0, bool *needT1);
 
+/* The same for Vulkan's one program (RiceVkShaders.h): each stage's A, B,
+ * C and D as the inputs it reads, in @ops, and in @flags which stages run
+ * and which saturate. @mux reformatted here as for the text. */
+void RiceCombiner_Ops(DecodedMux *mux, int ops[16], int *flags);
+
 #ifdef __cplusplus
 }
 #endif

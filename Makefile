@@ -1367,7 +1367,7 @@ test_glsm_state_gles$(EXE_EXT): tools/test_glsm_state.c $(GLSM_TEST_SRCS)
 		-o $@ $(filter -fsanitize=%,$(LDFLAGS)) -lEGL -lGLESv2 -lm
 
 # Rice's textures (Texture.c, OGLTexture.c), on GL and GLES 2
-RICE_TEXTURE_SRCS := $(VIDEODIR_RICE)/Texture.c $(VIDEODIR_RICE)/OGLTexture.c $(VIDEODIR_RICE)/RenderTexture.c
+RICE_TEXTURE_SRCS := $(VIDEODIR_RICE)/Texture.c $(VIDEODIR_RICE)/OGLTexture.c $(VIDEODIR_RICE)/RenderTexture.c $(VIDEODIR_RICE)/RiceVk.c
 test_rice_texture$(EXE_EXT): tools/test_rice_texture.c $(RICE_TEXTURE_SRCS) $(GLSM_TEST_SRCS)
 	$(CC) $(GLSM_TEST_FLAGS) -DHAVE_OPENGL -I$(VIDEODIR_RICE) $< $(RICE_TEXTURE_SRCS) $(GLSM_TEST_SRCS) \
 		$(ROOT_DIR)/libretro/glsym/glsym_gl.c -o $@ $(filter -fsanitize=%,$(LDFLAGS)) -lEGL -lGL -lm
@@ -2649,9 +2649,9 @@ check_gliden64_c89:
 		-fsyntax-only $(VIDEODIR_GLIDEN64)/src/$$f || exit 1; done
 
 GLIDEN64_SPIRV_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_spirv.c $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c \
-	$(VIDEODIR_GLIDE)/Glitch64/glitch64_vk_shaders.c
+	$(VIDEODIR_GLIDE)/Glitch64/glitch64_vk_shaders.c $(VIDEODIR_RICE)/RiceVkShaders.c
 test_gliden64_spirv$(EXE_EXT): tools/test_gliden64_spirv.c $(GLIDEN64_SPIRV_SRC)
-	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext $< $(GLIDEN64_SPIRV_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_texture_objects$(EXE_EXT): tools/test_gliden64_texture_objects.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.h

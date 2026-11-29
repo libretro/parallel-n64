@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RiceCombiner.h"
 #include "RiceCombinerText.h"
 #include "RiceGLTex.h"
+#include "RiceVk.h"
 #include "RSP_Parser.h"
 #include "Video.h"
 
@@ -156,6 +157,9 @@ void RiceCombiner_Create(void)
     DecodedMux_Init(&c->mux);
     c->lastIndex = -1;
     c->programs  = (RiceCombinerProgram*)calloc(RICE_COMBINER_MAX_PROGRAMS, sizeof(*c->programs));
+    /* on Vulkan one program, made with the window, does all */
+    if (RICE_ON_VK)
+        return;
 
     /* the copy and fill programs */
     copyProgram = glCreateProgram();
@@ -202,7 +206,8 @@ void RiceCombiner_Destroy(void)
 
     for (i = 0; i < c->numPrograms; i++)
     {
-        glDeleteProgram(c->programs[i].programID);
+        if (!RICE_ON_VK)
+            glDeleteProgram(c->programs[i].programID);
         c->programs[i].programID = 0;
     }
     c->numPrograms = 0;
@@ -240,13 +245,18 @@ static void init_cycle_copy(void)
 
     RiceGLTex_DisableMultiTexture();
     RiceGLTex_EnableUnit(0, true);
-    use_program(copyProgram);
-    glUniform1f(copyAlphaLocation, rice_combiner.alphaRef);
-    glEnableVertexAttribArray(VS_POSITION);
-    glEnableVertexAttribArray(VS_TEXCOORD0);
-    glDisableVertexAttribArray(VS_COLOR);
-    glDisableVertexAttribArray(VS_TEXCOORD1);
-    glDisableVertexAttribArray(VS_FOG);
+    if (RICE_ON_VK)
+        rice_vk_cycle_copy(rice_combiner.alphaRef, 1);
+    else
+    {
+        use_program(copyProgram);
+        glUniform1f(copyAlphaLocation, rice_combiner.alphaRef);
+        glEnableVertexAttribArray(VS_POSITION);
+        glEnableVertexAttribArray(VS_TEXCOORD0);
+        glDisableVertexAttribArray(VS_COLOR);
+        glDisableVertexAttribArray(VS_TEXCOORD1);
+        glDisableVertexAttribArray(VS_FOG);
+    }
     pTexture = (COGLTexture *)g_textures[gRSP.curTile].m_pCTexture;
     if (pTexture)
     {
@@ -266,23 +276,33 @@ void RiceCombiner_InitSimpleTextureDraw(uint32_t tile)
     if (g_textures[tile].m_pCTexture)
     {
         RiceGLTex_EnableUnit(0, true);
-        glBindTexture(GL_TEXTURE_2D, ((COGLTexture*)(g_textures[tile].m_pCTexture))->m_dwTextureName);
+        RGL_BindTexture(GL_TEXTURE_2D, ((COGLTexture*)(g_textures[tile].m_pCTexture))->m_dwTextureName);
     }
     RiceCombiner_SetTexelRepeat();
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
     rice_combiner.alphaTest = false;
+    if (RICE_ON_VK)
+    {
+        rice_vk_cycle_copy(0.0f, 0);
+        return;
+    }
     use_program(copyProgram);
     glUniform1f(copyAlphaLocation, 0.0f);
 }
 
 static void init_cycle_fill(void)
 {
+    if (RICE_ON_VK)
+    {
+        rice_vk_cycle_fill();
+        return;
+    }
     use_program(fillProgram);
     glUniform4f(fillColorLocation,
           ((gRDP.fillColor>>16)&0xFF)/255.0f, ((gRDP.fillColor>>8)&0xFF)/255.0f,
@@ -299,7 +319,8 @@ static int take_slot(void)
         return c->numPrograms++;
     i = c->nextReplaced;
     c->nextReplaced = (i + 1) % RICE_COMBINER_MAX_PROGRAMS;
-    glDeleteProgram(c->programs[i].programID);
+    if (!RICE_ON_VK)
+        glDeleteProgram(c->programs[i].programID);
     return i;
 }
 
@@ -316,6 +337,20 @@ static int build_program(void)
     int slot;
 
     memset(&res, 0, sizeof(res));
+
+    if (RICE_ON_VK)
+    {
+        /* nothing compiled: the one program's ops for the mux */
+        RiceCombiner_Ops(&c->mux, res.vkOps, &res.vkFlags);
+        res.fogIsUsed = c->fog;
+        res.alphaTest = c->alphaTest;
+        res.dwMux0 = c->mux.m_dwMux0;
+        res.dwMux1 = c->mux.m_dwMux1;
+        slot = take_slot();
+        c->programs[slot] = res;
+        c->lastIndex = slot;
+        return slot;
+    }
 
     if (vertexProgram == 9999)
     {
@@ -449,6 +484,11 @@ void RiceCombiner_BuildKnownKeys(void)
 
 static void set_vertex_arrays(int index)
 {
+    if (RICE_ON_VK)
+    {
+        rice_vk_fog_array(1);
+        return;
+    }
     use_program(rice_combiner.programs[index].programID);
     glEnableVertexAttribArray(VS_POSITION);
     glVertexAttribPointer(VS_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(float)*5, &(g_vtxProjected5[0][0]));
@@ -471,6 +511,12 @@ static void set_constants(int index)
     RiceCombinerProgram *prog = &rice_combiner.programs[index];
     float *pf;
 
+    if (RICE_ON_VK)
+    {
+        rice_vk_cycle_combine(prog->vkOps, prog->vkFlags, prog->fogIsUsed, prog->alphaTest,
+              rice_combiner.alphaRef);
+        return;
+    }
     use_program(prog->programID);
     if (prog->EnvColorLocation != -1)
     {
@@ -564,8 +610,9 @@ static void init_cycle12(uint32_t dwAlpha)
         if (c->lastIndex < 0)
         {
             static int strict = -1;
+            /* (on Vulkan nothing compiles) */
             if (strict < 0)
-                strict = getenv("PARALLEL_N64_COMBINER_STRICT") != NULL;
+                strict = getenv("PARALLEL_N64_COMBINER_STRICT") != NULL && !RICE_ON_VK;
             if (strict)
                 abort();
             combiner_journal_push(c->journal,

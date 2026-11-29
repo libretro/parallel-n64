@@ -3,7 +3,11 @@
  *
  * The table's hashes are of what the C++ GenerateProgramStr this replaces
  * gave for the same muxes: each (stage, kind) a random search met, with
- * and without Simplify. */
+ * and without Simplify.
+ *
+ * And RiceCombiner_Ops, what the one Vulkan program reads in their place:
+ * its stages, run on the same inputs, give the colour and alpha the
+ * text's statements give, for those muxes and 20000 more. */
 #include <stdio.h>
 #include <string.h>
 
@@ -92,6 +96,219 @@ static void text_of(uint32_t mux0, uint32_t mux1, int simplify, char *out, bool 
     RiceCombiner_ProgramText(&mux, out, t0, t1);
 }
 
+/* ---- RiceCombiner_Ops held to the text: the same colour from each ---- */
+
+/* each source's value: distinct, some past 1 when added */
+static const float in_rgba[8][4] = {
+    { 0.f, 0.f, 0.f, 0.f },          /* (comb, set as it runs) */
+    { 0.11f, 0.83f, 0.37f, 0.41f },  /* texel 0, as it reads (t0.bgr) */
+    { 0.72f, 0.19f, 0.64f, 0.93f },  /* texel 1 */
+    { 0.31f, 0.57f, 0.89f, 0.26f },  /* prim */
+    { 0.68f, 0.44f, 0.13f, 0.79f },  /* shade */
+    { 0.95f, 0.06f, 0.52f, 0.34f },  /* env */
+    { 0.47f, 0.47f, 0.47f, 0.47f },  /* env frac */
+    { 0.58f, 0.58f, 0.58f, 0.58f }   /* prim frac */
+};
+
+typedef struct { float c[3]; } v3;
+
+static v3 splat(float f) { v3 r; r.c[0] = r.c[1] = r.c[2] = f; return r; }
+
+/* the shader's inputs by MUX_ (RiceVkShaders.c), comb as it is */
+static void input(int i, const float *comb, float out[4])
+{
+    static const int src[18] = { -1, -2, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7, -2, -2 };
+    int k;
+    for (k = 0; k < 4; k++)
+        out[k] = src[i] == -1 ? 0.f : src[i] == -2 ? 1.f : src[i] == 0 ? comb[k] : in_rgba[src[i]][k];
+}
+
+/* what the Vulkan program computes from @ops and @flags */
+static void eval_ops(const int *ops, int flags, float comb[4])
+{
+    int st, i, k;
+    comb[0] = comb[1] = comb[2] = comb[3] = 0.f;
+    for (st = 0; st < 4; st++)
+    {
+        float v[4][4], r[3];
+        if (!(flags & (1 << st)))
+            continue;
+        for (i = 0; i < 4; i++)
+        {
+            int op = ops[4 * st + i];
+            CHECK(op >= 0 && op < 36);
+            input(op % 18, comb, v[i]);
+            if (op >= 18)
+                v[i][0] = v[i][1] = v[i][2] = v[i][3];
+        }
+        for (k = 0; k < 3; k++)
+        {
+            int c = (st & 1) ? 3 : k;
+            r[k] = (v[0][c] - v[1][c]) * v[2][c] + v[3][c];
+            if (flags & (16 << st))
+                r[k] = r[k] < 0.f ? 0.f : r[k] > 1.f ? 1.f : r[k];
+        }
+        if (st & 1)
+            comb[3] = r[0];
+        else
+            comb[0] = r[0], comb[1] = r[1], comb[2] = r[2];
+    }
+}
+
+/* the text's statements, read back: "comb.rgb = <expr>;" and comb2's */
+static const char *at;
+static float tcomb[4], tcomb2[4];
+static v3 expr(int alpha);
+
+static v3 atom(int alpha)
+{
+    static const struct { const char *name; int src, comp; } names[] = {
+        { "vec3(0.0)", -1, 0 }, { "0.0", -1, 0 }, { "vec3(1.0)", -2, 0 }, { "1.0", -2, 0 },
+        { "comb.rgb", 0, 9 }, { "comb.a", 0, 3 }, { "vec3(comb.a)", 0, 3 },
+        { "comb2.rgb", 8, 9 }, { "comb2.a", 8, 3 },
+        { "t0.bgr", 1, 9 }, { "t0.a", 1, 3 }, { "vec3(t0.a)", 1, 3 },
+        { "t1.bgr", 2, 9 }, { "t1.a", 2, 3 }, { "vec3(t1.a)", 2, 3 },
+        { "PrimColor.rgb", 3, 9 }, { "PrimColor.a", 3, 3 }, { "vec3(PrimColor.a)", 3, 3 },
+        { "vShadeColor.rgb", 4, 9 }, { "vShadeColor.a", 4, 3 }, { "vec3(vShadeColor.a)", 4, 3 },
+        { "EnvColor.rgb", 5, 9 }, { "EnvColor.a", 5, 3 }, { "vec3(EnvColor.a)", 5, 3 },
+        { "vec3(EnvFrac.a)", 6, 3 }, { "EnvFrac.a", 6, 3 }, { "vec3(PrimFrac.a)", 7, 3 }, { "PrimFrac.a", 7, 3 }
+    };
+    unsigned i, best = 0, bestlen = 0;
+    v3 r = splat(0.f);
+    (void)alpha;
+    if (*at == '(')
+    {
+        at++;
+        r = expr(alpha);
+        CHECK(*at == ')');
+        at++;
+        return r;
+    }
+    if (!strncmp(at, "saturate(", 9))
+    {
+        int k;
+        at += 9;
+        r = expr(alpha);
+        CHECK(*at == ')');
+        at++;
+        for (k = 0; k < 3; k++)
+            r.c[k] = r.c[k] < 0.f ? 0.f : r.c[k] > 1.f ? 1.f : r.c[k];
+        return r;
+    }
+    /* the longest name that matches */
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+    {
+        size_t n = strlen(names[i].name);
+        if (!strncmp(at, names[i].name, n) && n > bestlen)
+            best = i, bestlen = (unsigned)n;
+    }
+    CHECK(bestlen > 0);
+    if (!bestlen)
+    {
+        at += strlen(at);
+        return r;
+    }
+    at += bestlen;
+    {
+        const int src = names[best].src, comp = names[best].comp;
+        const float *v = src == 0 ? tcomb : src == 8 ? tcomb2 : src > 0 ? in_rgba[src] : NULL;
+        int k;
+        for (k = 0; k < 3; k++)
+            r.c[k] = src == -1 ? 0.f : src == -2 ? 1.f : comp == 9 ? v[k] : v[3];
+    }
+    return r;
+}
+
+static void spaces(void) { while (*at == ' ') at++; }
+
+static v3 term(int alpha)
+{
+    v3 r = atom(alpha);
+    spaces();
+    while (*at == '*')
+    {
+        v3 b;
+        int k;
+        at++;
+        spaces();
+        b = atom(alpha);
+        spaces();
+        for (k = 0; k < 3; k++)
+            r.c[k] *= b.c[k];
+    }
+    return r;
+}
+
+static v3 expr(int alpha)
+{
+    v3 r = term(alpha);
+    spaces();
+    while (*at == '+' || *at == '-')
+    {
+        const int sub = *at == '-';
+        v3 b;
+        int k;
+        at++;
+        spaces();
+        b = term(alpha);
+        spaces();
+        for (k = 0; k < 3; k++)
+            r.c[k] = sub ? r.c[k] - b.c[k] : r.c[k] + b.c[k];
+    }
+    return r;
+}
+
+/* the text's statements run, as GL runs them */
+static void eval_text(const char *text, float comb[4])
+{
+    const char *line = text;
+    memset(tcomb, 0, sizeof(tcomb));
+    memset(tcomb2, 0, sizeof(tcomb2));
+    while ((line = strstr(line, "\ncomb")) != NULL)
+    {
+        float *dst;
+        int alpha;
+        v3 r;
+        line++;
+        at = line;
+        dst = !strncmp(at, "comb2.", 6) ? tcomb2 : tcomb;
+        at = strchr(at, '.') + 1;
+        alpha = *at == 'a';
+        at = strstr(at, "= ") + 2;
+        r = expr(alpha);
+        CHECK(*at == ';');
+        if (alpha)
+            dst[3] = r.c[0];
+        else
+            dst[0] = r.c[0], dst[1] = r.c[1], dst[2] = r.c[2];
+    }
+    memcpy(comb, tcomb, sizeof(tcomb));
+}
+
+static int ops_match(uint32_t mux0, uint32_t mux1, int simplify)
+{
+    static char text[RICE_COMBINER_TEXT_SIZE];
+    DecodedMux mux;
+    int ops[16], flags, k;
+    float a[4], b[4];
+
+    text_of(mux0, mux1, simplify, text, NULL, NULL);
+    DecodedMux_Init(&mux);
+    DecodedMux_Decode(&mux, mux0, mux1);
+    if (simplify)
+        DecodedMux_Simplify(&mux);
+    RiceCombiner_Ops(&mux, ops, &flags);
+    eval_text(text, a);
+    eval_ops(ops, flags, b);
+    for (k = 0; k < 4; k++)
+        if (a[k] - b[k] > 1e-5f || b[k] - a[k] > 1e-5f)
+        {
+            printf("FAILED ops of %08x %08x %d: channel %d text %f ops %f\n", mux0, mux1, simplify, k, a[k], b[k]);
+            return 0;
+        }
+    return 1;
+}
+
 int main(void)
 {
     static char text[RICE_COMBINER_TEXT_SIZE];
@@ -122,6 +339,22 @@ int main(void)
     /* either texel flag pointer may be NULL */
     text_of(0x00127e04, 0xff0bf3ff, 1, text, NULL, NULL);
     CHECK(fnv(text) != 0);
+
+    /* the ops give what the text gives: the cases, and muxes at random */
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        if (!ops_match(cases[i].mux0, cases[i].mux1, cases[i].simplify))
+            failures++;
+    {
+        uint32_t x = 12345u;
+        for (i = 0; i < 20000; i++)
+        {
+            uint32_t m0, m1;
+            x = x * 1103515245u + 12345u; m0 = (x >> 8) & 0x00ffffffu;
+            x = x * 1103515245u + 12345u; m1 = x ^ (x << 7);
+            if (!ops_match(m0, m1, (int)(i & 1)))
+                failures++;
+        }
+    }
 
     printf("test_rice_combiner_text: %s (%u cases)\n", failures ? "FAILED" : "ok",
           (unsigned)(sizeof(cases) / sizeof(cases[0])));

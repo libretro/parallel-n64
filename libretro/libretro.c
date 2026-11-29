@@ -105,6 +105,9 @@ extern void riceRomClosed(void);
 #ifdef HAVE_GLIDE64
 #include "../mupen64plus-video-glide64/src/Glitch64/glitch64_vk.h"
 #endif
+#ifdef HAVE_RICE
+#include "../mupen64plus-video-rice/src/RiceVk.h"
+#endif
 
 #if defined(HAVE_PARALLEL) || defined(HAVE_GLIDEN64)
 static struct retro_hw_render_callback hw_render;
@@ -282,6 +285,8 @@ static bool vulkan_inited           = false;
 static bool gliden64_on_vulkan      = false;
 /* Glide64 drawing through Glitch64's Vulkan backend */
 static bool glide64_on_vulkan       = false;
+/* Rice drawing through GLideN64's Vulkan renderer (RiceVk.h) */
+static bool rice_on_vulkan          = false;
 static bool gl_inited               = false;
 
 int astick_deadzone                       = 0;
@@ -575,7 +580,7 @@ static void core_settings_set_defaults(void)
 #endif
 
 #ifdef HAVE_RICE
-      if (gfx_var.value && !strcmp(gfx_var.value, "rice") && gl_inited)
+      if (gfx_var.value && !strcmp(gfx_var.value, "rice") && (gl_inited || rice_on_vulkan))
          gfx_plugin = GFX_RICE;
 #endif
 #ifdef HAVE_GLIDE64
@@ -1140,6 +1145,11 @@ static void present_frame(void)
                glitch64_vk_present();
             else
 #endif
+#ifdef HAVE_RICE
+            if (rice_on_vulkan)
+               rice_vk_present();
+            else
+#endif
 #ifdef HAVE_GLIDEN64
             if (gliden64_on_vulkan)
             {
@@ -1197,7 +1207,7 @@ void emu_step_render(void)
     * framebuffers presents the one it last had again; under threaded
     * video that was not always the frame last finished. */
    if ((gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64 || gfx_plugin == GFX_RICE)
-         && !gliden64_on_vulkan && !glide64_on_vulkan && glsm_draw_target_show())
+         && !gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan && glsm_draw_target_show())
    {
       frame_latched = false;
       present_frame();
@@ -1452,7 +1462,7 @@ void deinit_gfx_plugin(void)
            * never touch glsm, so they must not fall into this path -- doing so
            * drove GLSM_CTL_STATE_CONTEXT_DESTROY on a context glsm never set up,
            * which hung content-close on the parallel back-end. */
-          if (!gliden64_on_vulkan && !glide64_on_vulkan)
+          if (!gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan)
              glsm_ctl(GLSM_CTL_STATE_CONTEXT_DESTROY, NULL);
           break;
     }
@@ -1651,8 +1661,8 @@ extern void gliden64ReinitGfxContext(void);
 static void context_reset(void)
 {
    gfx_unpark();
-#if defined(HAVE_GLIDEN64) && defined(HAVE_GLIDE64)
-   if (glide64_on_vulkan)
+#if defined(HAVE_GLIDEN64)
+   if (glide64_on_vulkan || rice_on_vulkan)
    {
       const struct retro_hw_render_interface_vulkan *vk = NULL;
       if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &vk) && vk)
@@ -1726,9 +1736,14 @@ static void context_destroy(void)
    if (glide64_on_vulkan)
       glitch64_vk_context_destroy();
 #endif
-   if (!gliden64_on_vulkan && !glide64_on_vulkan)
+   if (!gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan)
       aleck64_e90_gl_destroy();
    deinit_gfx_plugin();
+#ifdef HAVE_RICE
+   /* after Rice let its textures go, the device still there */
+   if (rice_on_vulkan)
+      rice_vk_context_destroy();
+#endif
 }
 #endif
 
@@ -1771,6 +1786,27 @@ static bool glide64_wants_vulkan(void)
       return false;
    return preferred == RETRO_HW_CONTEXT_VULKAN;
 }
+
+#ifdef HAVE_RICE
+/* Rice on Vulkan: when the option asks, or (automatic) when the
+ * frontend's driver is Vulkan */
+static bool rice_wants_vulkan(void)
+{
+   struct retro_variable var;
+   unsigned preferred = RETRO_HW_CONTEXT_NONE;
+
+   var.key = CORE_NAME "-rice-API";
+   var.value = NULL;
+   environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
+   if (var.value && !strcmp(var.value, "opengl"))
+      return false;
+   if (var.value && !strcmp(var.value, "vulkan"))
+      return true;
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred))
+      return false;
+   return preferred == RETRO_HW_CONTEXT_VULKAN;
+}
+#endif
 
 static bool retro_init_gliden64_vulkan(void)
 {
@@ -1955,8 +1991,12 @@ void retro_deinit(void)
    gl_inited         = false;
    gliden64_on_vulkan = false;
    glide64_on_vulkan = false;
+   rice_on_vulkan = false;
 #ifdef HAVE_GLIDE64
    glitch64_vulkan = 0;
+#endif
+#ifdef HAVE_RICE
+   rice_vulkan = 0;
 #endif
 #ifdef HAVE_GLIDEN64
    gliden64_vulkan_enable(0);
@@ -3770,6 +3810,9 @@ bool retro_load_game(const struct retro_game_info *game)
 #ifdef HAVE_GLIDE64
    bool glide64_tried_vulkan = false;
 #endif
+#ifdef HAVE_RICE
+   bool rice_tried_vulkan = false;
+#endif
    format_saved_memory();
 
    if (!transfer_pak_from_subsystem)
@@ -3822,10 +3865,21 @@ bool retro_load_game(const struct retro_game_info *game)
             }
          }
 #endif
+#ifdef HAVE_RICE
+         if (gfx_plugin == GFX_RICE && rice_wants_vulkan())
+         {
+            rice_tried_vulkan = true;
+            if (retro_init_gliden64_vulkan())
+            {
+               rice_on_vulkan = true;
+               rice_vulkan = 1;
+            }
+         }
+#endif
 #endif
       }
 
-      if (!vulkan_inited && !gliden64_on_vulkan && !glide64_on_vulkan)
+      if (!vulkan_inited && !gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan)
       {
          if (retro_init_gl(/*core*/ (gfx_plugin == GFX_GLIDEN64)
                              || (gfx_plugin == GFX_PARALLEL)))
@@ -3842,6 +3896,14 @@ bool retro_load_game(const struct retro_game_info *game)
          {
             glide64_on_vulkan = true;
             glitch64_vulkan = 1;
+         }
+#endif
+#ifdef HAVE_RICE
+         /* a frontend refusing OpenGL (its driver Vulkan): Rice on Vulkan */
+         else if (gfx_plugin == GFX_RICE && !rice_tried_vulkan && retro_init_gliden64_vulkan())
+         {
+            rice_on_vulkan = true;
+            rice_vulkan = 1;
          }
 #endif
 #endif
@@ -4042,7 +4104,7 @@ void retro_unload_game(void)
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
 static void glsm_exit(void)
 {
-   if (gliden64_on_vulkan || glide64_on_vulkan)
+   if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan)
       return;
 #ifndef HAVE_SHARED_CONTEXT
    if (g_real_stop)
@@ -4067,7 +4129,7 @@ static void glsm_exit(void)
 
 static void glsm_enter(void)
 {
-   if (gliden64_on_vulkan || glide64_on_vulkan)
+   if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan)
       return;
 #ifndef HAVE_SHARED_CONTEXT
    if (g_real_stop)

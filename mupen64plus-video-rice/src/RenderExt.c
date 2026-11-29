@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RiceCombiner.h"
 #include "RiceGLDraw.h"
 #include "RiceGLState.h"
+#include "RiceVk.h"
 #include "RiceGLTex.h"
 #include "RiceRender.h"
 #include "RSP_Parser.h"
@@ -632,19 +633,19 @@ void RiceRender_DrawSprite(uObjTxSprite *sprite, bool rectR)
     }
 
     /* save the current clamp type */
-    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &iClampS);
-    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &iClampT);
+    RGL_GetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &iClampS);
+    RGL_GetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &iClampT);
     /* force clamp type to CLAMP_EDGE (experiments show sometimes this is set to hex 0x2901 - invalid value) */
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     /* draw the 2D sprite as 2 triangles */
     depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
     pTexture = g_textures[0].m_pCTexture;
     RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, 0, 0, 1/pTexture->m_fXScale, 1/pTexture->m_fYScale,
         0xffffffff, 0, depth, 1);
     /* return clamp type to original setting */
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, iClampS);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, iClampT);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, iClampS);
+    RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, iClampT);
 }
 
 void RiceRender_LoadObjSprite(uObjTxSprite *sprite, bool useTIAddr)

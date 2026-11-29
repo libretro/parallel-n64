@@ -23,7 +23,13 @@ cartridges, is the reference:
     the palette look up other colours than the hardware);
   * the frames the same from one run to the next.
 
-  rice_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl
+With --vk, Rice on Vulkan (RiceVk.c) draws each cartridge as Rice on GL
+does, every channel within a step, with every pipeline built at load
+(GLIDEN64_VULKAN_STRICT aborts a draw that has none); and a frontend on
+Vulkan, which refuses OpenGL, loads Rice with its API option left out or
+set to OpenGL, on Vulkan, drawing the frame it draws asked for Vulkan.
+
+  rice_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk]
 """
 import argparse, os, sys, tempfile
 
@@ -64,8 +70,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
     ap.add_argument("--gl", required=True)
+    ap.add_argument("--vk")
     a = ap.parse_args()
     core, gl = os.path.abspath(a.core), os.path.abspath(a.gl)
+    vk = os.path.abspath(a.vk) if a.vk else None
     failures = []
 
     def check(ok, what):
@@ -82,6 +90,17 @@ def main():
             return (g.run(gl, core, rom, tmp, "opengl", "rice"), g.run(gl, core, rom, tmp, "opengl", "gliden64"),
                     rom)
 
+        def on_vulkan(name, rice, rom):
+            if not vk:
+                return
+            try:
+                frame = g.run(vk, core, rom, tmp, "opengl", "rice", "opengl", {"GLIDEN64_VULKAN_STRICT": "1"},
+                              options=("parallel-n64-rice-API=vulkan",))
+                ok, detail = g.same_frame(rice, frame)
+            except RuntimeError as e:
+                ok, detail = False, str(e)
+            check(ok, "%s: on Vulkan as on GL (%s)" % (name, detail))
+
         for name, kw, least in COMBINES:
             rice, ref, rom = both(name, kw)
             share = close_share(rice, ref)
@@ -91,6 +110,17 @@ def main():
             check(share >= least, "%s: %.3f of the pixels within 8 of GLideN64's (%.2f)" % (name, share, least))
             if name == "plain":
                 check(g.run(gl, core, rom, tmp, "opengl", "rice") == rice, "plain: the same frame again")
+            on_vulkan(name, rice, rom)
+            if name == "plain" and vk:
+                want = g.run(vk, core, rom, tmp, "opengl", "rice", "opengl", None,
+                             options=("parallel-n64-rice-API=vulkan",))
+                for label, opt in (("its API option left out", ()), ("its API option OpenGL", ("parallel-n64-rice-API=opengl",))):
+                    try:
+                        got = g.run(vk, core, rom, tmp, "opengl", "rice", "opengl", None, options=opt)
+                        ok = got == want
+                    except RuntimeError:
+                        ok = False
+                    check(ok, "a Vulkan frontend, %s: Rice on Vulkan" % label)
 
         for name, kw, least in SHAPES:
             rice, ref, rom = both(name, kw)
@@ -99,6 +129,7 @@ def main():
             check(all(r and n and max(abs(p - q) for p, q in zip(r, n)) <= 2 for r, n in zip(rb, gb)),
                   "%s: the quads where GLideN64 draws them" % name)
             check(share >= least, "%s: %.3f of the pixels within 8 of GLideN64's (%.2f)" % (name, share, least))
+            on_vulkan(name, rice, rom)
 
         rom = os.path.join(tmp, "unknown.z64")
         g.cartridge(rom, False, "RICE UNKNOWN", known=False)

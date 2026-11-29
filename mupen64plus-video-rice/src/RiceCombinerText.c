@@ -202,3 +202,69 @@ void RiceCombiner_ProgramText(DecodedMux *mux, char *out, bool *needT0, bool *ne
     if (needT1)
         *needT1 = bNeedT1;
 }
+
+/* as RiceVkShaders.h has them */
+#define VK_INPUTS     18
+#define VK_USED0      1
+#define VK_SAT0       16
+
+/* an input as the Vulkan program reads it: what MuxToOC or MuxToOA picks */
+static int vk_input(uint8_t val, int channel)
+{
+    int i = val & 0x1F;
+    if (i >= VK_INPUTS)
+        i = MUX_UNK;
+    if (channel == 0 && (val & MUX_ALPHAREPLICATE))
+        i += VK_INPUTS;
+    return i;
+}
+
+void RiceCombiner_Ops(DecodedMux *mux, int ops[16], int *flags)
+{
+    int stage;
+
+    mux->splitType[0] = mux->splitType[1] = mux->splitType[2] = mux->splitType[3] = CM_FMT_TYPE_NOT_CHECKED;
+    DecodedMux_Reformat(mux, false);
+
+    *flags = 0;
+    for (stage = 0; stage < 4; stage++)
+    {
+        const N64CombinerType *m = &mux->m_n64Combiners[stage];
+        const int ch = stage & 1;
+        /* each kind as (A - B) * C + D, the GL text's operations in its order */
+        int a = vk_input(m->a, ch), b = vk_input(m->b, ch), c = vk_input(m->c, ch), d = vk_input(m->d, ch);
+        int sat = 0;
+        int *op = &ops[4 * stage];
+        switch (mux->splitType[stage])
+        {
+        case CM_FMT_TYPE_NOT_USED:
+            op[0] = op[1] = op[2] = op[3] = MUX_0;
+            continue;
+        case CM_FMT_TYPE_D:
+            a = b = c = MUX_0;
+            break;
+        case CM_FMT_TYPE_A_MOD_C:
+            b = d = MUX_0;
+            break;
+        case CM_FMT_TYPE_A_ADD_D:
+            b = MUX_0; c = MUX_1; sat = 1;
+            break;
+        case CM_FMT_TYPE_A_SUB_B:
+            c = MUX_1; d = MUX_0;
+            break;
+        case CM_FMT_TYPE_A_MOD_C_ADD_D:
+            b = MUX_0; sat = 1;
+            break;
+        case CM_FMT_TYPE_A_LERP_B_C:
+            d = b;
+            break;
+        default:
+            sat = 1;
+            break;
+        }
+        op[0] = a; op[1] = b; op[2] = c; op[3] = d;
+        *flags |= VK_USED0 << stage;
+        if (sat)
+            *flags |= VK_SAT0 << stage;
+    }
+}

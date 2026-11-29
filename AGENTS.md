@@ -26,6 +26,8 @@ Not there yet, most urgent first. These are debts, not precedent:
    `mupen64plus-video-glide64` build what earlier sessions met at load, but
    what they have never met still compiles: they have no ubershader or
    parallel compile to stand in, so a cold first session cannot avoid it.
+   Rice on Vulkan compiles nothing on the draw path: one program draws
+   every combiner, its pipelines built at load (`RiceVk.c`).
 3. paraLLEl-RDP needs the pipeline worker, which needs the device's pipeline cache
    control: a device without it builds on the frame's threads.
 4. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold
@@ -120,6 +122,7 @@ Know which layer you are changing. Having one does not give you the next.
 | Glide64 on GL: combiners' sources (with the games that compiled them), one file every game shares (`shaders/glide64-opengl.cache`, `glide64-gles.cache`) | `glitch64_combiner.c` | GL shader version / portable |
 | Glide64 on Vulkan: combiners (with the games that drew with them) and the driver blob, one file every game shares (`shaders/glide64-vulkan.cache`) | `glitch64_vk_cache.c` | portable / one device and driver |
 | GLideN64 on Vulkan: the driver blob and the keys, one file every game shares (`shaders/GLideN64.Vulkan.cache`) | `vk_cache.c`, `vk_ContextImpl.c` | one device and driver / portable |
+| Rice on Vulkan: no file of its own yet; one program, every pipeline built at load | `RiceVk.c`, `RiceVkShaders.c` | this device |
 
 A cache file is written only where what it holds changed: a session that
 meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
