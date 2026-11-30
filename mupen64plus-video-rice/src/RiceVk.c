@@ -36,6 +36,19 @@ RICE_HIDDEN rice_gl_calls rice_gl = {
 #include "vk_device.h"
 #include "vk_renderer.h"
 #include "RiceVkShaders.h"
+#include "../../mupen64plus-video-glide64/src/Glitch64/glitch64_vk_cache.h"
+
+#include <file/file_path.h>
+#include <retro_miscellaneous.h>
+
+const char *retro_get_system_directory(void);
+
+/* The driver's pipeline cache, in a file of Rice's every game shares
+ * (glitch64_vk_cache.h's form, with no records: Rice's one program needs
+ * none), lent to the renderer at load. Written only where the driver's
+ * cache changed: a session that met nothing new writes nothing. */
+#define VK_CACHE_NAME    "rice-vulkan.cache"
+#define VK_CACHE_VERSION 1u
 
 /* glsm's, given back as Rice closes on Vulkan */
 static const rice_gl_calls gl_calls = {
@@ -98,6 +111,9 @@ static struct
     vk_tex tex[VK_HANDLES];
     GLuint spare[VK_SPARE];
     unsigned n_spare;
+
+    char cache_path[PATH_MAX_LENGTH];
+    g64vk_cache cache;
 
     /* the program's: its ops, flags and values as the last cycle set them */
     int ops[16];
@@ -797,9 +813,21 @@ int rice_vk_open(void)
         vk.spv_ready = 1;
     }
     memset(&cfg, 0, sizeof(cfg));
-    vk.r = vkr_create_lent(gliden64_vulkan_interface(), &cfg, NULL, 0);
+    {
+        char folder[PATH_MAX_LENGTH];
+        const char *system = retro_get_system_directory();
+        fill_pathname_join(folder, system ? system : "", "ParallelN64", sizeof(folder));
+        fill_pathname_join(folder, folder, "shaders", sizeof(folder));
+        path_mkdir(folder);
+        fill_pathname_join(vk.cache_path, folder, VK_CACHE_NAME, sizeof(vk.cache_path));
+    }
+    g64vk_cache_open(&vk.cache, vk.cache_path, NULL, 0, VK_CACHE_VERSION, 1);
+    vk.r = vkr_create_lent(gliden64_vulkan_interface(), &cfg, vk.cache.pipelines, vk.cache.pipelines_size);
     if (!vk.r)
+    {
+        g64vk_cache_close(&vk.cache);
         return 0;
+    }
     memset(vk.tex, 0, sizeof(vk.tex));
     vk.n_spare = 0;
     vk.color = vk.zbuf = vk.fbo = 0;
@@ -832,7 +860,16 @@ void rice_vk_close(void)
     vk.n_spare = 0;
     if (vk.prog)
         vkr_program_delete(vk.r, vk.prog);
-    vkr_destroy(vk.r);
+    {
+        size_t size = 0;
+        int changed = 0;
+        void *pipelines = vkr_destroy_taking_cache(vk.r, &size, &changed);
+        /* the file let go before it is written over */
+        g64vk_cache_close(&vk.cache);
+        if (changed && pipelines && vk.cache_path[0])
+            g64vk_cache_write(vk.cache_path, NULL, VK_CACHE_VERSION, NULL, 0, 1, pipelines, size);
+        free(pipelines);
+    }
     vk.r = NULL;
     vk.prog = NULL;
     vk.color = vk.zbuf = vk.fbo = vk.none = 0;
