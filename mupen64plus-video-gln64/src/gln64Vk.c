@@ -1,0 +1,992 @@
+/* glN64 on Vulkan (gln64Vk.h). C89. */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gln64Vk.h"
+
+int gln64_vulkan = 0;
+
+/* glsm's, until glN64 starts on Vulkan */
+#define GLSM_CALLS { \
+   rglEnable, rglDisable, rglDepthMask, rglDepthFunc, rglDepthRange, rglPolygonOffset, \
+   rglClearColor, rglClear, rglCullFace, rglScissor, rglBlendFunc, rglViewport, rglLineWidth, \
+   rglActiveTexture, rglBindTexture, rglTexParameteri, rglTexImage2D, rglGenTextures, \
+   rglDeleteTextures, rglPixelStorei, rglUniform1i, rglUniform1f, rglUniform2f, rglUniform4fv, \
+   rglEnableVertexAttribArray, rglDisableVertexAttribArray, rglVertexAttribPointer, \
+   rglVertexAttrib4f, rglVertexAttrib4fv, rglDrawArrays, rglDrawElements }
+
+GLN64_HIDDEN gln64_gl_calls gln64_gl = GLSM_CALLS;
+
+#ifdef HAVE_GLIDEN64
+
+#include "vk_device.h"
+#include "vk_renderer.h"
+#include "gln64VkShaders.h"
+#include "Config.h"
+#include "ShaderCombiner.h"
+
+/* glsm's, given back as glN64 closes on Vulkan */
+static const gln64_gl_calls gl_calls = GLSM_CALLS;
+
+/* GL's names for textures: the renderer's handle each has, made at its
+ * first level 0 */
+#define VK_NAMES  8192
+/* images of textures deleted, kept to take the next of their shape */
+#define VK_SPARE  256
+#define VK_UNITS  2
+#define VK_ATTRS  4
+
+/* the vertex as gln64VkShaders.h reads it */
+typedef struct vk_vertex
+{
+   float pos[4];
+   float col[4];
+   float tc0[2];
+   float tc1[2];
+} vk_vertex;
+
+typedef char gln64_vk_vertex_check[sizeof(vk_vertex) == GLN64_VK_VERTEX_STRIDE ? 1 : -1];
+
+/* a texture's image and its parameters, as GL has them */
+typedef struct vk_tex
+{
+   unsigned h;                    /* the renderer's; 0 before its level 0 */
+   uint16_t w, hgt;
+   uint8_t fmt, levels, live;
+   uint8_t mag, min, mip;         /* mip: its min filter one of the mipmaps' */
+   uint8_t wrap_s, wrap_t;
+   int max_level;
+   float aniso;
+} vk_tex;
+
+typedef struct vk_spare
+{
+   unsigned h;
+   uint16_t w, hgt;
+   uint8_t fmt, levels;
+} vk_spare;
+
+/* a vertex attribute: its array, or its current value */
+typedef struct vk_attr
+{
+   int on, size;
+   GLsizei stride;
+   const char *ptr;
+   float cur[4];
+} vk_attr;
+
+static struct
+{
+   vkr_renderer *r;
+   spv_module spv;
+   int spv_ready;
+   vkr_program *prog;
+   unsigned color, zbuf, fbo, none;
+   unsigned w, h;
+
+   /* what glN64 set, as GL keeps it */
+   int blend_on, cull_on, offset_on;
+   int depth_mask;
+   float clear_rgba[4];
+   float line_width;
+   int viewport[4];
+   unsigned active;
+   GLuint bound[VK_UNITS];
+   vk_tex tex[VK_NAMES];
+   GLuint free_names[VK_NAMES];
+   unsigned n_free;
+   vk_spare spare[VK_SPARE];
+   unsigned n_spare;
+   unsigned next_levels;
+   vk_attr attr[VK_ATTRS];
+
+   /* the program in use, and its uniforms as the last set them */
+   int ops[16];
+   int flags;
+   float values[GLN64_VK_FLOATS];
+} vk;
+
+/* ---- GL's state ---- */
+
+static int vk_blend(GLenum f)
+{
+   switch (f)
+   {
+      case GL_ZERO:                return VKR_BLEND_ZERO;
+      case GL_SRC_ALPHA:           return VKR_BLEND_SRC_ALPHA;
+      case GL_ONE_MINUS_SRC_ALPHA: return VKR_BLEND_INV_SRC_ALPHA;
+      case GL_DST_ALPHA:           return VKR_BLEND_DST_ALPHA;
+   }
+   return VKR_BLEND_ONE;
+}
+
+/* the frame is kept as GL has it, rows bottom up: Vulkan sees each
+ * triangle the other way round */
+static int vk_cull(GLenum face)
+{
+   switch (face)
+   {
+      case GL_FRONT:          return VKR_CULL_BACK;
+      case GL_FRONT_AND_BACK: return VKR_CULL_BOTH;
+   }
+   return VKR_CULL_FRONT;
+}
+
+static int vk_cmp(GLenum func)
+{
+   return func == GL_ALWAYS ? VKR_CMP_ALWAYS : func == GL_LESS ? VKR_CMP_LESS : VKR_CMP_LEQUAL;
+}
+
+/* @cap glsm's index of it, as the table passes it */
+static void vk_set(GLenum cap, int on)
+{
+   if (!vk.r)
+      return;
+   switch (cap)
+   {
+      case SGL_BLEND:
+         vk.blend_on = on;
+         vkr_enable(vk.r, VKR_CAP_BLEND, on);
+         break;
+      case SGL_CULL_FACE:
+         vk.cull_on = on;
+         vkr_enable(vk.r, VKR_CAP_CULL, on);
+         break;
+      case SGL_SCISSOR_TEST:
+         vkr_enable(vk.r, VKR_CAP_SCISSOR, on);
+         break;
+      case SGL_POLYGON_OFFSET_FILL:
+         vk.offset_on = on;
+         vkr_enable(vk.r, VKR_CAP_POLY_OFFSET, on);
+         break;
+      case SGL_DEPTH_TEST:
+         vkr_enable(vk.r, VKR_CAP_DEPTH_TEST, on);
+         break;
+   }
+}
+
+static void vk_enable(GLenum cap) { vk_set(cap, 1); }
+static void vk_disable(GLenum cap) { vk_set(cap, 0); }
+
+static void vk_depth_mask(GLboolean on)
+{
+   vk.depth_mask = on != 0;
+   if (vk.r)
+      vkr_depth_write(vk.r, vk.depth_mask);
+}
+
+static void vk_depth_func(GLenum func)
+{
+   if (vk.r)
+      vkr_depth_compare(vk.r, vk_cmp(func));
+}
+
+/* glN64 asks for 0..1 alone: Vulkan's */
+static void vk_depth_range(GLclampd n, GLclampd f)
+{
+   (void)n;
+   (void)f;
+}
+
+static void vk_polygon_offset(GLfloat factor, GLfloat units)
+{
+   if (vk.r)
+      vkr_polygon_offset(vk.r, factor, units);
+}
+
+static void vk_clear_color(GLclampf r, GLclampf g, GLclampf b, GLclampf a)
+{
+   vk.clear_rgba[0] = r;
+   vk.clear_rgba[1] = g;
+   vk.clear_rgba[2] = b;
+   vk.clear_rgba[3] = a;
+}
+
+static void vk_clear(GLbitfield mask)
+{
+   if (!vk.r)
+      return;
+   /* glClear's: the scissor and the depth mask hold; glN64 never sets the
+    * depth cleared to, GL's 1 */
+   vkr_clear_masked(vk.r, (mask & GL_COLOR_BUFFER_BIT) ? vk.clear_rgba : NULL,
+         (mask & GL_DEPTH_BUFFER_BIT) && vk.depth_mask, 1.0f);
+}
+
+static void vk_cull_face(GLenum face)
+{
+   if (vk.r)
+      vkr_cull(vk.r, vk_cull(face));
+}
+
+static void vk_scissor(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+   if (vk.r)
+      vkr_scissor(vk.r, x, y, w, h);
+}
+
+static void vk_blend_func(GLenum src, GLenum dst)
+{
+   if (vk.r)
+      vkr_blend(vk.r, vk_blend(src), vk_blend(dst), vk_blend(src), vk_blend(dst));
+}
+
+static void vk_viewport(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+   vk.viewport[0] = x;
+   vk.viewport[1] = y;
+   vk.viewport[2] = w;
+   vk.viewport[3] = h;
+   if (vk.r)
+      vkr_viewport(vk.r, x, y, w, h);
+}
+
+static void vk_line_width(GLfloat w)
+{
+   vk.line_width = w;
+}
+
+/* ---- textures ---- */
+
+static int vk_filter(GLint f)
+{
+   return f == GL_NEAREST || f == GL_NEAREST_MIPMAP_NEAREST || f == GL_NEAREST_MIPMAP_LINEAR
+      ? VKR_FILTER_NEAREST : VKR_FILTER_LINEAR;
+}
+
+static int vk_wrap(GLint w)
+{
+   if (w == GL_REPEAT)
+      return VKR_WRAP_REPEAT;
+   if (w == GL_MIRRORED_REPEAT)
+      return VKR_WRAP_MIRROR;
+   return VKR_WRAP_CLAMP;
+}
+
+static vk_tex *tex_of(GLuint name)
+{
+   return name && name < VK_NAMES && vk.tex[name].live ? &vk.tex[name] : NULL;
+}
+
+/* the texture bound to @unit, or the one sampled where none is: GL's
+ * (0, 0, 0, 1) */
+static void bind_unit(unsigned unit)
+{
+   const vk_tex *t = tex_of(vk.bound[unit]);
+   vkr_bind(vk.r, unit ? VKR_BIND_TEX1 : VKR_BIND_TEX0, t && t->h ? t->h : vk.none);
+}
+
+/* its sampler as GL samples it: the mipmaps up to its highest level where
+ * its min filter is one of theirs, else level 0 alone */
+static void tex_apply(const vk_tex *t)
+{
+   float lod = 0.f;
+   if (!t->h)
+      return;
+   if (t->mip)
+      lod = (float)(t->max_level < t->levels - 1 ? t->max_level : t->levels - 1);
+   vkr_texture_params(vk.r, t->h, t->mag, t->min, 0, t->wrap_s, t->wrap_t, lod, t->aniso);
+}
+
+static void vk_active_texture(GLenum unit)
+{
+   unsigned u = (unsigned)(unit - GL_TEXTURE0);
+   vk.active = u < VK_UNITS ? u : VK_UNITS;
+}
+
+static void vk_bind_texture(GLenum target, GLuint name)
+{
+   (void)target;
+   if (vk.active >= VK_UNITS || !vk.r)
+      return;
+   vk.bound[vk.active] = name;
+   bind_unit(vk.active);
+}
+
+static void vk_tex_parameteri(GLenum target, GLenum pname, GLint value)
+{
+   vk_tex *t;
+   (void)target;
+   if (vk.active >= VK_UNITS || !vk.r || !(t = tex_of(vk.bound[vk.active])))
+      return;
+   switch (pname)
+   {
+      case GL_TEXTURE_MAG_FILTER:
+         t->mag = (uint8_t)vk_filter(value);
+         break;
+      case GL_TEXTURE_MIN_FILTER:
+         t->min = (uint8_t)vk_filter(value);
+         t->mip = value != GL_NEAREST && value != GL_LINEAR;
+         break;
+      case GL_TEXTURE_WRAP_S:     t->wrap_s = (uint8_t)vk_wrap(value); break;
+      case GL_TEXTURE_WRAP_T:     t->wrap_t = (uint8_t)vk_wrap(value); break;
+      case GL_TEXTURE_MAX_LEVEL:  t->max_level = value; break;
+#ifdef GL_TEXTURE_MAX_ANISOTROPY_EXT
+      case GL_TEXTURE_MAX_ANISOTROPY_EXT: t->aniso = (float)value; break;
+#endif
+      default: return;
+   }
+   tex_apply(t);
+}
+
+static void vk_gen_textures(GLsizei n, GLuint *names)
+{
+   GLsizei i;
+   for (i = 0; i < n; i++)
+   {
+      vk_tex *t;
+      if (!vk.n_free)
+      {
+         names[i] = 0;
+         continue;
+      }
+      names[i] = vk.free_names[--vk.n_free];
+      t = &vk.tex[names[i]];
+      memset(t, 0, sizeof(*t));
+      t->live = 1;
+      /* GL's defaults for a new texture */
+      t->mag = VKR_FILTER_LINEAR;
+      t->min = VKR_FILTER_NEAREST;
+      t->mip = 1;
+      t->wrap_s = t->wrap_t = VKR_WRAP_REPEAT;
+      t->max_level = 1000;
+   }
+}
+
+/* an image let go: kept for the next of its shape where there is room */
+static void image_drop(vk_tex *t)
+{
+   if (!t->h)
+      return;
+   if (vk.n_spare < VK_SPARE)
+   {
+      vk_spare *s = &vk.spare[vk.n_spare++];
+      s->h = t->h;
+      s->w = t->w;
+      s->hgt = t->hgt;
+      s->fmt = t->fmt;
+      s->levels = t->levels;
+   }
+   else
+      vkr_texture_delete(vk.r, t->h);
+   t->h = 0;
+}
+
+static void vk_delete_textures(GLsizei n, const GLuint *names)
+{
+   GLsizei i;
+   for (i = 0; i < n; i++)
+   {
+      vk_tex *t = tex_of(names[i]);
+      unsigned u;
+      if (!t)
+         continue;
+      /* GL unbinds a texture deleted */
+      for (u = 0; u < VK_UNITS; u++)
+         if (vk.bound[u] == names[i])
+         {
+            vk.bound[u] = 0;
+            if (vk.r)
+               bind_unit(u);
+         }
+      if (vk.r)
+         image_drop(t);
+      t->live = 0;
+      vk.free_names[vk.n_free++] = names[i];
+   }
+}
+
+static void vk_pixel_storei(GLenum pname, GLint param)
+{
+   /* glN64's rows are packed: GL's alignments change nothing */
+   (void)pname;
+   (void)param;
+}
+
+static int vk_format(GLint internal, GLenum format)
+{
+   if (format == GL_LUMINANCE_ALPHA)
+      return VKR_FMT_LA8;
+   if (internal == GL_RGBA4)
+      return VKR_FMT_RGBA4;
+   if (internal == GL_RGB5_A1)
+      return VKR_FMT_RGB5A1;
+   return VKR_FMT_RGBA8;
+}
+
+static size_t texel_bytes(int fmt)
+{
+   return fmt == VKR_FMT_RGBA8 ? 4 : 2;
+}
+
+static unsigned full_levels(unsigned w, unsigned h)
+{
+   unsigned n = 1;
+   while ((w | h) > 1)
+   {
+      w >>= 1;
+      h >>= 1;
+      n++;
+   }
+   return n;
+}
+
+/* Level 0 makes the image (one of its shape deleted before is taken as it
+ * is): its levels those gln64_vk_texture_levels said, else its own one */
+static void vk_tex_image_2d(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h,
+      GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+   vk_tex *t;
+   int fmt = vk_format(internal, format);
+   (void)target;
+   (void)border;
+   (void)type;
+   if (vk.active >= VK_UNITS || !vk.r || !(t = tex_of(vk.bound[vk.active])) || w <= 0 || h <= 0)
+      return;
+   if (level == 0)
+   {
+      unsigned levels = vk.next_levels ? vk.next_levels : 1;
+      unsigned most = full_levels((unsigned)w, (unsigned)h);
+      vk.next_levels = 0;
+      if (levels > most)
+         levels = most;
+      if (!t->h || t->w != w || t->hgt != h || t->fmt != fmt || t->levels != levels)
+      {
+         unsigned i;
+         image_drop(t);
+         for (i = vk.n_spare; i-- > 0;)
+         {
+            const vk_spare *s = &vk.spare[i];
+            if (s->w == w && s->hgt == h && s->fmt == fmt && s->levels == levels)
+            {
+               t->h = s->h;
+               vk.spare[i] = vk.spare[--vk.n_spare];
+               break;
+            }
+         }
+         if (!t->h)
+         {
+            t->h = vkr_texture_new(vk.r);
+            if (!t->h)
+               return;
+            vkr_texture_init(vk.r, t->h, fmt, 1, (unsigned)w, (unsigned)h, 0, levels, NULL, 0);
+         }
+         t->w = (uint16_t)w;
+         t->hgt = (uint16_t)h;
+         t->fmt = (uint8_t)fmt;
+         t->levels = (uint8_t)levels;
+         tex_apply(t);
+         bind_unit(vk.active);
+      }
+   }
+   else if (!t->h || level >= t->levels)
+      return;
+   /* the texels as glN64 decoded them: into the ring, or decoded there
+    * already (gln64_vk_texture_lend), from where the GPU takes them */
+   if (pixels)
+      vkr_texture_update(vk.r, t->h, (unsigned)level, 0, 0, (unsigned)w, (unsigned)h, pixels,
+            (size_t)w * h * texel_bytes(fmt));
+}
+
+void gln64_vk_texture_levels(unsigned levels)
+{
+   vk.next_levels = levels;
+}
+
+void *gln64_vk_texture_lend(size_t bytes)
+{
+   return vk.r ? vkr_texture_lend(vk.r, bytes) : NULL;
+}
+
+float gln64_vk_max_anisotropy(void)
+{
+   return vk.r ? vkr_get_caps(vk.r)->max_anisotropy : 0.f;
+}
+
+/* ---- the program's uniforms, at their places in the block ---- */
+
+static void vk_uniform1i(GLint loc, GLint v)
+{
+   if (loc >= 0 && loc < GLN64_VK_FLOATS)
+      vk.values[loc] = (float)v;
+}
+
+static void vk_uniform1f(GLint loc, GLfloat v)
+{
+   if (loc >= 0 && loc < GLN64_VK_FLOATS)
+      vk.values[loc] = v;
+}
+
+static void vk_uniform2f(GLint loc, GLfloat a, GLfloat b)
+{
+   if (loc >= 0 && loc + 2 <= GLN64_VK_FLOATS)
+   {
+      vk.values[loc] = a;
+      vk.values[loc + 1] = b;
+   }
+}
+
+static void vk_uniform4fv(GLint loc, GLsizei n, const GLfloat *v)
+{
+   if (loc >= 0 && n == 1 && loc + 4 <= GLN64_VK_FLOATS)
+      memcpy(&vk.values[loc], v, 4 * sizeof(float));
+}
+
+void gln64_vk_use(const int ops[16], int flags)
+{
+   memcpy(vk.ops, ops, sizeof(vk.ops));
+   vk.flags = flags;
+}
+
+/* ---- the vertex attributes ---- */
+
+static void vk_enable_attrib_array(GLuint i)
+{
+   if (i < VK_ATTRS)
+      vk.attr[i].on = 1;
+}
+
+static void vk_disable_attrib_array(GLuint i)
+{
+   if (i < VK_ATTRS)
+      vk.attr[i].on = 0;
+}
+
+static void vk_attrib_pointer(GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei stride,
+      const GLvoid *ptr)
+{
+   (void)type; /* glN64's are floats */
+   (void)norm;
+   if (i >= VK_ATTRS)
+      return;
+   vk.attr[i].size = size;
+   vk.attr[i].stride = stride ? stride : (GLsizei)(size * sizeof(float));
+   vk.attr[i].ptr = (const char*)ptr;
+}
+
+static void vk_attrib4f(GLuint i, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+   if (i >= VK_ATTRS)
+      return;
+   vk.attr[i].cur[0] = x;
+   vk.attr[i].cur[1] = y;
+   vk.attr[i].cur[2] = z;
+   vk.attr[i].cur[3] = w;
+}
+
+static void vk_attrib4fv(GLuint i, const GLfloat *v)
+{
+   vk_attrib4f(i, v[0], v[1], v[2], v[3]);
+}
+
+/* attribute @a of vertex @i as GL reads it: from its array, the
+ * components it leaves out (0, 0, 0, 1)'s, or its current value */
+static void fetch_attr(const vk_attr *a, unsigned i, float *out, unsigned n)
+{
+   static const float defaults[4] = { 0.f, 0.f, 0.f, 1.f };
+   unsigned c;
+   if (!a->on || !a->ptr)
+   {
+      memcpy(out, a->cur, n * sizeof(float));
+      return;
+   }
+   {
+      const float *p = (const float*)(a->ptr + (size_t)a->stride * i);
+      for (c = 0; c < n; c++)
+         out[c] = (int)c < a->size ? p[c] : defaults[c];
+   }
+}
+
+static void fetch(unsigned i, vk_vertex *o)
+{
+   fetch_attr(&vk.attr[SC_POSITION], i, o->pos, 4);
+   fetch_attr(&vk.attr[SC_COLOR], i, o->col, 4);
+   fetch_attr(&vk.attr[SC_TEXCOORD0], i, o->tc0, 2);
+   fetch_attr(&vk.attr[SC_TEXCOORD1], i, o->tc1, 2);
+}
+
+/* ---- drawing ---- */
+
+/* the program, its uniforms and what it is pushed: as glN64 last set them */
+static int use_program(void)
+{
+   static const float none[4] = { 0.f, 0.f, 0.f, 0.f };
+   if (!vk.r || !vk.prog)
+      return 0;
+   vkr_use(vk.r, vk.prog);
+   vkr_values_raw(vk.r, vk.prog, vk.values, sizeof(vk.values));
+   vkr_client_push(vk.r, vk.prog, vk.ops, vk.flags, none);
+   return 1;
+}
+
+static unsigned index_of(GLenum type, const GLvoid *indices, unsigned k)
+{
+   if (type == GL_UNSIGNED_BYTE)
+      return ((const GLubyte*)indices)[k];
+   if (type == GL_UNSIGNED_SHORT)
+      return ((const GLushort*)indices)[k];
+   return ((const GLuint*)indices)[k];
+}
+
+/* the vertex @k of the draw: of the indices, or counted from @first */
+#define VERTEX_OF(k) (indices ? index_of(type, indices, (k)) : (unsigned)first + (k))
+
+/* A GL line @width pixels wide as GL draws one: a quad on the window,
+ * across the line by half the width each way along whichever axis it
+ * crosses less, each end keeping its depth and attributes */
+static void line_quad(const vk_vertex *a, const vk_vertex *b, vk_vertex *o)
+{
+   const float hw = vk.line_width * 0.5f;
+   const float vw = vk.viewport[2] > 0 ? (float)vk.viewport[2] : 1.f;
+   const float vh = vk.viewport[3] > 0 ? (float)vk.viewport[3] : 1.f;
+   const float dx = (b->pos[0] / b->pos[3] - a->pos[0] / a->pos[3]) * vw;
+   const float dy = (b->pos[1] / b->pos[3] - a->pos[1] / a->pos[3]) * vh;
+   const int across = (dx < 0 ? -dx : dx) >= (dy < 0 ? -dy : dy) ? 1 : 0;
+   const float off = hw * 2.0f / (across ? vh : vw);
+   static const unsigned ends[6] = { 0, 0, 1, 0, 1, 1 };
+   static const float sides[6] = { -1.f, 1.f, 1.f, -1.f, 1.f, -1.f };
+   unsigned i;
+   for (i = 0; i < 6; i++)
+   {
+      const vk_vertex *e = ends[i] ? b : a;
+      o[i] = *e;
+      o[i].pos[across] += sides[i] * off * e->pos[3];
+   }
+}
+
+static void draw(GLenum mode, GLint first, GLsizei count, GLenum type, const GLvoid *indices)
+{
+   unsigned n, k;
+   vk_vertex *v;
+
+   if (count <= 0)
+      return;
+   switch (mode)
+   {
+      case GL_TRIANGLES:      n = (unsigned)count - (unsigned)count % 3; break;
+      case GL_TRIANGLE_STRIP: n = count >= 3 ? 3 * ((unsigned)count - 2) : 0; break;
+      case GL_LINES:          n = 6 * ((unsigned)count / 2); break;
+      default:                n = 0; break;
+   }
+   if (!n || !use_program())
+      return;
+   v = (vk_vertex*)vkr_vertex_reserve(vk.r, n * sizeof(vk_vertex));
+   if (!v)
+      return;
+   switch (mode)
+   {
+      case GL_TRIANGLES:
+         /* written once, as the shader reads them, where the GPU reads them */
+         for (k = 0; k < n; k++)
+            fetch(VERTEX_OF(k), &v[k]);
+         break;
+      case GL_TRIANGLE_STRIP:
+         /* each triangle wound as GL winds the strip's */
+         for (k = 0; k + 2 < (unsigned)count; k++)
+         {
+            fetch(VERTEX_OF(k + (k & 1)), &v[3 * k]);
+            fetch(VERTEX_OF(k + 1 - (k & 1)), &v[3 * k + 1]);
+            fetch(VERTEX_OF(k + 2), &v[3 * k + 2]);
+         }
+         break;
+      case GL_LINES:
+         for (k = 0; k + 1 < (unsigned)count; k += 2)
+         {
+            vk_vertex ends[2];
+            fetch(VERTEX_OF(k), &ends[0]);
+            fetch(VERTEX_OF(k + 1), &ends[1]);
+            line_quad(&ends[0], &ends[1], &v[3 * k]);
+         }
+         /* GL culls no line, nor offsets its depth */
+         vkr_enable(vk.r, VKR_CAP_CULL, 0);
+         vkr_enable(vk.r, VKR_CAP_POLY_OFFSET, 0);
+         vkr_draw_tris(vk.r, VKR_TOPO_TRIANGLES, n, 0);
+         vkr_enable(vk.r, VKR_CAP_CULL, vk.cull_on);
+         vkr_enable(vk.r, VKR_CAP_POLY_OFFSET, vk.offset_on);
+         return;
+   }
+   vkr_draw_tris(vk.r, VKR_TOPO_TRIANGLES, n, 0);
+}
+
+static void vk_draw_arrays(GLenum mode, GLint first, GLsizei count)
+{
+   draw(mode, first, count, 0, NULL);
+}
+
+static void vk_draw_elements(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+{
+   draw(mode, 0, count, type, indices);
+}
+
+/* ---- the window ---- */
+
+static vkr_program *make_program(void)
+{
+   static const uint32_t formats[4] = {
+      VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32_SFLOAT,
+      VK_FORMAT_R32G32_SFLOAT
+   };
+   static const uint32_t offsets[4] = {
+      GLN64_VK_OFF_POS, GLN64_VK_OFF_COLOR, GLN64_VK_OFF_TC0, GLN64_VK_OFF_TC1
+   };
+   vkr_client_desc d;
+   const uint32_t *words;
+   uint32_t *vs;
+   unsigned n = 0, i;
+   vkr_program *p;
+
+   memset(&d, 0, sizeof(d));
+   words = gln64_vk_vertex(&vk.spv, config.zHack != 0, &n);
+   if (!words)
+      return NULL;
+   /* the module's words last until it is written again */
+   vs = (uint32_t*)malloc(n * sizeof(uint32_t));
+   if (!vs)
+      return NULL;
+   memcpy(vs, words, n * sizeof(uint32_t));
+   d.vs = vs;
+   d.vs_words = n;
+   d.fs = gln64_vk_fragment(&vk.spv, &d.fs_words);
+   d.layout.stride = GLN64_VK_VERTEX_STRIDE;
+   d.layout.count = 4;
+   for (i = 0; i < 4; i++)
+   {
+      d.layout.attrs[i].location = i;
+      d.layout.attrs[i].format = formats[i];
+      d.layout.attrs[i].offset = offsets[i];
+   }
+   p = d.fs ? vkr_client_new(vk.r, &d) : NULL;
+   free(vs);
+   return p;
+}
+
+/* The blend functions glN64 sets (OpenGL.c's _setBlendMode), the first
+ * blending off */
+#define VK_BLENDS 8
+static const GLenum vk_blends[VK_BLENDS][2] = {
+   { GL_ONE, GL_ZERO },
+   { GL_ONE, GL_ZERO },
+   { GL_ZERO, GL_ONE },
+   { GL_ONE, GL_ONE },
+   { GL_ZERO, GL_ONE_MINUS_SRC_ALPHA },
+   { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA },
+   { GL_SRC_ALPHA, GL_ONE },
+   { GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA }
+};
+
+/* Every pipeline glN64 can draw with, at load (AGENTS.md: never one on the
+ * draw path): each blend function, depth test, compare and write, and
+ * cull mode. The only wait. */
+static void prewarm(void)
+{
+   static const GLenum cmps[3] = { GL_LEQUAL, GL_LESS, GL_ALWAYS };
+   static const GLenum faces[2] = { GL_FRONT, GL_BACK };
+   unsigned b, d, c;
+
+   for (b = 0; b < VK_BLENDS; b++)
+   {
+      vkr_enable(vk.r, VKR_CAP_BLEND, b != 0);
+      vk_blend_func(vk_blends[b][0], vk_blends[b][1]);
+      /* the test off, or on with each compare and write */
+      for (d = 0; d < 7; d++)
+      {
+         vkr_enable(vk.r, VKR_CAP_DEPTH_TEST, d != 0);
+         vkr_depth_write(vk.r, d ? (int)((d - 1) & 1) : 0);
+         vkr_depth_compare(vk.r, vk_cmp(cmps[d ? (d - 1) >> 1 : 0]));
+         for (c = 0; c < 3; c++)
+         {
+            vkr_enable(vk.r, VKR_CAP_CULL, c != 0);
+            vkr_cull(vk.r, vk_cull(c ? faces[c - 1] : GL_BACK));
+            vkr_client_prewarm(vk.r, vk.prog);
+         }
+      }
+   }
+   vkr_client_prewarm_wait(vk.r);
+}
+
+/* GL's state at a new context, as the renderer is to have it */
+static void reset_state(void)
+{
+   unsigned u, a;
+   vk.blend_on = vk.cull_on = vk.offset_on = 0;
+   vkr_enable(vk.r, VKR_CAP_BLEND, 0);
+   vkr_enable(vk.r, VKR_CAP_CULL, 0);
+   vkr_enable(vk.r, VKR_CAP_SCISSOR, 0);
+   vkr_enable(vk.r, VKR_CAP_POLY_OFFSET, 0);
+   vkr_enable(vk.r, VKR_CAP_DEPTH_TEST, 0);
+   vk_depth_mask(GL_TRUE);
+   vk_depth_func(GL_LESS);
+   vk_cull_face(GL_BACK);
+   vk_blend_func(GL_ONE, GL_ZERO);
+   vk_polygon_offset(0.f, 0.f);
+   vk_clear_color(0.f, 0.f, 0.f, 0.f);
+   vk.line_width = 1.f;
+   vkr_color_mask(vk.r, 1, 1);
+   vkr_scissor(vk.r, 0, 0, (int)vk.w, (int)vk.h);
+   vk_viewport(0, 0, (int)vk.w, (int)vk.h);
+   vk.active = 0;
+   for (u = 0; u < VK_UNITS; u++)
+   {
+      vk.bound[u] = 0;
+      bind_unit(u);
+   }
+   for (a = 0; a < VK_ATTRS; a++)
+   {
+      memset(&vk.attr[a], 0, sizeof(vk.attr[a]));
+      vk.attr[a].cur[3] = 1.f;
+   }
+   memset(vk.ops, 0, sizeof(vk.ops));
+   vk.flags = 0;
+   memset(vk.values, 0, sizeof(vk.values));
+}
+
+/* the frame and its depth, of the window's size */
+static int make_frame(unsigned w, unsigned h)
+{
+   if (!vk.color)
+      vk.color = vkr_texture_new(vk.r);
+   if (!vk.zbuf)
+      vk.zbuf = vkr_texture_new(vk.r);
+   if (!vk.fbo)
+      vk.fbo = vkr_fbo_new(vk.r);
+   if (!vk.color || !vk.zbuf || !vk.fbo)
+      return 0;
+   vk.w = w;
+   vk.h = h;
+   vkr_set_window(vk.r, w, h);
+   vkr_texture_init(vk.r, vk.color, VKR_FMT_RGBA8, 1, w, h, 0, 1, NULL, 0);
+   vkr_texture_init(vk.r, vk.zbuf, VKR_FMT_DEPTH, 1, w, h, 0, 1, NULL, 0);
+   vkr_fbo_color(vk.r, vk.fbo, vk.color);
+   vkr_fbo_depth(vk.r, vk.fbo, vk.zbuf);
+   vkr_fbo_bind(vk.r, 1, 1, vk.fbo);
+   return 1;
+}
+
+static void names_reset(void)
+{
+   unsigned i;
+   memset(vk.tex, 0, sizeof(vk.tex));
+   /* handed out from 1 up */
+   vk.n_free = 0;
+   for (i = VK_NAMES - 1; i > 0; i--)
+      vk.free_names[vk.n_free++] = i;
+   vk.n_spare = 0;
+   vk.next_levels = 0;
+}
+
+/* the table on Vulkan */
+static const gln64_gl_calls vk_calls = {
+   vk_enable, vk_disable, vk_depth_mask, vk_depth_func, vk_depth_range, vk_polygon_offset,
+   vk_clear_color, vk_clear, vk_cull_face, vk_scissor, vk_blend_func, vk_viewport, vk_line_width,
+   vk_active_texture, vk_bind_texture, vk_tex_parameteri, vk_tex_image_2d, vk_gen_textures,
+   vk_delete_textures, vk_pixel_storei, vk_uniform1i, vk_uniform1f, vk_uniform2f, vk_uniform4fv,
+   vk_enable_attrib_array, vk_disable_attrib_array, vk_attrib_pointer,
+   vk_attrib4f, vk_attrib4fv, vk_draw_arrays, vk_draw_elements
+};
+
+void gln64_vk_open(void)
+{
+   vkr_shader_config cfg;
+   const unsigned w = config.screen.width ? config.screen.width : 320;
+   const unsigned h = config.screen.height ? config.screen.height : 240;
+
+   if (!gln64_vulkan)
+      return;
+   /* glN64's GL state from here on kept here, the renderer there or not */
+   gln64_gl = vk_calls;
+   if (vk.r)
+   {
+      /* a new size: the frame made again, the pipelines as they are */
+      if (vk.w != w || vk.h != h)
+         make_frame(w, h);
+      reset_state();
+      return;
+   }
+   names_reset();
+   if (!vk.spv_ready)
+   {
+      if (!spv_init(&vk.spv))
+         return;
+      vk.spv_ready = 1;
+   }
+   /* the plugin's own start comes before the frontend's device: the
+    * context's makes it */
+   if (!gliden64_vulkan_interface())
+      return;
+   memset(&cfg, 0, sizeof(cfg));
+   vk.r = vkr_create_lent(gliden64_vulkan_interface(), &cfg, NULL, 0);
+   if (!vk.r)
+      return;
+   vk.color = vk.zbuf = vk.fbo = 0;
+   vk.prog = make_program();
+   vk.none = vkr_texture_new(vk.r);
+   if (!vk.prog || !vk.none || !make_frame(w, h))
+   {
+      gln64_vk_close();
+      return;
+   }
+   {
+      /* GL's unbound texture: black, opaque */
+      static const uint8_t black[4] = { 0, 0, 0, 255 };
+      vkr_texture_init(vk.r, vk.none, VKR_FMT_RGBA8, 1, 1, 1, 0, 1, black, sizeof(black));
+      vkr_texture_params(vk.r, vk.none, VKR_FILTER_NEAREST, VKR_FILTER_NEAREST, 0,
+            VKR_WRAP_CLAMP, VKR_WRAP_CLAMP, 0.f, 1.f);
+   }
+   prewarm();
+   reset_state();
+}
+
+void gln64_vk_close(void)
+{
+   unsigned i;
+   if (!vk.r)
+      return;
+   for (i = 1; i < VK_NAMES; i++)
+      if (vk.tex[i].live && vk.tex[i].h)
+         vkr_texture_delete(vk.r, vk.tex[i].h);
+   for (i = 0; i < vk.n_spare; i++)
+      vkr_texture_delete(vk.r, vk.spare[i].h);
+   if (vk.prog)
+      vkr_program_delete(vk.r, vk.prog);
+   vkr_destroy(vk.r);
+   names_reset();
+   vk.r = NULL;
+   vk.prog = NULL;
+   vk.color = vk.zbuf = vk.fbo = vk.none = 0;
+   vk.w = vk.h = 0;
+}
+
+void gln64_vk_context_destroy(void)
+{
+   gln64_vk_close();
+   gln64_gl = gl_calls;
+}
+
+void gln64_vk_swap(void)
+{
+   if (!vk.r)
+      return;
+   /* the window: what is presented, the frame as it is now */
+   vkr_blit(vk.r, vk.fbo, 0, 0, 0, (int)vk.w, (int)vk.h, 0, 0, (int)vk.w, (int)vk.h, 1, 0, 0);
+}
+
+void gln64_vk_present(void)
+{
+   if (vk.r)
+      vkr_present(vk.r);
+}
+
+#else
+
+/* without GLideN64's renderer gln64_vulkan stays 0: nothing reaches these */
+void gln64_vk_open(void) { }
+void gln64_vk_close(void) { }
+void gln64_vk_swap(void) { }
+void gln64_vk_present(void) { }
+void gln64_vk_context_destroy(void) { }
+void gln64_vk_use(const int ops[16], int flags) { (void)ops; (void)flags; }
+void gln64_vk_texture_levels(unsigned levels) { (void)levels; }
+void *gln64_vk_texture_lend(size_t bytes) { (void)bytes; return NULL; }
+float gln64_vk_max_anisotropy(void) { return 0.f; }
+
+#endif

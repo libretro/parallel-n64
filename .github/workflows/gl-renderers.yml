@@ -124,6 +124,9 @@ jobs:
       - name: Rice drawing display lists, on GL and Vulkan
         run: env ${{ matrix.sanitizer_env }} python3 tools/ci/rice_hle_dl.py --core ./parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk
 
+      - name: glN64 drawing display lists, on Vulkan as on GL
+        run: env ${{ matrix.sanitizer_env }} python3 tools/ci/gln64_hle_dl.py --core ./parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk
+
       - name: GLideN64 display lists through the HLE RSP
         run: env ${{ matrix.sanitizer_env }} python3 tools/ci/gliden64_hle_dl.py --core ./parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk --glide64
 

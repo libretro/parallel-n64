@@ -2649,9 +2649,9 @@ check_gliden64_c89:
 		-fsyntax-only $(VIDEODIR_GLIDEN64)/src/$$f || exit 1; done
 
 GLIDEN64_SPIRV_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_spirv.c $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c \
-	$(VIDEODIR_GLIDE)/Glitch64/glitch64_vk_shaders.c $(VIDEODIR_RICE)/RiceVkShaders.c
+	$(VIDEODIR_GLIDE)/Glitch64/glitch64_vk_shaders.c $(VIDEODIR_RICE)/RiceVkShaders.c $(VIDEODIR_GLN64)/gln64VkShaders.c
 test_gliden64_spirv$(EXE_EXT): tools/test_gliden64_spirv.c $(GLIDEN64_SPIRV_SRC)
-	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_texture_objects$(EXE_EXT): tools/test_gliden64_texture_objects.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.h

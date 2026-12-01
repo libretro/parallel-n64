@@ -40,7 +40,13 @@ typedef struct CachedTexture
    uint32_t     lastDList;
    uint8_t      max_level;
    uint8_t		frameBufferTexture;
+   /* its parameters as GL has them (TEX_PARAM_*), -1 before the first:
+      one GL has already is not set again */
+   GLint        glParams[6];
 } CachedTexture;
+
+enum { TEX_PARAM_MIN = 0, TEX_PARAM_MAG, TEX_PARAM_MAX_LEVEL, TEX_PARAM_WRAP_S, TEX_PARAM_WRAP_T,
+   TEX_PARAM_ANISOTROPY };
 
 #define TEXTURECACHE_MAX (8 * 1024 * 1024)
 #define TEXTUREBUFFER_SIZE (512 * 1024)
@@ -110,6 +116,9 @@ void TextureCache_Update( uint32_t t );
 void TextureCache_ActivateTexture( uint32_t t, CachedTexture *texture );
 void TextureCache_ActivateNoise( uint32_t t );
 void TextureCache_ActivateDummy( uint32_t t );
+/* @texture's parameter @which (TEX_PARAM_*), GL's @pname: it is bound to
+   the active unit */
+void TextureCache_SetParam( CachedTexture *texture, int which, GLenum pname, GLint value );
 bool TextureCache_Verify();
 
 #ifdef __cplusplus

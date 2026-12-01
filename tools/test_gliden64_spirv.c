@@ -12,6 +12,7 @@
 #include <vk_shaders.h>
 #include "../mupen64plus-video-glide64/src/Glitch64/glitch64_vk_shaders.h"
 #include "../mupen64plus-video-rice/src/RiceVkShaders.h"
+#include "../mupen64plus-video-gln64/src/gln64VkShaders.h"
 
 static spv_module module_;
 static unsigned   checked, failures;
@@ -131,6 +132,14 @@ int main(int argc, char **argv)
    validate(words, count, "rice vertex");
    words = rice_vk_fragment(&module_, &count);
    validate(words, count, "rice combiner");
+   /* glN64's: its vertex shader, with config.zHack's depth and without,
+    * and its one combiner */
+   words = gln64_vk_vertex(&module_, 0, &count);
+   validate(words, count, "gln64 vertex");
+   words = gln64_vk_vertex(&module_, 1, &count);
+   validate(words, count, "gln64 vertex, zhack");
+   words = gln64_vk_fragment(&module_, &count);
+   validate(words, count, "gln64 combiner");
    /* combiners' own: random inputs, every flag on and off */
    for (i = 0; i < randoms; i++)
    {

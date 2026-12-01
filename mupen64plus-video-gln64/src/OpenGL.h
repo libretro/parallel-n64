@@ -7,6 +7,7 @@ extern "C" {
 
 #include <boolean.h>
 #include <glsm/glsmsym.h>
+#include "gln64Vk.h"
 #include "gSP.h"
 
 #include "../../Graphics/RSP/gSP_state.h"

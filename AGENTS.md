@@ -28,7 +28,9 @@ Not there yet, most urgent first. These are debts, not precedent:
    parallel compile to stand in, so a cold first session cannot avoid it.
    Rice on Vulkan compiles nothing on the draw path: one program draws
    every combiner, its pipelines built at load, while each combiner's own
-   is built behind it (`RiceVk.c`).
+   is built behind it (`RiceVk.c`). glN64 on Vulkan compiles nothing
+   either: one program draws every combiner, its pipelines built at load
+   (`gln64Vk.c`).
 3. paraLLEl-RDP needs the pipeline worker, which needs the device's pipeline cache
    control: a device without it builds on the frame's threads.
 4. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold

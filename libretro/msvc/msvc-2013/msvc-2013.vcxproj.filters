@@ -660,6 +660,9 @@
     <ClCompile Include="..\..\..\mupen64plus-video-gln64\src\VI.c">
       <Filter>Source Files\mupen64plus-video-gln64\src</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\mupen64plus-video-gln64\src\gln64Vk.c">
+      <Filter>Source Files\mupen64plus-video-gln64\src</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\..\mupen64plus-video-gln64\src\ZSort.c">
       <Filter>Source Files\mupen64plus-video-gln64\src</Filter>
     </ClCompile>

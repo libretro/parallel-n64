@@ -1,0 +1,28 @@
+/* glN64's shaders on Vulkan, written as SPIR-V (vk_spirv.h). C89.
+ *
+ * One program does what each of ShaderCombiner.c's GL programs does: the
+ * combiner's four stages read their inputs by the indices pushed with each
+ * draw; fog and the alpha test are switched by the pushed flags. Its
+ * uniforms are the GL programs', in one block, set as GL sets them. */
+#ifndef GLN64_VK_SHADERS_H
+#define GLN64_VK_SHADERS_H
+
+#include <stdint.h>
+#include "vk_spirv.h"
+#include "gln64VkValues.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* NULL if it did not fit. Valid until the next call on @m. @zhack:
+ * config.zHack's depth for the triangles */
+const uint32_t *gln64_vk_vertex(spv_module *m, int zhack, unsigned *count);
+/* the shared program, the combiner read from what each draw pushes */
+const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

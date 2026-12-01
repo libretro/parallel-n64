@@ -411,14 +411,14 @@ void TextureCache_Init(void)
    cache.numCached = 0;
    cache.cachedBytes = 0;
 
-   glPixelStorei(GL_PACK_ALIGNMENT, 1);
-   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-   glGenTextures( 32, cache.glNoiseNames );
+   GLN_PixelStorei(GL_PACK_ALIGNMENT, 1);
+   GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+   GLN_GenTextures( 32, cache.glNoiseNames );
 
    srand((unsigned)time(NULL));
    for (i = 0; i < 32; i++)
    {
-      glBindTexture( GL_TEXTURE_2D, cache.glNoiseNames[i] );
+      GLN_BindTexture( GL_TEXTURE_2D, cache.glNoiseNames[i] );
       for (y = 0; y < 64; y++)
       {
          for (x = 0; x < 64; x++)
@@ -428,7 +428,7 @@ void TextureCache_Init(void)
             noise[y*64*2+x*2+1] = r;
          }
       }
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, 64, 64, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, noise);
+      GLN_TexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, 64, 64, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, noise);
    }
 
    cache.dummy = TextureCache_AddTop();
@@ -454,8 +454,8 @@ void TextureCache_Init(void)
    cache.dummy->textureBytes = 2 * 2 * 4;
    cache.dummy->tMem = 0;
 
-   glBindTexture( GL_TEXTURE_2D, cache.dummy->glName );
-   glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, dummyTexture);
+   GLN_BindTexture( GL_TEXTURE_2D, cache.dummy->glName );
+   GLN_TexImage2D( GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, dummyTexture);
 
    cache.cachedBytes = cache.dummy->textureBytes;
    TextureCache_ActivateDummy(0);
@@ -497,7 +497,7 @@ void TextureCache_RemoveBottom(void)
 {
    CachedTexture *newBottom = cache.bottom->higher;
 
-   glDeleteTextures( 1, &cache.bottom->glName );
+   GLN_DeleteTextures( 1, &cache.bottom->glName );
    cache.cachedBytes -= cache.bottom->textureBytes;
 
    if (cache.bottom == cache.top)
@@ -540,7 +540,7 @@ void TextureCache_Remove( CachedTexture *texture )
       texture->lower->higher = texture->higher;
    }
 
-   glDeleteTextures( 1, &texture->glName );
+   GLN_DeleteTextures( 1, &texture->glName );
    cache.cachedBytes -= texture->textureBytes;
    free( texture );
 
@@ -560,7 +560,8 @@ CachedTexture *TextureCache_AddTop(void)
 
    newtop = (CachedTexture*)malloc( sizeof( CachedTexture ) );
 
-   glGenTextures( 1, &newtop->glName );
+   GLN_GenTextures( 1, &newtop->glName );
+   memset(newtop->glParams, 0xff, sizeof(newtop->glParams));
 
    newtop->lower = cache.top;
    newtop->higher = NULL;
@@ -608,7 +609,7 @@ void TextureCache_Destroy(void)
    while (cache.bottom)
       TextureCache_RemoveBottom();
 
-   glDeleteTextures( 32, cache.glNoiseNames );
+   GLN_DeleteTextures( 32, cache.glNoiseNames );
 
    cache.top = NULL;
    cache.bottom = NULL;
@@ -762,7 +763,10 @@ static void _loadBackground( CachedTexture *pTexture )
 	if (pSwapped == NULL)
 		return;
 	UnswapCopyWrap(gfx_info.RDRAM, gSP.bgImage.address, pSwapped, 0, RDRAMSize, numBytes);
-	pDest = (uint32_t*)texture_scratch(0, pTexture->textureBytes);
+	/* on Vulkan decoded straight into the ring, where the GPU takes it */
+	pDest = GLN64_ON_VK ? (uint32_t*)gln64_vk_texture_lend(pTexture->textureBytes) : NULL;
+	if (pDest == NULL)
+		pDest = (uint32_t*)texture_scratch(0, pTexture->textureBytes);
 	if (pDest == NULL)
 		return;
 
@@ -791,8 +795,8 @@ static void _loadBackground( CachedTexture *pTexture )
 		GHQTexInfo ghqTexInfo;
 		if (txfilter_filter((uint8_t*)pDest, pTexture->realWidth, pTexture->realHeight, glInternalFormat, (uint64)pTexture->crc, &ghqTexInfo) != 0 && ghqTexInfo.data != NULL) {
 			if (ghqTexInfo.width % 2 != 0 && ghqTexInfo.format != GL_RGBA)
-				glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
-			glTexImage2D(GL_TEXTURE_2D, 0, ghqTexInfo.format, ghqTexInfo.width, ghqTexInfo.height, 0, ghqTexInfo.texture_format, ghqTexInfo.pixel_type, ghqTexInfo.data);
+				GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 2);
+			GLN_TexImage2D(GL_TEXTURE_2D, 0, ghqTexInfo.format, ghqTexInfo.width, ghqTexInfo.height, 0, ghqTexInfo.texture_format, ghqTexInfo.pixel_type, ghqTexInfo.data);
 			_updateCachedTexture(ghqTexInfo, pTexture);
 			bLoaded = true;
 		}
@@ -801,10 +805,10 @@ static void _loadBackground( CachedTexture *pTexture )
 	if (!bLoaded)
    {
       if (pTexture->realWidth % 2 != 0 && glInternalFormat != GL_RGBA)
-         glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
-      glTexImage2D(GL_TEXTURE_2D, 0, glInternalFormat, pTexture->realWidth, pTexture->realHeight, 0, GL_RGBA, glType, pDest);
+         GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 2);
+      GLN_TexImage2D(GL_TEXTURE_2D, 0, glInternalFormat, pTexture->realWidth, pTexture->realHeight, 0, GL_RGBA, glType, pDest);
    }
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 1);
 }
 
 static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32_t* pDest, GLuint glInternalFormat, GetTexelFunc GetTexel, uint16_t* pLine)
@@ -921,7 +925,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
 
 static void _load(uint32_t _tile, CachedTexture *_pTexture)
 {
-	uint32_t *pDest;
+	uint32_t *pDest, *pScratch;
    uint16_t line;
 	GetTexelFunc GetTexel;
 	GLuint glInternalFormat;
@@ -949,8 +953,8 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
 		glType = loadParams->glType16;
 	}
 
-	pDest = (uint32_t*)texture_scratch(0, _pTexture->textureBytes);
-	if (pDest == NULL)
+	pScratch = (uint32_t*)texture_scratch(0, _pTexture->textureBytes);
+	if (pScratch == NULL)
 		return;
 
 
@@ -958,6 +962,9 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
 		maxLevel = _tile == 0 ? 0 : gSP.texture.level - gSP.texture.tile - 1;
 
 	_pTexture->max_level = maxLevel;
+	/* on Vulkan its image is made with its levels at level 0 */
+	if (GLN64_ON_VK)
+		gln64_vk_texture_levels(maxLevel + 1);
 
 	memcpy(&tmptex, _pTexture, sizeof(CachedTexture));
 
@@ -969,6 +976,10 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
       uint32_t tileMipLevel;
       struct gDPTile *mipTile;
       bool bLoaded = false;
+      /* on Vulkan each level decoded straight into the ring */
+      pDest = GLN64_ON_VK ? (uint32_t*)gln64_vk_texture_lend((size_t)(tmptex.realWidth * tmptex.realHeight) << sizeShift) : NULL;
+      if (pDest == NULL)
+         pDest = pScratch;
       TextureCache_getTextureDestData(&tmptex, pDest, glInternalFormat, GetTexel, &line);
 
 #if 0
@@ -981,7 +992,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
       {
          GHQTexInfo ghqTexInfo;
          if (txfilter_filter((uint8_t*)pDest, tmptex.realWidth, tmptex.realHeight, glInternalFormat, (uint64)_pTexture->crc, &ghqTexInfo) != 0 && ghqTexInfo.data != NULL) {
-            glTexImage2D(GL_TEXTURE_2D, 0, ghqTexInfo.format, ghqTexInfo.width, ghqTexInfo.height, 0, ghqTexInfo.texture_format, ghqTexInfo.pixel_type, ghqTexInfo.data);
+            GLN_TexImage2D(GL_TEXTURE_2D, 0, ghqTexInfo.format, ghqTexInfo.width, ghqTexInfo.height, 0, ghqTexInfo.texture_format, ghqTexInfo.pixel_type, ghqTexInfo.data);
             _updateCachedTexture(ghqTexInfo, _pTexture);
             bLoaded = true;
          }
@@ -990,8 +1001,8 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
       if (!bLoaded)
       {
          if (tmptex.realWidth % 2 != 0 && glInternalFormat != GL_RGBA)
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
-         glTexImage2D(GL_TEXTURE_2D, mipLevel, glInternalFormat, tmptex.realWidth, tmptex.realHeight, 0, GL_RGBA, glType, pDest);
+            GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 2);
+         GLN_TexImage2D(GL_TEXTURE_2D, mipLevel, glInternalFormat, tmptex.realWidth, tmptex.realHeight, 0, GL_RGBA, glType, pDest);
       }
       if (mipLevel == maxLevel)
          break;
@@ -1017,7 +1028,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
          tmptex.realHeight >>= 1;
       _pTexture->textureBytes += (tmptex.realWidth * tmptex.realHeight) << sizeShift;
    }
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 1);
 }
 
 struct TextureParams
@@ -1063,11 +1074,21 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
    return crc;
 }
 
+void TextureCache_SetParam( CachedTexture *texture, int which, GLenum pname, GLint value )
+{
+   if (texture->glParams[which] == value)
+      return;
+   texture->glParams[which] = value;
+   GLN_TexParameteri(GL_TEXTURE_2D, pname, value);
+}
+
+#define SET_PARAM(which, pname, value) TextureCache_SetParam(_pTexture, TEX_PARAM_##which, pname, value)
+
 void TextureCache_ActivateTexture( uint32_t t, CachedTexture *_pTexture )
 {
    bool bUseBilinear;
-   glActiveTexture( GL_TEXTURE0 + t );
-   glBindTexture( GL_TEXTURE_2D, _pTexture->glName );
+   GLN_ActiveTexture( GL_TEXTURE0 + t );
+   GLN_BindTexture( GL_TEXTURE_2D, _pTexture->glName );
 
    bUseBilinear = (gDP.otherMode.textureFilter | (gSP.objRendermode&G_OBJRM_BILERP)) != 0;
 
@@ -1075,48 +1096,48 @@ void TextureCache_ActivateTexture( uint32_t t, CachedTexture *_pTexture )
    {
       if (bUseBilinear) {
          if (_pTexture->max_level > 0)
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
          else
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
       } else {
          if (_pTexture->max_level > 0)
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
          else
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       }
    }
    else
    { // 3 point filter
       if (_pTexture->max_level > 0) { // Apply standard bilinear to mipmap textures
          if (bUseBilinear) {
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+            SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
          } else {
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+            SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
          }
       } else if (bUseBilinear && config.generalEmulation.enableLOD != 0 && gSP.texture.level > gSP.texture.tile) { // Apply standard bilinear to first tile of mipmap texture
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+         SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
       } else { // Don't use texture filter. Texture will be filtered by 3 point filter shader
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+         SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       }
    }
 
 #ifndef HAVE_OPENGLES
-   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, _pTexture->max_level);
+   SET_PARAM(MAX_LEVEL, GL_TEXTURE_MAX_LEVEL, _pTexture->max_level);
 #endif
 
    /* Set clamping modes */
-   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, _pTexture->clampS ? GL_CLAMP_TO_EDGE : _pTexture->mirrorS ? GL_MIRRORED_REPEAT : GL_REPEAT);
-   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, _pTexture->clampT ? GL_CLAMP_TO_EDGE : _pTexture->mirrorT ? GL_MIRRORED_REPEAT : GL_REPEAT);
+   SET_PARAM(WRAP_S, GL_TEXTURE_WRAP_S, _pTexture->clampS ? GL_CLAMP_TO_EDGE : _pTexture->mirrorS ? GL_MIRRORED_REPEAT : GL_REPEAT);
+   SET_PARAM(WRAP_T, GL_TEXTURE_WRAP_T, _pTexture->clampT ? GL_CLAMP_TO_EDGE : _pTexture->mirrorT ? GL_MIRRORED_REPEAT : GL_REPEAT);
 
    if (OGL.renderState == RS_TRIANGLE && config.texture.maxAnisotropy > 0)
    {
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, config.texture.maxAnisotropy);
+      SET_PARAM(ANISOTROPY, GL_TEXTURE_MAX_ANISOTROPY_EXT, config.texture.maxAnisotropy);
    }
 
    _pTexture->lastDList = __RSP.DList;
@@ -1124,12 +1145,14 @@ void TextureCache_ActivateTexture( uint32_t t, CachedTexture *_pTexture )
    cache.current[t] = _pTexture;
 }
 
+#undef SET_PARAM
+
 void TextureCache_ActivateDummy( uint32_t t)
 {
-   glActiveTexture(GL_TEXTURE0 + t);
-   glBindTexture(GL_TEXTURE_2D, cache.dummy->glName );
-   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+   GLN_ActiveTexture(GL_TEXTURE0 + t);
+   GLN_BindTexture(GL_TEXTURE_2D, cache.dummy->glName );
+   TextureCache_SetParam(cache.dummy, TEX_PARAM_MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+   TextureCache_SetParam(cache.dummy, TEX_PARAM_MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
 int _background_compare(CachedTexture *current, uint32_t crc)
@@ -1179,11 +1202,11 @@ void _updateBackground(void)
    }
    cache.misses++;
 
-   glActiveTexture(GL_TEXTURE0);
+   GLN_ActiveTexture(GL_TEXTURE0);
 
    pCurrent = TextureCache_AddTop();
 
-   glBindTexture( GL_TEXTURE_2D, pCurrent->glName );
+   GLN_BindTexture( GL_TEXTURE_2D, pCurrent->glName );
 
    pCurrent->address = gSP.bgImage.address;
    pCurrent->crc = crc;
@@ -1332,11 +1355,11 @@ void TextureCache_Update( uint32_t _t )
    }
    cache.misses++;
 
-   glActiveTexture( GL_TEXTURE0 + _t);
+   GLN_ActiveTexture( GL_TEXTURE0 + _t);
 
    pCurrent = TextureCache_AddTop();
 
-   glBindTexture( GL_TEXTURE_2D, pCurrent->glName );
+   GLN_BindTexture( GL_TEXTURE_2D, pCurrent->glName );
 
    pCurrent->address = gDP.textureImage.address;
 
@@ -1387,8 +1410,8 @@ void TextureCache_Update( uint32_t _t )
 
 void TextureCache_ActivateNoise(uint32_t t)
 {
-   glActiveTexture(GL_TEXTURE0 + t);
-   glBindTexture(GL_TEXTURE_2D, cache.glNoiseNames[__RSP.DList & 0x1F]);
-   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT );
-   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT );
+   GLN_ActiveTexture(GL_TEXTURE0 + t);
+   GLN_BindTexture(GL_TEXTURE_2D, cache.glNoiseNames[__RSP.DList & 0x1F]);
+   GLN_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT );
+   GLN_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT );
 }

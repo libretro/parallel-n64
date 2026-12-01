@@ -568,7 +568,12 @@ SOURCES_C += $(VIDEODIR_GLN64)/3DMath.c \
             $(VIDEODIR_GLN64)/Textures.c \
             $(VIDEODIR_GLN64)/Turbo3D.c \
             $(VIDEODIR_GLN64)/ZSort.c \
-            $(VIDEODIR_GLN64)/VI.c
+            $(VIDEODIR_GLN64)/VI.c \
+            $(VIDEODIR_GLN64)/gln64Vk.c
+ifeq ($(HAVE_GLIDEN64),1)
+# its Vulkan shaders, written with GLideN64's SPIR-V writer
+SOURCES_C += $(VIDEODIR_GLN64)/gln64VkShaders.c
+endif
 endif
 
 ifeq ($(HAVE_NEON),1)

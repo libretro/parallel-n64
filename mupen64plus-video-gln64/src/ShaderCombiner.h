@@ -19,14 +19,14 @@ void ShaderCombiner_OpenJournal(const char *path, const char *game);
 #define SC_TEXCOORD0            2
 #define SC_TEXCOORD1            3
 
-#define SC_SetUniform1i(A, B)       glUniform1i(scProgramCurrent->uniforms.A.loc, B)
-#define SC_SetUniform1f(A, B)       glUniform1f(scProgramCurrent->uniforms.A.loc, B)
-#define SC_SetUniform4fv(A, B)      glUniform4fv(scProgramCurrent->uniforms.A.loc, 1, B)
-#define SC_SetUniform2f(A, B, C)    glUniform2f(scProgramCurrent->uniforms.A.loc, B, C)
-#define SC_ForceUniform1i(A, B)     glUniform1i(scProgramCurrent->uniforms.A.loc, B)
-#define SC_ForceUniform1f(A, B)     glUniform1f(scProgramCurrent->uniforms.A.loc, B)
-#define SC_ForceUniform4fv(A, B)    glUniform4fv(scProgramCurrent->uniforms.A.loc, 1, B)
-#define SC_ForceUniform2f(A, B, C)  glUniform2f(scProgramCurrent->uniforms.A.loc, B, C)
+#define SC_SetUniform1i(A, B)       GLN_Uniform1i(scProgramCurrent->uniforms.A.loc, B)
+#define SC_SetUniform1f(A, B)       GLN_Uniform1f(scProgramCurrent->uniforms.A.loc, B)
+#define SC_SetUniform4fv(A, B)      GLN_Uniform4fv(scProgramCurrent->uniforms.A.loc, 1, B)
+#define SC_SetUniform2f(A, B, C)    GLN_Uniform2f(scProgramCurrent->uniforms.A.loc, B, C)
+#define SC_ForceUniform1i(A, B)     GLN_Uniform1i(scProgramCurrent->uniforms.A.loc, B)
+#define SC_ForceUniform1f(A, B)     GLN_Uniform1f(scProgramCurrent->uniforms.A.loc, B)
+#define SC_ForceUniform4fv(A, B)    GLN_Uniform4fv(scProgramCurrent->uniforms.A.loc, 1, B)
+#define SC_ForceUniform2f(A, B, C)  GLN_Uniform2f(scProgramCurrent->uniforms.A.loc, B, C)
 
 struct iUniform {GLint loc; int val;};
 struct fUniform {GLint loc; float val;};
@@ -57,6 +57,9 @@ typedef struct ShaderProgram
     struct gDPCombine      combine;
     uint32_t             flags;
     struct ShaderProgram   *left, *right;
+    /* on Vulkan, what the shared program is pushed (gln64_vk_use) */
+    int         vk_ops[16];
+    int         vk_flags;
     uint32_t             lastUsed;
 } ShaderProgram;
 

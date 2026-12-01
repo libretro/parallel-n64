@@ -6,6 +6,7 @@
 #include "Common.h"
 #include "Textures.h"
 #include "Config.h"
+#include "gln64VkValues.h"
 
 ShaderProgram *scProgramRoot = NULL;
 ShaderProgram *scProgramCurrent = NULL;
@@ -217,6 +218,61 @@ static void locate_attributes(ShaderProgram *p)
 #define LocateUniform(A) \
     p->uniforms.A.loc = glGetUniformLocation(p->program, #A);
 
+/* on Vulkan: each uniform's place in the shared program's block */
+static void place_uniforms(ShaderProgram *p)
+{
+   p->uniforms.uTex0.loc = p->uniforms.uTex1.loc = p->uniforms.uTexNoise.loc = -1;
+   p->uniforms.uEnvColor.loc        = GLN64_VK_ENV;
+   p->uniforms.uPrimColor.loc       = GLN64_VK_PRIM;
+   p->uniforms.uPrimLODFrac.loc     = GLN64_VK_PRIM_LOD;
+   p->uniforms.uK4.loc              = GLN64_VK_K4;
+   p->uniforms.uK5.loc              = GLN64_VK_K5;
+   p->uniforms.uFogColor.loc        = GLN64_VK_FOG_COLOR;
+   p->uniforms.uEnableFog.loc       = GLN64_VK_FOG_ON;
+   p->uniforms.uRenderState.loc     = GLN64_VK_RENDER;
+   p->uniforms.uFogScale.loc        = GLN64_VK_FOG_SCALE;
+   p->uniforms.uFogOffset.loc       = GLN64_VK_FOG_OFFSET;
+   p->uniforms.uAlphaRef.loc        = GLN64_VK_ALPHA_REF;
+   p->uniforms.uTexScale.loc        = GLN64_VK_TEX_SCALE;
+   p->uniforms.uTexOffset[0].loc    = GLN64_VK_TEX_OFFSET;
+   p->uniforms.uTexOffset[1].loc    = GLN64_VK_TEX_OFFSET + 2;
+   p->uniforms.uCacheShiftScale[0].loc = GLN64_VK_SHIFT_SCALE;
+   p->uniforms.uCacheShiftScale[1].loc = GLN64_VK_SHIFT_SCALE + 2;
+   p->uniforms.uCacheScale[0].loc   = GLN64_VK_CACHE_SCALE;
+   p->uniforms.uCacheScale[1].loc   = GLN64_VK_CACHE_SCALE + 2;
+   p->uniforms.uCacheOffset[0].loc  = GLN64_VK_CACHE_OFF;
+   p->uniforms.uCacheOffset[1].loc  = GLN64_VK_CACHE_OFF + 2;
+}
+
+/* On Vulkan, what the shared program is pushed to draw as the GL program
+ * written below does: each stage the GL text writes, its four inputs, and
+ * fog and the alpha test as it tests */
+static void vk_combiner(ShaderProgram *prog, const DecodedMux *dmux, int flags)
+{
+   int i;
+   for (i = 0; i < 4; i++)
+   {
+      prog->vk_ops[4 * i + 0] = dmux->decode[i].sa;
+      prog->vk_ops[4 * i + 1] = dmux->decode[i].sb;
+      prog->vk_ops[4 * i + 2] = dmux->decode[i].m;
+      prog->vk_ops[4 * i + 3] = dmux->decode[i].a;
+   }
+   prog->vk_flags = 0;
+   for (i = 0; i < ((flags & SC_2CYCLE) ? 4 : 2); i++)
+      if ((dmux->flags & (1 << i)) == 0)
+         prog->vk_flags |= GLN64_VK_USED0 << i;
+   if (flags & SC_FOGENABLED)
+      prog->vk_flags |= GLN64_VK_FOG;
+   if (flags & SC_ALPHAENABLED)
+   {
+      prog->vk_flags |= GLN64_VK_ALPHA;
+      if (flags & SC_ALPHAGREATER)
+         prog->vk_flags |= GLN64_VK_GREATER;
+      if (config.hackAlpha)
+         prog->vk_flags |= GLN64_VK_HACK;
+   }
+}
+
 static void locate_uniforms(ShaderProgram *p)
 {
    LocateUniform(uTex0);
@@ -353,6 +409,15 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags)
       }
    }
 
+   /* on Vulkan nothing is compiled: the shared program draws it */
+   if (GLN64_ON_VK)
+   {
+      prog->program = prog->fragment = 0;
+      vk_combiner(prog, dmux, flags);
+      place_uniforms(prog);
+      return prog;
+   }
+
    buffer += sprintf(buffer, "%s", _frag_header);
    if (prog->usesT0)
       buffer += sprintf(buffer, "lowp vec4 lTex0 = texture2D(uTex0, vTexCoord0); \n");
@@ -477,6 +542,10 @@ void ShaderCombiner_Init(void)
    char buff[4096], *str;
    str = buff;
 
+   gDP.otherMode.cycleType = G_CYC_1CYCLE;
+   if (GLN64_ON_VK)
+      return;
+
    str += sprintf(str, "%s", _vert);
    str += sprintf(str, "%s", _vertfog);
    if (config.zHack)
@@ -491,8 +560,6 @@ void ShaderCombiner_Init(void)
    glGetShaderiv(_vertex_shader, GL_COMPILE_STATUS, &success);
    if (!success)
       glcompiler_error(_vertex_shader);
-
-   gDP.otherMode.cycleType = G_CYC_1CYCLE;
 }
 
 static void Combiner_DeletePrograms(ShaderProgram *prog)
@@ -501,7 +568,8 @@ static void Combiner_DeletePrograms(ShaderProgram *prog)
    {
       Combiner_DeletePrograms(prog->left);
       Combiner_DeletePrograms(prog->right);
-      glDeleteProgram(prog->program);
+      if (!GLN64_ON_VK)
+         glDeleteProgram(prog->program);
       //glDeleteShader(prog->fragment);
       free(prog);
       scProgramCount--;
@@ -513,7 +581,8 @@ void ShaderCombiner_Destroy(void)
    combiner_journal_close(sc_journal);
    sc_journal = NULL;
    Combiner_DeletePrograms(scProgramRoot);
-   glDeleteShader(_vertex_shader);
+   if (!GLN64_ON_VK)
+      glDeleteShader(_vertex_shader);
    scProgramCount = scProgramChanged = 0;
    scProgramRoot = scProgramCurrent = NULL;
 }
@@ -589,6 +658,9 @@ void ShaderCombiner_Set(DecodedMux *dmux, int flags)
 
    prog->lastUsed = OGL.frame_dl;
    scProgramCurrent = prog;
-   glUseProgram(prog->program);
+   if (GLN64_ON_VK)
+      gln64_vk_use(prog->vk_ops, prog->vk_flags);
+   else
+      glUseProgram(prog->program);
    force_uniforms();
 }

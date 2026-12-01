@@ -67,19 +67,19 @@ int OGL_IsExtSupported( const char *extension )
 
 static void _initStates(void)
 {
-   glDisable( GL_CULL_FACE );
-   glEnableVertexAttribArray( SC_POSITION );
-   glEnable( GL_DEPTH_TEST );
-   glDepthFunc( GL_ALWAYS );
-   glDepthMask( GL_FALSE );
-   glEnable( GL_SCISSOR_TEST );
+   GLN_Disable(CULL_FACE);
+   GLN_EnableVertexAttribArray( SC_POSITION );
+   GLN_Enable(DEPTH_TEST);
+   GLN_DepthFunc( GL_ALWAYS );
+   GLN_DepthMask( GL_FALSE );
+   GLN_Enable(SCISSOR_TEST);
 
-   glDepthRange(0.0f, 1.0f);
-   glPolygonOffset(-0.2f, -0.2f);
-   glViewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
+   GLN_DepthRange(0.0f, 1.0f);
+   GLN_PolygonOffset(-0.2f, -0.2f);
+   GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
 
-   glClearColor( 0.0f, 0.0f, 0.0f, 0.0f);
-   glClear( GL_COLOR_BUFFER_BIT);
+   GLN_ClearColor( 0.0f, 0.0f, 0.0f, 0.0f);
+   GLN_Clear( GL_COLOR_BUFFER_BIT);
 
    srand( time(NULL) );
 }
@@ -131,15 +131,15 @@ static void _updateCullFace(void)
 {
    if (gSP.geometryMode & G_CULL_BOTH)
    {
-      glEnable( GL_CULL_FACE );
+      GLN_Enable(CULL_FACE);
 
       if (gSP.geometryMode & G_CULL_BACK)
-         glCullFace(GL_BACK);
+         GLN_CullFace(GL_BACK);
       else
-         glCullFace(GL_FRONT);
+         GLN_CullFace(GL_FRONT);
    }
    else
-      glDisable(GL_CULL_FACE);
+      GLN_Disable(CULL_FACE);
 }
 
 /* TODO/FIXME - not complete yet */
@@ -152,7 +152,7 @@ static void _updateViewport(void)
    const GLint X = (GLint)(Xf * scaleX);
    const GLint Y = gSP.viewport.vscale[1] < 0 ? (GLint)((gSP.viewport.y + gSP.viewport.vscale[1] * 2.0f) * scaleY) : (GLint)((VI_height - (gSP.viewport.y + gSP.viewport.height)) * scaleY);
 
-   glViewport(X,
+   GLN_Viewport(X,
          Y + OGL_GetHeightOffset(),
          MAX((GLint)(gSP.viewport.width * scaleX), 0),
          MAX((GLint)(gSP.viewport.height * scaleY), 0));
@@ -163,9 +163,9 @@ static void _updateViewport(void)
 static void _updateDepthUpdate(void)
 {
    if (gDP.otherMode.depthUpdate)
-      glDepthMask(GL_TRUE);
+      GLN_DepthMask(GL_TRUE);
    else
-      glDepthMask(GL_FALSE);
+      GLN_DepthMask(GL_FALSE);
 }
 
 static void _updateScissor(struct FrameBuffer *_pBuffer)
@@ -195,7 +195,7 @@ static void _updateScissor(struct FrameBuffer *_pBuffer)
 		_adjustScissorX(SX0, SX1, ogl.getAdjustScale());
 #endif
 
-   glScissor(
+   GLN_Scissor(
          (GLint)(SX0 * scaleX),
          (GLint)((screenHeight - gDP.scissor.lry) * scaleY + heightOffset),
          MAX((GLint)((SX1 - gDP.scissor.ulx) * scaleX), 0),
@@ -212,17 +212,17 @@ static void _setBlendMode(void)
 		switch (blendmode) {
 		case 0x4055: // Mario Golf
 		case 0x5055: // Paper Mario intro clr_mem * a_in + clr_mem * a_mem
-			glEnable(GL_BLEND);
-			glBlendFunc(GL_ZERO, GL_ONE);
+			GLN_Enable(BLEND);
+			GLN_BlendFunc(GL_ZERO, GL_ONE);
 			break;
 		default:
-			glDisable(GL_BLEND);
+			GLN_Disable(BLEND);
 		}
 		return;
 	}
 
 	if (gDP.otherMode.forceBlender != 0 && gDP.otherMode.cycleType < G_CYC_COPY) {
-		glEnable( GL_BLEND );
+		GLN_Enable(BLEND);
 
 		switch (blendmode)
 		{
@@ -252,20 +252,20 @@ static void _setBlendMode(void)
 			case 0xC302:
 			// Donald Duck
 			case 0xC702:
-				glBlendFunc(GL_ONE, GL_ZERO);
+				GLN_BlendFunc(GL_ONE, GL_ZERO);
 				break;
 
 			case 0x0F1A:
 				if (gDP.otherMode.cycleType == G_CYC_1CYCLE)
-					glBlendFunc(GL_ONE, GL_ZERO);
+					GLN_BlendFunc(GL_ONE, GL_ZERO);
 				else
-					glBlendFunc(GL_ZERO, GL_ONE);
+					GLN_BlendFunc(GL_ZERO, GL_ONE);
 				break;
 
 			//Space Invaders
 			case 0x0448: // Add
 			case 0x055A:
-				glBlendFunc( GL_ONE, GL_ONE );
+				GLN_BlendFunc( GL_ONE, GL_ONE );
 				break;
 
 			case 0xc712: // Pokemon Stadium?
@@ -274,22 +274,22 @@ static void _setBlendMode(void)
 			case 0x0FA5: // Seems to be doing just blend color - maybe combiner can be used for this?
 			case 0x5055: // Used in Paper Mario intro, I'm not sure if this is right...
 				//clr_in * 0 + clr_mem * 1
-				glBlendFunc( GL_ZERO, GL_ONE );
+				GLN_BlendFunc( GL_ZERO, GL_ONE );
 				break;
 
 			case 0x5F50: //clr_mem * 0 + clr_mem * (1-a)
-				glBlendFunc( GL_ZERO, GL_ONE_MINUS_SRC_ALPHA );
+				GLN_BlendFunc( GL_ZERO, GL_ONE_MINUS_SRC_ALPHA );
 				break;
 
 			case 0xF550: //clr_fog * a_fog + clr_mem * (1-a)
 			case 0x0150: // spiderman
 			case 0x0550: // bomberman 64
 			case 0x0D18: //clr_in * a_fog + clr_mem * (1-a)
-				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				GLN_BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 				break;
 
 			case 0xC912: //40 winks, clr_in * a_fog + clr_mem * 1
-				glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+				GLN_BlendFunc(GL_SRC_ALPHA, GL_ONE);
 				break;
 
 			case 0x0040: // Fzero
@@ -300,33 +300,33 @@ static void _setBlendMode(void)
 			case 0x0050: // Standard interpolated blend
 			case 0x0051: // Standard interpolated blend
 			case 0x0055: // Used for antialiasing
-				glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+				GLN_BlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
 				break;
 
          case 0x5000: // V8 explosions
-            glBlendFunc(GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA);
+            GLN_BlendFunc(GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA);
             break;
 
 			default:
 				LOG(LOG_VERBOSE, "Unhandled blend mode=%x", gDP.otherMode.l >> 16);
-				glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+				GLN_BlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
 				break;
 		}
 	}
    else if ((config.generalEmulation.hacks & hack_pilotWings) != 0 && (gDP.otherMode.l & 0x80) != 0) { //CLR_ON_CVG without FORCE_BL
-		glEnable(GL_BLEND);
-		glBlendFunc(GL_ZERO, GL_ONE);
+		GLN_Enable(BLEND);
+		GLN_BlendFunc(GL_ZERO, GL_ONE);
 	}
    /* TODO/FIXME: update */
    else if ((config.generalEmulation.hacks & hack_blastCorps) != 0 && gSP.texture.on == 0 /* && currentCombiner()->usesTex() */)
    {
       // Blast Corps
-		glEnable(GL_BLEND);
-		glBlendFunc(GL_ZERO, GL_ONE);
+		GLN_Enable(BLEND);
+		GLN_BlendFunc(GL_ZERO, GL_ONE);
 	}
    else
    {
-		glDisable( GL_BLEND );
+		GLN_Disable(BLEND);
 	}
 }
 
@@ -354,49 +354,49 @@ static void _updateStates(void)
             switch (gDP.otherMode.depthMode)
             {
                case ZMODE_OPA:
-                  glDisable(GL_POLYGON_OFFSET_FILL);
-                  glDepthFunc(GL_LEQUAL);
+                  GLN_Disable(POLYGON_OFFSET_FILL);
+                  GLN_DepthFunc(GL_LEQUAL);
                   break;
                case ZMODE_INTER:
-                  glDisable(GL_POLYGON_OFFSET_FILL);
-                  glDepthFunc(GL_LEQUAL);
+                  GLN_Disable(POLYGON_OFFSET_FILL);
+                  GLN_DepthFunc(GL_LEQUAL);
                   break;
                case ZMODE_XLU:
                   // Max || Infront;
-                  glDisable(GL_POLYGON_OFFSET_FILL);
+                  GLN_Disable(POLYGON_OFFSET_FILL);
                   if (gDP.otherMode.depthSource == G_ZS_PRIM && gDP.primDepth.z == 1.0f)
                      // Max
-                     glDepthFunc(GL_LEQUAL);
+                     GLN_DepthFunc(GL_LEQUAL);
                   else
                      // Infront
-                     glDepthFunc(GL_LESS);
+                     GLN_DepthFunc(GL_LESS);
                   break;
                case ZMODE_DEC:
-                  glEnable(GL_POLYGON_OFFSET_FILL);
-                  glDepthFunc(GL_LEQUAL);
+                  GLN_Enable(POLYGON_OFFSET_FILL);
+                  GLN_DepthFunc(GL_LEQUAL);
                   break;
             }
          }
          else
          {
-            glDisable(GL_POLYGON_OFFSET_FILL);
-            glDepthFunc(GL_ALWAYS);
+            GLN_Disable(POLYGON_OFFSET_FILL);
+            GLN_DepthFunc(GL_ALWAYS);
          }
 
          _updateDepthUpdate();
 
-         glEnable(GL_DEPTH_TEST);
+         GLN_Enable(DEPTH_TEST);
 #ifdef NEW
          if (!GBI.isNoN())
-            glDisable(GL_DEPTH_CLAMP);
+            GLN_Disable(DEPTH_CLAMP);
 #endif
       }
       else
       {
-         glDisable(GL_DEPTH_TEST);
+         GLN_Disable(DEPTH_TEST);
 #ifdef NEW
          if (!GBI.isNoN())
-            glEnable(GL_DEPTH_CLAMP);
+            GLN_Enable(DEPTH_CLAMP);
 #endif
       }
    }
@@ -465,32 +465,32 @@ void OGL_DrawTriangle(struct SPVertex *vertices, int v0, int v1, int v2)
 static void OGL_SetColorArray(void)
 {
    if (scProgramCurrent->usesCol || gDP.otherMode.c1_m1b == 2)
-      glEnableVertexAttribArray(SC_COLOR);
+      GLN_EnableVertexAttribArray(SC_COLOR);
    else
-      glDisableVertexAttribArray(SC_COLOR);
+      GLN_DisableVertexAttribArray(SC_COLOR);
 }
 
 static void OGL_SetTexCoordArrays(void)
 {
    if (OGL.renderState == RS_TRIANGLE)
    {
-      glDisableVertexAttribArray(SC_TEXCOORD1);
+      GLN_DisableVertexAttribArray(SC_TEXCOORD1);
       if (scProgramCurrent->usesT0 || scProgramCurrent->usesT1)
-         glEnableVertexAttribArray(SC_TEXCOORD0);
+         GLN_EnableVertexAttribArray(SC_TEXCOORD0);
       else
-         glDisableVertexAttribArray(SC_TEXCOORD0);
+         GLN_DisableVertexAttribArray(SC_TEXCOORD0);
    }
    else
    {
       if (scProgramCurrent->usesT0)
-         glEnableVertexAttribArray(SC_TEXCOORD0);
+         GLN_EnableVertexAttribArray(SC_TEXCOORD0);
       else
-         glDisableVertexAttribArray(SC_TEXCOORD0);
+         GLN_DisableVertexAttribArray(SC_TEXCOORD0);
 
       if (scProgramCurrent->usesT1)
-         glEnableVertexAttribArray(SC_TEXCOORD1);
+         GLN_EnableVertexAttribArray(SC_TEXCOORD1);
       else
-         glDisableVertexAttribArray(SC_TEXCOORD1);
+         GLN_DisableVertexAttribArray(SC_TEXCOORD1);
    }
 }
 
@@ -507,7 +507,7 @@ static void OGL_prepareDrawTriangle(bool _dma)
       OGL.renderState = RS_TRIANGLE;
       OGL_SetColorArray();
       OGL_SetTexCoordArrays();
-      glDisableVertexAttribArray(SC_TEXCOORD1);
+      GLN_DisableVertexAttribArray(SC_TEXCOORD1);
       SC_ForceUniform1f(uRenderState, RS_TRIANGLE);
    }
 
@@ -518,20 +518,20 @@ static void OGL_prepareDrawTriangle(bool _dma)
    if (updateArrays)
    {
       struct SPVertex *pVtx = (struct SPVertex*)&OGL.triangles.vertices[0];
-      glVertexAttribPointer(SC_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->x);
+      GLN_VertexAttribPointer(SC_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->x);
       if (m_bFlatColors)
-         glVertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->flat_r);
+         GLN_VertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->flat_r);
       else
-         glVertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->r);
-      glVertexAttribPointer(SC_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->s);
+         GLN_VertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->r);
+      GLN_VertexAttribPointer(SC_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->s);
    }
    else if (updateColorArrays)
    {
       struct SPVertex *pVtx = (struct SPVertex*)&OGL.triangles.vertices[0];
       if (m_bFlatColors)
-         glVertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->flat_r);
+         GLN_VertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->flat_r);
       else
-         glVertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->r);
+         GLN_VertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &pVtx->r);
    }
 }
 
@@ -545,16 +545,16 @@ void OGL_DrawLLETriangle(uint32_t _numVtx)
 
 	gSP.changed &= ~CHANGED_GEOMETRYMODE; // Don't update cull mode
 	OGL_prepareDrawTriangle(false);
-	glDisable(GL_CULL_FACE);
+	GLN_Disable(CULL_FACE);
 
 	pCurrentBuffer = FrameBuffer_GetCurrent();
 
 	if (pCurrentBuffer == NULL)
    {
-      glViewport( 0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
+      GLN_Viewport( 0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    }
 	else
-		glViewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
+		GLN_Viewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
 
 	scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width : gln64VI.rwidth;
 	scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
@@ -577,7 +577,7 @@ void OGL_DrawLLETriangle(uint32_t _numVtx)
       }
    }
 
-	glDrawArrays(GL_TRIANGLE_STRIP, 0, _numVtx);
+	GLN_DrawArrays(GL_TRIANGLE_STRIP, 0, _numVtx);
 	OGL.triangles.num = 0;
 
 #if 0
@@ -638,7 +638,7 @@ void OGL_DrawDMATriangles(uint32_t _numVtx)
       return;
 
    OGL_prepareDrawTriangle(true);
-	glDrawArrays(GL_TRIANGLES, 0, _numVtx);
+	GLN_DrawArrays(GL_TRIANGLES, 0, _numVtx);
 }
 
 void OGL_DrawTriangles(void)
@@ -648,7 +648,7 @@ void OGL_DrawTriangles(void)
 
    OGL_prepareDrawTriangle(false);
 
-   glDrawElements(GL_TRIANGLES, OGL.triangles.num, GL_UNSIGNED_BYTE, OGL.triangles.elements);
+   GLN_DrawElements(GL_TRIANGLES, OGL.triangles.num, GL_UNSIGNED_BYTE, OGL.triangles.elements);
    OGL.triangles.num = 0;
 }
 
@@ -662,10 +662,10 @@ void OGL_DrawLine(int v0, int v1, float width )
    if (OGL.renderState != RS_LINE || scProgramChanged)
    {
       OGL_SetColorArray();
-      glDisableVertexAttribArray(SC_TEXCOORD0);
-      glDisableVertexAttribArray(SC_TEXCOORD1);
-      glVertexAttribPointer(SC_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &OGL.triangles.vertices[0].x);
-      glVertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &OGL.triangles.vertices[0].r);
+      GLN_DisableVertexAttribArray(SC_TEXCOORD0);
+      GLN_DisableVertexAttribArray(SC_TEXCOORD1);
+      GLN_VertexAttribPointer(SC_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &OGL.triangles.vertices[0].x);
+      GLN_VertexAttribPointer(SC_COLOR, 4, GL_FLOAT, GL_FALSE, sizeof(struct SPVertex), &OGL.triangles.vertices[0].r);
 
       SC_ForceUniform1f(uRenderState, RS_LINE);
       _updateCullFace();
@@ -675,8 +675,8 @@ void OGL_DrawLine(int v0, int v1, float width )
 
    elem[0] = v0;
    elem[1] = v1;
-   glLineWidth( width * OGL.scaleX );
-   glDrawElements(GL_LINES, 2, GL_UNSIGNED_SHORT, elem);
+   GLN_LineWidth( width * OGL.scaleX );
+   GLN_DrawElements(GL_LINES, 2, GL_UNSIGNED_SHORT, elem);
 }
 
 void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
@@ -693,26 +693,26 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
 
    if (updateArrays || scProgramChanged)
    {
-      glDisableVertexAttribArray(SC_COLOR);
-      glDisableVertexAttribArray(SC_TEXCOORD0);
-      glDisableVertexAttribArray(SC_TEXCOORD1);
+      GLN_DisableVertexAttribArray(SC_COLOR);
+      GLN_DisableVertexAttribArray(SC_TEXCOORD0);
+      GLN_DisableVertexAttribArray(SC_TEXCOORD1);
       SC_ForceUniform1f(uRenderState, RS_RECT);
    }
 
    if (updateArrays)
    {
-      glVertexAttrib4f(SC_POSITION, 0, 0, gSP.viewport.nearz, 1.0);
-      glVertexAttribPointer(SC_POSITION, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
+      GLN_VertexAttrib4f(SC_POSITION, 0, 0, gSP.viewport.nearz, 1.0);
+      GLN_VertexAttribPointer(SC_POSITION, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
       OGL.renderState = RS_RECT;
    }
 
    pCurrentBuffer = FrameBuffer_GetCurrent();
    if (pCurrentBuffer == NULL)
-      glViewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
+      GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    else
-      glViewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
+      GLN_Viewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
 
-   glDisable(GL_CULL_FACE);
+   GLN_Disable(CULL_FACE);
 
    scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
    scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
@@ -748,11 +748,11 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
 #endif
 
 	if (gDP.otherMode.cycleType == G_CYC_FILL)
-		glVertexAttrib4fv(SC_COLOR, color);
+		GLN_VertexAttrib4fv(SC_COLOR, color);
    else
-		glVertexAttrib4f(SC_COLOR, 0.0f, 0.0f, 0.0f, 0.0f);
+		GLN_VertexAttrib4f(SC_COLOR, 0.0f, 0.0f, 0.0f, 0.0f);
 
-   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+   GLN_DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
 	gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
 }
@@ -911,17 +911,17 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
    if (updateArrays || scProgramChanged)
    {
       OGL.renderState = RS_TEXTUREDRECT;
-      glDisableVertexAttribArray(SC_COLOR);
+      GLN_DisableVertexAttribArray(SC_COLOR);
       OGL_SetTexCoordArrays();
       SC_ForceUniform1f(uRenderState, RS_TEXTUREDRECT);
    }
 
    if (updateArrays)
    {
-      glVertexAttrib4f(SC_COLOR, 0, 0, 0, 0);
-      glVertexAttribPointer(SC_POSITION, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
-      glVertexAttribPointer(SC_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].s0);
-      glVertexAttribPointer(SC_TEXCOORD1, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].s1);
+      GLN_VertexAttrib4f(SC_COLOR, 0, 0, 0, 0);
+      GLN_VertexAttribPointer(SC_POSITION, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
+      GLN_VertexAttribPointer(SC_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].s0);
+      GLN_VertexAttribPointer(SC_TEXCOORD1, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].s1);
    }
 
 	if (__RSP.cmd == 0xE4 && texturedRectSpecial != NULL && texturedRectSpecial(_params))
@@ -933,11 +933,11 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
    pCurrentBuffer = FrameBuffer_GetCurrent();
 
    if (pCurrentBuffer == NULL)
-      glViewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
+      GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    else
-      glViewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
+      GLN_Viewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
 
-   glDisable(GL_CULL_FACE);
+   GLN_Disable(CULL_FACE);
 
    scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
    scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
@@ -983,13 +983,13 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
          OGL.rect[0].t0 = 0.0f;
       }
 
-      glActiveTexture( GL_TEXTURE0);
+      GLN_ActiveTexture( GL_TEXTURE0);
 
       if ((OGL.rect[0].s0 >= 0.0f) && (OGL.rect[3].s0 <= cache.current[0]->width))
-         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+         TextureCache_SetParam(cache.current[0], TEX_PARAM_WRAP_S, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 
       if ((OGL.rect[0].t0 >= 0.0f) && (OGL.rect[3].t0 <= cache.current[0]->height))
-         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+         TextureCache_SetParam(cache.current[0], TEX_PARAM_WRAP_T, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
       OGL.rect[0].s0 *= cache.current[0]->scaleS;
       OGL.rect[0].t0 *= cache.current[0]->scaleT;
@@ -1016,12 +1016,12 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
          OGL.rect[0].t1 = 0.0f;
       }
 
-      glActiveTexture( GL_TEXTURE1);
+      GLN_ActiveTexture( GL_TEXTURE1);
       if ((OGL.rect[0].s1 == 0.0f) && (OGL.rect[3].s1 <= cache.current[1]->width))
-         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+         TextureCache_SetParam(cache.current[1], TEX_PARAM_WRAP_S, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 
       if ((OGL.rect[0].t1 == 0.0f) && (OGL.rect[3].t1 <= cache.current[1]->height))
-         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+         TextureCache_SetParam(cache.current[1], TEX_PARAM_WRAP_T, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
       OGL.rect[0].s1 *= cache.current[1]->scaleS;
       OGL.rect[0].t1 *= cache.current[1]->scaleT;
@@ -1031,9 +1031,17 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 
    if (gDP.otherMode.cycleType == G_CYC_COPY)
    {
-      glActiveTexture(GL_TEXTURE0);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
+      GLN_ActiveTexture(GL_TEXTURE0);
+      if (cache.current[0])
+      {
+         TextureCache_SetParam(cache.current[0], TEX_PARAM_MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+         TextureCache_SetParam(cache.current[0], TEX_PARAM_MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      }
+      else
+      {
+         GLN_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
+         GLN_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
+      }
    }
 
    if (_params->flip)
@@ -1070,7 +1078,7 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 	}
 #endif
 
-   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+   GLN_DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
 }
 
@@ -1083,23 +1091,23 @@ void OGL_ClearDepthBuffer(bool _fullsize)
 	depthBufferList().clearBuffer(_uly, _lry);
 #endif
 
-   glDisable( GL_SCISSOR_TEST );
-   glDepthMask( GL_TRUE );
-   glClear( GL_DEPTH_BUFFER_BIT );
+   GLN_Disable(SCISSOR_TEST);
+   GLN_DepthMask( GL_TRUE );
+   GLN_Clear( GL_DEPTH_BUFFER_BIT );
 
    _updateDepthUpdate();
 
-   glEnable( GL_SCISSOR_TEST );
+   GLN_Enable(SCISSOR_TEST);
 }
 
 void OGL_ClearColorBuffer(float *color)
 {
-	glDisable( GL_SCISSOR_TEST );
+	GLN_Disable(SCISSOR_TEST);
 
-   glClearColor( color[0], color[1], color[2], color[3] );
-   glClear( GL_COLOR_BUFFER_BIT );
+   GLN_ClearColor( color[0], color[1], color[2], color[3] );
+   GLN_Clear( GL_COLOR_BUFFER_BIT );
 
-	glEnable( GL_SCISSOR_TEST );
+	GLN_Enable(SCISSOR_TEST);
 }
 
 int OGL_CheckError(void)
@@ -1128,6 +1136,9 @@ void OGL_SwapBuffers(void)
    // buffer swap
    if (renderCallback)
       (*renderCallback)();
+   /* on Vulkan the frame to the window, where it is presented from */
+   if (GLN64_ON_VK)
+      gln64_vk_swap();
    retro_return(true);
 
    scProgramChanged = 0;
@@ -1159,18 +1170,23 @@ void _setSpecialTexrect(void)
 bool OGL_Start(void)
 {
    float f;
+   /* on Vulkan the state below goes to the renderer, made here */
+   gln64_vk_open();
    _initStates();
 	_setSpecialTexrect();
 
    //check extensions
-   if ((config.texture.maxAnisotropy>0) && !OGL_IsExtSupported("GL_EXT_texture_filter_anistropic"))
+   if ((config.texture.maxAnisotropy>0) && !GLN64_ON_VK && !OGL_IsExtSupported("GL_EXT_texture_filter_anistropic"))
    {
       LOG(LOG_WARNING, "Anistropic Filtering is not supported.\n");
       config.texture.maxAnisotropy = 0;
    }
 
    f = 0;
-   glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &f);
+   if (GLN64_ON_VK)
+      f = gln64_vk_max_anisotropy();
+   else
+      glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &f);
    if (config.texture.maxAnisotropy > ((int)f))
    {
       LOG(LOG_WARNING, "Clamping max anistropy to %ix.\n", (int)f);
