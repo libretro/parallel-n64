@@ -23,9 +23,11 @@ keys. Where it is not there, the files of before (a file a game, and the
 journal before those) are read into it, every key of theirs, and go.
 tools/test_gliden64_vk_cache.c covers the file.
 
-Rice on Vulkan keeps the driver's pipeline cache alone, rice-vulkan.cache:
-a header like Glide64's with no records, then the cache. A first session
-writes it, a second leaves it; a cut file is none, and is written whole.
+Rice on Vulkan keeps one file every game shares, rice-vulkan.cache, of
+Glide64's form: a header, the combiners met (each with the blend
+functions and the games that drew with it), then the driver's pipeline
+cache. A first session writes it, a second leaves it; another game shares
+it, the first's records kept; a cut file is none, and is written whole.
 
   vulkan_cache_files.py --core parallel_n64_libretro.so --vk ./lrhost_vk
 """
@@ -83,16 +85,25 @@ def gliden64_file(path):
     return b[12:12 + pipes], keys
 
 
+RICE_VERSION, RICE_RECORD, RICE_KEY = 2, 19 * 4, 17 * 4
+
+
 def rice_file(path):
-    """the pipeline cache of a whole rice-vulkan.cache, or None"""
+    """the records and the pipeline cache of a whole rice-vulkan.cache, or None"""
     with open(path, "rb") as f:
         b = f.read()
     if len(b) < 16:
         return None
     magic, version, count, pipes = struct.unpack_from("<4I", b)
-    if magic != MAGIC or version != 1 or count != 0 or 16 + pipes != len(b):
+    if magic != MAGIC or version != RICE_VERSION or 16 + count * RICE_RECORD + pipes != len(b):
         return None
-    return b[16:]
+    return b[16:16 + count * RICE_RECORD], b[16 + count * RICE_RECORD:]
+
+
+def rice_games(records):
+    """each record's key and the games that drew with it"""
+    return {records[i:i + RICE_KEY]: struct.unpack_from("<I", records, i + RICE_KEY + 4)[0]
+            for i in range(0, len(records), RICE_RECORD)}
 
 
 def main():
@@ -296,19 +307,35 @@ def main():
         if left != [cache]:
             fail("gliden64: the files of before are still there: %s" % sorted(os.path.basename(f) for f in left))
 
-        # Rice: the driver's cache alone, written once, left by a second
-        # session, and a damaged file is none and made whole again
+        # Rice: the combiners met and the driver's cache, written once,
+        # left by a second session, shared by another game, and a damaged
+        # file is none and made whole again
         RICE = ("parallel-n64-rice-API=vulkan",)
         rice = os.path.join(shaders, "rice-vulkan.cache")
         g.run(host, core, rom, tmp, "opengl", "rice", options=RICE)
         rice_parts = rice_file(rice) if os.path.exists(rice) else None
-        if rice_parts is None or not rice_parts:
-            fail("rice: no whole cache file, or no pipelines in it")
+        bits = set(rice_games(rice_parts[0]).values()) if rice_parts else set()
+        if rice_parts is None or not rice_parts[0] or not rice_parts[1] or len(bits) != 1:
+            fail("rice: no whole cache file, no combiners or pipelines in it, or not one game's")
         else:
+            rice_met = rice_games(rice_parts[0])
             before = state([rice])
             g.run(host, core, rom, tmp, "opengl", "rice", options=RICE)
             if state([rice]) != before:
                 fail("rice: a session that met nothing new wrote the file")
+            # another game, with CRCs of its own
+            other = os.path.join(tmp, "rice_other.z64")
+            g.cartridge(other, 1, "Other Game")
+            with open(other, "r+b") as f:
+                f.seek(0x10)
+                f.write(struct.pack(">2I", 0x12345678, 0x9abcdef0))
+            g.run(host, core, other, tmp, "opengl", "rice", options=RICE)
+            both = rice_file(rice)
+            got = rice_games(both[0]) if both else {}
+            bit1 = bits.pop()
+            if not both or any(k not in got or not got[k] & bit1 for k in rice_met) or \
+                    not any(w & ~bit1 for w in got.values()):
+                fail("rice: another game did not share the file, the first's combiners kept")
             with open(rice, "r+b") as f:
                 f.truncate(os.path.getsize(rice) - 1)
             g.run(host, core, rom, tmp, "opengl", "rice", options=RICE)
@@ -317,7 +344,7 @@ def main():
 
     if failures == 0:
         print("vulkan cache files: ok (glide64 %d combiners kept, migrated, left alone; gliden64 %d keys of two games "
-              "shared, %d after a crash, %d migrated, left alone; rice written, left alone, made whole)"
+              "shared, %d after a crash, %d migrated, left alone; rice written, left alone, shared, made whole)"
               % (len(parts[0]) // RECORD, len(met), len(lost), len(want)))
     return 1 if failures else 0
 

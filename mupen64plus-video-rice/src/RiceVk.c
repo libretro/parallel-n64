@@ -43,12 +43,16 @@ RICE_HIDDEN rice_gl_calls rice_gl = {
 
 const char *retro_get_system_directory(void);
 
-/* The driver's pipeline cache, in a file of Rice's every game shares
- * (glitch64_vk_cache.h's form, with no records: Rice's one program needs
- * none), lent to the renderer at load. Written only where the driver's
- * cache changed: a session that met nothing new writes nothing. */
+/* One file every game shares (glitch64_vk_cache.h's form): the combiners
+ * met, each with the blend functions it drew with and the games that drew
+ * with it, then the driver's pipeline cache, lent to the renderer at load.
+ * Written only where they changed: a session that met nothing new writes
+ * nothing. Version 1 had no records. */
 #define VK_CACHE_NAME    "rice-vulkan.cache"
-#define VK_CACHE_VERSION 1u
+#define VK_CACHE_VERSION 2u
+#define VK_GAME_PREFIX   "rice-vulkan_"
+/* a record: the key, the blend functions, the games */
+#define VK_RECORD_WORDS  (RICE_VK_KEY + 2)
 
 /* glsm's, given back as Rice closes on Vulkan */
 static const rice_gl_calls gl_calls = {
@@ -71,6 +75,10 @@ typedef char rice_vk_inputs_check[RICE_VK_INPUTS == 18 && RICE_VK_USED0 == 1 && 
 /* textures deleted, kept to take the next of their size */
 #define VK_SPARE   256
 #define VK_UNITS   2
+/* combiners with a program of their own: a table of fixed size, made at
+ * load; past it the shared program draws for the rest */
+#define VK_OWN       1024
+#define VK_OWN_SLOTS 2048
 
 /* the vertex as RiceVkShaders.h reads it */
 typedef struct vk_vertex
@@ -83,6 +91,19 @@ typedef struct vk_vertex
 } vk_vertex;
 
 typedef char rice_vk_vertex_check[sizeof(vk_vertex) == RICE_VK_VERTEX_STRIDE ? 1 : -1];
+
+/* a combiner's own program */
+typedef struct vk_own
+{
+    int key[RICE_VK_KEY];
+    vkr_program *p;
+    /* the blend functions it drew with (vk_blends' places) */
+    uint32_t blends;
+    /* the games that drew with it (g64vk_cache_game_bit) */
+    uint32_t games;
+    /* its record among those kept, plus one; 0 where none */
+    unsigned at;
+} vk_own;
 
 /* a texture's parameters, as GL has them */
 typedef struct vk_tex
@@ -114,6 +135,17 @@ static struct
 
     char cache_path[PATH_MAX_LENGTH];
     g64vk_cache cache;
+    vkr_client_layout layout;
+    vk_own own[VK_OWN_SLOTS];
+    unsigned short own_order[VK_OWN];
+    unsigned n_own;
+    /* the combiner drawn with: its own program, or NULL for the shared */
+    vk_own *cur;
+    /* a combiner or a blend function met, not in the file */
+    int own_dirty;
+    uint32_t game_bit;
+    /* vk_blends' place of the blending set, -1 where none */
+    int blend_index;
 
     /* the program's: its ops, flags and values as the last cycle set them */
     int ops[16];
@@ -134,6 +166,28 @@ static int vk_blend(GLenum f)
         case GL_DST_ALPHA:           return VKR_BLEND_DST_ALPHA;
     }
     return VKR_BLEND_ONE;
+}
+
+/* The blend functions Rice sets (Blender.c, through OGLBlender.c, and
+ * GraphicsContext.c's), the first blending off */
+#define VK_BLENDS 7
+static const GLenum vk_blends[VK_BLENDS][2] = {
+    { GL_ONE, GL_ZERO },
+    { GL_ONE, GL_ZERO },
+    { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA },
+    { GL_SRC_ALPHA, GL_ZERO },
+    { GL_ONE_MINUS_SRC_ALPHA, GL_ZERO },
+    { GL_ZERO, GL_DST_ALPHA },
+    { GL_ZERO, GL_ONE }
+};
+
+static void blend_changed(void)
+{
+    int b;
+    vk.blend_index = vk.blend_on ? -1 : 0;
+    for (b = 1; vk.blend_on && b < VK_BLENDS; b++)
+        if (vk_blends[b][0] == vk.blend_src && vk_blends[b][1] == vk.blend_dst)
+            vk.blend_index = b;
 }
 
 /* the frame is kept as GL has it, rows bottom up: Vulkan sees each
@@ -158,6 +212,7 @@ static void vk_set(GLenum cap, int on)
         case SGL_BLEND:
             vk.blend_on = on;
             vkr_enable(vk.r, VKR_CAP_BLEND, on);
+            blend_changed();
             break;
         case SGL_CULL_FACE:
             vk.cull_on = on;
@@ -253,6 +308,7 @@ static void vk_blend_func(GLenum src, GLenum dst)
 {
     vk.blend_src = src;
     vk.blend_dst = dst;
+    blend_changed();
     if (vk.r)
         vkr_blend(vk.r, vk_blend(src), vk_blend(dst), vk_blend(src), vk_blend(dst));
 }
@@ -416,8 +472,50 @@ static void take_values(void)
     vk.values.fog[1] = gRSPfFogMax;
 }
 
+/* The program of @key: its own, written and built by the renderer's
+ * worker while the shared one draws for it; nothing compiles here. NULL
+ * where the table is full. */
+static vk_own *own_find(const int *key)
+{
+    uint32_t h = 2166136261u;
+    unsigned i;
+
+    if (vk.cur && !memcmp(vk.cur->key, key, sizeof(vk.cur->key)))
+        return vk.cur;
+    for (i = 0; i < RICE_VK_KEY; i++)
+        h = (h ^ (uint32_t)key[i]) * 16777619u;
+    for (i = 0; i < VK_OWN_SLOTS; i++)
+    {
+        vk_own *o = &vk.own[(h + i) & (VK_OWN_SLOTS - 1)];
+        if (!o->p)
+        {
+            vkr_client_desc d;
+            if (vk.n_own >= VK_OWN || !vk.prog)
+                return NULL;
+            memset(&d, 0, sizeof(d));
+            d.layout = vk.layout;
+            d.fallback = vk.prog;
+            d.write_fs = rice_vk_fragment_own;
+            memcpy(d.key, key, RICE_VK_KEY * sizeof(int));
+            if (!(o->p = vkr_client_new(vk.r, &d)))
+                return NULL;
+            memcpy(o->key, key, sizeof(o->key));
+            o->blends = 0;
+            o->games = vk.game_bit;
+            o->at = 0;
+            vk.own_order[vk.n_own++] = (unsigned short)(o - vk.own);
+            vk.own_dirty = 1;
+            return o;
+        }
+        if (!memcmp(o->key, key, sizeof(o->key)))
+            return o;
+    }
+    return NULL;
+}
+
 void rice_vk_cycle_fill(void)
 {
+    vk.cur = NULL;
     vk.flags = RICE_VK_FILL;
     vk.values.fill[0] = ((gRDP.fillColor>>16)&0xFF)/255.0f;
     vk.values.fill[1] = ((gRDP.fillColor>>8)&0xFF)/255.0f;
@@ -427,6 +525,7 @@ void rice_vk_cycle_fill(void)
 
 void rice_vk_cycle_copy(float alpha_ref, int fog_off)
 {
+    vk.cur = NULL;
     vk.flags = RICE_VK_COPY;
     vk.values.fog[2] = alpha_ref;
     if (fog_off)
@@ -435,8 +534,12 @@ void rice_vk_cycle_copy(float alpha_ref, int fog_off)
 
 void rice_vk_cycle_combine(const int ops[16], int flags, int fog, int alpha_test, float alpha_ref)
 {
+    int key[RICE_VK_KEY];
     memcpy(vk.ops, ops, sizeof(vk.ops));
     vk.flags = flags | (fog ? RICE_VK_FOG : 0) | (alpha_test ? RICE_VK_ALPHA : 0);
+    memcpy(key, ops, sizeof(vk.ops));
+    key[16] = vk.flags;
+    vk.cur = vk.r ? own_find(key) : NULL;
     take_values();
     vk.values.fog[2] = alpha_ref;
 }
@@ -452,9 +555,20 @@ void rice_vk_fog_array(int on)
 static void use_program(void)
 {
     static const float none[4] = { 0.f, 0.f, 0.f, 0.f };
-    vkr_use(vk.r, vk.prog);
-    vkr_values_raw(vk.r, vk.prog, &vk.values, sizeof(vk.values));
-    vkr_client_push(vk.r, vk.prog, vk.ops, vk.flags, none);
+    vkr_program *p = vk.prog;
+    if (vk.cur)
+    {
+        p = vk.cur->p;
+        /* the blend functions it is built with at the next load */
+        if (vk.blend_index >= 0 && !(vk.cur->blends & (1u << vk.blend_index)))
+        {
+            vk.cur->blends |= 1u << vk.blend_index;
+            vk.own_dirty = 1;
+        }
+    }
+    vkr_use(vk.r, p);
+    vkr_values_raw(vk.r, p, &vk.values, sizeof(vk.values));
+    vkr_client_push(vk.r, p, vk.ops, vk.flags, none);
 }
 
 /* a 2D draw's few vertices */
@@ -681,23 +795,11 @@ static vkr_program *make_program(void)
         d.layout.attrs[i].format = formats[i];
         d.layout.attrs[i].offset = offsets[i];
     }
+    vk.layout = d.layout;
     p = d.fs ? vkr_client_new(vk.r, &d) : NULL;
     free(vs);
     return p;
 }
-
-/* The blend functions Rice sets (Blender.c, through OGLBlender.c, and
- * GraphicsContext.c's), the first blending off */
-#define VK_BLENDS 7
-static const GLenum vk_blends[VK_BLENDS][2] = {
-    { GL_ONE, GL_ZERO },
-    { GL_ONE, GL_ZERO },
-    { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA },
-    { GL_SRC_ALPHA, GL_ZERO },
-    { GL_ONE_MINUS_SRC_ALPHA, GL_ZERO },
-    { GL_ZERO, GL_DST_ALPHA },
-    { GL_ZERO, GL_ONE }
-};
 
 /* Every pipeline Rice can draw with, at load (AGENTS.md: never one on the
  * draw path): each blend function, depth compare and write, and cull
@@ -727,6 +829,112 @@ static void prewarm(void)
         }
     }
     vkr_client_prewarm_wait(vk.r);
+}
+
+/* a record of a combiner of its own: its ops in range, no FILL or COPY */
+static int own_record(const uint32_t *rec)
+{
+    const uint32_t known = 0xffu | RICE_VK_FOG | RICE_VK_ALPHA;
+    unsigned k;
+    if (rec[RICE_VK_KEY - 1] & ~known)
+        return 0;
+    for (k = 0; k < 16 && rec[k] < 2 * RICE_VK_INPUTS; k++)
+        ;
+    return k == 16;
+}
+
+/* The combiners an earlier session of this game met, their own pipelines
+ * asked for at load with the blend functions they drew with (depth and
+ * cull are dynamic where the device has them, the shared program stands
+ * in where not), waited for by nothing: until each is built the shared
+ * program draws in its place, the same. */
+static void records_load(void)
+{
+    const uint32_t *w = vk.cache.records;
+    unsigned i;
+    int ahead = 1;
+
+    vkr_enable(vk.r, VKR_CAP_DEPTH_TEST, 1);
+    vkr_depth_write(vk.r, 1);
+    vkr_depth_compare(vk.r, VKR_CMP_LEQUAL);
+    vkr_enable(vk.r, VKR_CAP_CULL, 0);
+    for (i = 0; w && i < vk.cache.count; i++)
+    {
+        const uint32_t *rec = w + (size_t)i * VK_RECORD_WORDS;
+        int key[RICE_VK_KEY];
+        unsigned b, k;
+        uint32_t bits;
+        vk_own *o;
+        /* another game's: kept as it is, made if this one draws with it */
+        if (!(rec[RICE_VK_KEY + 1] & vk.game_bit) || !own_record(rec))
+            continue;
+        for (k = 0; k < RICE_VK_KEY; k++)
+            key[k] = (int)rec[k];
+        vk.cur = NULL;
+        if (!(o = own_find(key)))
+            continue;
+        o->blends |= rec[RICE_VK_KEY] & ((1u << VK_BLENDS) - 1);
+        o->games |= rec[RICE_VK_KEY + 1];
+        if (!o->at)
+            o->at = i + 1;
+        /* a full queue leaves the rest to their first draws */
+        for (b = 0, bits = o->blends; bits && ahead; b++, bits >>= 1)
+            if (bits & 1)
+            {
+                vkr_enable(vk.r, VKR_CAP_BLEND, b != 0);
+                vkr_blend(vk.r, vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]),
+                      vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]));
+                ahead = vkr_client_prewarm_ahead(vk.r, o->p);
+            }
+    }
+    vk.cur = NULL;
+    vk.own_dirty = 0;
+    /* test hosts wait for those built ahead too, to count them */
+    vkr_client_prewarm_ahead_wait_for_test(vk.r);
+}
+
+/* The renderer gone, the file written where the combiners met, their
+ * blend functions or the driver's pipeline cache changed. The records
+ * kept as they are, every game's; this one's merged in where they are,
+ * those it met first appended. */
+static void cache_save(void)
+{
+    size_t size = 0;
+    int changed = 0;
+    void *pipelines = vkr_destroy_taking_cache(vk.r, &size, &changed);
+    const unsigned kept = vk.cache.records ? vk.cache.count : 0;
+    uint32_t *records;
+
+    if (vk.cache_path[0] && (vk.own_dirty || changed)
+          && (records = (uint32_t*)malloc(((size_t)kept + vk.n_own + 1) * VK_RECORD_WORDS * 4)))
+    {
+        unsigned i, k, n = kept;
+        if (n)
+            memcpy(records, vk.cache.records, (size_t)n * VK_RECORD_WORDS * 4);
+        for (i = 0; i < vk.n_own; i++)
+        {
+            const vk_own *o = &vk.own[vk.own_order[i]];
+            uint32_t *rec = o->at ? records + (size_t)(o->at - 1) * VK_RECORD_WORDS : NULL;
+            for (k = 0; !rec && k < kept; k++)
+                if (!memcmp(records + (size_t)k * VK_RECORD_WORDS, o->key, RICE_VK_KEY * 4))
+                    rec = records + (size_t)k * VK_RECORD_WORDS;
+            if (!rec)
+            {
+                rec = records + (size_t)n++ * VK_RECORD_WORDS;
+                for (k = 0; k < RICE_VK_KEY; k++)
+                    rec[k] = (uint32_t)o->key[k];
+                rec[RICE_VK_KEY] = rec[RICE_VK_KEY + 1] = 0;
+            }
+            rec[RICE_VK_KEY] |= o->blends;
+            rec[RICE_VK_KEY + 1] |= o->games;
+        }
+        /* the file let go before it is written over */
+        g64vk_cache_close(&vk.cache);
+        g64vk_cache_write(vk.cache_path, NULL, VK_CACHE_VERSION, records, n, VK_RECORD_WORDS, pipelines, size);
+        free(records);
+    }
+    free(pipelines);
+    g64vk_cache_close(&vk.cache);
 }
 
 /* GL's state at a new context, as the renderer is to have it */
@@ -821,7 +1029,19 @@ int rice_vk_open(void)
         path_mkdir(folder);
         fill_pathname_join(vk.cache_path, folder, VK_CACHE_NAME, sizeof(vk.cache_path));
     }
-    g64vk_cache_open(&vk.cache, vk.cache_path, NULL, 0, VK_CACHE_VERSION, 1);
+    {
+        /* this game's place among those a record tells apart: of its CRCs */
+        static const char hex[] = "0123456789abcdef";
+        char stem[sizeof(VK_GAME_PREFIX) + 16];
+        uint32_t crc[2];
+        unsigned d;
+        memcpy(crc, gfx_info.HEADER + 0x10, sizeof(crc));
+        memcpy(stem, VK_GAME_PREFIX, sizeof(VK_GAME_PREFIX) - 1);
+        for (d = 0; d < 16; d++)
+            stem[sizeof(VK_GAME_PREFIX) - 1 + d] = hex[(crc[d >> 3] >> (28 - 4 * (d & 7))) & 15];
+        vk.game_bit = g64vk_cache_game_bit(stem, sizeof(VK_GAME_PREFIX) - 1 + 16);
+    }
+    g64vk_cache_open(&vk.cache, vk.cache_path, NULL, 0, VK_CACHE_VERSION, VK_RECORD_WORDS);
     vk.r = vkr_create_lent(gliden64_vulkan_interface(), &cfg, vk.cache.pipelines, vk.cache.pipelines_size);
     if (!vk.r)
     {
@@ -829,6 +1049,10 @@ int rice_vk_open(void)
         return 0;
     }
     memset(vk.tex, 0, sizeof(vk.tex));
+    memset(vk.own, 0, sizeof(vk.own));
+    vk.n_own = 0;
+    vk.cur = NULL;
+    vk.own_dirty = 0;
     vk.n_spare = 0;
     vk.color = vk.zbuf = vk.fbo = 0;
     vk.prog = make_program();
@@ -846,6 +1070,7 @@ int rice_vk_open(void)
               VKR_WRAP_CLAMP, VKR_WRAP_CLAMP, 0.f, 1.f);
     }
     prewarm();
+    records_load();
     reset_state();
     return 1;
 }
@@ -858,18 +1083,14 @@ void rice_vk_close(void)
     for (i = 0; i < vk.n_spare; i++)
         vkr_texture_delete(vk.r, vk.spare[i]);
     vk.n_spare = 0;
+    for (i = 0; i < vk.n_own; i++)
+        vkr_program_delete(vk.r, vk.own[vk.own_order[i]].p);
     if (vk.prog)
         vkr_program_delete(vk.r, vk.prog);
-    {
-        size_t size = 0;
-        int changed = 0;
-        void *pipelines = vkr_destroy_taking_cache(vk.r, &size, &changed);
-        /* the file let go before it is written over */
-        g64vk_cache_close(&vk.cache);
-        if (changed && pipelines && vk.cache_path[0])
-            g64vk_cache_write(vk.cache_path, NULL, VK_CACHE_VERSION, NULL, 0, 1, pipelines, size);
-        free(pipelines);
-    }
+    cache_save();
+    memset(vk.own, 0, sizeof(vk.own));
+    vk.n_own = 0;
+    vk.cur = NULL;
     vk.r = NULL;
     vk.prog = NULL;
     vk.color = vk.zbuf = vk.fbo = vk.none = 0;

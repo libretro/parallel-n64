@@ -19,8 +19,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  *
  * One program does what each of RiceCombiner.c's GL programs does: the
  * combiner's four stages read their inputs by the indices pushed with each
- * draw (RiceCombiner_Ops), so no combiner compiles a shader; fog, the alpha
- * test and the COPY and FILL cycles are switched by the pushed flags. */
+ * draw (RiceCombiner_Ops); fog, the alpha test and the COPY and FILL cycles
+ * are switched by the pushed flags. The same writer gives each combiner a
+ * program of its own, built behind the draws while the shared one draws in
+ * its place, the same. */
 #ifndef RICE_VK_SHADERS_H
 #define RICE_VK_SHADERS_H
 
@@ -65,9 +67,15 @@ enum
 #define RICE_VK_OFF_TC1    40
 #define RICE_VK_OFF_FOG    48
 
+/* a combiner's own program: its ops, then its flags (no FILL or COPY) */
+#define RICE_VK_KEY 17
+
 /* NULL if it did not fit. Valid until the next call on @m. */
 const uint32_t *rice_vk_vertex(spv_module *m, unsigned *count);
+/* the shared program, the combiner read from what each draw pushes */
 const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count);
+/* a combiner's own (RICE_VK_KEY words): what the shared one draws with it */
+const uint32_t *rice_vk_fragment_own(spv_module *m, const int *key, unsigned *count);
 
 #ifdef __cplusplus
 }

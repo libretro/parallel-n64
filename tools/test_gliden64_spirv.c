@@ -144,6 +144,19 @@ int main(int argc, char **argv)
       validate(words, count, what);
       check_shade(words, count, what);
    }
+   /* Rice's own: random inputs (a colour's alpha among them), every
+    * stage, saturation, fog and the alpha test on and off */
+   for (i = 0; i < randoms; i++)
+   {
+      int key[RICE_VK_KEY];
+      char what[64];
+      for (k = 0; k < 16; k++)
+         key[k] = rnd(2 * RICE_VK_INPUTS);
+      key[16] = rnd(1 << 8) | (rnd(2) ? RICE_VK_FOG : 0) | (rnd(2) ? RICE_VK_ALPHA : 0);
+      sprintf(what, "rice own combiner %d", i);
+      words = rice_vk_fragment_own(&module_, key, &count);
+      validate(words, count, what);
+   }
 
    for (bits = 0; bits < 32; bits++)
    {

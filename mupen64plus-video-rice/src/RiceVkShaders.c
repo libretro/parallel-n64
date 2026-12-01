@@ -116,12 +116,34 @@ const uint32_t *rice_vk_vertex(spv_module *m, unsigned *count)
     return spv_finish(m, count);
 }
 
-static spv_c flag(spv_module *m, spv_v flags, int bit)
+/* @key a combiner's own: its flags known while writing */
+static spv_c flag(spv_module *m, spv_v flags, const int *key, int bit)
 {
+    if (key)
+        return spv_known(key[RICE_VK_KEY - 1] & bit);
     return spv_cond(spv_ne(m, spv_band(m, flags, spv_i(m, bit)), spv_i(m, 0)));
 }
 
-const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
+/* whether a used stage of @key reads input @a or @b */
+static int reads(const int *key, int a, int b)
+{
+    int i;
+    if (!key)
+        return 1;
+    for (i = 0; i < 16; i++)
+        if (key[RICE_VK_KEY - 1] & (RICE_VK_USED0 << (i >> 2)))
+        {
+            const int x = key[i] % RICE_VK_INPUTS;
+            if (x == a || x == b)
+                return 1;
+        }
+    return 0;
+}
+
+/* @key NULL: the shared program, the combiner read from what is pushed. Or
+ * a combiner's own: only the arms that run, each input taken where it is,
+ * computing what the shared one does step for step. */
+static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *count)
 {
     uint32_t ubo, pc, tex0, tex1;
     spv_v v_shade, v_tc0, v_tc1, v_fog;
@@ -145,14 +167,15 @@ const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
         spv_v ref   = spv_x(m, fog, 2);
         spv_var out = spv_local(m, T_F4);
         spv_if_t fill, copy, k;
-        uint32_t s0 = spv_load_sampler(m, tex0, spv_sampled_image(m, 0, 0));
-        spv_v t0 = spv_sample(m, s0, load_in(m, v_tc0));
+        spv_v t0 = spv_zero(m, T_F4);
+        if (reads(key, MUX_TEXEL0, MUX_T0_ALPHA))
+            t0 = spv_sample(m, spv_load_sampler(m, tex0, spv_sampled_image(m, 0, 0)), load_in(m, v_tc0));
 
-        if (spv_if(m, &fill, flag(m, flags, RICE_VK_FILL)))
+        if (spv_if(m, &fill, flag(m, flags, key, RICE_VK_FILL)))
             spv_store(m, out, value(m, ubo, U_FILL));
         if (spv_else(m, &fill))
         {
-            if (spv_if(m, &copy, flag(m, flags, RICE_VK_COPY)))
+            if (spv_if(m, &copy, flag(m, flags, key, RICE_VK_COPY)))
             {
                 spv_store(m, out, t0);
                 /* the copy program always tests */
@@ -162,17 +185,19 @@ const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
             }
             if (spv_else(m, &copy))
             {
-                uint32_t s1 = spv_load_sampler(m, tex1, spv_sampled_image(m, 0, 0));
-                spv_v t1 = spv_sample(m, s1, load_in(m, v_tc1));
+                spv_v t1 = spv_zero(m, T_F4);
                 spv_v prim = value(m, ubo, U_PRIM), env = value(m, ubo, U_ENV);
                 spv_v shade = load_in(m, v_shade);
                 spv_v one = spv_vec(m, T_F4, 1.f, 1.f, 1.f, 1.f), zero = spv_zero(m, T_F4);
                 /* the inputs by MUX_, then each with its alpha in all four:
                  * what a colour's replicated alpha reads */
-                spv_var in = spv_local_array(m, T_F4, 2 * RICE_VK_INPUTS);
+                spv_var in = { 0, 0 };
                 spv_var comb = spv_local(m, T_F4);
-                spv_v v[RICE_VK_INPUTS];
+                spv_v v[RICE_VK_INPUTS], c = zero;
                 int i, st;
+
+                if (reads(key, MUX_TEXEL1, MUX_T1_ALPHA))
+                    t1 = spv_sample(m, spv_load_sampler(m, tex1, spv_sampled_image(m, 0, 0)), load_in(m, v_tc1));
 
                 v[0] = zero; v[1] = one; v[2] = zero; v[3] = t0; v[4] = t1; v[5] = prim;
                 v[6] = shade; v[7] = env; v[8] = zero; v[9] = t0; v[10] = t1; v[11] = prim;
@@ -180,7 +205,9 @@ const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
                 v[14] = spv_spread(m, spv_x(m, value(m, ubo, U_ENV_FRAC), 3), 4);
                 v[15] = spv_spread(m, spv_x(m, value(m, ubo, U_PRIM_FRAC), 3), 4);
                 v[16] = one; v[17] = one;
-                for (i = 0; i < RICE_VK_INPUTS; i++)
+                if (!key)
+                    in = spv_local_array(m, T_F4, 2 * RICE_VK_INPUTS);
+                for (i = 0; !key && i < RICE_VK_INPUTS; i++)
                 {
                     spv_store_at(m, in, (uint32_t)i, v[i]);
                     spv_store_at(m, in, (uint32_t)(RICE_VK_INPUTS + i), spv_spread(m, spv_x(m, v[i], 3), 4));
@@ -190,19 +217,29 @@ const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
                 for (st = 0; st < 4; st++)
                 {
                     spv_if_t used;
-                    if (spv_if(m, &used, flag(m, flags, RICE_VK_USED0 << st)))
+                    if (spv_if(m, &used, flag(m, flags, key, RICE_VK_USED0 << st)))
                     {
-                        spv_v op[4], r, c;
+                        spv_v op[4], r;
                         spv_if_t sat;
                         spv_var res = spv_local(m, (st & 1) ? T_F1 : T_F3);
                         for (i = 0; i < 4; i++)
                         {
-                            spv_v x = spv_load_at(m, in, spv_load_member_at(m, pc, SPV_PUSH_CONSTANT, PC_OPS,
-                                     spv_i(m, 4 * st + i), T_I1));
+                            spv_v x;
+                            if (key)
+                            {
+                                /* COMBINED and COMBALPHA: the stages' so far */
+                                const int n = key[4 * st + i] % RICE_VK_INPUTS;
+                                x = n == MUX_COMBINED || n == MUX_COMBALPHA ? c : v[n];
+                                if (key[4 * st + i] >= RICE_VK_INPUTS)
+                                    x = spv_spread(m, spv_x(m, x, 3), 4);
+                            }
+                            else
+                                x = spv_load_at(m, in, spv_load_member_at(m, pc, SPV_PUSH_CONSTANT, PC_OPS,
+                                         spv_i(m, 4 * st + i), T_I1));
                             op[i] = (st & 1) ? spv_x(m, x, 3) : spv_xyz(m, x);
                         }
                         spv_store(m, res, spv_add(m, spv_mul(m, spv_sub(m, op[0], op[1]), op[2]), op[3]));
-                        if (spv_if(m, &sat, flag(m, flags, RICE_VK_SAT0 << st)))
+                        if (spv_if(m, &sat, flag(m, flags, key, RICE_VK_SAT0 << st)))
                             spv_store(m, res, spv_clamp(m, spv_load(m, res), 0.f, 1.f));
                         spv_endif(m, &sat);
                         r = spv_load(m, res);
@@ -210,6 +247,8 @@ const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
                         c = (st & 1) ? spv_vec3_1(m, spv_xyz(m, c), r) : spv_vec3_1(m, r, spv_x(m, c, 3));
                         spv_store(m, comb, c);
                         /* COMBINED and COMBALPHA read it from here on */
+                        if (key)
+                            continue;
                         spv_store_at(m, in, MUX_COMBINED, c);
                         spv_store_at(m, in, MUX_COMBALPHA, c);
                         spv_store_at(m, in, RICE_VK_INPUTS + MUX_COMBINED, spv_spread(m, spv_x(m, c, 3), 4));
@@ -218,15 +257,15 @@ const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
                     spv_endif(m, &used);
                 }
                 spv_store(m, out, spv_load(m, comb));
-                if (spv_if(m, &k, flag(m, flags, RICE_VK_FOG)))
+                if (spv_if(m, &k, flag(m, flags, key, RICE_VK_FOG)))
                 {
-                    spv_v c = spv_load(m, comb);
+                    spv_v cc = spv_load(m, comb);
                     spv_v fc = value(m, ubo, U_FOG_COLOR);
-                    spv_store(m, out, spv_vec3_1(m, spv_mix(m, spv_xyz(m, fc), spv_xyz(m, c),
-                                    spv_spread(m, load_in(m, v_fog), 3)), spv_x(m, c, 3)));
+                    spv_store(m, out, spv_vec3_1(m, spv_mix(m, spv_xyz(m, fc), spv_xyz(m, cc),
+                                    spv_spread(m, load_in(m, v_fog), 3)), spv_x(m, cc, 3)));
                 }
                 spv_endif(m, &k);
-                if (spv_if(m, &k, flag(m, flags, RICE_VK_ALPHA)))
+                if (spv_if(m, &k, flag(m, flags, key, RICE_VK_ALPHA)))
                 {
                     spv_if_t d;
                     if (spv_if(m, &d, spv_cond(spv_lt(m, spv_x(m, spv_load(m, out), 3), ref))))
@@ -242,4 +281,14 @@ const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
     }
     spv_end_main(m);
     return spv_finish(m, count);
+}
+
+const uint32_t *rice_vk_fragment(spv_module *m, unsigned *count)
+{
+    return write_fragment(m, NULL, count);
+}
+
+const uint32_t *rice_vk_fragment_own(spv_module *m, const int *key, unsigned *count)
+{
+    return write_fragment(m, key, count);
 }
