@@ -153,6 +153,19 @@ int main(int argc, char **argv)
       validate(words, count, what);
       check_shade(words, count, what);
    }
+   /* glN64's own: random inputs, each stage used or not, fog, the alpha
+    * test and its forms on and off */
+   for (i = 0; i < randoms; i++)
+   {
+      int key[GLN64_VK_KEY];
+      char what[64];
+      for (k = 0; k < 16; k++)
+         key[k] = rnd(GLN64_VK_INPUTS);
+      key[16] = rnd(1 << 8);
+      sprintf(what, "gln64 own combiner %d", i);
+      words = gln64_vk_fragment_own(&module_, key, &count);
+      validate(words, count, what);
+   }
    /* Rice's own: random inputs (a colour's alpha among them), every
     * stage, saturation, fog and the alpha test on and off */
    for (i = 0; i < randoms; i++)

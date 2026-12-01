@@ -38,6 +38,10 @@ enum
    GLN64_VK_HACK    = 1 << 7    /* a failed test makes alpha 0, not a discard */
 };
 
+/* a combiner's own program: its ops (those of a stage not used ZERO),
+ * then its flags */
+#define GLN64_VK_KEY 17
+
 /* the vertex: clip position, colour, the tiles' coordinates */
 #define GLN64_VK_VERTEX_STRIDE 48
 #define GLN64_VK_OFF_POS    0

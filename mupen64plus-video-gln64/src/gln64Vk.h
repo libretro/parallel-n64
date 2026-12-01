@@ -123,8 +123,10 @@ void gln64_vk_present(void);
 /* the device is going away: everything made on it goes first */
 void gln64_vk_context_destroy(void);
 /* The program in use: the combiner's ops (4 stages of A, B, C, D, each
- * one of Combiner.h's inputs) and gln64VkShaders.h's flags */
-void gln64_vk_use(const int ops[16], int flags);
+ * one of Combiner.h's inputs) and gln64VkValues.h's flags. Its own
+ * program, made behind the shared one where it is first used, is kept at
+ * @own's place (0 before it is looked for). */
+void gln64_vk_use(const int ops[16], int flags, int *own);
 /* the levels of the texture whose level 0 is uploaded next */
 void gln64_vk_texture_levels(unsigned levels);
 /* Room in the ring to decode a texture level into, passed to

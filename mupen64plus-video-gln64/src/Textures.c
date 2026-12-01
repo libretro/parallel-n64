@@ -171,7 +171,7 @@ static INLINE uint32_t GetCI16IA_RGBA8888(uint64_t *src, uint16_t x, uint16_t i,
 	const uint16_t col = (*(uint16_t*)&TMEM[256 + (tex >> 8)]);
 	const uint16_t c = col >> 8;
 	const uint16_t a = col & 0xFF;
-	return (a << 24) | (c << 16) | (c << 8) | c;
+	return ((uint32_t)a << 24) | (c << 16) | (c << 8) | c;
 }
 
 static INLINE uint32_t GetCI16IA_RGBA4444(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
@@ -614,6 +614,10 @@ void TextureCache_Destroy(void)
    cache.top = NULL;
    cache.bottom = NULL;
    cache.dummy = NULL;
+   /* the textures in use went with the rest: a combiner set before the
+    * cache is made again (OGL_Start at a context reset) reads none */
+   cache.current[0] = NULL;
+   cache.current[1] = NULL;
 
    for (i = 0; i < 2; i++)
    {

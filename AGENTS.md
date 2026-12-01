@@ -29,8 +29,7 @@ Not there yet, most urgent first. These are debts, not precedent:
    Rice on Vulkan compiles nothing on the draw path: one program draws
    every combiner, its pipelines built at load, while each combiner's own
    is built behind it (`RiceVk.c`). glN64 on Vulkan compiles nothing
-   either: one program draws every combiner, its pipelines built at load
-   (`gln64Vk.c`).
+   either, the same way (`gln64Vk.c`).
 3. paraLLEl-RDP needs the pipeline worker, which needs the device's pipeline cache
    control: a device without it builds on the frame's threads.
 4. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold
@@ -126,6 +125,7 @@ Know which layer you are changing. Having one does not give you the next.
 | Glide64 on Vulkan: combiners (with the games that drew with them) and the driver blob, one file every game shares (`shaders/glide64-vulkan.cache`) | `glitch64_vk_cache.c` | portable / one device and driver |
 | GLideN64 on Vulkan: the driver blob and the keys, one file every game shares (`shaders/GLideN64.Vulkan.cache`) | `vk_cache.c`, `vk_ContextImpl.c` | one device and driver / portable |
 | Rice on Vulkan: combiners (with the games that drew with them) and the driver blob, one file every game shares (`shaders/rice-vulkan.cache`) | `RiceVk.c`, `glitch64_vk_cache.c` | portable / one device and driver |
+| glN64 on Vulkan: the same, in its own file (`shaders/gln64-vulkan.cache`) | `gln64Vk.c`, `glitch64_vk_cache.c` | portable / one device and driver |
 
 A cache file is written only where what it holds changed: a session that
 meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,

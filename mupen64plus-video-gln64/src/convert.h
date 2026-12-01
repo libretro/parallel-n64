@@ -131,7 +131,7 @@ static INLINE uint32_t RGBA5551_RGBA8888( uint16_t color )
    g = Five2Eight[(color >> 6) & 0x001f];
    b = Five2Eight[(color >> 1) & 0x001f];
    a = One2Eight [(color     ) & 0x0001];
-   return (a << 24) | (b << 16) | (g << 8) | r;
+   return ((uint32_t)a << 24) | (b << 16) | (g << 8) | r;
 }
 
 // Just swaps the word
@@ -141,7 +141,7 @@ static INLINE uint32_t IA88_RGBA8888( uint16_t color )
 {
     uint8_t a = color >> 8;
     uint8_t i = color & 0x00FF;
-    return (a << 24) | (i << 16) | (i << 8) | i;
+    return ((uint32_t)a << 24) | (i << 16) | (i << 8) | i;
 }
 
 static INLINE uint16_t IA88_RGBA4444( uint16_t color )
@@ -157,7 +157,7 @@ static INLINE uint32_t IA44_RGBA8888( uint8_t color )
 {
    uint8_t i = Four2Eight[color >> 4];
    uint8_t a = Four2Eight[color & 0x0F];
-   return (a << 24) | (i << 16) | (i << 8) | i;
+   return ((uint32_t)a << 24) | (i << 16) | (i << 8) | i;
 }
 
 static INLINE uint16_t IA44_IA88( uint8_t color )
@@ -185,7 +185,7 @@ static INLINE uint32_t IA31_RGBA8888( uint8_t color )
 {
    uint8_t i = Three2Eight[color >> 1];
    uint8_t a = One2Eight[color & 0x01];
-   return (i << 24) | (i << 16) | (i << 8) | a;
+   return ((uint32_t)i << 24) | (i << 16) | (i << 8) | a;
 }
 
 static INLINE uint16_t I8_RGBA4444( uint8_t color )
@@ -194,7 +194,7 @@ static INLINE uint16_t I8_RGBA4444( uint8_t color )
    return (c << 12) | (c << 8) | (c << 4) | c;
 }
 
-#define I8_RGBA8888(color) ((color << 24) | (color << 16) | (color << 8) | color)
+#define I8_RGBA8888(color) (((uint32_t)(color) << 24) | (color << 16) | (color << 8) | color)
 
 static INLINE uint16_t I4_RGBA4444( uint8_t color )
 {
@@ -224,7 +224,7 @@ static INLINE uint32_t I4_RGBA8888( uint8_t color )
 {
    uint8_t c = Four2Eight[color];
    c |= c << 4;
-   return (c << 24) | (c << 16) | (c << 8) | c;
+   return ((uint32_t)c << 24) | (c << 16) | (c << 8) | c;
 }
 
 #endif // CONVERT_H

@@ -60,6 +60,9 @@ typedef struct ShaderProgram
     /* on Vulkan, what the shared program is pushed (gln64_vk_use) */
     int         vk_ops[16];
     int         vk_flags;
+    /* its own program's place among gln64Vk.c's, plus one; 0 before it
+     * is looked for */
+    int         vk_own;
     uint32_t             lastUsed;
 } ShaderProgram;
 

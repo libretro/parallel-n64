@@ -2038,6 +2038,9 @@ static int bind_for_draw(vkr_renderer *r, int rect, int lines, int strip)
        * it for the next: the draw thread never compiles */
       pipe_entry *e = pipe_lookup(r, p->id, key);
       int status = e ? retro_atomic_load_acquire_int(&e->status) : PS_FAILED;
+      /* tools/ci: every draw through the fallback, its own built or not */
+      if (r->force_generic && p->fallback)
+         status = PS_FAILED;
       if (status != PS_READY && p->fallback && !r->force_generic)
       {
          if (r->strict_own)

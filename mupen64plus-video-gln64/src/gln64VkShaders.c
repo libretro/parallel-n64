@@ -149,12 +149,30 @@ const uint32_t *gln64_vk_vertex(spv_module *m, int zhack, unsigned *count)
    return spv_finish(m, count);
 }
 
-static spv_c flag(spv_module *m, spv_v flags, int bit)
+/* @key a combiner's own: its flags known while writing */
+static spv_c flag(spv_module *m, spv_v flags, const int *key, int bit)
 {
+   if (key)
+      return spv_known(key[GLN64_VK_KEY - 1] & bit);
    return spv_cond(spv_ne(m, spv_band(m, flags, spv_i(m, bit)), spv_i(m, 0)));
 }
 
-const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
+/* whether a used stage of @key reads input @a or @b */
+static int reads(const int *key, int a, int b)
+{
+   int i;
+   if (!key)
+      return 1;
+   for (i = 0; i < 16; i++)
+      if ((key[GLN64_VK_KEY - 1] & (GLN64_VK_USED0 << (i >> 2))) && (key[i] == a || key[i] == b))
+         return 1;
+   return 0;
+}
+
+/* @key NULL: the shared program, the combiner read from what is pushed. Or
+ * a combiner's own: only the arms that run, each input taken where it is,
+ * computing what the shared one does step for step. */
+static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *count)
 {
    uint32_t ubo, pc, tex0, tex1;
    spv_v v_shade, v_tc0, v_tc1, v_fog;
@@ -174,19 +192,23 @@ const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
    spv_begin_main(m);
    {
       spv_v flags = spv_load_member(m, pc, SPV_PUSH_CONSTANT, PC_FLAGS, T_I1);
-      /* sampled where every fragment samples: their LOD from neighbours */
-      spv_v t0 = spv_sample(m, spv_load_sampler(m, tex0, spv_sampled_image(m, 0, 0)), load_in(m, v_tc0));
-      spv_v t1 = spv_sample(m, spv_load_sampler(m, tex1, spv_sampled_image(m, 0, 0)), load_in(m, v_tc1));
+      spv_v t0 = spv_zero(m, T_F4), t1 = spv_zero(m, T_F4);
       spv_v prim  = vec4_of(m, ubo, GLN64_VK_PRIM), env = vec4_of(m, ubo, GLN64_VK_ENV);
       spv_v shade = load_in(m, v_shade);
       spv_v one = spv_vec(m, T_F4, 1.f, 1.f, 1.f, 1.f), zero = spv_zero(m, T_F4);
       spv_v k = vec4_of(m, ubo, GLN64_VK_ALPHA_REF);
       spv_v v[GLN64_VK_INPUTS];
-      spv_var in   = spv_local_array(m, T_F4, GLN64_VK_INPUTS);
+      spv_var in = { 0, 0 };
       spv_var comb = spv_local(m, T_F4);
       spv_var out  = spv_local(m, T_F4);
       spv_if_t f;
       int i, st;
+
+      /* sampled where every fragment samples: their LOD from neighbours */
+      if (reads(key, TEXEL0, TEXEL0_ALPHA))
+         t0 = spv_sample(m, spv_load_sampler(m, tex0, spv_sampled_image(m, 0, 0)), load_in(m, v_tc0));
+      if (reads(key, TEXEL1, TEXEL1_ALPHA))
+         t1 = spv_sample(m, spv_load_sampler(m, tex1, spv_sampled_image(m, 0, 0)), load_in(m, v_tc1));
 
       /* Combiner.h's inputs, each with its alpha in all four where it is
        * one: what a colour reads of it is .rgb, an alpha .a. The noise
@@ -205,20 +227,31 @@ const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
       v[K4] = spv_spread(m, spv_x(m, k, 2), 4);
       v[K5] = spv_spread(m, spv_x(m, k, 3), 4);
       v[ONE] = one; v[ZERO] = zero;
-      for (i = 0; i < GLN64_VK_INPUTS; i++)
+      if (!key)
+         in = spv_local_array(m, T_F4, GLN64_VK_INPUTS);
+      for (i = 0; !key && i < GLN64_VK_INPUTS; i++)
          spv_store_at(m, in, (uint32_t)i, v[i]);
       spv_store(m, comb, zero);
 
       for (st = 0; st < 4; st++)
       {
          spv_if_t used;
-         if (spv_if(m, &used, flag(m, flags, GLN64_VK_USED0 << st)))
+         if (spv_if(m, &used, flag(m, flags, key, GLN64_VK_USED0 << st)))
          {
             spv_v op[4], r, c;
             for (i = 0; i < 4; i++)
             {
-               spv_v x = spv_load_at(m, in, spv_load_member_at(m, pc, SPV_PUSH_CONSTANT, PC_OPS,
-                        spv_i(m, 4 * st + i), T_I1));
+               spv_v x;
+               if (key)
+               {
+                  /* COMBINED and COMBINED_ALPHA: the stages' so far */
+                  const int n = key[4 * st + i];
+                  c = spv_load(m, comb);
+                  x = n == COMBINED ? c : n == COMBINED_ALPHA ? spv_spread(m, spv_x(m, c, 3), 4) : v[n];
+               }
+               else
+                  x = spv_load_at(m, in, spv_load_member_at(m, pc, SPV_PUSH_CONSTANT, PC_OPS,
+                           spv_i(m, 4 * st + i), T_I1));
                op[i] = (st & 1) ? spv_x(m, x, 3) : spv_xyz(m, x);
             }
             r = spv_add(m, spv_mul(m, spv_sub(m, op[0], op[1]), op[2]), op[3]);
@@ -226,6 +259,8 @@ const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
             c = (st & 1) ? spv_vec3_1(m, spv_xyz(m, c), r) : spv_vec3_1(m, r, spv_x(m, c, 3));
             spv_store(m, comb, c);
             /* COMBINED and COMBINED_ALPHA read it from here on */
+            if (key)
+               continue;
             spv_store_at(m, in, COMBINED, c);
             spv_store_at(m, in, COMBINED_ALPHA, spv_spread(m, spv_x(m, c, 3), 4));
          }
@@ -233,23 +268,23 @@ const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
       }
       spv_store(m, out, spv_load(m, comb));
       /* mix(gl_FragColor, uFogColor, vFactor), alpha too */
-      if (spv_if(m, &f, flag(m, flags, GLN64_VK_FOG)))
+      if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_FOG)))
          spv_store(m, out, spv_mix(m, spv_load(m, comb), vec4_of(m, ubo, GLN64_VK_FOG_COLOR),
                   spv_spread(m, load_in(m, v_fog), 4)));
       spv_endif(m, &f);
-      if (spv_if(m, &f, flag(m, flags, GLN64_VK_ALPHA)))
+      if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_ALPHA)))
       {
          spv_v a = spv_x(m, spv_load(m, out), 3), ref = spv_x(m, k, 0);
          spv_if_t gt, fail, hack;
          spv_var failed = spv_local(m, T_BOOL);
-         if (spv_if(m, &gt, flag(m, flags, GLN64_VK_GREATER)))
+         if (spv_if(m, &gt, flag(m, flags, key, GLN64_VK_GREATER)))
             spv_store(m, failed, spv_lt(m, a, ref));
          if (spv_else(m, &gt))
             spv_store(m, failed, spv_le(m, a, ref));
          spv_endif(m, &gt);
          if (spv_if(m, &fail, spv_cond(spv_load(m, failed))))
          {
-            if (spv_if(m, &hack, flag(m, flags, GLN64_VK_HACK)))
+            if (spv_if(m, &hack, flag(m, flags, key, GLN64_VK_HACK)))
                spv_store(m, out, spv_vec3_1(m, spv_xyz(m, spv_load(m, out)), spv_f(m, 0.0f)));
             if (spv_else(m, &hack))
                spv_kill(m);
@@ -262,4 +297,14 @@ const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
    }
    spv_end_main(m);
    return spv_finish(m, count);
+}
+
+const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
+{
+   return write_fragment(m, NULL, count);
+}
+
+const uint32_t *gln64_vk_fragment_own(spv_module *m, const int *key, unsigned *count)
+{
+   return write_fragment(m, key, count);
 }

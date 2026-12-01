@@ -261,6 +261,11 @@ static void vk_combiner(ShaderProgram *prog, const DecodedMux *dmux, int flags)
    for (i = 0; i < ((flags & SC_2CYCLE) ? 4 : 2); i++)
       if ((dmux->flags & (1 << i)) == 0)
          prog->vk_flags |= GLN64_VK_USED0 << i;
+   /* a stage not used reads nothing: one key for all it could have had */
+   for (i = 0; i < 16; i++)
+      if (!(prog->vk_flags & (GLN64_VK_USED0 << (i >> 2))))
+         prog->vk_ops[i] = ZERO;
+   prog->vk_own = 0;
    if (flags & SC_FOGENABLED)
       prog->vk_flags |= GLN64_VK_FOG;
    if (flags & SC_ALPHAENABLED)
@@ -659,7 +664,7 @@ void ShaderCombiner_Set(DecodedMux *dmux, int flags)
    prog->lastUsed = OGL.frame_dl;
    scProgramCurrent = prog;
    if (GLN64_ON_VK)
-      gln64_vk_use(prog->vk_ops, prog->vk_flags);
+      gln64_vk_use(prog->vk_ops, prog->vk_flags, &prog->vk_own);
    else
       glUseProgram(prog->program);
    force_uniforms();

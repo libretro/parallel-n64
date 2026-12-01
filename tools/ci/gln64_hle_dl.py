@@ -9,8 +9,13 @@ square and 16-bit texels through the palette):
   * glN64 on GL draws each of them;
   * on Vulkan every channel of every pixel within a step of GL's, with
     every pipeline built at load (GLIDEN64_VULKAN_STRICT aborts a draw that
-    has none), and through the shared program alone
-    (GLIDEN64_VULKAN=generic);
+    has none): each combiner through its own program (waited for under
+    lrhost), and through the shared one alone (GLIDEN64_VULKAN=generic);
+  * the combiners a session met are asked for at the next one's load,
+    waited for by nothing: as a frontend runs it, the shared program's
+    pipelines are all there (strict "1"); a test host, which waits for
+    those asked for ahead, draws every one through its own from the first
+    frame (strict "own" aborts otherwise), and a first session cannot;
   * a frontend on Vulkan, which refuses OpenGL, loads glN64 with its API
     option left out or set to OpenGL, on Vulkan, drawing the frame it
     draws asked for Vulkan. Before, glN64 named in the options was not the
@@ -77,6 +82,23 @@ def main():
                 except RuntimeError as e:
                     ok, detail = False, str(e)
                 check(ok, "%s: on Vulkan as on GL%s (%s)" % (name, label, detail))
+            if name == "two":
+                for label, sysdir, runs in (("the next session's own programs", "gln64_next",
+                                             (("1", True, True), ("own", False, True))),
+                                            ("a first session's, for contrast", "gln64_first",
+                                             (("own", False, False),))):
+                    ok = True
+                    for mode, frontend, want in runs:
+                        env = {"LRHOST_SYSTEM_DIR": os.path.join(tmp, sysdir), "GLIDEN64_VULKAN_STRICT": mode}
+                        if frontend:
+                            env["LRHOST_AS_FRONTEND"] = "1"
+                        try:
+                            g.run(vk, core, rom, tmp, "opengl", "gln64", "opengl", env, not want, options=VK_OPT)
+                            ran = True
+                        except RuntimeError:
+                            ran = False
+                        ok = ok and ran == want
+                    check(ok, "two: on Vulkan, %s" % label)
             if name == "plain":
                 want = g.run(vk, core, rom, tmp, "opengl", "gln64", "opengl", None, options=VK_OPT)
                 for label, opt in (("its API option left out", ()),
