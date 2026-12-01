@@ -99,7 +99,6 @@ static int cbrKind;
 static gli_cbr cbrObj;
 gli_cbr *gli_gl_cbr_new_buffer_storage(struct gli_tex *_t, void *_b) { (void)_t; (void)_b; cbrKind = 1; return &cbrObj; }
 gli_cbr *gli_gl_cbr_new_pixel_buffer(struct gli_tex *_t, void *_b) { (void)_t; (void)_b; cbrKind = 2; return &cbrObj; }
-gli_cbr *gli_gl_cbr_new_read_pixels(struct gli_tex *_t) { (void)_t; cbrKind = 3; return &cbrObj; }
 
 /* a drawer */
 static int drawerKind, drawerDestroyed, drawCalls;
@@ -404,14 +403,6 @@ static void test_life(void)
 	check(gli_ctx.drawFramebuffer == GLI_BT_DRAW_FRAMEBUFFER && gli_ctx.readFramebuffer == GLI_BT_READ_FRAMEBUFFER,
 		"GLES 3 keeps its frame buffer targets");
 	stop(c);
-
-	/* GLES 2's frame buffer targets */
-	i.isGLES2 = 1;
-	i.majorVersion = 2; i.minorVersion = 0;
-	c = start(&i);
-	check(gli_ctx.drawFramebuffer == GLI_BT_FRAMEBUFFER && gli_ctx.readFramebuffer == GLI_BT_FRAMEBUFFER,
-		"GLES 2: both targets GL_FRAMEBUFFER");
-	stop(c);
 }
 
 static void test_clamp(void)
@@ -476,18 +467,6 @@ static void test_clears(void)
 	ops->clearColorBuffer(c, 0.0f, 0.0f, 0.0f, 0.5f);
 	check(logged("disable clear-buffer enable "), "GLES 3: glClearBufferfv");
 	stop(c);
-
-	i.isGLES2 = 1;
-	c = start(&i);
-	ops->enable(c, GLI_EN_SCISSOR_TEST, 1);
-	clear_log();
-	ops->clearColorBuffer(c, 0.0f, 0.0f, 0.0f, 0.5f);
-	check(logged("disable clear-color-set clear-color enable "), "GLES 2: the clear colour, then glClear");
-	check(clearColor[3] == 0.5f, "its colour");
-	clear_log();
-	ops->clearColorBuffer(c, 0.0f, 0.0f, 0.0f, 0.5f);
-	check(logged("disable clear-color enable "), "the same colour not set again");
-	stop(c);
 }
 
 static void test_frame_buffers(void)
@@ -551,13 +530,6 @@ static void test_frame_buffers(void)
 	ops->createColorBufferReader(c, NULL);
 	check(cbrKind == 2, "no storage: pixel buffers");
 	stop(c);
-	i.isGLES2 = 1;
-	c = start(&i);
-	ops->createColorBufferReader(c, NULL);
-	check(cbrKind == 3, "GLES 2: glReadPixels");
-	prbs = 0;
-	check(ops->createPixelReadBuffer(c, 64) == NULL && prbs == 0, "GLES 2: no pixel read buffer");
-	stop(c);
 
 	/* formats as the buffer objects give them */
 	memset(&formatsOut, 0, sizeof(formatsOut));
@@ -586,7 +558,6 @@ static void test_queries(void)
 	check(ops->getMaxAnisotropy(c) == 0.0f && queried == 0, "no anisotropy query without the extension");
 	check(ops->getMaxMSAALevel(c) == 0 && queried == 0, "no sample query without multisampling");
 	check(ops->getMaxLineWidth(c) == 9.5f && queried == GL_ALIASED_LINE_WIDTH_RANGE, "the widest line");
-	check(ops->convertInternalTextureFormat(c, GL_RGBA8) == GL_RGBA8, "formats as they are off GLES 2");
 	ops->textureBarrier(c);
 	check(barriers == 0 && barriersNV == 0, "no texture barrier without one");
 	ops->setDrawBuffers(c, 3);
@@ -601,8 +572,9 @@ static void test_queries(void)
 
 	/* features off */
 	for (f = 0; f < GLI_FEATURE_COUNT; ++f) {
-		const bool want = f == GLI_FEATURE_BLIT_FRAMEBUFFER || f == GLI_FEATURE_INTEGER_TEXTURES || f == GLI_FEATURE_CLIP_CONTROL;
-		check(ops->isSupported(c, f) == want, "desktop GL bare: blits, integer textures, clip control");
+		const bool want = f == GLI_FEATURE_BLIT_FRAMEBUFFER || f == GLI_FEATURE_INTEGER_TEXTURES || f == GLI_FEATURE_CLIP_CONTROL
+			|| f == GLI_FEATURE_DEPTH_FRAMEBUFFER_TEXTURES;
+		check(ops->isSupported(c, f) == want, "desktop GL bare: blits, integer textures, clip control, depth textures");
 	}
 	check(!ops->isSupported(c, GLI_FEATURE_COUNT), "no feature past the last");
 
@@ -642,19 +614,20 @@ static void test_queries(void)
 	/* each feature by its own flag */
 	{
 		static const u32 feature[] = { GLI_FEATURE_MULTISAMPLING, GLI_FEATURE_IMAGE_TEXTURES, GLI_FEATURE_SHADER_PROGRAM_BINARY,
-			GLI_FEATURE_DEPTH_FRAMEBUFFER_TEXTURES, GLI_FEATURE_FRAMEBUFFER_FETCH, GLI_FEATURE_DUAL_SOURCE_BLENDING,
+			GLI_FEATURE_FRAMEBUFFER_FETCH, GLI_FEATURE_DUAL_SOURCE_BLENDING,
 			GLI_FEATURE_TEXTURE_BARRIER, GLI_FEATURE_TEXTURE_BARRIER };
 		u32 k, bad = 0;
-		for (k = 0; k < 8; ++k) {
+		for (k = 0; k < 7; ++k) {
 			gli_gl_info one = desktop();
-			bool *flag[8];
-			flag[0] = &one.msaa; flag[1] = &one.imageTextures; flag[2] = &one.shaderStorage; flag[3] = &one.depthTexture;
-			flag[4] = &one.ext_fetch; flag[5] = &one.dual_source_blending; flag[6] = &one.texture_barrier;
-			flag[7] = &one.texture_barrierNV;
+			bool *flag[7];
+			flag[0] = &one.msaa; flag[1] = &one.imageTextures; flag[2] = &one.shaderStorage;
+			flag[3] = &one.ext_fetch; flag[4] = &one.dual_source_blending; flag[5] = &one.texture_barrier;
+			flag[6] = &one.texture_barrierNV;
 			*flag[k] = 1;
 			c = start(&one);
 			for (f = 0; f < GLI_FEATURE_COUNT; ++f) {
-				const bool base = f == GLI_FEATURE_BLIT_FRAMEBUFFER || f == GLI_FEATURE_INTEGER_TEXTURES || f == GLI_FEATURE_CLIP_CONTROL;
+				const bool base = f == GLI_FEATURE_BLIT_FRAMEBUFFER || f == GLI_FEATURE_INTEGER_TEXTURES || f == GLI_FEATURE_CLIP_CONTROL
+					|| f == GLI_FEATURE_DEPTH_FRAMEBUFFER_TEXTURES;
 				if (ops->isSupported(c, f) != (base || f == feature[k]))
 					bad++;
 			}
@@ -669,7 +642,6 @@ static void test_queries(void)
 	i.texture_barrierNV = 1;
 	i.imageTextures = 1;
 	i.shaderStorage = 1;
-	i.depthTexture = 1;
 	i.ext_fetch = 1;
 	i.dual_source_blending = 1;
 	c = start(&i);
@@ -693,13 +665,6 @@ static void test_queries(void)
 	c = start(&i);
 	check(ops->isSupported(c, GLI_FEATURE_WEAK_BLIT_FRAMEBUFFER) && !ops->isSupported(c, GLI_FEATURE_CLIP_CONTROL)
 		&& ops->isSupported(c, GLI_FEATURE_BLIT_FRAMEBUFFER), "GLES: weak blits, no clip control");
-	stop(c);
-	i.isGLES2 = 1;
-	c = start(&i);
-	check(!ops->isSupported(c, GLI_FEATURE_BLIT_FRAMEBUFFER) && !ops->isSupported(c, GLI_FEATURE_INTEGER_TEXTURES), "GLES 2: neither");
-	check(ops->convertInternalTextureFormat(c, GL_RGB8) == GL_RGB && ops->convertInternalTextureFormat(c, GL_RGBA8) == GL_RGBA
-		&& ops->convertInternalTextureFormat(c, GL_RGBA4) == GL_RGBA && ops->convertInternalTextureFormat(c, GL_RGB5_A1) == GL_RGBA
-		&& ops->convertInternalTextureFormat(c, GL_R8) == GL_R8, "GLES 2's formats");
 	stop(c);
 }
 

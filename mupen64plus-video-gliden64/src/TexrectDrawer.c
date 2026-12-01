@@ -104,7 +104,6 @@ static void gpu_init(void)
 
 	l_programTex = gli_ctx.ops->createTexrectDrawerDrawShader(gli_ctx.impl);
 	l_programClear = gli_ctx.ops->createTexrectDrawerClearShader(gli_ctx.impl);
-	l_programTex->ops->setTextureSize(l_programTex, l_pTexture->realWidth, l_pTexture->realHeight);
 }
 
 static void gpu_destroy(void)

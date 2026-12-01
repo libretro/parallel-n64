@@ -1,7 +1,7 @@
 /* test_gliden64_glsl_builder: GLideN64's GL combiner programs
  * (glsl_CombinerProgramBuilder.c) on stub GL calls and stub programs.
  *
- * Each case a GL (GL ES 2, GL ES 3, GL; its version, perspective,
+ * Each case a GL (GL ES 3 or GL; its version, perspective,
  * image textures, framebuffer fetch, interlocks and parallel compiles),
  * the options the shaders are written for (LOD, noise, legacy blending,
  * fragment depth writes, hardware lighting, the N64 depth compare,
@@ -14,7 +14,9 @@
  * its own program is done, another stand-in taking the ubershader over,
  * its program waited for, let go; the builder obsolete when the options
  * change, and let go. Each case's calls and shader text are held to
- * those GLideN64's C++ made, by their hash. C89. */
+ * those GLideN64's C++ made, by their hash. The C++ had GL ES 2 too; its
+ * cases, drawn as ever so that the others keep their hashes, are skipped.
+ * C89. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -212,7 +214,8 @@ static void set_env(const char *_name, const char *_value)
 }
 
 /* the GL and options of case @_case */
-static void set_case(gli_gl_info *_info, unsigned _case)
+/* 0 for a GL ES 2 case, which this GLideN64 has not */
+static int set_case(gli_gl_info *_info, unsigned _case)
 {
 	static const char *const env[4] = { NULL, "off", "delay", "1" };
 	static const GLint gl[4][2] = { { 3, 3 }, { 4, 1 }, { 4, 2 }, { 4, 6 } };
@@ -222,8 +225,8 @@ static void set_case(gli_gl_info *_info, unsigned _case)
 	memset(_info, 0, sizeof(*_info));
 	i = (int)(rnd() % 4);
 	if (i == 0)
-		_info->isGLES2 = true;
-	else if (i == 1) {
+		return 0;
+	if (i == 1) {
 		_info->isGLESX = true;
 		i = (int)(rnd() % 3);
 		_info->majorVersion = es[i][0];
@@ -232,10 +235,6 @@ static void set_case(gli_gl_info *_info, unsigned _case)
 		i = (int)(rnd() % 4);
 		_info->majorVersion = gl[i][0];
 		_info->minorVersion = gl[i][1];
-	}
-	if (_info->isGLES2) {
-		_info->majorVersion = 2;
-		_info->minorVersion = 0;
 	}
 	_info->noPerspective = BIT();
 	_info->imageTextures = BIT();
@@ -267,6 +266,7 @@ static void set_case(gli_gl_info *_info, unsigned _case)
 	s_nextShader = 1000;
 	s_nextProgram = 1;
 	memset(s_asked, 0, sizeof(s_asked));
+	return 1;
 }
 
 /* a key: a random mux, its mode bits random */
@@ -287,20 +287,21 @@ static void log_reads(gli_cprog *_p)
 	sprintf(b, "reads tex=%d tile0=%d tile1=%d shade=%d lod=%d hw=%d size=%d alpha=%d",
 		(int)_p->ops->usesTexture(_p), (int)_p->ops->usesTile(_p, 0), (int)_p->ops->usesTile(_p, 1),
 		(int)_p->ops->usesShade(_p), (int)_p->ops->usesLOD(_p), (int)_p->ops->usesHwLighting(_p),
-		_p->ops->setTextureSize != NULL, _p->ops->setEnableAlphaTest != NULL);
+		0, _p->ops->setEnableAlphaTest != NULL);
 	logs(b);
 }
 
 #define KEYS 16
 
-static void run_case(unsigned _case)
+static int run_case(unsigned _case)
 {
 	gli_gl_info info;
 	gli_gl_cache1 cache;
 	gli_glsl_programs programs;
 	gli_cprog *held = NULL;
 	int k;
-	set_case(&info, _case);
+	if (!set_case(&info, _case))
+		return 0;
 	cache.v = 0;
 	programs.special = NULL;
 	programs.builder = gli_glsl_builder_new(&info, &cache);
@@ -381,6 +382,7 @@ static void run_case(unsigned _case)
 	logf1("obsolete %ld", (long)gli_glsl_builder_obsolete(programs.builder));
 	gli_glsl_builder_delete(programs.builder);
 	logs("deleted");
+	return 1;
 }
 
 #define CASES 1000
@@ -388,7 +390,7 @@ static void run_case(unsigned _case)
 
 int main(int argc, char **argv)
 {
-	unsigned c;
+	unsigned c, skipped = 0;
 	const int hashes = argc > 1 && strcmp(argv[1], "hashes") == 0;
 	s_dump = argc > 2 && strcmp(argv[1], "dump") == 0;
 	if (s_dump) {
@@ -399,7 +401,12 @@ int main(int argc, char **argv)
 		printf("static const u64 s_want[%d] = {\n", CASES);
 	for (c = 0; c < CASES; ++c) {
 		s_hash = ((u64)0xcbf29ce4U << 32) | 0x84222325U;
-		run_case(c);
+		if (!run_case(c)) {
+			if (hashes)
+				printf("\t0,\n");
+			++skipped;
+			continue;
+		}
 		if (hashes)
 			printf("\t((u64)0x%08xU << 32) | 0x%08xU,\n", (unsigned)(s_hash >> 32), (unsigned)s_hash);
 		else if (s_hash != s_want[c]) {
@@ -417,6 +424,6 @@ int main(int argc, char **argv)
 		printf("test_gliden64_glsl_builder: %d failures\n", fails);
 		return 1;
 	}
-	printf("test_gliden64_glsl_builder: ok (%lu bytes, %d strings at most)\n", s_bytes, s_mostStrings);
+	printf("test_gliden64_glsl_builder: ok (%u cases, %lu bytes, %d strings at most)\n", CASES - skipped, s_bytes, s_mostStrings);
 	return 0;
 }

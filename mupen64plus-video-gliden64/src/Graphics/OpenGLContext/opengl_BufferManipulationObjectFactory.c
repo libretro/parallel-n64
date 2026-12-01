@@ -66,8 +66,6 @@ bool gli_gl_blit_framebuffers(const gli_gl_buffer_objects *_objects, const gli_b
 {
 	/* Adreno's blits are a pixel off */
 	const s32 coordFix = _objects->info->renderer == GLI_GL_ADRENO ? 1 : 0;
-	if (_objects->info->isGLES2)
-		return 0;
 
 	gli_gl_bind_framebuffer(_objects->bindFramebuffer, GLI_BT_READ_FRAMEBUFFER, _params->readBuffer);
 	gli_gl_bind_framebuffer(_objects->bindFramebuffer, GLI_BT_DRAW_FRAMEBUFFER, _params->drawBuffer);
@@ -86,10 +84,6 @@ void gli_gl_fb_formats(const gli_gl_info *_info, gli_fb_formats *_formats)
 {
 	if (!_info->isGLESX)
 		gli_fb_formats_gl(_formats, GLI_FB_GL, 0);
-	else if (!_info->isGLES2)
-		gli_fb_formats_gl(_formats, GLI_FB_GLES3, _info->renderer == GLI_GL_ADRENO530 ? GLI_FB_ADRENO530 : 0);
 	else
-		gli_fb_formats_gl(_formats, GLI_FB_GLES2,
-			(gli_gl_has_extension(_info->majorVersion, "GL_OES_depth_texture") ? GLI_FB_OES_DEPTH : 0) |
-			(gli_gl_has_extension(_info->majorVersion, "GL_OES_rgb8_rgba8") ? GLI_FB_OES_RGBA8 : 0));
+		gli_fb_formats_gl(_formats, GLI_FB_GLES3, _info->renderer == GLI_GL_ADRENO530 ? GLI_FB_ADRENO530 : 0);
 }

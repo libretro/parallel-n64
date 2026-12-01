@@ -21,8 +21,7 @@ anywhere a draw waits for the result, on a cold cache as much as a warm one.
 
 Not there yet, most urgent first. These are debts, not precedent:
 
-1. GLideN64 on GLES2, which has no ubershader, compiles on the draw path.
-2. `mupen64plus-video-gln64`, `mupen64plus-video-rice` and
+1. `mupen64plus-video-gln64`, `mupen64plus-video-rice` and
    `mupen64plus-video-glide64` on GL build what earlier sessions met at
    load, but with their shared shader option off (the default) what they
    have never met still compiles: a cold first session cannot avoid it.
@@ -33,9 +32,9 @@ Not there yet, most urgent first. These are debts, not precedent:
    behind a core option: built at load, it draws a combiner never met
    while its own links behind (parallel shader compiles), else all
    session (`glitch64_combiner.c`, `ShaderCombiner.c`, `RiceCombiner.c`).
-3. paraLLEl-RDP needs the pipeline worker, which needs the device's pipeline cache
+2. paraLLEl-RDP needs the pipeline worker, which needs the device's pipeline cache
    control: a device without it builds on the frame's threads.
-4. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold
+3. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold
    driver cache that took minutes and looked like a hang), and a compute or VI
    stage has nothing else that renders the same: until the worker has built
    one, a draw that needs it builds its own. Cold cache only.
@@ -212,8 +211,9 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
   `GLIDEN64_GL_STRICT` aborting on a draw that has to compile.
 - Every ubershader variant is finished at load, and every copy and fill key is
   built at load (`_buildFixedKeys`). Nothing else may be waited for.
-- GLES2 has no ubershader and still compiles on a miss, so a miss must be correct
-  first. Cut misses through `CombinerKey` canonicalization and shader storage.
+- GLideN64 runs on desktop GL 3.3 or GLES 3, never GLES 2: a GLES 2 build
+  leaves it out (`Makefile.common`) and a GLES 3 build asks for a GLES 3
+  context, so it has no GLES 2 code.
 - Bump `m_formatVersion` when generated shaders or the binary layout change
   and `m_keysFormatVersion` when a key's meaning changes.
 - Poll `GL_COMPLETION_STATUS_KHR` before asking anything of a program being

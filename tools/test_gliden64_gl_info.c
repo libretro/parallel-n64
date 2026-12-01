@@ -161,7 +161,7 @@ static void test_desktop(void)
 		"GL_EXT_texture_filter_anisotropic", "GL_ARB_parallel_shader_compile", NULL);
 	memset(&info, 0xff, sizeof(info));
 	gli_gl_info_init(&info);
-	check(!info.isGLES2 && !info.isGLESX && info.majorVersion == 4 && info.minorVersion == 6, "desktop GL 4.6");
+	check(!info.isGLESX && info.majorVersion == 4 && info.minorVersion == 6, "desktop GL 4.6");
 	check(info.bufferStorage && info.texStorage && info.msaa && info.texture_barrier && info.drawElementsBaseVertex,
 		"from its version: buffer and texture storage, MSAA, texture barrier, base vertex");
 	check(info.imageTextures && info.fragment_interlock && !info.fragment_interlockNV,
@@ -169,7 +169,6 @@ static void test_desktop(void)
 	check(!info.ext_fetch && !info.ext_fetch_arm && !info.n64DepthWithFbFetch, "no framebuffer fetch with image textures");
 	check(info.anisotropic_filtering && info.parallelShaderCompile && info.shaderStorage, "from its extensions");
 	check(!info.coverage && !info.dual_source_blending && !info.noPerspective, "and nothing it lacks");
-	check(info.depthTexture, "a depth texture, as not GLES 2");
 	check(info.renderer == GLI_GL_OTHER, "an other renderer");
 	check(config.frameBufferEmulation.N64DepthCompare == 1 && config.generalEmulation.enableFragmentDepthWrite == 1,
 		"and the config as it was");
@@ -219,41 +218,14 @@ static void test_gles(void)
 {
 	gli_gl_info info;
 	reset_config();
-	version = "OpenGL ES 2.0 Mesa";
-	rendererName = "Mali";
-	major = 9; minor = 9;
-	set_extensions("GL_OES_depth_texture", "GL_EXT_shader_texture_lod", NULL, NULL, NULL);
-	gli_gl_info_init(&info);
-	check(info.isGLES2 && info.isGLESX && info.majorVersion == 2 && info.minorVersion == 0, "GLES 2: version 2.0, not asked");
-	check(!info.imageTextures && !info.msaa && !info.bufferStorage && !info.texStorage && info.depthTexture,
-		"no image textures, MSAA or storage; a depth texture by its extension");
-	check(config.generalEmulation.enableFragmentDepthWrite == 0, "no fragment depth writes");
-#ifndef OS_ANDROID
-	check(config.frameBufferEmulation.copyToRDRAM == ctDisable, "no copy to RDRAM past synchronous");
-#endif
-	check(config.generalEmulation.enableLOD == 0, "no LOD without both its extensions");
-	reset_config();
-	set_extensions("GL_OES_standard_derivatives", NULL, NULL, NULL, NULL);
-	gli_gl_info_init(&info);
-	check(config.generalEmulation.enableLOD == 0, "either of them");
-	reset_config();
-	set_extensions("GL_OES_standard_derivatives", "GL_EXT_shader_texture_lod", NULL, NULL, NULL);
-	gli_gl_info_init(&info);
-	check(config.generalEmulation.enableLOD == 1, "kept with both");
-	extensions[0] = NULL;
-	reset_config();
-	config.frameBufferEmulation.copyToRDRAM = ctSync;
-	gli_gl_info_init(&info);
-	check(!info.depthTexture && config.frameBufferEmulation.copyToRDRAM == ctSync, "a synchronous copy kept");
-
-	reset_config();
 	version = "OpenGL ES 3.1";
+	rendererName = "Mali";
 	major = 3; minor = 1;
 	set_extensions("GL_EXT_draw_buffers_indexed", "GL_EXT_shader_framebuffer_fetch", NULL, NULL, NULL);
 	procAsked[0] = 0;
 	g_glEnablei = NULL;
 	gli_gl_info_init(&info);
-	check(info.isGLESX && !info.isGLES2 && info.msaa && info.texStorage && !info.bufferStorage, "GLES 3.1");
+	check(info.isGLESX && info.msaa && info.texStorage && !info.bufferStorage, "GLES 3.1");
 	check((void *)g_glEnablei != NULL && strcmp(procAsked, "glDisableiEXT") == 0, "glEnablei and glDisablei by their EXT names");
 	check(info.ext_fetch && !info.drawElementsBaseVertex, "framebuffer fetch with indexed draw buffers; no base vertex");
 	set_extensions("GL_EXT_shader_framebuffer_fetch", NULL, NULL, NULL, NULL);

@@ -26,7 +26,6 @@ typedef struct gli_cprog_ops
 	bool (*usesShade)(const void *_program);
 	bool (*usesHwLighting)(const void *_program);
 	/* the texrect drawer's draw shader's alone; NULL for the others */
-	void (*setTextureSize)(void *_program, u32 _width, u32 _height);
 	void (*setEnableAlphaTest)(void *_program, int _enable);
 } gli_cprog_ops;
 

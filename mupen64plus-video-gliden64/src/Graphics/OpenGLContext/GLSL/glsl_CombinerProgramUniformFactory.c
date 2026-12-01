@@ -39,7 +39,6 @@ static const uniform_name s_names[] = {
 	N("uCacheShiftScale[0]", F2, cacheShiftScale0), N("uCacheShiftScale[1]", F2, cacheShiftScale1),
 	N("uCacheScale[0]", F2, cacheScale0), N("uCacheScale[1]", F2, cacheScale1),
 	N("uCacheOffset[0]", F2, cacheOffset0), N("uCacheOffset[1]", F2, cacheOffset1),
-	N("uTextureSize[0]", F2, textureSize0), N("uTextureSize[1]", F2, textureSize1),
 	N("uFbMonochrome", I2, fbMonochrome), N("uFbFixedAlpha", I2, fbFixedAlpha), N("uMSTexEnabled", I2, msTexEnabled),
 	N("uTextureFormat", I2, textureFormat), N("uCacheFrameBuffer", I2, cacheFrameBuffer),
 	N("uFogUsage", I1, fogUsage), N("uForceBlendCycle1", I1, forceBlendCycle1), N("uForceBlendCycle2", I1, forceBlendCycle2),
@@ -89,8 +88,6 @@ void gli_glsl_uniforms_build(gli_glsl_uniforms *_u, GLuint _program, u32 _inputs
 	needs.usesTile0 = gli_inputs_tile(_inputs, 0);
 	needs.usesTile1 = gli_inputs_tile(_inputs, 1);
 	needs.usesHwLighting = gli_inputs_hw_lighting(_inputs);
-	needs.textureSize = _glinfo->isGLES2;
-	needs.depthScale = !_glinfo->isGLES2;
 	needs.clampOffset = _glinfo->isGLESX && _glinfo->noPerspective;
 	needs.cycleType = (int)gli_combiner_key_cycle_type(_key);
 	needs.isRect = gli_combiner_key_is_rect(_key);

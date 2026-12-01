@@ -150,7 +150,6 @@ static const char *const s_all[] = {
 	"uFogScale", "uNoiseOffset", "uScreenScale", "uDepthScale", "uScreenCoordsScale", "uTexScale",
 	"uTexOffset[0]", "uTexOffset[1]", "uCacheShiftScale[0]", "uCacheShiftScale[1]",
 	"uCacheScale[0]", "uCacheScale[1]", "uCacheOffset[0]", "uCacheOffset[1]",
-	"uTextureSize[0]", "uTextureSize[1]",
 	"uFbMonochrome", "uFbFixedAlpha", "uMSTexEnabled", "uTextureFormat", "uCacheFrameBuffer",
 	"uFogUsage", "uForceBlendCycle1", "uForceBlendCycle2", "uAlphaCompareMode", "uAlphaDitherMode",
 	"uColorDitherMode", "uMaxTile", "uEnableLod", "uTextureDetail", "uTexturePersp", "uTextureFilterMode",
@@ -219,8 +218,6 @@ static const expect s_expect[] = {
 	{ "uCacheScale[1]", "2f", offsetof(CombinerValues, cacheScale1), 8 },
 	{ "uCacheOffset[0]", "2f", offsetof(CombinerValues, cacheOffset0), 8 },
 	{ "uCacheOffset[1]", "2f", offsetof(CombinerValues, cacheOffset1), 8 },
-	{ "uTextureSize[0]", "2f", offsetof(CombinerValues, textureSize0), 8 },
-	{ "uTextureSize[1]", "2f", offsetof(CombinerValues, textureSize1), 8 },
 	{ "uFbMonochrome", "2i", offsetof(CombinerValues, fbMonochrome), 8 },
 	{ "uFbFixedAlpha", "2i", offsetof(CombinerValues, fbFixedAlpha), 8 },
 	{ "uMSTexEnabled", "2i", offsetof(CombinerValues, msTexEnabled), 8 },
@@ -277,8 +274,8 @@ static void build_all(void)
 	CHECK(s_asked == 42 && !s_otherProgram);
 	CHECK(s_keyAsked == 0x1122334455667788ULL);
 	CHECK(u.groups == 0xABCu);
-	CHECK(u.count == 62 + 16);
-	CHECK(GLI_GLSL_UNIFORMS_MAX == 62 + 16);
+	CHECK(u.count == 60 + 16);
+	CHECK(GLI_GLSL_UNIFORMS_MAX == 60 + 16);
 	/* in the order asked, names first */
 	for (i = 0; i < u.count; ++i)
 		CHECK(u.entries[i].loc == (GLint)(100 + i));
@@ -289,7 +286,6 @@ static void build_all(void)
 	CHECK(is_entry(&u, "uConvertParams", offsetof(CombinerValues, convertParams), 16));
 	CHECK(is_entry(&u, "uFogScale", offsetof(CombinerValues, fogScale), 8));
 	CHECK(is_entry(&u, "uTexOffset[1]", offsetof(CombinerValues, texOffset1), 8));
-	CHECK(is_entry(&u, "uTextureSize[1]", offsetof(CombinerValues, textureSize1), 8));
 	CHECK(is_entry(&u, "uFbMonochrome", offsetof(CombinerValues, fbMonochrome), 8));
 	CHECK(is_entry(&u, "uCacheFrameBuffer", offsetof(CombinerValues, cacheFrameBuffer), 8));
 	CHECK(is_entry(&u, "uFogUsage", offsetof(CombinerValues, fogUsage), 4));
@@ -302,7 +298,7 @@ static void build_all(void)
 	CHECK(is_entry(&u, "uLightDirection[7]", offsetof(CombinerValues, lightDirection) + 7 * 16, 12));
 	CHECK(is_entry(&u, "uLightColor[5]", offsetof(CombinerValues, lightColor) + 5 * 16, 12));
 	/* every named one where its value sits, of its size, sent by its call */
-	CHECK(EXPECTS == 62);
+	CHECK(EXPECTS == 60);
 	for (i = 0; i < EXPECTS; ++i)
 		CHECK(is_entry(&u, s_expect[i].name, s_expect[i].offset, s_expect[i].bytes));
 	{
@@ -317,7 +313,7 @@ static void build_all(void)
 			sprintf(want, ";%s %d ", s_expect[i].call, LOC(s_expect[i].name));
 			CHECK(i == 0 ? strncmp(s_log, want + 1, strlen(want + 1)) == 0 : strstr(s_log, want) != NULL);
 		}
-		CHECK(count_calls() == 62 + 16 + 6);
+		CHECK(count_calls() == 60 + 16 + 6);
 	}
 	/* every table entry checked against the values' layout */
 	for (i = 0; i < u.count; ++i)
@@ -333,7 +329,7 @@ static void build_all(void)
 	/* what the values need, from the inputs, key and GL */
 	CHECK(s_needs.usesTexture && !s_needs.usesLOD && !s_needs.usesNoise);
 	CHECK(s_needs.usesTile0 && !s_needs.usesTile1 && s_needs.usesHwLighting);
-	CHECK(!s_needs.textureSize && s_needs.depthScale && !s_needs.clampOffset);
+	CHECK(!s_needs.clampOffset);
 	CHECK(s_needs.cycleType == 1 && !s_needs.isRect);
 }
 
@@ -346,7 +342,6 @@ static void build_some(void)
 	s_cycle = 2;
 	s_rect = 1;
 	memset(&s_info, 0, sizeof(s_info));
-	s_info.isGLES2 = 1;
 	s_info.isGLESX = 1;
 	s_info.noPerspective = 1;
 	gli_glsl_uniforms_build(&u, 7, BIT(G_GCI_TEXEL1_ALPHA) | BIT(G_GCI_LOD_FRACTION) | BIT(G_GCI_NOISE), 5, &s_info);
@@ -359,15 +354,14 @@ static void build_some(void)
 	CHECK(u.samplers[1].loc == 104 && u.samplers[1].unit == GLI_TU_MSTEX0);
 	CHECK(s_needs.usesTexture && s_needs.usesLOD && s_needs.usesNoise);
 	CHECK(!s_needs.usesTile0 && s_needs.usesTile1 && !s_needs.usesHwLighting);
-	CHECK(s_needs.textureSize && !s_needs.depthScale && s_needs.clampOffset);
+	CHECK(s_needs.clampOffset);
 	CHECK(s_needs.cycleType == 2 && s_needs.isRect);
 
 	/* GLES 3 with perspective: no clamp offset; GL ES without GLESX none */
 	memset(&u, 0, sizeof(u));
-	s_info.isGLES2 = 0;
 	s_info.noPerspective = 0;
 	gli_glsl_uniforms_build(&u, 7, 0, 5, &s_info);
-	CHECK(!s_needs.clampOffset && !s_needs.textureSize && s_needs.depthScale);
+	CHECK(!s_needs.clampOffset);
 	CHECK(!s_needs.usesTexture);
 	memset(&u, 0, sizeof(u));
 	s_info.isGLESX = 0;
@@ -475,7 +469,7 @@ static void program(void)
 	CHECK(p->ops->usesShade(p));
 	CHECK(!p->ops->usesLOD(p));
 	CHECK(!p->ops->usesHwLighting(p));
-	CHECK(p->ops->setTextureSize == NULL && p->ops->setEnableAlphaTest == NULL);
+	CHECK(p->ops->setEnableAlphaTest == NULL);
 
 	/* used through the cache */
 	reset();

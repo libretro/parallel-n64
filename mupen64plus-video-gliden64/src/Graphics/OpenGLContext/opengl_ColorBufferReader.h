@@ -17,7 +17,6 @@ extern "C" {
  * context's binding cache @_bindCache. */
 gli_cbr *gli_gl_cbr_new_buffer_storage(struct gli_tex *_texture, void *_bindCache);
 gli_cbr *gli_gl_cbr_new_pixel_buffer(struct gli_tex *_texture, void *_bindCache);
-gli_cbr *gli_gl_cbr_new_read_pixels(struct gli_tex *_texture);
 
 /* The depth copy's read-back buffer: a pixel buffer of @_bytes, bound
  * through @_bindCache; its reads are fenced, polled by ready */

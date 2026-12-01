@@ -209,32 +209,6 @@ gli_cbr *gli_gl_cbr_new_pixel_buffer(struct gli_tex *_texture, void *_bindCache)
 	return &r->base;
 }
 
-/* ---- glReadPixels, the last resort ---- */
-
-static const u8 *pixels_read(gli_cbr *_reader, const gli_cbr_read *_read, u32 *_heightOffset, u32 *_stride)
-{
-	/* no asynchronous copies here: into the reader's own memory */
-	glReadPixels(_read->x0, _read->y0, _reader->texture->width, _read->height,
-		(GLenum)_read->colorFormat, (GLenum)_read->colorType, _reader->pixelData);
-	*_heightOffset = 0;
-	*_stride = _reader->texture->width;
-	return _reader->pixelData;
-}
-
-static void pixels_nothing(gli_cbr *_reader)
-{
-	(void)_reader;
-}
-
-static const gli_cbr_ops pixels_ops = {
-	pixels_nothing, pixels_read, pixels_nothing, NULL, NULL, NULL
-};
-
-gli_cbr *gli_gl_cbr_new_read_pixels(struct gli_tex *_texture)
-{
-	return gli_cbr_new(sizeof(gli_cbr), &pixels_ops, _texture);
-}
-
 /* ---- the depth copy's read-back buffer (Graphics/PixelBuffer.h) ---- */
 
 typedef struct gl_prb

@@ -228,12 +228,6 @@ static void test_blit(void)
 	info.renderer = GLI_GL_ADRENO530;
 	gli_gl_blit_framebuffers(&objects, &p);
 	check(blit[0] == 10 && blit[4] == 20, "not on Adreno 530");
-
-	info.isGLES2 = 1;
-	blits = 0;
-	fbBinds = 0;
-	check(!gli_gl_blit_framebuffers(&objects, &p) && blits == 0 && fbBinds == 0, "none on GLES 2");
-	info.isGLES2 = 0;
 }
 
 static int same_formats(const gli_fb_formats *_a, const gli_fb_formats *_b)
@@ -247,7 +241,6 @@ static void test_formats(void)
 	gli_fb_formats got, want;
 
 	info.isGLESX = 0;
-	info.isGLES2 = 0;
 	got = unset; want = unset;
 	gli_gl_fb_formats(&info, &got);
 	gli_fb_formats_gl(&want, GLI_FB_GL, 0);
@@ -264,30 +257,6 @@ static void test_formats(void)
 	gli_gl_fb_formats(&info, &got);
 	gli_fb_formats_gl(&want, GLI_FB_GLES3, GLI_FB_ADRENO530);
 	check(same_formats(&got, &want), "Adreno 530's own");
-
-	info.isGLES2 = 1;
-	info.majorVersion = 2;
-	info.renderer = GLI_GL_OTHER;
-	extensions = "GL_OES_rgb8_rgba8";
-	got = unset; want = unset;
-	gli_gl_fb_formats(&info, &got);
-	gli_fb_formats_gl(&want, GLI_FB_GLES2, GLI_FB_OES_RGBA8);
-	check(same_formats(&got, &want), "GLES 2's with eight bit colour");
-	extensions = "GL_OES_depth_texture";
-	got = unset; want = unset;
-	gli_gl_fb_formats(&info, &got);
-	gli_fb_formats_gl(&want, GLI_FB_GLES2, GLI_FB_OES_DEPTH);
-	check(same_formats(&got, &want), "GLES 2's with depth textures");
-	extensions = "";
-	got = unset; want = unset;
-	gli_gl_fb_formats(&info, &got);
-	gli_fb_formats_gl(&want, GLI_FB_GLES2, 0);
-	check(same_formats(&got, &want), "GLES 2's bare");
-	got = unset;
-	gli_fb_formats_gl(&want, GLI_FB_GLES2, GLI_FB_OES_DEPTH | GLI_FB_OES_RGBA8);
-	extensions = "GL_OES_depth_texture GL_OES_rgb8_rgba8";
-	gli_gl_fb_formats(&info, &got);
-	check(same_formats(&got, &want), "GLES 2's with both");
 }
 
 int main(void)

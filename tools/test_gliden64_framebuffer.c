@@ -427,7 +427,6 @@ static void c_clear(void *_i, f32 _r, f32 _g, f32 _b, f32 _a)
 }
 static bool c_fb_error(const void *_i) { (void)_i; return fbError; }
 static void c_scissor(void *_i, s32 _x, s32 _y, s32 _w, s32 _h) { (void)_i; scissor[0] = _x; scissor[1] = _y; scissor[2] = _w; scissor[3] = _h; say("scissor"); }
-static u32 c_convert(const void *_i, u32 _f) { (void)_i; return _f + 1; }
 static void c_init_tex(void *_i, const gli_init_texture_params *_p) { (void)_i; texInit = *_p; say("init-tex"); }
 static void c_tex_params(void *_i, const gli_tex_parameters *_p) { (void)_i; texParams = *_p; say("tex-params"); }
 static void c_target(void *_i, const gli_fb_render_target *_p) { (void)_i; rtarget = *_p; say("render-target"); }
@@ -446,7 +445,6 @@ static void setup(void)
 	ops.clearColorBuffer = c_clear;
 	ops.isFramebufferError = c_fb_error;
 	ops.setScissor = c_scissor;
-	ops.convertInternalTextureFormat = c_convert;
 	ops.init2DTexture = c_init_tex;
 	ops.setTextureParameters = c_tex_params;
 	ops.addFrameBufferRenderTarget = c_target;
@@ -1912,7 +1910,7 @@ static void test_own_buffers(void)
 		&& eye->fb.m_pTexture->clampHeight == 240 && eye->fb.m_pTexture->frameBufferTexture == GLI_TEX_FB_ONE_SAMPLE
 		&& eye->fb.m_pTexture->width == 320 && eye->fb.m_pTexture->height == 240 && eye->fb.m_pTexture->realWidth == 630
 		&& eye->fb.m_pTexture->realHeight == 470 && eye->fb.m_pTexture->textureBytes == 630 * 470 * 4, "its texture as the buffer's, RGBA");
-	check(texInit.handle == eye->fb.m_pTexture->name && texInit.width == 630 && texInit.height == 470 && texInit.internalFormat == GLI_ICF_RGBA8 + 1
+	check(texInit.handle == eye->fb.m_pTexture->name && texInit.width == 630 && texInit.height == 470 && texInit.internalFormat == GLI_ICF_RGBA8
 		&& texInit.format == GLI_CF_RGBA && texInit.dataType == GLI_DT_UNSIGNED_BYTE && texInit.target == GLI_TT_TEXTURE_2D
 		&& texInit.data == NULL, "its texture made");
 	check(texParams.handle == eye->fb.m_pTexture->name && texParams.target == GLI_TT_TEXTURE_2D && texParams.minFilter == GLI_TP_FILTER_LINEAR
@@ -1957,7 +1955,7 @@ static void test_own_buffers(void)
 	check(res->fb.m_pTexture->format == G_IM_FMT_RGBA && res->fb.m_pTexture->clampS == 1 && res->fb.m_pTexture->clampT == 1
 		&& res->fb.m_pTexture->frameBufferTexture == GLI_TEX_FB_ONE_SAMPLE && res->fb.m_pTexture->realWidth == 630
 		&& res->fb.m_pTexture->realHeight == 470 && res->fb.m_pTexture->textureBytes == 630 * 470 * 4, "its texture");
-	check(texInit.width == 630 && texInit.internalFormat == GLI_ICF_RGBA8 + 1 && texParams.minFilter == GLI_TP_FILTER_NEAREST
+	check(texInit.width == 630 && texInit.internalFormat == GLI_ICF_RGBA8 && texParams.minFilter == GLI_TP_FILTER_NEAREST
 		&& texParams.magFilter == GLI_TP_FILTER_NEAREST && rtarget.bufferHandle == res->fb.m_FBO, "nearest, attached");
 	clear_log();
 	copiesMade = 0;

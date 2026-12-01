@@ -12,20 +12,6 @@
 
 void gli_fb_formats_gl(gli_fb_formats *_f, u32 _api, u32 _flags)
 {
-	if (_api == GLI_FB_GLES2) {
-		/* no depth image, no LUTs: they stay unset */
-		SET(monochrome, GLI_ICF_RGB, GLI_CF_RED_GREEN_BLUE, GLI_DT_UNSIGNED_SHORT_5_6_5, 2);
-		if (_flags & GLI_FB_OES_DEPTH)
-			SET(depth, GLI_ICF_DEPTH_COMPONENT, GLI_CF_DEPTH, GLI_DT_UNSIGNED_INT, 4);
-		else
-			SET(depth, GLI_ICF_DEPTH16, GLI_CF_DEPTH, GLI_DT_UNSIGNED_INT, 2);
-		if (_flags & GLI_FB_OES_RGBA8)
-			SET(color, GLI_ICF_RGBA, GLI_CF_RGBA, GLI_DT_UNSIGNED_BYTE, 4);
-		else
-			SET(color, GLI_ICF_RGB, GLI_CF_RED_GREEN_BLUE, GLI_DT_UNSIGNED_SHORT_5_6_5, 2);
-		SET(noise, GLI_ICF_LUMINANCE, GLI_CF_LUMINANCE, GLI_DT_UNSIGNED_BYTE, 1);
-		return;
-	}
 	if (_api == GLI_FB_GLES3 && (_flags & GLI_FB_ADRENO530))
 		SET(color, GLI_ICF_RGBA32F, GLI_CF_RGBA, GLI_DT_FLOAT, 16);
 	else

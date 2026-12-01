@@ -114,7 +114,6 @@ static void fake_set(void *_i, const gli_tex_parameters *_p) { (void)_i; lastPar
 static void fake_bind(void *_i, const gli_bind_texture_params *_p) { (void)_i; (void)_p; }
 static void fake_unpack(void *_i, s32 _a) { (void)_i; (void)_a; }
 static s32 fake_get_unpack(const void *_i) { (void)_i; return 4; }
-static u32 fake_convert(const void *_i, u32 _f) { (void)_i; return _f; }
 static bool fake_error(const void *_i) { (void)_i; return 0; }
 
 static gli_context_ops ops;
@@ -131,7 +130,6 @@ static void reset_backend(void)
 	ops.bindTexture = fake_bind;
 	ops.setTextureUnpackAlignment = fake_unpack;
 	ops.getTextureUnpackAlignment = fake_get_unpack;
-	ops.convertInternalTextureFormat = fake_convert;
 	ops.isError = fake_error;
 	gli_ctx.ops = &ops;
 	{

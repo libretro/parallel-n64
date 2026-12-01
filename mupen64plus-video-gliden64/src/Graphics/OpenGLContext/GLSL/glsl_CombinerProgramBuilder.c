@@ -33,18 +33,6 @@
 
 /*---------------The shaders' lines-------------*/
 
-static const char *const vh_gles2[] = {
-	"#version 100			\n"
-	"#if (__VERSION__ > 120)	\n"
-	"# define IN in				\n"
-	"# define OUT out			\n"
-	"#else						\n"
-	"# define IN attribute		\n"
-	"# define OUT varying		\n"
-	"#endif // __VERSION		\n",
-	NULL
-};
-
 static const char *const vs_textured_triangle[] = {
 	"IN highp vec4 aPosition;							\n"
 	"IN lowp vec4 aColor;								\n"
@@ -196,33 +184,6 @@ static const char *const vs_end_zcoord[] = {
 	"  vZCoord = gl_Position.z / gl_Position.w;	\n"
 	"  if (uClampMode > 0)	\n"
 	"    gl_Position.z = 0.0;	\n",
-	NULL
-};
-
-static const char *const fh_gles2_version[] = {
-	"#version 100 \n",
-	NULL
-};
-
-static const char *const fh_gles2_lod[] = {
-	"#extension GL_EXT_shader_texture_lod : enable \n"
-	"#extension GL_OES_standard_derivatives : enable \n",
-	NULL
-};
-
-static const char *const fh_gles2[] = {
-	"#if (__VERSION__ > 120)		\n"
-	"# define IN in					\n"
-	"# define OUT out				\n"
-	"# define texture2D texture		\n"
-	"#else							\n"
-	"# define IN varying			\n"
-	"# define OUT					\n"
-	"#ifndef GL_FRAGMENT_PRECISION_HIGH \n"
-	"precision mediump float;		\n"
-	"# define highp mediump			\n"
-	"#endif							\n"
-	"#endif // __VERSION __			\n",
 	NULL
 };
 
@@ -388,11 +349,6 @@ static const char *const vars_gl[] = {
 
 static const char *const vars_depth_compare[] = {
 	"uniform lowp int uEnableDepthCompare;	\n",
-	NULL
-};
-
-static const char *const vars_gles2[] = {
-	"lowp int nCurrentTile;			\n",
 	NULL
 };
 
@@ -676,20 +632,6 @@ static const char *const h_yuv[] = {
 	NULL
 };
 
-static const char *const h_gles2_filter[] = {
-	"uniform lowp int uTextureFilterMode;								\n"
-	"lowp vec4 readTex(in sampler2D tex, in highp vec2 texCoord, in lowp int fbMonochrome, in lowp int fbFixedAlpha);	\n",
-	NULL
-};
-
-static const char *const h_gles2_yuv[] = {
-	"uniform lowp ivec2 uTextureFormat;									\n"
-	"uniform lowp int uTextureConvert;									\n"
-	"uniform mediump ivec4 uConvertParams;								\n"
-	"lowp vec4 YUV_Convert(in sampler2D tex, in highp vec2 texCoord, in lowp int convert, in lowp int format, in lowp vec4 prev);	\n",
-	NULL
-};
-
 static const char *const h_read_tex_copy[] = {
 	"#define READ_TEX(name, tex, texCoord, fbMonochrome, fbFixedAlpha)	\\\n"
 	"  {																\\\n"
@@ -708,11 +650,6 @@ static const char *const h_read_tex_copy[] = {
 	"  }																\\\n"
 	"  if (fbFixedAlpha == 1) name.a = 0.825;							\\\n"
 	"  }																\n",
-	NULL
-};
-
-static const char *const h_read_tex_copy_gles2[] = {
-	"lowp vec4 readTex(in sampler2D tex, in highp vec2 texCoord, in lowp int fbMonochrome, in lowp int fbFixedAlpha);	\n",
 	NULL
 };
 
@@ -759,12 +696,6 @@ static const char *const read_tex_mipmap[] = {
 	NULL
 };
 
-static const char *const read_tex_copy_gles2[] = {
-	"  nCurrentTile = 0; \n"
-	"  lowp vec4 readtex0 = readTex(uTex0, vTexCoord0, uFbMonochrome[0], uFbFixedAlpha[0]);		\n",
-	NULL
-};
-
 static const char *const read_tex_copy_ms[] = {
 	"  lowp vec4 readtex0;																	\n"
 	"  if (uMSTexEnabled[0] == 0) {															\n"
@@ -776,22 +707,6 @@ static const char *const read_tex_copy_ms[] = {
 static const char *const read_tex_copy[] = {
 	"  lowp vec4 readtex0;																	\n"
 	"  READ_TEX(readtex0, uTex0, vTexCoord0, uFbMonochrome[0], uFbFixedAlpha[0])			\n",
-	NULL
-};
-
-static const char *const read_tex0_gles2[] = {
-	"  nCurrentTile = 0; \n",
-	NULL
-};
-
-static const char *const read_tex0_gles2_bilerp[] = {
-	"  lowp vec4 readtex0 = readTex(uTex0, vTexCoord0, uFbMonochrome[0], uFbFixedAlpha[0]);		\n",
-	NULL
-};
-
-static const char *const read_tex0_gles2_yuv[] = {
-	"  lowp vec4 tmpTex = vec4(0.0);																\n"
-	"  lowp vec4 readtex0 = YUV_Convert(uTex0, vTexCoord0, 0, uTextureFormat[0], tmpTex);			\n",
 	NULL
 };
 
@@ -812,21 +727,6 @@ static const char *const read_tex0_ms[] = {
 static const char *const read_tex0[] = {
 	"  lowp vec4 readtex0;																		\n"
 	"  READ_TEX(readtex0, uTex0, vTexCoord0, uFbMonochrome[0], uFbFixedAlpha[0])				\n",
-	NULL
-};
-
-static const char *const read_tex1_gles2[] = {
-	"  nCurrentTile = 1; \n",
-	NULL
-};
-
-static const char *const read_tex1_gles2_bilerp[] = {
-	"  lowp vec4 readtex1 = readTex(uTex1, vTexCoord1, uFbMonochrome[1], uFbFixedAlpha[1]);				\n",
-	NULL
-};
-
-static const char *const read_tex1_gles2_yuv[] = {
-	"  lowp vec4 readtex1 = YUV_Convert(uTex1, vTexCoord1, uTextureConvert, uTextureFormat[1], readtex0);	\n",
 	NULL
 };
 
@@ -903,13 +803,6 @@ static const char *const render_target[] = {
 	NULL
 };
 
-static const char *const main_end_gles2[] = {
-	"  gl_FragColor = fragColor; \n"
-	"} \n"
-	"\n",
-	NULL
-};
-
 static const char *const main_end[] = {
 	"} \n"
 	"\n",
@@ -966,79 +859,6 @@ static const char *const write_depth[] = {
 	"  if (uDepthSource != 0) return uPrimDepth;												\n"
 	"  return clamp((gl_FragCoord.z * 2.0 - 1.0) * uDepthScale.s + uDepthScale.t, 0.0, 1.0);	\n"
 	"}																							\n",
-	NULL
-};
-
-static const char *const mipmap_gles2_fake[] = {
-	"uniform lowp int uMaxTile;			\n"
-	"uniform mediump float uMinLod;		\n"
-	"														\n"
-	"mediump float mipmap(out lowp vec4 readtex0, out lowp vec4 readtex1) {	\n"
-	"  readtex0 = texture2D(uTex0, vTexCoord0);				\n"
-	"  readtex1 = texture2D(uTex1, vTexCoord1);				\n"
-	"  if (uMaxTile == 0) return 1.0;						\n"
-	"  return uMinLod;										\n"
-	"}														\n",
-	NULL
-};
-
-static const char *const mipmap_gles2[] = {
-	"uniform lowp int uEnableLod;		\n"
-	"uniform mediump float uMinLod;		\n"
-	"uniform lowp int uMaxTile;			\n"
-	"uniform lowp int uTextureDetail;	\n"
-	"														\n"
-	"mediump float mipmap(out lowp vec4 readtex0, out lowp vec4 readtex1) {	\n"
-	"  readtex0 = texture2D(uTex0, vTexCoord0);				\n"
-	"  readtex1 = texture2DLodEXT(uTex1, vTexCoord1, 0.0);		\n"
-	"														\n"
-	"  mediump float fMaxTile = float(uMaxTile);			\n"
-	"  mediump vec2 dx = abs(dFdx(vLodTexCoord));			\n"
-	"  dx *= uScreenScale;									\n"
-	"  mediump float lod = max(dx.x, dx.y);					\n",
-	"  bool magnify = lod < 1.0;							\n"
-	"  mediump float lod_tile = magnify ? 0.0 : floor(log2(floor(lod))); \n"
-	"  bool distant = lod > 128.0 || lod_tile >= fMaxTile;	\n"
-	"  mediump float lod_frac = fract(lod/pow(2.0, lod_tile));	\n"
-	"  if (magnify) lod_frac = max(lod_frac, uMinLod);		\n"
-	"  if (uTextureDetail == 0)	{							\n"
-	"    if (distant) lod_frac = 1.0;						\n"
-	"    else if (magnify) lod_frac = 0.0;					\n"
-	"  }													\n"
-	"  if (magnify && (uTextureDetail == 1 || uTextureDetail == 3))			\n",
-	"      lod_frac = 1.0 - lod_frac;						\n"
-	"  if (uMaxTile == 0) {									\n"
-	"    if (uEnableLod != 0 && uTextureDetail < 2)	\n"
-	"      readtex1 = readtex0;								\n"
-	"    return lod_frac;									\n"
-	"  }													\n"
-	"  if (uEnableLod == 0) return lod_frac;				\n"
-	"														\n"
-	"  lod_tile = min(lod_tile, fMaxTile);					\n"
-	"  lowp float lod_tile_m1 = max(0.0, lod_tile - 1.0);	\n"
-	"  lowp vec4 lodT = texture2DLodEXT(uTex1, vTexCoord1, lod_tile);	\n"
-	"  lowp vec4 lodT_m1 = texture2DLodEXT(uTex1, vTexCoord1, lod_tile_m1);	\n",
-	"  lowp vec4 lodT_p1 = texture2DLodEXT(uTex1, vTexCoord1, lod_tile + 1.0);	\n"
-	"  if (lod_tile < 1.0) {								\n"
-	"    if (magnify) {									\n"
-	"      if (uTextureDetail == 0) readtex1 = readtex0;	\n"
-	"    } else {											\n"
-	"      if (uTextureDetail > 1) {				\n"
-	"        readtex0 = lodT;								\n"
-	"        readtex1 = lodT_p1;							\n"
-	"      }												\n"
-	"    }													\n"
-	"  } else {												\n"
-	"    if (uTextureDetail > 1) {							\n"
-	"      readtex0 = lodT;									\n"
-	"      readtex1 = lodT_p1;								\n"
-	"    } else {											\n",
-	"      readtex0 = lodT_m1;								\n"
-	"      readtex1 = lodT;									\n"
-	"    }													\n"
-	"  }													\n"
-	"  return lod_frac;										\n"
-	"}														\n",
 	NULL
 };
 
@@ -1172,88 +992,6 @@ static const char *const calc_light[] = {
 	NULL
 };
 
-static const char *const readtex_gles2_yuv[] = {
-	"lowp vec4 YUV_Convert(in sampler2D tex, in highp vec2 texCoord, in lowp int convert, in lowp int format, in lowp vec4 prev)	\n"
-	"{																	\n"
-	"  lowp vec4 texColor;												\n"
-	"  if (convert != 0) texColor = prev;								\n"
-	"  else texColor = texture2D(tex, texCoord);						\n"
-	"  mediump ivec4 icolor = ivec4(texColor*255.0);					\n"
-	"  if (format == 1)													\n"
-	"    icolor.rg -= 128;												\n"
-	"  mediump ivec4 iconvert;											\n"
-	"  iconvert.r = icolor.b + (uConvertParams[0]*icolor.g + 128)/256;	\n",
-	"  iconvert.g = icolor.b + (uConvertParams[1]*icolor.r + uConvertParams[2]*icolor.g + 128)/256;	\n"
-	"  iconvert.b = icolor.b + (uConvertParams[3]*icolor.r + 128)/256;	\n"
-	"  iconvert.a = icolor.b;											\n"
-	"  return vec4(iconvert)/255.0;										\n"
-	"  }																\n",
-	NULL
-};
-
-static const char *const readtex_gles2_3point[] = {
-	"uniform mediump vec2 uTextureSize[2];										\n"
-	"#define TEX_OFFSET(off) texture2D(tex, texCoord - (off)/texSize)			\n"
-	"lowp vec4 TextureFilter(in sampler2D tex, in highp vec2 texCoord)		\n"
-	"{																			\n"
-	"  mediump vec2 texSize;													\n"
-	"  if (nCurrentTile == 0)													\n"
-	"    texSize = uTextureSize[0];												\n"
-	"  else																		\n"
-	"    texSize = uTextureSize[1];												\n"
-	"  mediump vec2 offset = fract(texCoord*texSize - vec2(0.5));				\n"
-	"  offset -= step(1.0, offset.x + offset.y);								\n",
-	"  lowp vec4 c0 = TEX_OFFSET(offset);										\n"
-	"  lowp vec4 c1 = TEX_OFFSET(vec2(offset.x - sign(offset.x), offset.y));	\n"
-	"  lowp vec4 c2 = TEX_OFFSET(vec2(offset.x, offset.y - sign(offset.y)));	\n"
-	"  return c0 + abs(offset.x)*(c1-c0) + abs(offset.y)*(c2-c0);				\n"
-	"}																			\n",
-	NULL
-};
-
-static const char *const readtex_gles2_bilinear[] = {
-	"uniform mediump vec2 uTextureSize[2];										\n"
-	"#define TEX_OFFSET(off) texture2D(tex, texCoord - (off)/texSize)			\n"
-	"lowp vec4 TextureFilter(in sampler2D tex, in highp vec2 texCoord)		\n"
-	"{																			\n"
-	"  mediump vec2 texSize;													\n"
-	"  if (nCurrentTile == 0)													\n"
-	"    texSize = uTextureSize[0];												\n"
-	"  else																		\n"
-	"    texSize = uTextureSize[1];												\n"
-	"  mediump vec2 offset = fract(texCoord*texSize - vec2(0.5));				\n"
-	"  offset -= step(1.0, offset.x + offset.y);								\n",
-	"  lowp vec4 zero = vec4(0.0);												\n"
-	"																			\n"
-	"  lowp vec4 p0q0 = TEX_OFFSET(offset);										\n"
-	"  lowp vec4 p1q0 = TEX_OFFSET(vec2(offset.x - sign(offset.x), offset.y));	\n"
-	"																			\n"
-	"  lowp vec4 p0q1 = TEX_OFFSET(vec2(offset.x, offset.y - sign(offset.y)));	\n"
-	"  lowp vec4 p1q1 = TEX_OFFSET(vec2(offset.x - sign(offset.x), offset.y - sign(offset.y)));\n"
-	"																			\n"
-	"  mediump vec2 interpolationFactor = abs(offset);							\n",
-	"  lowp vec4 pInterp_q0 = mix( p0q0, p1q0, interpolationFactor.x ); 		\n"
-	"  lowp vec4 pInterp_q1 = mix( p0q1, p1q1, interpolationFactor.x ); 		\n"
-	"  return mix( pInterp_q0, pInterp_q1, interpolationFactor.y ); 			\n"
-	"}																			\n",
-	NULL
-};
-
-static const char *const readtex_gles2[] = {
-	"lowp vec4 readTex(in sampler2D tex, in highp vec2 texCoord, in lowp int fbMonochrome, in lowp int fbFixedAlpha)	\n"
-	"{																			\n"
-	"  lowp vec4 texColor;														\n"
-	"  if (uTextureFilterMode == 0) texColor = texture2D(tex, texCoord);		\n"
-	"  else texColor = TextureFilter(tex, texCoord);							\n"
-	"  if (fbMonochrome == 1) texColor = vec4(texColor.r);						\n"
-	"  else if (fbMonochrome == 2) 												\n"
-	"    texColor.rgb = vec3(dot(vec3(0.2126, 0.7152, 0.0722), texColor.rgb));	\n",
-	"  if (fbFixedAlpha == 1) texColor.a = 0.825;								\n"
-	"  return texColor;															\n"
-	"}																			\n",
-	NULL
-};
-
 static const char *const readtex_ms[] = {
 	"uniform lowp int uMSAASamples;												\n"
 	"lowp vec4 sampleMS(in lowp sampler2DMS mstex, in mediump ivec2 ipos)		\n"
@@ -1281,19 +1019,6 @@ static const char *const readtex_ms[] = {
 	"    texColor.rgb = vec3(dot(vec3(0.2126, 0.7152, 0.0722), texColor.rgb));	\n"
 	"    texColor.a = 0.0;														\n"
 	"  }																		\n"
-	"  if (fbFixedAlpha == 1) texColor.a = 0.825;								\n"
-	"  return texColor;															\n"
-	"}																			\n",
-	NULL
-};
-
-static const char *const readtex_copy_gles2[] = {
-	"lowp vec4 readTex(in sampler2D tex, in highp vec2 texCoord, in lowp int fbMonochrome, in lowp int fbFixedAlpha)	\n"
-	"{																			\n"
-	"  lowp vec4 texColor = texture2D(tex, texCoord);							\n"
-	"  if (fbMonochrome == 1) texColor = vec4(texColor.r);						\n"
-	"  else if (fbMonochrome == 2) 												\n"
-	"    texColor.rgb = vec3(dot(vec3(0.2126, 0.7152, 0.0722), texColor.rgb));	\n"
 	"  if (fbFixedAlpha == 1) texColor.a = 0.825;								\n"
 	"  return texColor;															\n"
 	"}																			\n",
@@ -1406,19 +1131,6 @@ static const char *const depth_render_fetch[] = {
 
 static const char *const depth_render_end[] = {
 	"  return true;											\n"
-	"}														\n",
-	NULL
-};
-
-static const char *const noise_gles2[] = {
-	"uniform sampler2D uTexNoise;							\n"
-	"uniform mediump vec2 uNoiseOffset;						\n"
-	"lowp float snoise()									\n"
-	"{														\n"
-	"  mediump vec2 texSize = vec2(" NOISE_STR(NOISE_TEX_WIDTH) ".0, " NOISE_STR(NOISE_TEX_HEIGHT) ".0);\n"
-	"  mediump vec2 p = gl_FragCoord.xy/uScreenScale - uNoiseOffset;\n"
-	"  p += texSize * vec2(lessThan(p, vec2(0.0)));\n"
-	"  return texture2D(uTexNoise, fract(p/texSize)).r;\n"
 	"}														\n",
 	NULL
 };
@@ -1544,16 +1256,14 @@ struct gli_glsl_builder
  * noperspective it stays with perspective */
 static const char *shade_interpolation(const gli_gl_info *_info)
 {
-	if (_info->isGLES2 || (_info->isGLESX && !_info->noPerspective))
+	if (_info->isGLESX && !_info->noPerspective)
 		return "# define SHADE\n";
 	return "# define SHADE noperspective\n";
 }
 
 static void make_vertex_header(gli_glsl_header *_h, const gli_gl_info *_info)
 {
-	if (_info->isGLES2) {
-		header_lines(_h, vh_gles2);
-	} else if (_info->isGLESX) {
+	if (_info->isGLESX) {
 		header_version(_h, _info, "es");
 		header_put(_h, "# define IN in\n# define OUT out\n");
 		if (_info->noPerspective)
@@ -1581,12 +1291,7 @@ static void make_fragment_header(gli_glsl_header *_h, const gli_gl_info *_info)
 		"layout(pixel_interlock_ordered) in;\n";
 	static const char fetch[] = "#extension GL_EXT_shader_framebuffer_fetch : enable\n";
 	static const char defines[] = "# define IN in\n# define OUT out\n# define texture2D texture\n";
-	if (_info->isGLES2) {
-		header_lines(_h, fh_gles2_version);
-		if (config.generalEmulation.enableLOD)
-			header_lines(_h, fh_gles2_lod);
-		header_lines(_h, fh_gles2);
-	} else if (_info->isGLESX) {
+	if (_info->isGLESX) {
 		header_version(_h, _info, "es");
 		if (_info->noPerspective)
 			header_put(_h, "#extension GL_NV_shader_noperspective_interpolation : enable\n");
@@ -1642,9 +1347,9 @@ static void put_blender2(gli_glsl_text *_t)
 	put_lines(_t, blender_end);
 }
 
-static void put_call_dither(gli_glsl_text *_t, const gli_gl_info *_info)
+static void put_call_dither(gli_glsl_text *_t)
 {
-	if (!_info->isGLES2 && config.generalEmulation.enableNoise != 0)
+	if (config.generalEmulation.enableNoise != 0)
 		put_lines(_t, call_dither);
 }
 
@@ -1653,12 +1358,9 @@ static void put_tex_vars(gli_glsl_text *_t, const gli_gl_info *_info)
 	put_lines(_t, tex_vars);
 	if (config.generalEmulation.enableLegacyBlending == 0)
 		put_lines(_t, vars_blend_mux);
-	if (!_info->isGLES2) {
-		put_lines(_t, vars_gl);
-		if (config.frameBufferEmulation.N64DepthCompare != 0)
-			put_lines(_t, vars_depth_compare);
-	} else
-		put_lines(_t, vars_gles2);
+	put_lines(_t, vars_gl);
+	if (config.frameBufferEmulation.N64DepthCompare != 0)
+		put_lines(_t, vars_depth_compare);
 	if (config.video.multisampling > 0)
 		put_lines(_t, tex_vars_ms);
 	put_lines(_t, tex_vars_in);
@@ -1675,12 +1377,9 @@ static void put_notex_vars(gli_glsl_text *_t, const gli_gl_info *_info)
 		put_lines(_t, notex_vars_fog_usage);
 	else
 		put_lines(_t, vars_blend_mux);
-	if (!_info->isGLES2) {
-		put_lines(_t, vars_gl);
-		if (config.frameBufferEmulation.N64DepthCompare != 0)
-			put_lines(_t, vars_depth_compare);
-	} else
-		put_lines(_t, vars_gles2);
+	put_lines(_t, vars_gl);
+	if (config.frameBufferEmulation.N64DepthCompare != 0)
+		put_lines(_t, vars_depth_compare);
 	put_lines(_t, notex_vars_in);
 	if (config.frameBufferEmulation.N64DepthCompare != 0 && _info->ext_fetch)
 		put_lines(_t, vars_fetch_out);
@@ -1690,8 +1389,6 @@ static void put_notex_vars(gli_glsl_text *_t, const gli_gl_info *_info)
 
 static void put_h_write_depth(gli_glsl_text *_t, const gli_gl_info *_info)
 {
-	if (_info->isGLES2)
-		return;
 	if (_info->isGLESX && _info->noPerspective)
 		put_lines(_t, h_write_depth_nopersp);
 	put_lines(_t, h_write_depth);
@@ -1699,14 +1396,14 @@ static void put_h_write_depth(gli_glsl_text *_t, const gli_gl_info *_info)
 
 static void put_h_read_ms_tex(gli_glsl_builder *_b, gli_glsl_text *_t)
 {
-	if (!_b->info->isGLES2 && config.video.multisampling > 0 &&
+	if (config.video.multisampling > 0 &&
 		(_b->cycleType == G_CYC_COPY || TEXTURE_FILTERING(_b)))
 		put_lines(_t, h_read_ms_tex);
 }
 
-static void put_h_dither(gli_glsl_text *_t, const gli_gl_info *_info)
+static void put_h_dither(gli_glsl_text *_t)
 {
-	if (!_info->isGLES2 && config.generalEmulation.enableNoise != 0)
+	if (config.generalEmulation.enableNoise != 0)
 		put_lines(_t, h_dither);
 }
 
@@ -1721,51 +1418,41 @@ static void put_h_depth_compare(gli_glsl_text *_t, const gli_gl_info *_info)
 
 static void put_h_read_tex(gli_glsl_builder *_b, gli_glsl_text *_t)
 {
-	if (!_b->info->isGLES2) {
-		if (TEXTURE_FILTERING(_b)) {
-			put_lines(_t, h_filter_mode);
-			switch (config.texture.bilinearMode + config.texture.enableHalosRemoval * 2) {
-			case BILINEAR_3POINT:
-				/* 3 point texture filtering.
-				 * Original author: ArthurCarvalho
-				 * GLSL implementation: twinaphex, mupen64plus-libretro project. */
-				put_lines(_t, h_filter_3point);
-				break;
-			case BILINEAR_STANDARD:
-				put_lines(_t, h_filter_standard);
-				break;
-			case BILINEAR_3POINT_WITH_COLOR_BLEEDING:
-				put_lines(_t, h_filter_3point_bleed);
-				break;
-			case BILINEAR_STANDARD_WITH_COLOR_BLEEDING_AND_PREMULTIPLIED_ALPHA:
-				put_lines(_t, h_filter_standard_bleed);
-				break;
-			}
-			put_lines(_t, h_read_tex);
+	if (TEXTURE_FILTERING(_b)) {
+		put_lines(_t, h_filter_mode);
+		switch (config.texture.bilinearMode + config.texture.enableHalosRemoval * 2) {
+		case BILINEAR_3POINT:
+			/* 3 point texture filtering.
+			 * Original author: ArthurCarvalho
+			 * GLSL implementation: twinaphex, mupen64plus-libretro project. */
+			put_lines(_t, h_filter_3point);
+			break;
+		case BILINEAR_STANDARD:
+			put_lines(_t, h_filter_standard);
+			break;
+		case BILINEAR_3POINT_WITH_COLOR_BLEEDING:
+			put_lines(_t, h_filter_3point_bleed);
+			break;
+		case BILINEAR_STANDARD_WITH_COLOR_BLEEDING_AND_PREMULTIPLIED_ALPHA:
+			put_lines(_t, h_filter_standard_bleed);
+			break;
 		}
-		if (YUV_CONVERSION(_b))
-			put_lines(_t, h_yuv);
-	} else {
-		if (TEXTURE_FILTERING(_b))
-			put_lines(_t, h_gles2_filter);
-		if (YUV_CONVERSION(_b))
-			put_lines(_t, h_gles2_yuv);
+		put_lines(_t, h_read_tex);
 	}
+	if (YUV_CONVERSION(_b))
+		put_lines(_t, h_yuv);
 }
 
-static void put_main(gli_glsl_text *_t, const gli_gl_info *_info, bool _twoCycles)
+static void put_main(gli_glsl_text *_t, bool _twoCycles)
 {
 	put_lines(_t, main_begin);
-	if (!_info->isGLES2)
-		put_lines(_t, _twoCycles ? main2_depth : main_depth);
+	put_lines(_t, _twoCycles ? main2_depth : main_depth);
 	put_lines(_t, _twoCycles ? main2_vars : main_vars);
 }
 
-static void put_read_tex_copy(gli_glsl_text *_t, const gli_gl_info *_info)
+static void put_read_tex_copy(gli_glsl_text *_t)
 {
-	if (_info->isGLES2)
-		put_lines(_t, read_tex_copy_gles2);
-	else if (config.video.multisampling > 0)
+	if (config.video.multisampling > 0)
 		put_lines(_t, read_tex_copy_ms);
 	else
 		put_lines(_t, read_tex_copy);
@@ -1773,10 +1460,7 @@ static void put_read_tex_copy(gli_glsl_text *_t, const gli_gl_info *_info)
 
 static void put_read_tex0(gli_glsl_builder *_b, gli_glsl_text *_t)
 {
-	if (_b->info->isGLES2) {
-		put_lines(_t, read_tex0_gles2);
-		put_lines(_t, BILERP0(_b) ? read_tex0_gles2_bilerp : read_tex0_gles2_yuv);
-	} else if (!BILERP0(_b))
+	if (!BILERP0(_b))
 		put_lines(_t, read_tex0_yuv);
 	else
 		put_lines(_t, config.video.multisampling > 0 ? read_tex0_ms : read_tex0);
@@ -1784,10 +1468,7 @@ static void put_read_tex0(gli_glsl_builder *_b, gli_glsl_text *_t)
 
 static void put_read_tex1(gli_glsl_builder *_b, gli_glsl_text *_t)
 {
-	if (_b->info->isGLES2) {
-		put_lines(_t, read_tex1_gles2);
-		put_lines(_t, BILERP1(_b) ? read_tex1_gles2_bilerp : read_tex1_gles2_yuv);
-	} else if (!BILERP1(_b))
+	if (!BILERP1(_b))
 		put_lines(_t, read_tex1_yuv);
 	else
 		put_lines(_t, config.video.multisampling > 0 ? read_tex1_ms : read_tex1);
@@ -1816,18 +1497,16 @@ static void put_call_n64_depth(gli_glsl_text *_t, const gli_gl_info *_info)
 	put_lines(_t, n64_depth_discard);
 }
 
-static void put_noise(gli_glsl_text *_t, const gli_gl_info *_info)
+static void put_noise(gli_glsl_text *_t)
 {
 	if (config.generalEmulation.enableNoise == 0)
 		put_lines(_t, noise_dummy);
 	else
-		put_lines(_t, _info->isGLES2 ? noise_gles2 : noise);
+		put_lines(_t, noise);
 }
 
 static void put_write_depth(gli_glsl_text *_t, const gli_gl_info *_info)
 {
-	if (_info->isGLES2)
-		return;
 	if (config.generalEmulation.enableFragmentDepthWrite == 0 &&
 		config.frameBufferEmulation.N64DepthCompare == 0)
 		put_lines(_t, write_depth_dummy);
@@ -1845,11 +1524,9 @@ static void put_write_depth(gli_glsl_text *_t, const gli_gl_info *_info)
 		put_lines(_t, write_depth);
 }
 
-static void put_mipmap(gli_glsl_text *_t, const gli_gl_info *_info)
+static void put_mipmap(gli_glsl_text *_t)
 {
-	if (_info->isGLES2)
-		put_lines(_t, config.generalEmulation.enableLOD == 0 ? mipmap_gles2_fake : mipmap_gles2);
-	else if (config.generalEmulation.enableLOD == 0)
+	if (config.generalEmulation.enableLOD == 0)
 		put_lines(_t, mipmap_fake);
 	else {
 		put_lines(_t, config.texture.bilinearMode == BILINEAR_3POINT ? mipmap_3point : mipmap_fetch);
@@ -1859,24 +1536,13 @@ static void put_mipmap(gli_glsl_text *_t, const gli_gl_info *_info)
 
 static void put_readtex(gli_glsl_builder *_b, gli_glsl_text *_t)
 {
-	if (_b->info->isGLES2) {
-		if (YUV_CONVERSION(_b))
-			put_lines(_t, readtex_gles2_yuv);
-		if (TEXTURE_FILTERING(_b)) {
-			/* 3 point or bilinear filtering */
-			put_lines(_t, config.texture.bilinearMode == BILINEAR_3POINT ? readtex_gles2_3point :
-				readtex_gles2_bilinear);
-			put_lines(_t, readtex_gles2);
-		}
-	} else if (config.video.multisampling > 0 && TEXTURE_FILTERING(_b))
+	if (config.video.multisampling > 0 && TEXTURE_FILTERING(_b))
 		put_lines(_t, readtex_ms);
 }
 
-static void put_readtex_copy(gli_glsl_text *_t, const gli_gl_info *_info)
+static void put_readtex_copy(gli_glsl_text *_t)
 {
-	if (_info->isGLES2)
-		put_lines(_t, readtex_copy_gles2);
-	else if (config.video.multisampling > 0)
+	if (config.video.multisampling > 0)
 		put_lines(_t, readtex_ms);
 }
 
@@ -2080,7 +1746,7 @@ static u32 compile_combiner(gli_glsl_builder *_b, u64 _key, Combiner *_color, Co
 		put(t, "  lowp vec4 clampedColor = clamp(cmbRes, 0.0, 1.0);\n");
 
 	if (cycleType <= G_CYC_2CYCLE)
-		put_call_dither(t, _b->info);
+		put_call_dither(t);
 
 	if (config.generalEmulation.enableLegacyBlending == 0) {
 		if (cycleType <= G_CYC_2CYCLE)
@@ -2114,7 +1780,7 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 			put(t, "uniform lowp ivec4 uBlendMux2;\nuniform lowp int uForceBlendCycle2;\n");
 
 		if (cycleType <= G_CYC_2CYCLE)
-			put_h_dither(t, info);
+			put_h_dither(t);
 		put_lines(t, h_noise);
 		put_h_write_depth(t, info);
 		put_h_depth_compare(t, info);
@@ -2124,7 +1790,7 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 		else if (cycleType < G_CYC_COPY)
 			put_h_read_tex(_b, t);
 		else
-			put_lines(t, info->isGLES2 ? h_read_tex_copy_gles2 : h_read_tex_copy);
+			put_lines(t, h_read_tex_copy);
 	} else {
 		put_notex_vars(t, info);
 
@@ -2132,7 +1798,7 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 			put(t, "uniform lowp ivec4 uBlendMux2;\nuniform lowp int uForceBlendCycle2;\n");
 
 		if (cycleType <= G_CYC_2CYCLE)
-			put_h_dither(t, info);
+			put_h_dither(t);
 		put_lines(t, h_noise);
 		put_h_write_depth(t, info);
 		put_h_depth_compare(t, info);
@@ -2145,7 +1811,7 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 		put(t, _uberDeclarations);
 
 	/* Write body */
-	put_main(t, info, cycleType == G_CYC_2CYCLE);
+	put_main(t, cycleType == G_CYC_2CYCLE);
 
 	if (cycleType <= G_CYC_2CYCLE && config.generalEmulation.enableLegacyBlending == 0)
 		put_lines(t, blend_mux);
@@ -2161,7 +1827,7 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 			if (gli_inputs_tile(_inputs, 1))
 				put_read_tex1(_b, t);
 		} else
-			put_read_tex_copy(t, info);
+			put_read_tex_copy(t);
 	}
 
 	if (_hwl)
@@ -2187,16 +1853,16 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 
 	if (_textures) {
 		if (_lod)
-			put_mipmap(t, info);
+			put_mipmap(t);
 		else if (cycleType < G_CYC_COPY)
 			put_readtex(_b, t);
 		else
-			put_readtex_copy(t, info);
+			put_readtex_copy(t);
 	}
 
-	put_noise(t, info);
+	put_noise(t);
 
-	if (cycleType <= G_CYC_2CYCLE && !info->isGLES2 && config.generalEmulation.enableNoise != 0)
+	if (cycleType <= G_CYC_2CYCLE && config.generalEmulation.enableNoise != 0)
 		put_lines(t, dither);
 
 	put_write_depth(t, info);
@@ -2398,7 +2064,7 @@ static void uber_combiner(gli_glsl_builder *_b, bool _textured, bool _lod)
 	}
 
 	put_lines(t, clamp);
-	put_call_dither(t, _b->info);
+	put_call_dither(t);
 
 	if (config.generalEmulation.enableLegacyBlending == 0) {
 		put_blender1(t);
@@ -2513,7 +2179,7 @@ static bool async_uses_hw_lighting(const void *_p) { return gli_inputs_hw_lighti
 
 static const gli_cprog_ops s_asyncOps = {
 	async_activate, async_update, async_uses_lod, async_free,
-	async_uses_texture, async_uses_tile, async_uses_shade, async_uses_hw_lighting, NULL, NULL
+	async_uses_texture, async_uses_tile, async_uses_shade, async_uses_hw_lighting, NULL
 };
 
 static void start_uber(gli_glsl_builder *_b, uber_variant *_variant, u64 _key, bool _textured, bool _lod, bool _hwl)
@@ -2611,7 +2277,7 @@ static gli_cprog *build_async(gli_glsl_builder *_b, Combiner *_color, Combiner *
 	GLuint pending = 0;
 	async_program *a;
 
-	if (_b->uberOff || _b->info->isGLES2 || gli_combiner_key_cycle_type(_key) > G_CYC_2CYCLE)
+	if (_b->uberOff || gli_combiner_key_cycle_type(_key) > G_CYC_2CYCLE)
 		return NULL;
 
 	_b->cycleType = gli_combiner_key_cycle_type(_key);
@@ -2699,7 +2365,7 @@ gli_glsl_builder *gli_glsl_builder_new(const gli_gl_info *_info, gli_gl_cache1 *
 	b->optionsBits = gli_combiner_options_bits();
 	make_vertex_header(&b->vertexHeader, _info);
 	make_fragment_header(&b->fragmentHeader, _info);
-	header_lines(&b->fragmentEnd, _info->isGLES2 ? main_end_gles2 : main_end);
+	header_lines(&b->fragmentEnd, main_end);
 
 	b->vertexRect = vertex_shader(b, vs_rect);
 	b->vertexTriangle = vertex_shader(b, vs_triangle);
@@ -2719,7 +2385,7 @@ gli_glsl_builder *gli_glsl_builder_new(const gli_gl_info *_info, gli_gl_cache1 *
 	else if (uberEnv != NULL)
 		b->uberOnly = true;
 
-	if (!_info->isGLES2 && !b->uberOff)
+	if (!b->uberOff)
 		build_ubers(b);
 	return b;
 }
@@ -2750,7 +2416,7 @@ bool gli_glsl_builder_obsolete(const gli_glsl_builder *_b)
 
 bool gli_glsl_builder_uber_only(const gli_glsl_builder *_b)
 {
-	return _b->uberOnly && !_b->uberOff && !_b->info->isGLES2;
+	return _b->uberOnly && !_b->uberOff;
 }
 
 const char *gli_glsl_builder_part(const gli_glsl_builder *_b, int _part)

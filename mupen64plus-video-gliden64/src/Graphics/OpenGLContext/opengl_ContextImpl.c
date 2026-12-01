@@ -179,10 +179,6 @@ static void init(void *_p)
 	c->clampMode = GLI_CLAMP_CLIPPING;
 	gli_gl_info_init(&c->info);
 
-	/* GLES2 knows only GL_FRAMEBUFFER */
-	if (c->info.isGLES2)
-		gli_ctx.drawFramebuffer = gli_ctx.readFramebuffer = GLI_BT_FRAMEBUFFER;
-
 	if (!c->cacheMade) {
 		gli_gl_cache_init(&c->cache, &c->info);
 		c->cacheMade = 1;
@@ -304,20 +300,13 @@ static void clear_color_buffer(void *_p, f32 _red, f32 _green, f32 _blue, f32 _a
 {
 	gl_context *c = CTX(_p);
 	gli_gl_enable *scissor = &c->cache.enables[GLI_GL_ENABLE_SCISSOR_TEST];
+	GLfloat values[4];
+	values[0] = _red;
+	values[1] = _green;
+	values[2] = _blue;
+	values[3] = _alpha;
 	gli_gl_enable_set(scissor, 0);
-
-	if (c->info.isGLES2) {
-		gli_gl_cache_clear_color(&c->cache, _red, _green, _blue, _alpha);
-		glClear(GL_COLOR_BUFFER_BIT);
-	} else {
-		GLfloat values[4];
-		values[0] = _red;
-		values[1] = _green;
-		values[2] = _blue;
-		values[3] = _alpha;
-		glClearBufferfv(GL_COLOR, 0, values);
-	}
-
+	glClearBufferfv(GL_COLOR, 0, values);
 	gli_gl_enable_set(scissor, 1);
 }
 
@@ -419,23 +408,6 @@ static void bind_image_texture(void *_p, const gli_bind_image_texture_params *_p
 		(GLenum)_params->textureFormat);
 }
 
-static u32 convert_internal_texture_format(const void *_p, u32 _format)
-{
-	if (!CCTX(_p)->info.isGLES2)
-		return _format;
-
-	switch (_format) {
-	case GL_RGB8:
-		return GL_RGB;
-	case GL_RGBA8:
-	case GL_RGBA4:
-	case GL_RGB5_A1:
-		return GL_RGBA;
-	}
-
-	return _format;
-}
-
 static void texture_barrier(void *_p)
 {
 	gl_context *c = CTX(_p);
@@ -516,8 +488,6 @@ static void set_draw_buffers(void *_p, u32 _num)
 static struct gli_prb *create_pixel_read_buffer(void *_p, size_t _bytes)
 {
 	gl_context *c = CTX(_p);
-	if (c->info.isGLES2)
-		return NULL;
 	return gli_gl_prb_new(&c->cache.bindBuffer, _bytes);
 }
 
@@ -528,10 +498,7 @@ static void *create_color_buffer_reader(void *_p, void *_texture)
 	if (c->info.bufferStorage && c->info.renderer != GLI_GL_INTEL)
 		return gli_gl_cbr_new_buffer_storage(texture, &c->cache.bindBuffer);
 
-	if (!c->info.isGLES2)
-		return gli_gl_cbr_new_pixel_buffer(texture, &c->cache.bindBuffer);
-
-	return gli_gl_cbr_new_read_pixels(texture);
+	return gli_gl_cbr_new_pixel_buffer(texture, &c->cache.bindBuffer);
 }
 
 /*---------------Shaders-------------*/
@@ -607,7 +574,7 @@ static bool is_supported(const void *_p, u32 _feature)
 	const gli_gl_info *info = &CCTX(_p)->info;
 	switch (_feature) {
 	case GLI_FEATURE_BLIT_FRAMEBUFFER:
-		return !info->isGLES2;
+		return 1;
 	case GLI_FEATURE_WEAK_BLIT_FRAMEBUFFER:
 		return info->isGLESX;
 	case GLI_FEATURE_MULTISAMPLING:
@@ -617,9 +584,9 @@ static bool is_supported(const void *_p, u32 _feature)
 	case GLI_FEATURE_SHADER_PROGRAM_BINARY:
 		return info->shaderStorage;
 	case GLI_FEATURE_DEPTH_FRAMEBUFFER_TEXTURES:
-		return info->depthTexture;
+		return 1;
 	case GLI_FEATURE_INTEGER_TEXTURES:
-		return !info->isGLES2;
+		return 1;
 	case GLI_FEATURE_CLIP_CONTROL:
 		return !info->isGLESX;
 	case GLI_FEATURE_FRAMEBUFFER_FETCH:
@@ -651,7 +618,7 @@ static const gli_context_ops gl_ops = {
 	set_blend_color, clear_color_buffer, clear_depth_buffer, set_polygon_offset,
 	create_texture, delete_texture, init_2d_texture, update_2d_texture, lend_texture_data,
 	set_texture_parameters, bind_texture, set_texture_unpack_alignment, get_texture_unpack_alignment,
-	get_max_texture_size, get_max_anisotropy, bind_image_texture, convert_internal_texture_format, texture_barrier,
+	get_max_texture_size, get_max_anisotropy, bind_image_texture, texture_barrier,
 	get_framebuffer_texture_formats, create_framebuffer, delete_framebuffer, bind_framebuffer,
 	add_render_target, create_renderbuffer, delete_renderbuffer, init_renderbuffer, blit_framebuffers, set_draw_buffers,
 	create_pixel_read_buffer, create_color_buffer_reader,

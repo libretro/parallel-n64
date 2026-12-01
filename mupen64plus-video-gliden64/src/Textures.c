@@ -81,7 +81,6 @@ static void tex_reset(gli_tex *_tex, u32 _name)
 
 #define init_texture(params) gli_ctx.ops->init2DTexture(gli_ctx.impl, (params))
 #define set_unpack(a) gli_ctx.ops->setTextureUnpackAlignment(gli_ctx.impl, (a))
-#define convert_format(f) gli_ctx.ops->convertInternalTextureFormat(gli_ctx.impl, (f))
 
 static void reset_fb_slots(void)
 {
@@ -175,7 +174,7 @@ void gli_textures_init(void)
 		params.width = dummy->realWidth;
 		params.height = dummy->realHeight;
 		params.format = GLI_CF_RGBA;
-		params.internalFormat = convert_format(GLI_ICF_RGBA8);
+		params.internalFormat = GLI_ICF_RGBA8;
 		params.dataType = GLI_DT_UNSIGNED_BYTE;
 		params.data = dummyTexture;
 		init_texture(&params);
@@ -195,7 +194,7 @@ void gli_textures_init(void)
 		params.width = msDummy->realWidth;
 		params.height = msDummy->realHeight;
 		params.format = GLI_CF_RGBA;
-		params.internalFormat = convert_format(GLI_ICF_RGBA8);
+		params.internalFormat = GLI_ICF_RGBA8;
 		params.dataType = GLI_DT_UNSIGNED_BYTE;
 		init_texture(&params);
 
@@ -319,7 +318,6 @@ static void update_cached(const GHQTexInfo *_info, gli_tex *_tex, f32 _scale)
 static void init_from_info(gli_tex *_tex, GHQTexInfo *_info, u32 _unit)
 {
 	gli_init_texture_params params = GLI_INIT_TEXTURE_PARAMS_DEFAULT;
-	_info->format = convert_format(_info->format);
 	params.handle = _tex->name;
 	if (_unit != GLI_PARAM_INVALID)
 		params.textureUnitIndex = _unit;
@@ -418,7 +416,7 @@ static void init_decoded(const gli_tex *_tex, u32 _unit, u32 _level, u32 _levels
 	params.width = _width;
 	params.height = _height;
 	params.format = GLI_CF_RGBA;
-	params.internalFormat = convert_format(_internal);
+	params.internalFormat = _internal;
 	params.dataType = _type;
 	params.data = _data;
 	params.mutableStorage = 1;
@@ -444,7 +442,7 @@ static void load_background_strips(gli_tex *_tex, const gli_tex_format *_load, b
 	update.textureUnitIndex = GLI_TU_TEX0;
 	update.width = _tex->realWidth;
 	update.format = GLI_CF_RGBA;
-	update.internalFormat = convert_format(_internal);
+	update.internalFormat = _internal;
 	update.dataType = _type;
 	update.data = decodeScratch;
 	for (y = 0; y < _tex->realHeight; y += stripRows) {

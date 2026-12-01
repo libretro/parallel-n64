@@ -110,48 +110,6 @@ static const char *const shadow_map_arm_extension[] = {
 	NULL
 };
 
-/* the texrect drawer's filters, for GL ES 2 and the others */
-static const char *const tex_3point_gles2[] = {
-	"#if (__VERSION__ > 120)																						\n",
-	"# define IN in																									\n",
-	"# define OUT out																								\n",
-	"#else																											\n",
-	"# define IN varying																							\n",
-	"# define OUT																									\n",
-	"#ifndef GL_FRAGMENT_PRECISION_HIGH																				\n",
-	"precision mediump float;																						\n",
-	"# define highp mediump																							\n",
-	"#endif																											\n",
-	"#endif // __VERSION __																							\n",
-	"lowp vec4 uTestColor = vec4(4.0/255.0, 2.0/255.0, 1.0/255.0, 0.0);												\n",
-	"uniform lowp int uEnableAlphaTest;																				\n",
-	"uniform mediump vec2 uTextureSize;																				\n",
-	/* 3 point texture filtering. */
-	/* Original author: ArthurCarvalho */
-	/* GLSL implementation: twinaphex, mupen64plus-libretro project. */
-	"#define TEX_OFFSET(off) texture2D(tex, texCoord - (off)/texSize)												\n",
-	"lowp vec4 texFilter(in sampler2D tex, in mediump vec2 texCoord)												\n",
-	"{																												\n",
-	"  lowp vec4 c = texture2D(tex, texCoord);																		\n",
-	"  if (c == uTestColor) discard;																				\n",
-	"  if (uEnableAlphaTest != 0 && !(c.a > 0.0)) discard;															\n",
-	"  mediump vec2 texSize = uTextureSize;																			\n",
-	"																												\n",
-	"  mediump vec2 offset = fract(texCoord*texSize - vec2(0.5));													\n",
-	"  offset -= step(1.0, offset.x + offset.y);																	\n",
-	"  lowp vec4 zero = vec4(0.0);					 																\n",
-	"  lowp vec4 c0 = TEX_OFFSET(offset);																			\n",
-	"  c0 = c * vec4(equal(c0, uTestColor)) + c0 * vec4(notEqual(c0, uTestColor));									\n",
-	"  lowp vec4 c1 = TEX_OFFSET(vec2(offset.x - sign(offset.x), offset.y));										\n",
-	"  c1 = c * vec4(equal(c1, uTestColor)) + c1 * vec4(notEqual(c1, uTestColor));									\n",
-	"  lowp vec4 c2 = TEX_OFFSET(vec2(offset.x, offset.y - sign(offset.y)));										\n",
-	"  c2 = c * vec4(equal(c2, uTestColor)) + c2 * vec4(notEqual(c2, uTestColor));									\n",
-	"  return c0 + abs(offset.x)*(c1-c0) + abs(offset.y)*(c2-c0);													\n",
-	"}																												\n",
-	"																												\n",
-	NULL
-};
-
 static const char *const tex_3point[] = {
 	/* 3 point texture filtering. */
 	/* Original author: ArthurCarvalho */
@@ -175,51 +133,6 @@ static const char *const tex_3point[] = {
 	"  name = c0 + abs(offset.x)*(c1-c0) + abs(offset.y)*(c2-c0);													\\\n",
 	"}																												\\\n",
 	"																											    \n",
-	NULL
-};
-
-static const char *const tex_bilinear_gles2[] = {
-	"#if (__VERSION__ > 120)																						\n",
-	"# define IN in																									\n",
-	"# define OUT out																								\n",
-	"#else																											\n",
-	"# define IN varying																							\n",
-	"# define OUT																									\n",
-	"#ifndef GL_FRAGMENT_PRECISION_HIGH																				\n",
-	"precision mediump float;																						\n",
-	"# define highp mediump																							\n",
-	"#endif																											\n",
-	"#endif // __VERSION __																							\n",
-	"lowp vec4 uTestColor = vec4(4.0/255.0, 2.0/255.0, 1.0/255.0, 0.0);												\n",
-	"uniform lowp int uEnableAlphaTest;																				\n",
-	"uniform mediump vec2 uTextureSize;																				\n",
-	"#define TEX_OFFSET(off) texture2D(tex, texCoord - (off)/texSize)												\n",
-	"lowp vec4 texFilter(in sampler2D tex, in mediump vec2 texCoord)												\n",
-	"{																												\n",
-	"  lowp vec4 c = texture2D(tex, texCoord);																		\n",
-	"  if (c == uTestColor) discard;																				\n",
-	"  if (uEnableAlphaTest != 0 && !(c.a > 0.0)) discard;															\n",
-	"  mediump vec2 texSize = uTextureSize;																			\n",
-	"																												\n",
-	"  mediump vec2 offset = fract(texCoord*texSize - vec2(0.5));													\n",
-	"  offset -= step(1.0, offset.x + offset.y);																	\n",
-	"  lowp vec4 zero = vec4(0.0);																					\n",
-	"																												\n",
-	"  lowp vec4 p0q0 = TEX_OFFSET(offset);																			\n",
-	"  p0q0 = c * vec4(equal(p0q0, uTestColor)) + p0q0 * vec4(notEqual(p0q0, uTestColor));							\n",
-	"  lowp vec4 p1q0 = TEX_OFFSET(vec2(offset.x - sign(offset.x), offset.y));										\n",
-	"  p1q0 = c * vec4(equal(p1q0, uTestColor)) + p1q0 * vec4(notEqual(p1q0, uTestColor));							\n",
-	"																												\n",
-	"  lowp vec4 p0q1 = TEX_OFFSET(vec2(offset.x, offset.y - sign(offset.y)));				                        \n",
-	"  p0q1 = c * vec4(equal(p0q1, uTestColor)) + p0q1 * vec4(notEqual(p0q1, uTestColor));							\n",
-	"  lowp vec4 p1q1 = TEX_OFFSET(vec2(offset.x - sign(offset.x), offset.y - sign(offset.y)));						\n",
-	"  p1q1 = c * vec4(equal(p1q1, uTestColor)) + p1q1 * vec4(notEqual(p1q1, uTestColor));							\n",
-	"																												\n",
-	"  mediump vec2 interpolationFactor = abs(offset);																\n",
-	"  lowp vec4 pInterp_q0 = mix( p0q0, p1q0, interpolationFactor.x ); // Interpolates top row in X direction.		\n",
-	"  lowp vec4 pInterp_q1 = mix( p0q1, p1q1, interpolationFactor.x ); // Interpolates bottom row in X direction.	\n",
-	"  return mix( pInterp_q0, pInterp_q1, interpolationFactor.y ); // Interpolate in Y direction.					\n",
-	"}																												\n",
 	NULL
 };
 
@@ -254,18 +167,6 @@ static const char *const tex_bilinear[] = {
 	NULL
 };
 
-static const char *const draw_gles2[] = {
-	"uniform sampler2D uTex0;													\n",
-	"IN mediump vec2 vTexCoord0;												\n",
-	"OUT lowp vec4 fragColor;													\n",
-	"void main()																\n",
-	"{																			\n",
-	"  fragColor = texFilter(uTex0, vTexCoord0);								\n",
-	"  gl_FragColor = fragColor;												\n",
-	"}																			\n",
-	NULL
-};
-
 static const char *const draw[] = {
 	"uniform sampler2D uTex0;													\n",
 	"uniform lowp int uEnableAlphaTest;											\n",
@@ -284,15 +185,6 @@ static const char *const draw_depth[] = {
 };
 static const char *const draw_end[] = {
 	"}																			\n",
-	NULL
-};
-
-static const char *const clear_gles2[] = {
-	"lowp vec4 uTestColor = vec4(4.0/255.0, 2.0/255.0, 1.0/255.0, 0.0);	\n",
-	"void main()														\n",
-	"{																	\n",
-	"  gl_FragColor = uTestColor;										\n",
-	"}																	\n",
 	NULL
 };
 
@@ -377,7 +269,8 @@ enum
 enum
 {
 	LOC_FOG = 0, LOC_ZLUT, LOC_TLUT, LOC_DEPTH_IMAGE,              /* the depth fog */
-	LOC_TEXTURE_SIZE = 0, LOC_ALPHA_TEST, LOC_PRIM_DEPTH,          /* the texrect drawer */
+	LOC_TEXTURE_SIZE = 0,                                          /* FXAA */
+	LOC_ALPHA_TEST = 1, LOC_PRIM_DEPTH,                            /* the texrect drawer */
 	LOC_COUNT = 4
 };
 
@@ -453,16 +346,6 @@ static bool shader_uses_tile(const void *_p, u32 _t) { (void)_p; return _t == 0;
 static bool shader_uses_shade(const void *_p) { (void)_p; return 0; }
 static bool shader_uses_hw_lighting(const void *_p) { (void)_p; return 0; }
 
-static void shader_texture_size(void *_p, u32 _width, u32 _height)
-{
-	gli_glsl_shader *s = SHADER(_p);
-	if (s->loc[LOC_TEXTURE_SIZE] < 0)
-		return;
-	gli_gl_use_program(s->useProgram, s->program);
-	glUniform2f(s->loc[LOC_TEXTURE_SIZE], (GLfloat)_width, (GLfloat)_height);
-	gDP.changed |= CHANGED_COMBINE;
-}
-
 static void shader_alpha_test(void *_p, int _enable)
 {
 	gli_glsl_shader *s = SHADER(_p);
@@ -473,13 +356,13 @@ static void shader_alpha_test(void *_p, int _enable)
 
 static const gli_cprog_ops shader_ops = {
 	shader_activate, shader_update, shader_uses_lod, shader_free,
-	shader_uses_texture, shader_uses_tile, shader_uses_shade, shader_uses_hw_lighting, NULL, NULL
+	shader_uses_texture, shader_uses_tile, shader_uses_shade, shader_uses_hw_lighting, NULL
 };
 
 static const gli_cprog_ops texrect_draw_ops = {
 	shader_activate, shader_update, shader_uses_lod, shader_free,
 	shader_uses_texture, shader_uses_tile, shader_uses_shade, shader_uses_hw_lighting,
-	shader_texture_size, shader_alpha_test
+	shader_alpha_test
 };
 
 /* the vertex shader: the header and @_body */
@@ -525,8 +408,6 @@ static gli_cprog *shadow_map_shader(const gli_glsl_special *_special)
 	const int compare = config.frameBufferEmulation.N64DepthCompare != 0;
 	gli_glsl_parts vs, fs;
 	gli_glsl_shader *s;
-	if (info->isGLES2)
-		return NULL;
 	vertex(&vs, _special, rect_nocolor_vs);
 	fs.n = 0;
 	add(&fs, _special->fragmentHeader);
@@ -557,25 +438,20 @@ static gli_cprog *shadow_map_shader(const gli_glsl_special *_special)
 
 static gli_cprog *texrect_draw_shader(const gli_glsl_special *_special)
 {
-	const gli_gl_info *info = _special->info;
 	gli_glsl_parts vs, fs;
 	gli_glsl_shader *s;
 	vertex(&vs, _special, textured_rect_vs);
 	fs.n = 0;
 	add(&fs, _special->fragmentHeader);
 	if (config.texture.bilinearMode == BILINEAR_STANDARD)
-		add_lines(&fs, info->isGLES2 ? tex_bilinear_gles2 : tex_bilinear);
+		add_lines(&fs, tex_bilinear);
 	else
-		add_lines(&fs, info->isGLES2 ? tex_3point_gles2 : tex_3point);
-	if (info->isGLES2)
-		add_lines(&fs, draw_gles2);
-	else {
-		add_lines(&fs, draw);
-		if (config.generalEmulation.enableFragmentDepthWrite != 0 &&
-			config.frameBufferEmulation.N64DepthCompare == 0)
-			add_lines(&fs, draw_depth);
-		add_lines(&fs, draw_end);
-	}
+		add_lines(&fs, tex_3point);
+	add_lines(&fs, draw);
+	if (config.generalEmulation.enableFragmentDepthWrite != 0 &&
+		config.frameBufferEmulation.N64DepthCompare == 0)
+		add_lines(&fs, draw_depth);
+	add_lines(&fs, draw_end);
 	s = shader_new(_special, GLI_GLSL_TEXRECT_DRAW, &vs, &fs, NULL);
 	if (s == NULL)
 		return NULL;
@@ -585,7 +461,6 @@ static gli_cprog *texrect_draw_shader(const gli_glsl_special *_special)
 		assert(loc >= 0);
 		glUniform1i(loc, 0);
 	}
-	s->loc[LOC_TEXTURE_SIZE] = glGetUniformLocation(s->program, "uTextureSize");
 	s->loc[LOC_ALPHA_TEST] = glGetUniformLocation(s->program, "uEnableAlphaTest");
 	s->loc[LOC_PRIM_DEPTH] = glGetUniformLocation(s->program, "uPrimDepth");
 	gli_gl_use_program(s->useProgram, 0);
@@ -599,7 +474,7 @@ static gli_cprog *texrect_clear_shader(const gli_glsl_special *_special)
 	vertex(&vs, _special, textured_rect_vs);
 	fs.n = 0;
 	add(&fs, _special->fragmentHeader);
-	add_lines(&fs, _special->info->isGLES2 ? clear_gles2 : clear);
+	add_lines(&fs, clear);
 	s = shader_new(_special, GLI_GLSL_PLAIN, &vs, &fs, NULL);
 	return s != NULL ? &s->base : NULL;
 }

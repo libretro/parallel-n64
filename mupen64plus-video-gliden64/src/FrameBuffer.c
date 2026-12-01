@@ -1210,7 +1210,7 @@ static void own_buffer_attach(FrameBuffer *_pBuffer, u32 _filter)
 	initParams.handle = (u32)pTexture->name;
 	initParams.width = pTexture->realWidth;
 	initParams.height = pTexture->realHeight;
-	initParams.internalFormat = gli_ctx.ops->convertInternalTextureFormat(gli_ctx.impl, GLI_ICF_RGBA8);
+	initParams.internalFormat = GLI_ICF_RGBA8;
 	initParams.format = GLI_CF_RGBA;
 	initParams.dataType = GLI_DT_UNSIGNED_BYTE;
 	gli_ctx.ops->init2DTexture(gli_ctx.impl, &initParams);

@@ -367,16 +367,11 @@ static void test_parameters(void)
 	gli_gl_set_texture_parameters(&textures, &p);
 	check(paramCalls == 2, "a 0 in the first set is set");
 
-	/* GLES 2: no mipmap level */
-	info.isGLES2 = 1;
 	p = tex_params(23);
 	p.maxMipmapLevel = 3;
 	paramCalls = 0;
 	gli_gl_set_texture_parameters(&textures, &p);
-	check(paramCalls == 0, "GLES 2 sets no mipmap level");
-	info.isGLES2 = 0;
-	gli_gl_set_texture_parameters(&textures, &p);
-	check(paramCalls == 1 && paramValue == 3, "the rest do");
+	check(paramCalls == 1 && paramValue == 3, "a mipmap level set");
 
 	/* deleting forgets them */
 	p = tex_params(20);

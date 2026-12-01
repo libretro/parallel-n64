@@ -84,7 +84,7 @@ void gli_textures_remove_fb(gli_tex *_tex) { if (_tex == &fbTexture) removed++; 
 typedef struct fake_shader
 {
 	gli_cprog face;
-	u32 width, height, freed;
+	u32 freed;
 } fake_shader;
 
 static fake_shader drawShader, clearShader;
@@ -93,11 +93,10 @@ static void sh_activate(void *_p) { (void)_p; }
 static void sh_update(void *_p, bool _f) { (void)_p; (void)_f; }
 static bool sh_lod(const void *_p) { (void)_p; return 0; }
 static void sh_free(void *_p) { ((fake_shader *)_p)->freed++; }
-static void sh_size(void *_p, u32 _w, u32 _h) { ((fake_shader *)_p)->width = _w; ((fake_shader *)_p)->height = _h; }
 static void sh_alpha(void *_p, int _e) { (void)_p; (void)_e; }
 
-static const gli_cprog_ops drawOps = { sh_activate, sh_update, sh_lod, sh_free, NULL, NULL, NULL, NULL, sh_size, sh_alpha };
-static const gli_cprog_ops clearOps = { sh_activate, sh_update, sh_lod, sh_free, NULL, NULL, NULL, NULL, NULL, NULL };
+static const gli_cprog_ops drawOps = { sh_activate, sh_update, sh_lod, sh_free, NULL, NULL, NULL, NULL, sh_alpha };
+static const gli_cprog_ops clearOps = { sh_activate, sh_update, sh_lod, sh_free, NULL, NULL, NULL, NULL, NULL };
 
 /* ---- the backend ---- */
 
@@ -156,7 +155,6 @@ static void run(u32 _drawTarget)
 		failures++;
 	}
 	check(lastBindName == 0, "the frame buffer is let go after");
-	check(drawShader.width == 640 && drawShader.height == 580, "the draw shader is told the texture's size");
 
 	gli_texrect_destroy();
 	check(fboDeleted == 1 && removed == 1, "destroy deletes the frame buffer and removes the texture");

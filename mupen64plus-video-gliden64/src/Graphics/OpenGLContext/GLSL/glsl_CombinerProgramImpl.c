@@ -98,7 +98,7 @@ static bool cprog_uses_hw_lighting(const void *_p) { return gli_inputs_hw_lighti
 const gli_cprog_ops gli_glsl_cprog_ops = {
 	cprog_activate, cprog_update, cprog_uses_lod, cprog_free,
 	cprog_uses_texture, cprog_uses_tile, cprog_uses_shade, cprog_uses_hw_lighting,
-	NULL, NULL
+	NULL
 };
 
 gli_cprog *gli_glsl_cprog_new(u64 _key, GLuint _program, struct gli_gl_cache1 *_useProgram, u32 _inputs,

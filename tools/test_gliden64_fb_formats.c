@@ -4,8 +4,7 @@
  * They were C++ classes, one for each kind of GL and one for Vulkan, each
  * setting its formats in a virtual init; they are tables in C now
  * (Graphics/FramebufferFormats.c). Each kind must set what its class set,
- * in GL's numbers as written there, and GLES 2 leave the depth image and
- * the LUTs it has not unset.
+ * in GL's numbers as written there.
  *
  *   ./test_gliden64_fb_formats
  */
@@ -66,34 +65,15 @@ static void check_gles3(const char *_kind, gli_fb_formats f, int _adreno)
 	EXPECT(f, _kind, noise, 0x8229, 0x1903, 0x1401, 1);
 }
 
-static void check_gles2(const char *_kind, gli_fb_formats f, int _depth, int _rgba8)
-{
-	if (_rgba8)
-		EXPECT(f, _kind, color, 0x1908, 0x1908, 0x1401, 4);
-	else
-		EXPECT(f, _kind, color, 0x1907, 0x1907, 0x8363, 2);
-	EXPECT(f, _kind, monochrome, 0x1907, 0x1907, 0x8363, 2);
-	if (_depth)
-		EXPECT(f, _kind, depth, 0x1902, 0x1902, 0x1405, 4);
-	else
-		EXPECT(f, _kind, depth, 0x81A5, 0x1902, 0x1405, 2);
-	EXPECT(f, _kind, depthImage, GLI_PARAM_INVALID, GLI_PARAM_INVALID, GLI_PARAM_INVALID, 0);
-	EXPECT(f, _kind, lut, GLI_PARAM_INVALID, GLI_PARAM_INVALID, GLI_PARAM_INVALID, 0);
-	EXPECT(f, _kind, noise, 0x1909, 0x1909, 0x1401, 1);
-}
 
 int main(void)
 {
 	check_desktop("gl", made(GLI_FB_GL, 0, 0));
-	/* the GLES flags mean nothing to desktop GL */
-	check_desktop("gl+flags", made(GLI_FB_GL, GLI_FB_ADRENO530 | GLI_FB_OES_DEPTH | GLI_FB_OES_RGBA8, 0));
+	/* Adreno 530's flag means nothing to desktop GL */
+	check_desktop("gl+flags", made(GLI_FB_GL, GLI_FB_ADRENO530, 0));
 	check_desktop("vulkan", made(0, 0, 1));
 	check_gles3("gles3", made(GLI_FB_GLES3, 0, 0), 0);
 	check_gles3("gles3 adreno530", made(GLI_FB_GLES3, GLI_FB_ADRENO530, 0), 1);
-	check_gles2("gles2", made(GLI_FB_GLES2, 0, 0), 0, 0);
-	check_gles2("gles2 depth", made(GLI_FB_GLES2, GLI_FB_OES_DEPTH, 0), 1, 0);
-	check_gles2("gles2 rgba8", made(GLI_FB_GLES2, GLI_FB_OES_RGBA8, 0), 0, 1);
-	check_gles2("gles2 both", made(GLI_FB_GLES2, GLI_FB_OES_DEPTH | GLI_FB_OES_RGBA8, 0), 1, 1);
 
 	if (failures) {
 		printf("%d failed\n", failures);

@@ -65,7 +65,6 @@ typedef struct gli_gl_cache
 	gli_gl_cache2 blending;
 	gli_gl_cache4 blendingSeparate;
 	gli_gl_cache4 blendColor;        /* the floats' bits */
-	gli_gl_cache4 clearColor;
 	gli_gl_attribs attribs;
 	gli_gl_cache1 useProgram;        /* a name */
 	s32 unpackAlignment;
@@ -109,7 +108,6 @@ static INLINE void gli_gl_cache_init(gli_gl_cache *_cache, const gli_gl_info *_i
 	_cache->blending.v1 = _cache->blending.v2 = GLI_PARAM_INVALID;
 	gli_gl_cache4_reset(&_cache->blendingSeparate);
 	gli_gl_cache4_reset(&_cache->blendColor);
-	gli_gl_cache4_reset(&_cache->clearColor);
 	gli_gl_attribs_reset(&_cache->attribs);
 	_cache->useProgram.v = 0;
 	_cache->unpackAlignment = -1;
@@ -290,13 +288,6 @@ static INLINE void gli_gl_cache_blend_color(gli_gl_cache *_cache, f32 _red, f32 
 	if (gli_gl_cache4_update(&_cache->blendColor, gli_gl_float_bits(_red), gli_gl_float_bits(_green),
 			gli_gl_float_bits(_blue), gli_gl_float_bits(_alpha)))
 		glBlendColor(_red, _green, _blue, _alpha);
-}
-
-static INLINE void gli_gl_cache_clear_color(gli_gl_cache *_cache, f32 _red, f32 _green, f32 _blue, f32 _alpha)
-{
-	if (gli_gl_cache4_update(&_cache->clearColor, gli_gl_float_bits(_red), gli_gl_float_bits(_green),
-			gli_gl_float_bits(_blue), gli_gl_float_bits(_alpha)))
-		glClearColor(_red, _green, _blue, _alpha);
 }
 
 static INLINE void gli_gl_use_program(gli_gl_cache1 *_c, u32 _program)

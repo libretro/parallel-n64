@@ -38,7 +38,7 @@ typedef struct gli_glsl_sampler
 
 /* the most a program has: every named uniform, and 8 lights' direction
  * and colour */
-#define GLI_GLSL_UNIFORMS_MAX (62 + 16)
+#define GLI_GLSL_UNIFORMS_MAX (60 + 16)
 #define GLI_GLSL_SAMPLERS_MAX 6
 
 /* A program's uniforms: this combiner's values, and what of them the

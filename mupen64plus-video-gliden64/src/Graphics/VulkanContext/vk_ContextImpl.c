@@ -226,7 +226,7 @@ static bool cprog_uses_hw_lighting(const void *_p) { return gli_inputs_hw_lighti
 
 static const gli_cprog_ops cprog_ops = {
 	cprog_activate, cprog_update, cprog_uses_lod, cprog_free,
-	cprog_uses_texture, cprog_uses_tile, cprog_uses_shade, cprog_uses_hw_lighting, NULL, NULL
+	cprog_uses_texture, cprog_uses_tile, cprog_uses_shade, cprog_uses_hw_lighting, NULL
 };
 
 static gli_cprog *build_combiner(void *_impl, struct Combiner *_color, struct Combiner *_alpha, u64 _key)
@@ -293,7 +293,6 @@ static gli_cprog *build_combiner(void *_impl, struct Combiner *_color, struct Co
 	needs.usesTile0 = gli_inputs_tile(inputs, 0);
 	needs.usesTile1 = gli_inputs_tile(inputs, 1);
 	needs.usesHwLighting = gli_inputs_hw_lighting(inputs);
-	needs.depthScale = 1;
 	needs.cycleType = (int)cycle;
 	needs.isRect = isRect;
 
@@ -378,7 +377,6 @@ static bool special_uses_texture(const void *_p) { (void)_p; return 1; }
 static bool special_uses_tile(const void *_p, u32 _t) { (void)_p; return _t == 0; }
 static bool special_uses_shade(const void *_p) { (void)_p; return 0; }
 static bool special_uses_hw_lighting(const void *_p) { (void)_p; return 0; }
-static void special_texture_size(void *_p, u32 _w, u32 _h) { (void)_p; (void)_w; (void)_h; }
 
 static void special_alpha_test(void *_p, int _enable)
 {
@@ -388,13 +386,13 @@ static void special_alpha_test(void *_p, int _enable)
 
 static const gli_cprog_ops special_ops = {
 	special_activate, special_update, special_uses_lod, special_free,
-	special_uses_texture, special_uses_tile, special_uses_shade, special_uses_hw_lighting, NULL, NULL
+	special_uses_texture, special_uses_tile, special_uses_shade, special_uses_hw_lighting, NULL
 };
 
 static const gli_cprog_ops texrect_draw_ops = {
 	special_activate, special_update, special_uses_lod, special_free,
 	special_uses_texture, special_uses_tile, special_uses_shade, special_uses_hw_lighting,
-	special_texture_size, special_alpha_test
+	special_alpha_test
 };
 
 /* made at load, with the context */
@@ -823,7 +821,6 @@ static void bind_image_texture(void *_p, const gli_bind_image_texture_params *_p
 	vkr_bind_image(g_r, _params->imageUnit == GLI_IU_DepthZ ? VKR_BIND_DEPTH_Z : VKR_BIND_DEPTH_DZ, _params->texture);
 }
 
-static u32 convert_internal_texture_format(const void *_p, u32 _format) { (void)_p; return _format; }
 static void texture_barrier(void *_p) { (void)_p; }
 static void get_framebuffer_texture_formats(void *_p, gli_fb_formats *_formats) { (void)_p; gli_fb_formats_vk(_formats); }
 
@@ -1122,7 +1119,7 @@ static const gli_context_ops vk_ops = {
 	set_blend_color, clear_color_buffer, clear_depth_buffer, set_polygon_offset,
 	create_texture, delete_texture, init_2d_texture, update_2d_texture, lend_texture_data,
 	set_texture_parameters, bind_texture, set_texture_unpack_alignment, get_texture_unpack_alignment,
-	get_max_texture_size, get_max_anisotropy, bind_image_texture, convert_internal_texture_format, texture_barrier,
+	get_max_texture_size, get_max_anisotropy, bind_image_texture, texture_barrier,
 	get_framebuffer_texture_formats, create_framebuffer, delete_framebuffer, bind_framebuffer,
 	add_render_target, create_renderbuffer, delete_renderbuffer, init_renderbuffer, blit_framebuffers, set_draw_buffers,
 	create_pixel_read_buffer, create_color_buffer_reader,

@@ -2,15 +2,17 @@
  * (glsl_SpecialShadersFactory.c) on stub GL calls.
  *
  * Each of the six made for every GL it can be made on and every option it
- * reads: the depth fog (none on GL ES 2), the texrect drawer's draw and
+ * reads: the depth fog, the texrect drawer's draw and
  * clear, the texrect copy, gamma correction and FXAA, each from the
  * builder's headers, its end where it has one, and its own lines; the
  * uniforms it finds and the values it sets when made; what it reads; its
  * uniforms sent when it is used: the fog colour and the lookup tables'
  * units, the drawer's primitive depth when it changed, FXAA's texture
- * size when the shown buffer's changed; the drawer's texture size and
- * alpha test; and let go. Each case's calls and shader text are held to
- * those GLideN64's C++ made, by their hash. C89. */
+ * size when the shown buffer's changed; the drawer's alpha test; and let
+ * go. Each case's calls and shader text are held to their hash, taken
+ * when the drawer stopped asking for a texture size only GL ES 2's filters
+ * read, which was the only change from those GLideN64's C++ made; the
+ * C++'s GL ES 2 cases are skipped. C89. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,14 +151,15 @@ static u32 s_asked;
 struct FrameBuffer *gli_fb_find(u32 _address) { s_asked = _address; logs("find"); return s_shown; }
 void gli_palette_update(void) { logs("palette"); }
 
-/* the shaders of one case, the bits of @_case: GL ES 2, image textures,
+/* the shaders of one case, the bits of @_case: GL ES 2 (skipped: 0), image textures,
  * framebuffer fetch, ARM's depth fetch; the N64 depth compare, fragment
  * depth writes, standard bilinear filtering, forced gamma; the optional
  * uniforms gone */
-static void set_case(gli_gl_info *_info, unsigned _case)
+static int set_case(gli_gl_info *_info, unsigned _case)
 {
+	if ((_case & 1) != 0)
+		return 0;
 	memset(_info, 0, sizeof(*_info));
-	_info->isGLES2 = (_case & 1) != 0;
 	_info->imageTextures = (_case & 2) != 0;
 	_info->ext_fetch = (_case & 4) != 0;
 	_info->fetch_depth = (_case & 8) != 0;
@@ -167,16 +170,17 @@ static void set_case(gli_gl_info *_info, unsigned _case)
 	config.gammaCorrection.force = (_case & 128) != 0;
 	config.gammaCorrection.level = 1.5f;
 	s_noOptional = (_case & 256) != 0;
+	return 1;
 }
 #define CASES 512
 
 static void log_reads(gli_cprog *_p)
 {
 	char b[96];
-	sprintf(b, "reads tex=%d tile0=%d tile1=%d shade=%d lod=%d hw=%d key=%u size=%d alpha=%d",
+	sprintf(b, "reads tex=%d tile0=%d tile1=%d shade=%d lod=%d hw=%d key=%u alpha=%d",
 		(int)_p->ops->usesTexture(_p), (int)_p->ops->usesTile(_p, 0), (int)_p->ops->usesTile(_p, 1),
 		(int)_p->ops->usesShade(_p), (int)_p->ops->usesLOD(_p), (int)_p->ops->usesHwLighting(_p),
-		(unsigned)_p->key, _p->ops->setTextureSize != NULL, _p->ops->setEnableAlphaTest != NULL);
+		(unsigned)_p->key, _p->ops->setEnableAlphaTest != NULL);
 	logs(b);
 }
 
@@ -213,7 +217,7 @@ static void let_go(gli_cprog *_p)
 }
 
 /* every shader of the case, made, used and let go */
-static void run_case(unsigned _case)
+static int run_case(unsigned _case)
 {
 	gli_gl_info info;
 	gli_gl_cache1 useProgram;
@@ -221,7 +225,8 @@ static void run_case(unsigned _case)
 	gli_cprog *p;
 	char b[32];
 
-	set_case(&info, _case);
+	if (!set_case(&info, _case))
+		return 0;
 	useProgram.v = 0;
 	programs.builder = NULL;
 	programs.special = gli_glsl_special_new(&info, &useProgram, programs.builder);
@@ -254,11 +259,6 @@ static void run_case(unsigned _case)
 	activate(p);
 	gDP.otherMode.depthSource = 0;
 	activate(p);
-	useProgram.v = 0;
-	gDP.changed = 0;
-	p->ops->setTextureSize(p, 64, 32);
-	sprintf(b, "changed=%u", (unsigned)(gDP.changed & CHANGED_COMBINE));
-	logs(b);
 	useProgram.v = 0;
 	gDP.changed = 0;
 	p->ops->setEnableAlphaTest(p, 1);
@@ -304,6 +304,7 @@ static void run_case(unsigned _case)
 	CHECK(s_asked == s_viOrigin);
 
 	gli_glsl_special_delete(programs.special);
+	return 1;
 }
 
 /* FNV-1a */
@@ -317,7 +318,7 @@ static u32 hash(const char *_s)
 	return h;
 }
 
-/* each case's log, as GLideN64's C++ wrote it */
+/* each case's log; 0 for the skipped */
 static const u32 s_expected[CASES] = {
 #include "test_gliden64_glsl_special.h"
 };
@@ -328,7 +329,7 @@ static void spelled_out(void)
 	/* the depth fog on GL with no depth compare: its shader made, its
 	 * uniforms found, then the fog colour and the tables' units sent */
 	run_case(0);
-	CHECK(strstr(s_log, "use 0;reads tex=1 tile0=1 tile1=0 shade=0 lod=0 hw=0 key=0 size=0 alpha=0;use 10;4fv") != NULL);
+	CHECK(strstr(s_log, "use 0;reads tex=1 tile0=1 tile1=0 shade=0 lod=0 hw=0 key=0 alpha=0;use 10;4fv") != NULL);
 	CHECK(strstr(s_log, "program=10;use 10;loc 10 uFogColor=100;loc 10 uZlutImage=101;loc 10 uTlutImage=102;"
 		"loc 10 uDepthImage=103;use 0;") != NULL);
 	CHECK(strstr(s_log, "use 10;4fv 100 1 0.25 0.5 0.75 1;1i 101 4;1i 102 5;1i 103 0;blend 770 771;palette;changed=64;") != NULL);
@@ -336,11 +337,12 @@ static void spelled_out(void)
 	CHECK(strstr(s_log, "  highp float bufZ = texelFetch(uDepthImage,coord, 0).r;") != NULL);
 	CHECK(strstr(s_log, "use 0;del 10;") != NULL);
 	/* the drawer: its depth sent when it changes */
-	CHECK(strstr(s_log, "use 0;reads tex=1 tile0=1 tile1=0 shade=0 lod=0 hw=0 key=0 size=1 alpha=1;use 11;") != NULL);
-	CHECK(strstr(s_log, "use 11;loc 11 uTex0=104;1i 104 0;loc 11 uTextureSize=105;loc 11 uEnableAlphaTest=106;"
+	CHECK(strstr(s_log, "use 0;reads tex=1 tile0=1 tile1=0 shade=0 lod=0 hw=0 key=0 alpha=1;use 11;") != NULL);
+	CHECK(strstr(s_log, "use 11;loc 11 uTex0=104;1i 104 0;loc 11 uEnableAlphaTest=106;"
 		"loc 11 uPrimDepth=107;use 0;") != NULL);
 	CHECK(strstr(s_log, "use 11;changed=64;1f 107 0.5;changed=64;changed=64;1f 107 0.25;changed=64;"
-		"1f 107 0;changed=64;use 11;2f 105 64 32;changed=64;use 11;1i 106 1;changed=64;1i 106 0;use 0;del 11;") != NULL);
+		"1f 107 0;changed=64;use 11;1i 106 1;changed=64;1i 106 0;use 0;del 11;") != NULL);
+	CHECK(strstr(s_log, "uTextureSize") == NULL || strstr(s_log, "[fxaa]") < strstr(s_log, "uTextureSize"));
 	/* FXAA: its size when the buffer shown is another's */
 	CHECK(strstr(s_log, "use 15;find;changed=64;find;changed=64;find;2f 105 320 240;changed=64;find;changed=64;"
 		"find;2f 105 640 240;changed=64;find;2f 105 640 480;changed=64;find;changed=64;use 0;del 15;") != NULL);
@@ -349,12 +351,9 @@ static void spelled_out(void)
 	CHECK(strstr(s_log, "loc 14 uGammaCorrectionLevel=108;1f 108 2;use 0;") != NULL);
 	run_case(128);
 	CHECK(strstr(s_log, "loc 14 uGammaCorrectionLevel=108;1f 108 1.5;use 0;") != NULL);
-	/* none on GL ES 2 */
-	run_case(1);
-	CHECK(strstr(s_log, "[depth fog];[texrect draw];vs:") != NULL);
-	/* without the optional uniforms the drawer sends neither */
+	/* without the optional uniform the drawer sends no depth */
 	run_case(256);
-	CHECK(strstr(s_log, "use 11;changed=64;changed=64;changed=64;changed=64;changed=64;changed=0;use 11;1i 106 1;") != NULL);
+	CHECK(strstr(s_log, "use 11;changed=64;changed=64;changed=64;changed=64;changed=64;use 11;1i 106 1;") != NULL);
 	/* a location of 0 is one */
 	s_depthAtZero = 1;
 	run_case(0);
@@ -370,7 +369,11 @@ int main(int argc, char **argv)
 	int hashes = argc > 1 && strcmp(argv[1], "hashes") == 0;
 	REG.VI_ORIGIN = &s_viOrigin;
 	for (c = 0; c < CASES; ++c) {
-		run_case(c);
+		if (!run_case(c)) {
+			if (hashes)
+				printf("0x%08xU,%s", 0U, (c & 7) == 7 ? "\n" : " ");
+			continue;
+		}
 		if (dump)
 			printf("== %u\n%s\n", c, s_log);
 		else if (hashes)

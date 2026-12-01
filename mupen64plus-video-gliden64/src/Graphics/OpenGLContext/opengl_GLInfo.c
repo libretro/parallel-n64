@@ -115,14 +115,8 @@ void gli_gl_info_init(gli_gl_info *_info)
 
 	memset(_info, 0, sizeof(*_info));
 	_info->isGLESX = strstr(strVersion, "OpenGL ES") != NULL;
-	_info->isGLES2 = strstr(strVersion, "OpenGL ES 2") != NULL;
-	if (_info->isGLES2) {
-		_info->majorVersion = 2;
-		_info->minorVersion = 0;
-	} else {
-		glGetIntegerv(GL_MAJOR_VERSION, &_info->majorVersion);
-		glGetIntegerv(GL_MINOR_VERSION, &_info->minorVersion);
-	}
+	glGetIntegerv(GL_MAJOR_VERSION, &_info->majorVersion);
+	glGetIntegerv(GL_MINOR_VERSION, &_info->minorVersion);
 
 	isFreedreno = strstr(strRenderer, "FD") != NULL;
 	_info->renderer = gli_gl_renderer_of(strRenderer, strVersion);
@@ -147,10 +141,7 @@ void gli_gl_info_init(gli_gl_info *_info)
 #endif
 
 	numericVersion = _info->majorVersion * 10 + _info->minorVersion;
-	if (_info->isGLES2) {
-		_info->imageTextures = 0;
-		_info->msaa = 0;
-	} else if (_info->isGLESX) {
+	if (_info->isGLESX) {
 		_info->imageTextures = numericVersion >= 31;
 		_info->msaa = numericVersion >= 31;
 	} else {
@@ -174,9 +165,6 @@ void gli_gl_info_init(gli_gl_info *_info)
 
 	_info->imageTextures = _info->imageTextures &&
 		(_info->fragment_interlock || _info->fragment_interlockNV || _info->fragment_ordering);
-
-	if (_info->isGLES2)
-		config.generalEmulation.enableFragmentDepthWrite = 0;
 
 	_info->bufferStorage = (!_info->isGLESX && numericVersion >= 44) || has(_info, "GL_ARB_buffer_storage") ||
 		has(_info, "GL_EXT_buffer_storage");
@@ -206,23 +194,13 @@ void gli_gl_info_init(gli_gl_info *_info)
 			g_glDisablei = NULL;
 		}
 	}
-#ifndef OS_ANDROID
-	if (_info->isGLES2 && config.frameBufferEmulation.copyToRDRAM > ctSync)
-		config.frameBufferEmulation.copyToRDRAM = ctDisable;
-#endif
-	if (_info->isGLES2 && config.generalEmulation.enableLOD) {
-		if (!has(_info, "GL_EXT_shader_texture_lod") || !has(_info, "GL_OES_standard_derivatives"))
-			config.generalEmulation.enableLOD = 0;
-	}
-
-	_info->depthTexture = !_info->isGLES2 || has(_info, "GL_OES_depth_texture");
 	_info->noPerspective = has(_info, "GL_NV_shader_noperspective_interpolation");
 
 	_info->fetch_depth = has(_info, "GL_ARM_shader_framebuffer_fetch_depth_stencil");
 	_info->texture_barrier = !_info->isGLESX && (numericVersion >= 45 || has(_info, "GL_ARB_texture_barrier"));
 	_info->texture_barrierNV = has(_info, "GL_NV_texture_barrier");
 
-	_info->ext_fetch = has(_info, "GL_EXT_shader_framebuffer_fetch") && !_info->isGLES2 &&
+	_info->ext_fetch = has(_info, "GL_EXT_shader_framebuffer_fetch") &&
 		(!_info->isGLESX || ext_draw_buffers_indexed) && !_info->imageTextures;
 
 	/* Mesa freedreno on the desktop GL profile (not GLES) has

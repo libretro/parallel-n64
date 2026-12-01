@@ -305,13 +305,6 @@ static void test_gl(void)
 	r->ops->clean_up(r);
 	check(unmaps == 1, "but only once");
 	gli_cbr_delete(r);
-
-	r = gli_gl_cbr_new_read_pixels(&tex);
-	check(r->numSlots == 0, "glReadPixels: no slots");
-	height = 4;
-	p = gli_cbr_read_pixels(r, 0, 0, 8, &height, G_IM_SIZ_32b, 1, &stride);
-	check(p == r->pixelData && lastPixels == r->pixelData && stride == 8, "read into the reader's own memory");
-	gli_cbr_delete(r);
 }
 
 /* the depth copy's read-back buffer on GL */

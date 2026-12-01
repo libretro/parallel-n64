@@ -278,7 +278,7 @@ void gli_gl_set_texture_parameters(gli_gl_textures *_textures, const gli_tex_par
 		GLI_TEX_PARAM(wrapS, GL_TEXTURE_WRAP_S, _params->wrapS);
 	if (_params->wrapT != GLI_PARAM_INVALID)
 		GLI_TEX_PARAM(wrapT, GL_TEXTURE_WRAP_T, _params->wrapT);
-	if (!_textures->info->isGLES2 && _params->maxMipmapLevel != GLI_PARAM_INVALID)
+	if (_params->maxMipmapLevel != GLI_PARAM_INVALID)
 		GLI_TEX_PARAM(maxMipmapLevel, GL_TEXTURE_MAX_LEVEL, _params->maxMipmapLevel);
 	if (_params->maxAnisotropy > 0.0f && !(found != NULL && found->maxAnisotropy == (GLfloat)_params->maxAnisotropy)) {
 		glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, (GLfloat)_params->maxAnisotropy);

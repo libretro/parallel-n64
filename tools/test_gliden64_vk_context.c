@@ -837,8 +837,6 @@ static void test_textures(void)
 		sprintf(want, "bindimage:%d:61 bindimage:%d:62 ", VKR_BIND_DEPTH_Z, VKR_BIND_DEPTH_DZ);
 		check(strcmp(log_, want) == 0, "the depth images");
 	}
-	check(ops->convertInternalTextureFormat(ctx, 0x8058) == 0x8058 && ops->convertInternalTextureFormat(ctx, 0x8229) == 0x8229,
-		"formats as they are");
 	clear_log();
 	ops->textureBarrier(ctx);
 	ops->setDrawBuffers(ctx, 3);
@@ -1054,9 +1052,9 @@ static void test_combiners(void)
 	check(p->ops->usesTexture(p) && p->ops->usesTile(p, 0) && !p->ops->usesTile(p, 1) && p->ops->usesShade(p) && !p->ops->usesLOD(p)
 		&& !p->ops->usesHwLighting(p), "what it reads");
 	check(needsAsked.usesTexture == 1 && needsAsked.usesLOD == 0 && needsAsked.usesNoise == 0 && needsAsked.usesTile0 == 1
-		&& needsAsked.usesTile1 == 0 && needsAsked.usesHwLighting == 0 && needsAsked.depthScale == 1
+		&& needsAsked.usesTile1 == 0 && needsAsked.usesHwLighting == 0
 		&& needsAsked.cycleType == G_CYC_1CYCLE && needsAsked.isRect == 0, "its value groups asked for");
-	check(p->ops->setTextureSize == NULL && p->ops->setEnableAlphaTest == NULL, "not the texrect drawer's");
+	check(p->ops->setEnableAlphaTest == NULL, "not the texrect drawer's");
 	clear_log();
 	p->ops->activate(p);
 	check(strcmp(log_, "use:0 ") == 0, "activated");
@@ -1299,7 +1297,7 @@ static void test_specials(void)
 	{
 		char want[64];
 		sprintf(want, "specialnew:%d:%d ", VKR_VS_SPECIAL, VKR_FS_TEXRECT_DRAW);
-		check(strcmp(log_, want) == 0 && s->ops->setEnableAlphaTest != NULL && s->ops->setTextureSize != NULL, "the texrect draw shader");
+		check(strcmp(log_, want) == 0 && s->ops->setEnableAlphaTest != NULL, "the texrect draw shader");
 	}
 	gDP.otherMode.depthSource = G_ZS_PRIM;
 	gDP.primDepth.z = 0.75f;
@@ -1311,8 +1309,6 @@ static void test_specials(void)
 	s->ops->setEnableAlphaTest(s, 1);
 	check((gDP.changed & CHANGED_COMBINE) != 0, "the alpha test changes the combine");
 	clear_log();
-	s->ops->setTextureSize(s, 4, 5);
-	check(log_[0] == '\0', "its texture size unused");
 	gDP.otherMode.depthSource = 0;
 	s->ops->activate(s);
 	check(strstr(log_, ":1:0:0:0 ") != NULL, "the alpha test; no primitive depth");

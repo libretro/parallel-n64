@@ -75,11 +75,6 @@ static void APIENTRY s_blend_color(GLfloat _r, GLfloat _g, GLfloat _b, GLfloat _
 	called("blendColor", 0, 0, 0, 0);
 	lastf[0] = _r; lastf[1] = _g; lastf[2] = _b; lastf[3] = _a;
 }
-static void APIENTRY s_clear_color(GLfloat _r, GLfloat _g, GLfloat _b, GLfloat _a)
-{
-	called("clearColor", 0, 0, 0, 0);
-	lastf[0] = _r; lastf[1] = _g; lastf[2] = _b; lastf[3] = _a;
-}
 static void APIENTRY s_use(GLuint _p) { called("useProgram", _p, 0, 0, 0); }
 static void APIENTRY s_pixel_store(GLenum _p, GLint _v) { called("pixelStorei", _p, (u32)_v, 0, 0); }
 
@@ -100,7 +95,6 @@ PFNGLSCISSORPROC g_glScissor = s_scissor;
 PFNGLBLENDFUNCPROC g_glBlendFunc = s_blend;
 PFNGLBLENDFUNCSEPARATEPROC g_glBlendFuncSeparate = s_blend_sep;
 PFNGLBLENDCOLORPROC g_glBlendColor = s_blend_color;
-PFNGLCLEARCOLORPROC g_glClearColor = s_clear_color;
 PFNGLUSEPROGRAMPROC g_glUseProgram = s_use;
 PFNGLPIXELSTOREIPROC g_glPixelStorei = s_pixel_store;
 
@@ -321,13 +315,6 @@ static void test_state(void)
 	check(calls == c + 2, "by the floats' bits: -0 is not 0");
 	gli_gl_cache_blend_color(&cache, 0.5f, 0.25f, -0.0f, 0.5f);
 	check(calls == c + 3 && lastf[3] == 0.5f, "its alpha");
-
-	c = calls;
-	gli_gl_cache_clear_color(&cache, 0.0f, 0.0f, 0.0f, 0.0f);
-	gli_gl_cache_clear_color(&cache, 0.0f, 0.0f, 0.0f, 0.0f);
-	check(set_calls(c, "clearColor"), "clear colour, transparent black once");
-	gli_gl_cache_clear_color(&cache, 0.0f, 0.0f, 0.0f, 1.0f);
-	check(calls == c + 2 && lastf[3] == 1.0f, "its alpha");
 
 	c = calls;
 	gli_gl_use_program(&cache.useProgram, 0);
