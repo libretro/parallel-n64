@@ -2760,6 +2760,13 @@ void update_variables(bool startup)
    glitch64_shared_shader = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
       && !strcmp(var.value, "enabled");
 #endif
+#ifdef HAVE_GLN64
+   /* read at glN64's window opening: a restart applies it */
+   var.key = CORE_NAME "-gln64-shared-shader";
+   var.value = NULL;
+   gln64_shared_shader = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+      && !strcmp(var.value, "enabled");
+#endif
 
    if (startup)
    {

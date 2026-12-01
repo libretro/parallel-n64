@@ -23,6 +23,10 @@ extern "C" {
 
 /* glN64 runs on Vulkan: set before it starts */
 extern int gln64_vulkan;
+/* the core option: on GL, one program for every combiner built at load,
+ * drawing each combiner whose own is not ready (ShaderCombiner.c). Read
+ * before the window opens. */
+extern int gln64_shared_shader;
 
 #ifdef HAVE_GLIDEN64
 #define GLN64_ON_VK gln64_vulkan

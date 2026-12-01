@@ -15,6 +15,26 @@ int scProgramCount = 0;
 
 GLint _vertex_shader = 0;
 
+int gln64_shared_shader = 0;
+
+/* The shared program: every combiner read from uniforms (its stages'
+ * inputs, which run, fog and the alpha test), built at load. A combiner's
+ * own program is never compiled on the draw path: with parallel shader
+ * compiles one is started and the shared program draws until it has
+ * linked; without, the key is kept for the next session to build at load
+ * (AGENTS.md). 0: no shared program (the option off, or it did not link). */
+static GLuint uber_program;
+static UniformLocation uber_uniforms;
+static GLint uber_ops_loc, uber_used_loc, uber_test_loc;
+static int parallel_compile;
+/* 1: everything through the shared program (tools: GLN64_COMBINER=uber,
+ * with the option on) */
+static int uber_only;
+
+#ifndef GL_COMPLETION_STATUS_KHR
+#define GL_COMPLETION_STATUS_KHR 0x91B1
+#endif
+
 const char *_frag_header = "                                \n"
 #if !defined(HAVE_OPENGLES) /* Desktop GL fix */
 "#version 120                                               \n"
@@ -42,6 +62,64 @@ const char *_frag_header = "                                \n"
 "{                                                          \n"\
 "lowp vec4 lFragColor;                                      \n";
 
+
+/* What the shared program adds before its main: the combiner, and each of
+ * Combiner.h's inputs as the GL text below reads it, a colour its .rgb, an
+ * alpha its .a */
+static const char *_uber_inputs =
+"uniform int uOps[16];                                      \n"
+"uniform lowp vec4 uUsed;                                   \n"
+"uniform lowp vec4 uTest;                                   \n"
+"lowp vec4 pick(int s, lowp vec4 c, lowp vec4 t0, lowp vec4 t1, lowp vec4 n) \n"
+"{                                                          \n"
+"if (s == 0) return c;                                      \n"
+"if (s == 1) return t0;                                     \n"
+"if (s == 2) return t1;                                     \n"
+"if (s == 3) return uPrimColor;                             \n"
+"if (s == 4) return vShadeColor;                            \n"
+"if (s == 5) return uEnvColor;                              \n"
+"if (s == 8) return vec4(c.a);                              \n"
+"if (s == 9) return vec4(t0.a);                             \n"
+"if (s == 10) return vec4(t1.a);                            \n"
+"if (s == 11) return vec4(uPrimColor.a);                    \n"
+"if (s == 12) return vec4(vShadeColor.a);                   \n"
+"if (s == 13) return vec4(uEnvColor.a);                     \n"
+"if (s == 15) return vec4(uPrimLODFrac);                    \n"
+"if (s == 16) return n;                                     \n"
+"if (s == 17) return vec4(uK4);                             \n"
+"if (s == 18) return vec4(uK5);                             \n"
+"if (s == 19) return vec4(1.0);                             \n"
+"return vec4(0.0);                                          \n"
+"}                                                          \n";
+
+#define UBER_STAGE(i, sw) \
+"(pick(uOps[" #i "*4], lFragColor, lTex0, lTex1, lNoise)." sw " - pick(uOps[" #i "*4+1], lFragColor, lTex0, lTex1, lNoise)." sw ") * " \
+"pick(uOps[" #i "*4+2], lFragColor, lTex0, lTex1, lNoise)." sw " + pick(uOps[" #i "*4+3], lFragColor, lTex0, lTex1, lNoise)." sw ";\n"
+
+/* its main, after _frag_header's start of it: the text written for a
+ * combiner, each choice read from the uniforms */
+static const char *_uber_body =
+"lFragColor = vec4(0.0);                                    \n"
+"lowp vec4 lTex0 = texture2D(uTex0, vTexCoord0);            \n"
+"lowp vec4 lTex1 = texture2D(uTex1, vTexCoord1);            \n"
+"lowp vec4 lNoise = texture2D(uTexNoise, (1.0 / 1024.0) * gl_FragCoord.st); \n"
+"if (uUsed.x > 0.5) lFragColor.rgb = " UBER_STAGE(0, "rgb")
+"if (uUsed.y > 0.5) lFragColor.a = " UBER_STAGE(1, "a")
+"if (uUsed.z > 0.5) lFragColor.rgb = " UBER_STAGE(2, "rgb")
+"if (uUsed.w > 0.5) lFragColor.a = " UBER_STAGE(3, "a")
+"gl_FragColor = lFragColor;                                 \n"
+"if (uTest.x > 0.5)                                         \n"
+"   gl_FragColor = mix(gl_FragColor, uFogColor, vFactor);   \n"
+"if (uTest.y > 0.5)                                         \n"
+"{                                                          \n"
+"   bool failed = uTest.z > 0.5 ? gl_FragColor.a < uAlphaRef : gl_FragColor.a <= uAlphaRef; \n"
+"   if (failed)                                             \n"
+"   {                                                       \n"
+"      if (uTest.w > 0.5) gl_FragColor.a = 0.0;             \n"
+"      else discard;                                        \n"
+"   }                                                       \n"
+"}                                                          \n"
+"}                                                          \n";
 
 const char *_vert = "                                       \n"
 #if !defined(HAVE_OPENGLES) /* Desktop GL fix */
@@ -244,8 +322,8 @@ static void place_uniforms(ShaderProgram *p)
    p->uniforms.uCacheOffset[1].loc  = GLN64_VK_CACHE_OFF + 2;
 }
 
-/* On Vulkan, what the shared program is pushed to draw as the GL program
- * written below does: each stage the GL text writes, its four inputs, and
+/* What the shared program (on Vulkan, or on GL) is given to draw as the
+ * GL program written below does: each stage the GL text writes, its four inputs, and
  * fog and the alpha test as it tests */
 static void vk_combiner(ShaderProgram *prog, const DecodedMux *dmux, int flags)
 {
@@ -367,7 +445,53 @@ void ShaderCombiner_OpenJournal(const char *path, const char *game)
    sc_journal = combiner_journal_open_game(path, 2u, game);
 }
 
-static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags)
+/* the shared program's uniforms, for a combiner it draws */
+static void uber_upload(const ShaderProgram *prog)
+{
+   GLint ops[16];
+   int i;
+   for (i = 0; i < 16; i++)
+      ops[i] = prog->vk_ops[i];
+   glUniform1iv(uber_ops_loc, 16, ops);
+   glUniform4f(uber_used_loc,
+         (prog->vk_flags & (GLN64_VK_USED0 << 0)) ? 1.0f : 0.0f,
+         (prog->vk_flags & (GLN64_VK_USED0 << 1)) ? 1.0f : 0.0f,
+         (prog->vk_flags & (GLN64_VK_USED0 << 2)) ? 1.0f : 0.0f,
+         (prog->vk_flags & (GLN64_VK_USED0 << 3)) ? 1.0f : 0.0f);
+   glUniform4f(uber_test_loc,
+         (prog->vk_flags & GLN64_VK_FOG) ? 1.0f : 0.0f,
+         (prog->vk_flags & GLN64_VK_ALPHA) ? 1.0f : 0.0f,
+         (prog->vk_flags & GLN64_VK_GREATER) ? 1.0f : 0.0f,
+         (prog->vk_flags & GLN64_VK_HACK) ? 1.0f : 0.0f);
+}
+
+/* A combiner whose own program was linking behind: drawn by it from now
+ * if that is done (and linked; if not, the shared program draws it on). */
+static int own_ready(ShaderProgram *prog)
+{
+   GLint done = 0;
+   if (prog->pending != 1)
+      return !prog->pending;
+   glGetProgramiv(prog->program, GL_COMPLETION_STATUS_KHR, &done);
+   if (!done)
+      return 0;
+   glDeleteShader(prog->fragment);
+   glGetProgramiv(prog->program, GL_LINK_STATUS, &done);
+   if (!done)
+   {
+      gllinker_error(prog->program);
+      prog->pending = 2;
+      return 0;
+   }
+   locate_uniforms(prog);
+   prog->pending = 0;
+   return 1;
+}
+
+/* @draw: met by a draw. There, with the shared program, nothing is
+ * compiled or waited for: the shared program draws it while its own is
+ * linked behind where the driver can, else all session. */
+static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int draw)
 {
    int i, j;
    GLint success, len[1];
@@ -384,6 +508,7 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags)
    prog->combine = dmux->combine;
    prog->flags = flags;
    prog->vertex = _vertex_shader;
+   prog->pending = 0;
 
    for(i = 0; i < ((flags & SC_2CYCLE) ? 4 : 2); i++)
    {
@@ -414,13 +539,23 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags)
       }
    }
 
+   vk_combiner(prog, dmux, flags);
    /* on Vulkan nothing is compiled: the shared program draws it */
    if (GLN64_ON_VK)
    {
       prog->program = prog->fragment = 0;
-      vk_combiner(prog, dmux, flags);
       place_uniforms(prog);
       return prog;
+   }
+   /* the shared program's uniforms until its own has linked */
+   if (uber_program && draw)
+   {
+      prog->uniforms = uber_uniforms;
+      prog->program = prog->fragment = 0;
+      prog->pending = 2;
+      if (!parallel_compile || uber_only)
+         return prog;
+      prog->pending = 1;
    }
 
    buffer += sprintf(buffer, "%s", _frag_header);
@@ -493,6 +628,9 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags)
    glAttachShader(prog->program, prog->fragment);
    glAttachShader(prog->program, prog->vertex);
    glLinkProgram(prog->program);
+   /* asked nothing: it links behind, own_ready() asking when it is done */
+   if (prog->pending)
+      return prog;
    glGetProgramiv(prog->program, GL_LINK_STATUS, &success);
    if (!success)
       gllinker_error(prog->program);
@@ -539,6 +677,65 @@ void ShaderCombiner_UpdateLightParameters(void)
 {
 }
 
+/* Built at load where the option asks for it; without it (it did not
+ * link) a combiner met by a draw compiles there, as before */
+static void init_uber_program(void)
+{
+   static char frag[8192];
+   const char *main_at = strstr(_frag_header, "void main()");
+   const char *ext, *mode;
+   GLuint fragment;
+   GLint ok = 0;
+   const char *src[1];
+   ShaderProgram p;
+
+   uber_program = 0;
+   if (!gln64_shared_shader || !main_at)
+      return;
+   mode      = getenv("GLN64_COMBINER");
+   uber_only = mode && !strcmp(mode, "uber");
+   ext       = (const char*)glGetString(GL_EXTENSIONS);
+   parallel_compile = ext && (strstr(ext, "GL_KHR_parallel_shader_compile")
+         || strstr(ext, "GL_ARB_parallel_shader_compile"));
+
+   frag[0] = '\0';
+   strncat(frag, _frag_header, (size_t)(main_at - _frag_header));
+   strcat(frag, _uber_inputs);
+   strcat(frag, main_at);
+   strcat(frag, _uber_body);
+
+   src[0] = frag;
+   fragment = glCreateShader(GL_FRAGMENT_SHADER);
+   glShaderSource(fragment, 1, src, NULL);
+   glCompileShader(fragment);
+   glGetShaderiv(fragment, GL_COMPILE_STATUS, &ok);
+   if (!ok)
+   {
+      glcompiler_error(fragment);
+      glDeleteShader(fragment);
+      return;
+   }
+   p.program = glCreateProgram();
+   locate_attributes(&p);
+   glAttachShader(p.program, fragment);
+   glAttachShader(p.program, _vertex_shader);
+   glLinkProgram(p.program);
+   glDeleteShader(fragment);
+   glGetProgramiv(p.program, GL_LINK_STATUS, &ok);
+   if (!ok)
+   {
+      gllinker_error(p.program);
+      glDeleteProgram(p.program);
+      return;
+   }
+   locate_uniforms(&p);
+   uber_program   = p.program;
+   uber_uniforms  = p.uniforms;
+   uber_ops_loc   = glGetUniformLocation(uber_program, "uOps");
+   uber_used_loc  = glGetUniformLocation(uber_program, "uUsed");
+   uber_test_loc  = glGetUniformLocation(uber_program, "uTest");
+}
+
 void ShaderCombiner_Init(void)
 {
    /* compile vertex shader: */
@@ -565,6 +762,8 @@ void ShaderCombiner_Init(void)
    glGetShaderiv(_vertex_shader, GL_COMPILE_STATUS, &success);
    if (!success)
       glcompiler_error(_vertex_shader);
+
+   init_uber_program();
 }
 
 static void Combiner_DeletePrograms(ShaderProgram *prog)
@@ -573,8 +772,12 @@ static void Combiner_DeletePrograms(ShaderProgram *prog)
    {
       Combiner_DeletePrograms(prog->left);
       Combiner_DeletePrograms(prog->right);
-      if (!GLN64_ON_VK)
+      if (!GLN64_ON_VK && prog->program)
+      {
+         if (prog->pending == 1)
+            glDeleteShader(prog->fragment);
          glDeleteProgram(prog->program);
+      }
       //glDeleteShader(prog->fragment);
       free(prog);
       scProgramCount--;
@@ -586,6 +789,9 @@ void ShaderCombiner_Destroy(void)
    combiner_journal_close(sc_journal);
    sc_journal = NULL;
    Combiner_DeletePrograms(scProgramRoot);
+   if (uber_program)
+      glDeleteProgram(uber_program);
+   uber_program = 0;
    if (!GLN64_ON_VK)
       glDeleteShader(_vertex_shader);
    scProgramCount = scProgramChanged = 0;
@@ -622,7 +828,7 @@ static ShaderProgram *ShaderCombiner_Find(DecodedMux *dmux, int flags, int draw)
       combiner_journal_push(sc_journal, dmux->combine.mux, (unsigned)flags);
    }
 
-   prog = ShaderCombiner_Compile(dmux, flags);
+   prog = ShaderCombiner_Compile(dmux, flags, draw);
    if (!prog)
       return NULL;
    scProgramCount++;
@@ -645,14 +851,13 @@ void ShaderCombiner_Set(DecodedMux *dmux, int flags)
 {
    ShaderProgram *root, *prog;
 
-   /* if already bound: */
-   if (scProgramCurrent)
+   /* if already bound: unless its own program, linking behind the shared
+    * one, is done now */
+   if (scProgramCurrent && program_compare(scProgramCurrent, dmux, flags)
+         && (scProgramCurrent->pending != 1 || !own_ready(scProgramCurrent)))
    {
-      if (program_compare(scProgramCurrent, dmux, flags))
-      {
-         scProgramChanged = 0;
-         return;
-      }
+      scProgramChanged = 0;
+      return;
    }
 
    scProgramChanged = 1;
@@ -665,6 +870,11 @@ void ShaderCombiner_Set(DecodedMux *dmux, int flags)
    scProgramCurrent = prog;
    if (GLN64_ON_VK)
       gln64_vk_use(prog->vk_ops, prog->vk_flags, &prog->vk_own);
+   else if (!own_ready(prog))
+   {
+      glUseProgram(uber_program);
+      uber_upload(prog);
+   }
    else
       glUseProgram(prog->program);
    force_uniforms();

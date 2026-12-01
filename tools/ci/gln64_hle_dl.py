@@ -7,6 +7,9 @@ edge, with each of their combines, IA16 texels, textures that are not
 square and 16-bit texels through the palette):
 
   * glN64 on GL draws each of them;
+  * on GL with its shared shader option on, the same frame to the byte:
+    through the shared program alone (GLN64_COMBINER=uber), and as a
+    first session runs, each combiner's own program linked behind it;
   * on Vulkan every channel of every pixel within a step of GL's, with
     every pipeline built at load (GLIDEN64_VULKAN_STRICT aborts a draw that
     has none): each combiner through its own program (waited for under
@@ -33,6 +36,7 @@ CARTS = [("plain", {}), ("toggle", {"toggle": True}), ("inter", {"inter": True})
          ("s3216", {"shape": (32, 16)}), ("s832", {"shape": (8, 32)}), ("s644", {"shape": (64, 4)}),
          ("tlut", {"shape": (32, 32), "tlut": True})]
 VK_OPT = ("parallel-n64-gln64-API=vulkan",)
+SHARED_OPT = ("parallel-n64-gln64-shared-shader=enabled",)
 
 
 def drawn(frame):
@@ -75,6 +79,15 @@ def main():
             ref = g.run(gl, core, rom, tmp, "opengl", "gln64")
             share = drawn(ref)
             check(share > 0.05, "%s: glN64 on GL draws it (%.3f drawn)" % (name, share))
+            # each a first session: no keys built at load
+            for label, sysdir, env in (("shared program alone", "uber_", {"GLN64_COMBINER": "uber"}),
+                                       ("own programs linked behind", "behind_", {})):
+                env = dict(env, LRHOST_SYSTEM_DIR=os.path.join(tmp, sysdir + name))
+                try:
+                    ok = g.run(gl, core, rom, tmp, "opengl", "gln64", "opengl", env, options=SHARED_OPT) == ref
+                except RuntimeError:
+                    ok = False
+                check(ok, "%s: on GL with the %s, the same frame" % (name, label))
             for label, env in (("", {"GLIDEN64_VULKAN_STRICT": "1"}),
                                (", shared program", {"GLIDEN64_VULKAN_STRICT": "1", "GLIDEN64_VULKAN": "generic"})):
                 try:

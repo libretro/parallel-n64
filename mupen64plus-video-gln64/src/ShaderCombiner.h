@@ -63,6 +63,10 @@ typedef struct ShaderProgram
     /* its own program's place among gln64Vk.c's, plus one; 0 before it
      * is looked for */
     int         vk_own;
+    /* on GL with the shared program: 0 its own linked and drawing; 1
+     * linking behind (parallel shader compiles), the shared program
+     * drawing for it; 2 the shared program drawing for it all session */
+    int         pending;
     uint32_t             lastUsed;
 } ShaderProgram;
 
