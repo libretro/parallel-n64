@@ -67,6 +67,12 @@ typedef struct RiceCombinerProgram
      * (RiceCombiner_Ops) */
     int      vkOps[16];
     int      vkFlags;
+
+    /* on GL with the shared program: 0 its own linked and drawing; 1
+     * linking behind (parallel shader compiles), the shared program
+     * drawing for it; 2 the shared program drawing for it all session.
+     * The ops and flags above are then what the shared one is given. */
+    int      pending;
 } RiceCombinerProgram;
 
 struct combiner_journal;
@@ -90,6 +96,8 @@ typedef struct RiceCombiner
     float    alphaRef;
 
     int      lastIndex;
+    /* the combiner the shared program was last given, -1 none */
+    int      sharedFor;
     uint32_t lastMux0;
     uint32_t lastMux1;
     GLuint   currentProgram;

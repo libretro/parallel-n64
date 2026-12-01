@@ -21,7 +21,10 @@ cartridges, is the reference:
     the share of pixels within eight steps of GLideN64's too (lower:
     Rice samples these half a texel off, and its 16-bit texels through
     the palette look up other colours than the hardware);
-  * the frames the same from one run to the next.
+  * the frames the same from one run to the next;
+  * on GL with Rice's shared shader option on, the same frame to the
+    byte: through the shared program alone (RICE_COMBINER=uber), and as a
+    first session runs, each combiner's own program linked behind it.
 
 With --vk, Rice on Vulkan (RiceVk.c) draws each cartridge as Rice on GL
 does, every channel within a step, with every pipeline built at load
@@ -111,6 +114,18 @@ def main():
                     ok, detail = False, str(e)
                 check(ok, "%s: on Vulkan as on GL%s (%s)" % (name, label, detail))
 
+        def shared_gl(name, rice, rom):
+            # each a first session: no keys built at load
+            for label, sysdir, env in (("shared program alone", "uber_", {"RICE_COMBINER": "uber"}),
+                                       ("own programs linked behind", "behind_", {})):
+                env = dict(env, LRHOST_SYSTEM_DIR=os.path.join(tmp, sysdir + name))
+                try:
+                    ok = g.run(gl, core, rom, tmp, "opengl", "rice", "opengl", env,
+                               options=("parallel-n64-rice-shared-shader=enabled",)) == rice
+                except RuntimeError:
+                    ok = False
+                check(ok, "%s: on GL with the %s, the same frame" % (name, label))
+
         def next_session(rom):
             for label, sysdir, runs in (("the next session's own programs", "rice_next",
                                          (("1", True, True), ("own", False, True))),
@@ -137,6 +152,7 @@ def main():
             check(share >= least, "%s: %.3f of the pixels within 8 of GLideN64's (%.2f)" % (name, share, least))
             if name == "plain":
                 check(g.run(gl, core, rom, tmp, "opengl", "rice") == rice, "plain: the same frame again")
+            shared_gl(name, rice, rom)
             on_vulkan(name, rice, rom)
             if name == "two" and vk:
                 next_session(rom)
@@ -157,7 +173,9 @@ def main():
             rb, gb = bounds(rice), bounds(ref)
             check(all(r and n and max(abs(p - q) for p, q in zip(r, n)) <= 2 for r, n in zip(rb, gb)),
                   "%s: the quads where GLideN64 draws them" % name)
+
             check(share >= least, "%s: %.3f of the pixels within 8 of GLideN64's (%.2f)" % (name, share, least))
+            shared_gl(name, rice, rom)
             on_vulkan(name, rice, rom)
 
         rom = os.path.join(tmp, "unknown.z64")

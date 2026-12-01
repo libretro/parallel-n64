@@ -268,3 +268,68 @@ void RiceCombiner_Ops(DecodedMux *mux, int ops[16], int *flags)
             *flags |= VK_SAT0 << stage;
     }
 }
+
+/* the shared program's own, after the header's declarations: each of the
+ * inputs RiceCombiner_Ops gives as MuxToOC (.rgb) and MuxToOA (.a) read
+ * it, the alpha replicated in the colour from VK_INPUTS on */
+static const char *sharedInputs =
+"uniform int uOps[16];                                      \n"
+"uniform vec4 uUsed;                                        \n"
+"uniform vec4 uSat;                                         \n"
+"uniform vec4 uTest;                                        \n"
+"vec4 pick0(int s, vec4 comb, vec4 t0, vec4 t1)             \n"
+"{                                                          \n"
+"    if (s == 1 || s == 16 || s == 17) return vec4(1.0);    \n"
+"    if (s == 2 || s == 8) return comb;                     \n"
+"    if (s == 3 || s == 9) return t0.bgra;                  \n"
+"    if (s == 4 || s == 10) return t1.bgra;                 \n"
+"    if (s == 5 || s == 11) return PrimColor;               \n"
+"    if (s == 6 || s == 12) return vShadeColor;             \n"
+"    if (s == 7 || s == 13) return EnvColor;                \n"
+"    if (s == 14) return vec4(EnvFrac.a);                   \n"
+"    if (s == 15) return vec4(PrimFrac.a);                  \n"
+"    return vec4(0.0);                                      \n"
+"}                                                          \n"
+"vec4 pick(int s, vec4 comb, vec4 t0, vec4 t1)              \n"
+"{                                                          \n"
+"    if (s >= 18) return vec4(pick0(s - 18, comb, t0, t1).a); \n"
+"    return pick0(s, comb, t0, t1);                         \n"
+"}                                                          \n";
+
+#define SHARED_STAGE(i, sw, used, sat) \
+"    if (" used " > 0.5)                                    \n" \
+"    {                                                      \n" \
+"        comb2." sw " = (pick(uOps[" #i "*4], comb, t0, t1)." sw " - pick(uOps[" #i "*4+1], comb, t0, t1)." sw ") * " \
+"pick(uOps[" #i "*4+2], comb, t0, t1)." sw " + pick(uOps[" #i "*4+3], comb, t0, t1)." sw ";\n" \
+"        comb." sw " = " sat " > 0.5 ? saturate(comb2." sw ") : comb2." sw ";\n" \
+"    }                                                      \n"
+
+static const char *sharedBody =
+"    comb = vec4(0.0);                                      \n"
+"    comb2 = vec4(0.0);                                     \n"
+SHARED_STAGE(0, "rgb", "uUsed.x", "uSat.x")
+SHARED_STAGE(1, "a", "uUsed.y", "uSat.y")
+SHARED_STAGE(2, "rgb", "uUsed.z", "uSat.z")
+SHARED_STAGE(3, "a", "uUsed.w", "uSat.w")
+"    if (uTest.x > 0.5)                                     \n"
+"    {                                                      \n"
+"        gl_FragColor.rgb = mix(FogColor.rgb, comb.rgb, vFog); \n"
+"        gl_FragColor.a = comb.a;                           \n"
+"    }                                                      \n"
+"    else                                                   \n"
+"        gl_FragColor = comb;                               \n"
+"    if (uTest.y > 0.5)                                     \n"
+"    {                                                      \n"
+   ALPHA_TEST
+"    }                                                      \n"
+"}                                                          \n";
+
+void RiceCombiner_SharedText(char *out)
+{
+    const char *main_at = strstr(fragmentHeader, "void main()");
+    strcpy(out, "#define NEED_TEX0\n#define NEED_TEX1\n");
+    strncat(out, fragmentHeader, (size_t)(main_at - fragmentHeader));
+    strcat(out, sharedInputs);
+    strcat(out, main_at);
+    strcat(out, sharedBody);
+}

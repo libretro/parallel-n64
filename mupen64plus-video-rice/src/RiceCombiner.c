@@ -43,6 +43,28 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 RiceCombiner rice_combiner;
 
+int rice_shared_shader = 0;
+
+/* The shared program: every combiner read from uniforms (RiceCombiner_Ops's
+ * ops and flags, fog and the alpha test), built with the renderer. A
+ * combiner's own program is never compiled on the draw path: with
+ * parallel shader compiles one is started and the shared program draws
+ * until it has linked; without, the key is kept for the next session to
+ * build at load (AGENTS.md). Its programID 0: none (the option off, or it
+ * did not link). Its uniforms' last values kept as each program's are. */
+static RiceCombinerProgram shared;
+static GLint sharedOpsLocation, sharedUsedLocation, sharedSatLocation, sharedTestLocation;
+static int parallel_compile;
+/* 1: everything through the shared program (tools: RICE_COMBINER=uber,
+ * with the option on) */
+static int shared_only;
+
+static void create_shared(GLuint vs);
+
+#ifndef GL_COMPLETION_STATUS_KHR
+#define GL_COMPLETION_STATUS_KHR 0x91B1
+#endif
+
 #define ALPHA_TEST "    if(gl_FragColor.a < AlphaRef) discard;                        \n"
 
 static GLuint vertexProgram = 9999;
@@ -156,6 +178,7 @@ void RiceCombiner_Create(void)
     DecodedMuxCache_Init(&c->muxCache, DECODED_MUX_CACHE_SIZE);
     DecodedMux_Init(&c->mux);
     c->lastIndex = -1;
+    c->sharedFor = -1;
     c->programs  = (RiceCombinerProgram*)calloc(RICE_COMBINER_MAX_PROGRAMS, sizeof(*c->programs));
     /* on Vulkan one program, made with the window, does all */
     if (RICE_ON_VK)
@@ -193,6 +216,7 @@ void RiceCombiner_Create(void)
     fillColorLocation = glGetUniformLocation(fillProgram, "uColor");
 
     glDeleteShader(fs);
+    create_shared(vs);
     glDeleteShader(vs);
 }
 
@@ -206,11 +230,22 @@ void RiceCombiner_Destroy(void)
 
     for (i = 0; i < c->numPrograms; i++)
     {
-        if (!RICE_ON_VK)
+        if (!RICE_ON_VK && c->programs[i].programID)
+        {
+            if (c->programs[i].pending == 1)
+                glDeleteShader(c->programs[i].fragmentShaderID);
             glDeleteProgram(c->programs[i].programID);
+        }
         c->programs[i].programID = 0;
     }
     c->numPrograms = 0;
+    if (shared.programID)
+        glDeleteProgram(shared.programID);
+    shared.programID = 0;
+    /* made again with the next programs: this one goes with them */
+    if (!RICE_ON_VK && vertexProgram != 9999)
+        glDeleteShader(vertexProgram);
+    vertexProgram = 9999;
     free(c->programs);
     c->programs = NULL;
 
@@ -311,6 +346,119 @@ static void init_cycle_fill(void)
 
 /* the slot the next program goes in: a new one, or once full the oldest
  * (its program deleted) */
+/* the uniforms' places in a linked program, its samplers' units set */
+static void locate_uniforms(RiceCombinerProgram *res)
+{
+    GLint tex0, tex1;
+    use_program(res->programID);
+    tex0 = glGetUniformLocation(res->programID, "uTex0");
+    tex1 = glGetUniformLocation(res->programID, "uTex1");
+    if (tex0 != -1)
+        glUniform1i(tex0, 0);
+    if (tex1 != -1)
+        glUniform1i(tex1, 1);
+
+    res->PrimColorLocation = glGetUniformLocation(res->programID, "PrimColor");
+    res->EnvColorLocation  = glGetUniformLocation(res->programID, "EnvColor");
+    res->PrimFracLocation  = glGetUniformLocation(res->programID, "PrimFrac");
+    res->EnvFracLocation   = glGetUniformLocation(res->programID, "EnvFrac");
+    res->AlphaRefLocation  = glGetUniformLocation(res->programID, "AlphaRef");
+    res->FogColorLocation  = glGetUniformLocation(res->programID, "FogColor");
+    res->FogMinMaxLocation = glGetUniformLocation(res->programID, "FogMinMax");
+}
+
+static void bind_attributes(GLuint program)
+{
+    glBindAttribLocation(program, VS_COLOR, "aColor");
+    glBindAttribLocation(program, VS_TEXCOORD0, "aTexCoord0");
+    glBindAttribLocation(program, VS_TEXCOORD1, "aTexCoord1");
+    glBindAttribLocation(program, VS_POSITION, "aPosition");
+    glBindAttribLocation(program, VS_FOG, "aFogCoord");
+}
+
+/* Built with the renderer where the option asks for it */
+static void create_shared(GLuint vs)
+{
+    static char text[RICE_COMBINER_SHARED_SIZE];
+    static char source[RICE_COMBINER_SHARED_SIZE + 64];
+    const char *ext, *mode;
+    GLuint fs;
+    GLint ok = 0;
+
+    memset(&shared, 0, sizeof(shared));
+    if (!rice_shared_shader)
+        return;
+    mode        = getenv("RICE_COMBINER");
+    shared_only = mode && !strcmp(mode, "uber");
+    ext         = (const char*)glGetString(GL_EXTENSIONS);
+    parallel_compile = ext && (strstr(ext, "GL_KHR_parallel_shader_compile")
+          || strstr(ext, "GL_ARB_parallel_shader_compile"));
+
+    RiceCombiner_SharedText(text);
+    strcpy(source, "#version " GLSL_VERSION "\n");
+    strcat(source, text);
+    fs = compile_shader(GL_FRAGMENT_SHADER, source);
+    shared.programID = glCreateProgram();
+    glAttachShader(shared.programID, vs);
+    glAttachShader(shared.programID, fs);
+    bind_attributes(shared.programID);
+    glLinkProgram(shared.programID);
+    glDeleteShader(fs);
+    glGetProgramiv(shared.programID, GL_LINK_STATUS, &ok);
+    if (!ok)
+    {
+        print_log(shared.programID, true);
+        glDeleteProgram(shared.programID);
+        shared.programID = 0;
+        return;
+    }
+    locate_uniforms(&shared);
+    sharedOpsLocation  = glGetUniformLocation(shared.programID, "uOps");
+    sharedUsedLocation = glGetUniformLocation(shared.programID, "uUsed");
+    sharedSatLocation  = glGetUniformLocation(shared.programID, "uSat");
+    sharedTestLocation = glGetUniformLocation(shared.programID, "uTest");
+}
+
+/* the shared program, given the combiner @p it draws */
+static void use_shared(const RiceCombinerProgram *p)
+{
+    GLint ops[16];
+    int i;
+    for (i = 0; i < 16; i++)
+        ops[i] = p->vkOps[i];
+    use_program(shared.programID);
+    glUniform1iv(sharedOpsLocation, 16, ops);
+    glUniform4f(sharedUsedLocation, (p->vkFlags & 1) ? 1.0f : 0.0f, (p->vkFlags & 2) ? 1.0f : 0.0f,
+          (p->vkFlags & 4) ? 1.0f : 0.0f, (p->vkFlags & 8) ? 1.0f : 0.0f);
+    glUniform4f(sharedSatLocation, (p->vkFlags & 16) ? 1.0f : 0.0f, (p->vkFlags & 32) ? 1.0f : 0.0f,
+          (p->vkFlags & 64) ? 1.0f : 0.0f, (p->vkFlags & 128) ? 1.0f : 0.0f);
+    glUniform4f(sharedTestLocation, p->fogIsUsed ? 1.0f : 0.0f, p->alphaTest ? 1.0f : 0.0f, 0.0f, 0.0f);
+}
+
+/* A combiner whose own program was linking behind: drawn by it from now
+ * if that is done (and linked; if not, the shared program draws it on) */
+static int own_ready(RiceCombinerProgram *p)
+{
+    GLint done = 0;
+    if (p->pending != 1)
+        return !p->pending;
+    glGetProgramiv(p->programID, GL_COMPLETION_STATUS_KHR, &done);
+    if (!done)
+        return 0;
+    glDeleteShader(p->fragmentShaderID);
+    p->fragmentShaderID = 0;
+    glGetProgramiv(p->programID, GL_LINK_STATUS, &done);
+    if (!done)
+    {
+        print_log(p->programID, true);
+        p->pending = 2;
+        return 0;
+    }
+    locate_uniforms(p);
+    p->pending = 0;
+    return 1;
+}
+
 static int take_slot(void)
 {
     RiceCombiner *c = &rice_combiner;
@@ -319,13 +467,22 @@ static int take_slot(void)
         return c->numPrograms++;
     i = c->nextReplaced;
     c->nextReplaced = (i + 1) % RICE_COMBINER_MAX_PROGRAMS;
-    if (!RICE_ON_VK)
+    if (c->sharedFor == i)
+        c->sharedFor = -1;
+    if (!RICE_ON_VK && c->programs[i].programID)
+    {
+        if (c->programs[i].pending == 1)
+            glDeleteShader(c->programs[i].fragmentShaderID);
         glDeleteProgram(c->programs[i].programID);
+    }
     return i;
 }
 
-/* one program, for the mux, fog and alpha test it is asked for */
-static int build_program(void)
+/* One program, for the mux, fog and alpha test it is asked for. @draw:
+ * met by a draw. There, with the shared program, nothing is compiled or
+ * waited for: the shared program draws it while its own is linked behind
+ * where the driver can, else all session. */
+static int build_program(int draw)
 {
     static char oglNewFP[RICE_COMBINER_TEXT_SIZE];
     RiceCombiner *c = &rice_combiner;
@@ -333,7 +490,6 @@ static int build_program(void)
     GLint success;
     char tmpShader[4096];
     const char *shaderSource = tmpShader;
-    GLint tex0, tex1;
     int slot;
 
     memset(&res, 0, sizeof(res));
@@ -350,6 +506,25 @@ static int build_program(void)
         c->programs[slot] = res;
         c->lastIndex = slot;
         return slot;
+    }
+
+    res.dwMux0 = c->mux.m_dwMux0;
+    res.dwMux1 = c->mux.m_dwMux1;
+    res.fogIsUsed = c->fog;
+    res.alphaTest = c->alphaTest;
+    if (shared.programID && draw)
+    {
+        DecodedMux mux = c->mux;
+        RiceCombiner_Ops(&mux, res.vkOps, &res.vkFlags);
+        res.pending = 2;
+        if (!parallel_compile || shared_only)
+        {
+            slot = take_slot();
+            c->programs[slot] = res;
+            c->lastIndex = slot;
+            return slot;
+        }
+        res.pending = 1;
     }
 
     if (vertexProgram == 9999)
@@ -371,15 +546,14 @@ static int build_program(void)
     if (c->fog)
         strcat(tmpShader, "#define FOG\n");
 
-    res.fogIsUsed = c->fog;
-    res.alphaTest = c->alphaTest;
     strcat(tmpShader, oglNewFP);
 
     glShaderSource(res.fragmentShaderID, 1, &shaderSource, NULL);
     glCompileShader(res.fragmentShaderID);
 
-    glGetShaderiv(res.fragmentShaderID, GL_COMPILE_STATUS, &success);
-    if (!success)
+    if (!res.pending)
+        glGetShaderiv(res.fragmentShaderID, GL_COMPILE_STATUS, &success);
+    if (!res.pending && !success)
     {
         printf("Error compiling shader!\n %s", oglNewFP);
         print_log(res.fragmentShaderID, false);
@@ -389,41 +563,21 @@ static int build_program(void)
     glAttachShader(res.programID, res.vertexShaderID);
     glAttachShader(res.programID, res.fragmentShaderID);
 
-    glBindAttribLocation(res.programID, VS_COLOR, "aColor");
-    glBindAttribLocation(res.programID, VS_TEXCOORD0, "aTexCoord0");
-    glBindAttribLocation(res.programID, VS_TEXCOORD1, "aTexCoord1");
-    glBindAttribLocation(res.programID, VS_POSITION, "aPosition");
-    glBindAttribLocation(res.programID, VS_FOG, "aFogCoord");
+    bind_attributes(res.programID);
 
     glLinkProgram(res.programID);
 
-    glGetProgramiv(res.programID, GL_LINK_STATUS, &success);
-    if (!success)
+    /* asked nothing: it links behind, own_ready() asking when it is done */
+    if (!res.pending)
     {
-        printf("Error linking program!\n");
-        print_log(res.fragmentShaderID, false);
+        glGetProgramiv(res.programID, GL_LINK_STATUS, &success);
+        if (!success)
+        {
+            printf("Error linking program!\n");
+            print_log(res.fragmentShaderID, false);
+        }
+        locate_uniforms(&res);
     }
-
-    use_program(res.programID);
-
-    /* the samplers' units */
-    tex0 = glGetUniformLocation(res.programID, "uTex0");
-    tex1 = glGetUniformLocation(res.programID, "uTex1");
-    if (tex0 != -1)
-        glUniform1i(tex0, 0);
-    if (tex1 != -1)
-        glUniform1i(tex1, 1);
-
-    res.PrimColorLocation = glGetUniformLocation(res.programID, "PrimColor");
-    res.EnvColorLocation  = glGetUniformLocation(res.programID, "EnvColor");
-    res.PrimFracLocation  = glGetUniformLocation(res.programID, "PrimFrac");
-    res.EnvFracLocation   = glGetUniformLocation(res.programID, "EnvFrac");
-    res.AlphaRefLocation  = glGetUniformLocation(res.programID, "AlphaRef");
-    res.FogColorLocation  = glGetUniformLocation(res.programID, "FogColor");
-    res.FogMinMaxLocation = glGetUniformLocation(res.programID, "FogMinMax");
-
-    res.dwMux0 = c->mux.m_dwMux0;
-    res.dwMux1 = c->mux.m_dwMux1;
 
     slot = take_slot();
     c->programs[slot] = res;
@@ -455,7 +609,7 @@ static void prebuild_key(void *ctx, uint64_t key, unsigned flags)
     rice_combiner.fog       = (flags & 2) != 0;
     RiceCombiner_Update((uint32_t)key, (uint32_t)(key >> 32));
     if (find_program() < 0)
-        build_program();
+        build_program(0);
 }
 
 void RiceCombiner_BuildKnownKeys(void)
@@ -489,7 +643,7 @@ static void set_vertex_arrays(int index)
         rice_vk_fog_array(1);
         return;
     }
-    use_program(rice_combiner.programs[index].programID);
+    /* the program is bound: set_constants() went first */
     glEnableVertexAttribArray(VS_POSITION);
     glVertexAttribPointer(VS_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(float)*5, &(g_vtxProjected5[0][0]));
 
@@ -516,6 +670,17 @@ static void set_constants(int index)
         rice_vk_cycle_combine(prog->vkOps, prog->vkFlags, prog->fogIsUsed, prog->alphaTest,
               rice_combiner.alphaRef);
         return;
+    }
+    /* the shared program while its own is not ready, given its combiner
+     * where that changed */
+    if (prog->pending && !own_ready(prog))
+    {
+        if (rice_combiner.sharedFor != index)
+        {
+            use_shared(prog);
+            rice_combiner.sharedFor = index;
+        }
+        prog = &shared;
     }
     use_program(prog->programID);
     if (prog->EnvColorLocation != -1)
@@ -618,7 +783,7 @@ static void init_cycle12(uint32_t dwAlpha)
             combiner_journal_push(c->journal,
                   ((uint64_t)c->mux.m_dwMux1 << 32) | c->mux.m_dwMux0,
                   (c->alphaTest ? 1u : 0u) | (c->fog ? 2u : 0u));
-            c->lastIndex = build_program();
+            c->lastIndex = build_program(1);
         }
 
         c->lastMux0 = c->mux.m_dwMux0;

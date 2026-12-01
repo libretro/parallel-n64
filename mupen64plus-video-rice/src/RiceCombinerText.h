@@ -40,6 +40,13 @@ void RiceCombiner_ProgramText(DecodedMux *mux, char *out, bool *needT0, bool *ne
  * and which saturate. @mux reformatted here as for the text. */
 void RiceCombiner_Ops(DecodedMux *mux, int ops[16], int *flags);
 
+/* The text of GL's shared program: the one RiceCombiner_ProgramText writes,
+ * each choice read from a uniform (uOps: RiceCombiner_Ops's; uUsed and
+ * uSat: its flags; uTest: fog, the alpha test), without the #version line;
+ * @out holds RICE_COMBINER_SHARED_SIZE */
+#define RICE_COMBINER_SHARED_SIZE 8192
+void RiceCombiner_SharedText(char *out);
+
 #ifdef __cplusplus
 }
 #endif

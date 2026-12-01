@@ -23,16 +23,16 @@ Not there yet, most urgent first. These are debts, not precedent:
 
 1. GLideN64 on GLES2, which has no ubershader, compiles on the draw path.
 2. `mupen64plus-video-gln64`, `mupen64plus-video-rice` and
-   `mupen64plus-video-glide64` build what earlier sessions met at load, but
-   what they have never met still compiles: they have no ubershader or
-   parallel compile to stand in, so a cold first session cannot avoid it.
+   `mupen64plus-video-glide64` on GL build what earlier sessions met at
+   load, but with their shared shader option off (the default) what they
+   have never met still compiles: a cold first session cannot avoid it.
    Rice on Vulkan compiles nothing on the draw path: one program draws
    every combiner, its pipelines built at load, while each combiner's own
    is built behind it (`RiceVk.c`). glN64 on Vulkan compiles nothing
-   either, the same way (`gln64Vk.c`). Glide64 and glN64 on GL have a
-   shared program behind a core option, off by default: built at load, it
-   draws a combiner never met while its own links behind (parallel shader
-   compiles), else all session (`glitch64_combiner.c`, `ShaderCombiner.c`).
+   either, the same way (`gln64Vk.c`). On GL each has a shared program
+   behind a core option: built at load, it draws a combiner never met
+   while its own links behind (parallel shader compiles), else all
+   session (`glitch64_combiner.c`, `ShaderCombiner.c`, `RiceCombiner.c`).
 3. paraLLEl-RDP needs the pipeline worker, which needs the device's pipeline cache
    control: a device without it builds on the frame's threads.
 4. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold

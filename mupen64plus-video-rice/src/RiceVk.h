@@ -38,6 +38,10 @@ extern "C" {
 
 /* Rice runs on Vulkan: set before its window opens */
 extern int rice_vulkan;
+/* the core option: on GL, one program for every combiner built with the
+ * renderer, drawing each combiner whose own is not ready (RiceCombiner.c).
+ * Read before the window opens. */
+extern int rice_shared_shader;
 
 #ifdef HAVE_GLIDEN64
 #define RICE_VK(call) do { if (rice_vulkan) { call; return; } } while (0)
