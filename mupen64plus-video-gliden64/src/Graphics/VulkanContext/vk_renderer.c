@@ -252,6 +252,7 @@ struct vkr_renderer
    unsigned n_samplers;
    vkr_block blocks[MAX_BLOCKS];
    unsigned n_blocks;
+   vkr_span *spans; /* every block's free list, made with the renderer */
    unsigned dummy_color, dummy_ms, dummy_uint, dummy_depth, dummy_storage;
 
    vkr_frame frames[MAX_FRAMES];
@@ -456,6 +457,7 @@ static int block_add(vkr_renderer *r, uint32_t type, VkDeviceSize size)
    if (r->n_blocks >= MAX_BLOCKS)
       return -1;
    b = &r->blocks[r->n_blocks];
+   b->free_spans = r->spans + (size_t)r->n_blocks * MAX_SPANS;
    memset(&info, 0, sizeof(info));
    info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
    info.allocationSize = size;
@@ -464,9 +466,6 @@ static int block_add(vkr_renderer *r, uint32_t type, VkDeviceSize size)
       return -1;
    b->size = size;
    b->type = type;
-   b->free_spans = (vkr_span*)malloc(MAX_SPANS * sizeof(vkr_span));
-   if (!b->free_spans)
-      return -1;
    b->free_spans[0].offset = 0;
    b->free_spans[0].size = size;
    b->n_free = 1;
@@ -4191,7 +4190,8 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    r->desc_cache = (desc_entry*)calloc(DESC_CACHE, sizeof(desc_entry));
    r->jobs = (pipe_job*)calloc(MAX_JOBS, sizeof(pipe_job));
    r->programs = (vkr_program*)calloc(MAX_PROGRAMS, sizeof(vkr_program));
-   if (!r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->pipes || !r->desc_cache || !r->jobs || !r->programs)
+   r->spans = (vkr_span*)malloc((size_t)MAX_BLOCKS * MAX_SPANS * sizeof(vkr_span));
+   if (!r->spans || !r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->pipes || !r->desc_cache || !r->jobs || !r->programs)
       goto fail;
    for (i = MAX_IMAGES - 1; i > 0; i--)
       r->image_free[r->n_image_free++] = i;
@@ -4384,10 +4384,8 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       if (r->fences[i] != VK_NULL_HANDLE)
          F(DestroyFence)(r->device, r->fences[i], NULL);
    for (i = 0; i < r->n_blocks; i++)
-   {
       F(FreeMemory)(r->device, r->blocks[i].mem, NULL);
-      free(r->blocks[i].free_spans);
-   }
+   free(r->spans);
    spv_free(&r->worker_spv);
    free(r->images);
    free(r->image_free);
