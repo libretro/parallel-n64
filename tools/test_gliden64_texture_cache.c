@@ -11,7 +11,9 @@
  * numbers, anisotropy only on triangles, and a multisampled frame buffer
  * texture on its own units with no sampler state. A background past the
  * decode scratch goes up in strips through it, even with its image read back
- * for a dump, and is not dumped: nothing is allocated for it.
+ * for a dump, and is not dumped: nothing is allocated for it. With the
+ * cache full, a texture of the shape the evicted one had is uploaded into
+ * its storage, not given new storage; one of another shape is.
  *
  *   ./test_gliden64_texture_cache
  */
@@ -336,12 +338,54 @@ static void test_background(void)
 	gli_textures_destroy();
 }
 
+/* the cache's capacity, as Textures.c has it */
+#define CACHE_SLOTS 8000
+
+static void test_eviction(void)
+{
+	static gDPTile tile, other;
+	u32 i, initsBefore, updatesBefore, createdBefore;
+	gli_textures_init();
+	memset(&tile, 0, sizeof(tile));
+	memset(&other, 0, sizeof(other));
+	gSP.textureTile[0] = &tile;
+	gSP.textureTile[1] = &other;
+	gDP.loadTile = &other;
+	tileWidth = 8;
+	for (i = 0; i < CACHE_SLOTS; ++i) {
+		tileCrc = 0x10000 + i;
+		gli_textures_update(0);
+	}
+	initsBefore = inits;
+	updatesBefore = updates;
+	createdBefore = created;
+
+	tileCrc = 0x10000 + CACHE_SLOTS;
+	gli_textures_update(0);
+	check(gli_texture_current[0] != NULL && gli_texture_current[0]->crc == tileCrc, "the cache full, a new key evicts");
+	check(inits == initsBefore && updates == updatesBefore + 1 && created == createdBefore,
+		"of the evicted one's shape: uploaded into its storage, nothing made");
+
+	tileWidth = 16;
+	tileCrc = 0x10000 + CACHE_SLOTS + 1;
+	gli_textures_update(0);
+	check(inits == initsBefore + 1 && updates == updatesBefore + 1 && created == createdBefore &&
+		lastInit.width == 16, "of another shape: its storage made again");
+
+	tileWidth = 8;
+	tileCrc = 0x10000 + CACHE_SLOTS + 2;
+	gli_textures_update(0);
+	check(inits == initsBefore + 1 && updates == updatesBefore + 2, "and the next of the old shape uploaded again");
+	gli_textures_destroy();
+}
+
 int main(void)
 {
 	reset_backend();
 	test_fb_slots();
 	test_tiles();
 	test_background();
+	test_eviction();
 	if (failures) {
 		printf("%d failed\n", failures);
 		return 1;

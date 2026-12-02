@@ -52,6 +52,17 @@ gli_tex *gli_texture_current[2];
  * one: deleting one costs ~160us on a tiled GPU. */
 static gli_tex *pool;
 static gli_lru lru;
+
+/* What each pool slot's GPU texture holds storage for, kept across the
+ * slot's reuse: a texture of the same shape loaded into it is uploaded into
+ * that storage, not given new storage (glTexImage2D on GL would make it
+ * again; Vulkan keeps its image either way). */
+typedef struct pool_shape
+{
+	u32 width, height, internal, levels;
+	bool same; /* the load under way fits the storage: its levels updated */
+} pool_shape;
+static pool_shape *poolShape;
 static gli_tex fbTextures[FB_SLOTS];
 static u16 fbFree[FB_SLOTS];
 static u32 fbFreeCount;
@@ -80,6 +91,48 @@ static void tex_reset(gli_tex *_tex, u32 _name)
 }
 
 #define init_texture(params) gli_ctx.ops->init2DTexture(gli_ctx.impl, (params))
+
+static pool_shape *shape_of(const gli_tex *_tex)
+{
+	if (poolShape == NULL || _tex < pool || _tex >= pool + MAX_CACHE)
+		return NULL;
+	return &poolShape[_tex - pool];
+}
+
+/* @_params into a cached texture: its storage kept where its level 0 is the
+ * shape it has, the data uploaded into it; else the storage made */
+static void init_cached(const gli_tex *_tex, const gli_init_texture_params *_params)
+{
+	pool_shape *shape = shape_of(_tex);
+	if (shape != NULL) {
+		if (_params->mipMapLevel == 0) {
+			shape->same = shape->width == _params->width && shape->height == _params->height &&
+				shape->internal == _params->internalFormat && shape->levels == _params->mipMapLevels &&
+				shape->width != 0;
+			shape->width = _params->width;
+			shape->height = _params->height;
+			shape->internal = _params->internalFormat;
+			shape->levels = _params->mipMapLevels;
+		}
+		if (shape->same) {
+			gli_update_texture_params update = GLI_UPDATE_TEXTURE_PARAMS_DEFAULT;
+			if (_params->data == NULL)
+				return;
+			update.handle = _params->handle;
+			update.textureUnitIndex = _params->textureUnitIndex;
+			update.mipMapLevel = _params->mipMapLevel;
+			update.width = _params->width;
+			update.height = _params->height;
+			update.format = _params->format;
+			update.internalFormat = _params->internalFormat;
+			update.dataType = _params->dataType;
+			update.data = _params->data;
+			gli_ctx.ops->update2DTexture(gli_ctx.impl, &update);
+			return;
+		}
+	}
+	init_texture(_params);
+}
 #define set_unpack(a) gli_ctx.ops->setTextureUnpackAlignment(gli_ctx.impl, (a))
 
 static void reset_fb_slots(void)
@@ -163,6 +216,7 @@ void gli_textures_init(void)
 	decodeScratch = (u8 *)malloc(DECODE_SCRATCH_BYTES);
 	if (pool == NULL) {
 		pool = (gli_tex *)calloc(MAX_CACHE, sizeof(*pool));
+		poolShape = (pool_shape *)calloc(MAX_CACHE, sizeof(*poolShape));
 		gli_lru_init(&lru, MAX_CACHE);
 	}
 
@@ -239,6 +293,8 @@ static void delete_pool(void)
 			gli_ctx.ops->deleteTexture(gli_ctx.impl, pool[i].name);
 		tex_reset(&pool[i], 0);
 	}
+	if (poolShape != NULL)
+		memset(poolShape, 0, MAX_CACHE * sizeof(*poolShape));
 	gli_lru_reset(&lru);
 }
 
@@ -253,6 +309,8 @@ void gli_textures_destroy(void)
 	delete_pool();
 	free(pool);
 	pool = NULL;
+	free(poolShape);
+	poolShape = NULL;
 	gli_lru_deinit(&lru);
 
 	if (!fbSlotsMade)
@@ -319,7 +377,7 @@ static void init_from_info(gli_tex *_tex, GHQTexInfo *_info, u32 _unit)
 	params.dataType = _info->pixel_type;
 	params.data = _info->data;
 	params.mutableStorage = 1;
-	init_texture(&params);
+	init_cached(_tex, &params);
 }
 
 /* the palette GLideNHQ hashes a texture of @_size and @_format with */
@@ -391,7 +449,7 @@ static void load_depth_texture(gli_tex *_tex, u16 *_dest)
 	params.dataType = GLI_DT_HALF_FLOAT;
 	params.data = _dest;
 	params.mutableStorage = 1;
-	init_texture(&params);
+	init_cached(_tex, &params);
 }
 
 /* the decoded image, unfiltered, as level @_level of @_tex */
@@ -411,7 +469,7 @@ static void init_decoded(const gli_tex *_tex, u32 _unit, u32 _level, u32 _levels
 	params.dataType = _type;
 	params.data = _data;
 	params.mutableStorage = 1;
-	init_texture(&params);
+	init_cached(_tex, &params);
 }
 
 static void load_background_strips(gli_tex *_tex, const gli_tex_format *_load, bool _out32,

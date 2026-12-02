@@ -56,7 +56,7 @@ Not there yet, in GLideN64. These are debts, not precedent:
    nodes, textures and FBOs alike (`FrameBufferList`, `DepthBufferList`).
 2. The texture cache's entries are a pool made at load, but a slot's GPU
    texture is made on its first use and its storage made again for each
-   texture loaded into it (`Textures.c`).
+   texture of another shape loaded into it (`Textures.c`).
 
 In paraLLEl-RDP, one fallback stays, by choice: the timeline worker's nodes are
 reserved at load (`rdp_timeline_reserve`: 64 for waits and timeline values, 4
