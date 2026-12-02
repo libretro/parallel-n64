@@ -33,9 +33,7 @@ Not there yet, most urgent first. These are debts, not precedent:
    shared program that did not link, or the option turned off, brings the
    compile back. Rice and glN64 on Vulkan compile nothing on the draw path
    (`RiceVk.c`, `gln64Vk.c`).
-2. paraLLEl-RDP needs the pipeline worker, which needs the device's pipeline cache
-   control: a device without it builds on the frame's threads.
-3. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold
+2. paraLLEl-RDP does not wait at load for the pipelines built ahead (on a cold
    driver cache that took minutes and looked like a hang), and a compute or VI
    stage has nothing else that renders the same: until the worker has built
    one, a draw that needs it builds its own. Cold cache only.

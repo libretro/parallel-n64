@@ -185,6 +185,10 @@ void granite_device_set_context(granite_device_t *d, const granite_context_t *co
 
 	granite_workarounds_init(&d->workarounds, d->gpu_props.vendorID, d->ext.driver_properties.driverID, timeline,
 			d->ext.supports_tooling_info && granite_device_tracing_tool_attached(d->gpu));
+	/* tools/ci: a driver without pipeline cache control, as the
+	 * proprietary NVIDIA one is taken to be, on any driver */
+	if (getenv("PARALLEL_RDP_NO_PIPELINE_CACHE_CONTROL"))
+		d->workarounds.broken_pipeline_cache_control = true;
 
 	/* What command buffers need of the device (command_buffer.h). */
 	d->cmd_device.device = d->device;

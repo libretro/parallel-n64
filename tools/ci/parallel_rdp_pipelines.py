@@ -8,8 +8,8 @@ first frame needs them. lrhost_vk with
 LRHOST_COUNT_PIPELINES=1 counts the pipelines created on the frame's
 threads (any but the worker) and on the worker.
 
-For each ROM and mode (threaded, single-threaded, 2x), in a folder of its
-own:
+For each ROM and mode (threaded, single-threaded, 2x, and a driver without
+pipeline cache control), in a folder of its own:
   cold        no files: builds on the frame's threads, writes the list
   warm        the driver's cache deleted: builds none on the frame's threads
               that the list held (one the session is the first to need,
@@ -30,7 +30,10 @@ build can be counted. A frontend is never kept waiting: with every known
 pipeline queued and no wait, load must return at once, every frame must be
 presented, and the frames must be the same (as a frontend).
 
-CI runs every case on one ROM and a cold and a warm session on the rest;
+CI runs every case on one ROM, a cold and a warm session on the rest, and
+the modes other than threaded on one ROM each (MODE_ROM: without cache
+control, the ROM whose first run misses rasterizer variants, which the
+frame's threads must not build there either);
 --full runs every case on every ROM and mode (takes minutes, not seconds).
 
   parallel_rdp_pipelines.py --core parallel_n64_libretro.so --host ./lrhost_vk \\
@@ -44,7 +47,11 @@ import parallel_rdp_regress as regress
 ROMS = ["cube32", "zbuf16", "tlut16", "pal8", "maskcm", "alphacov"]
 MODES = {"threaded": ({}, []),
          "single-threaded": ({"PARALLEL_RDP_SINGLE_THREADED_COMMAND": "1"}, []),
-         "2x": ({}, ["parallel-n64-upscaling=2x"])}
+         "2x": ({}, ["parallel-n64-upscaling=2x"]),
+         # a driver that cannot be asked for a pipeline from its cache
+         # alone (the proprietary NVIDIA one): a draw that misses one
+         # leaves it to the worker all the same
+         "no-cache-control": ({"PARALLEL_RDP_NO_PIPELINE_CACHE_CONTROL": "1"}, [])}
 # in the system folder, where GLideN64's files are too: a header of six
 # words (magic, version, a record's size, records, their CRC, bytes of
 # cache), the records, the driver's cache
@@ -59,6 +66,9 @@ COUNTS = re.compile(r"pipelines: (\d+) built on the frame's threads, (\d+) on th
 # Frames a run needs: the test ROMs have drawn by now.
 FRAMES = 40
 FULL_ROM = "cube32"
+# the ROM a mode runs on in CI, other than FULL_ROM: alphacov draws
+# rasterizer variants its first run misses
+MODE_ROM = {"no-cache-control": "alphacov"}
 
 
 def run(args, rom, sysdir, tag, env_extra, options):
@@ -362,7 +372,7 @@ def main():
     failed = 0
     for name in ROMS:
         for mode, (env_extra, options) in MODES.items():
-            if not args.full and name != FULL_ROM and mode != "threaded":
+            if not args.full and mode != "threaded" and name != MODE_ROM.get(mode, FULL_ROM):
                 continue
             try:
                 lines, errors = lane(args, name, mode, env_extra, options,
