@@ -32,6 +32,8 @@ from glide64_blender import (FB, LIST, WIDTH, HEIGHT, BACK, IN, MEM, A_IN, A_ZER
                              cartridge, mode_lo)
 from gliden64_hle_dl import run  # noqa: E402
 
+OPT = "parallel-n64-glide64-shared-shader="
+
 COLS, ROWS = 12, 8
 CW, CH = WIDTH // COLS, HEIGHT // ROWS
 TEX_W = 64
@@ -201,18 +203,27 @@ def main():
             print("angrylion is not as worked out here in %d of %d cells, e.g. %s: %s, not %s" % (
                 len(off), len(cs), describe(cs[off[0]]), ref[off[0]], want[off[0]]))
             return 1
-        runs = (("GL", a.gl, None), ("GL shared", a.gl, {"GLITCH64_COMBINER": "uber"}))
+        # the shared shader asked for with its option (GLITCH64_COMBINER
+        # alone is not read with it off), and left off for the own shaders
+        runs = (("GL", a.gl, None, (OPT + "disabled",)),
+                ("GL shared", a.gl, {"GLITCH64_COMBINER": "uber"}, (OPT + "enabled",)))
         if a.vk:
-            runs += (("Vulkan", a.vk, {"GLIDEN64_VULKAN_STRICT": "1"}),)
-        for api, host, env in runs:
-            got = middles(run(os.path.abspath(host), core, rom, tmp, "opengl", "glide64",
-                              "vulkan" if api == "Vulkan" else "opengl", env), api != "Vulkan", len(cs))
+            runs += (("Vulkan", a.vk, {"GLIDEN64_VULKAN_STRICT": "1"}, ()),)
+        frames = {}
+        for api, host, env, opts in runs:
+            frames[api] = run(os.path.abspath(host), core, rom, tmp, "opengl", "glide64",
+                              "vulkan" if api == "Vulkan" else "opengl", env, options=opts)
+            got = middles(frames[api], api != "Vulkan", len(cs))
             bad = [(n, r, g) for n, (r, g) in enumerate(zip(ref, got)) if max(abs(x - y) for x, y in zip(r, g)) > TOL]
             print("glide64 %-9s second texel converted as angrylion's %s (%d of %d cells off)" % (
                 api, "FAIL" if bad else "ok", len(bad), len(cs)))
             for n, r, g in (bad if a.v else bad[:6]):
                 print("   %-50s angrylion %s, glide64 %s" % (describe(cs[n]), r, g))
             failures += 1 if bad else 0
+        # the shared shader draws what each combiner's own draws, to the byte
+        same = frames["GL shared"] == frames["GL"]
+        print("glide64 GL shared  the same frame as each combiner's own shader %s" % ("ok" if same else "FAIL"))
+        failures += 0 if same else 1
     print("%d failed" % failures)
     return 1 if failures else 0
 

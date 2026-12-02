@@ -557,18 +557,29 @@ static void start_shader_program(shader_program_key *shader)
    glDeleteShader(fragshader);
 }
 
-/* the program linked: bound, and its uniforms found */
-static void complete_shader_program(shader_program_key *shader)
+/* the program linked: bound, and its uniforms found; 0 where it did not
+ * link (logged), never bound */
+static int complete_shader_program(shader_program_key *shader)
 {
-   check_link(shader->program_object);
+   GLint ok = 0;
+   glGetProgramiv(shader->program_object, GL_LINK_STATUS, &ok);
+   if (!ok)
+   {
+      check_link(shader->program_object);
+      return 0;
+   }
    glUseProgram(shader->program_object);
    shader_find_uniforms(shader);
+   return 1;
 }
 
 static void finish_shader_program_setup(shader_program_key *shader)
 {
    start_shader_program(shader);
-   complete_shader_program(shader);
+   /* one that did not link is drawn by the shared program, where there is
+    * one, as one still compiling is */
+   if (!complete_shader_program(shader) && uber_program.program_object)
+      shader->pending = 2;
    append_shader_program(shader);
    /* the program bound now: the uniforms set until the next switch go to
     * it (they went to the program before, and GL refused them) */
@@ -1113,10 +1124,7 @@ void compile_shader(void)
          GLint done = 0;
          glGetProgramiv(program->program_object, GL_COMPLETION_STATUS_KHR, &done);
          if (done)
-         {
-            complete_shader_program(program);
-            program->pending = 0;
-         }
+            program->pending = complete_shader_program(program) ? 0 : 2;
       }
       if (program->pending || combiner_mode == 1)
       {
