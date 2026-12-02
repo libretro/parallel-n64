@@ -29,6 +29,18 @@
 
 #define CORE_NAME "parallel-n64"
 
+/* the GL renderers' shared combiner shader: on where uniform branches
+ * cost little (desktop GL); on GLES, whose weaker GPUs it may slow
+ * (unmeasured), each combiner's own as before. SHARED_SHADER_ON is it
+ * where the frontend gives no value. */
+#if defined(HAVE_OPENGLES)
+#define SHARED_SHADER_DEFAULT "disabled"
+#define SHARED_SHADER_ON      0
+#else
+#define SHARED_SHADER_DEFAULT "enabled"
+#define SHARED_SHADER_ON      1
+#endif
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -1193,7 +1205,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         CORE_NAME "-rice-shared-shader",
         "Rice: OpenGL Shared Shader (Restart)",
         NULL,
-        "On OpenGL, one shader for every colour combiner is built when the game loads and draws each new combiner until its own shader is ready: compiled in the background where the driver can, else at the next load. Avoids stutter when a game first uses a combiner. Disabled compiles each combiner's own shader when it is first met, as before.",
+        "On OpenGL, one shader for every colour combiner is built when the game loads and draws each new combiner until its own shader is ready: compiled in the background where the driver can, else at the next load. Avoids stutter when a game first uses a combiner. Disabled compiles each combiner's own shader when it is first met. Enabled by default on desktop OpenGL; on OpenGL ES, where the shared shader may run slowly on weaker GPUs, disabled by default.",
         NULL,
         "video",
         {
@@ -1201,13 +1213,13 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             {"enabled", NULL},
             {NULL, NULL},
         },
-        "disabled"
+        SHARED_SHADER_DEFAULT
     },
     {
         CORE_NAME "-gln64-shared-shader",
         "glN64: OpenGL Shared Shader (Restart)",
         NULL,
-        "On OpenGL, one shader for every colour combiner is built when the game loads and draws each new combiner until its own shader is ready: compiled in the background where the driver can, else at the next load. Avoids stutter when a game first uses a combiner. Disabled compiles each combiner's own shader when it is first met, as before.",
+        "On OpenGL, one shader for every colour combiner is built when the game loads and draws each new combiner until its own shader is ready: compiled in the background where the driver can, else at the next load. Avoids stutter when a game first uses a combiner. Disabled compiles each combiner's own shader when it is first met. Enabled by default on desktop OpenGL; on OpenGL ES, where the shared shader may run slowly on weaker GPUs, disabled by default.",
         NULL,
         "video",
         {
@@ -1215,13 +1227,13 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             {"enabled", NULL},
             {NULL, NULL},
         },
-        "disabled"
+        SHARED_SHADER_DEFAULT
     },
     {
         CORE_NAME "-glide64-shared-shader",
         "Glide64: OpenGL Shared Shader (Restart)",
         NULL,
-        "On OpenGL, one shader for every colour combiner is built when the game loads and draws each new combiner until its own shader is ready: compiled in the background where the driver can, else at the next load. Avoids stutter when a game first uses a combiner. Disabled compiles each combiner's own shader when it is first met, as before.",
+        "On OpenGL, one shader for every colour combiner is built when the game loads and draws each new combiner until its own shader is ready: compiled in the background where the driver can, else at the next load. Avoids stutter when a game first uses a combiner. Disabled compiles each combiner's own shader when it is first met. Enabled by default on desktop OpenGL; on OpenGL ES, where the shared shader may run slowly on weaker GPUs, disabled by default.",
         NULL,
         "video",
         {
@@ -1229,7 +1241,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             {"enabled", NULL},
             {NULL, NULL},
         },
-        "disabled"
+        SHARED_SHADER_DEFAULT
     },
     {
         CORE_NAME "-gliden64-EnableN64DepthCompare",

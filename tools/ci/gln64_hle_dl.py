@@ -76,7 +76,9 @@ def main():
             toggle = kw.pop("toggle", False)
             rom = os.path.join(tmp, name + ".z64")
             g.cartridge(rom, toggle, "GLN64 " + name.upper(), **kw)
-            ref = g.run(gl, core, rom, tmp, "opengl", "gln64")
+            # glN64's own programs, its shared shader option off (on by
+            # default on desktop GL)
+            ref = g.run(gl, core, rom, tmp, "opengl", "gln64", options=("parallel-n64-gln64-shared-shader=disabled",))
             share = drawn(ref)
             check(share > 0.05, "%s: glN64 on GL draws it (%.3f drawn)" % (name, share))
             # each a first session: no keys built at load

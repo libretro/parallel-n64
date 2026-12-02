@@ -97,7 +97,10 @@ def main():
             toggle = kw.pop("toggle", False)
             rom = os.path.join(tmp, name + ".z64")
             g.cartridge(rom, toggle, "RICE " + name.upper(), **kw)
-            return (g.run(gl, core, rom, tmp, "opengl", "rice"), g.run(gl, core, rom, tmp, "opengl", "gliden64"),
+            # Rice's own programs, its shared shader option off (on by
+            # default on desktop GL)
+            return (g.run(gl, core, rom, tmp, "opengl", "rice", options=("parallel-n64-rice-shared-shader=disabled",)),
+                    g.run(gl, core, rom, tmp, "opengl", "gliden64"),
                     rom)
 
         RICE_VK = ("parallel-n64-rice-API=vulkan",)
