@@ -253,6 +253,8 @@ struct vkr_renderer
    vkr_block blocks[MAX_BLOCKS];
    unsigned n_blocks;
    vkr_span *spans; /* every block's free list, made with the renderer */
+   int reserved;     /* vkr_reserve made the blocks: one made after is a miss */
+   unsigned grown;   /* blocks made past the reservation, mid-game */
    unsigned dummy_color, dummy_ms, dummy_uint, dummy_depth, dummy_storage;
 
    vkr_frame frames[MAX_FRAMES];
@@ -567,12 +569,100 @@ static int mem_alloc(vkr_renderer *r, const VkMemoryRequirements *req, VkMemoryP
    }
    if (req->size > block_size)
       block_size = req->size;
+   /* the reservation fell short: made now, a hitch rather than an image
+    * without memory; tools/ci fails on it, so the estimate is raised */
+   if (r->reserved)
+   {
+      if (r->strict)
+         abort();
+      r->grown++;
+   }
    i = (unsigned)block_add(r, (uint32_t)type, block_size);
    if ((int)i < 0 || !block_take(&r->blocks[i], req->size, req->alignment, &a->offset))
       return 0;
    a->block = (int)i;
    a->size = req->size;
    return 1;
+}
+
+/* The memory type images of @format and @usage take: one made and
+ * destroyed again, no memory bound to it; -1 where it cannot be made */
+static int probe_type(vkr_renderer *r, VkFormat format, VkImageUsageFlags usage)
+{
+   VkImageCreateInfo info;
+   VkMemoryRequirements req;
+   VkImage image;
+   memset(&info, 0, sizeof(info));
+   info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+   info.imageType = VK_IMAGE_TYPE_2D;
+   info.format = format;
+   info.extent.width = 64;
+   info.extent.height = 64;
+   info.extent.depth = 1;
+   info.mipLevels = 1;
+   info.arrayLayers = 1;
+   info.samples = VK_SAMPLE_COUNT_1_BIT;
+   info.tiling = VK_IMAGE_TILING_OPTIMAL;
+   info.usage = usage | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+   info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+   info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+   if (F(CreateImage)(r->device, &info, NULL, &image) != VK_SUCCESS)
+      return -1;
+   F(GetImageMemoryRequirements)(r->device, image, &req);
+   F(DestroyImage)(r->device, image, NULL);
+   return find_memory_type(r, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+}
+
+void vkr_reserve(vkr_renderer *r, uint64_t textures, uint64_t colors, uint64_t depths)
+{
+   int type[3];
+   uint64_t want[3];
+   uint64_t total;
+   unsigned k, j, b;
+
+   type[0] = probe_type(r, VK_FORMAT_R8G8B8A8_UNORM, 0);
+   type[1] = probe_type(r, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+   type[2] = probe_type(r, r->depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+   want[0] = textures;
+   want[1] = colors;
+   want[2] = depths;
+   /* never past the memory free: the textures' share gives first */
+   total = want[0] + want[1] + want[2];
+   if (r->caps.memory_budget != 0 && total > r->caps.memory_budget)
+   {
+      const uint64_t over = total - r->caps.memory_budget;
+      want[0] = want[0] > over ? want[0] - over : 0;
+   }
+   /* kinds of one type share its blocks */
+   for (k = 1; k < 3; k++)
+      for (j = 0; j < k; j++)
+         if (type[j] == type[k] && want[k] != 0)
+         {
+            want[j] += want[k];
+            want[k] = 0;
+         }
+   for (k = 0; k < 3; k++)
+   {
+      uint64_t have = 0;
+      if (type[k] < 0 || want[k] == 0)
+         continue;
+      for (b = 0; b < r->n_blocks; b++)
+         if (r->blocks[b].type == (uint32_t)type[k])
+            have += r->blocks[b].size;
+      /* two blocks left for what the reservation misses */
+      while (have < want[k] && r->n_blocks + 2 < MAX_BLOCKS)
+      {
+         if (block_add(r, (uint32_t)type[k], BLOCK_BYTES) < 0)
+            break;
+         have += BLOCK_BYTES;
+      }
+   }
+   r->reserved = 1;
+}
+
+unsigned vkr_blocks_grown(const vkr_renderer *r)
+{
+   return r->grown;
 }
 
 /* ---- the frame ---- */

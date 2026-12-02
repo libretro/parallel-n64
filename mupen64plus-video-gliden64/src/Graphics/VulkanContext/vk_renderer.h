@@ -128,6 +128,14 @@ const vkr_caps *vkr_get_caps(const vkr_renderer *r);
 
 /* the window: what framebuffer 0 is and how it is presented */
 void vkr_set_window(vkr_renderer *r, unsigned w, unsigned h);
+
+/* Device memory made at load for what the game will hold: @textures bytes
+ * of textures, @colors of colour buffers, @depths of depth buffers, each
+ * in the memory type its images take, never past the memory free. A block
+ * the images need past it is still made, counted by vkr_blocks_grown, and
+ * fails GLIDEN64_VULKAN_STRICT. */
+void vkr_reserve(vkr_renderer *r, uint64_t textures, uint64_t colors, uint64_t depths);
+unsigned vkr_blocks_grown(const vkr_renderer *r);
 void vkr_present(vkr_renderer *r);
 /* The size of the image last presented */
 void vkr_presented_size(const vkr_renderer *r, unsigned *w, unsigned *h);

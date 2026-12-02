@@ -140,6 +140,8 @@ void *vkr_destroy_taking_cache(vkr_renderer *_r, size_t *_size, int *_changed)
 static vkr_caps caps = { 8192, 16.0f, 8, 4.0f, 1 };
 const vkr_caps *vkr_get_caps(const vkr_renderer *_r) { (void)_r; return &caps; }
 void vkr_set_window(vkr_renderer *_r, unsigned _w, unsigned _h) { (void)_r; say("window:%u:%u", _w, _h); }
+void vkr_reserve(vkr_renderer *_r, uint64_t _t, uint64_t _c, uint64_t _d)
+{ (void)_r; say("reserve:%lu:%lu:%lu", (unsigned long)_t, (unsigned long)_c, (unsigned long)_d); }
 void vkr_present(vkr_renderer *_r) { (void)_r; say("present"); }
 void vkr_presented_size(const vkr_renderer *_r, unsigned *_w, unsigned *_h) { (void)_r; *_w = 11; *_h = 22; }
 static int upscalerInitOk = 1;
@@ -577,6 +579,18 @@ static void test_create(void)
 	check(createdCfg.noise == 1, "noise from its option");
 	config.generalEmulation.enableNoise = 0;
 	check(has("create window:800:600") && !has("upscaler-init"), "the window sized; no upscaler not offered");
+	/* 800x600, four samples and one resolved, four bytes each, four buffers */
+	check(has("window:800:600 reserve:0:38400000:38400000"), "memory reserved after: no budget, no textures' share");
+	stop();
+	caps.memory_budget = (u64)1 << 30;
+	start();
+	check(has("reserve:134217728:38400000:38400000"), "a game's own textures: 128 MB of half the budget");
+	stop();
+	config.textureFilter.txHiresEnable = 1;
+	start();
+	check(has("reserve:536870912:38400000:38400000"), "a texture pack: the whole half");
+	config.textureFilter.txHiresEnable = 0;
+	caps.memory_budget = 0;
 	check(ops->getClampMode(ctx) == 0 && ops->getTextureUnpackAlignment(ctx) == 1, "clipping on, unpacked a byte at a time");
 	stop();
 	interlock = 0;

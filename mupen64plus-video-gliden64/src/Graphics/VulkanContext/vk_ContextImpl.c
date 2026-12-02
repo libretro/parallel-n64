@@ -456,6 +456,27 @@ static void window_size(void)
 	vkr_set_window(g_r, g_window.screenWidth, g_window.screenHeight);
 }
 
+/* The textures' share made at load where no texture pack is on: a game's
+ * own textures are small; a pack's may take the cache's whole budget */
+#define TEXTURES_RESERVED ((u64)128 * 1024 * 1024)
+/* colour and depth buffers of the screen's size alive at once: the main
+ * one, an aux one and copies */
+#define BUFFERS_RESERVED 4
+
+/* the device memory the game will hold, made now rather than mid-game */
+static void reserve_memory(void)
+{
+	const u64 budget = vkr_get_caps(g_r)->memory_budget;
+	const u64 pixels = (u64)g_window.screenWidth * g_window.screenHeight;
+	const u64 samples = config.video.multisampling > 1 ? config.video.multisampling : 1;
+	/* four bytes a sample, and one resolved with multisampling */
+	const u64 buffers = pixels * 4 * (samples + (samples > 1 ? 1 : 0)) * BUFFERS_RESERVED;
+	u64 textures = budget / 2;
+	if (config.textureFilter.txHiresEnable == 0 && textures > TEXTURES_RESERVED)
+		textures = TEXTURES_RESERVED;
+	vkr_reserve(g_r, textures, buffers, buffers);
+}
+
 /* before: every game's keys in a journal, its pipeline cache beside it;
  * then a file a game, GLideN64.<name>.Vulkan.cache */
 #define OLD_JOURNAL "/GLideN64.vulkan.keys.journal"
@@ -603,6 +624,7 @@ static void create(vk_context *_c, const void *_pipelines, size_t _size)
 		 * make them draws as without one */
 		if (gliden64_upscaler_offered() && !vkr_upscaler_init(g_r))
 			gliden64_upscaler_set_interface(NULL);
+		reserve_memory();
 	}
 }
 

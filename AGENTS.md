@@ -71,6 +71,13 @@ than that is one made (`rdp_timeline_t.grown`). What would bound it is the RDP
 thread waiting for the worker, which the frame path forbids; a node made is
 the lesser cost. Raise the reservation rather than add a wait.
 
+GLideN64's Vulkan renderer does the same with device memory: its blocks are
+made at load (`vkr_reserve`: the textures' share, and colour and depth
+buffers of the screen's size, each in the memory type its images take), and
+only past them is one made mid-game (`vkr_renderer.grown`); with
+`GLIDEN64_VULKAN_STRICT` that aborts. Raise the estimate in
+`reserve_memory` (vk_ContextImpl.c) when it does.
+
 ## Method: the speed of light
 
 Compare a path with what the hardware must physically do, not with the last
