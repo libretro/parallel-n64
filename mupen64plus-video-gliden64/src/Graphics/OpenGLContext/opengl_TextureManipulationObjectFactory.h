@@ -30,14 +30,19 @@ typedef struct gli_gl_textures
 	const gli_gl_info *info;
 	void *bindTexture;       /* the context's texture binding cache */
 	u32 storageHandle;       /* the texture given storage last */
-	/* open addressing by name, made at init for more textures than a
-	 * game keeps; past half full (no game comes near) it doubles */
+	/* open addressing by name, made at init and never grown: up to
+	 * GLI_GL_TEX_KEPT entries; a texture past them has its parameters set
+	 * each time, uncached */
 	gli_gl_tex_entry *entries;
 	u32 mask;
 	u32 count;
 } gli_gl_textures;
 
 #define GLI_GL_TEX_SLOTS 16384
+/* three quarters of the slots: above every GPU texture GLideN64 keeps at
+ * once, the texture cache's 8000 and the frame buffer slots' 896
+ * (Textures.c) and the few others */
+#define GLI_GL_TEX_KEPT (GLI_GL_TEX_SLOTS / 4 * 3)
 
 /* binding through @_bindTexture; whether the table was made. @_textures
  * starts zeroed; made again before it is freed, it keeps its table, as the

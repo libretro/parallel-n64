@@ -16,7 +16,9 @@
  * mipmap level; anisotropy only above 0. Over tens of thousands of
  * textures, made and deleted at random, against a model of what each
  * holds, every texture's parameters are found until it is deleted, the
- * table growing past half full, and deletes move back what follows.
+ * table filled to what it keeps and never grown, and deletes move back
+ * what follows. A texture past what it keeps has its parameters set each
+ * time.
  *
  *   ./test_gliden64_texture_objects
  */
@@ -425,7 +427,8 @@ static void test_table(void)
 	for (k = 0; k < 400000; ++k) {
 		/* names from a range, and spread ones, which crowd the table */
 		const u32 name = 1 + (k & 1 ? next_rand(NAMES) : next_rand(NAMES / 8) * 8);
-		const u32 op = next_rand(10);
+		/* at what the table keeps, only deletes and textures it has */
+		const u32 op = live >= GLI_GL_TEX_KEPT && model[name] == 0 ? 6 : next_rand(10);
 		if (op < 6) {
 			const GLint want = (GLint)(1 + next_rand(3));
 			p = tex_params(name);
@@ -459,7 +462,23 @@ static void test_table(void)
 	}
 	check(bad == 0, "every texture's parameters found until it is deleted");
 	check(textures.count == live, "as many entries as live textures");
-	check(maxLive > GLI_GL_TEX_SLOTS / 2 && textures.mask + 1 > GLI_GL_TEX_SLOTS, "past half full, the table grew");
+	check(maxLive == GLI_GL_TEX_KEPT && textures.mask + 1 == GLI_GL_TEX_SLOTS, "filled to what it keeps, never grown");
+	{
+		/* one past what it keeps: set each time, nothing kept */
+		u32 past = 1;
+		while (past <= NAMES && model[past] != 0)
+			past++;
+		if (live < GLI_GL_TEX_KEPT)
+			check(0, "the table full for the next check");
+		p = tex_params(past);
+		p.magFilter = 1;
+		paramCalls = 0;
+		gli_gl_set_texture_parameters(&textures, &p);
+		gli_gl_set_texture_parameters(&textures, &p);
+		check(paramCalls == 2 && textures.count == live && textures.mask + 1 == GLI_GL_TEX_SLOTS,
+			"past what it keeps: parameters set each time, the table not grown");
+		gli_gl_delete_texture(&textures, past);
+	}
 	for (i = 1, bad = 0; i <= NAMES; ++i) {
 		p = tex_params(i);
 		p.magFilter = model[i] != 0 ? (u32)model[i] : 1u;
@@ -471,8 +490,10 @@ static void test_table(void)
 
 	/* made again before it is freed, it keeps what it has */
 	gli_gl_textures_init(&textures, &info, &bindCache);
-	p = tex_params(1);
-	p.magFilter = (u32)model[1];
+	for (i = 1; i < NAMES && model[i] == 0; ++i)
+		;
+	p = tex_params(i);
+	p.magFilter = (u32)model[i];
 	paramCalls = 0;
 	gli_gl_set_texture_parameters(&textures, &p);
 	check(paramCalls == 0, "a context made again keeps its textures' parameters");

@@ -59,31 +59,15 @@ static gli_gl_tex_entry *empty_slot(gli_gl_tex_entry *_entries, u32 _mask, u32 _
 	return &_entries[i];
 }
 
-static void grow(gli_gl_textures *_t)
-{
-	const u32 slots = (_t->mask + 1) * 2;
-	gli_gl_tex_entry *entries = (gli_gl_tex_entry *)calloc(slots, sizeof(gli_gl_tex_entry));
-	u32 i;
-	if (entries == NULL)
-		return;
-	for (i = 0; i <= _t->mask; ++i)
-		if (_t->entries[i].name != 0)
-			*empty_slot(entries, slots - 1, _t->entries[i].name) = _t->entries[i];
-	free(_t->entries);
-	_t->entries = entries;
-	_t->mask = slots - 1;
-}
-
 /* the entry of @_name, made with its parameters 0 where it had none;
- * NULL where it cannot be had */
+ * NULL where it cannot be had: past GLI_GL_TEX_KEPT, as the table is
+ * never grown mid-game */
 static gli_gl_tex_entry *entry_of(gli_gl_textures *_t, u32 _name)
 {
 	gli_gl_tex_entry *e = find_entry(_t, _name);
 	if (e != NULL || _t->entries == NULL)
 		return e;
-	if (_t->count >= (_t->mask + 1) / 2)
-		grow(_t);
-	if (_t->count >= _t->mask)
+	if (_t->count >= GLI_GL_TEX_KEPT || _t->count >= _t->mask)
 		return NULL;
 	e = empty_slot(_t->entries, _t->mask, _name);
 	memset(e, 0, sizeof(*e));
