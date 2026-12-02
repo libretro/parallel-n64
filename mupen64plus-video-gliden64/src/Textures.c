@@ -60,9 +60,18 @@ static gli_lru lru;
 typedef struct pool_shape
 {
 	u32 width, height, internal, levels;
+	u32 bytes; /* what the storage takes, roughly: counted in poolBytes */
 	bool same; /* the load under way fits the storage: its levels updated */
 } pool_shape;
 static pool_shape *poolShape;
+
+/* The bytes the pool's storage may take, set at init from what the
+ * backend says the textures may have; the least recently used textures'
+ * storage goes past it. Where the backend says nothing, a fixed amount;
+ * never under the least, so a small budget still caches a scene. */
+#define POOL_BUDGET_UNKNOWN ((u64)512 * 1024 * 1024)
+#define POOL_BUDGET_LEAST ((u64)64 * 1024 * 1024)
+static u64 poolBytes, poolBudget;
 static gli_tex fbTextures[FB_SLOTS];
 static u16 fbFree[FB_SLOTS];
 static u32 fbFreeCount;
@@ -124,6 +133,15 @@ static pool_shape *shape_of(const gli_tex *_tex)
 	return &poolShape[_tex - pool];
 }
 
+/* What storage of @_params's shape takes: its texels at their format's
+ * size, a third more with mip levels */
+static u32 storage_bytes(const gli_init_texture_params *_params)
+{
+	const u32 texel = _params->internalFormat == GLI_ICF_RGBA4 || _params->internalFormat == GLI_ICF_RGB5_A1 ? 2 : 4;
+	const u32 bytes = _params->width * _params->height * texel;
+	return _params->mipMapLevels > 1 ? bytes + bytes / 3 : bytes;
+}
+
 /* @_params into a cached texture: its storage kept where its level 0 is the
  * shape it has, the data uploaded into it; else the storage made */
 static void init_cached(const gli_tex *_tex, const gli_init_texture_params *_params)
@@ -138,6 +156,11 @@ static void init_cached(const gli_tex *_tex, const gli_init_texture_params *_par
 			shape->height = _params->height;
 			shape->internal = _params->internalFormat;
 			shape->levels = _params->mipMapLevels;
+			if (!shape->same) {
+				poolBytes -= shape->bytes;
+				shape->bytes = storage_bytes(_params);
+				poolBytes += shape->bytes;
+			}
 		}
 		if (shape->same) {
 			gli_update_texture_params update = GLI_UPDATE_TEXTURE_PARAMS_DEFAULT;
@@ -340,6 +363,14 @@ void gli_textures_init(void)
 		poolShape = (pool_shape *)calloc(MAX_CACHE, sizeof(*poolShape));
 		gli_lru_init(&lru, MAX_CACHE);
 	}
+	{
+		const u64 have = gli_ctx.ops->getTextureMemoryBudget != NULL ?
+			gli_ctx.ops->getTextureMemoryBudget(gli_ctx.impl) : 0;
+		/* half of it: the frame buffers and the frontend have the rest */
+		poolBudget = have != 0 ? have / 2 : POOL_BUDGET_UNKNOWN;
+		if (poolBudget < POOL_BUDGET_LEAST)
+			poolBudget = POOL_BUDGET_LEAST;
+	}
 
 	dummy = gli_textures_add_fb(GLI_TT_TEXTURE_2D); /* we don't want to remove dummy texture */
 	init_dummy(dummy);
@@ -416,7 +447,36 @@ static void delete_pool(void)
 	}
 	if (poolShape != NULL)
 		memset(poolShape, 0, MAX_CACHE * sizeof(*poolShape));
+	poolBytes = 0;
 	gli_lru_reset(&lru);
+}
+
+/* The least recently used textures' storage deleted while the pool's is
+ * past its budget; the ones bound now are kept. Only a game past the
+ * budget pays for the deletes. */
+static void trim_pool(void)
+{
+	/* the first bound one moved up: the oldest again, only bound ones are left */
+	u32 firstKept = GLI_LRU_NONE;
+	while (poolBytes > poolBudget) {
+		const u32 slot = gli_lru_oldest(&lru);
+		gli_tex *tex;
+		if (slot == GLI_LRU_NONE || slot == firstKept)
+			return;
+		tex = &pool[slot];
+		if (tex == gli_texture_current[0] || tex == gli_texture_current[1]) {
+			gli_lru_touch(&lru, slot);
+			if (firstKept == GLI_LRU_NONE)
+				firstKept = slot;
+			continue;
+		}
+		gli_lru_remove(&lru, slot);
+		if (tex->name != 0)
+			gli_ctx.ops->deleteTexture(gli_ctx.impl, tex->name);
+		tex_reset(tex, 0);
+		poolBytes -= poolShape[slot].bytes;
+		memset(&poolShape[slot], 0, sizeof(poolShape[slot]));
+	}
 }
 
 void gli_textures_destroy(void)
@@ -926,6 +986,7 @@ static void update_background(void)
 
 	load_background(tex);
 	gli_textures_activate(0, tex);
+	trim_pool();
 }
 
 void gli_textures_update(u32 _t)
@@ -994,6 +1055,7 @@ void gli_textures_update(u32 _t)
 
 	load(_t, tex);
 	gli_textures_activate(_t, tex);
+	trim_pool();
 }
 
 void gli_textures_current(const gli_tex *_cur[2])

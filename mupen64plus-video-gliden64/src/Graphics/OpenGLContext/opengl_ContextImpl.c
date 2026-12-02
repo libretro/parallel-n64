@@ -401,6 +401,22 @@ static f32 get_max_anisotropy(const void *_p)
 	return maxAniso;
 }
 
+#define GLI_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX 0x9049
+#define GLI_TEXTURE_FREE_MEMORY_ATI 0x87FC
+
+/* the free video memory GL_NVX_gpu_memory_info or GL_ATI_meminfo give (in
+ * kilobytes), in bytes; 0 where neither is had */
+static u64 get_texture_memory_budget(const void *_p)
+{
+	const gli_gl_info *info = &CCTX(_p)->info;
+	GLint kb[4] = { 0, 0, 0, 0 };
+	if (info->memInfoNVX)
+		glGetIntegerv(GLI_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX, kb);
+	else if (info->memInfoATI)
+		glGetIntegerv(GLI_TEXTURE_FREE_MEMORY_ATI, kb);
+	return kb[0] > 0 ? (u64)kb[0] * 1024 : 0;
+}
+
 static void bind_image_texture(void *_p, const gli_bind_image_texture_params *_params)
 {
 	(void)_p;
@@ -618,7 +634,7 @@ static const gli_context_ops gl_ops = {
 	set_blend_color, clear_color_buffer, clear_depth_buffer, set_polygon_offset,
 	create_texture, delete_texture, init_2d_texture, update_2d_texture, lend_texture_data,
 	set_texture_parameters, bind_texture, set_texture_unpack_alignment, get_texture_unpack_alignment,
-	get_max_texture_size, get_max_anisotropy, bind_image_texture, texture_barrier,
+	get_max_texture_size, get_max_anisotropy, get_texture_memory_budget, bind_image_texture, texture_barrier,
 	get_framebuffer_texture_formats, create_framebuffer, delete_framebuffer, bind_framebuffer,
 	add_render_target, create_renderbuffer, delete_renderbuffer, init_renderbuffer, blit_framebuffers, set_draw_buffers,
 	create_pixel_read_buffer, create_color_buffer_reader,

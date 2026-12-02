@@ -815,6 +815,8 @@ static s32 get_texture_unpack_alignment(const void *_p) { return CCTX(_p)->unpac
 static s32 get_max_texture_size(const void *_p) { (void)_p; return vkr_get_caps(g_r)->max_texture_size; }
 static f32 get_max_anisotropy(const void *_p) { (void)_p; return vkr_get_caps(g_r)->max_anisotropy; }
 
+static u64 get_texture_memory_budget(const void *_p) { (void)_p; return vkr_get_caps(g_r)->memory_budget; }
+
 static void bind_image_texture(void *_p, const gli_bind_image_texture_params *_params)
 {
 	(void)_p;
@@ -1119,7 +1121,7 @@ static const gli_context_ops vk_ops = {
 	set_blend_color, clear_color_buffer, clear_depth_buffer, set_polygon_offset,
 	create_texture, delete_texture, init_2d_texture, update_2d_texture, lend_texture_data,
 	set_texture_parameters, bind_texture, set_texture_unpack_alignment, get_texture_unpack_alignment,
-	get_max_texture_size, get_max_anisotropy, bind_image_texture, texture_barrier,
+	get_max_texture_size, get_max_anisotropy, get_texture_memory_budget, bind_image_texture, texture_barrier,
 	get_framebuffer_texture_formats, create_framebuffer, delete_framebuffer, bind_framebuffer,
 	add_render_target, create_renderbuffer, delete_renderbuffer, init_renderbuffer, blit_framebuffers, set_draw_buffers,
 	create_pixel_read_buffer, create_color_buffer_reader,

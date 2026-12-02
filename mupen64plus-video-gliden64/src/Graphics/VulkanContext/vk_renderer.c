@@ -4108,6 +4108,55 @@ static unsigned make_dummy(vkr_renderer *r, int fmt, unsigned samples)
    return h;
 }
 
+/* The device-local bytes free to take: the largest device-local heap's
+ * budget less its use where VK_EXT_memory_budget gives them, else its size;
+ * never past what the blocks can hold */
+static uint64_t memory_budget(const vkr_renderer *r, const struct retro_hw_render_interface_vulkan *vk)
+{
+   PFN_vkEnumerateDeviceExtensionProperties enum_ext = (PFN_vkEnumerateDeviceExtensionProperties)
+      vk->get_instance_proc_addr(vk->instance, "vkEnumerateDeviceExtensionProperties");
+   PFN_vkGetPhysicalDeviceMemoryProperties2 get_mem2 = NULL;
+   VkPhysicalDeviceMemoryBudgetPropertiesEXT budget;
+   VkPhysicalDeviceMemoryProperties2 mem2;
+   uint32_t i, n = 0, heap = VK_MAX_MEMORY_HEAPS;
+
+   for (i = 0; i < r->mem.memoryHeapCount; i++)
+      if ((r->mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            && (heap == VK_MAX_MEMORY_HEAPS || r->mem.memoryHeaps[i].size > r->mem.memoryHeaps[heap].size))
+         heap = i;
+   if (heap == VK_MAX_MEMORY_HEAPS)
+      return 0;
+
+   /* the extension's query is the physical device's: it only has to have it */
+   if (r->props.apiVersion >= VK_API_VERSION_1_1 && enum_ext
+         && enum_ext(vk->gpu, NULL, &n, NULL) == VK_SUCCESS && n != 0)
+   {
+      VkExtensionProperties *ext = (VkExtensionProperties*)malloc(n * sizeof(*ext));
+      if (ext && enum_ext(vk->gpu, NULL, &n, ext) >= VK_SUCCESS)
+         for (i = 0; i < n; i++)
+            if (strcmp(ext[i].extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0)
+            {
+               get_mem2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)
+                  vk->get_instance_proc_addr(vk->instance, "vkGetPhysicalDeviceMemoryProperties2");
+               break;
+            }
+      free(ext);
+   }
+   if (get_mem2)
+   {
+      memset(&budget, 0, sizeof(budget));
+      budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+      memset(&mem2, 0, sizeof(mem2));
+      mem2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+      mem2.pNext = &budget;
+      get_mem2(vk->gpu, &mem2);
+      if (budget.heapBudget[heap] != 0)
+         return budget.heapBudget[heap] > budget.heapUsage[heap]
+            ? budget.heapBudget[heap] - budget.heapUsage[heap] : 0;
+   }
+   return r->mem.memoryHeaps[heap].size;
+}
+
 vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk, const vkr_shader_config *cfg,
       const void *cache, size_t cache_size)
 {
@@ -4152,6 +4201,9 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
 
    r->caps.max_texture_size = (int)r->props.limits.maxImageDimension2D;
    r->caps.max_anisotropy = feats.samplerAnisotropy ? r->props.limits.maxSamplerAnisotropy : 1.f;
+   r->caps.memory_budget = memory_budget(r, vk);
+   if (r->caps.memory_budget > (uint64_t)MAX_BLOCKS * BLOCK_BYTES)
+      r->caps.memory_budget = (uint64_t)MAX_BLOCKS * BLOCK_BYTES;
    {
       /* the highest level below 16 every attachment kind supports */
       VkSampleCountFlags have = r->props.limits.framebufferColorSampleCounts

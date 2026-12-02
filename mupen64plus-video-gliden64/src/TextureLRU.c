@@ -121,6 +121,11 @@ void gli_lru_touch(gli_lru *lru, u32 slot)
 	link_front(lru, slot);
 }
 
+u32 gli_lru_oldest(const gli_lru *lru)
+{
+	return lru->count != 0 ? lru->tail : GLI_LRU_NONE;
+}
+
 void gli_lru_remove(gli_lru *lru, u32 slot)
 {
 	unlink_slot(lru, slot);

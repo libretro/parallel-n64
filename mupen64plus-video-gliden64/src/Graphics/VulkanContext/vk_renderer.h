@@ -75,6 +75,7 @@ typedef struct vkr_caps
    float max_line_width;
    int storage_images;
    int interlock;
+   uint64_t memory_budget; /* device-local bytes free at create; 0 unknown */
 } vkr_caps;
 
 /* ---- a client's own programs: its vertices, its SPIR-V ---- */

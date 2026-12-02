@@ -229,6 +229,9 @@ typedef struct gli_context_ops
 	s32 (*getTextureUnpackAlignment)(const void *_impl);
 	s32 (*getMaxTextureSize)(const void *_impl);
 	f32 (*getMaxAnisotropy)(const void *_impl);
+	/* the bytes of video memory the textures may take, asked at init:
+	 * what the driver says is free; 0 where it says nothing */
+	u64 (*getTextureMemoryBudget)(const void *_impl);
 	void (*bindImageTexture)(void *_impl, const gli_bind_image_texture_params *_params);
 	void (*textureBarrier)(void *_impl);
 	/* frame buffers: the backend sets the formats it has in @_formats */

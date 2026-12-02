@@ -46,6 +46,8 @@ typedef struct gli_gl_info
 	bool n64DepthWithFbFetch;
 	bool dual_source_blending;
 	bool anisotropic_filtering;
+	bool memInfoNVX; /* GL_NVX_gpu_memory_info: the free video memory */
+	bool memInfoATI; /* GL_ATI_meminfo: the same */
 	bool coverage;
 	enum gli_gl_renderer renderer;
 } gli_gl_info;

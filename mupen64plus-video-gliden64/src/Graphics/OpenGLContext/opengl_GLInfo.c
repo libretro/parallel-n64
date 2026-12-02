@@ -220,6 +220,8 @@ void gli_gl_info_init(gli_gl_info *_info)
 	_info->n64DepthWithFbFetch = _info->ext_fetch;
 	_info->dual_source_blending = 0;
 	_info->anisotropic_filtering = has(_info, "GL_EXT_texture_filter_anisotropic");
+	_info->memInfoNVX = has(_info, "GL_NVX_gpu_memory_info");
+	_info->memInfoATI = has(_info, "GL_ATI_meminfo");
 	_info->coverage = _info->dual_source_blending || _info->ext_fetch || _info->ext_fetch_arm;
 	if (_info->coverage) {
 		GLint maxVertexAttribs = 0;

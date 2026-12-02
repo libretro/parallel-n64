@@ -825,6 +825,9 @@ static void test_textures(void)
 	check(ops->getTextureUnpackAlignment(ctx) == 4, "the unpack alignment kept");
 	check(ops->getMaxTextureSize(ctx) == 8192 && ops->getMaxAnisotropy(ctx) == 16.0f && ops->getMaxLineWidth(ctx) == 4.0f
 		&& ops->getMaxMSAALevel(ctx) == 8, "the device's limits");
+	caps.memory_budget = 3u << 30;
+	check(ops->getTextureMemoryBudget(ctx) == (u64)3 << 30, "the device's free memory, as the renderer found it");
+	caps.memory_budget = 0;
 	clear_log();
 	bip.imageUnit = GLI_IU_DepthZ;
 	bip.texture = 61;

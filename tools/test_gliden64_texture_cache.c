@@ -53,6 +53,7 @@ static u64 tileCrc;
 static gli_tex_sampler sampler;
 static u32 activatedFb;
 static u32 tileWidth = 8;
+static u32 tileHeight = 4;
 
 void CRC_Init(void) {}
 bool gli_TFH_is_inited(void) { return 0; }
@@ -76,7 +77,7 @@ void gli_tex_tile_sizes(u32 _t, gli_tile_sizes *_s, struct gDPTile *_l)
 	(void)_t; (void)_l;
 	memset(_s, 0, sizeof(*_s));
 	_s->width = _s->realWidth = tileWidth;
-	_s->height = _s->realHeight = 4;
+	_s->height = _s->realHeight = tileHeight;
 }
 void gli_tex_from_tile(struct gli_tex *_tex, const struct gDPTile *_tile, const gli_tile_sizes *_s)
 {
@@ -127,6 +128,8 @@ static void fake_bind(void *_i, const gli_bind_texture_params *_p) { (void)_i; (
 static void fake_unpack(void *_i, s32 _a) { (void)_i; (void)_a; }
 static s32 fake_get_unpack(const void *_i) { (void)_i; return 4; }
 static bool fake_error(const void *_i) { (void)_i; return 0; }
+static u64 budgetHave;
+static u64 fake_budget(const void *_i) { (void)_i; return budgetHave; }
 
 static gli_context_ops ops;
 
@@ -143,6 +146,7 @@ static void reset_backend(void)
 	ops.setTextureUnpackAlignment = fake_unpack;
 	ops.getTextureUnpackAlignment = fake_get_unpack;
 	ops.isError = fake_error;
+	ops.getTextureMemoryBudget = fake_budget;
 	gli_ctx.ops = &ops;
 	{
 		static const gli_fb_formats unset = GLI_FB_FORMATS_DEFAULT;
@@ -502,6 +506,89 @@ static void test_fb_reuse(void)
 	check(was_deleted(deletedBefore, fresh), "destroying deletes what is kept");
 }
 
+/* @_count tile textures of keys from @_key loaded on unit 0 */
+static void load_tiles(u64 _key, u32 _count)
+{
+	u32 i;
+	for (i = 0; i < _count; ++i) {
+		tileCrc = _key + i;
+		gli_textures_update(0);
+	}
+}
+
+static void test_budget(void)
+{
+	static gDPTile tile, other;
+	const u64 mb = 1024 * 1024;
+	u32 per, fit, deletedBefore, createdBefore, firstName, secondName;
+	gli_tex *first;
+
+	memset(&tile, 0, sizeof(tile));
+	memset(&other, 0, sizeof(other));
+	gSP.textureTile[0] = &tile;
+	gSP.textureTile[1] = &other;
+	gDP.loadTile = &other;
+	tileWidth = 1024;
+	tileHeight = 1024;
+
+	/* half of what is free: 64 MB */
+	budgetHave = 128 * mb;
+	gli_textures_init();
+	deletedBefore = deleted;
+	load_tiles(0x20000, 1);
+	first = gli_texture_current[0];
+	firstName = first->name;
+	per = lastInit.width * lastInit.height *
+		(lastInit.internalFormat == GLI_ICF_RGB5_A1 || lastInit.internalFormat == GLI_ICF_RGBA4 ? 2 : 4);
+	fit = (u32)(64 * mb / per);
+	load_tiles(0x20001, 1);
+	secondName = gli_texture_current[0]->name;
+	load_tiles(0x20002, fit - 2);
+	check(deleted == deletedBefore, "textures up to the budget all kept");
+
+	/* the oldest is bound on the other unit: kept, the next oldest goes */
+	gli_texture_current[1] = first;
+	load_tiles(0x20000 + fit, 1);
+	check(deleted == deletedBefore + 1 && was_deleted(deletedBefore, secondName) && first->name == firstName,
+		"past the budget the oldest not bound has its storage deleted");
+	gli_texture_current[1] = NULL;
+
+	createdBefore = created;
+	load_tiles(0x20001, 1);
+	check(created == createdBefore + 1, "and coming back it is made again");
+	gli_textures_destroy();
+
+	/* a budget unknown: 512 MB */
+	budgetHave = 0;
+	gli_textures_init();
+	deletedBefore = deleted;
+	load_tiles(0x30000, fit + 1);
+	check(deleted == deletedBefore, "no budget said: a fixed one, past this");
+	gli_textures_destroy();
+
+	/* a budget too small: 64 MB still */
+	budgetHave = 16 * mb;
+	gli_textures_init();
+	deletedBefore = deleted;
+	load_tiles(0x40000, fit);
+	check(deleted == deletedBefore, "a small budget raised to the least");
+	load_tiles(0x40000 + fit, 1);
+	check(deleted == deletedBefore + 1, "and kept to it");
+	gli_textures_destroy();
+
+	/* destroy forgets the bytes */
+	budgetHave = 128 * mb;
+	gli_textures_init();
+	deletedBefore = deleted;
+	load_tiles(0x50000, fit);
+	check(deleted == deletedBefore, "the bytes start again after destroy");
+	gli_textures_destroy();
+
+	budgetHave = 0;
+	tileWidth = 8;
+	tileHeight = 4;
+}
+
 int main(void)
 {
 	reset_backend();
@@ -510,6 +597,7 @@ int main(void)
 	test_background();
 	test_eviction();
 	test_fb_reuse();
+	test_budget();
 	if (failures) {
 		printf("%d failed\n", failures);
 		return 1;

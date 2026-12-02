@@ -59,7 +59,10 @@ Not there yet, in GLideN64. These are debts, not precedent:
    FBOs are still made.
 2. The texture cache's entries are a pool made at load, but a slot's GPU
    texture is made on its first use and its storage made again for each
-   texture of another shape loaded into it (`Textures.c`).
+   texture of another shape loaded into it (`Textures.c`). Its storage is
+   held to a budget, half of the free video memory the backend reports at
+   init (`getTextureMemoryBudget`); past it the least recently used
+   textures' storage is deleted, mid-game.
 
 In paraLLEl-RDP, one fallback stays, by choice: the timeline worker's nodes are
 reserved at load (`rdp_timeline_reserve`: 64 for waits and timeline values, 4

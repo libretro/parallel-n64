@@ -556,6 +556,7 @@ static void test_queries(void)
 	check(ops->getTextureUnpackAlignment(c) == 2 && queried == GL_UNPACK_ALIGNMENT, "unpack alignment read back");
 	queried = 0;
 	check(ops->getMaxAnisotropy(c) == 0.0f && queried == 0, "no anisotropy query without the extension");
+	check(ops->getTextureMemoryBudget(c) == 0 && queried == 0, "no memory query without an extension for it");
 	check(ops->getMaxMSAALevel(c) == 0 && queried == 0, "no sample query without multisampling");
 	check(ops->getMaxLineWidth(c) == 9.5f && queried == GL_ALIASED_LINE_WIDTH_RANGE, "the widest line");
 	ops->textureBarrier(c);
@@ -637,6 +638,11 @@ static void test_queries(void)
 	}
 
 	/* everything on */
+	i.memInfoATI = 1;
+	c = start(&i);
+	check(ops->getTextureMemoryBudget(c) == 2 * 1024 && queried == 0x87FC, "GL_ATI_meminfo's free texture memory, in bytes");
+	stop(c);
+	i.memInfoNVX = 1;
 	i.anisotropic_filtering = 1;
 	i.msaa = 1;
 	i.texture_barrierNV = 1;
@@ -646,6 +652,7 @@ static void test_queries(void)
 	i.dual_source_blending = 1;
 	c = start(&i);
 	check(ops->getMaxAnisotropy(c) == 16.0f && queried == GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, "anisotropy with the extension");
+	check(ops->getTextureMemoryBudget(c) == 2 * 1024 && queried == 0x9049, "GL_NVX_gpu_memory_info's free memory first");
 	check(ops->getMaxMSAALevel(c) == 8 && queried == GL_MAX_SAMPLES, "samples with multisampling");
 	ops->textureBarrier(c);
 	check(barriersNV == 1 && barriers == 0, "NV's barrier");

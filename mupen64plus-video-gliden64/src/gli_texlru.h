@@ -30,6 +30,9 @@ u32 gli_lru_find(const gli_lru *lru, u64 key);
 /* Makes @slot the most recently used */
 void gli_lru_touch(gli_lru *lru, u32 slot);
 
+/* The least recently used slot, or GLI_LRU_NONE when none is */
+u32 gli_lru_oldest(const gli_lru *lru);
+
 /* Frees @slot and its key */
 void gli_lru_remove(gli_lru *lru, u32 slot);
 
