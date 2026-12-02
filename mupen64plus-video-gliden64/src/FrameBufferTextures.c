@@ -87,13 +87,14 @@ static void init_texture(const gli_fb *_fb, u16 _width, u16 _height, u16 _format
 	init_texture_at(_fb->m_startAddress, _fb->m_scale, _width, _height, _format, _size, _pTexture);
 }
 
-static void set_and_attach_texture(u32 _fbo, const gli_tex *_pTexture, u32 _t, bool _multisampling)
+/* 1 when the texture took a let-go buffer's storage, cleared */
+static bool set_and_attach_texture(u32 _fbo, gli_tex *_pTexture, u32 _t, bool _multisampling)
 {
 	const gli_fb_formats *fbTexFormat = &gli_ctx.formats;
 	gli_init_texture_params initParams = GLI_INIT_TEXTURE_PARAMS_DEFAULT;
 	gli_fb_render_target bufTarget = GLI_FB_RENDER_TARGET_DEFAULT;
+	bool reused;
 
-	initParams.handle = _pTexture->name;
 	initParams.textureUnitIndex = _t == 0 ? GLI_TU_TEX0 : GLI_TU_TEX1;
 	if (_multisampling)
 		initParams.msaaLevel = config.video.multisampling;
@@ -108,7 +109,7 @@ static void set_and_attach_texture(u32 _fbo, const gli_tex *_pTexture, u32 _t, b
 		initParams.format = fbTexFormat->monochromeFormat;
 		initParams.dataType = fbTexFormat->monochromeType;
 	}
-	gli_ctx.ops->init2DTexture(gli_ctx.impl, &initParams);
+	reused = gli_textures_fb_storage(_pTexture, &initParams);
 
 	if (!_multisampling) {
 		gli_tex_parameters texParams = GLI_TEX_PARAMETERS_DEFAULT;
@@ -127,12 +128,17 @@ static void set_and_attach_texture(u32 _fbo, const gli_tex *_pTexture, u32 _t, b
 	bufTarget.textureHandle = _pTexture->name;
 	gli_ctx.ops->addFrameBufferRenderTarget(gli_ctx.impl, &bufTarget);
 	assert(!gli_ctx.ops->isFramebufferError(gli_ctx.impl));
+	/* attaching bound @_fbo: storage a let-go buffer left starts as new
+	 * storage would, not with what that buffer drew */
+	if (reused)
+		gli_ctx.ops->clearColorBuffer(gli_ctx.impl, 0.0f, 0.0f, 0.0f, 0.0f);
+	return reused;
 }
 
 void gli_fb_attach_texture(gli_tex *_pTexture, u32 _fbo, u16 _width, u16 _height, f32 _scale, u16 _format, u16 _size)
 {
 	init_texture_at(0, _scale, _width, _height, _format, _size, _pTexture);
-	set_and_attach_texture(_fbo, _pTexture, 0, 0);
+	(void)set_and_attach_texture(_fbo, _pTexture, 0, 0);
 }
 
 void gli_fb_init(gli_fb *_fb, struct gli_fb_list *_list, u32 _address, u16 _format, u16 _size, u16 _width, int _cfb)
@@ -160,18 +166,18 @@ void gli_fb_init(gli_fb *_fb, struct gli_fb_list *_list, u32 _address, u16 _form
 	gli_fb_list_lend_copy(_list, _fb, ((u32)_width * maxHeight) << _size >> 1);
 
 	if (config.video.multisampling != 0) {
-		set_and_attach_texture(_fb->m_FBO, _fb->m_pTexture, 0, 1);
+		(void)set_and_attach_texture(_fb->m_FBO, _fb->m_pTexture, 0, 1);
 		_fb->m_pTexture->frameBufferTexture = GLI_TEX_FB_MULTI_SAMPLE;
 
 		_fb->m_pResolveTexture = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
 		init_texture(_fb, _width, maxHeight, _format, _size, _fb->m_pResolveTexture);
 		_fb->m_resolveFBO = gli_ctx.ops->createFramebuffer(gli_ctx.impl);
-		set_and_attach_texture(_fb->m_resolveFBO, _fb->m_pResolveTexture, 0, 0);
+		(void)set_and_attach_texture(_fb->m_resolveFBO, _fb->m_pResolveTexture, 0, 0);
 		assert(!gli_ctx.ops->isFramebufferError(gli_ctx.impl));
 
 		gli_ctx.ops->bindFramebuffer(gli_ctx.impl, GLI_BT_FRAMEBUFFER, _fb->m_FBO);
 	} else {
-		set_and_attach_texture(_fb->m_FBO, _fb->m_pTexture, 0, 0);
+		(void)set_and_attach_texture(_fb->m_FBO, _fb->m_pTexture, 0, 0);
 	}
 }
 
@@ -242,7 +248,7 @@ static bool init_sub_texture(gli_fb *_fb, u32 _t)
 	_fb->m_pSubTexture->offsetS = 0.0f;
 	_fb->m_pSubTexture->offsetT = 0.0f;
 
-	set_and_attach_texture(_fb->m_SubFBO, _fb->m_pSubTexture, _t, 0);
+	(void)set_and_attach_texture(_fb->m_SubFBO, _fb->m_pSubTexture, _t, 0);
 
 	return 1;
 }
@@ -288,7 +294,7 @@ static COLD_PATH gli_tex *copy_texture(gli_fb *_fb)
 		_fb->m_pFrameBufferCopyTexture = gli_textures_add_fb(tex_target());
 		init_texture(_fb, (u16)_fb->m_width, gli_VI_GetMaxBufferHeight((u16)_fb->m_width), _fb->m_pTexture->format,
 			_fb->m_pTexture->size, _fb->m_pFrameBufferCopyTexture);
-		set_and_attach_texture(_fb->m_copyFBO, _fb->m_pFrameBufferCopyTexture, 0, config.video.multisampling != 0);
+		(void)set_and_attach_texture(_fb->m_copyFBO, _fb->m_pFrameBufferCopyTexture, 0, config.video.multisampling != 0);
 		if (config.video.multisampling != 0)
 			_fb->m_pFrameBufferCopyTexture->frameBufferTexture = GLI_TEX_FB_MULTI_SAMPLE;
 	}

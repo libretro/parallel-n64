@@ -138,6 +138,14 @@ gli_tex *gli_textures_add_fb(u32 _target)
 	return t;
 }
 void gli_textures_remove_fb(gli_tex *_t) { lastRemoved = _t; say("tex-remove"); }
+bool gli_textures_fb_storage(gli_tex *_t, gli_init_texture_params *_p)
+{
+	_p->handle = _t->name;
+	gli_ctx.ops->init2DTexture(gli_ctx.impl, _p);
+	return 0;
+}
+static int texturesFlushed;
+void gli_textures_fb_flush(void) { texturesFlushed++; say("tex-flush"); }
 static u32 activatedUnit;
 static const gli_tex *activated;
 void gli_textures_activate(u32 _t, gli_tex *_tex) { activatedUnit = _t; activated = _tex; say("activate"); }
@@ -1256,6 +1264,7 @@ static void test_vi_resized(void)
 	check(gli_fb_find(0x100000) == NULL && gli_fb_find(0x200000) == NULL && gli_fb_find(0x300000) != NULL, "both widths dropped");
 	check(gli_fb_current() == NULL && before("free", "depth-list-destroy") && before("depth-list-destroy", "depth-list-init"),
 		"nothing current; the depth buffers made again");
+	check(before("depth-list-init", "tex-flush"), "and the let-go buffers' textures dropped, their sizes gone");
 	(void)a;
 }
 

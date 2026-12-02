@@ -67,6 +67,31 @@ static gli_tex fbTextures[FB_SLOTS];
 static u16 fbFree[FB_SLOTS];
 static u32 fbFreeCount;
 static bool fbSlotsMade;
+
+/* A frame buffer's render target, by its storage's shape: what a slot's
+ * GPU texture was given storage for through gli_textures_fb_storage, and
+ * what a let-go one keeps while parked. */
+typedef struct fb_shape
+{
+	u32 width, height, internal, msaa;
+} fb_shape;
+static fb_shape fbShape[FB_SLOTS];
+
+/* A buffer let go keeps its GPU texture and storage here, oldest first, for
+ * the next buffer of its shape: buffers come and go mid-game (an aux buffer
+ * made each frame, a tile's part of a buffer at another size), and storage
+ * made for each costs an allocation on the GPU. Only so many, and so many
+ * bytes, are kept; the oldest goes past them, and they all go when the
+ * buffers' sizes change. */
+#define FB_PARKED 16
+#define FB_PARKED_BYTES (64u * 1024u * 1024u)
+typedef struct fb_parked
+{
+	u32 name, bytes;
+	fb_shape shape;
+} fb_parked;
+static fb_parked fbParked[FB_PARKED];
+static u32 fbParkedCount, fbParkedBytes;
 static gli_tex *dummy;
 static gli_tex *msDummy;
 static s32 unpackAlignment;
@@ -138,6 +163,7 @@ static void init_cached(const gli_tex *_tex, const gli_init_texture_params *_par
 static void reset_fb_slots(void)
 {
 	u32 i;
+	memset(fbShape, 0, sizeof(fbShape));
 	for (i = 0; i < FB_SLOTS; ++i) {
 		tex_reset(&fbTextures[i], 0);
 		/* taken from the top: slot 0 first */
@@ -167,18 +193,113 @@ gli_tex *gli_textures_add_fb(u32 _target)
 	return tex;
 }
 
+static fb_shape *fb_shape_of(const gli_tex *_tex)
+{
+	if (_tex < fbTextures || _tex >= fbTextures + FB_SLOTS)
+		return NULL;
+	return &fbShape[_tex - fbTextures];
+}
+
+static void unpark_oldest(void)
+{
+	gli_ctx.ops->deleteTexture(gli_ctx.impl, fbParked[0].name);
+	fbParkedBytes -= fbParked[0].bytes;
+	--fbParkedCount;
+	memmove(&fbParked[0], &fbParked[1], fbParkedCount * sizeof(fbParked[0]));
+}
+
+/* @_name, of storage @_shape, kept for the next buffer of that shape, or
+ * deleted when it is past what is kept */
+static void park(u32 _name, const fb_shape *_shape)
+{
+	const gli_fb_formats *f = &gli_ctx.formats;
+	const u32 msaa = _shape->msaa != 0 ? _shape->msaa : 1;
+	/* the formats' own sizes: RGBA32F is 16 bytes a texel on some GLES */
+	const u32 texel = _shape->internal == f->colorInternalFormat ? f->colorFormatBytes :
+		(_shape->internal == f->monochromeInternalFormat ? f->monochromeFormatBytes : 4);
+	const u64 bytes64 = (u64)_shape->width * _shape->height * (texel != 0 ? texel : 4) * msaa;
+	const u32 bytes = bytes64 > FB_PARKED_BYTES ? FB_PARKED_BYTES + 1 : (u32)bytes64;
+	if (bytes > FB_PARKED_BYTES) {
+		gli_ctx.ops->deleteTexture(gli_ctx.impl, _name);
+		return;
+	}
+	while (fbParkedCount != 0 && (fbParkedCount == FB_PARKED || fbParkedBytes + bytes > FB_PARKED_BYTES))
+		unpark_oldest();
+	fbParked[fbParkedCount].name = _name;
+	fbParked[fbParkedCount].bytes = bytes;
+	fbParked[fbParkedCount].shape = *_shape;
+	++fbParkedCount;
+	fbParkedBytes += bytes;
+}
+
+void gli_textures_fb_flush(void)
+{
+	while (fbParkedCount != 0)
+		unpark_oldest();
+}
+
+static bool same_shape(const fb_shape *_a, const fb_shape *_b)
+{
+	return _a->width == _b->width && _a->height == _b->height &&
+		_a->internal == _b->internal && _a->msaa == _b->msaa;
+}
+
+bool gli_textures_fb_storage(gli_tex *_tex, gli_init_texture_params *_params)
+{
+	fb_shape *shape = fb_shape_of(_tex);
+	fb_shape want;
+	u32 i;
+	_params->handle = _tex->name;
+	if (shape == NULL || _params->data != NULL || _params->mipMapLevel != 0 || _params->mipMapLevels > 1) {
+		init_texture(_params);
+		if (shape != NULL)
+			memset(shape, 0, sizeof(*shape));
+		return 0;
+	}
+	want.width = _params->width;
+	want.height = _params->height;
+	want.internal = _params->internalFormat;
+	want.msaa = _params->msaaLevel;
+	/* a fresh slot: a parked texture of its shape, newest first, in place
+	 * of the one it was given, which has no storage yet */
+	if (shape->width == 0) {
+		for (i = fbParkedCount; i-- != 0;) {
+			if (!same_shape(&fbParked[i].shape, &want))
+				continue;
+			gli_ctx.ops->deleteTexture(gli_ctx.impl, _tex->name);
+			_tex->name = fbParked[i].name;
+			_params->handle = _tex->name;
+			fbParkedBytes -= fbParked[i].bytes;
+			--fbParkedCount;
+			memmove(&fbParked[i], &fbParked[i + 1], (fbParkedCount - i) * sizeof(fbParked[0]));
+			*shape = want;
+			return 1;
+		}
+	}
+	init_texture(_params);
+	*shape = want;
+	return 0;
+}
+
 void gli_textures_remove_fb(gli_tex *_tex)
 {
 	size_t slot;
+	fb_shape *shape;
 	if (_tex == NULL)
 		return;
-	gli_ctx.ops->deleteTexture(gli_ctx.impl, _tex->name);
-	if (_tex < fbTextures || _tex >= fbTextures + FB_SLOTS) {
+	shape = fb_shape_of(_tex);
+	if (shape == NULL) {
 		/* one past the slots, from the heap */
+		gli_ctx.ops->deleteTexture(gli_ctx.impl, _tex->name);
 		free(_tex);
 		return;
 	}
+	if (shape->width != 0)
+		park(_tex->name, shape);
+	else
+		gli_ctx.ops->deleteTexture(gli_ctx.impl, _tex->name);
 	slot = (size_t)(_tex - fbTextures);
+	memset(shape, 0, sizeof(*shape));
 	tex_reset(_tex, 0);
 	fbFree[fbFreeCount++] = (u16)slot;
 }
@@ -312,6 +433,7 @@ void gli_textures_destroy(void)
 	free(poolShape);
 	poolShape = NULL;
 	gli_lru_deinit(&lru);
+	gli_textures_fb_flush();
 
 	if (!fbSlotsMade)
 		return;

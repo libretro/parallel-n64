@@ -118,7 +118,7 @@ static u32 setParams;
 static u8 scratch[64];
 
 static u32 fake_create(void *_i, u32 _target) { (void)_i; (void)_target; created++; return nextName++; }
-static void fake_delete(void *_i, u32 _name) { (void)_i; if (deleted < 4096) deletedNames[deleted] = _name; deleted++; }
+static void fake_delete(void *_i, u32 _name) { (void)_i; deletedNames[deleted & 4095] = _name; deleted++; }
 static void fake_init(void *_i, const gli_init_texture_params *_p) { (void)_i; lastInit = *_p; inits++; }
 static void fake_update(void *_i, const gli_update_texture_params *_p) { (void)_i; (void)_p; updates++; }
 static void *fake_lend(void *_i, size_t _bytes) { (void)_i; return _bytes <= sizeof(scratch) ? scratch : NULL; }
@@ -379,6 +379,129 @@ static void test_eviction(void)
 	gli_textures_destroy();
 }
 
+/* storage of @_w x @_h, @_msaa samples, for frame buffer texture @_tex */
+static bool fb_storage(gli_tex *_tex, u32 _w, u32 _h, u32 _msaa)
+{
+	gli_init_texture_params params = GLI_INIT_TEXTURE_PARAMS_DEFAULT;
+	params.width = _w;
+	params.height = _h;
+	params.msaaLevel = _msaa;
+	params.internalFormat = GLI_ICF_RGBA8;
+	params.format = GLI_CF_RGBA;
+	params.dataType = GLI_DT_UNSIGNED_BYTE;
+	return gli_textures_fb_storage(_tex, &params);
+}
+
+static int was_deleted(u32 _from, u32 _name)
+{
+	u32 i;
+	for (i = _from; i < deleted; ++i)
+		if (deletedNames[i & 4095] == _name)
+			return 1;
+	return 0;
+}
+
+static void test_fb_reuse(void)
+{
+	gli_tex *a, *b, *c, *t[20];
+	u32 aName, fresh, cName, i, initsBefore, deletedBefore;
+	gli_init_texture_params withData = GLI_INIT_TEXTURE_PARAMS_DEFAULT;
+	static const u32 pixels[4] = { 0 };
+
+	gli_textures_init();
+	a = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	initsBefore = inits;
+	check(!fb_storage(a, 640, 480, 0) && inits == initsBefore + 1 && lastInit.handle == a->name,
+		"a fresh texture with nothing let go: storage made");
+	aName = a->name;
+	deletedBefore = deleted;
+	gli_textures_remove_fb(a);
+	check(deleted == deletedBefore, "let go: its texture kept, not deleted");
+
+	b = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	fresh = b->name;
+	initsBefore = inits;
+	check(fb_storage(b, 640, 480, 0) && inits == initsBefore && b->name == aName &&
+		deleted == deletedBefore + 1 && deletedNames[deletedBefore & 4095] == fresh,
+		"the next of its shape takes it, no storage made; the fresh name deleted");
+
+	c = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	check(!fb_storage(c, 320, 240, 0) && inits == initsBefore + 1, "another size: storage made");
+	cName = c->name;
+	gli_textures_remove_fb(c);
+	c = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	check(!fb_storage(c, 320, 240, 4) && inits == initsBefore + 2 && c->name != cName,
+		"the same size multisampled is another shape");
+	gli_textures_remove_fb(c);
+	c = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	check(fb_storage(c, 320, 240, 4) && inits == initsBefore + 2, "and is kept as its own");
+
+	/* storage made again for a texture that has some: recorded anew */
+	check(!fb_storage(c, 128, 128, 0) && inits == initsBefore + 3, "storage given again: made");
+	gli_textures_remove_fb(c);
+	gli_textures_remove_fb(b);
+	deletedBefore = deleted;
+	gli_textures_fb_flush();
+	check(deleted == deletedBefore + 3 && was_deleted(deletedBefore, aName) && was_deleted(deletedBefore, cName),
+		"flushed: every kept texture deleted");
+	a = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	initsBefore = inits;
+	check(!fb_storage(a, 640, 480, 0) && inits == initsBefore + 1, "nothing kept after");
+	gli_textures_remove_fb(a);
+	gli_textures_fb_flush();
+
+	/* a texture given data is not a render target: deleted when let go */
+	a = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	withData.width = 2;
+	withData.height = 2;
+	withData.data = pixels;
+	check(!gli_textures_fb_storage(a, &withData) && lastInit.data == pixels, "with data: made");
+	deletedBefore = deleted;
+	aName = a->name;
+	gli_textures_remove_fb(a);
+	check(deleted == deletedBefore + 1 && deletedNames[deletedBefore & 4095] == aName, "and deleted when let go");
+	a = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	aName = a->name;
+	deletedBefore = deleted;
+	gli_textures_remove_fb(a);
+	check(deleted == deletedBefore + 1, "one never given storage: deleted");
+
+	/* only so many kept: the oldest goes */
+	for (i = 0; i < 17; ++i) {
+		t[i] = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+		(void)fb_storage(t[i], 16 + i, 16, 0);
+	}
+	aName = t[0]->name;
+	deletedBefore = deleted;
+	for (i = 0; i < 17; ++i)
+		gli_textures_remove_fb(t[i]);
+	check(deleted == deletedBefore + 1 && deletedNames[deletedBefore & 4095] == aName, "16 kept: the oldest deleted for the 17th");
+	gli_textures_fb_flush();
+
+	/* and so many bytes */
+	a = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	(void)fb_storage(a, 4096, 4096, 0);
+	aName = a->name;
+	b = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	(void)fb_storage(b, 4096, 4097, 0);
+	cName = b->name;
+	c = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
+	(void)fb_storage(c, 8, 8, 0);
+	fresh = c->name;
+	deletedBefore = deleted;
+	gli_textures_remove_fb(a);
+	check(deleted == deletedBefore, "64 MB kept");
+	gli_textures_remove_fb(b);
+	check(deleted == deletedBefore + 1 && deletedNames[deletedBefore & 4095] == cName, "one past 64 MB: deleted");
+	gli_textures_remove_fb(c);
+	check(deleted == deletedBefore + 2 && deletedNames[(deletedBefore + 1) & 4095] == aName, "the oldest goes for what is past the bytes");
+
+	/* destroyed with the cache */
+	deletedBefore = deleted;
+	gli_textures_destroy();
+	check(was_deleted(deletedBefore, fresh), "destroying deletes what is kept");
+}
+
 int main(void)
 {
 	reset_backend();
@@ -386,6 +509,7 @@ int main(void)
 	test_tiles();
 	test_background();
 	test_eviction();
+	test_fb_reuse();
 	if (failures) {
 		printf("%d failed\n", failures);
 		return 1;

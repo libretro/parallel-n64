@@ -995,6 +995,7 @@ void gli_fb_vi_resized(u32 _widthPrev, u32 _width)
 	list_remove_buffers(_width);
 	gli_depth_list_destroy();
 	gli_depth_list_init();
+	gli_textures_fb_flush();
 }
 
 void gli_fb_save_cpu_buffer(u32 _address, u32 _size, u32 _width)
@@ -1206,14 +1207,14 @@ static void own_buffer_attach(FrameBuffer *_pBuffer, u32 _filter)
 	gli_init_texture_params initParams = GLI_INIT_TEXTURE_PARAMS_DEFAULT;
 	gli_tex_parameters setParams = GLI_TEX_PARAMETERS_DEFAULT;
 	gli_fb_render_target bufTarget = GLI_FB_RENDER_TARGET_DEFAULT;
+	bool reused;
 
-	initParams.handle = (u32)pTexture->name;
 	initParams.width = pTexture->realWidth;
 	initParams.height = pTexture->realHeight;
 	initParams.internalFormat = GLI_ICF_RGBA8;
 	initParams.format = GLI_CF_RGBA;
 	initParams.dataType = GLI_DT_UNSIGNED_BYTE;
-	gli_ctx.ops->init2DTexture(gli_ctx.impl, &initParams);
+	reused = gli_textures_fb_storage(pTexture, &initParams);
 
 	setParams.handle = (u32)pTexture->name;
 	setParams.target = GLI_TT_TEXTURE_2D;
@@ -1227,6 +1228,9 @@ static void own_buffer_attach(FrameBuffer *_pBuffer, u32 _filter)
 	bufTarget.textureTarget = GLI_TT_TEXTURE_2D;
 	bufTarget.textureHandle = pTexture->name;
 	gli_ctx.ops->addFrameBufferRenderTarget(gli_ctx.impl, &bufTarget);
+	/* attaching bound it: a let-go buffer's storage starts cleared */
+	if (reused)
+		CLEAR_COLOR();
 }
 
 /* the stereo left eye: a copy of the buffer's color image */

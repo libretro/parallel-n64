@@ -17,6 +17,16 @@ void gli_textures_destroy(void);
 /* a texture of no state for a frame buffer, of @_target (GLI_TT_*) */
 struct gli_tex *gli_textures_add_fb(u32 _target);
 void gli_textures_remove_fb(struct gli_tex *_tex);
+/* @_params's storage for frame buffer texture @_tex (its handle set here):
+ * a fresh slot takes a let-go buffer's texture of the same size, format and
+ * samples in place of making storage, and 1 is returned, its contents
+ * those that buffer left. A texture given storage here is kept for that
+ * when it is let go, so it must be attached to no frame buffer that
+ * outlives it. */
+struct gli_init_texture_params;
+bool gli_textures_fb_storage(struct gli_tex *_tex, struct gli_init_texture_params *_params);
+/* the let-go buffers' textures deleted: their sizes are no longer made */
+void gli_textures_fb_flush(void);
 /* @_tex sampled by tile @_t */
 void gli_textures_activate(u32 _t, struct gli_tex *_tex);
 void gli_textures_activate_dummy(u32 _t);

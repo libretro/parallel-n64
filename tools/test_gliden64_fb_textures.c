@@ -86,6 +86,19 @@ gli_tex *gli_textures_add_fb(u32 _target)
 	return t;
 }
 void gli_textures_remove_fb(gli_tex *_t) { freed[texturesFreed++ & 7] = _t; }
+/* storage made through the backend, or a let-go buffer's taken when
+ * reuseNext */
+static int reuseNext;
+bool gli_textures_fb_storage(gli_tex *_t, gli_init_texture_params *_p)
+{
+	_p->handle = _t->name;
+	if (reuseNext) {
+		reuseNext = 0;
+		return 1;
+	}
+	gli_ctx.ops->init2DTexture(gli_ctx.impl, _p);
+	return 0;
+}
 
 /* ---- the buffer's other sides ---- */
 
@@ -136,6 +149,7 @@ static bool c_false(const void *_i) { (void)_i; return 0; }
 static void c_bind(void *_i, u32 _t, u32 _n) { (void)_i; boundTarget = _t; boundName = _n; say("bind-fb"); }
 static bool c_blit(void *_i, const gli_blit_params *_p) { (void)_i; blits[blitsMade++ & 3] = *_p; say("blit"); return 1; }
 static void c_barrier(void *_i) { (void)_i; say("barrier"); }
+static void c_clear(void *_i, f32 _r, f32 _g, f32 _b, f32 _a) { (void)_i; (void)_r; (void)_g; (void)_b; (void)_a; say("clear"); }
 static gli_context_ops ops;
 
 static void setup(void)
@@ -150,6 +164,7 @@ static void setup(void)
 	ops.bindFramebuffer = c_bind;
 	ops.blitFramebuffers = c_blit;
 	ops.textureBarrier = c_barrier;
+	ops.clearColorBuffer = c_clear;
 	gli_ctx.ops = &ops;
 	gli_ctx.readFramebuffer = GLI_BT_READ_FRAMEBUFFER;
 	gli_ctx.drawFramebuffer = GLI_BT_DRAW_FRAMEBUFFER;
@@ -297,6 +312,21 @@ static void test_init(void)
 		&& inits[1].msaaLevel == 0, "its resolve: a texture of its own size, attached to its own frame buffer");
 	check(boundTarget == GLI_BT_FRAMEBUFFER && boundName == 80, "its frame buffer bound after");
 	config.video.multisampling = 0;
+
+	/* storage a let-go buffer left: cleared, as new storage starts */
+	nextFbo = 90;
+	fb = made();
+	counts();
+	gli_fb_init(fb, (struct gli_fb_list *)&listToken, 0x100000, G_IM_FMT_RGBA, G_IM_SIZ_16b, 320, 1);
+	check(initsMade == 1 && strstr(log_, "clear") == NULL, "new storage: not cleared");
+	fb = made();
+	counts();
+	reuseNext = 1;
+	gli_fb_init(fb, (struct gli_fb_list *)&listToken, 0x100000, G_IM_FMT_RGBA, G_IM_SIZ_16b, 320, 1);
+	check(initsMade == 0 && targetsAdded == 1 && targets[0].textureHandle == fb->m_pTexture->name
+		&& strstr(log_, "attach clear") != NULL,
+		"a let-go buffer's: cleared once attached, which bound its frame buffer");
+
 }
 
 static void test_resolve(void)
@@ -512,6 +542,17 @@ static void test_sub_textures(void)
 	t = gli_fb_get_texture(fb, 1, current == &buffers[0]);
 	check(blits[0].srcX0 == 600 && blits[0].srcX1 == 640 && blits[0].dstX1 == 40 && blits[0].srcY0 == 460
 		&& blits[0].srcY1 == 480 && blits[0].dstY1 == 20, "cut to its texture");
+	/* a let-go buffer's storage, of which the cut blit fills only a part:
+	 * cleared first, once attached */
+	tile->lrs = 44;
+	counts();
+	reuseNext = 1;
+	t = gli_fb_get_texture(fb, 1, current == &buffers[0]);
+	check(texturesMade == 1 && initsMade == 0 && strstr(log_, "attach clear blit") != NULL,
+		"a part of a buffer in a let-go one's storage: cleared before the blit");
+	tile->lrs = 40;
+	counts();
+	t = gli_fb_get_texture(fb, 1, current == &buffers[0]);
 	tile->imageAddress = 0x100000 + (320 * 3 + 7) * 2;
 	/* an empty tile, or no blits: its own */
 	tile->lrs = 2;
