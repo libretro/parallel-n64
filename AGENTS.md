@@ -54,8 +54,9 @@ Not there yet, in GLideN64. These are debts, not precedent:
 
 1. New frame and depth buffers are created when a game first draws to them, list
    nodes, textures and FBOs alike (`FrameBufferList`, `DepthBufferList`).
-2. The texture cache allocates a new entry and GPU texture on each miss, and a
-   decode too big for its scratch buffer uses the heap (`Textures.cpp`).
+2. The texture cache's entries are a pool made at load, but a slot's GPU
+   texture is made on its first use and its storage made again for each
+   texture loaded into it (`Textures.c`).
 
 In paraLLEl-RDP, one fallback stays, by choice: the timeline worker's nodes are
 reserved at load (`rdp_timeline_reserve`: 64 for waits and timeline values, 4

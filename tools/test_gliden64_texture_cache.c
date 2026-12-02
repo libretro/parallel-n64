@@ -9,7 +9,9 @@
  * after another finds its own, with no new GPU texture. Sampling hands the
  * backend the tile's unit and the sampler's filters and wraps in GL's
  * numbers, anisotropy only on triangles, and a multisampled frame buffer
- * texture on its own units with no sampler state.
+ * texture on its own units with no sampler state. A background past the
+ * decode scratch goes up in strips through it, even with its image read back
+ * for a dump, and is not dumped: nothing is allocated for it.
  *
  *   ./test_gliden64_texture_cache
  */
@@ -83,8 +85,16 @@ void gli_tex_from_tile(struct gli_tex *_tex, const struct gDPTile *_tile, const 
 u8 gli_tex_max_level(const struct gli_tex *_tex, u32 _tile) { (void)_tex; (void)_tile; return 0; }
 u32 gli_tex_mip_step(struct gli_tex *_tex, u32 _l, u16 *_line, u32 _s) { (void)_tex; (void)_l; (void)_line; (void)_s; return 0; }
 u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_s) { (void)_t; (void)_s; return tileCrc; }
-u64 gli_tex_bg_crc(void) { return 0; }
-void gli_tex_from_bg(struct gli_tex *_tex) { (void)_tex; }
+static u64 bgCrc;
+static u32 dumps;
+u64 gli_tex_bg_crc(void) { return bgCrc; }
+void gli_tex_from_bg(struct gli_tex *_tex)
+{
+	_tex->width = _tex->realWidth = gSP.bgImage.width;
+	_tex->height = _tex->realHeight = gSP.bgImage.height;
+	_tex->format = gSP.bgImage.format;
+	_tex->size = gSP.bgImage.size;
+}
 void gli_tex_sampler_get(const struct gli_tex *_tex, int _lod, gli_tex_sampler *_s) { (void)_tex; (void)_lod; *_s = sampler; }
 u32 gli_tex_reverse_dxt(u32 val, u32 lrs, u32 width, u32 size) { (void)lrs; (void)width; (void)size; return val; }
 
@@ -93,12 +103,12 @@ boolean txfilter_filter(uint8 *src, int w, int h, uint16 f, uint64 c, GHQTexInfo
 boolean txfilter_hirestex(uint64 c, uint64 r, uint16 *p, GHQTexInfo *i) { (void)c; (void)r; (void)p; (void)i; return 0; }
 uint64 txfilter_checksum(uint8 *s, int w, int h, int z, int r, uint8 *p) { (void)s; (void)w; (void)h; (void)z; (void)r; (void)p; return 0; }
 boolean txfilter_dmptx(uint8 *s, int w, int h, int r, uint16 g, uint16 n, uint64 c)
-{ (void)s; (void)w; (void)h; (void)r; (void)g; (void)n; (void)c; return 0; }
+{ (void)s; (void)w; (void)h; (void)r; (void)g; (void)n; (void)c; dumps++; return 0; }
 
 /* ---- the backend ---- */
 
 static u32 nextName = 1;
-static u32 created, deleted, inits;
+static u32 created, deleted, inits, updates;
 static u32 deletedNames[4096];
 static gli_tex_parameters lastParams;
 static gli_init_texture_params lastInit;
@@ -108,7 +118,7 @@ static u8 scratch[64];
 static u32 fake_create(void *_i, u32 _target) { (void)_i; (void)_target; created++; return nextName++; }
 static void fake_delete(void *_i, u32 _name) { (void)_i; if (deleted < 4096) deletedNames[deleted] = _name; deleted++; }
 static void fake_init(void *_i, const gli_init_texture_params *_p) { (void)_i; lastInit = *_p; inits++; }
-static void fake_update(void *_i, const gli_update_texture_params *_p) { (void)_i; (void)_p; }
+static void fake_update(void *_i, const gli_update_texture_params *_p) { (void)_i; (void)_p; updates++; }
 static void *fake_lend(void *_i, size_t _bytes) { (void)_i; return _bytes <= sizeof(scratch) ? scratch : NULL; }
 static void fake_set(void *_i, const gli_tex_parameters *_p) { (void)_i; lastParams = *_p; setParams++; }
 static void fake_bind(void *_i, const gli_bind_texture_params *_p) { (void)_i; (void)_p; }
@@ -287,11 +297,51 @@ static void test_tiles(void)
 	check(gli_texture_current[0] == NULL && gli_texture_current[1] == NULL, "destroying leaves no current texture");
 }
 
+static void test_background(void)
+{
+	static gDPTile tile;
+	gli_textures_init();
+	memset(&tile, 0, sizeof(tile));
+	tile.textureMode = TEXTUREMODE_BGIMAGE;
+	gSP.textureTile[0] = &tile;
+	gSP.bgImage.format = 0;
+	gSP.bgImage.size = 2;
+	/* read back for a dump: the decode is not lent */
+	config.textureFilter.txHiresEnable = 1;
+	config.textureFilter.txDump = 1;
+
+	/* 320x240 at 16 bits: whole, in the scratch, and dumped */
+	gSP.bgImage.width = 320;
+	gSP.bgImage.height = 240;
+	bgCrc = 0x1111;
+	dumps = updates = 0;
+	gli_textures_update(0);
+	check(gli_texture_current[0] != NULL && gli_texture_current[0]->crc == 0x1111, "a background is cached");
+	check(dumps == 1 && updates == 0 && lastInit.data != NULL && lastInit.width == 320,
+		"a background in the scratch is loaded whole and dumped");
+
+	/* 2048x1024 at 16 bits is 4 MB, the scratch exactly; 2048x2048 is past it */
+	gSP.bgImage.width = 2048;
+	gSP.bgImage.height = 2048;
+	bgCrc = 0x2222;
+	dumps = updates = 0;
+	gli_textures_update(0);
+	check(gli_texture_current[0] != NULL && gli_texture_current[0]->crc == 0x2222, "a big background is cached");
+	check(lastInit.data == NULL && lastInit.width == 2048 && lastInit.height == 2048,
+		"a background past the scratch: its storage made, no data");
+	check(updates == 2 && dumps == 0, "then filled in strips through the scratch, not dumped");
+
+	config.textureFilter.txHiresEnable = 0;
+	config.textureFilter.txDump = 0;
+	gli_textures_destroy();
+}
+
 int main(void)
 {
 	reset_backend();
 	test_fb_slots();
 	test_tiles();
+	test_background();
 	if (failures) {
 		printf("%d failed\n", failures);
 		return 1;

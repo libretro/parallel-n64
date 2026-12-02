@@ -38,7 +38,8 @@
  * textures, and the few others */
 #define FB_SLOTS (4 * 128 + 5 * 64 + 64)
 
-/* N64 textures fit in 4 MB by a wide margin: one allocation, at load */
+/* A tile's texture fits in 4 MB (1024x1024 at 32 bits at most): one
+ * allocation, at load. A background past it goes through it in strips. */
 #define DECODE_SCRATCH_BYTES (4 * 1024 * 1024)
 
 typedef char fb_slots_cover_buffers[FB_SLOTS >= 4 * GLI_FB_MAX + 5 * GLI_DEPTH_MAX + 16 ? 1 : -1];
@@ -59,7 +60,6 @@ static gli_tex *dummy;
 static gli_tex *msDummy;
 static s32 unpackAlignment;
 static u8 *decodeScratch;
-static u8 *lastHeapDecode;
 
 static u32 tex_format(u32 _f)
 {
@@ -213,7 +213,8 @@ static bool decoded_is_read(void)
 }
 
 /* Where to decode: lent GPU-visible memory when nothing reads it back,
- * otherwise the scratch. Only a texture past the scratch allocates. */
+ * otherwise the scratch. Nothing past the scratch is asked for: a tile's
+ * texture fits it, a background past it goes in strips. */
 static u32 *take_decode(u32 _bytes, bool _lend)
 {
 	if (_lend) {
@@ -221,20 +222,10 @@ static u32 *take_decode(u32 _bytes, bool _lend)
 		if (lent != NULL)
 			return (u32 *)lent;
 	}
-	if (_bytes <= DECODE_SCRATCH_BYTES && decodeScratch != NULL)
+	assert(_bytes <= DECODE_SCRATCH_BYTES);
+	if (_bytes <= DECODE_SCRATCH_BYTES)
 		return (u32 *)decodeScratch;
-	lastHeapDecode = (u8 *)malloc(_bytes);
-	return (u32 *)lastHeapDecode;
-}
-
-static void drop_decode(u32 *_p)
-{
-	if (_p == NULL || (u8 *)_p == decodeScratch)
-		return;
-	/* the renderer's own: nothing to give back */
-	if ((u8 *)_p != lastHeapDecode)
-		return;
-	free(_p);
+	return NULL;
 }
 
 /* Deletes every pooled GPU texture, cached or kept for reuse */
@@ -430,7 +421,7 @@ static void load_background_strips(gli_tex *_tex, const gli_tex_format *_load, b
 	const u32 stripRows = pitch != 0 ? DECODE_SCRATCH_BYTES / pitch : 0;
 	gli_update_texture_params update = GLI_UPDATE_TEXTURE_PARAMS_DEFAULT;
 	u32 y;
-	if (stripRows == 0)
+	if (stripRows == 0 || decodeScratch == NULL)
 		return;
 
 	if (_tex->realWidth % 2 != 0 && _internal != GLI_ICF_RGBA8)
@@ -483,11 +474,14 @@ static void load_background(gli_tex *_tex)
 
 	bpl = gSP.bgImage.width << gSP.bgImage.size >> 1;
 	lend = !decoded_is_read();
-	if (lend && _tex->textureBytes > DECODE_SCRATCH_BYTES && decodeScratch != NULL) {
-		/* past the scratch, with nothing reading the image back: lent
-		 * memory, or else strips of rows through the scratch, never a heap
-		 * buffer */
-		dest = (u32 *)gli_ctx.ops->lendTextureData(gli_ctx.impl, _tex->textureBytes);
+	if (_tex->textureBytes > DECODE_SCRATCH_BYTES) {
+		/* past the scratch: lent memory when nothing reads the image back,
+		 * else strips of rows through the scratch, never a heap buffer. In
+		 * strips the whole image is never in one place, so it is not dumped,
+		 * filtered or taken for depth: the frame buffer a depth image is
+		 * fits the scratch, and filtering or dumping one this big is dropped
+		 * rather than allocated for */
+		dest = lend ? (u32 *)gli_ctx.ops->lendTextureData(gli_ctx.impl, _tex->textureBytes) : NULL;
 		if (dest == NULL) {
 			load_background_strips(_tex, load, out32, internal, type, bpl);
 			return;
@@ -502,7 +496,6 @@ static void load_background(gli_tex *_tex)
 
 	if ((config.generalEmulation.hacks & hack_LoadDepthTextures) != 0 && gDP.colorImage.address == gDP.depthImageAddress) {
 		load_depth_texture(_tex, (u16 *)dest);
-		drop_decode(dest);
 		return;
 	}
 
@@ -530,7 +523,6 @@ static void load_background(gli_tex *_tex)
 	}
 	if (unpackAlignment > 1)
 		set_unpack(unpackAlignment);
-	drop_decode(dest);
 }
 
 static bool load_hires_texture(u32 _tile, gli_tex *_tex, u64 *_ricecrc)
@@ -639,7 +631,6 @@ static void load(u32 _tile, gli_tex *_tex)
 
 		if ((config.generalEmulation.hacks & hack_LoadDepthTextures) != 0 && gDP.colorImage.address == gDP.depthImageAddress) {
 			load_depth_texture(_tex, (u16 *)dest);
-			drop_decode(dest);
 			return;
 		}
 
@@ -670,7 +661,6 @@ static void load(u32 _tile, gli_tex *_tex)
 			init_decoded(_tex, GLI_TU_TEX0 + _tile, mipLevel, (u32)_tex->max_level + 1,
 				level.realWidth, level.realHeight, internal, type, dest);
 		}
-		drop_decode(dest);
 		if (mipLevel == _tex->max_level)
 			break;
 		++mipLevel;
