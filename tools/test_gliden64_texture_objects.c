@@ -10,6 +10,11 @@
  * the bound texture. Deleting one deletes it, forgets what the binding
  * cache holds, and its storage and parameters, so they are set again.
  *
+ * With direct state access (info.dsa): a texture made with its target
+ * by glCreateTextures; its storage, data and updates by name, nothing
+ * bound, but for one the cache keeps respecifiable, bound as before;
+ * parameters still set bound, which is how a texture is put on its unit.
+ *
  * A parameter is set only when the texture's last one differs, as the
  * C++ map had it: a texture's first set makes its entry with the rest 0,
  * so a later 0 is not set (GL's own default stays); GLES 2 sets no
@@ -141,6 +146,46 @@ static void APIENTRY tex_parameterf(GLenum _t, GLenum _p, GLfloat _v)
 	paramCalls++;
 }
 
+/* direct state access: by name, what is bound left as it was */
+static u32 created;
+static GLenum createdTarget;
+static image_call dsaStorage, dsaSub, dsaMs;
+static GLuint dsaName;
+static void APIENTRY create_textures(GLenum _target, GLsizei _n, GLuint *_t)
+{
+	check(_n == 1, "one texture created");
+	createdTarget = _target;
+	created++;
+	*_t = nextName++;
+}
+static void APIENTRY texture_storage(GLuint _tex, GLsizei _levels, GLenum _internal, GLsizei _w, GLsizei _h)
+{
+	dsaName = _tex;
+	dsaStorage.levels = _levels; dsaStorage.internalFormat = (GLint)_internal;
+	dsaStorage.width = _w; dsaStorage.height = _h;
+	bound(&dsaStorage);
+}
+static void APIENTRY texture_sub_image(GLuint _tex, GLint _level, GLint _x, GLint _y, GLsizei _w, GLsizei _h,
+	GLenum _f, GLenum _type, const void *_d)
+{
+	dsaName = _tex;
+	dsaSub.level = _level; dsaSub.x = _x; dsaSub.y = _y; dsaSub.width = _w; dsaSub.height = _h;
+	dsaSub.format = _f; dsaSub.type = _type; dsaSub.data = _d;
+	bound(&dsaSub);
+}
+static void APIENTRY texture_ms_storage(GLuint _tex, GLsizei _samples, GLenum _internal, GLsizei _w, GLsizei _h,
+	GLboolean _fixed)
+{
+	dsaName = _tex;
+	dsaMs.samples = _samples; dsaMs.internalFormat = (GLint)_internal; dsaMs.width = _w; dsaMs.height = _h;
+	dsaMs.fixed = _fixed;
+	bound(&dsaMs);
+}
+
+PFNGLCREATETEXTURESPROC g_glCreateTextures = create_textures;
+PFNGLTEXTURESTORAGE2DPROC g_glTextureStorage2D = texture_storage;
+PFNGLTEXTURESUBIMAGE2DPROC g_glTextureSubImage2D = texture_sub_image;
+PFNGLTEXTURESTORAGE2DMULTISAMPLEPROC g_glTextureStorage2DMultisample = texture_ms_storage;
 PFNGLGENTEXTURESPROC g_glGenTextures = gen_textures;
 PFNGLDELETETEXTURESPROC g_glDeleteTextures = delete_textures;
 PFNGLTEXIMAGE2DPROC g_glTexImage2D = tex_image;
@@ -509,6 +554,67 @@ static void test_table(void)
 	check(paramCalls == 2, "with no table, set each time");
 }
 
+static void test_dsa(void)
+{
+	static const gli_update_texture_params udef = GLI_UPDATE_TEXTURE_PARAMS_DEFAULT;
+	gli_update_texture_params u = udef;
+	gli_init_texture_params p;
+	gli_tex_parameters t;
+	u32 a, before;
+	info.texStorage = 1;
+	info.dsa = 1;
+	textures.storageHandle = 0;
+
+	created = 0;
+	a = gli_gl_create_texture(&textures, GL_TEXTURE_2D_MULTISAMPLE);
+	check(created == 1 && createdTarget == GL_TEXTURE_2D_MULTISAMPLE && a != 0, "made with its target");
+
+	p = init_params(a);
+	memset(&dsaStorage, 0, sizeof(dsaStorage));
+	memset(&dsaSub, 0, sizeof(dsaSub));
+	memset(&dsaMs, 0, sizeof(dsaMs));
+	clear_calls();
+	binds = 0;
+	gli_gl_init_texture(&textures, &p);
+	check(binds == 0 && texStorage.count == 0 && subImage.count == 0, "storage nothing bound");
+	check(dsaStorage.count == 1 && dsaName == a && dsaStorage.levels == 3 && dsaStorage.internalFormat == GL_RGBA8
+		&& dsaStorage.width == 64 && dsaStorage.height == 32, "storage by name, its levels");
+	check(dsaSub.count == 1 && dsaSub.level == 1 && dsaSub.x == 0 && dsaSub.width == 64 && dsaSub.data == pixels,
+		"its data after by name");
+	gli_gl_init_texture(&textures, &p);
+	check(dsaStorage.count == 1 && dsaSub.count == 2, "storage once a texture, data each time");
+
+	p.msaaLevel = 4;
+	gli_gl_init_texture(&textures, &p);
+	check(binds == 0 && dsaMs.count == 1 && dsaMs.samples == 4 && dsaMs.width == 64 && dsaMs.fixed == GL_FALSE
+		&& msStorage.count == 0 && msImage.count == 0, "multisampled storage by name");
+
+	p = init_params(a + 100);
+	p.mutableStorage = 1;
+	gli_gl_init_texture(&textures, &p);
+	check(texImage.count == 1 && texImage.boundName == a + 100 && binds == 1, "one kept respecifiable bound, as before");
+
+	u.handle = a;
+	u.textureUnitIndex = 1;
+	u.x = 2; u.width = 3; u.height = 4;
+	u.data = pixels;
+	before = binds;
+	gli_gl_update_texture(&textures, &u);
+	check(binds == before && dsaSub.count == 3 && dsaName == a && dsaSub.x == 2 && dsaSub.width == 3, "an update by name");
+
+	bindResets = 0;
+	gli_gl_delete_texture(&textures, a);
+	check(bindResets == 1, "deleted, the binding cache reset");
+
+	t = tex_params(a);
+	t.magFilter = GL_LINEAR;
+	t.textureUnitIndex = 2;
+	before = binds;
+	gli_gl_set_texture_parameters(&textures, &t);
+	check(binds == before + 1 && bindName == a && bindUnit == 2, "parameters still bound: the texture put on its unit");
+	info.dsa = 0;
+}
+
 int main(void)
 {
 	memset(&info, 0, sizeof(info));
@@ -520,6 +626,7 @@ int main(void)
 	test_update();
 	test_parameters();
 	test_table();
+	test_dsa();
 	check(!badCache, "binds through the cache");
 	if (failures) {
 		printf("%d failed\n", failures);

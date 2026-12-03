@@ -89,6 +89,25 @@ PFNGLGETERRORPROC g_glGetError;
 PFNGLCHECKFRAMEBUFFERSTATUSPROC g_glCheckFramebufferStatus;
 PFNGLENABLEIPROC g_glEnablei = enablei_stub;
 PFNGLDISABLEIPROC g_glDisablei = enablei_stub;
+/* direct state access's entry points: found or not, never called */
+PFNGLCREATETEXTURESPROC g_glCreateTextures;
+PFNGLTEXTURESTORAGE2DPROC g_glTextureStorage2D;
+PFNGLTEXTURESTORAGE2DMULTISAMPLEPROC g_glTextureStorage2DMultisample;
+PFNGLTEXTURESUBIMAGE2DPROC g_glTextureSubImage2D;
+PFNGLCREATEFRAMEBUFFERSPROC g_glCreateFramebuffers;
+PFNGLNAMEDFRAMEBUFFERTEXTUREPROC g_glNamedFramebufferTexture;
+PFNGLNAMEDFRAMEBUFFERRENDERBUFFERPROC g_glNamedFramebufferRenderbuffer;
+
+static void dsa_found(int _found)
+{
+	g_glCreateTextures = _found ? (PFNGLCREATETEXTURESPROC)enablei_stub : NULL;
+	g_glTextureStorage2D = _found ? (PFNGLTEXTURESTORAGE2DPROC)enablei_stub : NULL;
+	g_glTextureStorage2DMultisample = _found ? (PFNGLTEXTURESTORAGE2DMULTISAMPLEPROC)enablei_stub : NULL;
+	g_glTextureSubImage2D = _found ? (PFNGLTEXTURESUBIMAGE2DPROC)enablei_stub : NULL;
+	g_glCreateFramebuffers = _found ? (PFNGLCREATEFRAMEBUFFERSPROC)enablei_stub : NULL;
+	g_glNamedFramebufferTexture = _found ? (PFNGLNAMEDFRAMEBUFFERTEXTUREPROC)enablei_stub : NULL;
+	g_glNamedFramebufferRenderbuffer = _found ? (PFNGLNAMEDFRAMEBUFFERRENDERBUFFERPROC)enablei_stub : NULL;
+}
 
 static char procMark;
 void *glsm_get_proc_address(const char *_name)
@@ -241,11 +260,45 @@ static void test_gles(void)
 	check(!info.bufferStorage, "no buffer storage by version on GLES");
 }
 
+/* direct state access where the context has it, and every entry point
+ * it is used for was found; never a requirement */
+static void test_dsa(void)
+{
+	gli_gl_info info;
+	reset_config();
+	rendererName = "Mesa";
+	version = "4.6 Mesa";
+	major = 4; minor = 6;
+	set_extensions(NULL, NULL, NULL, NULL, NULL);
+	dsa_found(1);
+	gli_gl_info_init(&info);
+	check(info.dsa, "GL 4.6: direct state access");
+	g_glNamedFramebufferRenderbuffer = NULL;
+	gli_gl_info_init(&info);
+	check(!info.dsa, "an entry point missing: none, the binding path");
+	dsa_found(1);
+	major = 4; minor = 3;
+	gli_gl_info_init(&info);
+	check(!info.dsa, "GL 4.3 without the extension: none");
+	set_extensions("GL_ARB_direct_state_access", NULL, NULL, NULL, NULL);
+	gli_gl_info_init(&info);
+	check(info.dsa, "GL 4.3 with GL_ARB_direct_state_access: it");
+	major = 3; minor = 3;
+	gli_gl_info_init(&info);
+	check(!info.dsa, "the extension without texture storage: none");
+	version = "OpenGL ES 3.2";
+	major = 3; minor = 2;
+	gli_gl_info_init(&info);
+	check(!info.dsa, "GLES: none");
+	dsa_found(0);
+}
+
 int main(void)
 {
 	test_renderers();
 	test_desktop();
 	test_gles();
+	test_dsa();
 	if (failures) {
 		printf("%d failed\n", failures);
 		return 1;

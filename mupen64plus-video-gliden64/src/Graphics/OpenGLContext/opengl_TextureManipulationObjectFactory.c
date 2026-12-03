@@ -6,18 +6,17 @@
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT     0x84FE
 #endif
 
-/* GL 4.5's direct state access, off: textures made, given storage,
- * updated and set without binding them */
-/*#define ENABLE_GL_4_5*/
 /* GL 4.2's immutable storage, where the context has it */
 #define ENABLE_GL_4_2
 
-#ifdef ENABLE_GL_4_5
-static int has_gl_4_5(const gli_gl_info *_info)
+/* GL 4.5's direct state access, where the context has it (info.dsa):
+ * a texture is made with its target, and given its storage, its data and
+ * its updates without being bound. Parameters are still set bound, as
+ * setting them is how a texture is put on its unit. */
+static int has_dsa(const gli_gl_info *_info)
 {
-	return _info->majorVersion > 4 || (_info->majorVersion == 4 && _info->minorVersion >= 5);
+	return _info->dsa;
 }
-#endif
 
 static int has_tex_storage(const gli_gl_info *_info)
 {
@@ -124,15 +123,10 @@ void gli_gl_textures_free(gli_gl_textures *_textures)
 u32 gli_gl_create_texture(const gli_gl_textures *_textures, u32 _target)
 {
 	GLuint name;
-#ifdef ENABLE_GL_4_5
-	if (has_gl_4_5(_textures->info)) {
+	if (has_dsa(_textures->info)) {
 		glCreateTextures((GLenum)_target, 1, &name);
 		return name;
 	}
-#else
-	(void)_textures;
-	(void)_target;
-#endif
 	glGenTextures(1, &name);
 	return name;
 }
@@ -141,10 +135,8 @@ void gli_gl_delete_texture(gli_gl_textures *_textures, u32 _name)
 {
 	GLuint name = _name;
 	glDeleteTextures(1, &name);
-#ifdef ENABLE_GL_4_5
-	if (!has_gl_4_5(_textures->info))
-#endif
-		gli_gl_bind_texture_reset(_textures->bindTexture);
+	/* deleting a bound texture unbinds it, made either way */
+	gli_gl_bind_texture_reset(_textures->bindTexture);
 	if (_textures->storageHandle == _name)
 		_textures->storageHandle = 0;
 	erase_entry(_textures, _name);
@@ -152,10 +144,11 @@ void gli_gl_delete_texture(gli_gl_textures *_textures, u32 _name)
 
 void gli_gl_init_texture(gli_gl_textures *_textures, const gli_init_texture_params *_params)
 {
-#ifdef ENABLE_GL_4_5
-	if (has_gl_4_5(_textures->info)) {
+	/* a texture the cache keeps respecifiable has no storage call of its
+	 * own here: bound, as before */
+	if (has_dsa(_textures->info) && !(_params->msaaLevel == 0 && _params->mutableStorage)) {
 		if (_params->msaaLevel != 0) {
-			glTexStorage2DMultisample(_params->handle, _params->msaaLevel, (GLenum)_params->internalFormat,
+			glTextureStorage2DMultisample(_params->handle, _params->msaaLevel, (GLenum)_params->internalFormat,
 				_params->width, _params->height, GL_FALSE);
 			return;
 		}
@@ -169,7 +162,6 @@ void gli_gl_init_texture(gli_gl_textures *_textures, const gli_init_texture_para
 				(GLenum)_params->format, (GLenum)_params->dataType, _params->data);
 		return;
 	}
-#endif
 	if (_params->msaaLevel != 0) {
 		gli_gl_bind_texture(_textures->bindTexture, _params->textureUnitIndex, GLI_TT_TEXTURE_2D_MULTISAMPLE, _params->handle);
 		if (has_tex_storage(_textures->info))
@@ -199,13 +191,11 @@ void gli_gl_init_texture(gli_gl_textures *_textures, const gli_init_texture_para
 
 void gli_gl_update_texture(const gli_gl_textures *_textures, const gli_update_texture_params *_params)
 {
-#ifdef ENABLE_GL_4_5
-	if (has_gl_4_5(_textures->info)) {
+	if (has_dsa(_textures->info)) {
 		glTextureSubImage2D(_params->handle, _params->mipMapLevel, _params->x, _params->y, _params->width,
 			_params->height, (GLenum)_params->format, (GLenum)_params->dataType, _params->data);
 		return;
 	}
-#endif
 	gli_gl_bind_texture(_textures->bindTexture, _params->textureUnitIndex, GLI_TT_TEXTURE_2D, _params->handle);
 	glTexSubImage2D(GL_TEXTURE_2D, _params->mipMapLevel, _params->x, _params->y, _params->width, _params->height,
 		(GLenum)_params->format, (GLenum)_params->dataType, _params->data);
@@ -232,24 +222,6 @@ void gli_gl_set_texture_parameters(gli_gl_textures *_textures, const gli_tex_par
 	const GLenum target = (GLenum)_params->target;
 	const gli_gl_tex_entry *found;
 	gli_gl_tex_entry *e;
-#ifdef ENABLE_GL_4_5
-	if (has_gl_4_5(_textures->info)) {
-		const u32 handle = _params->handle;
-		if (_params->magFilter != GLI_PARAM_INVALID)
-			glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, (GLint)_params->magFilter);
-		if (_params->minFilter != GLI_PARAM_INVALID)
-			glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, (GLint)_params->minFilter);
-		if (_params->wrapS != GLI_PARAM_INVALID)
-			glTextureParameteri(handle, GL_TEXTURE_WRAP_S, (GLint)_params->wrapS);
-		if (_params->wrapT != GLI_PARAM_INVALID)
-			glTextureParameteri(handle, GL_TEXTURE_WRAP_T, (GLint)_params->wrapT);
-		if (_params->maxMipmapLevel != GLI_PARAM_INVALID)
-			glTextureParameteri(handle, GL_TEXTURE_MAX_LEVEL, (GLint)_params->maxMipmapLevel);
-		if (_params->maxAnisotropy > 0.0f)
-			glTextureParameterf(handle, GL_TEXTURE_MAX_ANISOTROPY_EXT, (GLfloat)_params->maxAnisotropy);
-		return;
-	}
-#endif
 	found = find_entry(_textures, _params->handle);
 	e = (gli_gl_tex_entry *)found;
 	gli_gl_bind_texture(_textures->bindTexture, _params->textureUnitIndex, _params->target, _params->handle);

@@ -172,6 +172,12 @@ void gli_gl_info_init(gli_gl_info *_info)
 	_info->texStorage = (_info->isGLESX && numericVersion >= 30) || (!_info->isGLESX && numericVersion >= 42) ||
 		has(_info, "GL_ARB_texture_storage");
 
+	_info->dsa = !_info->isGLESX && _info->texStorage &&
+		(numericVersion >= 45 || has(_info, "GL_ARB_direct_state_access")) &&
+		g_glCreateTextures != NULL && g_glTextureStorage2D != NULL && g_glTextureStorage2DMultisample != NULL &&
+		g_glTextureSubImage2D != NULL && g_glCreateFramebuffers != NULL && g_glNamedFramebufferTexture != NULL &&
+		g_glNamedFramebufferRenderbuffer != NULL;
+
 	_info->shaderStorage = 0;
 	if (config.generalEmulation.enableShadersStorage != 0) {
 		const char *strGetProgramBinary = _info->isGLESX ? "GL_OES_get_program_binary" : "GL_ARB_get_program_binary";

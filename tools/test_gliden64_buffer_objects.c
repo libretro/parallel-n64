@@ -5,7 +5,10 @@
  * A frame buffer and a render buffer are GL's new names. A render buffer's
  * storage is set with it bound through the render buffer cache; a render
  * target is added with its frame buffer bound through the frame buffer
- * cache, as a render buffer or as level 0 of a texture. A blit binds its
+ * cache, as a render buffer or as level 0 of a texture. With direct state
+ * access (info.dsa) a frame buffer is made by glCreateFramebuffers and a
+ * render target added by name, the frame buffer bound after through the
+ * cache all the same, as callers draw to it next. A blit binds its
  * read and draw frame buffers, turns the scissor test off around it,
  * moves Adreno's x a pixel, passes the rest as given and holds when GL has
  * no error; GLES 2 has none, and calls nothing. The frame buffer formats
@@ -137,6 +140,29 @@ static const GLubyte *APIENTRY get_string(GLenum _name)
 static void APIENTRY get_integerv(GLenum _name, GLint *_v) { (void)_name; *_v = 0; }
 static const GLubyte *APIENTRY get_stringi(GLenum _name, GLuint _i) { (void)_name; (void)_i; return (const GLubyte *)""; }
 
+/* direct state access */
+static u32 fbCreated, namedAttaches, namedRbAttaches, namedAt, namedBindAt;
+static GLuint namedFb, namedName;
+static GLenum namedAttachment, namedRbTarget;
+static GLint namedLevel = -1;
+static void APIENTRY create_framebuffers(GLsizei _n, GLuint *_b) { check(_n == 1, "one frame buffer created"); *_b = nextName++; fbCreated++; calls++; }
+static void APIENTRY named_texture(GLuint _fb, GLenum _a, GLuint _tex, GLint _level)
+{
+	namedFb = _fb; namedAttachment = _a; namedName = _tex; namedLevel = _level;
+	namedAttaches++;
+	namedAt = ++calls;
+	namedBindAt = fbBinds;
+}
+static void APIENTRY named_renderbuffer(GLuint _fb, GLenum _a, GLenum _rt, GLuint _rb)
+{
+	namedFb = _fb; namedAttachment = _a; namedRbTarget = _rt; namedName = _rb;
+	namedRbAttaches++;
+	namedAt = ++calls;
+	namedBindAt = fbBinds;
+}
+PFNGLCREATEFRAMEBUFFERSPROC g_glCreateFramebuffers = create_framebuffers;
+PFNGLNAMEDFRAMEBUFFERTEXTUREPROC g_glNamedFramebufferTexture = named_texture;
+PFNGLNAMEDFRAMEBUFFERRENDERBUFFERPROC g_glNamedFramebufferRenderbuffer = named_renderbuffer;
 PFNGLGENFRAMEBUFFERSPROC g_glGenFramebuffers = gen_framebuffers;
 PFNGLGENRENDERBUFFERSPROC g_glGenRenderbuffers = gen_renderbuffers;
 PFNGLRENDERBUFFERSTORAGEPROC g_glRenderbufferStorage = renderbuffer_storage;
@@ -201,6 +227,37 @@ static void test_render_target(void)
 	check(textureAttaches == 1 && renderbufferAttaches == 1 && attBoundFb == 8 && attTarget == GL_FRAMEBUFFER
 		&& attAttachment == GL_COLOR_ATTACHMENT0 && attTexTarget == GL_TEXTURE_2D && attName == 99 && attLevel == 0,
 		"a texture attached at level 0");
+}
+
+static void test_dsa(void)
+{
+	gli_fb_render_target p;
+	u32 a;
+	info.dsa = 1;
+	fbCreated = 0;
+	a = gli_gl_create_framebuffer(&objects);
+	check(fbCreated == 1 && a != 0, "a frame buffer created");
+
+	p.bufferHandle = a;
+	p.bufferTarget = GL_DRAW_FRAMEBUFFER;
+	p.attachment = GL_COLOR_ATTACHMENT0;
+	p.textureTarget = GL_TEXTURE_2D_MULTISAMPLE;
+	p.textureHandle = 77;
+	fbBinds = 0;
+	renderbufferAttaches = textureAttaches = 0;
+	gli_gl_add_render_target(&objects, &p);
+	check(namedAttaches == 1 && namedFb == a && namedAttachment == GL_COLOR_ATTACHMENT0 && namedName == 77 && namedLevel == 0
+		&& textureAttaches == 0, "a texture attached by name, level 0");
+	check(namedBindAt == 0 && fbBinds == 1 && fbBound == a && fbTarget == GL_DRAW_FRAMEBUFFER,
+		"the frame buffer bound after, for its target");
+
+	p.attachment = GL_DEPTH_ATTACHMENT;
+	p.textureTarget = GLI_TT_RENDERBUFFER;
+	p.textureHandle = 0;
+	gli_gl_add_render_target(&objects, &p);
+	check(namedRbAttaches == 1 && namedAttachment == GL_DEPTH_ATTACHMENT && namedRbTarget == GL_RENDERBUFFER && namedName == 0
+		&& renderbufferAttaches == 0 && fbBinds == 2, "a render buffer detached by name, bound after");
+	info.dsa = 0;
 }
 
 static void test_blit(void)
@@ -269,6 +326,7 @@ int main(void)
 	test_names();
 	test_renderbuffer();
 	test_render_target();
+	test_dsa();
 	test_blit();
 	test_formats();
 	check(!badCache, "each call through its own cache");

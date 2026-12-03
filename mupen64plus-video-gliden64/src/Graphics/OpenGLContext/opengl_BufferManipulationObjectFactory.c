@@ -2,30 +2,24 @@
 #include "opengl_Utils.h"
 #include "opengl_BufferManipulationObjectFactory.h"
 
-/* GL 4.5's direct state access, off: making a frame buffer and adding its
- * render targets without binding it */
-/*#define ENABLE_GL_4_5*/
-
-#ifdef ENABLE_GL_4_5
-static int has_gl_4_5(const gli_gl_info *_info)
+/* GL 4.5's direct state access, where the context has it (info.dsa): a
+ * frame buffer made as an object at once, and its render targets added by
+ * name. Adding one still binds the frame buffer after, on every backend:
+ * callers draw to a buffer just attached without binding it again. */
+static int has_dsa(const gli_gl_info *_info)
 {
-	return _info->majorVersion > 4 || (_info->majorVersion == 4 && _info->minorVersion >= 5);
+	return _info->dsa;
 }
-#endif
 
 /*---------------Frame buffers and render buffers-------------*/
 
 u32 gli_gl_create_framebuffer(const gli_gl_buffer_objects *_objects)
 {
 	GLuint fbo;
-#ifdef ENABLE_GL_4_5
-	if (has_gl_4_5(_objects->info)) {
+	if (has_dsa(_objects->info)) {
 		glCreateFramebuffers(1, &fbo);
 		return fbo;
 	}
-#else
-	(void)_objects;
-#endif
 	glGenFramebuffers(1, &fbo);
 	return fbo;
 }
@@ -45,12 +39,15 @@ void gli_gl_init_renderbuffer(const gli_gl_buffer_objects *_objects, const gli_i
 
 void gli_gl_add_render_target(const gli_gl_buffer_objects *_objects, const gli_fb_render_target *_params)
 {
-#ifdef ENABLE_GL_4_5
-	if (has_gl_4_5(_objects->info)) {
-		glNamedFramebufferTexture(_params->bufferHandle, (GLenum)_params->attachment, _params->textureHandle, 0);
+	if (has_dsa(_objects->info)) {
+		if (_params->textureTarget == GLI_TT_RENDERBUFFER)
+			glNamedFramebufferRenderbuffer(_params->bufferHandle, (GLenum)_params->attachment,
+				(GLenum)_params->textureTarget, _params->textureHandle);
+		else
+			glNamedFramebufferTexture(_params->bufferHandle, (GLenum)_params->attachment, _params->textureHandle, 0);
+		gli_gl_bind_framebuffer(_objects->bindFramebuffer, _params->bufferTarget, _params->bufferHandle);
 		return;
 	}
-#endif
 	gli_gl_bind_framebuffer(_objects->bindFramebuffer, _params->bufferTarget, _params->bufferHandle);
 	if (_params->textureTarget == GLI_TT_RENDERBUFFER)
 		glFramebufferRenderbuffer((GLenum)_params->bufferTarget, (GLenum)_params->attachment,

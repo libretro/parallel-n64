@@ -32,6 +32,11 @@ typedef struct gli_gl_info
 	bool parallelShaderCompile;
 	bool drawElementsBaseVertex;
 	bool texStorage;
+	/* GL 4.5's direct state access (or GL_ARB_direct_state_access), every
+	 * entry point it is used for found: textures and frame buffers made,
+	 * given storage and attached through it. Never a requirement: without
+	 * it, the binding path as before */
+	bool dsa;
 	bool shaderStorage;
 	bool msaa;
 	bool noPerspective;
