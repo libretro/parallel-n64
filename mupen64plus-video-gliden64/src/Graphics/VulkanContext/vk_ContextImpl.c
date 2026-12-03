@@ -463,6 +463,22 @@ static void window_size(void)
  * one, an aux one and copies */
 #define BUFFERS_RESERVED 4
 
+/* The texture cache's images of the shapes games load most, made at load:
+ * a texture of one takes it rather than an image made mid-game. Each of
+ * the formats the cache decodes into; a few kilobytes apiece. */
+static void stock_textures(void)
+{
+	static const u16 shapes[][3] = {
+		{ 32, 32, 64 }, { 16, 16, 16 }, { 32, 64, 16 }, { 64, 32, 16 }, { 64, 64, 16 },
+		{ 16, 32, 8 }, { 32, 16, 8 }, { 64, 16, 8 }, { 16, 64, 8 }, { 8, 8, 8 }
+	};
+	static const int formats[] = { VKR_FMT_RGBA8, VKR_FMT_RGB5A1, VKR_FMT_RGBA4 };
+	u32 f, k;
+	for (f = 0; f < sizeof(formats) / sizeof(formats[0]); ++f)
+		for (k = 0; k < sizeof(shapes) / sizeof(shapes[0]); ++k)
+			vkr_texture_stock(g_r, formats[f], shapes[k][0], shapes[k][1], shapes[k][2]);
+}
+
 /* the device memory the game will hold, made now rather than mid-game */
 static void reserve_memory(void)
 {
@@ -475,6 +491,7 @@ static void reserve_memory(void)
 	if (config.textureFilter.txHiresEnable == 0 && textures > TEXTURES_RESERVED)
 		textures = TEXTURES_RESERVED;
 	vkr_reserve(g_r, textures, buffers, buffers);
+	stock_textures();
 }
 
 /* before: every game's keys in a journal, its pipeline cache beside it;

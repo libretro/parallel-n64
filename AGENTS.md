@@ -63,10 +63,13 @@ Not there yet, in GLideN64. These are debts, not precedent:
    theirs already built; a pair not seen before is still built.
 2. The texture cache's entries are a pool made at load, but a slot's GPU
    texture is made on its first use and its storage made again for each
-   texture of another shape loaded into it (`Textures.c`). Its storage is
-   held to a budget, half of the free video memory the backend reports at
-   init (`getTextureMemoryBudget`); past it the least recently used
-   textures' storage is deleted, mid-game.
+   texture of another shape loaded into it (`Textures.c`). On Vulkan,
+   images of the shapes games load most are made at load and kept, and so
+   is one of up to 64x64 let go (`vkr_texture_stock`): a texture of such a
+   shape takes one, no image made; one of another shape still is. The
+   cache's storage is held to a budget, half of the free video memory the
+   backend reports at init (`getTextureMemoryBudget`); past it the least
+   recently used textures' storage is deleted, mid-game.
 
 In paraLLEl-RDP, one fallback stays, by choice: the timeline worker's nodes are
 reserved at load (`rdp_timeline_reserve`: 64 for waits and timeline values, 4

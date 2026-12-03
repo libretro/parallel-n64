@@ -20,6 +20,8 @@
 #define MAX_IMAGES      8192
 #define MAX_FBOS        4096
 #define MAX_FB_CACHE    256
+#define MAX_STOCK       1024
+#define STOCK_TEXELS    (64u * 64u)
 #define MAX_RPS         16
 #define MAX_SAMPLERS    64
 #define MAX_PIPELINES   (1 << 14)
@@ -98,6 +100,22 @@ typedef struct vkr_image
    int         mag, min, mip, wrap_s, wrap_t;
    float       max_lod, aniso;
 } vkr_image;
+
+/* A small single-sampled colour image made and kept for the next texture
+ * of its shape: made at load for the shapes the texture cache takes most
+ * (vkr_texture_stock), or given back by a texture let go or reshaped.
+ * Taking one makes no GPU object mid-game; past the stock one is made. */
+typedef struct vkr_stock
+{
+   VkImage       image;
+   VkImageView   view;
+   VkImageLayout layout;
+   vkr_alloc     alloc;
+   uint32_t      used_serial;
+   uint16_t      w, h;
+   uint8_t       levels;
+   int           fmt;
+} vkr_stock;
 
 /* A built framebuffer, kept for the images it holds: a frame buffer let go
  * hands its images to the next of its shape, which finds this one here.
@@ -265,6 +283,8 @@ struct vkr_renderer
    uint32_t *fbo_free;
    unsigned n_fbo_free;
    vkr_fbc *fbc;
+   vkr_stock *stock;
+   unsigned n_stock;
    vkr_rp rps[MAX_RPS];
    unsigned n_rps;
    vkr_sampler_entry samplers[MAX_SAMPLERS];
@@ -941,9 +961,35 @@ static void forget_framebuffers_of(vkr_renderer *r, const vkr_image *i)
          fbc_drop(r, &r->fbc[e]);
 }
 
+/* Kept in the stock where it is of a kind kept and there is room */
+static int stock_put(vkr_renderer *r, const vkr_image *i)
+{
+   vkr_stock *s;
+   if (i->image == VK_NULL_HANDLE || i->view == VK_NULL_HANDLE || i->is_depth || i->samples != 1
+         || i->alloc.block < 0 || (unsigned)i->w * i->h > STOCK_TEXELS || r->n_stock >= MAX_STOCK)
+      return 0;
+   s = &r->stock[r->n_stock++];
+   s->image = i->image;
+   s->view = i->view;
+   s->layout = i->layout;
+   s->alloc = i->alloc;
+   s->used_serial = i->used_serial;
+   s->w = i->w;
+   s->h = i->h;
+   s->levels = i->levels;
+   s->fmt = i->fmt;
+   return 1;
+}
+
 static void destroy_image_now(vkr_renderer *r, vkr_image *i)
 {
    forget_framebuffers_of(r, i);
+   if (stock_put(r, i))
+   {
+      i->view = VK_NULL_HANDLE;
+      i->image = VK_NULL_HANDLE;
+      return;
+   }
    if (i->view != VK_NULL_HANDLE)
       trash(r, G_VIEW, (uint64_t)(uintptr_t)i->view, NULL);
    if (i->image != VK_NULL_HANDLE)
@@ -958,7 +1004,38 @@ static int color_attachable(int fmt)
    return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8;
 }
 
-static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples,
+/* @i zeroed in @cmd, from the layout it has, then read as a texture */
+static void image_zero(vkr_renderer *r, vkr_image *i, VkCommandBuffer cmd)
+{
+   const int depth = i->is_depth;
+   const unsigned samples = i->samples;
+   image_barrier(r, cmd, i->image, aspect_of(i), i->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+   {
+      VkImageSubresourceRange range;
+      memset(&range, 0, sizeof(range));
+      range.aspectMask = aspect_of(i);
+      range.levelCount = VK_REMAINING_MIP_LEVELS;
+      range.layerCount = 1;
+      if (depth)
+      {
+         VkClearDepthStencilValue v;
+         v.depth = 0.f;
+         v.stencil = 0;
+         F(CmdClearDepthStencilImage)(cmd, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &range);
+      }
+      else if (samples <= 1)
+      {
+         VkClearColorValue c;
+         memset(&c, 0, sizeof(c));
+         F(CmdClearColorImage)(cmd, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &range);
+      }
+   }
+   image_barrier(r, cmd, i->image, aspect_of(i), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+   i->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+}
+
+static int image_make(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples,
       unsigned w, unsigned h, unsigned levels)
 {
    VkImageCreateInfo info;
@@ -1064,31 +1141,49 @@ static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples
 
    /* a texture is never garbage until written: zero it, on the side */
    frame_begin(r);
-   image_barrier(r, xfer_cmd(r), i->image, aspect_of(i), VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-   {
-      VkImageSubresourceRange range;
-      memset(&range, 0, sizeof(range));
-      range.aspectMask = aspect_of(i);
-      range.levelCount = VK_REMAINING_MIP_LEVELS;
-      range.layerCount = 1;
-      if (depth)
-      {
-         VkClearDepthStencilValue v;
-         v.depth = 0.f;
-         v.stencil = 0;
-         F(CmdClearDepthStencilImage)(r->xfer, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &range);
-      }
-      else if (samples <= 1)
-      {
-         VkClearColorValue c;
-         memset(&c, 0, sizeof(c));
-         F(CmdClearColorImage)(r->xfer, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &range);
-      }
-   }
-   image_barrier(r, r->xfer, i->image, aspect_of(i), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-   i->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   image_zero(r, i, xfer_cmd(r));
    return 1;
+}
+
+/* An image of the shape from the stock, zeroed as a new one is, or made */
+static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples,
+      unsigned w, unsigned h, unsigned levels)
+{
+   unsigned k;
+   if (samples <= 1 && fmt != VKR_FMT_DEPTH)
+      for (k = 0; k < r->n_stock; k++)
+      {
+         const vkr_stock *s = &r->stock[k];
+         VkCommandBuffer cmd;
+         if (s->fmt != fmt || s->w != w || s->h != h || s->levels != levels)
+            continue;
+         i->image = s->image;
+         i->view = s->view;
+         i->alloc = s->alloc;
+         i->layout = s->layout;
+         i->used_serial = s->used_serial;
+         i->format = to_vk_format(r, fmt);
+         i->w = (uint16_t)w;
+         i->h = (uint16_t)h;
+         i->samples = 1;
+         i->levels = (uint8_t)levels;
+         i->is_depth = 0;
+         i->fmt = fmt;
+         r->stock[k] = r->stock[--r->n_stock];
+         /* read by what is being recorded under the texture it was: the
+          * zeroing goes after that, else ahead of it */
+         frame_begin(r);
+         if (i->used_serial == r->serial)
+         {
+            end_pass(r);
+            cmd = r->cmd;
+         }
+         else
+            cmd = xfer_cmd(r);
+         image_zero(r, i, cmd);
+         return 1;
+      }
+   return image_make(r, i, fmt, samples, w, h, levels);
 }
 
 unsigned vkr_texture_new(vkr_renderer *r)
@@ -1193,11 +1288,35 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
             || i->fmt != fmt || i->samples != (samples ? samples : 1) || i->levels != levels))
    {
       destroy_image_now(r, i);
+      /* descriptor sets made for the image it had are not found again */
+      i->gen++;
       if (!image_create(r, i, fmt, samples, w, hgt, levels ? levels : 1))
          return;
    }
    if (data && data_bytes)
       upload(r, i, level, 0, 0, w, hgt, data, data_bytes);
+}
+
+void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned w, unsigned h, unsigned count)
+{
+   vkr_image i;
+   unsigned k;
+   /* made again on a context reset: only what is not there */
+   for (k = 0; k < r->n_stock && count != 0; k++)
+      if (r->stock[k].fmt == fmt && r->stock[k].w == w && r->stock[k].h == h && r->stock[k].levels == 1)
+         count--;
+   for (k = 0; k < count; k++)
+   {
+      memset(&i, 0, sizeof(i));
+      if (!image_make(r, &i, fmt, 1, w, h, 1))
+         return;
+      if (!stock_put(r, &i))
+      {
+         trash(r, G_VIEW, (uint64_t)(uintptr_t)i.view, NULL);
+         trash(r, G_IMAGE, (uint64_t)(uintptr_t)i.image, &i.alloc);
+         return;
+      }
+   }
 }
 
 void *vkr_texture_lend(vkr_renderer *r, size_t bytes)
@@ -4415,12 +4534,13 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    r->fbos = (vkr_fbo*)calloc(MAX_FBOS, sizeof(vkr_fbo));
    r->fbo_free = (uint32_t*)malloc(MAX_FBOS * sizeof(uint32_t));
    r->fbc = (vkr_fbc*)calloc(MAX_FB_CACHE, sizeof(vkr_fbc));
+   r->stock = (vkr_stock*)calloc(MAX_STOCK, sizeof(vkr_stock));
    r->pipes = (pipe_entry*)calloc(MAX_PIPELINES, sizeof(pipe_entry));
    r->desc_cache = (desc_entry*)calloc(DESC_CACHE, sizeof(desc_entry));
    r->jobs = (pipe_job*)calloc(MAX_JOBS, sizeof(pipe_job));
    r->programs = (vkr_program*)calloc(MAX_PROGRAMS, sizeof(vkr_program));
    r->spans = (vkr_span*)malloc((size_t)MAX_BLOCKS * MAX_SPANS * sizeof(vkr_span));
-   if (!r->spans || !r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->fbc || !r->pipes || !r->desc_cache || !r->jobs || !r->programs)
+   if (!r->spans || !r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->fbc || !r->stock || !r->pipes || !r->desc_cache || !r->jobs || !r->programs)
       goto fail;
    for (i = MAX_IMAGES - 1; i > 0; i--)
       r->image_free[r->n_image_free++] = i;
@@ -4570,6 +4690,12 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       for (i = 0; i < MAX_FB_CACHE; i++)
          if (r->fbc[i].kind != FBC_EMPTY)
             F(DestroyFramebuffer)(r->device, r->fbc[i].fb, NULL);
+   if (r->stock)
+      for (i = 0; i < r->n_stock; i++)
+      {
+         F(DestroyImageView)(r->device, r->stock[i].view, NULL);
+         F(DestroyImage)(r->device, r->stock[i].image, NULL);
+      }
    if (r->pipes)
       for (i = 0; i < MAX_PIPELINES; i++)
          if (r->pipes[i].pipeline != VK_NULL_HANDLE)
@@ -4616,6 +4742,7 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
    free(r->image_free);
    free(r->fbos);
    free(r->fbc);
+   free(r->stock);
    free(r->fbo_free);
    free(r->pipes);
    free(r->desc_cache);
