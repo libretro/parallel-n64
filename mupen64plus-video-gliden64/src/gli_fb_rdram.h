@@ -20,6 +20,10 @@ typedef struct gli_fb
 	u32 m_FBO;
 	struct gli_tex *m_pTexture;
 	struct DepthBuffer *m_pDepthBuffer;
+	/* the depth buffers attached to the frame buffer and to its resolve,
+	 * whichever m_pDepthBuffer is: detached when let go */
+	struct DepthBuffer *m_pDepthAttached;
+	struct DepthBuffer *m_pResolveDepthAttached;
 	u32 m_resolveFBO;
 	struct gli_tex *m_pResolveTexture;
 	u32 m_SubFBO;

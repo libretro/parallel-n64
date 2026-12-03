@@ -53,8 +53,10 @@ void gli_depth_list_destroy(void)
 {
 	u32 i;
 	l_pCurrent = NULL;
-	for (i = 0; i < l_count; i++)
+	for (i = 0; i < l_count; i++) {
+		gli_fb_clear_depth_buffer(l_list[i]);
 		gli_depth_delete(l_list[i]);
+	}
 	l_count = 0;
 }
 
@@ -232,6 +234,7 @@ static void init_image_texture(const gli_fb *_pBuffer, struct gli_tex *_tex, u32
 {
 	const gli_fb_formats *f = &gli_ctx.formats;
 	gli_init_texture_params params = GLI_INIT_TEXTURE_PARAMS_DEFAULT;
+	bool reused;
 
 	depth_texture_state(_tex);
 	_tex->width = _pBuffer->m_pTexture->width;
@@ -241,16 +244,20 @@ static void init_image_texture(const gli_fb *_pBuffer, struct gli_tex *_tex, u32
 	_tex->clampHeight = (u16)_pBuffer->m_height;
 	_tex->textureBytes = (u32)_tex->width * _tex->height * f->depthImageFormatBytes;
 
-	params.handle = _tex->name;
 	params.width = _tex->width;
 	params.height = _tex->height;
 	params.internalFormat = f->depthImageInternalFormat;
 	params.format = f->depthImageFormat;
 	params.dataType = f->depthImageType;
-	CTX->init2DTexture(IMPL, &params);
+	reused = gli_textures_fb_storage(_tex, &params);
 
 	nearest(_tex->name);
 	attach(_clearFBO, GLI_BA_COLOR_ATTACHMENT0, GLI_TT_TEXTURE_2D, _tex->name);
+	/* another's storage starts as new storage does */
+	if (reused) {
+		CTX->bindFramebuffer(IMPL, gli_ctx.drawFramebuffer, _clearFBO);
+		CTX->clearColorBuffer(IMPL, 0.0f, 0.0f, 0.0f, 0.0f);
+	}
 }
 
 void gli_depth_init_image_texture(DepthBuffer *_pDepth, const gli_fb *_pBuffer)
@@ -281,10 +288,13 @@ static void screen_size(u32 *_width, u32 *_height, u16 _maxHeight)
 	}
 }
 
-static void init_buffer_texture(const gli_fb *_pBuffer, struct gli_tex *_tex, bool _multisample)
+/* @_tex's storage, another let go of the same shape's where there is one:
+ * true when it was */
+static bool init_buffer_texture(const gli_fb *_pBuffer, struct gli_tex *_tex, bool _multisample)
 {
 	const gli_fb_formats *f = &gli_ctx.formats;
 	gli_init_texture_params params = GLI_INIT_TEXTURE_PARAMS_DEFAULT;
+	bool reused;
 
 	if (_pBuffer != NULL) {
 		_tex->width = _pBuffer->m_pTexture->width;
@@ -305,19 +315,19 @@ static void init_buffer_texture(const gli_fb *_pBuffer, struct gli_tex *_tex, bo
 	depth_texture_state(_tex);
 	_tex->textureBytes = (u32)_tex->width * _tex->height * f->depthFormatBytes;
 
-	params.handle = _tex->name;
 	params.msaaLevel = _multisample ? config.video.multisampling : 0U;
 	params.width = _tex->width;
 	params.height = _tex->height;
 	params.internalFormat = f->depthInternalFormat;
 	params.format = f->depthFormat;
 	params.dataType = f->depthType;
-	CTX->init2DTexture(IMPL, &params);
+	reused = gli_textures_fb_storage(_tex, &params);
 
 	if (!_multisample)
 		nearest(_tex->name);
 	else
 		_tex->frameBufferTexture = GLI_TEX_FB_MULTI_SAMPLE;
+	return reused;
 }
 
 static void init_renderbuffer(DepthBuffer *_pDepth, const gli_fb *_pBuffer)
@@ -355,9 +365,46 @@ void gli_depth_set_attachment(DepthBuffer *_pDepth, u32 _fbo, u32 _target)
 		params.textureTarget = GLI_TT_RENDERBUFFER;
 	}
 	CTX->addFrameBufferRenderTarget(IMPL, &params);
+	gli_fb_depth_attached(_fbo, _pDepth, 0);
 
 	_pDepth->m_copied = 0;
 	_pDepth->m_resolved = 0;
+}
+
+void gli_depth_detach(u32 _fbo, bool _resolve)
+{
+	gli_fb_render_target params = GLI_FB_RENDER_TARGET_DEFAULT;
+	params.bufferHandle = _fbo;
+	params.bufferTarget = gli_ctx.drawFramebuffer;
+	params.attachment = GLI_BA_DEPTH_ATTACHMENT;
+	params.textureHandle = 0;
+	if (_resolve)
+		params.textureTarget = GLI_TT_TEXTURE_2D;
+	else if (gli_ctx.depthFramebufferTextures)
+		params.textureTarget = config.video.multisampling != 0 ? GLI_TT_TEXTURE_2D_MULTISAMPLE : GLI_TT_TEXTURE_2D;
+	else
+		params.textureTarget = GLI_TT_RENDERBUFFER;
+	CTX->addFrameBufferRenderTarget(IMPL, &params);
+	/* the depth images drawn as colour attachments */
+	if (!_resolve && config.frameBufferEmulation.N64DepthCompare != 0 && !gli_ctx.imageTextures &&
+			gli_ctx.framebufferFetch) {
+		attach(_fbo, GLI_BA_COLOR_ATTACHMENT1, GLI_TT_TEXTURE_2D, 0);
+		attach(_fbo, GLI_BA_COLOR_ATTACHMENT2, GLI_TT_TEXTURE_2D, 0);
+	}
+}
+
+/* depth storage another let go: cleared whole to the 0 new storage has,
+ * alone in the copy frame buffer, before anything reads it */
+static void clear_reused(DepthBuffer *_pDepth)
+{
+	attach(_pDepth->m_copyFBO, GLI_BA_DEPTH_ATTACHMENT,
+		config.video.multisampling != 0 ? GLI_TT_TEXTURE_2D_MULTISAMPLE : GLI_TT_TEXTURE_2D,
+		_pDepth->m_pDepthBufferTexture->name);
+	CTX->bindFramebuffer(IMPL, gli_ctx.drawFramebuffer, _pDepth->m_copyFBO);
+	/* no colour: a depth-only frame buffer is complete */
+	CTX->setDrawBuffers(IMPL, 0);
+	CTX->clearDepthBuffer(IMPL, 0.0f);
+	gli_fb_set_current_draw_buffer();
 }
 
 void gli_depth_init_texture(DepthBuffer *_pDepth, const gli_fb *_pBuffer)
@@ -366,14 +413,15 @@ void gli_depth_init_texture(DepthBuffer *_pDepth, const gli_fb *_pBuffer)
 		if (_pDepth->m_pDepthBufferTexture == NULL) {
 			_pDepth->m_pDepthBufferTexture = gli_textures_add_fb(config.video.multisampling != 0 ?
 				GLI_TT_TEXTURE_2D_MULTISAMPLE : GLI_TT_TEXTURE_2D);
-			init_buffer_texture(_pBuffer, _pDepth->m_pDepthBufferTexture, config.video.multisampling != 0);
+			if (init_buffer_texture(_pBuffer, _pDepth->m_pDepthBufferTexture, config.video.multisampling != 0))
+				clear_reused(_pDepth);
 		}
 	} else
 		init_renderbuffer(_pDepth, _pBuffer);
 
 	if (config.video.multisampling != 0 && _pDepth->m_pResolveDepthBufferTexture == NULL) {
 		_pDepth->m_pResolveDepthBufferTexture = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
-		init_buffer_texture(_pBuffer, _pDepth->m_pResolveDepthBufferTexture, 0);
+		(void)init_buffer_texture(_pBuffer, _pDepth->m_pResolveDepthBufferTexture, 0);
 	}
 }
 
@@ -405,6 +453,7 @@ struct gli_tex *gli_depth_resolve_texture(DepthBuffer *_pDepth, const gli_fb *_p
 		return _pDepth->m_pResolveDepthBufferTexture;
 
 	attach(_pBuffer->m_resolveFBO, GLI_BA_DEPTH_ATTACHMENT, GLI_TT_TEXTURE_2D, _pDepth->m_pResolveDepthBufferTexture->name);
+	gli_fb_depth_attached(_pBuffer->m_resolveFBO, _pDepth, 1);
 	blit_depth(_pBuffer->m_FBO, _pBuffer->m_resolveFBO, _pDepth->m_pDepthBufferTexture, _pDepth->m_pResolveDepthBufferTexture);
 
 	_pDepth->m_resolved = 1;
@@ -419,7 +468,7 @@ struct gli_tex *gli_depth_copy_texture(DepthBuffer *_pDepth, const gli_fb *_pBuf
 
 	if (_pDepth->m_pDepthBufferCopyTexture == NULL) {
 		_pDepth->m_pDepthBufferCopyTexture = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
-		init_buffer_texture(_pBuffer, _pDepth->m_pDepthBufferCopyTexture, 0);
+		(void)init_buffer_texture(_pBuffer, _pDepth->m_pDepthBufferCopyTexture, 0);
 	}
 
 	color = _pBuffer->m_pTexture->frameBufferTexture == GLI_TEX_FB_MULTI_SAMPLE ?
@@ -438,19 +487,28 @@ void gli_depth_activate_texture(DepthBuffer *_pDepth, const gli_fb *_pBuffer)
 	CTX->textureBarrier(IMPL);
 }
 
+/* the depth buffer whose images the image units have */
+static DepthBuffer *s_imageDepth;
+
+static void bind_images(u32 _z, u32 _deltaZ)
+{
+	gli_bind_image_texture_params params = GLI_BIND_IMAGE_TEXTURE_PARAMS_DEFAULT;
+	params.imageUnit = GLI_IU_DepthZ;
+	params.texture = _z;
+	params.accessMode = GLI_IA_READ_WRITE;
+	params.textureFormat = gli_ctx.formats.depthImageInternalFormat;
+	CTX->bindImageTexture(IMPL, &params);
+
+	params.imageUnit = GLI_IU_DepthDeltaZ;
+	params.texture = _deltaZ;
+	CTX->bindImageTexture(IMPL, &params);
+}
+
 void gli_depth_bind_image_texture(DepthBuffer *_pDepth, u32 _fbo)
 {
 	if (gli_ctx.imageTextures) {
-		gli_bind_image_texture_params params = GLI_BIND_IMAGE_TEXTURE_PARAMS_DEFAULT;
-		params.imageUnit = GLI_IU_DepthZ;
-		params.texture = _pDepth->m_pDepthImageZTexture->name;
-		params.accessMode = GLI_IA_READ_WRITE;
-		params.textureFormat = gli_ctx.formats.depthImageInternalFormat;
-		CTX->bindImageTexture(IMPL, &params);
-
-		params.imageUnit = GLI_IU_DepthDeltaZ;
-		params.texture = _pDepth->m_pDepthImageDeltaZTexture->name;
-		CTX->bindImageTexture(IMPL, &params);
+		bind_images(_pDepth->m_pDepthImageZTexture->name, _pDepth->m_pDepthImageDeltaZTexture->name);
+		s_imageDepth = _pDepth;
 	} else if (gli_ctx.framebufferFetch) {
 		attach(_fbo, GLI_BA_COLOR_ATTACHMENT1, GLI_TT_TEXTURE_2D, _pDepth->m_pDepthImageZTexture->name);
 		attach(_fbo, GLI_BA_COLOR_ATTACHMENT2, GLI_TT_TEXTURE_2D, _pDepth->m_pDepthImageDeltaZTexture->name);
@@ -463,7 +521,7 @@ void gli_depth_gpu_clear(void)
 	const gli_fb *pColorBuffer;
 	DepthBuffer *pDepth;
 	if (config.frameBufferEmulation.enable == 0 || config.frameBufferEmulation.N64DepthCompare == 0) {
-		CTX->clearDepthBuffer(IMPL);
+		CTX->clearDepthBuffer(IMPL, 1.0f);
 		return;
 	}
 
@@ -521,6 +579,11 @@ void gli_depth_delete(DepthBuffer *_pDepth)
 	CTX->deleteFramebuffer(IMPL, _pDepth->m_copyFBO);
 	CTX->deleteFramebuffer(IMPL, _pDepth->m_ZTextureClearFBO);
 	CTX->deleteFramebuffer(IMPL, _pDepth->m_DeltaZTextureClearFBO);
+	/* its images kept for another: unbound, as deleting them did */
+	if (s_imageDepth == _pDepth) {
+		bind_images(0, 0);
+		s_imageDepth = NULL;
+	}
 
 	gli_textures_remove_fb(_pDepth->m_pDepthImageZTexture);
 	gli_textures_remove_fb(_pDepth->m_pDepthImageDeltaZTexture);

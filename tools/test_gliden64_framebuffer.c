@@ -279,6 +279,7 @@ void gli_depth_init_image_texture(DepthBuffer *_d, const gli_fb *_b) { (void)_d;
 void gli_depth_init_texture(DepthBuffer *_d, const gli_fb *_b) { (void)_d; (void)_b; say("depth-texture"); }
 static u32 depthAttachFbo, depthAttachTarget, depthBindFbo;
 void gli_depth_set_attachment(DepthBuffer *_d, u32 _fbo, u32 _target) { (void)_d; depthAttachFbo = _fbo; depthAttachTarget = _target; say("depth-attach"); }
+void gli_depth_detach(u32 _fbo, bool _resolve) { sayn(_resolve ? "depth-detach-resolve" : "depth-detach", _fbo); }
 void gli_depth_bind_image_texture(DepthBuffer *_d, u32 _fbo) { (void)_d; depthBindFbo = _fbo; say("depth-bind-image"); }
 static u32 depthSaved;
 void gli_depth_save(u32 _address) { depthSaved = _address; say("depth-save"); }
@@ -1349,6 +1350,25 @@ static void test_attach_depth(void)
 	b->fb.m_pDepthBuffer = (DepthBuffer *)&depthTexture;
 	gli_fb_clear_depth_buffer(&depth);
 	check(a->fb.m_pDepthBuffer == NULL && b->fb.m_pDepthBuffer == (DepthBuffer *)&depthTexture, "only that one");
+	clear_log();
+	gli_fb_clear_depth_buffer(&depth);
+	check(!has("depth-detach") && !has("bind:"), "attached to none: nothing detached or bound");
+	a->fb.m_FBO = 77;
+	a->fb.m_resolveFBO = 78;
+	b->fb.m_FBO = 79;
+	gli_fb_depth_attached(77, &depth, 0);
+	gli_fb_depth_attached(78, (DepthBuffer *)&depthTexture, 1);
+	gli_fb_depth_attached(79, (DepthBuffer *)&depthTexture, 0);
+	check(a->fb.m_pDepthAttached == &depth && a->fb.m_pResolveDepthAttached == (DepthBuffer *)&depthTexture &&
+		b->fb.m_pDepthAttached == (DepthBuffer *)&depthTexture, "an attachment kept by its frame buffer or resolve");
+	clear_log();
+	gli_fb_clear_depth_buffer(&depth);
+	check(has("depth-detach:77") && !has("depth-detach-resolve") && !has("depth-detach:79") && has("bind:draw:") &&
+		a->fb.m_pDepthAttached == NULL, "let go: detached where attached, the current buffer bound again");
+	clear_log();
+	gli_fb_clear_depth_buffer((DepthBuffer *)&depthTexture);
+	check(has("depth-detach-resolve:78") && has("depth-detach:79") && a->fb.m_pResolveDepthAttached == NULL &&
+		b->fb.m_pDepthAttached == NULL, "from a resolve too");
 	start();
 	config.frameBufferEmulation.enable = 0;
 	gli_fb_attach_depth_buffer();

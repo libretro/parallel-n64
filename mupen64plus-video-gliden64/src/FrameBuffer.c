@@ -1157,13 +1157,45 @@ bool gli_depth_current(u32 *_address, u32 *_width)
 	return 1;
 }
 
+/* Its textures are kept for the next depth buffer of their shape, so no
+ * frame buffer may keep drawing into them: they are detached, as deleting
+ * them did */
 void gli_fb_clear_depth_buffer(DepthBuffer *_pDepthBuffer)
 {
 	u32 pos;
+	bool detached = 0;
 	for (pos = 0; pos < s_fbs.count; ++pos) {
 		gli_fb *pBuffer = &AT(pos)->fb;
 		if (pBuffer->m_pDepthBuffer == _pDepthBuffer)
 			pBuffer->m_pDepthBuffer = NULL;
+		if (pBuffer->m_pDepthAttached == _pDepthBuffer) {
+			gli_depth_detach(pBuffer->m_FBO, 0);
+			pBuffer->m_pDepthAttached = NULL;
+			detached = 1;
+		}
+		if (pBuffer->m_pResolveDepthAttached == _pDepthBuffer) {
+			gli_depth_detach(pBuffer->m_resolveFBO, 1);
+			pBuffer->m_pResolveDepthAttached = NULL;
+			detached = 1;
+		}
+	}
+	if (detached)
+		list_set_current_draw_buffer();
+}
+
+void gli_fb_depth_attached(u32 _fbo, DepthBuffer *_pDepthBuffer, bool _resolve)
+{
+	u32 pos;
+	for (pos = 0; pos < s_fbs.count; ++pos) {
+		gli_fb *pBuffer = &AT(pos)->fb;
+		if (!_resolve && pBuffer->m_FBO == _fbo) {
+			pBuffer->m_pDepthAttached = _pDepthBuffer;
+			return;
+		}
+		if (_resolve && pBuffer->m_resolveFBO == _fbo) {
+			pBuffer->m_pResolveDepthAttached = _pDepthBuffer;
+			return;
+		}
 	}
 }
 

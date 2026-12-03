@@ -2718,7 +2718,7 @@ void vkr_clear_color(vkr_renderer *r, float cr, float g, float b, float a)
    clear_attachment(r, VK_IMAGE_ASPECT_COLOR_BIT, &v, w, h);
 }
 
-void vkr_clear_depth(vkr_renderer *r)
+void vkr_clear_depth(vkr_renderer *r, float depth)
 {
    VkClearValue v;
    unsigned w, h;
@@ -2728,7 +2728,7 @@ void vkr_clear_depth(vkr_renderer *r)
    want_depth_ro(r, 0);
    if (!begin_pass(r))
       return;
-   v.depthStencil.depth = 1.f;
+   v.depthStencil.depth = depth;
    v.depthStencil.stencil = 0;
    target_size(r, &w, &h);
    clear_attachment(r, VK_IMAGE_ASPECT_DEPTH_BIT, &v, w, h);

@@ -186,7 +186,7 @@ void vkr_blend(vkr_renderer *r, int src, int dst, int src_a, int dst_a);
 void vkr_blend_color(vkr_renderer *r, float cr, float g, float b, float a);
 void vkr_polygon_offset(vkr_renderer *r, float factor, float units);
 void vkr_clear_color(vkr_renderer *r, float cr, float g, float b, float a);
-void vkr_clear_depth(vkr_renderer *r);
+void vkr_clear_depth(vkr_renderer *r, float depth);
 /* GL's glClear on a framebuffer of its own: the scissor and the colour mask
  * hold; @rgba NULL leaves the colour, @depth clears depth to @z. */
 void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z);

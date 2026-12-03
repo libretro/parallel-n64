@@ -55,6 +55,8 @@ void gli_depth_set_attachment(DepthBuffer *_pDepth, u32 _fbo, u32 _target);
 void gli_depth_activate_texture(DepthBuffer *_pDepth, const struct gli_fb *_pBuffer);
 /* the depth images bound for @_fbo's draws: image units, or attachments */
 void gli_depth_bind_image_texture(DepthBuffer *_pDepth, u32 _fbo);
+/* no depth buffer attached to frame buffer @_fbo, or to a resolve */
+void gli_depth_detach(u32 _fbo, bool _resolve);
 
 #ifdef __cplusplus
 }

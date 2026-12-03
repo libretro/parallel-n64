@@ -207,7 +207,13 @@ static void APIENTRY s_clear(GLbitfield _m) { clears |= _m; say(_m == GL_DEPTH_B
 static GLfloat clearValues[4];
 static void APIENTRY s_clear_bufferfv(GLenum _b, GLint _d, const GLfloat *_v)
 {
-	check(_b == GL_COLOR && _d == 0, "the colour buffer 0 cleared");
+	check((_b == GL_COLOR || _b == GL_DEPTH) && _d == 0, "the colour buffer 0 or the depth cleared");
+	if (_b == GL_DEPTH) {
+		char b[32];
+		sprintf(b, "clear-depth-to:%g", _v[0]);
+		say(b);
+		return;
+	}
 	memcpy(clearValues, _v, sizeof(clearValues));
 	say("clear-buffer");
 }
@@ -444,18 +450,21 @@ static void test_clears(void)
 	check(clearValues[0] == 0.25f && clearValues[1] == 0.5f && clearValues[2] == 0.75f && clearValues[3] == 1.0f, "its colour");
 	(void)sc;
 	clear_log();
-	ops->clearDepthBuffer(c);
+	ops->clearDepthBuffer(c, 1.0f);
 	check(logged("disable mask-on clear-depth enable "), "a depth clear: depth writes on");
 	clear_log();
-	ops->clearDepthBuffer(c);
+	ops->clearDepthBuffer(c, 1.0f);
 	check(logged("disable clear-depth enable "), "writes already on");
+	clear_log();
+	ops->clearDepthBuffer(c, 0.0f);
+	check(logged("disable clear-depth-to:0 enable "), "to another depth: glClearBufferfv, the clear depth left");
 	stop(c);
 
 	i.renderer = GLI_GL_POWERVR;
 	c = start(&i);
 	ops->enable(c, GLI_EN_SCISSOR_TEST, 1);
 	clear_log();
-	ops->clearDepthBuffer(c);
+	ops->clearDepthBuffer(c, 1.0f);
 	check(logged("disable mask-off clear-depth mask-on clear-depth enable "), "PowerVR: once with writes off first");
 	stop(c);
 

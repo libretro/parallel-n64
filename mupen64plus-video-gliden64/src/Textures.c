@@ -239,7 +239,9 @@ static void park(u32 _name, const fb_shape *_shape)
 	const u32 msaa = _shape->msaa != 0 ? _shape->msaa : 1;
 	/* the formats' own sizes: RGBA32F is 16 bytes a texel on some GLES */
 	const u32 texel = _shape->internal == f->colorInternalFormat ? f->colorFormatBytes :
-		(_shape->internal == f->monochromeInternalFormat ? f->monochromeFormatBytes : 4);
+		_shape->internal == f->monochromeInternalFormat ? f->monochromeFormatBytes :
+		_shape->internal == f->depthInternalFormat ? f->depthFormatBytes :
+		_shape->internal == f->depthImageInternalFormat ? f->depthImageFormatBytes : 4;
 	const u64 bytes64 = (u64)_shape->width * _shape->height * (texel != 0 ? texel : 4) * msaa;
 	const u32 bytes = bytes64 > FB_PARKED_BYTES ? FB_PARKED_BYTES + 1 : (u32)bytes64;
 	if (bytes > FB_PARKED_BYTES) {
@@ -310,6 +312,17 @@ void gli_textures_remove_fb(gli_tex *_tex)
 	fb_shape *shape;
 	if (_tex == NULL)
 		return;
+	/* not sampled from any more: a parked one could be another's next */
+	for (slot = 0; slot < 2; ++slot) {
+		if (gli_texture_current[slot] != _tex)
+			continue;
+		if (_tex->frameBufferTexture == GLI_TEX_FB_MULTI_SAMPLE && config.video.multisampling > 0) {
+			if (msDummy != NULL && msDummy != _tex)
+				gli_textures_activate_ms_dummy((u32)slot);
+		} else if (dummy != NULL && dummy != _tex)
+			gli_textures_activate_dummy((u32)slot);
+		gli_texture_current[slot] = NULL;
+	}
 	shape = fb_shape_of(_tex);
 	if (shape == NULL) {
 		/* one past the slots, from the heap */

@@ -310,7 +310,7 @@ static void clear_color_buffer(void *_p, f32 _red, f32 _green, f32 _blue, f32 _a
 	gli_gl_enable_set(scissor, 1);
 }
 
-static void clear_depth_buffer(void *_p)
+static void clear_depth_buffer(void *_p, f32 _depth)
 {
 	gl_context *c = CTX(_p);
 	gli_gl_enable *scissor = &c->cache.enables[GLI_GL_ENABLE_SCISSOR_TEST];
@@ -322,7 +322,12 @@ static void clear_depth_buffer(void *_p)
 	}
 
 	gli_gl_cache_depth_mask(&c->cache, 1);
-	glClear(GL_DEPTH_BUFFER_BIT);
+	/* the clear depth stays the default, 1 */
+	if (_depth != 1.0f) {
+		const GLfloat depth = _depth;
+		glClearBufferfv(GL_DEPTH, 0, &depth);
+	} else
+		glClear(GL_DEPTH_BUFFER_BIT);
 
 	gli_gl_enable_set(scissor, 1);
 }

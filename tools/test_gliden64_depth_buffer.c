@@ -51,6 +51,7 @@ static u32 texUsed, texRemoved, activated;
 u16 gli_VI_GetMaxBufferHeight(u16 _width) { (void)_width; return 240; }
 void gli_fb_attach_depth_buffer(void) {}
 void gli_fb_clear_depth_buffer(struct DepthBuffer *_p) { (void)_p; }
+void gli_fb_depth_attached(u32 _f, struct DepthBuffer *_p, bool _r) { (void)_f; (void)_p; (void)_r; }
 const struct gli_fb *gli_fb_current_info(void) { return &fb; }
 struct FrameBuffer *gli_fb_find(u32 _a) { (void)_a; return (struct FrameBuffer *)&fb; }
 struct gli_fb *gli_fb_of(struct FrameBuffer *_p) { return (struct gli_fb *)_p; }
@@ -68,12 +69,25 @@ gli_tex *gli_textures_add_fb(u32 _target)
 	return t;
 }
 void gli_textures_remove_fb(gli_tex *_tex) { if (_tex != NULL) texRemoved++; }
+static void init(void *_i, const gli_init_texture_params *_p);
+/* storage let go by another taken when set, else made */
+static int reuseNext;
+bool gli_textures_fb_storage(gli_tex *_tex, gli_init_texture_params *_params)
+{
+	_params->handle = _tex->name;
+	if (reuseNext)
+		return 1;
+	init(NULL, _params);
+	return 0;
+}
 
 /* ---- the backend ---- */
 
 static gli_context_ops ops;
 static u32 rbDeleted, fbDeletedName[16], numFbDeleted;
 static u32 fbos, fbosDeleted, renderbuffers, blits, clears, barriers, images, drawBuffers;
+static u32 zeroClears, depthClears, lastImage;
+static f32 lastDepth;
 static gli_init_texture_params lastInit;
 static gli_tex_parameters lastParams;
 static gli_fb_render_target targets[8];
@@ -92,10 +106,15 @@ static void i_rb(void *_i, const gli_init_renderbuffer_params *_p) { (void)_i; l
 static bool blit(void *_i, const gli_blit_params *_p) { (void)_i; lastBlit = *_p; blits++; return 1; }
 static void init(void *_i, const gli_init_texture_params *_p) { (void)_i; lastInit = *_p; }
 static void setp(void *_i, const gli_tex_parameters *_p) { (void)_i; lastParams = *_p; }
-static void clr(void *_i, f32 _r, f32 _g, f32 _b, f32 _a) { (void)_i; if (_r == 1.0f && _g == 0.0f && _b == 0.0f && _a == 0.0f) clears++; }
-static void clrd(void *_i) { (void)_i; }
+static void clr(void *_i, f32 _r, f32 _g, f32 _b, f32 _a)
+{
+	(void)_i;
+	if (_r == 1.0f && _g == 0.0f && _b == 0.0f && _a == 0.0f) clears++;
+	if (_r == 0.0f && _g == 0.0f && _b == 0.0f && _a == 0.0f) zeroClears++;
+}
+static void clrd(void *_i, f32 _d) { (void)_i; lastDepth = _d; depthClears++; }
 static void barrier(void *_i) { (void)_i; barriers++; }
-static void image(void *_i, const gli_bind_image_texture_params *_p) { (void)_i; (void)_p; images++; }
+static void image(void *_i, const gli_bind_image_texture_params *_p) { (void)_i; lastImage = _p->texture; images++; }
 static void draws(void *_i, u32 _n) { (void)_i; drawBuffers = _n; }
 
 static void reset(int _depthTextures, int _msaa)
@@ -127,6 +146,9 @@ static void reset(int _depthTextures, int _msaa)
 	gli_ctx.framebufferFetch = 0;
 	config.video.multisampling = _msaa ? 4 : 0;
 	config.frameBufferEmulation.N64DepthCompare = 0;
+	reuseNext = 0;
+	zeroClears = depthClears = 0;
+	lastDepth = -1.0f;
 	config.frameBufferEmulation.nativeResFactor = 0;
 	config.frameBufferEmulation.enable = 1;
 	g_window.width = 640;
@@ -283,8 +305,64 @@ static void test_images(void)
 	check(fbosDeleted == 3, "the clear frame buffers go with it");
 }
 
+static void test_recycled(void)
+{
+	DepthBuffer *d, *e;
+	reset(1, 0);
+	reuseNext = 1;
+	numTargets = 0;
+	drawBuffers = 99;
+	d = gli_depth_new(0x200000, &fb);
+	check(depthClears == 1 && lastDepth == 0.0f, "storage another let go: cleared to the 0 new storage has");
+	check(numTargets == 1 && targets[0].bufferHandle == d->m_copyFBO && targets[0].attachment == GLI_BA_DEPTH_ATTACHMENT &&
+		targets[0].textureHandle == d->m_pDepthBufferTexture->name && lastBindTarget == GLI_BT_DRAW_FRAMEBUFFER &&
+		lastBindName == d->m_copyFBO && drawBuffers == 0, "whole, alone in its copy frame buffer, bound, with no colour");
+	gli_depth_set_attachment(d, 21, GLI_BT_DRAW_FRAMEBUFFER);
+	check(depthClears == 1, "not again when attached");
+	gli_depth_delete(d);
+
+	reuseNext = 0;
+	d = gli_depth_new(0x200000, &fb);
+	check(depthClears == 1, "new storage is not cleared");
+	gli_depth_delete(d);
+
+	config.frameBufferEmulation.N64DepthCompare = 1;
+	reuseNext = 1;
+	d = gli_depth_new(0x200000, &fb);
+	fb.m_pDepthBuffer = d;
+	zeroClears = 0;
+	gli_depth_init_image_texture(d, &fb);
+	check(zeroClears == 2, "images of another's storage cleared to 0");
+	reuseNext = 0;
+
+	numTargets = 0;
+	gli_depth_detach(21, 0);
+	check(numTargets == 1 && targets[0].attachment == GLI_BA_DEPTH_ATTACHMENT && targets[0].textureHandle == 0 &&
+		targets[0].bufferHandle == 21 && targets[0].textureTarget == GLI_TT_TEXTURE_2D, "detached: the depth attachment none");
+	gli_ctx.framebufferFetch = 1;
+	numTargets = 0;
+	gli_depth_detach(21, 0);
+	check(numTargets == 3 && targets[1].attachment == GLI_BA_COLOR_ATTACHMENT1 && targets[1].textureHandle == 0 &&
+		targets[2].attachment == GLI_BA_COLOR_ATTACHMENT2 && targets[2].textureHandle == 0, "and the images drawn as attachments");
+	numTargets = 0;
+	gli_depth_detach(22, 1);
+	check(numTargets == 1 && targets[0].bufferHandle == 22 && targets[0].textureHandle == 0, "a resolve: its depth alone");
+	gli_ctx.framebufferFetch = 0;
+
+	gli_ctx.imageTextures = 1;
+	e = gli_depth_new(0x300000, &fb);
+	gli_depth_bind_image_texture(d, 21);
+	images = 0;
+	gli_depth_delete(e);
+	check(images == 0, "another's deletion leaves the image units");
+	gli_depth_delete(d);
+	check(images == 2 && lastImage == 0, "its own unbinds them, as deleting its images did");
+	fb.m_pDepthBuffer = NULL;
+}
+
 int main(void)
 {
+	test_recycled();
 	test_texture();
 	test_screen_and_renderbuffer();
 	test_multisampled();

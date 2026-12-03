@@ -215,7 +215,8 @@ typedef struct gli_context_ops
 	void (*setBlendingSeparate)(void *_impl, u32 _sfactorcolor, u32 _dfactorcolor, u32 _sfactoralpha, u32 _dfactoralpha);
 	void (*setBlendColor)(void *_impl, f32 _red, f32 _green, f32 _blue, f32 _alpha);
 	void (*clearColorBuffer)(void *_impl, f32 _red, f32 _green, f32 _blue, f32 _alpha);
-	void (*clearDepthBuffer)(void *_impl);
+	/* the bound frame buffer's depth to @_depth, the scissor off */
+	void (*clearDepthBuffer)(void *_impl, f32 _depth);
 	void (*setPolygonOffset)(void *_impl, f32 _factor, f32 _units);
 	/* textures */
 	u32 (*createTexture)(void *_impl, u32 _target);

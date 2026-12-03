@@ -166,7 +166,7 @@ void vkr_blend(vkr_renderer *_r, int _s, int _d, int _sa, int _da) { (void)_r; s
 void vkr_blend_color(vkr_renderer *_r, float _cr, float _g, float _b, float _a) { (void)_r; say("blendcolor:%g:%g:%g:%g", _cr, _g, _b, _a); }
 void vkr_polygon_offset(vkr_renderer *_r, float _f, float _u) { (void)_r; say("polyoffset:%g:%g", _f, _u); }
 void vkr_clear_color(vkr_renderer *_r, float _cr, float _g, float _b, float _a) { (void)_r; say("clearcolor:%g:%g:%g:%g", _cr, _g, _b, _a); }
-void vkr_clear_depth(vkr_renderer *_r) { (void)_r; say("cleardepth"); }
+void vkr_clear_depth(vkr_renderer *_r, float _d) { (void)_r; say("cleardepth:%g", _d); }
 unsigned vkr_texture_new(vkr_renderer *_r) { (void)_r; say("texnew"); return 41; }
 void vkr_texture_delete(vkr_renderer *_r, unsigned _h) { (void)_r; say("texdel:%u", _h); }
 void vkr_texture_init(vkr_renderer *_r, unsigned _h, int _fmt, unsigned _samples, unsigned _w, unsigned _hgt,
@@ -693,9 +693,9 @@ static void test_state(void)
 	ops->setScissor(ctx, 5, 6, 7, 8);
 	ops->setBlendColor(ctx, 0.25f, 0.5f, 0.75f, 1.0f);
 	ops->clearColorBuffer(ctx, 0.5f, 0.25f, 0.125f, 1.0f);
-	ops->clearDepthBuffer(ctx);
+	ops->clearDepthBuffer(ctx, 0.5f);
 	ops->setPolygonOffset(ctx, -1.5f, -2.0f);
-	check(strcmp(log_, "viewport:1:2:3:4 scissor:5:6:7:8 blendcolor:0.25:0.5:0.75:1 clearcolor:0.5:0.25:0.125:1 cleardepth polyoffset:-1.5:-2 ") == 0,
+	check(strcmp(log_, "viewport:1:2:3:4 scissor:5:6:7:8 blendcolor:0.25:0.5:0.75:1 clearcolor:0.5:0.25:0.125:1 cleardepth:0.5 polyoffset:-1.5:-2 ") == 0,
 		"viewport, scissor, colours, offset");
 	{
 		static const u32 gl[12] = { GLI_BLEND_ZERO, GLI_BLEND_ONE, GLI_BLEND_SRC_ALPHA, GLI_BLEND_DST_ALPHA, GLI_BLEND_ONE_MINUS_SRC_ALPHA,

@@ -419,8 +419,11 @@ static void test_fb_reuse(void)
 		"a fresh texture with nothing let go: storage made");
 	aName = a->name;
 	deletedBefore = deleted;
+	gli_textures_activate(1, a);
 	gli_textures_remove_fb(a);
 	check(deleted == deletedBefore, "let go: its texture kept, not deleted");
+	check(gli_texture_current[1] == NULL && lastParams.textureUnitIndex == GLI_TU_TEX1 && lastParams.handle != aName,
+		"and no longer sampled: its unit given the dummy");
 
 	b = gli_textures_add_fb(GLI_TT_TEXTURE_2D);
 	fresh = b->name;

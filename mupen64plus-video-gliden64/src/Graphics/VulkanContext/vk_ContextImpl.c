@@ -775,7 +775,7 @@ static void set_blending_separate(void *_p, u32 _s, u32 _d, u32 _sa, u32 _da)
 
 static void set_blend_color(void *_p, f32 _r, f32 _g, f32 _b, f32 _a) { (void)_p; vkr_blend_color(g_r, _r, _g, _b, _a); }
 static void clear_color_buffer(void *_p, f32 _r, f32 _g, f32 _b, f32 _a) { (void)_p; vkr_clear_color(g_r, _r, _g, _b, _a); }
-static void clear_depth_buffer(void *_p) { (void)_p; vkr_clear_depth(g_r); }
+static void clear_depth_buffer(void *_p, f32 _depth) { (void)_p; vkr_clear_depth(g_r, _depth); }
 static void set_polygon_offset(void *_p, f32 _f, f32 _u) { (void)_p; vkr_polygon_offset(g_r, _f, _u); }
 
 static void bind_unit(u32 _unit, u32 _h)

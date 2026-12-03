@@ -54,9 +54,10 @@ Not there yet, in GLideN64. These are debts, not precedent:
 
 1. New frame and depth buffers are created when a game first draws to them, list
    nodes, textures and FBOs alike (`FrameBufferList`, `DepthBufferList`). A
-   colour buffer's texture of a size let go before takes that one's storage
-   (`gli_textures_fb_storage`); one of a new size, a depth buffer's, and the
-   FBOs are still made.
+   colour or depth buffer's texture of a shape let go before takes that one's
+   storage (`gli_textures_fb_storage`), detached from every frame buffer it
+   was attached to when let go and cleared as new storage is; one of a new
+   shape, a renderbuffer, and the FBOs are still made.
 2. The texture cache's entries are a pool made at load, but a slot's GPU
    texture is made on its first use and its storage made again for each
    texture of another shape loaded into it (`Textures.c`). Its storage is
