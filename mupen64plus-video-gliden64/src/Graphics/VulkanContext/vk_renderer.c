@@ -19,6 +19,7 @@
 /* ---- capacity: every pool is fixed at creation, exhaustion is defined ---- */
 #define MAX_IMAGES      8192
 #define MAX_FBOS        4096
+#define MAX_FB_CACHE    256
 #define MAX_RPS         16
 #define MAX_SAMPLERS    64
 #define MAX_PIPELINES   (1 << 14)
@@ -98,6 +99,23 @@ typedef struct vkr_image
    float       max_lod, aniso;
 } vkr_image;
 
+/* A built framebuffer, kept for the images it holds: a frame buffer let go
+ * hands its images to the next of its shape, which finds this one here.
+ * kind FBC_DRAW holds (color, depth), FBC_RESOLVE (multisampled depth, its
+ * resolve target). Freed when one of its images goes, or when the cache is
+ * full and it was used least recently. */
+enum { FBC_EMPTY = 0, FBC_DRAW, FBC_RESOLVE };
+typedef struct vkr_fbc
+{
+   VkFramebuffer fb;
+   VkRenderPass  rp;
+   uint32_t      rp_index;
+   uint32_t      used;
+   unsigned      a, b;
+   uint16_t      w, h;
+   uint8_t       kind;
+} vkr_fbc;
+
 typedef struct vkr_fbo
 {
    unsigned    color, depth;
@@ -106,9 +124,9 @@ typedef struct vkr_fbo
    uint32_t      rp_index;
    uint16_t      w, h;
    uint8_t       live;
-   VkFramebuffer resolve_fb;  /* its depth resolved into resolve_dst's */
-   unsigned      resolve_dst;
+   vkr_fbc      *cached;     /* the cache's entry for fb */
 } vkr_fbo;
+
 
 /* rp_ro: the same pass with its depth read only, for draws that sample it */
 typedef struct vkr_rp { VkFormat color, depth; uint32_t samples; VkRenderPass rp, rp_ro; } vkr_rp;
@@ -246,6 +264,7 @@ struct vkr_renderer
    vkr_fbo *fbos;
    uint32_t *fbo_free;
    unsigned n_fbo_free;
+   vkr_fbc *fbc;
    vkr_rp rps[MAX_RPS];
    unsigned n_rps;
    vkr_sampler_entry samplers[MAX_SAMPLERS];
@@ -864,20 +883,62 @@ static void ensure_layout(vkr_renderer *r, vkr_image *i, VkImageLayout l)
 static void fbo_reset(vkr_renderer *r, vkr_fbo *f);
 static void end_pass(vkr_renderer *r);
 
-/* A framebuffer object holds the image's view: it has to be built again */
+static vkr_fbc *fbc_find(vkr_renderer *r, unsigned kind, unsigned a, unsigned b)
+{
+   unsigned e;
+   for (e = 0; e < MAX_FB_CACHE; e++)
+      if (r->fbc[e].kind == kind && r->fbc[e].a == a && r->fbc[e].b == b)
+      {
+         r->fbc[e].used = r->serial;
+         return &r->fbc[e];
+      }
+   return NULL;
+}
+
+/* Frame buffer objects pointing at it let go of it, then it is destroyed
+ * once the GPU is past it */
+static void fbc_drop(vkr_renderer *r, vkr_fbc *c)
+{
+   unsigned f;
+   if (c->kind == FBC_DRAW)
+      for (f = 1; f < MAX_FBOS; f++)
+         if (r->fbos[f].live && r->fbos[f].cached == c)
+         {
+            if (f == r->draw_fbo)
+               end_pass(r);
+            r->fbos[f].fb = VK_NULL_HANDLE;
+            r->fbos[f].cached = NULL;
+         }
+   trash(r, G_FB, (uint64_t)(uintptr_t)c->fb, NULL);
+   memset(c, 0, sizeof(*c));
+}
+
+/* An empty entry, or the one used least recently made empty */
+static vkr_fbc *fbc_slot(vkr_renderer *r)
+{
+   unsigned e;
+   vkr_fbc *old = &r->fbc[0];
+   for (e = 0; e < MAX_FB_CACHE; e++)
+   {
+      if (r->fbc[e].kind == FBC_EMPTY)
+         return &r->fbc[e];
+      if ((int32_t)(r->fbc[e].used - old->used) < 0)
+         old = &r->fbc[e];
+   }
+   fbc_drop(r, old);
+   return old;
+}
+
+/* A framebuffer holds the image's view: it has to be built again */
 static void forget_framebuffers_of(vkr_renderer *r, const vkr_image *i)
 {
    unsigned h = (unsigned)(i - r->images);
-   unsigned f;
+   unsigned e;
    if (!i->attached)
       return;
-   for (f = 1; f < MAX_FBOS; f++)
-      if (r->fbos[f].live && (r->fbos[f].color == h || r->fbos[f].depth == h || r->fbos[f].resolve_dst == h))
-      {
-         if (f == r->draw_fbo)
-            end_pass(r);
-         fbo_reset(r, &r->fbos[f]);
-      }
+   for (e = 0; e < MAX_FB_CACHE; e++)
+      if (r->fbc[e].kind != FBC_EMPTY && (r->fbc[e].a == h || r->fbc[e].b == h))
+         fbc_drop(r, &r->fbc[e]);
 }
 
 static void destroy_image_now(vkr_renderer *r, vkr_image *i)
@@ -1248,15 +1309,12 @@ unsigned vkr_fbo_new(vkr_renderer *r)
    return h;
 }
 
+/* Its framebuffer stays in the cache for whoever holds the same images */
 static void fbo_reset(vkr_renderer *r, vkr_fbo *f)
 {
-   if (f->fb != VK_NULL_HANDLE)
-      trash(r, G_FB, (uint64_t)(uintptr_t)f->fb, NULL);
+   (void)r;
    f->fb = VK_NULL_HANDLE;
-   if (f->resolve_fb != VK_NULL_HANDLE)
-      trash(r, G_FB, (uint64_t)(uintptr_t)f->resolve_fb, NULL);
-   f->resolve_fb = VK_NULL_HANDLE;
-   f->resolve_dst = 0;
+   f->cached = NULL;
 }
 
 void vkr_fbo_delete(vkr_renderer *r, unsigned h)
@@ -1602,9 +1660,23 @@ static int begin_pass(vkr_renderer *r)
       }
       if (o->fb == VK_NULL_HANDLE)
       {
+         vkr_fbc *e = fbc_find(r, FBC_DRAW, c ? o->color : 0, d ? o->depth : 0);
+         if (e)
+         {
+            o->cached = e;
+            o->fb = e->fb;
+            o->rp = e->rp;
+            o->rp_index = e->rp_index;
+            o->w = e->w;
+            o->h = e->h;
+         }
+      }
+      if (o->fb == VK_NULL_HANDLE)
+      {
          VkFramebufferCreateInfo fbi;
          VkImageView views[2];
          uint32_t n = 0;
+         vkr_fbc *e;
          int idx = get_render_pass(r, c ? c->format : VK_FORMAT_UNDEFINED, d ? d->format : VK_FORMAT_UNDEFINED, c ? c->samples : d->samples);
          if (idx < 0)
             return 0;
@@ -1620,13 +1692,24 @@ static int begin_pass(vkr_renderer *r)
          fbi.width = c ? c->w : d->w;
          fbi.height = c ? c->h : d->h;
          fbi.layers = 1;
+         e = fbc_slot(r);
          if (F(CreateFramebuffer)(r->device, &fbi, NULL, &o->fb) != VK_SUCCESS)
             return 0;
          o->rp = r->rps[idx].rp;
          o->rp_index = (uint32_t)idx;
          o->w = (uint16_t)fbi.width;
          o->h = (uint16_t)fbi.height;
+         e->kind = FBC_DRAW;
+         e->a = c ? o->color : 0;
+         e->b = d ? o->depth : 0;
+         e->fb = o->fb;
+         e->rp = o->rp;
+         e->rp_index = o->rp_index;
+         e->w = o->w;
+         e->h = o->h;
+         o->cached = e;
       }
+      o->cached->used = r->serial;
       r->st.rp = o->rp_index;
       rp = o->rp;
       if (r->depth_ro && d && r->rps[o->rp_index].rp_ro != VK_NULL_HANDLE)
@@ -4042,20 +4125,19 @@ static void create_depth_resolve_pass(vkr_renderer *r)
 /* Resolves the multisampled depth of the read framebuffer into the draw one's */
 static int resolve_depth(vkr_renderer *r, unsigned read, unsigned draw, vkr_image *src, vkr_image *dst)
 {
-   vkr_fbo *o = &r->fbos[read];
+   unsigned sh = r->fbos[read].depth;
+   unsigned dh = r->fbos[draw].depth;
+   vkr_fbc *e;
    VkRenderPassBeginInfo info;
 
    if (r->depth_resolve_rp == VK_NULL_HANDLE || src->w != dst->w || src->h != dst->h)
       return 0;
-   if (o->resolve_fb != VK_NULL_HANDLE && o->resolve_dst != r->fbos[draw].depth)
-   {
-      trash(r, G_FB, (uint64_t)(uintptr_t)o->resolve_fb, NULL);
-      o->resolve_fb = VK_NULL_HANDLE;
-   }
-   if (o->resolve_fb == VK_NULL_HANDLE)
+   e = fbc_find(r, FBC_RESOLVE, sh, dh);
+   if (!e)
    {
       VkFramebufferCreateInfo fbi;
       VkImageView views[2];
+      VkFramebuffer fb;
       views[0] = src->view;
       views[1] = dst->view;
       memset(&fbi, 0, sizeof(fbi));
@@ -4066,13 +4148,17 @@ static int resolve_depth(vkr_renderer *r, unsigned read, unsigned draw, vkr_imag
       fbi.width = src->w;
       fbi.height = src->h;
       fbi.layers = 1;
-      if (F(CreateFramebuffer)(r->device, &fbi, NULL, &o->resolve_fb) != VK_SUCCESS)
-      {
-         o->resolve_fb = VK_NULL_HANDLE;
+      e = fbc_slot(r);
+      if (F(CreateFramebuffer)(r->device, &fbi, NULL, &fb) != VK_SUCCESS)
          return 0;
-      }
-      o->resolve_dst = r->fbos[draw].depth;
       dst->attached = 1;
+      e->kind = FBC_RESOLVE;
+      e->a = sh;
+      e->b = dh;
+      e->fb = fb;
+      e->w = (uint16_t)src->w;
+      e->h = (uint16_t)src->h;
+      e->used = r->serial;
    }
    ensure_layout(r, src, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
    ensure_layout(r, dst, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -4081,7 +4167,7 @@ static int resolve_depth(vkr_renderer *r, unsigned read, unsigned draw, vkr_imag
    memset(&info, 0, sizeof(info));
    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
    info.renderPass = r->depth_resolve_rp;
-   info.framebuffer = o->resolve_fb;
+   info.framebuffer = e->fb;
    info.renderArea.extent.width = src->w;
    info.renderArea.extent.height = src->h;
    F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
@@ -4328,12 +4414,13 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    r->image_free = (uint32_t*)malloc(MAX_IMAGES * sizeof(uint32_t));
    r->fbos = (vkr_fbo*)calloc(MAX_FBOS, sizeof(vkr_fbo));
    r->fbo_free = (uint32_t*)malloc(MAX_FBOS * sizeof(uint32_t));
+   r->fbc = (vkr_fbc*)calloc(MAX_FB_CACHE, sizeof(vkr_fbc));
    r->pipes = (pipe_entry*)calloc(MAX_PIPELINES, sizeof(pipe_entry));
    r->desc_cache = (desc_entry*)calloc(DESC_CACHE, sizeof(desc_entry));
    r->jobs = (pipe_job*)calloc(MAX_JOBS, sizeof(pipe_job));
    r->programs = (vkr_program*)calloc(MAX_PROGRAMS, sizeof(vkr_program));
    r->spans = (vkr_span*)malloc((size_t)MAX_BLOCKS * MAX_SPANS * sizeof(vkr_span));
-   if (!r->spans || !r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->pipes || !r->desc_cache || !r->jobs || !r->programs)
+   if (!r->spans || !r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->fbc || !r->pipes || !r->desc_cache || !r->jobs || !r->programs)
       goto fail;
    for (i = MAX_IMAGES - 1; i > 0; i--)
       r->image_free[r->n_image_free++] = i;
@@ -4479,14 +4566,10 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
             if (r->images[i].image != VK_NULL_HANDLE)
                F(DestroyImage)(r->device, r->images[i].image, NULL);
          }
-   if (r->fbos)
-      for (i = 1; i < MAX_FBOS; i++)
-      {
-         if (r->fbos[i].live && r->fbos[i].fb != VK_NULL_HANDLE)
-            F(DestroyFramebuffer)(r->device, r->fbos[i].fb, NULL);
-         if (r->fbos[i].live && r->fbos[i].resolve_fb != VK_NULL_HANDLE)
-            F(DestroyFramebuffer)(r->device, r->fbos[i].resolve_fb, NULL);
-      }
+   if (r->fbc)
+      for (i = 0; i < MAX_FB_CACHE; i++)
+         if (r->fbc[i].kind != FBC_EMPTY)
+            F(DestroyFramebuffer)(r->device, r->fbc[i].fb, NULL);
    if (r->pipes)
       for (i = 0; i < MAX_PIPELINES; i++)
          if (r->pipes[i].pipeline != VK_NULL_HANDLE)
@@ -4532,6 +4615,7 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
    free(r->images);
    free(r->image_free);
    free(r->fbos);
+   free(r->fbc);
    free(r->fbo_free);
    free(r->pipes);
    free(r->desc_cache);
