@@ -24,6 +24,9 @@
 #define STOCK_TEXELS    (64u * 64u)
 #define MAX_RPS         16
 #define MAX_SAMPLERS    64
+/* a sampler of each filter, mip mode and wraps (get_sampler's key), with
+ * mip levels and without, made with the renderer */
+#define SAMPLER_SLOTS   256
 #define MAX_PIPELINES   (1 << 14)
 #define MAX_JOBS        512
 #define MAX_PROGRAMS    4096
@@ -287,8 +290,9 @@ struct vkr_renderer
    unsigned n_stock;
    vkr_rp rps[MAX_RPS];
    unsigned n_rps;
-   vkr_sampler_entry samplers[MAX_SAMPLERS];
+   vkr_sampler_entry samplers[MAX_SAMPLERS]; /* with anisotropy */
    unsigned n_samplers;
+   VkSampler sampler_slot[SAMPLER_SLOTS];
    vkr_block blocks[MAX_BLOCKS];
    unsigned n_blocks;
    vkr_span *spans; /* every block's free list, made with the renderer */
@@ -1352,13 +1356,29 @@ static VkSampler get_sampler(vkr_renderer *r, int mag, int min, int mip_linear, 
    static const VkSamplerAddressMode modes[3] = {
       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
    };
+   VkSampler *slot = NULL;
+   VkSampler s;
 
-   for (i = 0; i < r->n_samplers; i++)
-      if (r->samplers[i].key == key && r->samplers[i].max_lod == max_lod && r->samplers[i].aniso == aniso)
-         return r->samplers[i].s;
-   if (r->n_samplers >= MAX_SAMPLERS)
-      return r->samplers[0].s;
-   e = &r->samplers[r->n_samplers];
+   /* A limit of mip levels is the image's last one (Textures.c's
+    * maxLevel), which its view already holds sampling to: none is the
+    * same. */
+   if (max_lod > 0.f)
+      max_lod = VK_LOD_CLAMP_NONE;
+   if (aniso <= 1.f)
+   {
+      slot = &r->sampler_slot[key | (max_lod > 0.f ? 1u : 0u) << 7];
+      if (*slot != VK_NULL_HANDLE)
+         return *slot;
+      aniso = 0.f;
+   }
+   else
+   {
+      for (i = 0; i < r->n_samplers; i++)
+         if (r->samplers[i].key == key && r->samplers[i].max_lod == max_lod && r->samplers[i].aniso == aniso)
+            return r->samplers[i].s;
+      if (r->n_samplers >= MAX_SAMPLERS)
+         return r->samplers[0].s;
+   }
    memset(&info, 0, sizeof(info));
    info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
    info.magFilter = mag ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -1370,13 +1390,28 @@ static VkSampler get_sampler(vkr_renderer *r, int mag, int min, int mip_linear, 
    info.anisotropyEnable = aniso > 1.f ? VK_TRUE : VK_FALSE;
    info.maxAnisotropy = aniso > 1.f ? aniso : 1.f;
    info.maxLod = max_lod;
-   if (F(CreateSampler)(r->device, &info, NULL, &e->s) != VK_SUCCESS)
+   if (F(CreateSampler)(r->device, &info, NULL, &s) != VK_SUCCESS)
       return r->samplers[0].s;
+   if (slot)
+      return *slot = s;
+   e = &r->samplers[r->n_samplers++];
+   e->s = s;
    e->key = key;
    e->max_lod = max_lod;
    e->aniso = aniso;
-   r->n_samplers++;
-   return e->s;
+   return s;
+}
+
+/* Every sampler a texture of the cache can ask for: nearest or linear,
+ * any wraps, with mip levels or without (gli_tex_sampler_get). */
+static void make_samplers(vkr_renderer *r)
+{
+   int f, s, t, lod;
+   for (f = 0; f < 2; f++)
+      for (s = 0; s < 3; s++)
+         for (t = 0; t < 3; t++)
+            for (lod = 0; lod < 2; lod++)
+               get_sampler(r, f, f, 0, s, t, lod ? VK_LOD_CLAMP_NONE : 0.f, 0.f);
 }
 
 /* What is passed as VKR_KEEP, or a negative limit, stays as it was. */
@@ -4602,6 +4637,7 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
       goto fail;
    r->samplers[0].key = 0xffffffffu;
    r->n_samplers = 1;
+   make_samplers(r);
 
    if (!create_layouts(r) || !create_shaders(r))
       goto fail;
@@ -4717,6 +4753,9 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
    }
    for (i = 0; i < r->n_samplers; i++)
       F(DestroySampler)(r->device, r->samplers[i].s, NULL);
+   for (i = 0; i < SAMPLER_SLOTS; i++)
+      if (r->sampler_slot[i] != VK_NULL_HANDLE)
+         F(DestroySampler)(r->device, r->sampler_slot[i], NULL);
    for (i = 0; i < VKR_VS_COUNT; i++)
       if (r->vs[i] != VK_NULL_HANDLE)
          F(DestroyShaderModule)(r->device, r->vs[i], NULL);
