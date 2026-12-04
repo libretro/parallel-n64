@@ -379,8 +379,13 @@ struct vkr_renderer
    /* the pipeline cache it was lent, to tell whether it changed */
    size_t cache_size;
    uint64_t cache_hash;
-   VkDeviceSize vb_offset, ib_offset;
+   /* where the next draw's vertices and indices are; the ring is bound
+    * at vb_base (0 while vertices fall on their stride) and indices at 0,
+    * and draws start at their place in it */
+   VkDeviceSize vb_offset, ib_offset, vb_base;
    int vb_valid, ib_valid;
+   uint32_t first_vertex, first_index;
+   int topology; /* the one set in this command buffer, or -1 */
    /* vkr_vertex_open's room: where it ends, in which frame's ring */
    VkDeviceSize open_at, open_end;
    const void *open_frame;
@@ -794,6 +799,7 @@ static void begin_cmds(vkr_renderer *r)
    r->push_clip_sent = -1;
    r->push_jitter_sent = 0;
    r->vb_valid = r->ib_valid = 0;
+   r->topology = -1;
    f->n_cmd++;
 }
 
@@ -898,7 +904,8 @@ static void *ring_reserve(vkr_renderer *r, VkDeviceSize bytes, VkDeviceSize alig
 
    frame_begin(r);
    f = r->f;
-   at = (f->ring_at + align - 1) & ~(align - 1);
+   /* align: a power of two, or a vertex's size */
+   at = f->ring_at + (align - f->ring_at % align) % align;
    if (at + bytes > RING_BYTES)
    {
       /* more than a frame's worth: everything recorded runs first */
@@ -2758,6 +2765,7 @@ static int draw_begin(vkr_renderer *r, int rect, int lines, int strip)
 {
    VkDescriptorSet set;
    VkBuffer ring;
+   VkDeviceSize stride, base;
 
    frame_begin(r);
    if (!r->current)
@@ -2787,46 +2795,53 @@ static int draw_begin(vkr_renderer *r, int rect, int lines, int strip)
       r->bound_set = set;
       r->bound_set_offset = off;
    }
-   /* a flush since the reserve lost the bindings */
-   if (!r->vb_valid)
+   /* the ring stays bound: a draw starts at its vertices' place in it,
+    * when they fall on the stride, else the ring is bound where they are */
+   stride = r->current->is_client ? r->current->layout.stride
+      : (VkDeviceSize)(rect ? sizeof(vkr_rect_vertex) : sizeof(vkr_tri_vertex));
+   base = stride && r->vb_offset % stride == 0 ? 0 : r->vb_offset;
+   if (!r->vb_valid || r->vb_base != base)
    {
       ring = r->f->ring;
-      F(CmdBindVertexBuffers)(r->cmd, 0, 1, &ring, &r->vb_offset);
+      F(CmdBindVertexBuffers)(r->cmd, 0, 1, &ring, &base);
+      r->vb_base = base;
       r->vb_valid = 1;
    }
+   r->first_vertex = stride ? (uint32_t)((r->vb_offset - base) / stride) : 0;
    if (!r->ib_valid)
    {
-      F(CmdBindIndexBuffer)(r->cmd, r->f->ring, r->ib_offset, VK_INDEX_TYPE_UINT16);
+      F(CmdBindIndexBuffer)(r->cmd, r->f->ring, 0, VK_INDEX_TYPE_UINT16);
       r->ib_valid = 1;
    }
+   r->first_index = (uint32_t)(r->ib_offset / sizeof(uint16_t));
    return 1;
 }
 
 vkr_tri_vertex *vkr_tri_reserve(vkr_renderer *r, unsigned count)
 {
    VkDeviceSize offset;
-   vkr_tri_vertex *v = (vkr_tri_vertex*)ring_reserve(r, count * sizeof(vkr_tri_vertex), sizeof(float), &offset);
+   /* on the stride: the draw finds them in the ring as bound */
+   vkr_tri_vertex *v = (vkr_tri_vertex*)ring_reserve(r, count * sizeof(vkr_tri_vertex), sizeof(vkr_tri_vertex), &offset);
    r->vb_offset = offset;
-   r->vb_valid = 1;
-   F(CmdBindVertexBuffers)(r->cmd, 0, 1, &r->f->ring, &r->vb_offset);
    return v;
 }
 
-void *vkr_vertex_reserve(vkr_renderer *r, size_t bytes)
+void *vkr_vertex_reserve(vkr_renderer *r, unsigned count, size_t stride)
 {
    VkDeviceSize offset;
-   void *v = ring_reserve(r, bytes, sizeof(float), &offset);
+   /* on the stride, which keeps the floats aligned too, as the draw finds
+    * them in the ring as bound */
+   const size_t align = stride && stride % sizeof(float) == 0 ? stride : sizeof(float);
+   void *v = ring_reserve(r, (VkDeviceSize)count * stride, align, &offset);
    r->vb_offset = offset;
-   r->vb_valid = 1;
-   F(CmdBindVertexBuffers)(r->cmd, 0, 1, &r->f->ring, &r->vb_offset);
    return v;
 }
 
-void *vkr_vertex_open(vkr_renderer *r, size_t bytes)
+void *vkr_vertex_open(vkr_renderer *r, unsigned count, size_t stride)
 {
-   void *v = vkr_vertex_reserve(r, bytes);
+   void *v = vkr_vertex_reserve(r, count, stride);
    r->open_at = r->vb_offset;
-   r->open_end = r->vb_offset + bytes;
+   r->open_end = r->vb_offset + (VkDeviceSize)count * stride;
    r->open_frame = r->f;
    return v;
 }
@@ -2842,10 +2857,8 @@ void vkr_vertex_close(vkr_renderer *r, size_t used)
 vkr_rect_vertex *vkr_rect_reserve(vkr_renderer *r, unsigned count)
 {
    VkDeviceSize offset;
-   vkr_rect_vertex *v = (vkr_rect_vertex*)ring_reserve(r, count * sizeof(vkr_rect_vertex), sizeof(float), &offset);
+   vkr_rect_vertex *v = (vkr_rect_vertex*)ring_reserve(r, count * sizeof(vkr_rect_vertex), sizeof(vkr_rect_vertex), &offset);
    r->vb_offset = offset;
-   r->vb_valid = 1;
-   F(CmdBindVertexBuffers)(r->cmd, 0, 1, &r->f->ring, &r->vb_offset);
    return v;
 }
 
@@ -2854,8 +2867,6 @@ uint16_t *vkr_index_reserve(vkr_renderer *r, unsigned count)
    VkDeviceSize offset;
    uint16_t *i = (uint16_t*)ring_reserve(r, count * sizeof(uint16_t), 2, &offset);
    r->ib_offset = offset;
-   r->ib_valid = 1;
-   F(CmdBindIndexBuffer)(r->cmd, r->f->ring, offset, VK_INDEX_TYPE_UINT16);
    return i;
 }
 
@@ -2863,8 +2874,11 @@ static void set_topology(vkr_renderer *r, int topology)
 {
    VkPrimitiveTopology t = topology == VKR_TOPO_STRIP ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
       : (topology == VKR_TOPO_LINES ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-   if (r->eds)
+   if (r->eds && r->topology != (int)t)
+   {
       F(CmdSetPrimitiveTopologyEXT)(r->cmd, t);
+      r->topology = (int)t;
+   }
 }
 
 void vkr_draw_tris(vkr_renderer *r, int topology, unsigned vertices, unsigned indices)
@@ -2873,9 +2887,9 @@ void vkr_draw_tris(vkr_renderer *r, int topology, unsigned vertices, unsigned in
       return;
    set_topology(r, topology);
    if (indices)
-      F(CmdDrawIndexed)(r->cmd, indices, 1, 0, 0, 0);
+      F(CmdDrawIndexed)(r->cmd, indices, 1, r->first_index, (int32_t)r->first_vertex, 0);
    else
-      F(CmdDraw)(r->cmd, vertices, 1, 0, 0);
+      F(CmdDraw)(r->cmd, vertices, 1, r->first_vertex, 0);
 }
 
 void vkr_jitter(vkr_renderer *r, float x, float y)
@@ -2918,7 +2932,7 @@ void vkr_draw_rects(vkr_renderer *r, int topology, unsigned vertices)
    if (!draw_begin(r, 1, 0, topology == VKR_TOPO_STRIP))
       return;
    set_topology(r, topology);
-   F(CmdDraw)(r->cmd, vertices, 1, 0, 0);
+   F(CmdDraw)(r->cmd, vertices, 1, r->first_vertex, 0);
 }
 
 void vkr_draw_line(vkr_renderer *r, unsigned vertices, float width)
@@ -2931,7 +2945,7 @@ void vkr_draw_line(vkr_renderer *r, unsigned vertices, float width)
       F(CmdSetLineWidth)(r->cmd, width);
    }
    set_topology(r, VKR_TOPO_LINES);
-   F(CmdDraw)(r->cmd, vertices, 1, 0, 0);
+   F(CmdDraw)(r->cmd, vertices, 1, r->first_vertex, 0);
 }
 
 /* ---- state setters ---- */
@@ -4083,6 +4097,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    r->push_clip_sent = -1;
    r->push_jitter_sent = 0;
    r->vb_valid = r->ib_valid = 0;
+   r->topology = -1;
    return 1;
 }
 

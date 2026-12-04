@@ -578,7 +578,7 @@ static void draw(const vk_vertex *v, unsigned n)
     if (!vk.r || !vk.prog)
         return;
     use_program();
-    dst = vkr_vertex_reserve(vk.r, n * sizeof(vk_vertex));
+    dst = vkr_vertex_reserve(vk.r, n, sizeof(vk_vertex));
     if (!dst)
         return;
     memcpy(dst, v, n * sizeof(vk_vertex));
@@ -612,7 +612,7 @@ void rice_vk_draw_tris(void)
         return;
     use_program();
     /* written once, as the shader reads them, where the GPU reads them */
-    v = (vk_vertex*)vkr_vertex_reserve(vk.r, n * sizeof(vk_vertex));
+    v = (vk_vertex*)vkr_vertex_reserve(vk.r, n, sizeof(vk_vertex));
     if (!v)
         return;
     for (i = 0; i < n; i++)

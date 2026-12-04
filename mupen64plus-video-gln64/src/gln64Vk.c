@@ -809,7 +809,7 @@ static void draw(GLenum mode, GLint first, GLsizei count, GLenum type, const GLv
    }
    if (!n || !use_program())
       return;
-   v = (vk_vertex*)vkr_vertex_reserve(vk.r, n * sizeof(vk_vertex));
+   v = (vk_vertex*)vkr_vertex_reserve(vk.r, n, sizeof(vk_vertex));
    if (!v)
       return;
    switch (mode)

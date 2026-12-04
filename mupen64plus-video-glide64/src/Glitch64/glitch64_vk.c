@@ -289,7 +289,7 @@ static void draw_vertices(const void *data, unsigned n, int flags)
    void *dst;
    if (!n)
       return;
-   dst = vkr_vertex_reserve(vk.r, n * sizeof(vk_vertex));
+   dst = vkr_vertex_reserve(vk.r, n, sizeof(vk_vertex));
    if (!dst)
       return;
    memcpy(dst, data, n * sizeof(vk_vertex));
@@ -330,7 +330,7 @@ void vk_grDrawVertexArrayContiguous(uint32_t mode, uint32_t count, void *pointer
       return;
    if (!vk.verts)
    {
-      vk.verts = (vk_vertex*)vkr_vertex_open(vk.r, VK_VERTICES * sizeof(vk_vertex));
+      vk.verts = (vk_vertex*)vkr_vertex_open(vk.r, VK_VERTICES, sizeof(vk_vertex));
       if (!vk.verts)
          return;
    }
@@ -1317,7 +1317,7 @@ void vk_grDepthImageWrite(const void *words, uint32_t w, uint32_t h,
    vkr_use(vk.r, vk.depth);
    vkr_values_raw(vk.r, vk.depth, &vk.values, sizeof(vk.values));
    vkr_client_push(vk.r, vk.depth, vk.ops, 0, none);
-   vd = vkr_vertex_reserve(vk.r, sizeof(v));
+   vd = vkr_vertex_reserve(vk.r, 6, sizeof(v[0]));
    if (vd)
    {
       memcpy(vd, v, sizeof(v));
