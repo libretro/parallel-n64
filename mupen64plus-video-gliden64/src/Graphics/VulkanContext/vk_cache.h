@@ -29,12 +29,18 @@
 #define VK_CACHE_VERSION 2u
 #define VK_CACHE_HEAD 12
 
-/* A shape record: its kind, the image's format (VKR_FMT_*), then the
- * game's CRC in the high word and the shape in the low: width in the
- * high half, height in the low. Single-sampled colour, one level. */
+/* A shape record: its kind, the image's format (VKR_FMT_*, the low five
+ * bits) and whether it is multisampled, then the game's CRC in the high
+ * word and the shape in the low: width in the high half, height in the
+ * low. One level. The CRC is a small single-sampled colour shape's; a
+ * larger shape's, a depth one's or a multisampled one's, the frame
+ * buffers' sizes depending on the screen, mixes in what those depend on
+ * (the game's frame buffer settings). */
 #define VK_CACHE_RECORD_SHAPE 'S'
 #define VK_CACHE_SHAPE(_game, _w, _h) \
 	(((uint64_t)(_game) << 32) | ((uint64_t)((_w) & 0xFFFFu) << 16) | (uint64_t)((_h) & 0xFFFFu))
+#define VK_CACHE_SHAPE_FORMAT(_bits) ((_bits) & 31u)
+#define VK_CACHE_SHAPE_MULTISAMPLED 32u
 
 typedef struct vk_cache
 {

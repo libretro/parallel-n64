@@ -349,7 +349,7 @@ int main(void)
       /* each pushed again until taken: whole only where none was refused */
       for (i = 0; i < KEYS; i++)
          while (!(i % 7 ? combiner_journal_push(j, key_of(i), i & 15)
-                  : combiner_journal_push_record(j, 'S', key_of(i), i & 15)))
+                  : combiner_journal_push_record(j, 'S', key_of(i), i & 63)))
             dropped++;
       f = combiner_journal_detach(j, &whole);
       CHECK(f != NULL);
@@ -370,7 +370,7 @@ int main(void)
             const unsigned char *r = d + 3 + i * COMBINER_JOURNAL_RECORD_SIZE;
             uint64_t key;
             memcpy(&key, r + 2, 8);
-            if (r[0] != (i % 7 ? COMBINER_JOURNAL_RECORD_KEY : 'S') || r[1] != (i & 15) || key != key_of(i))
+            if (r[0] != (i % 7 ? COMBINER_JOURNAL_RECORD_KEY : 'S') || r[1] != (i % 7 ? i & 15 : i & 63) || key != key_of(i))
                bad++;
          }
          CHECK(bad == 0);

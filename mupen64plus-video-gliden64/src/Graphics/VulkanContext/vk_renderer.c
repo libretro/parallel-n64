@@ -21,6 +21,8 @@
 #define MAX_FBOS        4096
 #define MAX_FB_CACHE    256
 #define MAX_STOCK       1024
+/* the larger shapes whose images let go are kept */
+#define MAX_KEPT_SHAPES 64
 #define STOCK_TEXELS    (64u * 64u)
 #define MAX_RPS         16
 #define MAX_SAMPLERS    64
@@ -292,6 +294,10 @@ struct vkr_renderer
    unsigned n_stock;
    vkr_shape_made_t shape_made;
    void *shape_made_ctx;
+   /* the shapes, past the small single-sampled colour ones, stocked or
+    * made mid-game: one let go of these is kept, not made again */
+   struct { uint16_t w, h; uint8_t samples, fmt; } kept[MAX_KEPT_SHAPES];
+   unsigned n_kept;
    vkr_rp rps[MAX_RPS];
    unsigned n_rps;
    vkr_sampler_entry samplers[MAX_SAMPLERS]; /* with anisotropy */
@@ -1040,11 +1046,39 @@ static int stock_keep(vkr_renderer *r, const vkr_image *i)
    return 1;
 }
 
-/* One let go kept where it is small single-sampled colour: a frame
- * buffer's is not hoarded */
+/* A small single-sampled colour one-level shape: one let go of it always
+ * kept */
+static int small_shape(int fmt, unsigned samples, unsigned w, unsigned h, unsigned levels)
+{
+   return fmt != VKR_FMT_DEPTH && samples == 1 && levels == 1 && w * h <= STOCK_TEXELS;
+}
+
+/* Where a one-level shape past the small ones is among those kept; @add
+ * adds it where there is room */
+static int kept_shape(vkr_renderer *r, int fmt, unsigned samples, unsigned w, unsigned h, int add)
+{
+   unsigned k;
+   for (k = 0; k < r->n_kept; k++)
+      if (r->kept[k].fmt == fmt && r->kept[k].samples == samples && r->kept[k].w == w && r->kept[k].h == h)
+         return 1;
+   if (!add || r->n_kept >= MAX_KEPT_SHAPES)
+      return 0;
+   r->kept[r->n_kept].w = (uint16_t)w;
+   r->kept[r->n_kept].h = (uint16_t)h;
+   r->kept[r->n_kept].samples = (uint8_t)samples;
+   r->kept[r->n_kept].fmt = (uint8_t)fmt;
+   r->n_kept++;
+   return 1;
+}
+
+/* One let go kept where it is small single-sampled colour, or of a shape
+ * stocked or made mid-game before: one of a frame buffer of a shape met
+ * once is not hoarded, and one of a shape the game makes again is not
+ * made again */
 static int stock_put(vkr_renderer *r, const vkr_image *i)
 {
-   if (i->is_depth || i->samples != 1 || (unsigned)i->w * i->h > STOCK_TEXELS)
+   if (!small_shape(i->fmt, i->samples, i->w, i->h, i->levels)
+         && (i->levels != 1 || !kept_shape(r, i->fmt, i->samples, i->w, i->h, 0)))
       return 0;
    return stock_keep(r, i);
 }
@@ -1253,8 +1287,11 @@ static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples
       image_zero(r, i, cmd);
       return 1;
    }
-   if (r->shape_made && fmt != VKR_FMT_DEPTH && samples == 1 && levels == 1 && w * h <= STOCK_TEXELS)
-      r->shape_made(r->shape_made_ctx, fmt, w, h);
+   /* one of a larger shape is kept when let go from now on, and the next
+    * load stocks it, where there is room for its shape */
+   if (r->shape_made && levels == 1 && (small_shape(fmt, samples, w, h, levels)
+         || kept_shape(r, fmt, samples, w, h, 1)))
+      r->shape_made(r->shape_made_ctx, fmt, samples, w, h);
    return image_make(r, i, fmt, samples, w, h, levels);
 }
 
@@ -1381,6 +1418,8 @@ void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, u
    unsigned k;
    /* as vkr_texture_init takes it */
    samples = samples > 1 && r->cfg.msaa > 1 ? (unsigned)r->cfg.msaa : 1;
+   if (count != 0 && !small_shape(fmt, samples, w, h, 1))
+      kept_shape(r, fmt, samples, w, h, 1);
    /* made again on a context reset: only what is not there */
    for (k = 0; k < r->n_stock && count != 0; k++)
       if (r->stock[k].fmt == fmt && r->stock[k].w == w && r->stock[k].h == h && r->stock[k].levels == 1

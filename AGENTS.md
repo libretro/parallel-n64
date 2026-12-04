@@ -62,7 +62,12 @@ Not there yet, in GLideN64. These are debts, not precedent:
    single-sampled ones it resolves into, with multisampling), are made at
    load and taken from the stock (`vkr_texture_stock`), and the
    framebuffers it draws and resolves its depth with are built for them at
-   load (`vkr_framebuffer_stock`); other shapes are still made. An FBO is a
+   load (`vkr_framebuffer_stock`). An image of another shape, one level,
+   made mid-game is written down in the cache file, under the game's frame
+   buffer settings (screen size, resolution factor, multisampling), and
+   made at the game's next loads with those settings; from then on one
+   let go of that shape is kept, not made again (`vkr_on_shape_made`, up
+   to 64 such shapes): a game's first session still makes them. An FBO is a
    slot in a fixed table, and a framebuffer built is kept for the views it
    holds (`vkr_fbc`), so a frame buffer handed images let go or stocked
    finds theirs already built; a pair not seen before is still built.
@@ -71,11 +76,11 @@ Not there yet, in GLideN64. These are debts, not precedent:
    texture of another shape loaded into it (`Textures.c`). On Vulkan,
    images of the shapes games load most are made at load and kept, and so
    is one of up to 64x64 let go (`vkr_texture_stock`): a texture of such a
-   shape takes one, no image made. One of up to 64x64 of another shape,
-   one level, made mid-game is written down in the cache file (a shape
-   record of the game's) and made at the game's next loads, as many as it
-   made (`vkr_on_shape_made`): a game's first session still makes it, its
-   later ones do not; one larger, or with mipmaps, is still made. The
+   shape takes one, no image made. One of another shape, one level, made
+   mid-game is written down in the cache file (a shape record of the
+   game's) and made at the game's next loads, as many as it made
+   (`vkr_on_shape_made`): a game's first session still makes it, its
+   later ones do not; one with mipmaps is still made. The
    cache's storage is held to a budget, half of the free video memory the
    backend reports at init (`getTextureMemoryBudget`); past it the least
    recently used textures' storage is deleted, mid-game.

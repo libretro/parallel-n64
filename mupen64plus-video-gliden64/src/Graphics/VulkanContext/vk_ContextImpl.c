@@ -196,8 +196,9 @@ static struct {
 	 * room for SESSION_SHAPES of them made at load */
 	unsigned char *shapes;
 	size_t shapesSize, shapesRoom, fileShapesSize;
-	/* the game's CRC its shape records carry */
-	u32 game;
+	/* the game's CRC its shape records carry, and that mixed with its
+	 * frame buffer settings: a larger shape's records carry that */
+	u32 game, frameBuffers;
 } s_cache;
 
 static void cprog_activate(void *_p)
@@ -490,6 +491,28 @@ static void stock_textures(void)
 /* the shape records a session can add */
 #define SESSION_SHAPES 256
 
+/* the game's CRC mixed with what its frame buffers' sizes and samples
+ * depend on */
+static u32 frame_buffers_of(u32 _game)
+{
+	u32 v = (u32)g_window.screenWidth * 0x9E3779B1u;
+	v ^= (u32)g_window.screenHeight * 0x85EBCA77u;
+	v ^= (config.frameBufferEmulation.nativeResFactor + 1u) * 0xC2B2AE3Du;
+	v ^= (config.video.multisampling + 1u) * 0x27D4EB2Fu;
+	return _game ^ v ^ (v >> 15);
+}
+
+/* What a shape's records carry for the game: a small single-sampled
+ * colour shape's the game's CRC, as the texture cache's are the same at
+ * any size of the screen; another's that mixed with the frame buffer
+ * settings, as frame buffers' are not */
+static u32 shape_game(unsigned _bits, unsigned _w, unsigned _h)
+{
+	const int small = VK_CACHE_SHAPE_FORMAT(_bits) != VKR_FMT_DEPTH
+		&& !(_bits & VK_CACHE_SHAPE_MULTISAMPLED) && _w * _h <= 64u * 64u;
+	return small ? s_cache.game : s_cache.frameBuffers;
+}
+
 /* The images of the shapes the game made mid-game before (shape records,
  * vk_cache.h), made at load: as many of each as it made */
 static void stock_game_shapes(void)
@@ -497,12 +520,15 @@ static void stock_game_shapes(void)
 	size_t a, b;
 	const size_t n = s_cache.shapesSize;
 	const unsigned char *rec = s_cache.shapes;
+	s_cache.frameBuffers = frame_buffers_of(s_cache.game);
 	for (a = 0; a < n; a += COMBINER_JOURNAL_RECORD_SIZE) {
 		u64 key, other;
 		u32 count = 0;
 		int first = 1;
+		const unsigned bits = rec[a + 1];
 		memcpy(&key, rec + a + 2, sizeof(key));
-		if ((u32)(key >> 32) != s_cache.game)
+		if (VK_CACHE_SHAPE_FORMAT(bits) == VKR_FMT_NONE || VK_CACHE_SHAPE_FORMAT(bits) >= VKR_FMT_COUNT
+				|| (u32)(key >> 32) != shape_game(bits, (u32)(key >> 16) & 0xFFFFu, (u32)key & 0xFFFFu))
 			continue;
 		/* counted at its first record */
 		for (b = 0; b < n && count < SHAPE_MOST; b += COMBINER_JOURNAL_RECORD_SIZE) {
@@ -515,26 +541,29 @@ static void stock_game_shapes(void)
 			}
 			count++;
 		}
+		/* multisampled: as many samples as configured */
 		if (first)
-			vkr_texture_stock(g_r, rec[a + 1], 1, (u32)(key >> 16) & 0xFFFFu, (u32)key & 0xFFFFu, count);
+			vkr_texture_stock(g_r, (int)VK_CACHE_SHAPE_FORMAT(bits), bits & VK_CACHE_SHAPE_MULTISAMPLED ? 2 : 1,
+					(u32)(key >> 16) & 0xFFFFu, (u32)key & 0xFFFFu, count);
 	}
 }
 
 /* An image of a shape made mid-game: a shape record, appended by the
  * journal where it is open, else written at the end */
-static void shape_made(void *_ctx, int _fmt, unsigned _w, unsigned _h)
+static void shape_made(void *_ctx, int _fmt, unsigned _samples, unsigned _w, unsigned _h)
 {
-	const u64 key = VK_CACHE_SHAPE(s_cache.game, _w, _h);
+	const unsigned bits = VK_CACHE_SHAPE_FORMAT((unsigned)_fmt) | (_samples > 1 ? VK_CACHE_SHAPE_MULTISAMPLED : 0u);
+	const u64 key = VK_CACHE_SHAPE(shape_game(bits, _w, _h), _w, _h);
 	unsigned char *r;
 	(void)_ctx;
 	if (s_cache.shapesSize + COMBINER_JOURNAL_RECORD_SIZE > s_cache.shapesRoom)
 		return;
 	r = s_cache.shapes + s_cache.shapesSize;
 	r[0] = VK_CACHE_RECORD_SHAPE;
-	r[1] = (unsigned char)(_fmt & 15);
+	r[1] = (unsigned char)bits;
 	memcpy(r + 2, &key, sizeof(key));
 	s_cache.shapesSize += COMBINER_JOURNAL_RECORD_SIZE;
-	if (!combiner_journal_push_record(s_cache.journal, VK_CACHE_RECORD_SHAPE, key, (unsigned)_fmt))
+	if (!combiner_journal_push_record(s_cache.journal, VK_CACHE_RECORD_SHAPE, key, bits))
 		s_cache.dirty = 1;
 }
 

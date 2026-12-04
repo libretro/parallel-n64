@@ -56,7 +56,7 @@ static unsigned records_of(const vk_cache *_c, unsigned char _kind, combiner_jou
 		if (r[0] != _kind)
 			continue;
 		memcpy(&key, r + 2, sizeof(key));
-		_cb(_ctx, key, r[1] & 15u);
+		_cb(_ctx, key, _kind == VK_CACHE_RECORD_SHAPE ? r[1] : r[1] & 15u);
 		n++;
 	}
 	return n;

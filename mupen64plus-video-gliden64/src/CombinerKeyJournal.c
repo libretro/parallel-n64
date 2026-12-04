@@ -73,7 +73,7 @@ static size_t format_line(char *line, const struct journal_entry *entry)
 static size_t format_record(char *out, const struct journal_entry *entry)
 {
    out[0] = (char)entry->kind;
-   out[1] = (char)(entry->hwl & 15);
+   out[1] = (char)(entry->kind == COMBINER_JOURNAL_RECORD_KEY ? entry->hwl & 15 : entry->hwl & 0xFF);
    memcpy(out + 2, &entry->key, sizeof(entry->key));
    return COMBINER_JOURNAL_RECORD_SIZE;
 }

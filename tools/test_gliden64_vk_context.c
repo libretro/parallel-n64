@@ -145,8 +145,9 @@ void vkr_reserve(vkr_renderer *_r, uint64_t _t, uint64_t _c, uint64_t _d)
 /* images stocked: how many calls, how many images, the 32x32 RGBA8 ones and
  * the screen's frame buffer ones */
 static unsigned stockCalls, stockImages, stock32, stockScreen;
-/* the game's shapes of before: 80x20 and 128x16 RGB5A1 */
-static unsigned stock80, stock128;
+/* the game's shapes of before: 80x20 and 128x16 RGB5A1; 640x480 depth,
+ * multisampled, and 320x240 colour */
+static unsigned stock80, stock128, stockDepth640, stockColour320;
 void vkr_texture_stock(vkr_renderer *_r, int _fmt, unsigned _samples, unsigned _w, unsigned _h, unsigned _count)
 {
 	(void)_r;
@@ -160,6 +161,10 @@ void vkr_texture_stock(vkr_renderer *_r, int _fmt, unsigned _samples, unsigned _
 		stock80 += _count;
 	if (_fmt == VKR_FMT_RGB5A1 && _samples == 1 && _w == 128 && _h == 16)
 		stock128 += _count;
+	if (_fmt == VKR_FMT_DEPTH && _samples == 2 && _w == 640 && _h == 480)
+		stockDepth640 += _count;
+	if (_fmt == VKR_FMT_RGBA8 && _samples == 1 && _w == 320 && _h == 240)
+		stockColour320 += _count;
 }
 static vkr_shape_made_t shapeMade;
 void vkr_on_shape_made(vkr_renderer *_r, vkr_shape_made_t _cb, void *_ctx) { (void)_r; (void)_ctx; shapeMade = _cb; }
@@ -1790,7 +1795,7 @@ static void test_shapes(void)
 	start();
 	check(stock80 == 2 && stock128 == 1, "the game's shapes stocked at load, as many as it made; another game's not");
 	check(shapeMade != NULL, "told of a shape made");
-	shapeMade(NULL, VKR_FMT_RGB5A1, 64, 8);
+	shapeMade(NULL, VKR_FMT_RGB5A1, 1, 64, 8);
 	check(nPushedShapes == 0, "no journal yet");
 	stop();
 	check(writes == 1 && writtenRecordsSize == sizeof(fileShapes) && memcmp(writtenRecords, fileShapes, sizeof(fileShapes)) == 0,
@@ -1805,7 +1810,7 @@ static void test_shapes(void)
 	config.generalEmulation.enableShadersStorage = 1;
 	start();
 	j = ops->openCombinerJournal(ctx, known, NULL);
-	shapeMade(NULL, VKR_FMT_RGBA8, 16, 8);
+	shapeMade(NULL, VKR_FMT_RGBA8, 1, 16, 8);
 	check(nPushedShapes == 1 && pushedShape == VK_CACHE_SHAPE(game, 16, 8) && pushedShapeFmt == VKR_FMT_RGBA8,
 		"journalled");
 	ops->closeShadersStorage(ctx, NULL, j);
@@ -1816,7 +1821,7 @@ static void test_shapes(void)
 	reset_file();
 	start();
 	j = ops->openCombinerJournal(ctx, known, NULL);
-	shapeMade(NULL, VKR_FMT_RGBA8, 16, 8);
+	shapeMade(NULL, VKR_FMT_RGBA8, 1, 16, 8);
 	p[0] = program(KEY(G_CYC_1CYCLE, 0, 1, 0x30));
 	table_of(p, 1);
 	ops->closeShadersStorage(ctx, &table, j);
@@ -1831,6 +1836,67 @@ static void test_shapes(void)
 	fileShaped = 0;
 	HEADER = NULL;
 	config.generalEmulation.enableShadersStorage = 0;
+}
+
+/* A frame buffer's shapes (larger, depth, multisampled) recorded with the
+ * game's CRC mixed with its frame buffer settings: stocked at the next
+ * loads with those settings, multisampled as configured, not at others */
+static void test_frame_buffer_shapes(void)
+{
+	static u8 header[0x40];
+	const u32 game = 0x55667788u;
+	const size_t r = COMBINER_JOURNAL_RECORD_SIZE;
+	u64 key, key2;
+	u32 fb;
+
+	memset(&config, 0, sizeof(config));
+	config.video.multisampling = 4;
+	memset(header, 0, sizeof(header));
+	memcpy(header + 0x10, &game, sizeof(game));
+	HEADER = header;
+	g_window.screenWidth = 640;
+	g_window.screenHeight = 480;
+	memset(fileShapes, 0, sizeof(fileShapes));
+
+	reset_file();
+	fileFound = 1;
+	fileShaped = 1;
+	start();
+	shapeMade(NULL, VKR_FMT_DEPTH, 4, 640, 480);
+	shapeMade(NULL, VKR_FMT_RGBA8, 1, 320, 240);
+	stop();
+	memcpy(&key, writtenMore + 2, sizeof(key));
+	memcpy(&key2, writtenMore + r + 2, sizeof(key2));
+	fb = (u32)(key >> 32);
+	check(writtenMoreSize == 2 * r && writtenMore[1] == (VKR_FMT_DEPTH | VK_CACHE_SHAPE_MULTISAMPLED)
+		&& writtenMore[r + 1] == VKR_FMT_RGBA8 && (u32)key == ((640u << 16) | 480u) && fb != game
+		&& key2 == VK_CACHE_SHAPE(fb, 320, 240),
+		"a frame buffer's shapes: multisampled or not, the CRC mixed with the frame buffer settings");
+
+	shape_rec(fileShapes, fb, VKR_FMT_DEPTH | VK_CACHE_SHAPE_MULTISAMPLED, 640, 480);
+	shape_rec(fileShapes + r, game, VKR_FMT_DEPTH | VK_CACHE_SHAPE_MULTISAMPLED, 640, 480);
+	shape_rec(fileShapes + 2 * r, fb, VKR_FMT_DEPTH | VK_CACHE_SHAPE_MULTISAMPLED, 640, 480);
+	shape_rec(fileShapes + 3 * r, fb, VKR_FMT_RGBA8, 320, 240);
+	shape_rec(fileShapes + 4 * r, fb, VKR_FMT_NONE, 640, 480);
+	reset_file();
+	fileFound = 1;
+	stockDepth640 = stockColour320 = 0;
+	start();
+	stop();
+	check(stockDepth640 == 2 && stockColour320 == 1, "stocked at the next load with the same settings");
+
+	g_window.screenWidth = 800;
+	g_window.screenHeight = 600;
+	reset_file();
+	fileFound = 1;
+	stockDepth640 = stockColour320 = 0;
+	start();
+	stop();
+	check(stockDepth640 == 0 && stockColour320 == 0, "not at one of another size of the screen");
+
+	memset(fileShapes, 0, sizeof(fileShapes));
+	fileShaped = 0;
+	HEADER = NULL;
 }
 
 static void test_draw(void)
@@ -2096,6 +2162,7 @@ int main(void)
 	test_builder();
 	test_cache_file();
 	test_shapes();
+	test_frame_buffer_shapes();
 	test_draw();
 	test_present();
 	if (failures != 0) {

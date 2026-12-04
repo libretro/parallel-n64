@@ -297,6 +297,8 @@ int main(void)
 		memcpy(shapes + 2, &s0, sizeof(s0));
 		memcpy(shapes + RECORD, shapes, RECORD);
 		memcpy(shapes + RECORD + 2, &s1, sizeof(s1));
+		/* the second multisampled depth: the format byte handed over whole */
+		shapes[RECORD + 1] = 9 | VK_CACHE_SHAPE_MULTISAMPLED;
 		CHECK(s0 == (((uint64_t)0x89abcdefu << 32) | (128u << 16) | 16u));
 		CHECK(vk_cache_write(PATH, pipes, 4, recs, 2 * RECORD, shapes, 2 * RECORD));
 		CHECK(size_of(PATH) == VK_CACHE_HEAD + 4 + 4 * RECORD);
@@ -306,7 +308,7 @@ int main(void)
 		CHECK(vk_cache_keys(&c, key, NULL) == 2 && s_keys[0] == k0 && s_keys[1] == k1);
 		s_n = 0;
 		CHECK(vk_cache_shapes(&c, key, NULL) == 2 && s_n == 2 && s_keys[0] == s0 && s_hwl[0] == 4 &&
-			s_keys[1] == s1 && s_hwl[1] == 4);
+			s_keys[1] == s1 && s_hwl[1] == (9 | VK_CACHE_SHAPE_MULTISAMPLED));
 		vk_cache_close(&c, PATH);
 		CHECK(size_of(PATH) == VK_CACHE_HEAD + 4 + 4 * RECORD);
 
