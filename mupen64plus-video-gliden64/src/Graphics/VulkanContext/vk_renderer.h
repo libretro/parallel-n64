@@ -202,6 +202,12 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
  * made mid-game takes one; past the stock's room none is made. @samples
  * above one is the multisampling configured, as vkr_texture_init takes it */
 void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, unsigned h, unsigned count);
+/* Told of each image a texture of a shape the stock keeps when let go
+ * (small single-sampled colour, one level) has made rather than taken
+ * from the stock, so that the next load stocks one more of it. Called on
+ * the renderer's thread; must not wait. NULL for none. */
+typedef void (*vkr_shape_made_t)(void *ctx, int fmt, unsigned w, unsigned h);
+void vkr_on_shape_made(vkr_renderer *r, vkr_shape_made_t cb, void *ctx);
 /* The framebuffers the main frame buffer of @w x @h draws and resolves its
  * depth with, built now for the images of it stocked (vkr_texture_stock) */
 void vkr_framebuffer_stock(vkr_renderer *r, unsigned w, unsigned h);

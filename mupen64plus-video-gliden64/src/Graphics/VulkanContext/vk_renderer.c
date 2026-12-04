@@ -290,6 +290,8 @@ struct vkr_renderer
    vkr_fbc *fbc;
    vkr_stock *stock;
    unsigned n_stock;
+   vkr_shape_made_t shape_made;
+   void *shape_made_ctx;
    vkr_rp rps[MAX_RPS];
    unsigned n_rps;
    vkr_sampler_entry samplers[MAX_SAMPLERS]; /* with anisotropy */
@@ -1251,7 +1253,15 @@ static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples
       image_zero(r, i, cmd);
       return 1;
    }
+   if (r->shape_made && fmt != VKR_FMT_DEPTH && samples == 1 && levels == 1 && w * h <= STOCK_TEXELS)
+      r->shape_made(r->shape_made_ctx, fmt, w, h);
    return image_make(r, i, fmt, samples, w, h, levels);
+}
+
+void vkr_on_shape_made(vkr_renderer *r, vkr_shape_made_t cb, void *ctx)
+{
+   r->shape_made = cb;
+   r->shape_made_ctx = ctx;
 }
 
 unsigned vkr_texture_new(vkr_renderer *r)

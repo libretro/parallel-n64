@@ -17,9 +17,11 @@ tools/test_glitch64_vk_cache.c covers the file.
 GLideN64 on Vulkan keeps one file every game shares, GLideN64.Vulkan.cache
 in the shaders folder: a header, the driver's pipeline cache, then the
 keys met, appended as they are (the N64's combiners are fixed function,
-a key the same whatever the game). A second session leaves it; another
-game shares it; one after a crash cuts the torn record off and keeps the
-keys. Where it is not there, the files of before (a file a game, and the
+a key the same whatever the game), and among them the shapes of images a
+game made mid-game, for its next load to make. A second session leaves
+it; another game shares it; one after a crash cuts the torn record off
+and keeps the keys; one of version 1, of keys only, is made version 2,
+its keys kept. Where it is not there, the files of before (a file a game, and the
 journal before those) are read into it, every key of theirs, and go.
 tools/test_gliden64_vk_cache.c covers the file.
 
@@ -42,7 +44,7 @@ JOURNAL_MAGIC, JOURNAL_VERSION = 0x47364b4a, 2
 # the file every game shares: a record is the key, the blend functions and
 # the games that drew with it; the files of before had no games
 SHARED_VERSION, RECORD = 3, 76
-GLNV, GLNV_VERSION = 0x564E4C47, 1  # "GLNV"
+GLNV, GLNV_VERSION, GLNV_OLD = 0x564E4C47, 2, 1  # "GLNV"
 OLD_JOURNAL_VERSION = 1
 FLIP = 0x0000000011111111
 STORAGE = ("parallel-n64-gliden64-EnableShadersStorage=True",)
@@ -70,7 +72,8 @@ def whole(path):
 
 
 def gliden64_file(path):
-    """the pipeline cache and the keys of a whole GLideN64 file, or None"""
+    """the pipeline cache and the keys of a whole GLideN64 file, or None;
+    its shape records skipped"""
     with open(path, "rb") as f:
         b = f.read()
     if len(b) < 12:
@@ -80,6 +83,8 @@ def gliden64_file(path):
         return None
     keys = []
     for p in range(12 + pipes, len(b), 10):
+        if b[p:p + 1] == b"S":
+            continue
         if b[p:p + 1] != b"K":
             return None
         keys.append(struct.unpack_from("<Q", b, p + 2)[0])
@@ -283,6 +288,17 @@ def main():
             fail("gliden64: after a crash: %s" % ("not whole" if after is None else "the keys %d, not %d"
                  % (len(after[1]), len(met | lost))))
 
+        # one of version 1, of keys only: made version 2, its keys kept
+        if after is not None:
+            with open(cache, "wb") as f:
+                f.write(struct.pack("<3I", GLNV, GLNV_OLD, len(after[0])) + after[0] +
+                        b"".join(b"K\0" + struct.pack("<Q", k) for k in after[1]))
+        g.run(host, core, rom, tmp, "vulkan", options=STORAGE)
+        upgraded = gliden64_file(cache)
+        if upgraded is None or set(upgraded[1]) != met | lost:
+            fail("gliden64: one of version 1: %s" % ("not made version 2, whole" if upgraded is None else
+                 "the keys %d, not %d" % (len(upgraded[1]), len(met | lost))))
+
         # the files of before: each game's file and the old journal, every
         # key of theirs kept, each once; they and the old pipeline cache
         # gone
@@ -293,7 +309,7 @@ def main():
         for name, part in (("GLideN64.0000aaaa.Vulkan.cache", keys[:half + 1]),
                            ("GLideN64.0000bbbb.Vulkan.cache", keys[half:])):
             with open(os.path.join(shaders, name), "wb") as f:
-                f.write(struct.pack("<3I", GLNV, GLNV_VERSION, len(pipes)) + pipes +
+                f.write(struct.pack("<3I", GLNV, GLNV_OLD, len(pipes)) + pipes +
                         b"".join(b"K\0" + struct.pack("<Q", k) for k in part))
         journal = os.path.join(root, "GLideN64.vulkan.keys.journal")
         extra = {k ^ (FLIP << 1) for k in met} - met - lost

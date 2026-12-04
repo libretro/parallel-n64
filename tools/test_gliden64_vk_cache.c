@@ -1,15 +1,17 @@
 /* test_gliden64_vk_cache: GLideN64's Vulkan cache file
  * (src/Graphics/VulkanContext/vk_cache.c) on real files.
  *
- * Written: the header, the pipeline cache and the key records, each from
- * where it is; not written where it cannot be opened. Read: mapped where
+ * Written: the header, the pipeline cache and the records, in two parts,
+ * each from where it is; not written where it cannot be opened. Read: mapped where
  * the VFS maps it, read once where not; the pipeline cache and the whole
- * key records lent from it, the keys handed over as they are. A file of
- * another magic or version, too short, or whose pipeline cache runs past
- * its end is none. Records a crash cut short, or what is not a key
- * record, end the keys; closed with the file's path, the file is cut to
- * its whole records, and appended to, read whole again. Closed: nothing
- * lent.
+ * records lent from it, the keys and the shapes handed over as they are,
+ * each of its own kind. A file of another magic or version, too short, or
+ * whose pipeline cache runs past its end is none. Records a crash cut
+ * short, or what is not a record, end them; closed with the file's path,
+ * the file is cut to its whole records, and appended to, read whole
+ * again. A file of version 1 is read, its key records only (a shape
+ * record ends them), and closed with its path is made version 2, its
+ * records as they were. Closed: nothing lent.
  *
  * The module is included here, its map through test_get_mapped_ptr, to
  * read without the map too. C89. */
@@ -141,7 +143,7 @@ int main(void)
 		s_nomap = pass;
 		s_mapped = 0;
 		/* written, then read back: lent, whole */
-		CHECK(vk_cache_write(PATH, pipes, sizeof(pipes), recs, sizeof(recs)));
+		CHECK(vk_cache_write(PATH, pipes, sizeof(pipes), recs, sizeof(recs), NULL, 0));
 		CHECK(size_of(PATH) == (int64_t)(VK_CACHE_HEAD + sizeof(pipes) + sizeof(recs)));
 		vk_cache_open(&c, PATH);
 		CHECK(c.found && !c.cut);
@@ -182,7 +184,7 @@ int main(void)
 	s_nomap = 0;
 
 	/* no pipeline cache, no keys: the header alone */
-	CHECK(vk_cache_write(PATH, NULL, 50, NULL, 30));
+	CHECK(vk_cache_write(PATH, NULL, 50, NULL, 30, NULL, 0));
 	CHECK(size_of(PATH) == VK_CACHE_HEAD);
 	vk_cache_open(&c, PATH);
 	CHECK(c.found && !c.cut && !c.pipelines && !c.pipelines_size && c.records && !c.records_size);
@@ -191,26 +193,26 @@ int main(void)
 	vk_cache_close(&c, PATH);
 	CHECK(size_of(PATH) == VK_CACHE_HEAD);
 	/* keys alone */
-	CHECK(vk_cache_write(PATH, pipes, 0, recs, RECORD));
+	CHECK(vk_cache_write(PATH, pipes, 0, recs, RECORD, NULL, 0));
 	vk_cache_open(&c, PATH);
 	CHECK(c.found && !c.pipelines && c.records_size == RECORD && !memcmp(c.records, recs, RECORD));
 	vk_cache_close(&c, NULL);
 
 	/* a byte of each */
-	CHECK(vk_cache_write(PATH, pipes, 1, recs, 1));
+	CHECK(vk_cache_write(PATH, pipes, 1, recs, 1, NULL, 0));
 	CHECK(size_of(PATH) == VK_CACHE_HEAD + 2);
 	vk_cache_open(&c, PATH);
 	CHECK(c.found && c.cut && c.pipelines_size == 1 && *(const unsigned char *)c.pipelines == pipes[0] && !c.records_size);
 	vk_cache_close(&c, NULL);
 #ifdef __linux__
 	/* nowhere to put it: what the close says counts */
-	CHECK(!vk_cache_write("/dev/full", pipes, sizeof(pipes), recs, sizeof(recs)));
+	CHECK(!vk_cache_write("/dev/full", pipes, sizeof(pipes), recs, sizeof(recs), NULL, 0));
 #endif
 
 	/* not written where it cannot be opened */
-	CHECK(!vk_cache_write(NOWHERE, pipes, sizeof(pipes), recs, sizeof(recs)));
-	CHECK(!vk_cache_write(NULL, pipes, sizeof(pipes), recs, sizeof(recs)));
-	CHECK(!vk_cache_write("", pipes, sizeof(pipes), recs, sizeof(recs)));
+	CHECK(!vk_cache_write(NOWHERE, pipes, sizeof(pipes), recs, sizeof(recs), NULL, 0));
+	CHECK(!vk_cache_write(NULL, pipes, sizeof(pipes), recs, sizeof(recs), NULL, 0));
+	CHECK(!vk_cache_write("", pipes, sizeof(pipes), recs, sizeof(recs), NULL, 0));
 	CHECK(size_of(NOWHERE) == -1);
 
 	/* another magic, another version, too short, a pipeline cache past
@@ -282,6 +284,85 @@ int main(void)
 		vk_cache_keys(&c, key, NULL);
 		CHECK(s_n == 2 && s_keys[0] == k0 && s_keys[1] == k2);
 		vk_cache_close(&c, PATH);
+	}
+
+	/* shape records among the keys, written in the second part: each
+	 * handed over to its own reader */
+	{
+		unsigned char shapes[2 * RECORD];
+		const uint64_t s0 = VK_CACHE_SHAPE(0x89abcdefu, 128, 16), s1 = VK_CACHE_SHAPE(0x89abcdefu, 80, 20);
+		memcpy(shapes, recs, RECORD);
+		shapes[0] = VK_CACHE_RECORD_SHAPE;
+		shapes[1] = 4;
+		memcpy(shapes + 2, &s0, sizeof(s0));
+		memcpy(shapes + RECORD, shapes, RECORD);
+		memcpy(shapes + RECORD + 2, &s1, sizeof(s1));
+		CHECK(s0 == (((uint64_t)0x89abcdefu << 32) | (128u << 16) | 16u));
+		CHECK(vk_cache_write(PATH, pipes, 4, recs, 2 * RECORD, shapes, 2 * RECORD));
+		CHECK(size_of(PATH) == VK_CACHE_HEAD + 4 + 4 * RECORD);
+		vk_cache_open(&c, PATH);
+		CHECK(c.found && !c.cut && !c.old && c.records_size == 4 * RECORD);
+		s_n = 0;
+		CHECK(vk_cache_keys(&c, key, NULL) == 2 && s_keys[0] == k0 && s_keys[1] == k1);
+		s_n = 0;
+		CHECK(vk_cache_shapes(&c, key, NULL) == 2 && s_n == 2 && s_keys[0] == s0 && s_hwl[0] == 4 &&
+			s_keys[1] == s1 && s_hwl[1] == 4);
+		vk_cache_close(&c, PATH);
+		CHECK(size_of(PATH) == VK_CACHE_HEAD + 4 + 4 * RECORD);
+
+		/* version 1: keys only, a shape record ends them */
+		header(file, VK_CACHE_MAGIC, 1u, 4);
+		memcpy(file + VK_CACHE_HEAD + 4, recs, 2 * RECORD);
+		memcpy(file + VK_CACHE_HEAD + 4 + 2 * RECORD, shapes, RECORD);
+		put(file, VK_CACHE_HEAD + 4 + 3 * RECORD);
+		vk_cache_open(&c, PATH);
+		CHECK(c.found && c.old && c.cut && c.records_size == 2 * RECORD);
+		s_n = 0;
+		CHECK(vk_cache_shapes(&c, key, NULL) == 0 && s_n == 0);
+		vk_cache_close(&c, NULL);
+		/* closed with its path: version 2, cut to its keys; a shape
+		 * record appended then read */
+		put(file, VK_CACHE_HEAD + 4 + 2 * RECORD);
+		vk_cache_open(&c, PATH);
+		CHECK(c.found && c.old && !c.cut && c.records_size == 2 * RECORD);
+		vk_cache_close(&c, PATH);
+		CHECK(size_of(PATH) == VK_CACHE_HEAD + 4 + 2 * RECORD);
+		{
+			void *data = NULL;
+			int64_t size = 0;
+			uint32_t h[3];
+			RFILE *f;
+			CHECK(filestream_read_file(PATH, &data, &size) && data);
+			memcpy(h, data, sizeof(h));
+			CHECK(h[0] == VK_CACHE_MAGIC && h[1] == VK_CACHE_VERSION && h[2] == 4);
+			CHECK(!memcmp((char *)data + VK_CACHE_HEAD, file + VK_CACHE_HEAD, 4 + 2 * RECORD));
+			free(data);
+			f = filestream_open(PATH, RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING,
+				RETRO_VFS_FILE_ACCESS_HINT_NONE);
+			CHECK(f != NULL);
+			if (f != NULL) {
+				filestream_seek(f, 0, RETRO_VFS_SEEK_POSITION_END);
+				CHECK(filestream_write(f, shapes, RECORD) == RECORD);
+				filestream_close(f);
+			}
+		}
+		vk_cache_open(&c, PATH);
+		CHECK(c.found && !c.old && !c.cut && c.records_size == 3 * RECORD);
+		s_n = 0;
+		CHECK(vk_cache_keys(&c, key, NULL) == 2);
+		s_n = 0;
+		CHECK(vk_cache_shapes(&c, key, NULL) == 1 && s_keys[0] == s0);
+		vk_cache_close(&c, PATH);
+		/* version 1 closed with its path cut short: cut, then made 2 */
+		header(file, VK_CACHE_MAGIC, 1u, 4);
+		put(file, VK_CACHE_HEAD + 4 + 2 * RECORD + 3);
+		vk_cache_open(&c, PATH);
+		CHECK(c.found && c.old && c.cut);
+		vk_cache_close(&c, PATH);
+		CHECK(size_of(PATH) == VK_CACHE_HEAD + 4 + 2 * RECORD);
+		vk_cache_open(&c, PATH);
+		CHECK(c.found && !c.old && !c.cut && c.records_size == 2 * RECORD);
+		vk_cache_close(&c, NULL);
 	}
 
 	filestream_delete(PATH);

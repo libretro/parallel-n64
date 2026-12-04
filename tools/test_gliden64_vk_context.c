@@ -145,6 +145,8 @@ void vkr_reserve(vkr_renderer *_r, uint64_t _t, uint64_t _c, uint64_t _d)
 /* images stocked: how many calls, how many images, the 32x32 RGBA8 ones and
  * the screen's frame buffer ones */
 static unsigned stockCalls, stockImages, stock32, stockScreen;
+/* the game's shapes of before: 80x20 and 128x16 RGB5A1 */
+static unsigned stock80, stock128;
 void vkr_texture_stock(vkr_renderer *_r, int _fmt, unsigned _samples, unsigned _w, unsigned _h, unsigned _count)
 {
 	(void)_r;
@@ -154,7 +156,13 @@ void vkr_texture_stock(vkr_renderer *_r, int _fmt, unsigned _samples, unsigned _
 		stock32 += _count;
 	if (_w == 800 && _h == 600 && (_fmt == VKR_FMT_RGBA8 || _fmt == VKR_FMT_DEPTH))
 		stockScreen += _samples == 4 ? _count : _samples == 1 ? _count << 8 : 1u << 16;
+	if (_fmt == VKR_FMT_RGB5A1 && _samples == 1 && _w == 80 && _h == 20)
+		stock80 += _count;
+	if (_fmt == VKR_FMT_RGB5A1 && _samples == 1 && _w == 128 && _h == 16)
+		stock128 += _count;
 }
+static vkr_shape_made_t shapeMade;
+void vkr_on_shape_made(vkr_renderer *_r, vkr_shape_made_t _cb, void *_ctx) { (void)_r; (void)_ctx; shapeMade = _cb; }
 /* the main frame buffer's framebuffers built at load, after its images */
 static unsigned fbStocked;
 void vkr_framebuffer_stock(vkr_renderer *_r, unsigned _w, unsigned _h)
@@ -373,6 +381,17 @@ static u64 pushed[8];
 static unsigned pushedHwl[8];
 static unsigned nPushed;
 static combiner_journal_t *pushedTo;
+static u64 pushedShape;
+static unsigned nPushedShapes, pushedShapeFmt;
+int combiner_journal_push_record(combiner_journal_t *_j, int _kind, uint64_t _key, unsigned _bits)
+{
+	if (_kind == VK_CACHE_RECORD_SHAPE && _j != NULL) {
+		pushedShape = _key;
+		pushedShapeFmt = _bits;
+		nPushedShapes++;
+	}
+	return _j != NULL && _kind == VK_CACHE_RECORD_SHAPE;
+}
 int combiner_journal_push(combiner_journal_t *_j, uint64_t _key, unsigned _hwl)
 {
 	if (nPushed < 8) {
@@ -450,8 +469,12 @@ void retro_closedir(struct RDIR *_d) { (void)_d; dirCloses++; }
 /* the file every game shares, and the games' of before */
 #define SHARED "/cache/shaders/GLideN64.Vulkan.cache"
 static int fileFound;
+u8 *HEADER;
 static const unsigned char fileBlob[5] = { 1, 2, 3, 4, 5 };
 static unsigned char fileRecords[2 * COMBINER_JOURNAL_RECORD_SIZE];
+/* a key, this game's shapes, another game's, a key */
+static int fileShaped;
+static unsigned char fileShapes[7 * COMBINER_JOURNAL_RECORD_SIZE];
 static const unsigned char gameBlobA[3] = { 7, 7, 7 }, gameBlobB[6] = { 8, 8, 8, 8, 8, 8 };
 static unsigned char gameRecordsA[2 * COMBINER_JOURNAL_RECORD_SIZE], gameRecordsB[2 * COMBINER_JOURNAL_RECORD_SIZE];
 static char cacheOpened[600], cacheClosed[600];
@@ -480,19 +503,30 @@ void vk_cache_open(vk_cache *_c, const char *_path)
 	_c->found = 1;
 	_c->pipelines = fileBlob;
 	_c->pipelines_size = sizeof(fileBlob);
-	_c->records = fileRecords;
-	_c->records_size = sizeof(fileRecords);
+	_c->records = fileShaped ? fileShapes : fileRecords;
+	_c->records_size = fileShaped ? sizeof(fileShapes) : sizeof(fileRecords);
 }
-unsigned vk_cache_keys(const vk_cache *_c, combiner_journal_key_t _cb, void *_ctx)
+static unsigned records_of(const vk_cache *_c, int _kind, combiner_journal_key_t _cb, void *_ctx)
 {
 	size_t at;
 	unsigned n = 0;
-	for (at = 0; at + COMBINER_JOURNAL_RECORD_SIZE <= _c->records_size; at += COMBINER_JOURNAL_RECORD_SIZE, n++) {
+	for (at = 0; at + COMBINER_JOURNAL_RECORD_SIZE <= _c->records_size; at += COMBINER_JOURNAL_RECORD_SIZE) {
 		u64 key;
+		if (_c->records[at] != _kind)
+			continue;
 		memcpy(&key, _c->records + at + 2, sizeof(key));
 		_cb(_ctx, key, _c->records[at + 1]);
+		n++;
 	}
 	return n;
+}
+unsigned vk_cache_keys(const vk_cache *_c, combiner_journal_key_t _cb, void *_ctx)
+{
+	return records_of(_c, COMBINER_JOURNAL_RECORD_KEY, _cb, _ctx);
+}
+unsigned vk_cache_shapes(const vk_cache *_c, combiner_journal_key_t _cb, void *_ctx)
+{
+	return records_of(_c, VK_CACHE_RECORD_SHAPE, _cb, _ctx);
 }
 /* counted where something was open */
 void vk_cache_close(vk_cache *_c, const char *_path)
@@ -511,10 +545,16 @@ void vk_cache_close(vk_cache *_c, const char *_path)
 static int writeFails;
 static unsigned writes, closedAtWrite;
 static char written[600];
-static unsigned char writtenBlob[16], writtenRecords[64];
+static unsigned char writtenBlob[16], writtenRecords[96];
 static size_t writtenBlobSize, writtenRecordsSize;
-int vk_cache_write(const char *_path, const void *_pipelines, size_t _size, const void *_records, size_t _recordsSize)
+static unsigned char writtenMore[96];
+static size_t writtenMoreSize;
+int vk_cache_write(const char *_path, const void *_pipelines, size_t _size, const void *_records, size_t _recordsSize,
+	const void *_more, size_t _moreSize)
 {
+	writtenMoreSize = _more != NULL ? _moreSize : 0;
+	if (writtenMoreSize != 0 && writtenMoreSize <= sizeof(writtenMore))
+		memcpy(writtenMore, _more, writtenMoreSize);
 	writes++;
 	closedAtWrite = cacheCloses;
 	strcpy(written, _path);
@@ -559,7 +599,8 @@ static void *ctx;
 static void start(void)
 {
 	clear_log();
-	stockCalls = stockImages = stock32 = stockScreen = fbStocked = 0;
+	stockCalls = stockImages = stock32 = stockScreen = fbStocked = stock80 = stock128 = 0;
+	shapeMade = NULL;
 	ops = gli_vk_context_ops();
 	ctx = gli_vk_context_new();
 	ops->init(ctx);
@@ -1709,6 +1750,89 @@ static void test_cache_file(void)
 	fileFound = 0;
 }
 
+static void shape_rec(unsigned char *_r, u32 _game, unsigned _fmt, unsigned _w, unsigned _h)
+{
+	const u64 key = VK_CACHE_SHAPE(_game, _w, _h);
+	_r[0] = VK_CACHE_RECORD_SHAPE;
+	_r[1] = (unsigned char)_fmt;
+	memcpy(_r + 2, &key, sizeof(key));
+}
+
+/* The shapes the game made mid-game before stocked at load, as many as it
+ * made, another game's not; one made now recorded: journalled where the
+ * journal is open, else written at the end, after the file's records */
+static void test_shapes(void)
+{
+	static u8 header[0x40];
+	const u32 game = 0x44332211u;
+	const size_t r = COMBINER_JOURNAL_RECORD_SIZE;
+	u64 key;
+	gli_cprog *p[1];
+	combiner_journal_t *j;
+
+	memset(&config, 0, sizeof(config));
+	memset(header, 0, sizeof(header));
+	memcpy(header + 0x10, &game, sizeof(game));
+	HEADER = header;
+	record(fileShapes, KEY(G_CYC_1CYCLE, 0, 0, 0x10), 0);
+	shape_rec(fileShapes + r, game, VKR_FMT_RGB5A1, 80, 20);
+	shape_rec(fileShapes + 2 * r, game + 1, VKR_FMT_RGB5A1, 128, 16);
+	shape_rec(fileShapes + 3 * r, game, VKR_FMT_RGB5A1, 80, 20);
+	shape_rec(fileShapes + 4 * r, game, VKR_FMT_RGB5A1, 128, 16);
+	shape_rec(fileShapes + 5 * r, game, VKR_FMT_RGBA8, 80, 20);
+	record(fileShapes + 6 * r, KEY(G_CYC_2CYCLE, 0, 0, 0x20), 1);
+	g_window.screenWidth = 320;
+	g_window.screenHeight = 240;
+
+	reset_file();
+	fileFound = 1;
+	fileShaped = 1;
+	start();
+	check(stock80 == 2 && stock128 == 1, "the game's shapes stocked at load, as many as it made; another game's not");
+	check(shapeMade != NULL, "told of a shape made");
+	shapeMade(NULL, VKR_FMT_RGB5A1, 64, 8);
+	check(nPushedShapes == 0, "no journal yet");
+	stop();
+	check(writes == 1 && writtenRecordsSize == sizeof(fileShapes) && memcmp(writtenRecords, fileShapes, sizeof(fileShapes)) == 0,
+		"written at the end: the file's records as they were");
+	memcpy(&key, writtenMore + 2, sizeof(key));
+	check(writtenMoreSize == r && writtenMore[0] == VK_CACHE_RECORD_SHAPE && writtenMore[1] == VKR_FMT_RGB5A1 &&
+		key == VK_CACHE_SHAPE(game, 64, 8), "then the shape made now");
+
+	/* the journal open: appended by it, nothing written */
+	reset_file();
+	nPushedShapes = 0;
+	config.generalEmulation.enableShadersStorage = 1;
+	start();
+	j = ops->openCombinerJournal(ctx, known, NULL);
+	shapeMade(NULL, VKR_FMT_RGBA8, 16, 8);
+	check(nPushedShapes == 1 && pushedShape == VK_CACHE_SHAPE(game, 16, 8) && pushedShapeFmt == VKR_FMT_RGBA8,
+		"journalled");
+	ops->closeShadersStorage(ctx, NULL, j);
+	stop();
+	check(writes == 0, "nothing written");
+
+	/* the keys written at the end: every shape after them */
+	reset_file();
+	start();
+	j = ops->openCombinerJournal(ctx, known, NULL);
+	shapeMade(NULL, VKR_FMT_RGBA8, 16, 8);
+	p[0] = program(KEY(G_CYC_1CYCLE, 0, 1, 0x30));
+	table_of(p, 1);
+	ops->closeShadersStorage(ctx, &table, j);
+	free_programs(p, 1);
+	takeChanged = 1;
+	stop();
+	memcpy(&key, writtenMore + 5 * r + 2, sizeof(key));
+	check(writes == 1 && writtenRecordsSize == r && writtenMoreSize == 6 * r &&
+		memcmp(writtenMore, fileShapes + r, 5 * r) == 0 && key == VK_CACHE_SHAPE(game, 16, 8),
+		"with the keys: the file's shapes, then the one made now");
+
+	fileShaped = 0;
+	HEADER = NULL;
+	config.generalEmulation.enableShadersStorage = 0;
+}
+
 static void test_draw(void)
 {
 	SPVertex v[3];
@@ -1971,6 +2095,7 @@ int main(void)
 	test_specials();
 	test_builder();
 	test_cache_file();
+	test_shapes();
 	test_draw();
 	test_present();
 	if (failures != 0) {

@@ -192,6 +192,12 @@ static struct {
 	void *beforePipelines;
 	size_t beforePipelinesSize;
 	int migrating;
+	/* shape records: the file's, every game's, then this session's,
+	 * room for SESSION_SHAPES of them made at load */
+	unsigned char *shapes;
+	size_t shapesSize, shapesRoom, fileShapesSize;
+	/* the game's CRC its shape records carry */
+	u32 game;
 } s_cache;
 
 static void cprog_activate(void *_p)
@@ -479,6 +485,59 @@ static void stock_textures(void)
 			vkr_texture_stock(g_r, formats[f], 1, shapes[k][0], shapes[k][1], shapes[k][2]);
 }
 
+/* the most images of a shape stocked for a game's records of it */
+#define SHAPE_MOST 64
+/* the shape records a session can add */
+#define SESSION_SHAPES 256
+
+/* The images of the shapes the game made mid-game before (shape records,
+ * vk_cache.h), made at load: as many of each as it made */
+static void stock_game_shapes(void)
+{
+	size_t a, b;
+	const size_t n = s_cache.shapesSize;
+	const unsigned char *rec = s_cache.shapes;
+	for (a = 0; a < n; a += COMBINER_JOURNAL_RECORD_SIZE) {
+		u64 key, other;
+		u32 count = 0;
+		int first = 1;
+		memcpy(&key, rec + a + 2, sizeof(key));
+		if ((u32)(key >> 32) != s_cache.game)
+			continue;
+		/* counted at its first record */
+		for (b = 0; b < n && count < SHAPE_MOST; b += COMBINER_JOURNAL_RECORD_SIZE) {
+			memcpy(&other, rec + b + 2, sizeof(other));
+			if (other != key || rec[b + 1] != rec[a + 1])
+				continue;
+			if (b < a) {
+				first = 0;
+				break;
+			}
+			count++;
+		}
+		if (first)
+			vkr_texture_stock(g_r, rec[a + 1], 1, (u32)(key >> 16) & 0xFFFFu, (u32)key & 0xFFFFu, count);
+	}
+}
+
+/* An image of a shape made mid-game: a shape record, appended by the
+ * journal where it is open, else written at the end */
+static void shape_made(void *_ctx, int _fmt, unsigned _w, unsigned _h)
+{
+	const u64 key = VK_CACHE_SHAPE(s_cache.game, _w, _h);
+	unsigned char *r;
+	(void)_ctx;
+	if (s_cache.shapesSize + COMBINER_JOURNAL_RECORD_SIZE > s_cache.shapesRoom)
+		return;
+	r = s_cache.shapes + s_cache.shapesSize;
+	r[0] = VK_CACHE_RECORD_SHAPE;
+	r[1] = (unsigned char)(_fmt & 15);
+	memcpy(r + 2, &key, sizeof(key));
+	s_cache.shapesSize += COMBINER_JOURNAL_RECORD_SIZE;
+	if (!combiner_journal_push_record(s_cache.journal, VK_CACHE_RECORD_SHAPE, key, (unsigned)_fmt))
+		s_cache.dirty = 1;
+}
+
 /* The main frame buffer's colour and depth images, of the screen's size, made
  * at load: the frame buffer the game first draws to takes them rather than
  * images made mid-game; with multisampling, the single-sampled ones it is
@@ -510,6 +569,7 @@ static void reserve_memory(void)
 		textures = TEXTURES_RESERVED;
 	vkr_reserve(g_r, textures, buffers, buffers);
 	stock_textures();
+	stock_game_shapes();
 	stock_frame_buffer();
 }
 
@@ -661,12 +721,47 @@ static void create(vk_context *_c, const void *_pipelines, size_t _size)
 		if (gliden64_upscaler_offered() && !vkr_upscaler_init(g_r))
 			gliden64_upscaler_set_interface(NULL);
 		reserve_memory();
+		vkr_on_shape_made(g_r, shape_made, NULL);
 	}
 }
 
 static void free_impl(void *_p)
 {
 	free(_p);
+}
+
+static void shape_record(void *_ctx, uint64_t _key, unsigned _fmt)
+{
+	unsigned char *r = s_cache.shapes + s_cache.shapesSize;
+	(void)_ctx;
+	r[0] = VK_CACHE_RECORD_SHAPE;
+	r[1] = (unsigned char)_fmt;
+	memcpy(r + 2, &_key, sizeof(_key));
+	s_cache.shapesSize += COMBINER_JOURNAL_RECORD_SIZE;
+}
+
+static void no_shape(void *_ctx, uint64_t _key, unsigned _fmt)
+{
+	(void)_ctx;
+	(void)_key;
+	(void)_fmt;
+}
+
+/* The file's shape records, every game's, with room for the session's,
+ * and the game's CRC */
+static void read_shapes(void)
+{
+	const size_t n = (size_t)vk_cache_shapes(&s_cache.file, no_shape, NULL);
+	s_cache.game = 0;
+	if (HEADER != NULL)
+		memcpy(&s_cache.game, HEADER + 0x10, sizeof(s_cache.game));
+	s_cache.shapesRoom = (n + SESSION_SHAPES) * COMBINER_JOURNAL_RECORD_SIZE;
+	if ((s_cache.shapes = (unsigned char *)malloc(s_cache.shapesRoom)) == NULL) {
+		s_cache.shapesRoom = 0;
+		return;
+	}
+	vk_cache_shapes(&s_cache.file, shape_record, NULL);
+	s_cache.fileShapesSize = s_cache.shapesSize;
 }
 
 /* The file opened, its pipeline cache lent to the renderer. Where it is
@@ -680,6 +775,7 @@ static void init(void *_p)
 	cache_folder(folder, sizeof(folder));
 	fill_pathname_join_special(s_cache.path, folder, CACHE_NAME, sizeof(s_cache.path));
 	vk_cache_open(&s_cache.file, s_cache.path);
+	read_shapes();
 	if (!s_cache.file.found) {
 		char old[PLUGIN_PATH_SIZE + 64];
 		s_cache.dirty = 1;
@@ -711,7 +807,8 @@ static void destroy(void *_p)
 	if (changed)
 		s_cache.dirty = 1;
 	if (s_cache.dirty && s_cache.haveRecords)
-		written = vk_cache_write(s_cache.path, pipelines, size, s_cache.records, s_cache.recordsSize);
+		written = vk_cache_write(s_cache.path, pipelines, size, s_cache.records, s_cache.recordsSize,
+			s_cache.shapes, s_cache.shapesSize);
 	else if (s_cache.dirty && s_cache.file.found) {
 		/* read once, the file let go before it is written */
 		unsigned char *records = (unsigned char *)malloc(s_cache.file.records_size + 1);
@@ -719,12 +816,15 @@ static void destroy(void *_p)
 		if (records != NULL)
 			memcpy(records, s_cache.file.records, n);
 		vk_cache_close(&s_cache.file, NULL);
+		/* the file's shape records among its own: the session's after */
 		if (records != NULL)
-			written = vk_cache_write(s_cache.path, pipelines, size, records, n);
+			written = vk_cache_write(s_cache.path, pipelines, size, records, n,
+				s_cache.shapes + s_cache.fileShapesSize, s_cache.shapesSize - s_cache.fileShapesSize);
 		free(records);
 	} else if (s_cache.dirty && config.generalEmulation.enableShadersStorage == 0)
 		/* none there: the keys of before kept */
-		written = vk_cache_write(s_cache.path, pipelines, size, s_cache.before, s_cache.beforeSize);
+		written = vk_cache_write(s_cache.path, pipelines, size, s_cache.before, s_cache.beforeSize,
+			s_cache.shapes, s_cache.shapesSize);
 	if (written && s_cache.migrating) {
 		char folder[PLUGIN_PATH_SIZE + 64];
 		cache_folder(folder, sizeof(folder));
@@ -734,6 +834,7 @@ static void destroy(void *_p)
 	free(pipelines);
 	free(s_cache.records);
 	free(s_cache.before);
+	free(s_cache.shapes);
 	memset(&s_cache, 0, sizeof(s_cache));
 }
 
@@ -974,7 +1075,7 @@ static struct combiner_journal *open_combiner_journal(void *_p,
 		before.records = s_cache.before;
 		before.records_size = s_cache.beforeSize;
 		vk_cache_keys(&before, _known, _ctx);
-		if (!vk_cache_write(s_cache.path, NULL, 0, NULL, 0))
+		if (!vk_cache_write(s_cache.path, NULL, 0, NULL, 0, NULL, 0))
 			return NULL;
 	}
 	s_cache.journal = combiner_journal_append(s_cache.path);

@@ -4,8 +4,9 @@
  * version is ignored, and a full queue refuses instead of waiting.
  *
  * Appended to a file of records: one opened only when the first key
- * comes, each key a record in order, the file handed back at its end
- * when the journal stops, and whether every key got there.
+ * comes, each key a record in order, records of another kind among them
+ * each of its kind, the file handed back at its end when the journal
+ * stops, and whether every key got there.
  *
  * A journal every game shares: a session's lines after a line of its
  * game, made only when its first key comes; a game reading only its
@@ -347,7 +348,8 @@ int main(void)
       CHECK(j != NULL);
       /* each pushed again until taken: whole only where none was refused */
       for (i = 0; i < KEYS; i++)
-         while (!combiner_journal_push(j, key_of(i), i & 15))
+         while (!(i % 7 ? combiner_journal_push(j, key_of(i), i & 15)
+                  : combiner_journal_push_record(j, 'S', key_of(i), i & 15)))
             dropped++;
       f = combiner_journal_detach(j, &whole);
       CHECK(f != NULL);
@@ -368,7 +370,7 @@ int main(void)
             const unsigned char *r = d + 3 + i * COMBINER_JOURNAL_RECORD_SIZE;
             uint64_t key;
             memcpy(&key, r + 2, 8);
-            if (r[0] != COMBINER_JOURNAL_RECORD_KEY || r[1] != (i & 15) || key != key_of(i))
+            if (r[0] != (i % 7 ? COMBINER_JOURNAL_RECORD_KEY : 'S') || r[1] != (i & 15) || key != key_of(i))
                bad++;
          }
          CHECK(bad == 0);

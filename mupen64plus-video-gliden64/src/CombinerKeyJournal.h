@@ -57,6 +57,12 @@ RFILE *combiner_journal_detach(combiner_journal_t *journal, int *whole);
  * four bits of whatever else tells the plugin's keys apart. */
 int combiner_journal_push(combiner_journal_t *journal, uint64_t key, unsigned hwl);
 
+/* As combiner_journal_push, a record of another @kind of a file of
+ * records (combiner_journal_append's): its kind, the four @bits, then
+ * @key in the host's byte order. Lines are of keys only. */
+int combiner_journal_push_record(combiner_journal_t *journal, int kind, uint64_t key,
+      unsigned bits);
+
 /* Writes what is queued and stops. */
 void combiner_journal_close(combiner_journal_t *journal);
 

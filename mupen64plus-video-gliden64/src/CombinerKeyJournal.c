@@ -25,6 +25,7 @@ struct journal_entry
 {
    uint64_t key;
    unsigned hwl;
+   int      kind; /* of a record */
 };
 
 struct combiner_journal
@@ -68,10 +69,10 @@ static size_t format_line(char *line, const struct journal_entry *entry)
    return LINE_SIZE;
 }
 
-/* a key record of a file of records */
+/* a record of a file of records */
 static size_t format_record(char *out, const struct journal_entry *entry)
 {
-   out[0] = COMBINER_JOURNAL_RECORD_KEY;
+   out[0] = (char)entry->kind;
    out[1] = (char)(entry->hwl & 15);
    memcpy(out + 2, &entry->key, sizeof(entry->key));
    return COMBINER_JOURNAL_RECORD_SIZE;
@@ -251,7 +252,7 @@ RFILE *combiner_journal_detach(combiner_journal_t *j, int *whole)
    return file;
 }
 
-int combiner_journal_push(combiner_journal_t *j, uint64_t key, unsigned hwl)
+int combiner_journal_push_record(combiner_journal_t *j, int kind, uint64_t key, unsigned bits)
 {
    size_t head;
 
@@ -264,10 +265,16 @@ int combiner_journal_push(combiner_journal_t *j, uint64_t key, unsigned hwl)
       return 0;
    }
    j->queue[head & (QUEUE_SIZE - 1)].key = key;
-   j->queue[head & (QUEUE_SIZE - 1)].hwl = hwl;
+   j->queue[head & (QUEUE_SIZE - 1)].hwl = bits;
+   j->queue[head & (QUEUE_SIZE - 1)].kind = kind;
    retro_atomic_store_release_size(&j->head, head + 1);
    retro_eventcount_notify(&j->work);
    return 1;
+}
+
+int combiner_journal_push(combiner_journal_t *j, uint64_t key, unsigned hwl)
+{
+   return combiner_journal_push_record(j, COMBINER_JOURNAL_RECORD_KEY, key, hwl);
 }
 
 void combiner_journal_close(combiner_journal_t *j)
@@ -307,6 +314,15 @@ RFILE *combiner_journal_detach(combiner_journal_t *j, int *whole)
    (void)j;
    *whole = 0;
    return NULL;
+}
+
+int combiner_journal_push_record(combiner_journal_t *j, int kind, uint64_t key, unsigned bits)
+{
+   (void)j;
+   (void)kind;
+   (void)key;
+   (void)bits;
+   return 0;
 }
 
 int combiner_journal_push(combiner_journal_t *j, uint64_t key, unsigned hwl)
