@@ -202,6 +202,9 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
  * made mid-game takes one; past the stock's room none is made. @samples
  * above one is the multisampling configured, as vkr_texture_init takes it */
 void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, unsigned h, unsigned count);
+/* The framebuffers the main frame buffer of @w x @h draws and resolves its
+ * depth with, built now for the images of it stocked (vkr_texture_stock) */
+void vkr_framebuffer_stock(vkr_renderer *r, unsigned w, unsigned h);
 /* Memory in the ring to decode one texture level into, passed back as its
  * data with no copy; NULL if it does not fit. Write only. */
 void *vkr_texture_lend(vkr_renderer *r, size_t bytes);

@@ -121,10 +121,11 @@ typedef struct vkr_stock
    int           fmt;
 } vkr_stock;
 
-/* A built framebuffer, kept for the images it holds: a frame buffer let go
- * hands its images to the next of its shape, which finds this one here.
+/* A built framebuffer, kept for the views it holds: a frame buffer handed
+ * images let go, or taken from the stock, finds this one here; those of the
+ * stocked main frame buffer are built at load (vkr_framebuffer_stock).
  * kind FBC_DRAW holds (color, depth), FBC_RESOLVE (multisampled depth, its
- * resolve target). Freed when one of its images goes, or when the cache is
+ * resolve target). Freed when one of its views goes, or when the cache is
  * full and it was used least recently. */
 enum { FBC_EMPTY = 0, FBC_DRAW, FBC_RESOLVE };
 typedef struct vkr_fbc
@@ -133,7 +134,7 @@ typedef struct vkr_fbc
    VkRenderPass  rp;
    uint32_t      rp_index;
    uint32_t      used;
-   unsigned      a, b;
+   VkImageView   a, b;
    uint16_t      w, h;
    uint8_t       kind;
 } vkr_fbc;
@@ -906,9 +907,10 @@ static void ensure_layout(vkr_renderer *r, vkr_image *i, VkImageLayout l)
 }
 
 static void fbo_reset(vkr_renderer *r, vkr_fbo *f);
+static int get_render_pass(vkr_renderer *r, VkFormat color, VkFormat depth, uint32_t samples);
 static void end_pass(vkr_renderer *r);
 
-static vkr_fbc *fbc_find(vkr_renderer *r, unsigned kind, unsigned a, unsigned b)
+static vkr_fbc *fbc_find(vkr_renderer *r, unsigned kind, VkImageView a, VkImageView b)
 {
    unsigned e;
    for (e = 0; e < MAX_FB_CACHE; e++)
@@ -954,16 +956,65 @@ static vkr_fbc *fbc_slot(vkr_renderer *r)
    return old;
 }
 
-/* A framebuffer holds the image's view: it has to be built again */
-static void forget_framebuffers_of(vkr_renderer *r, const vkr_image *i)
+/* The framebuffer built with @view and kept, of @kind, or one built */
+static vkr_fbc *fbc_get(vkr_renderer *r, unsigned kind, VkRenderPass rp, uint32_t rp_index,
+      VkImageView a, VkImageView b, unsigned w, unsigned h)
+{
+   VkFramebufferCreateInfo fbi;
+   VkImageView views[2];
+   uint32_t n = 0;
+   vkr_fbc *e = fbc_find(r, kind, a, b);
+   if (e)
+      return e;
+   if (a != VK_NULL_HANDLE)
+      views[n++] = a;
+   if (b != VK_NULL_HANDLE)
+      views[n++] = b;
+   memset(&fbi, 0, sizeof(fbi));
+   fbi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+   fbi.renderPass = rp;
+   fbi.attachmentCount = n;
+   fbi.pAttachments = views;
+   fbi.width = w;
+   fbi.height = h;
+   fbi.layers = 1;
+   e = fbc_slot(r);
+   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &e->fb) != VK_SUCCESS)
+   {
+      memset(e, 0, sizeof(*e));
+      return NULL;
+   }
+   e->kind = (uint8_t)kind;
+   e->a = a;
+   e->b = b;
+   e->rp = rp;
+   e->rp_index = rp_index;
+   e->w = (uint16_t)w;
+   e->h = (uint16_t)h;
+   e->used = r->serial;
+   return e;
+}
+
+/* Frame buffer objects holding the image let go of the framebuffer they
+ * had; those built with its view are freed where @view_goes, else kept for
+ * the next image to take that view from the stock */
+static void forget_framebuffers_of(vkr_renderer *r, const vkr_image *i, int view_goes)
 {
    unsigned h = (unsigned)(i - r->images);
    unsigned e;
-   if (!i->attached)
-      return;
-   for (e = 0; e < MAX_FB_CACHE; e++)
-      if (r->fbc[e].kind != FBC_EMPTY && (r->fbc[e].a == h || r->fbc[e].b == h))
-         fbc_drop(r, &r->fbc[e]);
+   if (i->attached)
+      for (e = 1; e < MAX_FBOS; e++)
+         if (r->fbos[e].live && r->fbos[e].fb != VK_NULL_HANDLE
+               && (r->fbos[e].color == h || r->fbos[e].depth == h))
+         {
+            if (e == r->draw_fbo)
+               end_pass(r);
+            fbo_reset(r, &r->fbos[e]);
+         }
+   if (view_goes && i->view != VK_NULL_HANDLE)
+      for (e = 0; e < MAX_FB_CACHE; e++)
+         if (r->fbc[e].kind != FBC_EMPTY && (r->fbc[e].a == i->view || r->fbc[e].b == i->view))
+            fbc_drop(r, &r->fbc[e]);
 }
 
 /* Kept in the stock where there is room */
@@ -998,8 +1049,9 @@ static int stock_put(vkr_renderer *r, const vkr_image *i)
 
 static void destroy_image_now(vkr_renderer *r, vkr_image *i)
 {
-   forget_framebuffers_of(r, i);
-   if (stock_put(r, i))
+   const int kept = stock_put(r, i);
+   forget_framebuffers_of(r, i, !kept);
+   if (kept)
    {
       i->view = VK_NULL_HANDLE;
       i->image = VK_NULL_HANDLE;
@@ -1336,6 +1388,46 @@ void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, u
          return;
       }
    }
+}
+
+/* The stocked single-level image of the shape, NULL if none */
+static const vkr_stock *stock_find(const vkr_renderer *r, int fmt, unsigned samples, unsigned w, unsigned h)
+{
+   unsigned k;
+   for (k = 0; k < r->n_stock; k++)
+      if (r->stock[k].fmt == fmt && r->stock[k].w == w && r->stock[k].h == h && r->stock[k].levels == 1
+            && r->stock[k].samples == samples)
+         return &r->stock[k];
+   return NULL;
+}
+
+/* The draw framebuffer of a stocked colour image and a stocked depth one, or
+ * the colour one alone */
+static void stock_draw_fb(vkr_renderer *r, const vkr_stock *c, const vkr_stock *d)
+{
+   const VkImageView dv = d ? d->view : VK_NULL_HANDLE;
+   int idx;
+   if (fbc_find(r, FBC_DRAW, c->view, dv))
+      return;
+   idx = get_render_pass(r, to_vk_format(r, c->fmt), d ? to_vk_format(r, d->fmt) : VK_FORMAT_UNDEFINED, c->samples);
+   if (idx >= 0)
+      fbc_get(r, FBC_DRAW, r->rps[idx].rp, (uint32_t)idx, c->view, dv, c->w, c->h);
+}
+
+void vkr_framebuffer_stock(vkr_renderer *r, unsigned w, unsigned h)
+{
+   const unsigned samples = r->cfg.msaa > 1 ? (unsigned)r->cfg.msaa : 1;
+   const vkr_stock *c = stock_find(r, VKR_FMT_RGBA8, samples, w, h);
+   const vkr_stock *d = stock_find(r, VKR_FMT_DEPTH, samples, w, h);
+   const vkr_stock *resolved = samples > 1 ? stock_find(r, VKR_FMT_DEPTH, 1, w, h) : NULL;
+   if (c)
+   {
+      stock_draw_fb(r, c, NULL);
+      if (d)
+         stock_draw_fb(r, c, d);
+   }
+   if (d && resolved && r->depth_resolve_rp != VK_NULL_HANDLE)
+      fbc_get(r, FBC_RESOLVE, r->depth_resolve_rp, 0, d->view, resolved->view, w, h);
 }
 
 void *vkr_texture_lend(vkr_renderer *r, size_t bytes)
@@ -1829,54 +1921,24 @@ static int begin_pass(vkr_renderer *r)
       }
       if (o->fb == VK_NULL_HANDLE)
       {
-         vkr_fbc *e = fbc_find(r, FBC_DRAW, c ? o->color : 0, d ? o->depth : 0);
-         if (e)
+         const VkImageView cv = c ? c->view : VK_NULL_HANDLE;
+         const VkImageView dv = d ? d->view : VK_NULL_HANDLE;
+         vkr_fbc *e = fbc_find(r, FBC_DRAW, cv, dv);
+         if (!e)
          {
-            o->cached = e;
-            o->fb = e->fb;
-            o->rp = e->rp;
-            o->rp_index = e->rp_index;
-            o->w = e->w;
-            o->h = e->h;
+            int idx = get_render_pass(r, c ? c->format : VK_FORMAT_UNDEFINED, d ? d->format : VK_FORMAT_UNDEFINED, c ? c->samples : d->samples);
+            if (idx < 0)
+               return 0;
+            e = fbc_get(r, FBC_DRAW, r->rps[idx].rp, (uint32_t)idx, cv, dv, c ? c->w : d->w, c ? c->h : d->h);
+            if (!e)
+               return 0;
          }
-      }
-      if (o->fb == VK_NULL_HANDLE)
-      {
-         VkFramebufferCreateInfo fbi;
-         VkImageView views[2];
-         uint32_t n = 0;
-         vkr_fbc *e;
-         int idx = get_render_pass(r, c ? c->format : VK_FORMAT_UNDEFINED, d ? d->format : VK_FORMAT_UNDEFINED, c ? c->samples : d->samples);
-         if (idx < 0)
-            return 0;
-         if (c)
-            views[n++] = c->view;
-         if (d)
-            views[n++] = d->view;
-         memset(&fbi, 0, sizeof(fbi));
-         fbi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-         fbi.renderPass = r->rps[idx].rp;
-         fbi.attachmentCount = n;
-         fbi.pAttachments = views;
-         fbi.width = c ? c->w : d->w;
-         fbi.height = c ? c->h : d->h;
-         fbi.layers = 1;
-         e = fbc_slot(r);
-         if (F(CreateFramebuffer)(r->device, &fbi, NULL, &o->fb) != VK_SUCCESS)
-            return 0;
-         o->rp = r->rps[idx].rp;
-         o->rp_index = (uint32_t)idx;
-         o->w = (uint16_t)fbi.width;
-         o->h = (uint16_t)fbi.height;
-         e->kind = FBC_DRAW;
-         e->a = c ? o->color : 0;
-         e->b = d ? o->depth : 0;
-         e->fb = o->fb;
-         e->rp = o->rp;
-         e->rp_index = o->rp_index;
-         e->w = o->w;
-         e->h = o->h;
          o->cached = e;
+         o->fb = e->fb;
+         o->rp = e->rp;
+         o->rp_index = e->rp_index;
+         o->w = e->w;
+         o->h = e->h;
       }
       o->cached->used = r->serial;
       r->st.rp = o->rp_index;
@@ -3056,7 +3118,7 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
 
 /* ---- blit ---- */
 
-static int resolve_depth(vkr_renderer *r, unsigned read, unsigned draw, vkr_image *src, vkr_image *dst);
+static int resolve_depth(vkr_renderer *r, vkr_image *src, vkr_image *dst);
 
 /* GL clips the source rectangle, scaling the destination with it. */
 static void blit_clip_axis(int size, int *s0, int *s1, int *d0, int *d1)
@@ -3193,7 +3255,7 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
       {
          /* no blit takes a multisampled image: a whole, unscaled resolve */
          if (dst->samples == 1)
-            resolve_depth(r, read, draw, src, dst);
+            resolve_depth(r, src, dst);
          return 1;
       }
       blit_clip(src->w, src->h, &sx0, &sy0, &sx1, &sy1, &dx0, &dy0, &dx1, &dy1);
@@ -4292,43 +4354,16 @@ static void create_depth_resolve_pass(vkr_renderer *r)
 }
 
 /* Resolves the multisampled depth of the read framebuffer into the draw one's */
-static int resolve_depth(vkr_renderer *r, unsigned read, unsigned draw, vkr_image *src, vkr_image *dst)
+static int resolve_depth(vkr_renderer *r, vkr_image *src, vkr_image *dst)
 {
-   unsigned sh = r->fbos[read].depth;
-   unsigned dh = r->fbos[draw].depth;
    vkr_fbc *e;
    VkRenderPassBeginInfo info;
 
    if (r->depth_resolve_rp == VK_NULL_HANDLE || src->w != dst->w || src->h != dst->h)
       return 0;
-   e = fbc_find(r, FBC_RESOLVE, sh, dh);
+   e = fbc_get(r, FBC_RESOLVE, r->depth_resolve_rp, 0, src->view, dst->view, src->w, src->h);
    if (!e)
-   {
-      VkFramebufferCreateInfo fbi;
-      VkImageView views[2];
-      VkFramebuffer fb;
-      views[0] = src->view;
-      views[1] = dst->view;
-      memset(&fbi, 0, sizeof(fbi));
-      fbi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-      fbi.renderPass = r->depth_resolve_rp;
-      fbi.attachmentCount = 2;
-      fbi.pAttachments = views;
-      fbi.width = src->w;
-      fbi.height = src->h;
-      fbi.layers = 1;
-      e = fbc_slot(r);
-      if (F(CreateFramebuffer)(r->device, &fbi, NULL, &fb) != VK_SUCCESS)
-         return 0;
-      dst->attached = 1;
-      e->kind = FBC_RESOLVE;
-      e->a = sh;
-      e->b = dh;
-      e->fb = fb;
-      e->w = (uint16_t)src->w;
-      e->h = (uint16_t)src->h;
-      e->used = r->serial;
-   }
+      return 0;
    ensure_layout(r, src, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
    ensure_layout(r, dst, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
    src->used_serial = r->serial;

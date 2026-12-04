@@ -482,7 +482,8 @@ static void stock_textures(void)
 /* The main frame buffer's colour and depth images, of the screen's size, made
  * at load: the frame buffer the game first draws to takes them rather than
  * images made mid-game; with multisampling, the single-sampled ones it is
- * resolved and its depth copied into too. From the buffers' memory reserved. */
+ * resolved and its depth copied into too. From the buffers' memory reserved.
+ * The framebuffers it draws with are built for them now too. */
 static void stock_frame_buffer(void)
 {
 	const u32 samples = config.video.multisampling > 1 ? config.video.multisampling : 1;
@@ -493,6 +494,7 @@ static void stock_frame_buffer(void)
 		vkr_texture_stock(g_r, VKR_FMT_RGBA8, 1, g_window.screenWidth, g_window.screenHeight, 1);
 		vkr_texture_stock(g_r, VKR_FMT_DEPTH, 1, g_window.screenWidth, g_window.screenHeight, 1);
 	}
+	vkr_framebuffer_stock(g_r, g_window.screenWidth, g_window.screenHeight);
 }
 
 /* the device memory the game will hold, made now rather than mid-game */

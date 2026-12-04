@@ -155,6 +155,14 @@ void vkr_texture_stock(vkr_renderer *_r, int _fmt, unsigned _samples, unsigned _
 	if (_w == 800 && _h == 600 && (_fmt == VKR_FMT_RGBA8 || _fmt == VKR_FMT_DEPTH))
 		stockScreen += _samples == 4 ? _count : _samples == 1 ? _count << 8 : 1u << 16;
 }
+/* the main frame buffer's framebuffers built at load, after its images */
+static unsigned fbStocked;
+void vkr_framebuffer_stock(vkr_renderer *_r, unsigned _w, unsigned _h)
+{
+	(void)_r;
+	if (_w == 800 && _h == 600 && stockScreen == 0x202)
+		fbStocked++;
+}
 void vkr_present(vkr_renderer *_r) { (void)_r; say("present"); }
 void vkr_presented_size(const vkr_renderer *_r, unsigned *_w, unsigned *_h) { (void)_r; *_w = 11; *_h = 22; }
 static int upscalerInitOk = 1;
@@ -551,7 +559,7 @@ static void *ctx;
 static void start(void)
 {
 	clear_log();
-	stockCalls = stockImages = stock32 = stockScreen = 0;
+	stockCalls = stockImages = stock32 = stockScreen = fbStocked = 0;
 	ops = gli_vk_context_ops();
 	ctx = gli_vk_context_new();
 	ops->init(ctx);
@@ -599,6 +607,7 @@ static void test_create(void)
 		"the texture cache's common shapes stocked at load, in its three formats");
 	/* two of four samples, two single-sampled they are resolved into */
 	check(stockScreen == 0x202, "the main frame buffer's colour and depth stocked at load, of the screen's size, multisampled and not");
+	check(fbStocked == 1, "its framebuffers built at load, after its images");
 	stop();
 	caps.memory_budget = (u64)1 << 30;
 	start();
