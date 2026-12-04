@@ -480,6 +480,10 @@ static unsigned char fileRecords[2 * COMBINER_JOURNAL_RECORD_SIZE];
 /* a key, this game's shapes, another game's, a key */
 static int fileShaped;
 static unsigned char fileShapes[7 * COMBINER_JOURNAL_RECORD_SIZE];
+/* the records a file holds with fileShaped: fileShapes but where a test
+ * hands over others */
+static unsigned char *shapesAt = fileShapes;
+static size_t shapesSize = sizeof(fileShapes);
 static const unsigned char gameBlobA[3] = { 7, 7, 7 }, gameBlobB[6] = { 8, 8, 8, 8, 8, 8 };
 static unsigned char gameRecordsA[2 * COMBINER_JOURNAL_RECORD_SIZE], gameRecordsB[2 * COMBINER_JOURNAL_RECORD_SIZE];
 static char cacheOpened[600], cacheClosed[600];
@@ -508,8 +512,8 @@ void vk_cache_open(vk_cache *_c, const char *_path)
 	_c->found = 1;
 	_c->pipelines = fileBlob;
 	_c->pipelines_size = sizeof(fileBlob);
-	_c->records = fileShaped ? fileShapes : fileRecords;
-	_c->records_size = fileShaped ? sizeof(fileShapes) : sizeof(fileRecords);
+	_c->records = fileShaped ? shapesAt : fileRecords;
+	_c->records_size = fileShaped ? shapesSize : sizeof(fileRecords);
 }
 static unsigned records_of(const vk_cache *_c, int _kind, combiner_journal_key_t _cb, void *_ctx)
 {
@@ -1899,6 +1903,51 @@ static void test_frame_buffer_shapes(void)
 	HEADER = NULL;
 }
 
+/* As many images of a shape stocked as the game made, past a few
+ * hundred; the device memory they take held to a share of the budget */
+static void test_many_shapes(void)
+{
+	static u8 header[0x40];
+	static unsigned char many[1200 * COMBINER_JOURNAL_RECORD_SIZE];
+	const u32 game = 0x0badf00du;
+	const size_t r = COMBINER_JOURNAL_RECORD_SIZE;
+	unsigned i;
+
+	memset(&config, 0, sizeof(config));
+	memset(header, 0, sizeof(header));
+	memcpy(header + 0x10, &game, sizeof(game));
+	HEADER = header;
+	g_window.screenWidth = 640;
+	g_window.screenHeight = 480;
+	for (i = 0; i < 900; ++i)
+		shape_rec(many + i * r, game, VKR_FMT_RGB5A1, 80, 20);
+	for (; i < 1200; ++i)
+		shape_rec(many + i * r, game, VKR_FMT_RGB5A1, 128, 16);
+	shapesAt = many;
+	shapesSize = sizeof(many);
+
+	reset_file();
+	fileFound = 1;
+	fileShaped = 1;
+	start();
+	stop();
+	check(stock80 == 900 && stock128 == 300, "every image the game made stocked, past a few hundred of a shape");
+
+	/* a budget of 12 MiB: a quarter of it, 3 MiB, for the shapes */
+	caps.memory_budget = 12u * 1024 * 1024;
+	reset_file();
+	start();
+	stop();
+	check(stock80 == 900 && stock128 == (3u * 1024 * 1024 - 900u * 80 * 20 * 2) / (128 * 16 * 2),
+		"held to a quarter of the budget, in the order first met");
+	caps.memory_budget = 0;
+
+	shapesAt = fileShapes;
+	shapesSize = sizeof(fileShapes);
+	fileShaped = 0;
+	HEADER = NULL;
+}
+
 static void test_draw(void)
 {
 	SPVertex v[3];
@@ -2163,6 +2212,7 @@ int main(void)
 	test_cache_file();
 	test_shapes();
 	test_frame_buffer_shapes();
+	test_many_shapes();
 	test_draw();
 	test_present();
 	if (failures != 0) {

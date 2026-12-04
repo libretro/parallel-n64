@@ -486,10 +486,12 @@ static void stock_textures(void)
 			vkr_texture_stock(g_r, formats[f], 1, shapes[k][0], shapes[k][1], shapes[k][2]);
 }
 
-/* the most images of a shape stocked for a game's records of it */
-#define SHAPE_MOST 64
 /* the shape records a session can add */
-#define SESSION_SHAPES 256
+#define SESSION_SHAPES 4096
+/* the device memory the images stocked for a game's shape records may
+ * take, of the budget; where the budget is unknown, this much */
+#define SHAPE_BUDGET_SHARE 4
+#define SHAPE_BYTES_UNKNOWN ((u64)256 * 1024 * 1024)
 
 /* the game's CRC mixed with what its frame buffers' sizes and samples
  * depend on */
@@ -513,39 +515,90 @@ static u32 shape_game(unsigned _bits, unsigned _w, unsigned _h)
 	return small ? s_cache.game : s_cache.frameBuffers;
 }
 
+/* the bytes a texel of a format takes, about */
+static u32 texel_bytes(unsigned _fmt)
+{
+	switch (_fmt) {
+	case VKR_FMT_R8: case VKR_FMT_L8: case VKR_FMT_I8:
+		return 1;
+	case VKR_FMT_RGBA4: case VKR_FMT_RGB5A1: case VKR_FMT_R16F: case VKR_FMT_R16UI: case VKR_FMT_LA8:
+	case VKR_FMT_RGB565: case VKR_FMT_ARGB1555: case VKR_FMT_ARGB4444:
+		return 2;
+	default:
+		return 4;
+	}
+}
+
+/* a shape of the game's and how many records it has */
+typedef struct
+{
+	u64 key;
+	u32 count;
+	unsigned char bits, used;
+} shape_count;
+
 /* The images of the shapes the game made mid-game before (shape records,
- * vk_cache.h), made at load: as many of each as it made */
+ * vk_cache.h), made at load: as many of each as it made, in the order
+ * first met, while the share of the device memory they may take holds.
+ * Counted in a table made for it now and let go. */
 static void stock_game_shapes(void)
 {
-	size_t a, b;
-	const size_t n = s_cache.shapesSize;
+	size_t a, size = 1, k;
+	const size_t n = s_cache.shapesSize / COMBINER_JOURNAL_RECORD_SIZE;
 	const unsigned char *rec = s_cache.shapes;
+	const u64 budget = vkr_get_caps(g_r)->memory_budget;
+	u64 room = budget != 0 ? budget / SHAPE_BUDGET_SHARE : SHAPE_BYTES_UNKNOWN;
+	shape_count *table;
+	u32 *order;
+	size_t shapes = 0;
 	s_cache.frameBuffers = frame_buffers_of(s_cache.game);
-	for (a = 0; a < n; a += COMBINER_JOURNAL_RECORD_SIZE) {
-		u64 key, other;
-		u32 count = 0;
-		int first = 1;
-		const unsigned bits = rec[a + 1];
-		memcpy(&key, rec + a + 2, sizeof(key));
+	if (n == 0)
+		return;
+	while (size < 2 * n)
+		size <<= 1;
+	table = (shape_count *)calloc(size, sizeof(*table));
+	order = (u32 *)malloc(n * sizeof(*order));
+	if (table == NULL || order == NULL) {
+		free(table);
+		free(order);
+		return;
+	}
+	for (a = 0; a < n; ++a) {
+		u64 key;
+		const unsigned bits = rec[a * COMBINER_JOURNAL_RECORD_SIZE + 1];
+		memcpy(&key, rec + a * COMBINER_JOURNAL_RECORD_SIZE + 2, sizeof(key));
 		if (VK_CACHE_SHAPE_FORMAT(bits) == VKR_FMT_NONE || VK_CACHE_SHAPE_FORMAT(bits) >= VKR_FMT_COUNT
 				|| (u32)(key >> 32) != shape_game(bits, (u32)(key >> 16) & 0xFFFFu, (u32)key & 0xFFFFu))
 			continue;
-		/* counted at its first record */
-		for (b = 0; b < n && count < SHAPE_MOST; b += COMBINER_JOURNAL_RECORD_SIZE) {
-			memcpy(&other, rec + b + 2, sizeof(other));
-			if (other != key || rec[b + 1] != rec[a + 1])
-				continue;
-			if (b < a) {
-				first = 0;
-				break;
-			}
-			count++;
+		k = (size_t)((key ^ (key >> 29) ^ ((u64)bits << 41)) * ((((u64)0x9E3779B9u) << 32) | 0x7F4A7C15u) >> 40) & (size - 1);
+		while (table[k].used && (table[k].key != key || table[k].bits != bits))
+			k = (k + 1) & (size - 1);
+		if (!table[k].used) {
+			table[k].used = 1;
+			table[k].key = key;
+			table[k].bits = (unsigned char)bits;
+			order[shapes++] = (u32)k;
 		}
-		/* multisampled: as many samples as configured */
-		if (first)
-			vkr_texture_stock(g_r, (int)VK_CACHE_SHAPE_FORMAT(bits), bits & VK_CACHE_SHAPE_MULTISAMPLED ? 2 : 1,
-					(u32)(key >> 16) & 0xFFFFu, (u32)key & 0xFFFFu, count);
+		table[k].count++;
 	}
+	for (a = 0; a < shapes; ++a) {
+		const shape_count *c = &table[order[a]];
+		const unsigned fmt = VK_CACHE_SHAPE_FORMAT(c->bits);
+		const u32 w = (u32)(c->key >> 16) & 0xFFFFu, h = (u32)c->key & 0xFFFFu;
+		const u64 one = (u64)w * h * texel_bytes(fmt)
+			* (c->bits & VK_CACHE_SHAPE_MULTISAMPLED && config.video.multisampling > 1 ? config.video.multisampling : 1);
+		u32 count = c->count;
+		if (one == 0)
+			continue;
+		if ((u64)count * one > room)
+			count = (u32)(room / one);
+		room -= (u64)count * one;
+		/* multisampled: as many samples as configured */
+		if (count != 0)
+			vkr_texture_stock(g_r, (int)fmt, c->bits & VK_CACHE_SHAPE_MULTISAMPLED ? 2 : 1, w, h, count);
+	}
+	free(order);
+	free(table);
 }
 
 /* An image of a shape made mid-game: a shape record, appended by the

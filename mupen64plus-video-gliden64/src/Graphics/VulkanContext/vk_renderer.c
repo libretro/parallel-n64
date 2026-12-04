@@ -20,7 +20,7 @@
 #define MAX_IMAGES      8192
 #define MAX_FBOS        4096
 #define MAX_FB_CACHE    256
-#define MAX_STOCK       1024
+#define MAX_STOCK       4096
 /* the larger shapes whose images let go are kept */
 #define MAX_KEPT_SHAPES 64
 #define STOCK_TEXELS    (64u * 64u)

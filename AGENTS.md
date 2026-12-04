@@ -78,9 +78,10 @@ Not there yet, in GLideN64. These are debts, not precedent:
    is one of up to 64x64 let go (`vkr_texture_stock`): a texture of such a
    shape takes one, no image made. One of another shape, one level, made
    mid-game is written down in the cache file (a shape record of the
-   game's) and made at the game's next loads, as many as it made
-   (`vkr_on_shape_made`): a game's first session still makes it, its
-   later ones do not; one with mipmaps is still made. The
+   game's) and made at the game's next loads, as many as it made, while
+   they fit in a quarter of the memory budget (`vkr_on_shape_made`): a
+   game's first session still makes it, its later ones do not; one with
+   mipmaps is still made. The
    cache's storage is held to a budget, half of the free video memory the
    backend reports at init (`getTextureMemoryBudget`); past it the least
    recently used textures' storage is deleted, mid-game.
