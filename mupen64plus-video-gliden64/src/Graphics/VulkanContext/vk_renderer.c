@@ -35,7 +35,7 @@
 #define MAX_FRAMES      16
 #define MAX_SUBMITS     64
 #define MAX_GARBAGE     4096
-#define MAX_DESC_SETS   4096
+#define MAX_DESC_SETS   8192
 #define DESC_CACHE      (1 << 13)
 #define RING_BYTES      (32u * 1024 * 1024)
 #define BLOCK_BYTES     (128u * 1024 * 1024)
@@ -175,6 +175,10 @@ typedef struct vkr_frame
    VkDeviceSize    ring_at;
    VkDescriptorPool dpool;
    unsigned        n_sets;
+   /* the sets made from dpool, kept across frames: what an entry names
+    * is found again while its images keep their generation */
+   desc_entry     *desc_cache;
+   uint32_t        set_stamp;
    uint32_t        last_serial;
    vkr_garbage     garbage[MAX_GARBAGE];
    unsigned        n_garbage;
@@ -810,9 +814,14 @@ static void frame_begin(vkr_renderer *r)
       retire(r, f, i);
    f->n_garbage = 0;
    F(ResetCommandPool)(r->device, f->pool, 0);
-   F(ResetDescriptorPool)(r->device, f->dpool, 0);
+   /* sets stay made while half the pool is left for new ones */
+   if (f->n_sets > MAX_DESC_SETS / 2)
+   {
+      F(ResetDescriptorPool)(r->device, f->dpool, 0);
+      f->n_sets = 0;
+      f->set_stamp++;
+   }
    f->n_cmd = 0;
-   f->n_sets = 0;
    f->ring_at = 0;
    r->desc_stamp++;
    r->f = f;
@@ -1301,6 +1310,17 @@ void vkr_on_shape_made(vkr_renderer *r, vkr_shape_made_t cb, void *ctx)
    r->shape_made_ctx = ctx;
 }
 
+/* The sets kept name images by handle and generation; a generation come
+ * round again could name an image gone, so none are found again. */
+static void image_regen(vkr_renderer *r, vkr_image *i)
+{
+   unsigned f;
+   if (++i->gen)
+      return;
+   for (f = 0; f < r->n_frames; f++)
+      r->frames[f].set_stamp++;
+}
+
 unsigned vkr_texture_new(vkr_renderer *r)
 {
    unsigned h;
@@ -1311,7 +1331,7 @@ unsigned vkr_texture_new(vkr_renderer *r)
    i = &r->images[h];
    i->live = 1;
    i->attached = 0;
-   i->gen++;
+   image_regen(r, i);
    i->sampler = VK_NULL_HANDLE;
    i->mag = i->min = i->mip = VKR_FILTER_NEAREST;
    i->wrap_s = i->wrap_t = VKR_WRAP_CLAMP;
@@ -1404,7 +1424,7 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
    {
       destroy_image_now(r, i);
       /* descriptor sets made for the image it had are not found again */
-      i->gen++;
+      image_regen(r, i);
       if (!image_create(r, i, fmt, samples, w, hgt, levels ? levels : 1))
          return;
    }
@@ -1575,6 +1595,7 @@ void vkr_texture_params(vkr_renderer *r, unsigned h, int mag, int min, int mip_l
       int wrap_s, int wrap_t, float max_lod, float anisotropy)
 {
    vkr_image *i;
+   VkSampler s;
    if (!h || h >= MAX_IMAGES)
       return;
    i = &r->images[h];
@@ -1592,8 +1613,13 @@ void vkr_texture_params(vkr_renderer *r, unsigned h, int mag, int min, int mip_l
       i->max_lod = max_lod;
    if (anisotropy >= 0.f)
       i->aniso = anisotropy;
-   i->sampler = get_sampler(r, i->mag, i->min, i->mip, i->wrap_s, i->wrap_t, i->max_lod, i->aniso);
-   i->gen++;
+   s = get_sampler(r, i->mag, i->min, i->mip, i->wrap_s, i->wrap_t, i->max_lod, i->aniso);
+   /* the same sampler: the sets made with it are still right */
+   if (s != i->sampler)
+   {
+      i->sampler = s;
+      image_regen(r, i);
+   }
 }
 
 void vkr_bind(vkr_renderer *r, unsigned unit, unsigned h)
@@ -2626,8 +2652,8 @@ static VkDescriptorSet descriptors(vkr_renderer *r)
    }
    for (i = 0; i < 16; i++)
    {
-      desc_entry *c = &r->desc_cache[(hash + i) & (DESC_CACHE - 1)];
-      if (c->stamp != r->desc_stamp)
+      desc_entry *c = &f->desc_cache[(hash + i) & (DESC_CACHE - 1)];
+      if (c->stamp != f->set_stamp)
       {
          e = c;
          break;
@@ -2645,7 +2671,7 @@ static VkDescriptorSet descriptors(vkr_renderer *r)
       wait_serial(r, last);
       F(ResetDescriptorPool)(r->device, f->dpool, 0);
       f->n_sets = 0;
-      r->desc_stamp++;
+      f->set_stamp++;
       e = NULL;
    }
 
@@ -2723,7 +2749,7 @@ static VkDescriptorSet descriptors(vkr_renderer *r)
    {
       memcpy(e->key, key, sizeof(key));
       e->set = set;
-      e->stamp = r->desc_stamp;
+      e->stamp = f->set_stamp;
    }
    return set;
 }
@@ -4670,11 +4696,10 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    r->fbc = (vkr_fbc*)calloc(MAX_FB_CACHE, sizeof(vkr_fbc));
    r->stock = (vkr_stock*)calloc(MAX_STOCK, sizeof(vkr_stock));
    r->pipes = (pipe_entry*)calloc(MAX_PIPELINES, sizeof(pipe_entry));
-   r->desc_cache = (desc_entry*)calloc(DESC_CACHE, sizeof(desc_entry));
    r->jobs = (pipe_job*)calloc(MAX_JOBS, sizeof(pipe_job));
    r->programs = (vkr_program*)calloc(MAX_PROGRAMS, sizeof(vkr_program));
    r->spans = (vkr_span*)malloc((size_t)MAX_BLOCKS * MAX_SPANS * sizeof(vkr_span));
-   if (!r->spans || !r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->fbc || !r->stock || !r->pipes || !r->desc_cache || !r->jobs || !r->programs)
+   if (!r->spans || !r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->fbc || !r->stock || !r->pipes || !r->jobs || !r->programs)
       goto fail;
    for (i = MAX_IMAGES - 1; i > 0; i--)
       r->image_free[r->n_image_free++] = i;
@@ -4697,6 +4722,15 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    r->n_frames = vk->get_sync_index_mask(vk->handle) + 1;
    if (r->n_frames > MAX_FRAMES)
       r->n_frames = MAX_FRAMES;
+   r->desc_cache = (desc_entry*)calloc((size_t)DESC_CACHE * r->n_frames, sizeof(desc_entry));
+   if (!r->desc_cache)
+      goto fail;
+   for (i = 0; i < r->n_frames; i++)
+   {
+      r->frames[i].desc_cache = r->desc_cache + (size_t)DESC_CACHE * i;
+      /* the cache's zeroed stamps are not this one */
+      r->frames[i].set_stamp = 1;
+   }
    /* GL's defaults, which GLideN64 relies on until it sets its own */
    r->enable[VKR_CAP_SCISSOR] = 0;
    r->scissor.extent.width = 32767;
