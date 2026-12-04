@@ -1350,10 +1350,12 @@ static void reset_upscaler_options(void)
 }
 #endif
 
-static void emu_step_initialize(void)
+/* The machine set up and its first EXECUTE run, the plugins' RomOpen with
+ * it: false where that was done before */
+static bool emu_step_initialize(void)
 {
    if (emu_initialized)
-      return;
+      return false;
 
    emu_initialized = true;
 
@@ -1394,20 +1396,23 @@ static void emu_step_initialize(void)
       log_cb(RETRO_LOG_INFO, "EmuThread: M64CMD_EXECUTE.\n");
 
    CoreDoCommand(M64CMD_EXECUTE, 0, NULL);
+   return true;
 }
 
 extern void gliden64RomOpen();
 extern void gliden64RomClosed();
-static void EmuThreadInit(void);
+static bool EmuThreadInit(void);
 void reinit_gfx_plugin(void)
 {
+    /* the plugins just opened by the machine's set up */
+    bool opened = false;
     if(first_context_reset)
     {
         first_context_reset = false;
         /* Runs emu_step_initialize before the plugin RomOpen calls below:
          * GLideN64's RomOpen dereferences core state (RSP, memory) that
          * only exists after initialization. */
-        EmuThreadInit();
+        opened = EmuThreadInit();
     }
 
     switch (gfx_plugin)
@@ -1424,8 +1429,13 @@ void reinit_gfx_plugin(void)
           break;
        case GFX_GLIDEN64:
 #ifdef HAVE_GLIDEN64
-          gliden64RomClosed();
-          gliden64RomOpen();
+          /* opened at the set up a moment ago: not closed and opened
+           * again, its load-time work done twice */
+          if (!opened)
+          {
+             gliden64RomClosed();
+             gliden64RomOpen();
+          }
 #endif
           break;
        case GFX_RICE:
@@ -1479,19 +1489,21 @@ void deinit_gfx_plugin(void)
     }
 }
 
-static void EmuThreadInit(void)
+static bool EmuThreadInit(void)
 {
+    bool ran;
     /* May be reached twice: from the first context_reset (GL plugins) and
      * from the first retro_run (angrylion/parallel have no context reset).
      * Only the first call may initialize. */
     if (!initializing)
-        return;
+        return false;
 
-    emu_step_initialize();
+    ran = emu_step_initialize();
 
     initializing = false;
 
     main_pre_run();
+    return ran;
 }
 
 static void EmuThreadStep(void)
