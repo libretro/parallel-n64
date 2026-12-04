@@ -142,15 +142,18 @@ const vkr_caps *vkr_get_caps(const vkr_renderer *_r) { (void)_r; return &caps; }
 void vkr_set_window(vkr_renderer *_r, unsigned _w, unsigned _h) { (void)_r; say("window:%u:%u", _w, _h); }
 void vkr_reserve(vkr_renderer *_r, uint64_t _t, uint64_t _c, uint64_t _d)
 { (void)_r; say("reserve:%lu:%lu:%lu", (unsigned long)_t, (unsigned long)_c, (unsigned long)_d); }
-/* images stocked: how many calls, how many images, and the 32x32 RGBA8 ones */
-static unsigned stockCalls, stockImages, stock32;
-void vkr_texture_stock(vkr_renderer *_r, int _fmt, unsigned _w, unsigned _h, unsigned _count)
+/* images stocked: how many calls, how many images, the 32x32 RGBA8 ones and
+ * the screen's frame buffer ones */
+static unsigned stockCalls, stockImages, stock32, stockScreen;
+void vkr_texture_stock(vkr_renderer *_r, int _fmt, unsigned _samples, unsigned _w, unsigned _h, unsigned _count)
 {
 	(void)_r;
 	stockCalls++;
 	stockImages += _count;
 	if (_fmt == VKR_FMT_RGBA8 && _w == 32 && _h == 32)
 		stock32 += _count;
+	if (_w == 800 && _h == 600 && (_fmt == VKR_FMT_RGBA8 || _fmt == VKR_FMT_DEPTH))
+		stockScreen += _samples == 4 ? _count : _samples == 1 ? _count << 8 : 1u << 16;
 }
 void vkr_present(vkr_renderer *_r) { (void)_r; say("present"); }
 void vkr_presented_size(const vkr_renderer *_r, unsigned *_w, unsigned *_h) { (void)_r; *_w = 11; *_h = 22; }
@@ -548,7 +551,7 @@ static void *ctx;
 static void start(void)
 {
 	clear_log();
-	stockCalls = stockImages = stock32 = 0;
+	stockCalls = stockImages = stock32 = stockScreen = 0;
 	ops = gli_vk_context_ops();
 	ctx = gli_vk_context_new();
 	ops->init(ctx);
@@ -592,8 +595,10 @@ static void test_create(void)
 	check(has("create window:800:600") && !has("upscaler-init"), "the window sized; no upscaler not offered");
 	/* 800x600, four samples and one resolved, four bytes each, four buffers */
 	check(has("window:800:600 reserve:0:38400000:38400000"), "memory reserved after: no budget, no textures' share");
-	check(stockCalls == 30 && stockImages == 504 && stock32 == 64,
+	check(stockCalls == 34 && stockImages == 508 && stock32 == 64,
 		"the texture cache's common shapes stocked at load, in its three formats");
+	/* two of four samples, two single-sampled they are resolved into */
+	check(stockScreen == 0x202, "the main frame buffer's colour and depth stocked at load, of the screen's size, multisampled and not");
 	stop();
 	caps.memory_budget = (u64)1 << 30;
 	start();

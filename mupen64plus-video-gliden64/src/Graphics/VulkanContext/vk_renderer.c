@@ -104,10 +104,11 @@ typedef struct vkr_image
    float       max_lod, aniso;
 } vkr_image;
 
-/* A small single-sampled colour image made and kept for the next texture
- * of its shape: made at load for the shapes the texture cache takes most
- * (vkr_texture_stock), or given back by a texture let go or reshaped.
- * Taking one makes no GPU object mid-game; past the stock one is made. */
+/* An image made and kept for the next texture of its shape: made at load
+ * for the shapes the texture cache takes most and for the screen's frame
+ * buffers (vkr_texture_stock), or a small single-sampled colour one given
+ * back by a texture let go or reshaped. Taking one makes no GPU object
+ * mid-game; past the stock one is made. */
 typedef struct vkr_stock
 {
    VkImage       image;
@@ -116,7 +117,7 @@ typedef struct vkr_stock
    vkr_alloc     alloc;
    uint32_t      used_serial;
    uint16_t      w, h;
-   uint8_t       levels;
+   uint8_t       levels, samples;
    int           fmt;
 } vkr_stock;
 
@@ -965,12 +966,12 @@ static void forget_framebuffers_of(vkr_renderer *r, const vkr_image *i)
          fbc_drop(r, &r->fbc[e]);
 }
 
-/* Kept in the stock where it is of a kind kept and there is room */
-static int stock_put(vkr_renderer *r, const vkr_image *i)
+/* Kept in the stock where there is room */
+static int stock_keep(vkr_renderer *r, const vkr_image *i)
 {
    vkr_stock *s;
-   if (i->image == VK_NULL_HANDLE || i->view == VK_NULL_HANDLE || i->is_depth || i->samples != 1
-         || i->alloc.block < 0 || (unsigned)i->w * i->h > STOCK_TEXELS || r->n_stock >= MAX_STOCK)
+   if (i->image == VK_NULL_HANDLE || i->view == VK_NULL_HANDLE || i->alloc.block < 0
+         || r->n_stock >= MAX_STOCK)
       return 0;
    s = &r->stock[r->n_stock++];
    s->image = i->image;
@@ -981,8 +982,18 @@ static int stock_put(vkr_renderer *r, const vkr_image *i)
    s->w = i->w;
    s->h = i->h;
    s->levels = i->levels;
+   s->samples = i->samples;
    s->fmt = i->fmt;
    return 1;
+}
+
+/* One let go kept where it is small single-sampled colour: a frame
+ * buffer's is not hoarded */
+static int stock_put(vkr_renderer *r, const vkr_image *i)
+{
+   if (i->is_depth || i->samples != 1 || (unsigned)i->w * i->h > STOCK_TEXELS)
+      return 0;
+   return stock_keep(r, i);
 }
 
 static void destroy_image_now(vkr_renderer *r, vkr_image *i)
@@ -1154,39 +1165,40 @@ static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples
       unsigned w, unsigned h, unsigned levels)
 {
    unsigned k;
-   if (samples <= 1 && fmt != VKR_FMT_DEPTH)
-      for (k = 0; k < r->n_stock; k++)
+   if (!samples)
+      samples = 1;
+   for (k = 0; k < r->n_stock; k++)
+   {
+      const vkr_stock *s = &r->stock[k];
+      VkCommandBuffer cmd;
+      if (s->fmt != fmt || s->w != w || s->h != h || s->levels != levels || s->samples != samples)
+         continue;
+      i->image = s->image;
+      i->view = s->view;
+      i->alloc = s->alloc;
+      i->layout = s->layout;
+      i->used_serial = s->used_serial;
+      i->format = to_vk_format(r, fmt);
+      i->w = (uint16_t)w;
+      i->h = (uint16_t)h;
+      i->samples = s->samples;
+      i->levels = (uint8_t)levels;
+      i->is_depth = (uint8_t)(fmt == VKR_FMT_DEPTH);
+      i->fmt = fmt;
+      r->stock[k] = r->stock[--r->n_stock];
+      /* read by what is being recorded under the texture it was: the
+       * zeroing goes after that, else ahead of it */
+      frame_begin(r);
+      if (i->used_serial == r->serial)
       {
-         const vkr_stock *s = &r->stock[k];
-         VkCommandBuffer cmd;
-         if (s->fmt != fmt || s->w != w || s->h != h || s->levels != levels)
-            continue;
-         i->image = s->image;
-         i->view = s->view;
-         i->alloc = s->alloc;
-         i->layout = s->layout;
-         i->used_serial = s->used_serial;
-         i->format = to_vk_format(r, fmt);
-         i->w = (uint16_t)w;
-         i->h = (uint16_t)h;
-         i->samples = 1;
-         i->levels = (uint8_t)levels;
-         i->is_depth = 0;
-         i->fmt = fmt;
-         r->stock[k] = r->stock[--r->n_stock];
-         /* read by what is being recorded under the texture it was: the
-          * zeroing goes after that, else ahead of it */
-         frame_begin(r);
-         if (i->used_serial == r->serial)
-         {
-            end_pass(r);
-            cmd = r->cmd;
-         }
-         else
-            cmd = xfer_cmd(r);
-         image_zero(r, i, cmd);
-         return 1;
+         end_pass(r);
+         cmd = r->cmd;
       }
+      else
+         cmd = xfer_cmd(r);
+      image_zero(r, i, cmd);
+      return 1;
+   }
    return image_make(r, i, fmt, samples, w, h, levels);
 }
 
@@ -1301,20 +1313,23 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
       upload(r, i, level, 0, 0, w, hgt, data, data_bytes);
 }
 
-void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned w, unsigned h, unsigned count)
+void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, unsigned h, unsigned count)
 {
    vkr_image i;
    unsigned k;
+   /* as vkr_texture_init takes it */
+   samples = samples > 1 && r->cfg.msaa > 1 ? (unsigned)r->cfg.msaa : 1;
    /* made again on a context reset: only what is not there */
    for (k = 0; k < r->n_stock && count != 0; k++)
-      if (r->stock[k].fmt == fmt && r->stock[k].w == w && r->stock[k].h == h && r->stock[k].levels == 1)
+      if (r->stock[k].fmt == fmt && r->stock[k].w == w && r->stock[k].h == h && r->stock[k].levels == 1
+            && r->stock[k].samples == samples)
          count--;
    for (k = 0; k < count; k++)
    {
       memset(&i, 0, sizeof(i));
-      if (!image_make(r, &i, fmt, 1, w, h, 1))
+      if (!image_make(r, &i, fmt, samples, w, h, 1))
          return;
-      if (!stock_put(r, &i))
+      if (!stock_keep(r, &i))
       {
          trash(r, G_VIEW, (uint64_t)(uintptr_t)i.view, NULL);
          trash(r, G_IMAGE, (uint64_t)(uintptr_t)i.image, &i.alloc);

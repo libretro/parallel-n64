@@ -57,10 +57,14 @@ Not there yet, in GLideN64. These are debts, not precedent:
    colour or depth buffer's texture of a shape let go before takes that one's
    storage (`gli_textures_fb_storage`), detached from every frame buffer it
    was attached to when let go and cleared as new storage is; one of a new
-   shape, a renderbuffer, and the FBOs are still made. On Vulkan an FBO is a
-   slot in a fixed table, and the framebuffer built for a pair of images is
-   kept for them (`vkr_fbc`), so a frame buffer handed images let go finds
-   theirs already built; a pair not seen before is still built.
+   shape, a renderbuffer, and the FBOs are still made. On Vulkan the main
+   frame buffer's colour and depth images, of the screen's size (and the
+   single-sampled ones it resolves into, with multisampling), are made at
+   load and taken from the stock (`vkr_texture_stock`); other shapes are
+   still made. An FBO is a slot in a fixed table, and the framebuffer built
+   for a pair of images is kept for them (`vkr_fbc`), so a frame buffer
+   handed images let go finds theirs already built; a pair not seen before,
+   the main frame buffer's first among them, is still built.
 2. The texture cache's entries are a pool made at load, but a slot's GPU
    texture is made on its first use and its storage made again for each
    texture of another shape loaded into it (`Textures.c`). On Vulkan,

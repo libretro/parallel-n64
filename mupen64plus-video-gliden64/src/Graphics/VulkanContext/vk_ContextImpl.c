@@ -476,7 +476,23 @@ static void stock_textures(void)
 	u32 f, k;
 	for (f = 0; f < sizeof(formats) / sizeof(formats[0]); ++f)
 		for (k = 0; k < sizeof(shapes) / sizeof(shapes[0]); ++k)
-			vkr_texture_stock(g_r, formats[f], shapes[k][0], shapes[k][1], shapes[k][2]);
+			vkr_texture_stock(g_r, formats[f], 1, shapes[k][0], shapes[k][1], shapes[k][2]);
+}
+
+/* The main frame buffer's colour and depth images, of the screen's size, made
+ * at load: the frame buffer the game first draws to takes them rather than
+ * images made mid-game; with multisampling, the single-sampled ones it is
+ * resolved and its depth copied into too. From the buffers' memory reserved. */
+static void stock_frame_buffer(void)
+{
+	const u32 samples = config.video.multisampling > 1 ? config.video.multisampling : 1;
+	vkr_texture_stock(g_r, VKR_FMT_RGBA8, samples, g_window.screenWidth, g_window.screenHeight, 1);
+	vkr_texture_stock(g_r, VKR_FMT_DEPTH, samples, g_window.screenWidth, g_window.screenHeight, 1);
+	if (samples > 1)
+	{
+		vkr_texture_stock(g_r, VKR_FMT_RGBA8, 1, g_window.screenWidth, g_window.screenHeight, 1);
+		vkr_texture_stock(g_r, VKR_FMT_DEPTH, 1, g_window.screenWidth, g_window.screenHeight, 1);
+	}
 }
 
 /* the device memory the game will hold, made now rather than mid-game */
@@ -492,6 +508,7 @@ static void reserve_memory(void)
 		textures = TEXTURES_RESERVED;
 	vkr_reserve(g_r, textures, buffers, buffers);
 	stock_textures();
+	stock_frame_buffer();
 }
 
 /* before: every game's keys in a journal, its pipeline cache beside it;
