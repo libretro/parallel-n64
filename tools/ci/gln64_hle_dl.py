@@ -22,7 +22,10 @@ square and 16-bit texels through the palette):
   * a frontend on Vulkan, which refuses OpenGL, loads glN64 with its API
     option left out or set to OpenGL, on Vulkan, drawing the frame it
     draws asked for Vulkan. Before, glN64 named in the options was not the
-    plugin that loaded: another drew in its place.
+    plugin that loaded: another drew in its place;
+  * on Vulkan under synchronization validation, no error or hazard. Before,
+    a copy into an image already a copy's destination did not wait for the
+    one that wrote it last.
 
   gln64_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk
 """
@@ -115,6 +118,12 @@ def main():
                         ok = ok and ran == want
                     check(ok, "two: on Vulkan, %s" % label)
             if name == "plain":
+                found = g.hazards(vk, core, rom, tmp, "gln64", VK_OPT)
+                if found is None:
+                    print("plain: on Vulkan, validation skipped: the Khronos validation layer is not installed")
+                else:
+                    check(not found, "plain: on Vulkan, no validation error or hazard%s" %
+                          "".join(" %s:%d" % kv for kv in sorted(found.items())))
                 want = g.run(vk, core, rom, tmp, "opengl", "gln64", "opengl", None, options=VK_OPT)
                 for label, opt in (("its API option left out", ()),
                                    ("its API option OpenGL", ("parallel-n64-gln64-API=opengl",))):

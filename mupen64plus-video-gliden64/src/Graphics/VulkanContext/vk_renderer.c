@@ -3247,6 +3247,16 @@ static void blit_clip(unsigned w, unsigned h, int *sx0, int *sy0, int *sx1, int 
    blit_clip_axis((int)h, sy0, sy1, dy0, dy1);
 }
 
+/* A copy's destination. Already one, it waits for the copy, upload or
+ * clear that wrote it last: GL runs them one after the other. */
+static void transfer_dst(vkr_renderer *r, vkr_image *i)
+{
+   if (i->layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+      image_barrier(r, r->cmd, i->image, aspect_of(i), i->layout, i->layout);
+   else
+      ensure_layout(r, i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+}
+
 int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
       int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1,
       int color, int depth, int linear)
@@ -3292,11 +3302,7 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
          return 0;
       ensure_layout(r, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
       src->used_serial = r->serial;
-      if (dst->layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-      {
-         image_barrier(r, r->cmd, dst->image, VK_IMAGE_ASPECT_COLOR_BIT, dst->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-         dst->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-      }
+      transfer_dst(r, dst);
       dst->used_serial = r->serial;
       if (window)
          r->f->win_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -3349,7 +3355,7 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
       }
       blit_clip(src->w, src->h, &sx0, &sy0, &sx1, &sy1, &dx0, &dy0, &dx1, &dy1);
       ensure_layout(r, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-      ensure_layout(r, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+      transfer_dst(r, dst);
       src->used_serial = r->serial;
       dst->used_serial = r->serial;
       memset(&b, 0, sizeof(b));

@@ -37,7 +37,9 @@ which waits for those asked for ahead, draws every one through its own
 from the first frame (strict "own" aborts otherwise), and a first session
 cannot. A frontend on Vulkan, which refuses OpenGL, loads Rice with its API
 option left out or set to OpenGL, on Vulkan, drawing the frame it draws
-asked for Vulkan.
+asked for Vulkan. On Vulkan under synchronization validation, the plain
+cartridge brings no error or hazard (before, a copy into an image already
+a copy's destination did not wait for the one that wrote it last).
 
   rice_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk]
 """
@@ -160,6 +162,12 @@ def main():
             if name == "two" and vk:
                 next_session(rom)
             if name == "plain" and vk:
+                found = g.hazards(vk, core, rom, tmp, "rice", RICE_VK)
+                if found is None:
+                    print("plain: on Vulkan, validation skipped: the Khronos validation layer is not installed")
+                else:
+                    check(not found, "plain: on Vulkan, no validation error or hazard%s" %
+                          "".join(" %s:%d" % kv for kv in sorted(found.items())))
                 want = g.run(vk, core, rom, tmp, "opengl", "rice", "opengl", None,
                              options=("parallel-n64-rice-API=vulkan",))
                 for label, opt in (("its API option left out", ()), ("its API option OpenGL", ("parallel-n64-rice-API=opengl",))):

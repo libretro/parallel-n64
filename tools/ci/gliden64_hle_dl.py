@@ -53,7 +53,7 @@ next session's load, its draws through their own shaders from the first.
 
   gliden64_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--glide64]
 """
-import argparse, os, struct, subprocess, sys, tempfile
+import argparse, os, re, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gliden64_ubershader import mips  # noqa: E402
@@ -318,6 +318,30 @@ def run(host, core, rom, tmp, api, plugin="gliden64", glide64_api="opengl", env_
         raise RuntimeError("%s presented nothing" % rom)
     with open(os.path.join(dump, raws[-1]), "rb") as f:
         return f.read()
+
+
+def hazards(host, core, rom, tmp, plugin, options=()):
+    """@plugin on Vulkan under the Khronos validation layer with synchronization
+    validation: the errors and hazards it reports, by name; None without the
+    layer."""
+    layers = [d for d in os.environ.get("VK_LAYER_PATH", "").split(os.pathsep) if d]
+    layers += ["/usr/share/vulkan/explicit_layer.d", "/usr/local/share/vulkan/explicit_layer.d", "/etc/vulkan/explicit_layer.d"]
+    if not any(os.path.isdir(d) and any("khronos_validation" in f.lower() for f in os.listdir(d)) for d in layers):
+        return None
+    env = dict(os.environ, EGL_PLATFORM="surfaceless", LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"),
+               VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation",
+               VK_LAYER_ENABLES="VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT",
+               VK_KHRONOS_VALIDATION_DEBUG_ACTION="VK_DBG_LAYER_ACTION_LOG_MSG",
+               VK_KHRONOS_VALIDATION_REPORT_FLAGS="error,warn")
+    p = subprocess.run([host, core, rom, str(FRAMES)] + OPTIONS + ["parallel-n64-gliden64-API=opengl",
+                       "parallel-n64-gfxplugin=" + plugin] + list(options),
+                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    found = {}
+    for m in re.findall(r"(VUID-[A-Za-z0-9_-]+|SYNC-HAZARD-[A-Z-]+)", p.stdout.decode("utf-8", "replace")):
+        found[m] = found.get(m, 0) + 1
+    if p.returncode != 0:
+        found["exit %d" % p.returncode] = 1
+    return found
 
 
 def pixel(frame, x, y):
