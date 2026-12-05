@@ -29,6 +29,9 @@ static unsigned up_factor;
 /* the frames the factor was chosen for */
 static unsigned up_native_width;
 static unsigned up_native_height;
+/* the window's size as asked for here; zero when it is the screen's */
+static unsigned up_window_width;
+static unsigned up_window_height;
 
 /* the options it overrides while it draws, as the user has them */
 static struct
@@ -166,17 +169,27 @@ bool gliden64_upscaler_poll(void)
 
    if (on)
    {
+      unsigned width, height;
       if (     !up_on || factor != up_factor
             || VI.width != up_native_width || VI.height != up_native_height)
-         resize = true;
+         up_reset_pending = true;
       up_factor        = factor;
       up_native_width  = VI.width;
       up_native_height = VI.height;
+      width            = up_native_width * up_factor;
+      height           = up_native_height * up_factor;
       if (upscaler_override())
+         resize = true;
+      /* The window is made again for another size only. The size it has,
+       * through another factor (320x240 by 8, then 640x480 by 4), is the
+       * VI's own change: what is drawn is scaled to it, nothing made again. */
+      if (!up_on || width != up_window_width || height != up_window_height)
          resize = true;
       if (resize)
       {
-         gli_window_set_size_now(up_native_width * up_factor, up_native_height * up_factor);
+         gli_window_set_size_now(width, height);
+         up_window_width  = width;
+         up_window_height = height;
          up_reset_pending = true;
       }
    }
@@ -184,7 +197,9 @@ bool gliden64_upscaler_poll(void)
    {
       upscaler_restore();
       gli_window_set_size_now(screen_width, screen_height);
-      up_shown.valid = false;
+      up_window_width  = 0;
+      up_window_height = 0;
+      up_shown.valid   = false;
    }
    up_on = on;
 
@@ -213,6 +228,8 @@ void gliden64_upscaler_close(void)
    up_factor        = 0;
    up_native_width  = 0;
    up_native_height = 0;
+   up_window_width  = 0;
+   up_window_height = 0;
    up_reset_pending = true;
    up_color.valid   = false;
    up_shown.valid   = false;

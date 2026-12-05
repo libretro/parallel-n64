@@ -764,9 +764,12 @@ static void trash(vkr_renderer *r, int kind, uint64_t handle, const vkr_alloc *a
       f = &r->frames[0];
    if (f->n_garbage >= MAX_GARBAGE)
    {
-      /* the list is full: what it holds retires now, once the GPU is done */
+      /* the list is full: what it holds retires now, once the GPU is done
+       * (the queue is the frontend's too: not waited for while it submits) */
       unsigned i;
+      r->vk->lock_queue(r->vk->handle);
       F(DeviceWaitIdle)(r->device);
+      r->vk->unlock_queue(r->vk->handle);
       for (i = 0; i < f->n_garbage; i++)
          retire(r, f, i);
       f->n_garbage = 0;

@@ -208,12 +208,14 @@ def palette_colour(i, k):
 
 
 def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None, cull=False, prim=False, two=False,
-              ia=False, shape=None, tlut=False):
+              ia=False, shape=None, tlut=False, vi=None):
     """@areas: what to put in RDRAM in place of this file's own, by address.
     @step: (address, value), the value added to the word there before each
     frame's task. @shape: (w, h), a texture of that size, its texels each
-    their own colour, spread over each quad."""
-    t0, t1, t2, t3 = 8, 9, 10, 11
+    their own colour, spread over each quad. @vi: [(frame, [(offset,
+    value), ...]), ...], VI registers written before that frame's task, as
+    a game changing its video mode."""
+    t0, t1, t2, t3, t4, t5 = 8, 9, 10, 11, 12, 13
     lui = lambda rt, imm: mips(0x0f, 0, rt, imm)
     ori = lambda rt, rs, imm: mips(0x0d, rs, rt, imm)
     sw = lambda rt, off, base: mips(0x2b, base, rt, off)
@@ -271,8 +273,17 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
     for k, v in enumerate(task):
         prog += li(t1, v) + [sw(t1, 4 * k, t0)]
     prog += li(t0, 0xA4040010) + li(t2, 0xA4400010)
+    if vi:
+        prog += [ori(t4, 0, 0)]
     start = len(prog)
     prog += [lw(t1, 0, t2), ori(t3, 0, 0x200), bne(t1, t3, -3), 0]
+    if vi:
+        prog += [mips(0x09, t4, t4, 1)]                                              # addiu t4, t4, 1
+    for at, registers in vi or ():
+        body = [lui(t5, 0xA440)]
+        for off, v in registers:
+            body += li(t1, v) + [sw(t1, off, t5)]
+        prog += [ori(t3, 0, at), bne(t4, t3, len(body) + 1), 0] + body
     if step:
         # (t0 and t2 are the loop's: the word through t3)
         prog += li(t3, 0xA0000000 | step[0]) + [lw(t1, 0, t3)]

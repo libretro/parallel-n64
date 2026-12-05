@@ -204,8 +204,25 @@ static void vk_set_image(void *h, const struct retro_vulkan_image *image, uint32
     vk_img_nsems = n > 16 ? 16 : n;
     if (vk_img_nsems) memcpy(vk_img_sems, sems, vk_img_nsems * sizeof *sems);
 }
-static uint32_t vk_get_sync_index(void *h) { (void)h; return 0; }
-static uint32_t vk_get_sync_index_mask(void *h) { (void)h; return 1; }
+/* LRHOST_SYNC_SLOTS="n[,first]": as a frontend with n swapchain images that
+ * waits for nothing between frames. The sync index goes round n slots, from
+ * @first; wait_sync_index returns at once, and no frame is read back (each
+ * counts as a duplicate), so nothing here waits for the GPU. What the core
+ * destroys while the frame before may still be running, the validation
+ * layer then reports. For a core that submits its own commands. */
+static unsigned vk_slots, vk_slot;
+static void vk_slots_init(void)
+{
+    unsigned n = 0, first = 0;
+    const char *e = getenv("LRHOST_SYNC_SLOTS");
+    if (e && sscanf(e, "%u,%u", &n, &first) >= 1 && n >= 2 && n <= 8)
+    {
+        vk_slots = n;
+        vk_slot = first % n;
+    }
+}
+static uint32_t vk_get_sync_index(void *h) { (void)h; return vk_slot; }
+static uint32_t vk_get_sync_index_mask(void *h) { (void)h; return vk_slots ? (1u << vk_slots) - 1 : 1; }
 static void vk_set_command_buffers(void *h, uint32_t n, const VkCommandBuffer *cmds)
 {
     (void)h; vk_core_ncmds = n > 16 ? 16 : n;
@@ -214,6 +231,7 @@ static void vk_set_command_buffers(void *h, uint32_t n, const VkCommandBuffer *c
 static void vk_wait_sync_index(void *h)
 {
     (void)h;
+    if (vk_slots) return;
     pthread_mutex_lock(&vk_queue_lock);
     p_vkQueueWaitIdle(vk_ctx.queue);
     pthread_mutex_unlock(&vk_queue_lock);
@@ -303,6 +321,7 @@ static int vk_init(void)
     vk_iface.queue = vk_ctx.queue;
     vk_iface.queue_index = vk_ctx.queue_family_index;
     vk_iface.set_image = vk_set_image;
+    vk_slots_init();
     vk_iface.get_sync_index = vk_get_sync_index;
     vk_iface.get_sync_index_mask = vk_get_sync_index_mask;
     vk_iface.set_command_buffers = vk_set_command_buffers;
@@ -352,6 +371,12 @@ static const uint32_t *vk_read_frame(unsigned w, unsigned h)
     VkImage image = vk_img.create_info.image;
     VkDeviceSize size = (VkDeviceSize)w * h * 4;
 
+    if (vk_slots)
+    {
+        vk_slot = (vk_slot + 1) % vk_slots;
+        vk_core_ncmds = 0; vk_img_nsems = 0; vk_signal_sem = VK_NULL_HANDLE;
+        return NULL;
+    }
     if (!image || !vk_ensure_readback(size)) return NULL;
 
     p_vkResetCommandBuffer(vk_cmd, 0);

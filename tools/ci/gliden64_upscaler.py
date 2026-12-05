@@ -29,6 +29,13 @@ The moving cartridge also runs under the Khronos validation layer, with
 synchronization validation, where that is installed: the pass that draws
 the inputs must bring no validation error and no hazard.
 
+A game changes its video mode mid-run, from 320x240 to 640x480, under a
+request for 640x480 frames and no larger: the frames are of the size they
+were, through another factor (2, then 1), and every one of them must come
+with its inputs. Before, the window was made again for the size it had,
+every program deleted and the pipeline worker waited for mid-game, and the
+frame of the change was not shown.
+
 A request no whole factor of the N64's frame fits (900 to 1100 wide: 640
 is too small, 1280 too large) must leave the frames as they are without
 one, and without inputs.
@@ -81,7 +88,7 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving):
+def cartridge(path, moving, vi=None):
     areas = {hle.DL: display_list()}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
@@ -101,7 +108,7 @@ def cartridge(path, moving):
         areas[hle.VTX] = b"".join(vertex(x, y, 0) for (x, y) in ((-96, -50), (-16, -50), (-16, 53), (-96, 53)))
         areas[hle.MTX] = (hle.matrix([[1 / 128.0, 0, 0, 0], [0, 1 / 128.0, 0, 0], [0, 0, 0.5, 0], [0, 0, 0, 1]]) +
                           hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0.2, 0.6, 0, 1]]))
-        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas)
+        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas, vi=vi)
 
 
 def run(host, core, rom, tmp, request, fb_emulation, validate=False):
@@ -212,6 +219,23 @@ def main():
                 failures += report("frame buffer emulation %s: validation" % ("on" if fb else "off"), error)
         else:
             print("validation skipped: the Khronos validation layer is not installed")
+
+        # the VI's width, and its vertical scale doubled, before frame 18's task
+        mode = os.path.join(tmp, "mode.z64")
+        cartridge(mode, False, vi=[(18, [(0x08, 640), (0x34, 0x800)])])
+        dump, log = run(host, core, mode, tmp, "640,480,160,120,640,480", True)
+        frames = upscaler_check.read_log(log)
+        error = None
+        for n in range(FIRST, LAST + 1):
+            if frames.get(n) is None:
+                error = "frame %d without inputs" % n
+                break
+            if frames[n]["size"] != (640, 480):
+                error = "frame %d of %dx%d" % ((n,) + frames[n]["size"])
+                break
+        if not error and not any(frames[n]["flags"] & 8 for n in range(FIRST, LAST + 1)):
+            error = "the mode did not change"
+        failures += report("a video mode of the window's size: inputs", error)
 
         # nothing fits: as without an upscaler
         dump, log = run(host, core, still, tmp, "1000,700,900,650,1100,750", True)
