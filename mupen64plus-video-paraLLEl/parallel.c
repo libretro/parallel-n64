@@ -443,14 +443,15 @@ bool parallel_init(const struct retro_hw_render_interface_vulkan *iface)
 	if (have_device)
 		granite_device_free(&device);
 	granite_device_init(&device);
+	/* (before the device first waits for the queue: it is the frontend's too) */
+	device.submission.queue_lock = vulkan->lock_queue;
+	device.submission.queue_unlock = vulkan->unlock_queue;
+	device.submission.queue_user = vulkan->handle;
 	granite_device_set_context(&device, &context);
 	have_device = true;
 	pipeline_files_load();
 	granite_device_init_frame_contexts(&device, num_sync_frames);
 	log_cb(RETRO_LOG_INFO, "Using %u sync frames for parallel-RDP.\n", num_sync_frames);
-	device.submission.queue_lock = vulkan->lock_queue;
-	device.submission.queue_unlock = vulkan->unlock_queue;
-	device.submission.queue_user = vulkan->handle;
 
 	aligned_rdram = (uintptr_t)gfx_info.RDRAM;
 	if (device.ext.supports_external_memory_host)

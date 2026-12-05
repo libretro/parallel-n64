@@ -151,12 +151,43 @@ static VkResult VKAPI_CALL vk_fail_am(VkDevice d, const VkMemoryAllocateInfo *in
     return vk_real_am(d, info, a, out);
 }
 
+/* The queue is the frontend's too, and waiting for the device is a use of
+ * it: a core that waits without lock_queue held races a frontend that
+ * submits on another thread. Here the run ends there. */
+static __thread int vk_queue_held;
+static PFN_vkDeviceWaitIdle vk_real_dwi;
+static PFN_vkQueueWaitIdle vk_real_qwi;
+
+static void vk_wait_checked(const char *what)
+{
+    if (vk_queue_held) return;
+    fflush(stdout);
+    fprintf(stderr, "lrhost_vk: %s without the queue lock\n", what);
+    _Exit(1);
+}
+
+static VkResult VKAPI_CALL vk_check_dwi(VkDevice d)
+{
+    vk_wait_checked("vkDeviceWaitIdle");
+    return vk_real_dwi(d);
+}
+
+static VkResult VKAPI_CALL vk_check_qwi(VkQueue q)
+{
+    vk_wait_checked("vkQueueWaitIdle");
+    return vk_real_qwi(q);
+}
+
 /* the creation functions are wrapped whichever way the core asks for them */
 static PFN_vkVoidFunction vk_count_wrap(const char *n, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
     if (vk_fail_alloc && !strcmp(n, "vkAllocateMemory"))
     { if (!vk_real_am) vk_real_am = (PFN_vkAllocateMemory)real; return (PFN_vkVoidFunction)vk_fail_am; }
+    if (!strcmp(n, "vkDeviceWaitIdle"))
+    { if (!vk_real_dwi) vk_real_dwi = (PFN_vkDeviceWaitIdle)real; return (PFN_vkVoidFunction)vk_check_dwi; }
+    if (!strcmp(n, "vkQueueWaitIdle"))
+    { if (!vk_real_qwi) vk_real_qwi = (PFN_vkQueueWaitIdle)real; return (PFN_vkVoidFunction)vk_check_qwi; }
     if (vk_count != 1) return real;
     if (!strcmp(n, "vkCreateComputePipelines"))
     { if (!vk_real_ccp) vk_real_ccp = (PFN_vkCreateComputePipelines)real; return (PFN_vkVoidFunction)vk_count_ccp; }
@@ -286,8 +317,8 @@ static void vk_wait_sync_index(void *h)
     p_vkQueueWaitIdle(vk_ctx.queue);
     pthread_mutex_unlock(&vk_queue_lock);
 }
-static void vk_lock_queue(void *h) { (void)h; pthread_mutex_lock(&vk_queue_lock); }
-static void vk_unlock_queue(void *h) { (void)h; pthread_mutex_unlock(&vk_queue_lock); }
+static void vk_lock_queue(void *h) { (void)h; pthread_mutex_lock(&vk_queue_lock); vk_queue_held++; }
+static void vk_unlock_queue(void *h) { (void)h; vk_queue_held--; pthread_mutex_unlock(&vk_queue_lock); }
 static void vk_set_signal_semaphore(void *h, VkSemaphore s) { (void)h; vk_signal_sem = s; }
 
 static PFN_vkVoidFunction vk_dev_proc(const char *n) { return p_vkGetDeviceProcAddr(vk_ctx.device, n); }
@@ -398,8 +429,8 @@ static int vk_init(void)
 #endif
     vk_count = getenv("LRHOST_COUNT_PIPELINES") && atoi(getenv("LRHOST_COUNT_PIPELINES"));
     vk_fail_alloc = getenv("LRHOST_VK_FAIL_ALLOC") ? atol(getenv("LRHOST_VK_FAIL_ALLOC")) : 0;
-    /* (wrapped as the pipeline counts are, counting nothing) */
-    if (vk_fail_alloc && !vk_count) vk_count = 2;
+    /* (always wrapped, for the waits; 1 is the pipeline counts as well) */
+    if (!vk_count) vk_count = 2;
     gipa = vk_count ? vk_count_gipa : vk_gipa;
     *(void**)&p_vkCreateInstance = (void*)vk_gipa(NULL, "vkCreateInstance");
 

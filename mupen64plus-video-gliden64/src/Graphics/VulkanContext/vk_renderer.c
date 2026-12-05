@@ -4902,7 +4902,10 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       rdp_worker_free(r->worker);
    if (r->device)
    {
+      /* (the queue is the frontend's too: not waited for while it submits) */
+      r->vk->lock_queue(r->vk->handle);
       F(DeviceWaitIdle)(r->device);
+      r->vk->unlock_queue(r->vk->handle);
       if (cache)
          *cache = take_cache(r, size, changed);
    }

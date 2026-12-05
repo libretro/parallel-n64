@@ -624,11 +624,12 @@ static void test_init(void)
 	CHECK(num_created_queues == 1 && created_queues[0].queueCount == 1
 			&& context.queue_info.queues[GRANITE_QUEUE_COMPUTE] == QUEUE(0, 0)
 			&& context.queue_info.queues[GRANITE_QUEUE_TRANSFER] == QUEUE(0, 0), "one queue for all three");
-	/* given away: not destroyed */
+	/* given away: not destroyed, and not waited for (its queue is the
+	 * frontend's too, and the context has no lock for it) */
 	context.owned_device = false;
 	before = devices_destroyed;
 	granite_context_destroy(&context);
-	CHECK(devices_destroyed == before && idle_waits == 2, "a device given away is waited for and left alone");
+	CHECK(devices_destroyed == before && idle_waits == 1, "a device given away is left alone, unwaited for");
 	has_int16 = true;
 
 	/* the host memory import needs nothing but its own extension */

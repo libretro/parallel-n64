@@ -482,8 +482,12 @@ void granite_context_destroy(granite_context_t *context)
 {
 	if (context->device == VK_NULL_HANDLE)
 		return;
-	context->device_table.vkDeviceWaitIdle(context->device);
+	/* (a frontend's device is not waited for here: its queue is the
+	 * frontend's too, and what was on it the device waited for, locked) */
 	if (context->owned_device)
+	{
+		context->device_table.vkDeviceWaitIdle(context->device);
 		context->device_table.vkDestroyDevice(context->device, NULL);
+	}
 	context->device = VK_NULL_HANDLE;
 }
