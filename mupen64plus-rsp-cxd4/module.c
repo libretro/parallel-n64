@@ -228,12 +228,7 @@ EXPORT void CALL API_PREFIX(RomClosed)(void)
 
 NOINLINE void message(const char* body)
 {
-#if defined(M64P_PLUGIN_API)
     DebugMessage(M64MSG_ERROR, body);
-#else
-    printf("%s\n", body);
-#endif
-
 }
 
 #ifdef SP_EXECUTE_LOG

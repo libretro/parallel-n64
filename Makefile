@@ -989,7 +989,7 @@ ifeq ($(HAVE_SHARED_CONTEXT), 1)
    COREFLAGS += -DHAVE_SHARED_CONTEXT
 endif
 
-COREFLAGS += -D__LIBRETRO__ -DM64P_PLUGIN_API -DM64P_CORE_PROTOTYPES
+COREFLAGS += -D__LIBRETRO__ -DM64P_CORE_PROTOTYPES
 
 OBJOUT   = -o 
 LINKOUT  = -o 
@@ -1314,7 +1314,7 @@ GLITCH64_TEST_SRCS := $(VIDEODIR_GLIDE)/Glitch64/glitchmain.c $(VIDEODIR_GLIDE)/
 	$(VIDEODIR_GLIDE)/Glitch64/geometry.c $(VIDEODIR_GLIDE)/Glitch64/glitch64_textures.c $(VIDEODIR_GLIDE)/Glitch64/glitch64_vk.c \
 	$(ROOT_DIR)/libretro/glsm/glsm.c $(LIBRETRO_COMM_DIR)/gfx/gl_capabilities.c $(LIBRETRO_COMM_DIR)/glsym/rglgen.c \
 	tools/glitch64_test_stubs.c
-GLITCH64_TEST_FLAGS := -D__LIBRETRO__ -DINLINE=inline -DM64P_PLUGIN_API -DM64P_CORE_PROTOTYPES -DHAVE_GLIDE64 \
+GLITCH64_TEST_FLAGS := -D__LIBRETRO__ -DINLINE=inline -DM64P_CORE_PROTOTYPES -DHAVE_GLIDE64 \
 	-I$(VIDEODIR_GLIDE)/Glitch64/inc -I$(ROOT_DIR)/include -I$(ROOT_DIR)/libretro -I$(ROOT_DIR)/libretro/glsym -I$(LIBRETRO_COMM_DIR)/include \
 	-I$(CORE_DIR)/src -I$(CORE_DIR)/src/api -I$(CORE_DIR)/custom $(filter -fsanitize=% -O% -g,$(CFLAGS)) -w
 GLITCH64_GL_FLAGS := -DHAVE_OPENGL -DENABLE_3POINT
@@ -1782,7 +1782,7 @@ test_gliden64_fb_formats$(EXE_EXT): tools/test_gliden64_fb_formats.c $(VIDEODIR_
 
 test_gliden64_texture_cache$(EXE_EXT): tools/test_gliden64_texture_cache.c $(VIDEODIR_GLIDEN64)/src/Textures.c \
 		$(VIDEODIR_GLIDEN64)/src/TextureLRU.c $(VIDEODIR_GLIDEN64)/src/Graphics/FramebufferFormats.c
-	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-I$(VIDEODIR_GLIDEN64)/src/inc -Imupen64plus-core/src -Imupen64plus-core/src/api -I$(LIBRETRO_COMM_DIR)/include $^ \
 		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
@@ -1799,7 +1799,7 @@ test_gliden64_window_gpu$(EXE_EXT): tools/test_gliden64_window_gpu.c $(VIDEODIR_
 	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym \
 		-isystem $(LIBRETRO_COMM_DIR)/include -isystem $(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include \
-		-I$(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp -DM64P_PLUGIN_API -isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
+		-I$(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp -isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
 		tools/test_gliden64_window_gpu.c $(VIDEODIR_GLIDEN64)/src/DisplayWindowGpu.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_gl_info$(EXE_EXT): tools/test_gliden64_gl_info.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_GLInfo.c \
@@ -1817,18 +1817,18 @@ test_gliden64_gl_utils$(EXE_EXT): tools/test_gliden64_gl_utils.c $(VIDEODIR_GLID
 
 test_gliden64_texrect_gpu$(EXE_EXT): tools/test_gliden64_texrect_gpu.c $(VIDEODIR_GLIDEN64)/src/TexrectDrawer.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/FramebufferFormats.c
-	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-I$(VIDEODIR_GLIDEN64)/src/inc -Imupen64plus-core/src -Imupen64plus-core/src/api -I$(LIBRETRO_COMM_DIR)/include $^ \
 		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_depth_buffer$(EXE_EXT): tools/test_gliden64_depth_buffer.c $(VIDEODIR_GLIDEN64)/src/DepthBuffer.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/FramebufferFormats.c
-	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-I$(VIDEODIR_GLIDEN64)/src/inc -Imupen64plus-core/src -Imupen64plus-core/src/api -I$(LIBRETRO_COMM_DIR)/include $^ \
 		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_s2dex_fb$(EXE_EXT): tools/test_gliden64_s2dex_fb.c $(VIDEODIR_GLIDEN64)/src/uCodes/S2DEX_gfx.c
-	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-I$(VIDEODIR_GLIDEN64)/src/inc -I$(VIDEODIR_GLIDEN64)/src/uCodes -Imupen64plus-core/src -Imupen64plus-core/src/api -I$(LIBRETRO_COMM_DIR)/include $^ \
 		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
@@ -1847,14 +1847,14 @@ test_rice_convert$(EXE_EXT): tools/test_rice_convert.c $(RICE_CONVERT_SRCS)
 RICE_CACHE_SRCS := $(VIDEODIR_RICE)/TextureManager.c $(RICE_CONVERT_SRCS)
 test_rice_texture_cache$(EXE_EXT): tools/test_rice_texture_cache.c $(RICE_CACHE_SRCS)
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \
-		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+		$(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_texture_cache.c $(RICE_CACHE_SRCS) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
 # Rice's texels copied into the N64's colour image in RDRAM
 test_rice_framebuffer$(EXE_EXT): tools/test_rice_framebuffer.c $(VIDEODIR_RICE)/FrameBufferRDRAM.c $(VIDEODIR_RICE)/Texture.c
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \
-		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+		$(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_framebuffer.c $(VIDEODIR_RICE)/FrameBufferRDRAM.c $(VIDEODIR_RICE)/Texture.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
@@ -1862,7 +1862,7 @@ test_rice_framebuffer$(EXE_EXT): tools/test_rice_framebuffer.c $(VIDEODIR_RICE)/
 # it did as C++
 test_rice_config$(EXE_EXT): tools/test_rice_config.c $(VIDEODIR_RICE)/RiceConfig.c
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \
-		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -DM64P_CORE_PROTOTYPES \
+		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_CORE_PROTOTYPES \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_config.c $(VIDEODIR_RICE)/RiceConfig.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
@@ -1870,14 +1870,14 @@ test_rice_config$(EXE_EXT): tools/test_rice_config.c $(VIDEODIR_RICE)/RiceConfig
 # what it did as C++
 test_rice_renderbase$(EXE_EXT): tools/test_rice_renderbase.c $(VIDEODIR_RICE)/RenderBase.c $(VIDEODIR_RICE)/VectorMath.c
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \
-		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+		$(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_renderbase.c $(VIDEODIR_RICE)/RenderBase.c $(VIDEODIR_RICE)/VectorMath.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
 # Rice's renderer state, on a GL side of its own
 test_rice_render$(EXE_EXT): tools/test_rice_render.c $(VIDEODIR_RICE)/RiceRender.c
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \
-		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+		$(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_render.c $(VIDEODIR_RICE)/RiceRender.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
@@ -1885,32 +1885,32 @@ test_rice_render$(EXE_EXT): tools/test_rice_render.c $(VIDEODIR_RICE)/RiceRender
 # did as C++
 test_rice_fb$(EXE_EXT): tools/test_rice_fb.c $(VIDEODIR_RICE)/FrameBuffer.c
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \
-		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+		$(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_fb.c $(VIDEODIR_RICE)/FrameBuffer.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_rice_gsp$(EXE_EXT): tools/test_rice_gsp.c $(VIDEODIR_RICE)/gSP_rice.c $(VIDEODIR_RICE)/VectorMath.c
-	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_gsp.c $(VIDEODIR_RICE)/gSP_rice.c $(VIDEODIR_RICE)/VectorMath.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
 test_rice_decodedmux$(EXE_EXT): tools/test_rice_decodedmux.c $(VIDEODIR_RICE)/DecodedMux.c
-	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_decodedmux.c $(VIDEODIR_RICE)/DecodedMux.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_rice_combiner_text$(EXE_EXT): tools/test_rice_combiner_text.c $(VIDEODIR_RICE)/RiceCombinerText.c $(VIDEODIR_RICE)/DecodedMux.c
-	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_combiner_text.c $(VIDEODIR_RICE)/RiceCombinerText.c $(VIDEODIR_RICE)/DecodedMux.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_rice_gdp$(EXE_EXT): tools/test_rice_gdp.c $(VIDEODIR_RICE)/gDP_rice.c
-	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_gdp.c $(VIDEODIR_RICE)/gDP_rice.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_rice_blender$(EXE_EXT): tools/test_rice_blender.c $(VIDEODIR_RICE)/Blender.c
-	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_blender.c $(VIDEODIR_RICE)/Blender.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
@@ -2536,7 +2536,7 @@ test_combiner_journal$(EXE_EXT): tools/test_combiner_journal.c $(COMBINER_JOURNA
 # qemu-user. With the sources' C89 checked for both.
 NEON_MATH_SRCS := $(VIDEODIR_GLIDEN64)/src/Neon/3DMathNeon.c $(VIDEODIR_GLIDEN64)/src/Neon/gSPNeon.c
 NEON_MATH_INC := -I$(VIDEODIR_GLIDEN64)/src -I$(LIBRETRO_COMM_DIR)/include -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
-	-I$(ROOT_DIR)/libretro -D__NEON_OPT -D__LIBRETRO__ -DM64P_PLUGIN_API
+	-I$(ROOT_DIR)/libretro -D__NEON_OPT -D__LIBRETRO__
 check_gliden64_neon: tools/test_gliden64_neon_math.c $(NEON_MATH_SRCS)
 	for f in $(NEON_MATH_SRCS); do \
 		arm-linux-gnueabihf-gcc -std=c89 -pedantic -Wno-long-long -Werror=pedantic -Werror=declaration-after-statement \
@@ -2679,7 +2679,7 @@ test_gliden64_glsl_utils$(EXE_EXT): tools/test_gliden64_glsl_utils.c $(VIDEODIR_
 
 test_gliden64_glsl_program$(EXE_EXT): tools/test_gliden64_glsl_program.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.h \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramUniformFactory.c $(VIDEODIR_GLIDEN64)/src/Graphics/CombinerStages.c
-	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
@@ -2688,7 +2688,7 @@ test_gliden64_glsl_program$(EXE_EXT): tools/test_gliden64_glsl_program.c $(VIDEO
 
 test_gliden64_glsl_storage$(EXE_EXT): tools/test_gliden64_glsl_storage.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_ShaderStorage.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.h $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramUniformFactory.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_Utils.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_Programs.h $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_StdHash.h
-	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -Dmalloc=test_malloc -Drealloc=test_realloc \
+	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -Dmalloc=test_malloc -Drealloc=test_realloc \
 		-I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
@@ -2703,7 +2703,7 @@ test_gliden64_std_hash$(EXE_EXT): tools/test_gliden64_std_hash.c tools/test_glid
 test_gliden64_glsl_builder$(EXE_EXT): tools/test_gliden64_glsl_builder.c tools/test_gliden64_glsl_builder.h $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_Programs.h $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_Utils.c $(VIDEODIR_GLIDEN64)/src/Graphics/CombinerStages.c \
 		$(VIDEODIR_GLIDEN64)/src/CombinerKey.c $(VIDEODIR_GLIDEN64)/src/CombinerDecode.c
-	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
@@ -2713,7 +2713,7 @@ test_gliden64_glsl_builder$(EXE_EXT): tools/test_gliden64_glsl_builder.c tools/t
 
 test_gliden64_glsl_special$(EXE_EXT): tools/test_gliden64_glsl_special.c tools/test_gliden64_glsl_special.h $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_SpecialShadersFactory.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_Programs.h $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_Utils.h $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_FXAA.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/GLSL/glsl_FXAA.h
-	$(CC) -std=c89 -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=c89 -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
@@ -2721,14 +2721,14 @@ test_gliden64_glsl_special$(EXE_EXT): tools/test_gliden64_glsl_special.c tools/t
 
 test_gliden64_rdram_to_cb$(EXE_EXT): tools/test_gliden64_rdram_to_cb.c $(VIDEODIR_GLIDEN64)/src/BufferCopy/RDRAMtoColorBuffer.c \
 		$(VIDEODIR_GLIDEN64)/src/BufferCopy/RDRAMtoColorBuffer.h
-	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
 		tools/test_gliden64_rdram_to_cb.c $(VIDEODIR_GLIDEN64)/src/BufferCopy/RDRAMtoColorBuffer.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_fb_textures$(EXE_EXT): tools/test_gliden64_fb_textures.c $(VIDEODIR_GLIDEN64)/src/FrameBufferTextures.c \
 		$(VIDEODIR_GLIDEN64)/src/gli_fb_rdram.h
-	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
@@ -2736,7 +2736,7 @@ test_gliden64_fb_textures$(EXE_EXT): tools/test_gliden64_fb_textures.c $(VIDEODI
 
 test_gliden64_framebuffer$(EXE_EXT): tools/test_gliden64_framebuffer.c $(VIDEODIR_GLIDEN64)/src/FrameBuffer.c \
 		$(VIDEODIR_GLIDEN64)/src/FrameBufferList.c $(VIDEODIR_GLIDEN64)/src/FrameBuffer.h $(VIDEODIR_GLIDEN64)/src/gli_framebuffer.h
-	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api -isystem $(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include \
@@ -2745,7 +2745,7 @@ test_gliden64_framebuffer$(EXE_EXT): tools/test_gliden64_framebuffer.c $(VIDEODI
 test_gliden64_vk_context$(EXE_EXT): tools/test_gliden64_vk_context.c $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_ContextImpl.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/CombinerStages.c $(VIDEODIR_GLIDEN64)/src/Graphics/CombinerStages.h \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_cache.h
-	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API \
+	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api -isystem $(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include \
@@ -2755,21 +2755,21 @@ test_gliden64_vk_context$(EXE_EXT): tools/test_gliden64_vk_context.c $(VIDEODIR_
 
 test_gliden64_drawer$(EXE_EXT): tools/test_gliden64_drawer.c $(VIDEODIR_GLIDEN64)/src/GraphicsDrawer.c \
 		$(VIDEODIR_GLIDEN64)/src/GraphicsDrawer.h $(VIDEODIR_GLIDEN64)/src/gli_drawer.h
-	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) -std=c89 -D_DEFAULT_SOURCE -Werror=implicit-function-declaration $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
 		tools/test_gliden64_drawer.c $(VIDEODIR_GLIDEN64)/src/GraphicsDrawer.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
 test_gliden64_color_to_rdram$(EXE_EXT): tools/test_gliden64_color_to_rdram.c $(VIDEODIR_GLIDEN64)/src/BufferCopy/ColorBufferToRDRAM.c \
 		$(VIDEODIR_GLIDEN64)/src/BufferCopy/ColorBufferToRDRAM.h $(VIDEODIR_GLIDEN64)/src/BufferCopy/DeferredReadback.h
-	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
 		tools/test_gliden64_color_to_rdram.c $(VIDEODIR_GLIDEN64)/src/BufferCopy/ColorBufferToRDRAM.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_depth_to_rdram$(EXE_EXT): tools/test_gliden64_depth_to_rdram.c $(VIDEODIR_GLIDEN64)/src/BufferCopy/DepthBufferToRDRAM.c \
 		$(VIDEODIR_GLIDEN64)/src/BufferCopy/DepthBufferToRDRAM.h $(VIDEODIR_GLIDEN64)/src/BufferCopy/DeferredReadback.h
-	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_PLUGIN_API -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		-isystem mupen64plus-core/src -isystem mupen64plus-core/src/api \
 		tools/test_gliden64_depth_to_rdram.c $(VIDEODIR_GLIDEN64)/src/BufferCopy/DepthBufferToRDRAM.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)

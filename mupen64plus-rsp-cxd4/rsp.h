@@ -39,11 +39,7 @@ extern "C" {
  * `GET_RCP_REG(MI_INTR_REG) |= MI_INTR_MASK_SP;'.
  */
 #ifndef RSP_INFO_NAME
-#ifdef M64P_PLUGIN_API
 #define RSP_INFO_NAME           RSP_info
-#else
-#define RSP_INFO_NAME           RCP_info_SP
-#endif
 #define GET_RSP_INFO(member)    ((RSP_INFO_NAME).member)
 #define GET_RCP_REG(member)     (*(RSP_INFO_NAME).member)
 #endif
@@ -74,46 +70,6 @@ typedef struct {
     int MemorySwapped;  /* a normal byte array choosing the client-side,
                            native hardware's endian over the MIPS target's */
 } PLUGIN_INFO;
-
-#if !defined(M64P_PLUGIN_API)
-typedef struct {
-    p_void hInst;
-    int MemorySwapped;
-
-    pu8 RDRAM; /* CPU-RCP dynamic RAM (sensitive to MemorySwapped flag) */
-    pu8 DMEM; /* high 4K of SP cache memory (sensitive to MemorySwapped flag) */
-    pu8 IMEM; /* low 4K of SP cache memory (sensitive to MemorySwapped flag) */
-
-    pu32 MI_INTR_REG;
-
-    pu32 SP_MEM_ADDR_REG;
-    pu32 SP_DRAM_ADDR_REG;
-    pu32 SP_RD_LEN_REG;
-    pu32 SP_WR_LEN_REG;
-    pu32 SP_STATUS_REG;
-    pu32 SP_DMA_FULL_REG;
-    pu32 SP_DMA_BUSY_REG;
-    pu32 SP_PC_REG; /* This was supposed to be defined AFTER semaphore. */
-    pu32 SP_SEMAPHORE_REG;
-#if 0
-    pu32 SP_PC_REG; /* CPU-mapped between SP and DP command buffer regs */
-#endif
-    pu32 DPC_START_REG;
-    pu32 DPC_END_REG;
-    pu32 DPC_CURRENT_REG;
-    pu32 DPC_STATUS_REG;
-    pu32 DPC_CLOCK_REG;
-    pu32 DPC_BUFBUSY_REG;
-    pu32 DPC_PIPEBUSY_REG;
-    pu32 DPC_TMEM_REG;
-
-    p_func CheckInterrupts;
-    p_func ProcessDList;
-    p_func ProcessAList;
-    p_func ProcessRdpList;
-    p_func ShowCFB;
-} RSP_INFO;
-#endif
 
 typedef struct {
     /* menu */
@@ -245,29 +201,6 @@ EXPORT void CALL InitiateRSPDebugger(DEBUG_INFO DebugInfo);
 * output   :  none
 *******************************************************************************/
 EXPORT void CALL RomClosed(void);
-
-/*
- * required?? in version #1.2 of the RSP plugin spec
- * Have not tested a #1.2 implementation yet so shouldn't document them yet.
- *
- * Most of these functions were made to inhibit private plugin distribution
- * from Project64 in its commercial state, and there is no documentation of
- * these in the source to Project64 2.x as of yet.
- */
-#if (PLUGIN_API_VERSION >= 0x0102) && !defined(M64P_PLUGIN_API)
-EXPORT void CALL RomOpen(void);
-EXPORT void CALL EnableDebugging(int Enabled);
-EXPORT void CALL PluginLoaded(void);
-#endif
-
-/************ profiling **************/
-#define Default_ProfilingOn         0
-#define Default_IndvidualBlock      0
-#define Default_ShowErrors          0
-#define Default_AudioHle            0
-
-#define InterpreterCPU      0
-#define RecompilerCPU       1
 
 #if defined(__cplusplus)
 }

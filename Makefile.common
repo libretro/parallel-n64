@@ -374,8 +374,8 @@ endif
 endif
 
 ifeq ($(HAVE_GLIDEN64),1)
-CFLAGS   += -DHAVE_GLIDEN64 -DMUPENPLUSAPI -D__LIBRETRO__
-CXXFLAGS += -DHAVE_GLIDEN64 -DMUPENPLUSAPI -D__LIBRETRO__
+CFLAGS   += -DHAVE_GLIDEN64
+CXXFLAGS += -DHAVE_GLIDEN64
 
 # The texture hash is libretro-common xxh3 (encoding_xxh3.c).
 

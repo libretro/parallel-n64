@@ -355,24 +355,10 @@ typedef void(*p_func)(void);
  * helper macros with exporting functions for shared objects or dynamically
  * loaded libraries
  */
-#if defined(M64P_PLUGIN_API)
 #define M64P_PLUGIN_PROTOTYPES 1
 #include "m64p_config.h"
 #include "m64p_plugin.h"
 #include "m64p_types.h"
-#if !defined(LIBRETRO)
-#include "osal_dynamiclib.h"
-#endif
-#else
-#if defined(_WIN32)
-#define EXPORT      __declspec(dllexport)
-#define CALL        __cdecl
-#else
-#define EXPORT      __attribute__((visibility("default")))
-#define CALL
-#endif
-#endif
-
 
 /*
  * Commonly, Ultra64 will refer to these common symbols.
