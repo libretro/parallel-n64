@@ -6,6 +6,10 @@ of combine modes, and krom's ROMs that draw, on GL and on Vulkan, with every
 combiner through the generic shader (generic) and with the combiners' own
 pipelines (own). Any pixel off by more than one step fails.
 
+lrhost_vk keeps the pointer set_image() is given and reads it at
+video_refresh, as a frontend does: a run whose image is a local of the
+renderer's, gone by then, ends there.
+
   gliden64_vulkan.py --core parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk [--roms krom-roms]
 """
 import argparse, os, re, struct, subprocess, sys, tempfile

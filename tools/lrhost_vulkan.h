@@ -197,9 +197,35 @@ static VkDevice vk_create_device_wrapper(VkPhysicalDevice gpu, void *opaque, con
     return device;
 }
 
+/* As a frontend does, the image of set_image() is kept by its pointer and
+ * read at video_refresh, and again for a duped frame: the core keeps what
+ * it points at until then. vk_img_given is what it held at set_image(). */
+static const struct retro_vulkan_image *vk_img_ptr;
+static struct retro_vulkan_image vk_img_given;
+
 static void vk_set_image(void *h, const struct retro_vulkan_image *image, uint32_t n, const VkSemaphore *sems, uint32_t qf)
 {
     (void)h; (void)qf;
+#if defined(__linux__) && defined(__GLIBC__)
+    {
+        /* a local of the core's is gone when set_image()'s caller returns,
+         * whatever is still found there at video_refresh */
+        pthread_attr_t at; void *base; size_t size;
+        if (!pthread_getattr_np(pthread_self(), &at))
+        {
+            if (!pthread_attr_getstack(&at, &base, &size) && (const char*)image >= (const char*)base
+                && (const char*)image < (const char*)base + size)
+            {
+                fprintf(stderr, "lrhost_vk: the image given to set_image() is on the stack: it is read at video_refresh\n");
+                fflush(stderr);
+                _exit(3);
+            }
+            pthread_attr_destroy(&at);
+        }
+    }
+#endif
+    vk_img_ptr = image;
+    vk_img_given = *image;
     vk_img = *image;
     vk_img_nsems = n > 16 ? 16 : n;
     if (vk_img_nsems) memcpy(vk_img_sems, sems, vk_img_nsems * sizeof *sems);
@@ -323,6 +349,7 @@ static int vk_reset_context(void)
     p_vkDestroyDevice(vk_ctx.device, NULL);
     if (vk_neg && vk_neg->destroy_device) vk_neg->destroy_device();
     memset(&vk_img, 0, sizeof vk_img);
+    vk_img_ptr = NULL;
     vk_core_ncmds = 0; vk_img_nsems = 0; vk_signal_sem = VK_NULL_HANDLE;
     vk_resets++;
     if (!vk_device_new(vk_gpu, vk_dev_gipa))
@@ -399,6 +426,31 @@ static int vk_ensure_readback(VkDeviceSize size)
 /* Submits what the core asked for, waits on its semaphores, copies the
  * presented image to the host and returns it as tightly packed 32-bit
  * pixels (the image's own byte order). */
+/* What the calls since set_image() left on the stack is written over: an
+ * image that was a local of the core's is gone for certain */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void vk_stack_scrub(void)
+{
+    volatile unsigned char gone[32768];
+    size_t i;
+    for (i = 0; i < sizeof gone; i++) gone[i] = 0xA5;
+}
+
+/* At video_refresh, a duped frame too: the image of set_image() is still
+ * what the core gave */
+static void vk_image_kept(void)
+{
+    if (!vk_img_ptr) return;
+    vk_stack_scrub();
+    if (memcmp(vk_img_ptr, &vk_img_given, sizeof vk_img_given))
+    {
+        fprintf(stderr, "lrhost_vk: the image given to set_image() was not kept until video_refresh\n");
+        abort();
+    }
+}
+
 static const uint32_t *vk_read_frame(unsigned w, unsigned h)
 {
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -408,6 +460,7 @@ static const uint32_t *vk_read_frame(unsigned w, unsigned h)
     VkImage image = vk_img.create_info.image;
     VkDeviceSize size = (VkDeviceSize)w * h * 4;
 
+    vk_image_kept();
     if (vk_slots)
     {
         vk_slot = (vk_slot + 1) % vk_slots;

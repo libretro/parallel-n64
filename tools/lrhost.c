@@ -155,6 +155,10 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 #endif
     if (data) { swfb_frames++; if (swfb && data == (const void*)swfb) swfb_hits++; }
     vid_w = w; vid_h = h;
+#ifdef LRHOST_VULKAN
+    /* a duped frame: a frontend shows the image of set_image() again */
+    if (!data) vk_image_kept();
+#endif
     if (!data) { frames_duped++; return; }
     frames_presented++;
     if (getenv("LRHOST_HASHLOG"))

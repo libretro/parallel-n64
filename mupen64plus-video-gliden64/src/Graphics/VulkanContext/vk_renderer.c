@@ -188,6 +188,9 @@ typedef struct vkr_frame
    VkFramebuffer   win_fb;
    unsigned        win_w, win_h;
    VkImageLayout   win_layout;
+   /* what set_image() is given of it: the frontend keeps the pointer, and
+    * reads it at video_refresh and again for every frame duped after */
+   struct retro_vulkan_image handed;
    /* beside the window, for a temporal upscaler: motion vectors, the
     * translucency mask and depth, of its size */
    VkImage         up_image[3];
@@ -4135,7 +4138,7 @@ static void upscaler_image(struct retro_hw_upscaler_image *out, const vkr_frame 
 void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
 {
    vkr_frame *f;
-   struct retro_vulkan_image image;
+   struct retro_vulkan_image *image;
    int inputs = 0;
 
    /* tools/ci: a client's open vertices are this frame's ring's: drawn
@@ -4174,17 +4177,19 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
       u->iface->set_inputs(u->iface->handle, in);
    }
 
-   memset(&image, 0, sizeof(image));
-   image.image_view = f->win_view;
-   image.image_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-   image.create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-   image.create_info.image = f->win_image;
-   image.create_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-   image.create_info.format = VK_FORMAT_R8G8B8A8_UNORM;
-   image.create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-   image.create_info.subresourceRange.levelCount = 1;
-   image.create_info.subresourceRange.layerCount = 1;
-   r->vk->set_image(r->vk->handle, &image, 0, NULL, VK_QUEUE_FAMILY_IGNORED);
+   /* (the frame's own, not a local: read after this returns) */
+   image = &f->handed;
+   memset(image, 0, sizeof(*image));
+   image->image_view = f->win_view;
+   image->image_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   image->create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+   image->create_info.image = f->win_image;
+   image->create_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+   image->create_info.format = VK_FORMAT_R8G8B8A8_UNORM;
+   image->create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+   image->create_info.subresourceRange.levelCount = 1;
+   image->create_info.subresourceRange.layerCount = 1;
+   r->vk->set_image(r->vk->handle, image, 0, NULL, VK_QUEUE_FAMILY_IGNORED);
    r->presented_w = f->win_w;
    r->presented_h = f->win_h;
 
