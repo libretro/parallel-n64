@@ -3002,6 +3002,10 @@ void vkr_depth_compare(vkr_renderer *r, int cmp)
 
 void vkr_viewport(vkr_renderer *r, int x, int y, int w, int h)
 {
+   int was_empty = r->viewport.width <= 0.f || r->viewport.height <= 0.f;
+   if (r->viewport.x == (float)x && r->viewport.y == (float)y
+         && r->viewport.width == (float)w && r->viewport.height == (float)h)
+      return;
    r->viewport.x = (float)x;
    r->viewport.y = (float)y;
    r->viewport.width = (float)w;
@@ -3009,10 +3013,17 @@ void vkr_viewport(vkr_renderer *r, int x, int y, int w, int h)
    r->viewport.minDepth = 0.f;
    r->viewport.maxDepth = 1.f;
    r->dirty |= D_VIEWPORT;
+   /* an empty viewport draws nothing through the scissor */
+   if (was_empty != (w <= 0 || h <= 0))
+      r->dirty |= D_SCISSOR;
 }
 
 void vkr_scissor(vkr_renderer *r, int x, int y, int w, int h)
 {
+   if (r->scissor.offset.x == x && r->scissor.offset.y == y
+         && r->scissor.extent.width == (uint32_t)(w < 0 ? 0 : w)
+         && r->scissor.extent.height == (uint32_t)(h < 0 ? 0 : h))
+      return;
    r->scissor.offset.x = x;
    r->scissor.offset.y = y;
    r->scissor.extent.width = (uint32_t)(w < 0 ? 0 : w);
@@ -3705,6 +3716,7 @@ void vkr_set_window(vkr_renderer *r, unsigned w, unsigned h)
    {
       r->viewport.width = (float)w;
       r->viewport.height = (float)h;
+      r->dirty |= D_VIEWPORT;
    }
 }
 
