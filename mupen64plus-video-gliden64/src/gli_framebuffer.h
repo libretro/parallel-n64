@@ -88,7 +88,8 @@ void gli_fb_copy_chunk(u32 _address);
 void gli_fb_copy_to_rdram(u32 _address, bool _sync);
 void gli_fb_fill_info(void *_pinfo, u32 _size);
 bool gli_depth_current(u32 *_address, u32 *_width);
-void gli_window_start(void);
+/* false when the renderer could not start */
+bool gli_window_start(void);
 void gli_window_stop(void);
 void gli_window_set_size(u32 _width, u32 _height);
 void gli_window_destroy_gfx_context(void);

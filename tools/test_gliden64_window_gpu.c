@@ -46,7 +46,8 @@ static void step(char _c)
 	}
 }
 
-void gli_context_init(void) { step('C'); }
+static bool contextStarts = true;
+bool gli_context_init(void) { step('C'); return contextStarts; }
 void gli_context_destroy(void) { step('c'); }
 void gli_drawer_init_data(void) { step('D'); }
 void gli_drawer_destroy_data(void) { step('d'); }
@@ -75,8 +76,11 @@ int main(void)
 	ops.isError = is_error;
 	gli_ctx.ops = &ops;
 
-	gli_window_gpu_start();
-	check(strcmp(order, "CD") == 0, "starting: the context, then the drawer's data");
+	check(gli_window_gpu_start() && strcmp(order, "CD") == 0, "starting: the context, then the drawer's data");
+	order[0] = 0;
+	contextStarts = false;
+	check(!gli_window_gpu_start() && strcmp(order, "C") == 0, "a context that did not start: no drawer's data, and it says so");
+	contextStarts = true;
 	order[0] = 0;
 	gli_window_gpu_stop();
 	check(strcmp(order, "dc") == 0, "stopping: the drawer's data, then the context");

@@ -883,11 +883,15 @@ static void destroy(void *_p)
 {
 	size_t size = 0;
 	int changed = 0, written = 0;
+	const int made = g_r != NULL;
 	void *pipelines = vkr_destroy_taking_cache(g_r, &size, &changed);
 	(void)_p;
 	g_r = NULL;
 	if (changed)
 		s_cache.dirty = 1;
+	/* no renderer was made: it has nothing to write over the file */
+	if (!made)
+		s_cache.dirty = 0;
 	if (s_cache.dirty && s_cache.haveRecords)
 		written = vk_cache_write(s_cache.path, pipelines, size, s_cache.records, s_cache.recordsSize,
 			s_cache.shapes, s_cache.shapesSize);
@@ -1379,6 +1383,11 @@ static const gli_context_ops vk_ops = {
 const gli_context_ops *gli_vk_context_ops(void)
 {
 	return &vk_ops;
+}
+
+bool gli_vk_context_made(void)
+{
+	return g_r != NULL;
 }
 
 void *gli_vk_context_new(void)

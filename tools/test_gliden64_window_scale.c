@@ -28,7 +28,7 @@ gDPInfo gDP;
 u32 screen_width = 640;
 u32 screen_height = 480;
 int retro_return(bool just_flipping) { (void)just_flipping; return 0; }
-void gli_window_gpu_start(void) {}
+bool gli_window_gpu_start(void) { return true; }
 void gli_window_gpu_stop(void) {}
 void gli_drawer_init_data(void) {}
 void gli_drawer_destroy_data(void) {}

@@ -33,7 +33,7 @@ void gli_window_swap_buffers(void);
 void gli_window_set_size_now(u32 _width, u32 _height);
 
 /* DisplayWindowGpu.c; the drawer's in GraphicsDrawer.c */
-void gli_window_gpu_start(void);
+bool gli_window_gpu_start(void);
 void gli_window_gpu_stop(void);
 void gli_drawer_init_data(void);
 void gli_drawer_destroy_data(void);

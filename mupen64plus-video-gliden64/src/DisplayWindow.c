@@ -82,15 +82,17 @@ static void _updateScale(void)
 	g_window.scaleY = _scaleOf(g_window.height, VI.height);
 }
 
-void gli_window_start(void)
+bool gli_window_start(void)
 {
 	/* Both eyes side by side: GLideN64 draws for one eye's half */
 	g_window.screenWidth = config.stereo.mode == stereoBothEyes ? screen_width / 2 : screen_width;
 	g_window.screenHeight = screen_height;
 	_setBufferSize();
 
-	gli_window_gpu_start();
+	if (!gli_window_gpu_start())
+		return false;
 	g_window.buffersSwapCount = 0;
+	return true;
 }
 
 void gli_window_stop(void)

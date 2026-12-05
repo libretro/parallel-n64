@@ -5,7 +5,7 @@
 
 gli_context gli_ctx;
 
-void gli_context_init(void)
+bool gli_context_init(void)
 {
 	bool * const features[GLI_FEATURE_COUNT] = {
 		&gli_ctx.multisampling,
@@ -36,6 +36,10 @@ void gli_context_init(void)
 	gli_ctx.drawFramebuffer = GLI_BT_DRAW_FRAMEBUFFER;
 	gli_ctx.readFramebuffer = GLI_BT_READ_FRAMEBUFFER;
 	gli_ctx.ops->init(gli_ctx.impl);
+	if (gliden64_vulkan_enabled() && !gli_vk_context_made()) {
+		gli_context_destroy();
+		return false;
+	}
 
 	{
 		static const gli_fb_formats unset = GLI_FB_FORMATS_DEFAULT;
@@ -45,6 +49,7 @@ void gli_context_init(void)
 
 	for (i = 0; i < GLI_FEATURE_COUNT; i++)
 		*features[i] = gli_ctx.ops->isSupported(gli_ctx.impl, i);
+	return true;
 }
 
 void gli_context_destroy(void)

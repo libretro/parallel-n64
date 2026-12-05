@@ -12,6 +12,8 @@ renderer's, gone by then, ends there.
 
 A card that is full: with each allocation after the renderer's own refused
 in turn (lrhost_vk's LRHOST_VK_FAIL_ALLOC), the run goes on to its end.
+With one of the renderer's own refused the game runs with nothing drawn,
+and is drawn again on the frontend's next device.
 
   gliden64_vulkan.py --core parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk [--roms krom-roms]
 """
@@ -247,21 +249,31 @@ RINGS = 2
 def out_of_memory(a, name, rom, frames, options):
     """With any one allocation after the renderer's own refused (a card
     that is full: the window's image, a read-back buffer, a block of the
-    textures'), the run goes on to its end."""
-    def go(k):
+    textures'), the run goes on to its end. With one of the renderer's own
+    refused there is no renderer: the game runs on with nothing drawn, and
+    the frontend's next device, half way, has it drawing again."""
+    def go(k, reset=0):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, EGL_PLATFORM="surfaceless", LRHOST_SYSTEM_DIR=tmp, LRHOST_VK_FAIL_ALLOC=str(k))
+            if reset:
+                env["LRHOST_VK_RESET_EVERY"] = str(reset)
             p = subprocess.run([a.vk, a.core, rom, str(frames)] + OPTIONS + list(options)
                                + ["parallel-n64-gliden64-API=vulkan"],
                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
-        m = re.search(r"memory allocations: (\d+)", p.stdout.decode("utf-8", "replace"))
-        return p.returncode, int(m.group(1)) if m else 0
-    code, count = go(1 << 30)
+        out = p.stdout.decode("utf-8", "replace")
+        m = re.search(r"memory allocations: (\d+)", out)
+        shown = re.search(r"presented (\d+)", out)
+        return p.returncode, int(m.group(1)) if m else 0, int(shown.group(1)) if shown else 0
+    code, count, _ = go(1 << 30)
     bad = [] if code == 0 and count > RINGS else ["none refused: exit %d, %d allocations" % (code, count)]
     for k in range(RINGS + 1, count + 1):
-        code, _ = go(k)
+        code, _, _ = go(k)
         if code != 0:
             bad.append("allocation %d refused: exit %d" % (k, code))
+    for k in range(1, RINGS + 1):
+        code, _, shown = go(k, frames // 2)
+        if code != 0 or shown == 0:
+            bad.append("allocation %d refused: exit %d, %d frames shown after the next device" % (k, code, shown))
     print("%-10s %-8s %s" % (name, "no-mem", "; ".join(bad) if bad else "ok (%d allocations)" % count))
     return 1 if bad else 0
 

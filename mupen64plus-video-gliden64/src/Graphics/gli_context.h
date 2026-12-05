@@ -305,8 +305,9 @@ typedef struct gli_context
 
 extern gli_context gli_ctx;
 
-/* the backend made (Vulkan when it is on, else OpenGL) and started */
-void gli_context_init(void);
+/* the backend made (Vulkan when it is on, else OpenGL) and started;
+ * false when it could not start, and nothing of it is left */
+bool gli_context_init(void);
 /* the backend stopped and freed */
 void gli_context_destroy(void);
 
@@ -315,6 +316,8 @@ const gli_context_ops *gli_gl_context_ops(void);
 void *gli_gl_context_new(void);
 const gli_context_ops *gli_vk_context_ops(void);
 void *gli_vk_context_new(void);
+/* its renderer is there: a device with no memory for it has none */
+bool gli_vk_context_made(void);
 
 #ifdef __cplusplus
 }

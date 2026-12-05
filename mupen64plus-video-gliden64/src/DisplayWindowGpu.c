@@ -7,10 +7,12 @@
 #include "Graphics/OpenGLContext/opengl_Utils.h"
 #include "Graphics/VulkanContext/vk_device.h"
 
-void gli_window_gpu_start(void)
+bool gli_window_gpu_start(void)
 {
-	gli_context_init();
+	if (!gli_context_init())
+		return false;
 	gli_drawer_init_data();
+	return true;
 }
 
 void gli_window_gpu_stop(void)
@@ -27,8 +29,8 @@ void gli_window_destroy_gfx_context(void)
 
 void gli_window_reinit_gfx_context(void)
 {
-	gli_context_init();
-	gli_drawer_init_data();
+	if (gli_context_init())
+		gli_drawer_init_data();
 }
 
 void gli_gl_reset_error(void)

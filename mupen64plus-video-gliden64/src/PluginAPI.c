@@ -22,7 +22,17 @@ extern retro_environment_t environ_cb;
 
 void (*renderCallback)(int) = NULL;
 
+/* The renderer is running. A device with no memory for it leaves the
+ * game running with nothing drawn, its lists answered, until the
+ * frontend's next device opens it again. */
 static bool l_bRomOpen;
+
+/* a list's end, as the game waits for it */
+static void list_done(void)
+{
+	*REG.MI_INTR |= MI_INTR_DP;
+	CheckInterrupts();
+}
 
 /* ---- paths ---- */
 
@@ -96,11 +106,20 @@ EXPORT int CALL gliden64InitiateGFX(GFX_INFO _gfxInfo)
 
 EXPORT void CALL gliden64ProcessDList(void)
 {
+	if (!l_bRomOpen) {
+		list_done();
+		return;
+	}
 	gli_RSP_ProcessDList();
 }
 
 EXPORT void CALL gliden64ProcessRDPList(void)
 {
+	if (!l_bRomOpen) {
+		*REG.DPC_START = *REG.DPC_CURRENT = *REG.DPC_END;
+		list_done();
+		return;
+	}
 	gli_RDP_ProcessRDPList();
 }
 
@@ -126,19 +145,25 @@ EXPORT int CALL gliden64RomOpen(void)
 	gli_RSP_Init();
 	gli_GBI_init();
 	Config_LoadConfig();
-	gli_window_start();
+	if (!gli_window_start()) {
+		gli_GBI_destroy();
+		gli_RSP_StereoDestroy();
+		return 1;
+	}
 	l_bRomOpen = true;
 	return 1;
 }
 
 EXPORT void CALL gliden64ShowCFB(void)
 {
-	gDP.changed |= CHANGED_CPU_FB_WRITE;
+	if (l_bRomOpen)
+		gDP.changed |= CHANGED_CPU_FB_WRITE;
 }
 
 EXPORT void CALL gliden64UpdateScreen(void)
 {
-	gli_VI_UpdateScreen();
+	if (l_bRomOpen)
+		gli_VI_UpdateScreen();
 }
 
 EXPORT void CALL gliden64ViStatusChanged(void)
@@ -151,27 +176,32 @@ EXPORT void CALL gliden64ViWidthChanged(void)
 
 EXPORT void CALL gliden64FBWrite(unsigned int addr, unsigned int size)
 {
-	gli_fbinfo_write(addr, size);
+	if (l_bRomOpen)
+		gli_fbinfo_write(addr, size);
 }
 
 EXPORT void CALL gliden64FBRead(unsigned int addr)
 {
-	gli_fbinfo_read(addr);
+	if (l_bRomOpen)
+		gli_fbinfo_read(addr);
 }
 
 EXPORT void CALL gliden64FBGetFrameBufferInfo(void *pinfo)
 {
-	gli_fbinfo_get_info(pinfo);
+	if (l_bRomOpen)
+		gli_fbinfo_get_info(pinfo);
 }
 
 EXPORT void CALL gliden64DestroyGfxContext(void)
 {
-	gli_window_destroy_gfx_context();
+	if (l_bRomOpen)
+		gli_window_destroy_gfx_context();
 }
 
 EXPORT void CALL gliden64ReinitGfxContext(void)
 {
-	gli_window_reinit_gfx_context();
+	if (l_bRomOpen)
+		gli_window_reinit_gfx_context();
 }
 
 EXPORT void CALL gliden64SetRenderingCallback(void (*callback)(int))
