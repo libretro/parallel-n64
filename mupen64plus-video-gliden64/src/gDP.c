@@ -932,6 +932,7 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 {
 	u32 tile;
 	gDPTile *textureTileOrg[2];
+	f32 textureScaleOrg[2];
 	/* an RDP triangle is at most eight corners as a strip */
 	gli_lle_corner corners[8];
 	gli_lle_plane plane;
@@ -994,6 +995,14 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 	textureTileOrg[1] = gSP.textureTile[1];
 	gSP.textureTile[0] = &gDP.tiles[tile];
 	gSP.textureTile[1] = &gDP.tiles[(tile + 1) & 7];
+	/* The triangle's S and T are the RDP's own, in texels: the scale of
+	 * the display list's last gSPTexture is not theirs. A game whose
+	 * display lists go through the microcode and which also hands the
+	 * RDP a triangle list of its own has both in a frame. */
+	textureScaleOrg[0] = gSP.texture.scales;
+	textureScaleOrg[1] = gSP.texture.scalet;
+	gSP.texture.scales = 1.0f;
+	gSP.texture.scalet = 1.0f;
 
 	drdx = 0;
 	dgdx = 0;
@@ -1190,7 +1199,11 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 		gli_drawer_draw_screen_strip(numVtx);
 	gSP.textureTile[0] = textureTileOrg[0];
 	gSP.textureTile[1] = textureTileOrg[1];
-
+	gSP.texture.scales = textureScaleOrg[0];
+	gSP.texture.scalet = textureScaleOrg[1];
+	/* (the next draw is given its own tiles and scale again) */
+	if (_texture != 0)
+		gSP.changed |= CHANGED_TEXTURE;
 }
 
 static void gDPTriangle(u32 _w1, u32 _w2, int shade, int texture, int zbuffer)

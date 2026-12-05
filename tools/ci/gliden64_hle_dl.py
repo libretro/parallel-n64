@@ -57,6 +57,12 @@ layer, and twice mid-game (context_destroy, the device destroyed,
 context_reset on a new one), after which GLideN64, and Glide64 with
 --glide64, draw the frame they draw left alone.
 
+A game can hand the RDP a list of its own beside its display lists
+(Killer Instinct Gold's sky is one triangle of one): the triangle's
+texture coordinates are the RDP's, in texels, and the scale the display
+list's last G_TEXTURE left is not applied to them. The same frame with a
+scale of a quarter left as with none.
+
   gliden64_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--glide64]
 """
 import argparse, os, re, struct, subprocess, sys, tempfile
@@ -70,6 +76,7 @@ OPTIONS = ["parallel-n64-rspplugin=hle",
 FB, DL, VTX, MTX, VP, TEX, UCODE, UDATA = (0x100000, 0x200000, 0x201000, 0x202000, 0x203000,
                                            0x204000, 0x205000, 0x206000)
 PAL = 0x204C00  # two palettes, after the largest texture (2 KB)
+OWN = 0x203800  # the cartridge's own list for the RDP
 WIDTH, HEIGHT = 320, 240
 PAYLOAD = 0x4000
 FRAMES = 12
@@ -197,6 +204,33 @@ def display_list(toggle, inter=False, cull=False, prim=False, two=False, ia=Fals
     return struct.pack(">%dI" % len(c), *c)
 
 
+def own_list():
+    """What a game hands the RDP itself, beside its display lists: the
+    frame cleared, and one textured triangle command (0x0A) whose S and T
+    step a quarter of a texel a pixel, a rectangle of the checker from
+    (60, 40) to (260, 200)."""
+    tex = [0, 0, 8 << 16, 0, 0, 0, 0, 0, 8, 0, 8, 0, 0, 0, 0, 0]
+    c = [0x3F000000 | (2 << 19) | (WIDTH - 1), FB,
+         0x2D000000, ((WIDTH * 4) << 12) | (HEIGHT * 4),
+         0x27000000, 0,
+         0x2F000000 | (3 << 20), 0,                                          # fill
+         0x37000000, 0,
+         0x36000000 | (((WIDTH - 1) * 4) << 12) | ((HEIGHT - 1) * 4), 0,
+         0x27000000, 0,
+         0x2F000000 | (6 << 9), 0x0F0A4000,                                  # one cycle, opaque
+         0x3CFFFFFF, 0xFFFCF279,                                             # TEXEL0
+         0x3D000000 | (2 << 19) | 31, TEX,
+         0x35000000 | (2 << 19) | (8 << 9), 7 << 24,
+         0x33000000, (7 << 24) | (1023 << 12) | 0x100,
+         0x35000000 | (2 << 19) | (8 << 9), (5 << 14) | (5 << 4),
+         0x32000000, ((31 * 4) << 12) | (31 * 4),
+         # the major edge on the left (x 60), M and L at 260, YM at YL
+         0x0A800000 | (200 * 4), ((200 * 4) << 16) | (40 * 4),
+         260 << 16, 0, 60 << 16, 0, 260 << 16, 0] + tex
+    c += [0x29000000, 0]
+    return struct.pack(">%dI" % len(c), *c)
+
+
 def shaped_texel(u, v):
     """the RGBA16 texel at (u, v) of a @shape texture: its own colour each"""
     return (((u * 7) & 31) << 11) | (((v * 5) & 31) << 6) | ((((u + v) * 3 + 4) & 31) << 1) | 1
@@ -214,13 +248,14 @@ def palette_colour(i, k):
 
 
 def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None, cull=False, prim=False, two=False,
-              ia=False, shape=None, tlut=False, vi=None):
+              ia=False, shape=None, tlut=False, vi=None, own=None):
     """@areas: what to put in RDRAM in place of this file's own, by address.
     @step: (address, value), the value added to the word there before each
     frame's task. @shape: (w, h), a texture of that size, its texels each
     their own colour, spread over each quad. @vi: [(frame, [(offset,
     value), ...]), ...], VI registers written before that frame's task, as
-    a game changing its video mode."""
+    a game changing its video mode. @own: a list for the RDP (at OWN) the
+    cartridge hands it itself after each frame's task."""
     t0, t1, t2, t3, t4, t5 = 8, 9, 10, 11, 12, 13
     lui = lambda rt, imm: mips(0x0f, 0, rt, imm)
     ori = lambda rt, rs, imm: mips(0x0d, rs, rt, imm)
@@ -259,6 +294,8 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
     area[UCODE] = struct.pack(">I", 0x006bd77f if known else 0).ljust(0x1000, b"\0")
     # how GLideN64 tells Fast3D
     area[UDATA] = (b"\0" * 0x40 + b"RSP SW Version: 2.0D, 04-01-96" + b"\0").ljust(0x800, b"\0")
+    if own:
+        area[OWN] = own
     area.update(areas or {})
     payload = bytearray(UDATA + 0x800 - DL)
     for addr, data in area.items():
@@ -297,6 +334,10 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
         prog += li(t3, 0xA0000000 | step[0]) + [sw(t1, 0, t3)]
     # clear halt and broke: the RSP runs the task
     prog += [ori(t1, 0, 0x5), sw(t1, 0, t0)]
+    if own:
+        # from RDRAM (XBUS cleared), DPC_START then DPC_END
+        prog += li(t5, 0xA4100000) + [ori(t1, 0, 1), sw(t1, 0xC, t5)]
+        prog += li(t1, OWN) + [sw(t1, 0, t5)] + li(t1, OWN + len(own)) + [sw(t1, 4, t5)]
     prog += [lw(t1, 0, t2), ori(t3, 0, 0x200), beq(t1, t3, -3), 0]
     prog += [beq(0, 0, start - len(prog) - 1), 0]
 
@@ -652,6 +693,25 @@ def main():
                         ok = ok and ran == want
                     print("glide64 %-28s %s" % ("on Vulkan, " + label, "ok" if ok else "FAIL"))
                     failures += 0 if ok else 1
+        # A display list that leaves a texture scale (G_TEXTURE, and
+        # nothing drawn), then the cartridge's own triangle for the RDP:
+        # its S and T are in texels whatever that scale is
+        frames = {}
+        for scale in (0, 0x4000):
+            rom = os.path.join(tmp, "own%x.z64" % scale)
+            dl = struct.pack(">4I", 0xBB000001, (scale << 16) | scale, 0xB8000000, 0)
+            cartridge(rom, False, "GLIDEN64 HLE DL", areas={DL: dl}, own=own_list())
+            for api, host in hosts:
+                frames[scale, api] = run(host, a.core, rom, tmp, api)
+        for api, host in hosts:
+            f = frames[0, api]
+            # the checker's colours inside the triangle, the clear around it
+            inside = set(pixel(f, 2 * x, 2 * y) for y in range(50, 190, 7) for x in range(70, 250, 7))
+            outside = set(pixel(f, 2 * x, 2 * y) for (x, y) in ((20, 20), (300, 120), (160, 220)))
+            ok = f == frames[0x4000, api] and len(inside) >= 4 and outside == {b"\0\0\0"}
+            print("%-8s %-7s an RDP triangle of the game's own after a texture scale %s (%d colours)"
+                  % ("gliden64", api, "ok" if ok else "FAIL", len(inside)))
+            failures += 0 if ok else 1
     print("%d failed" % failures)
     return 1 if failures else 0
 
