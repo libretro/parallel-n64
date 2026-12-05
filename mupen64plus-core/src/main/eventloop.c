@@ -22,7 +22,6 @@
 
 #include <stdlib.h>
 
-#define M64P_CORE_PROTOTYPES 1
 #include "main.h"
 #include "eventloop.h"
 #include "util.h"

@@ -29,7 +29,6 @@
 
 #include <retro_miscellaneous.h>
 
-#define M64P_CORE_PROTOTYPES 1
 #include "m64p_types.h"
 #include "m64p_config.h"
 #include "core_config.h"

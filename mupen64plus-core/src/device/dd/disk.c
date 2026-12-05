@@ -22,7 +22,6 @@
 #include <stdlib.h>
 #include "disk.h"
 
-#define M64P_CORE_PROTOTYPES 1
 #include "api/m64p_types.h"
 #include "api/callbacks.h"
 #include "backends/api/storage_backend.h"

@@ -40,9 +40,7 @@ extern "C" {
  * and one or more sections for each plugin library. 
  */
 typedef m64p_error (*ptr_ConfigListSections)(void *, void (*)(void *, const char *));
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigListSections(void *, void (*)(void *, const char *));
-#endif
 
 /* ConfigOpenSection()
  *
@@ -51,9 +49,7 @@ EXPORT m64p_error CALL ConfigListSections(void *, void (*)(void *, const char *)
  * section of the configuration file.
  */
 typedef m64p_error (*ptr_ConfigOpenSection)(const char *, m64p_handle *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigOpenSection(const char *, m64p_handle *);
-#endif
 
 /* ConfigListParameters()
  *
@@ -61,54 +57,42 @@ EXPORT m64p_error CALL ConfigOpenSection(const char *, m64p_handle *);
  * Section of the Mupen64Plus configuration file. 
  */
 typedef m64p_error (*ptr_ConfigListParameters)(m64p_handle, void *, void (*)(void *, const char *, m64p_type));
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigListParameters(m64p_handle, void *, void (*)(void *, const char *, m64p_type));
-#endif
 
 /* ConfigSaveFile()
  *
  * This function saves the entire current Mupen64Plus configuration to disk.
  */
 typedef m64p_error (*ptr_ConfigSaveFile)(void);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigSaveFile(void);
-#endif
 
 /* ConfigSaveSection()
  *
  * This function saves one section of the current Mupen64Plus configuration to disk.
  */
 typedef m64p_error (*ptr_ConfigSaveSection)(const char *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigSaveSection(const char *);
-#endif
 
 /* ConfigHasUnsavedChanges()
  *
  * This function determines if a given Section (or all sections) of the Mupen64Plus Core configuration file has been modified since it was last saved or loaded.
  */
 typedef int (*ptr_ConfigHasUnsavedChanges)(const char *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT int CALL ConfigHasUnsavedChanges(const char *);
-#endif
 
 /* ConfigDeleteSection()
  *
  * This function deletes a section from the Mupen64Plus configuration data.
  */
 typedef m64p_error (*ptr_ConfigDeleteSection)(const char *SectionName);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigDeleteSection(const char *SectionName);
-#endif
 
 /* ConfigRevertChanges()
  *
  * This function reverts changes previously made to one section of the configuration file, so that it will match with the configuration at the last time that it was loaded from or saved to disk.
  */
 typedef m64p_error (*ptr_ConfigRevertChanges)(const char *SectionName);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigRevertChanges(const char *SectionName);
-#endif
 
 /* ConfigSetParameter()
  *
@@ -116,9 +100,7 @@ EXPORT m64p_error CALL ConfigRevertChanges(const char *SectionName);
  * parameters.
  */
 typedef m64p_error (*ptr_ConfigSetParameter)(m64p_handle, const char *, m64p_type, const void *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigSetParameter(m64p_handle, const char *, m64p_type, const void *);
-#endif
 
 /* ConfigSetParameterHelp()
  *
@@ -126,27 +108,21 @@ EXPORT m64p_error CALL ConfigSetParameter(m64p_handle, const char *, m64p_type, 
  * parameters.
  */
 typedef m64p_error (*ptr_ConfigSetParameterHelp)(m64p_handle, const char *, const char *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigSetParameterHelp(m64p_handle, const char *, const char *);
-#endif
 
 /* ConfigGetParameter()
  *
  * This function retrieves the value of one of the emulator's parameters. 
  */
 typedef m64p_error (*ptr_ConfigGetParameter)(m64p_handle, const char *, m64p_type, void *, int);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigGetParameter(m64p_handle, const char *, m64p_type, void *, int);
-#endif
 
 /* ConfigGetParameterType()
  *
  * This function retrieves the type of one of the emulator's parameters. 
  */
 typedef m64p_error (*ptr_ConfigGetParameterType)(m64p_handle, const char *, m64p_type *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigGetParameterType(m64p_handle, const char *, m64p_type *);
-#endif
 
 /* ConfigGetParameterHelp()
  *
@@ -154,9 +130,7 @@ EXPORT m64p_error CALL ConfigGetParameterType(m64p_handle, const char *, m64p_ty
  * parameters.
  */
 typedef const char * (*ptr_ConfigGetParameterHelp)(m64p_handle, const char *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT const char * CALL ConfigGetParameterHelp(m64p_handle, const char *);
-#endif
 
 /* ConfigSetDefault***()
  *
@@ -171,12 +145,10 @@ typedef m64p_error (*ptr_ConfigSetDefaultInt)(m64p_handle, const char *, int, co
 typedef m64p_error (*ptr_ConfigSetDefaultFloat)(m64p_handle, const char *, float, const char *);
 typedef m64p_error (*ptr_ConfigSetDefaultBool)(m64p_handle, const char *, int, const char *);
 typedef m64p_error (*ptr_ConfigSetDefaultString)(m64p_handle, const char *, const char *, const char *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigSetDefaultInt(m64p_handle, const char *, int, const char *);
 EXPORT m64p_error CALL ConfigSetDefaultFloat(m64p_handle, const char *, float, const char *);
 EXPORT m64p_error CALL ConfigSetDefaultBool(m64p_handle, const char *, int, const char *);
 EXPORT m64p_error CALL ConfigSetDefaultString(m64p_handle, const char *, const char *, const char *);
-#endif
 
 /* ConfigGetParam***()
  *
@@ -191,12 +163,10 @@ typedef int          (*ptr_ConfigGetParamInt)(m64p_handle, const char *);
 typedef float        (*ptr_ConfigGetParamFloat)(m64p_handle, const char *);
 typedef int          (*ptr_ConfigGetParamBool)(m64p_handle, const char *);
 typedef const char * (*ptr_ConfigGetParamString)(m64p_handle, const char *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT int          CALL ConfigGetParamInt(m64p_handle, const char *);
 EXPORT float        CALL ConfigGetParamFloat(m64p_handle, const char *);
 EXPORT int          CALL ConfigGetParamBool(m64p_handle, const char *);
 EXPORT const char * CALL ConfigGetParamString(m64p_handle, const char *);
-#endif
 
 /* ConfigGetSharedDataFilepath()
  *
@@ -205,9 +175,7 @@ EXPORT const char * CALL ConfigGetParamString(m64p_handle, const char *);
  * multiple users on a system, so it is likely to be read-only.
  */
 typedef const char * (*ptr_ConfigGetSharedDataFilepath)(const char *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT const char * CALL ConfigGetSharedDataFilepath(const char *);
-#endif
 
 /* ConfigGetUserConfigPath()
  *
@@ -216,9 +184,7 @@ EXPORT const char * CALL ConfigGetSharedDataFilepath(const char *);
  * directory where "mupen64plus.cfg" is located.
  */
 typedef const char * (*ptr_ConfigGetUserConfigPath)(void);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT const char * CALL ConfigGetUserConfigPath(void);
-#endif
 
 /* ConfigGetUserDataPath()
  *
@@ -227,9 +193,7 @@ EXPORT const char * CALL ConfigGetUserConfigPath(void);
  * files such as screenshots, saved game states, or hi-res textures.
  */
 typedef const char * (*ptr_ConfigGetUserDataPath)(void);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT const char * CALL ConfigGetUserDataPath(void);
-#endif
 
 /* ConfigGetUserCachePath()
  *
@@ -240,9 +204,7 @@ EXPORT const char * CALL ConfigGetUserDataPath(void);
  * as the ROM browser cache.
  */
 typedef const char * (*ptr_ConfigGetUserCachePath)(void);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT const char * CALL ConfigGetUserCachePath(void);
-#endif
 
 /* ConfigExternalOpen()
  *
@@ -250,18 +212,14 @@ EXPORT const char * CALL ConfigGetUserCachePath(void);
  * and returns M64ERR_SUCCESS if successful.
  */
 typedef m64p_error (*ptr_ConfigExternalOpen)(const char *, m64p_handle *);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigExternalOpen(const char *, m64p_handle *);
-#endif
 
 /* ConfigExternalClose()
  *
  * Frees the memory pointer created by ConfigExternalOpen.
  */
 typedef m64p_error (*ptr_ConfigExternalClose)(m64p_handle);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigExternalClose(m64p_handle);
-#endif
 
 /* ConfigExternalGetParameter()
  *
@@ -269,9 +227,7 @@ EXPORT m64p_error CALL ConfigExternalClose(m64p_handle);
  * any cfg/ini file. It will return M64ERR_SUCCESS if the item was found.
  */
 typedef m64p_error (*ptr_ConfigExternalGetParameter)(m64p_handle, const char *, const char *, char *, int);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigExternalGetParameter(m64p_handle, const char *, const char *, char *, int);
-#endif
 
 /* ConfigSendNetplayConfig()
  *
@@ -280,9 +236,7 @@ EXPORT m64p_error CALL ConfigExternalGetParameter(m64p_handle, const char *, con
  */
 
 typedef m64p_error (*ptr_ConfigSendNetplayConfig)(char*, int);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigSendNetplayConfig(char*, int);
-#endif
 
 /* ConfigReceiveNetplayConfig()
  *
@@ -291,9 +245,7 @@ EXPORT m64p_error CALL ConfigSendNetplayConfig(char*, int);
  */
 
 typedef m64p_error (*ptr_ConfigReceiveNetplayConfig)(char*, int);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigReceiveNetplayConfig(char*, int);
-#endif
 
 /* ConfigOverrideUserPaths()
  *
@@ -301,9 +253,7 @@ EXPORT m64p_error CALL ConfigReceiveNetplayConfig(char*, int);
  * ConfigGetUserDataPath and ConfigGetUserCachePath
  */
 typedef m64p_error (*ptr_ConfigOverrideUserPaths)(const char*, const char*);
-#if defined(M64P_CORE_PROTOTYPES)
 EXPORT m64p_error CALL ConfigOverrideUserPaths(const char*, const char*);
-#endif
 
 #ifdef __cplusplus
 }

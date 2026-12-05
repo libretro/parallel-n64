@@ -21,7 +21,6 @@
 
 #include "is_viewer.h"
 
-#define M64P_CORE_PROTOTYPES 1
 #include "api/callbacks.h"
 #include "main/util.h"
 

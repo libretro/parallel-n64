@@ -28,7 +28,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define M64P_CORE_PROTOTYPES 1
 #include "callbacks.h"
 #include "api/config.h"
 #include "m64p_config.h"

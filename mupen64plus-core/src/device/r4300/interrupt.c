@@ -19,8 +19,6 @@
  *   51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.          *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define M64P_CORE_PROTOTYPES 1
-
 #include "interrupt.h"
 
 #ifdef __MINGW32__

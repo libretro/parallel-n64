@@ -30,7 +30,6 @@
 #define __STDC_FORMAT_MACROS
 #include <inttypes.h>
 
-#define M64P_CORE_PROTOTYPES 1
 #include "api/callbacks.h"
 #include "api/config.h"
 #include "api/m64p_config.h"

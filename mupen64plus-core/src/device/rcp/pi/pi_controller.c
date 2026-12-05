@@ -21,7 +21,6 @@
 
 #include "pi_controller.h"
 
-#define M64P_CORE_PROTOTYPES 1
 #include <stdint.h>
 #include <string.h>
 

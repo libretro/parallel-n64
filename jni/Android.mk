@@ -37,7 +37,7 @@ endif
 
 include $(ROOT_DIR)/Makefile.common
 
-COREFLAGS := -ffast-math -DM64P_CORE_PROTOTYPES -D__LIBRETRO__ -DINLINE="inline" -DANDROID -DARM_FIX $(GLFLAGS) $(INCFLAGS) $(DYNAFLAGS)
+COREFLAGS := -ffast-math -D__LIBRETRO__ -DINLINE="inline" -DANDROID $(GLFLAGS) $(INCFLAGS) $(DYNAFLAGS)
 
 GIT_VERSION := " $(shell git rev-parse --short HEAD || echo unknown)"
 ifneq ($(GIT_VERSION)," unknown")

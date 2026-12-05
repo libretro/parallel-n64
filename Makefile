@@ -180,7 +180,6 @@ else ifneq (,$(findstring unix,$(platform)))
    ifneq (,$(findstring rpi,$(platform)))
       GLES = 1
       WITH_DYNAREC=arm
-      CPUFLAGS += -DARM_FIX
 
       ifeq (,$(findstring mesa,$(platform)))
          INCFLAGS += -I/opt/vc/include -I/opt/vc/include/interface/vcos -I/opt/vc/include/interface/vcos/pthreads
@@ -196,7 +195,7 @@ else ifneq (,$(findstring unix,$(platform)))
          HAVE_NEON = 1
       # Raspberry pi 4 in 64bit mode with VULKAN
       else ifneq (,$(findstring rpi4_64,$(platform)))
-         CPUFLAGS += -DNO_ASM -DARM -DARM_ASM -DDONT_WANT_ARM_OPTIMIZATIONS -DARM_FIX -DCLASSIC -DARM64
+         CPUFLAGS += -DNO_ASM -DARM -DARM_ASM -DDONT_WANT_ARM_OPTIMIZATIONS -DCLASSIC -DARM64
          CPUFLAGS += -march=armv8-a+crc+simd -mtune=cortex-a72
          HAVE_PARALLEL = 1
          WITH_DYNAREC = aarch64
@@ -213,7 +212,7 @@ else ifneq (,$(findstring unix,$(platform)))
    ifneq (,$(findstring odroid,$(platform)))
       BOARD ?= $(shell cat /proc/cpuinfo | grep -i odroid | awk '{print $$3}')
       GLES = 1
-      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DARM_FIX
+      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE
       CPUFLAGS += -marm -mfloat-abi=hard
       HAVE_NEON = 1
       WITH_DYNAREC=arm
@@ -258,7 +257,7 @@ else ifneq (,$(findstring unix,$(platform)))
       HAVE_NEON = 1
       WITH_DYNAREC=arm
       ASFLAGS += -D__ARM_NEON__ -marm -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard
-      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DARM_FIX -DCLASSIC
+      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DCLASSIC
       CPUFLAGS += -Ofast \
       -flto=4 -fwhole-program -fuse-linker-plugin \
       -fdata-sections -ffunction-sections -Wl,--gc-sections \
@@ -283,7 +282,7 @@ else ifneq (,$(findstring unix,$(platform)))
       HAVE_NEON = 1
       WITH_DYNAREC=arm
       ASFLAGS += -D__ARM_NEON__ -marm -mtune=cortex-a35 -mfpu=neon-fp-armv8 -mfloat-abi=hard
-      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DARM_FIX -DCLASSIC
+      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DCLASSIC
       CPUFLAGS += -Ofast \
       -flto -fwhole-program -fuse-linker-plugin \
       -fdata-sections -ffunction-sections -Wl,--gc-sections \
@@ -302,7 +301,7 @@ else ifneq (,$(findstring unix,$(platform)))
    ifneq (,$(findstring armv8,$(platform)))
       CC = aarch64-linux-gnu-gcc
       CXX = aarch64-linux-gnu-g++
-      CPUFLAGS += -DNO_ASM -DARM -DARM_ASM -DDONT_WANT_ARM_OPTIMIZATIONS -DARM_FIX -DCLASSIC -DARM64
+      CPUFLAGS += -DNO_ASM -DARM -DARM_ASM -DDONT_WANT_ARM_OPTIMIZATIONS -DCLASSIC -DARM64
       LDFLAGS += -static-libgcc -static-libstdc++
       GLES = 0
       HAVE_NEON = 0
@@ -316,7 +315,7 @@ else ifneq (,$(findstring unix,$(platform)))
    #######################################
    # Generic ARM
    ifneq (,$(findstring armv,$(platform)))
-      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -DNOSSE -DARM_FIX
+      CPUFLAGS += -DNO_ASM -DARM -D__arm__ -DARM_ASM -DNOSSE
       WITH_DYNAREC=arm
       ifneq (,$(findstring neon,$(platform)))
          CPUFLAGS += -D__NEON_OPT -mfpu=neon
@@ -363,9 +362,9 @@ else ifneq (,$(findstring osx,$(platform)))
    # off - it compiles out dynarec_setup_code() in r4300.c, which would
    # leave the dynarec selectable but broken.
    ifeq ($(arch), arm)
-		CFLAGS +=   -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT -DARM_FIX
-		CPPFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT -DARM_FIX
-		CXXFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT -DARM_FIX
+		CFLAGS +=   -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT 
+		CPPFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
+		CXXFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
 		HAVE_NEON=1
 		MINVERSION := -mmacosx-version-min=11.0
 		WITH_DYNAREC = aarch64
@@ -373,9 +372,9 @@ else ifneq (,$(findstring osx,$(platform)))
 
    ifeq ($(CROSS_COMPILE),1)
 		ifneq (,$(findstring arm,$(LIBRETRO_APPLE_PLATFORM)))
-			CFLAGS +=   -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT -DARM_FIX
-			CPPFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT -DARM_FIX
-			CXXFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT -DARM_FIX
+			CFLAGS +=   -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
+			CPPFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
+			CXXFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
 			CPUFLAGS += -fno-stack-protector -fomit-frame-pointer
 			HAVE_NEON=1
 			MINVERSION := -mmacosx-version-min=11.0
@@ -989,7 +988,7 @@ ifeq ($(HAVE_SHARED_CONTEXT), 1)
    COREFLAGS += -DHAVE_SHARED_CONTEXT
 endif
 
-COREFLAGS += -D__LIBRETRO__ -DM64P_CORE_PROTOTYPES
+COREFLAGS += -D__LIBRETRO__
 
 OBJOUT   = -o 
 LINKOUT  = -o 
@@ -1314,7 +1313,7 @@ GLITCH64_TEST_SRCS := $(VIDEODIR_GLIDE)/Glitch64/glitchmain.c $(VIDEODIR_GLIDE)/
 	$(VIDEODIR_GLIDE)/Glitch64/geometry.c $(VIDEODIR_GLIDE)/Glitch64/glitch64_textures.c $(VIDEODIR_GLIDE)/Glitch64/glitch64_vk.c \
 	$(ROOT_DIR)/libretro/glsm/glsm.c $(LIBRETRO_COMM_DIR)/gfx/gl_capabilities.c $(LIBRETRO_COMM_DIR)/glsym/rglgen.c \
 	tools/glitch64_test_stubs.c
-GLITCH64_TEST_FLAGS := -D__LIBRETRO__ -DINLINE=inline -DM64P_CORE_PROTOTYPES -DHAVE_GLIDE64 \
+GLITCH64_TEST_FLAGS := -D__LIBRETRO__ -DINLINE=inline -DHAVE_GLIDE64 \
 	-I$(VIDEODIR_GLIDE)/Glitch64/inc -I$(ROOT_DIR)/include -I$(ROOT_DIR)/libretro -I$(ROOT_DIR)/libretro/glsym -I$(LIBRETRO_COMM_DIR)/include \
 	-I$(CORE_DIR)/src -I$(CORE_DIR)/src/api -I$(CORE_DIR)/custom $(filter -fsanitize=% -O% -g,$(CFLAGS)) -w
 GLITCH64_GL_FLAGS := -DHAVE_OPENGL -DENABLE_3POINT
@@ -1862,7 +1861,7 @@ test_rice_framebuffer$(EXE_EXT): tools/test_rice_framebuffer.c $(VIDEODIR_RICE)/
 # it did as C++
 test_rice_config$(EXE_EXT): tools/test_rice_config.c $(VIDEODIR_RICE)/RiceConfig.c
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \
-		$(CHECK_SANITIZE) -D__LIBRETRO__ -DM64P_CORE_PROTOTYPES \
+		$(CHECK_SANITIZE) -D__LIBRETRO__ \
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_config.c $(VIDEODIR_RICE)/RiceConfig.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
