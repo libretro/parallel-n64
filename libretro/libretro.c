@@ -178,7 +178,6 @@ char* retro_transferpak_ram_path = NULL;
 
 /* fork 64DD: a fresh disk image is an empty (zeroed) buffer; the IPL writes
  * its own structure on first use. next has no format_disk, so define it here. */
-uint8_t* g_dd_disk;
 void format_disk(uint8_t* disk)
 {
    if (disk) memset(disk, 0, 0x0435B0C0);
@@ -201,8 +200,12 @@ struct retro_rumble_interface rumble;
 #define SUBSYSTEM_CART_DISK 0x0101
 #define SUBSYSTEM_TRANSFER_PAK 0x0102
 
+static const struct retro_subsystem_memory_info cart_save[] = {
+   { "srm", RETRO_MEMORY_SAVE_RAM }
+};
+
 static const struct retro_subsystem_rom_info n64_cart_disk[] = {
-   { "Cartridge", "n64|z64|v64|bin", false, false, false, NULL, 0 },
+   { "Cartridge", "n64|z64|v64|bin", false, false, false, cart_save, 1 },
    { "Disk",      "ndd|bin",         false, false, false, NULL, 0 },
    { NULL }
 };
@@ -980,9 +983,6 @@ static bool emu_step_load_data()
       loaded = true;
       if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir)
          goto load_fail;
-
-      /* connect saved_memory.disk to disk */
-      g_dd_disk = saved_memory.disk;
 
       /* The current core reads the DD disk and IPL by *filename*
        * (open_disk() for MD5/settings and load_dd_disk() for the drive both
@@ -4474,12 +4474,7 @@ size_t retro_get_memory_size(unsigned type)
       return RDRAM_MAX_SIZE;
 
    case RETRO_MEMORY_SAVE_RAM:
-      if (type != RETRO_MEMORY_SAVE_RAM)
-            return 0;
-
-      if (g_dd_disk)
-            return sizeof(saved_memory);
-
+      /* The drive persists disk writes separately. Keep the cartridge save size. */
       return sizeof(saved_memory)-sizeof(saved_memory.disk);
    }
 
