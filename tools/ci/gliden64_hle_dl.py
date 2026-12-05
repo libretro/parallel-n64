@@ -51,6 +51,12 @@ through the shared one; an IA16 texture too (Glide's AI88, taken as it
 lies). The combiners a session met must be built at the
 next session's load, its draws through their own shaders from the first.
 
+With --vk, the frontend's device is taken away as a frontend does: at
+content close, with nothing of GLideN64's left on it under the validation
+layer, and twice mid-game (context_destroy, the device destroyed,
+context_reset on a new one), after which GLideN64, and Glide64 with
+--glide64, draw the frame they draw left alone.
+
   gliden64_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--glide64]
 """
 import argparse, os, re, struct, subprocess, sys, tempfile
@@ -331,10 +337,11 @@ def run(host, core, rom, tmp, api, plugin="gliden64", glide64_api="opengl", env_
         return f.read()
 
 
-def hazards(host, core, rom, tmp, plugin, options=()):
+def hazards(host, core, rom, tmp, plugin, options=(), api="opengl"):
     """@plugin on Vulkan under the Khronos validation layer with synchronization
-    validation: the errors and hazards it reports, by name; None without the
-    layer."""
+    validation: the errors and hazards it reports, by name, to the host
+    destroying its device at close (what is left on it then is an error);
+    None without the layer."""
     layers = [d for d in os.environ.get("VK_LAYER_PATH", "").split(os.pathsep) if d]
     layers += ["/usr/share/vulkan/explicit_layer.d", "/usr/local/share/vulkan/explicit_layer.d", "/etc/vulkan/explicit_layer.d"]
     if not any(os.path.isdir(d) and any("khronos_validation" in f.lower() for f in os.listdir(d)) for d in layers):
@@ -344,7 +351,7 @@ def hazards(host, core, rom, tmp, plugin, options=()):
                VK_LAYER_ENABLES="VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT",
                VK_KHRONOS_VALIDATION_DEBUG_ACTION="VK_DBG_LAYER_ACTION_LOG_MSG",
                VK_KHRONOS_VALIDATION_REPORT_FLAGS="error,warn")
-    p = subprocess.run([host, core, rom, str(FRAMES)] + OPTIONS + ["parallel-n64-gliden64-API=opengl",
+    p = subprocess.run([host, core, rom, str(FRAMES)] + OPTIONS + ["parallel-n64-gliden64-API=" + api,
                        "parallel-n64-gfxplugin=" + plugin] + list(options),
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
     found = {}
@@ -353,6 +360,20 @@ def hazards(host, core, rom, tmp, plugin, options=()):
     if p.returncode != 0:
         found["exit %d" % p.returncode] = 1
     return found
+
+
+def device_reset(host, core, rom, tmp, api, plugin="gliden64", glide64_api="opengl", options=()):
+    """@plugin on Vulkan with its device taken away mid-game and another made,
+    twice (LRHOST_VK_RESET_EVERY: context_destroy, the device destroyed,
+    context_reset on a new one, as a frontend setting its video driver up
+    again): whether it runs to its end and draws the frame it draws left
+    alone, and a word on it."""
+    try:
+        want = run(host, core, rom, tmp, api, plugin, glide64_api, None, True, options)
+        got = run(host, core, rom, tmp, api, plugin, glide64_api, {"LRHOST_VK_RESET_EVERY": "5"}, True, options)
+    except RuntimeError as e:
+        return False, str(e)
+    return got == want, "the same frame" if got == want else "another frame"
 
 
 def pixel(frame, x, y):
@@ -470,6 +491,23 @@ def main():
             for what, ok, detail in checks:
                 print("%-7s %-28s %s (%s)" % (api, what, "ok" if ok else "FAIL", detail))
                 failures += 0 if ok else 1
+            if api == "vulkan":
+                # the frontend destroys its device at content close, at a
+                # fullscreen toggle and when it is lost: GLideN64 must have
+                # let go of all it made on it by then, and draw on with the
+                # next. It kept its images, pipelines and command buffers
+                # past context_destroy and freed them through a device
+                # that was gone.
+                found = hazards(os.path.abspath(host), a.core, roms["plain"], tmp, "gliden64", (), "vulkan")
+                if found is None:
+                    print("vulkan  validation skipped: the Khronos validation layer is not installed")
+                else:
+                    print("%-7s %-28s %s (%s)" % (api, "nothing left on the device", "ok" if not found else "FAIL",
+                                                  " ".join("%s:%d" % kv for kv in sorted(found.items())) or "no error or hazard"))
+                    failures += 0 if not found else 1
+                ok, detail = device_reset(os.path.abspath(host), a.core, roms["plain"], tmp, api)
+                print("%-7s %-28s %s (%s)" % (api, "a new device mid-game", "ok" if ok else "FAIL", detail))
+                failures += 0 if ok else 1
             # texture enhancement (GLideNHQ, its filters on threads), and an
             # exit that frees its buffers once: each must draw and exit 0
             for enh in ("HQ2X", "4xBRZ"):
@@ -571,6 +609,9 @@ def main():
                         detail += ", the quads differ" if ok else ", the quads the same"
                     print("glide64 %-28s %s (%s)" % ("on Vulkan, " + label, "ok" if ok else "FAIL", detail))
                     failures += 0 if ok else 1
+                ok, detail = device_reset(os.path.abspath(a.vk), a.core, roms["plain"], tmp, "opengl", "glide64", "vulkan")
+                print("glide64 %-28s %s (%s)" % ("on Vulkan, a new device", "ok" if ok else "FAIL", detail))
+                failures += 0 if ok else 1
                 # a frontend on Vulkan refuses OpenGL: Glide64 with the API
                 # option left out (Automatic), and even set to OpenGL, must
                 # still load, on Vulkan, and draw what it draws asked for it

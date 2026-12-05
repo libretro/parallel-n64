@@ -169,6 +169,11 @@ static void base(void)
 
 /* ---- GL's ---- */
 
+/* RiceGLTex.c's: the texture the units were last told to forget */
+static GLuint forgotten;
+static int forgets;
+void RiceGLTex_Forget(GLuint texture) { forgotten = texture; forgets++; }
+
 static void gl(void)
 {
    CTexture *tex;
@@ -181,6 +186,9 @@ static void gl(void)
    quality = 0; colour = 0; mipmap = 0;
    tex = COGLTexture_New(5, 3, AS_NORMAL);
    CHECK(tex != NULL);
+   /* new under its name: what the units remember of that name's filter
+    * and wrap modes is another texture's */
+   CHECK(forgets == 1 && forgotten == COGLTexture_Name(tex));
    CHECK(tex->m_dwWidth == 5 && tex->m_dwHeight == 3);
    CHECK(tex->m_dwCreatedTextureWidth == 8 && tex->m_dwCreatedTextureHeight == 4);
    /* within a step of float (the core is built -Ofast: a reciprocal) */
@@ -200,7 +208,10 @@ static void gl(void)
    px = (uint32_t *)di.lpSurface;
    for (i = 0; i < 8 * 4; i++)
       px[i] = 0x01020304u * (i + 1);
+   forgets = 0;
    CTexture_EndUpdate(tex);
+   /* uploaded, its filter set to linear behind the units' backs */
+   CHECK(forgets == 1 && forgotten == name);
    glBindTexture(GL_TEXTURE_2D, name);
    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, got);
    CHECK(!memcmp(got, px, sizeof(got)));

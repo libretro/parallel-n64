@@ -1703,11 +1703,8 @@ static void context_reset(void)
       /* before the renderer comes up: it builds the upscaler's pipelines
        * with its own */
       gliden64_upscaler_set_interface(frontend_upscaler());
-      if (!first_context_reset)
-      {
-         gliden64DestroyGfxContext();
-         gliden64ReinitGfxContext();
-      }
+      /* closed in context_destroy, on the device it was drawing with:
+       * opened here on this one */
       reinit_gfx_plugin();
       return;
    }
@@ -1762,6 +1759,16 @@ static void context_destroy(void)
    if (!gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan && !gln64_on_vulkan)
       aleck64_e90_gl_destroy();
    deinit_gfx_plugin();
+#ifdef HAVE_GLIDEN64
+   /* GLideN64 on Vulkan lets go of everything it made on the device while
+    * the device is there: the frontend destroys it next (content closing, a
+    * fullscreen toggle, a lost device). Left for retro_unload_game or the
+    * next context_reset, its images, pipelines and command buffers were
+    * still on the device as it was destroyed, and were then destroyed
+    * through it. */
+   if (gliden64_on_vulkan)
+      gliden64RomClosed();
+#endif
 #ifdef HAVE_RICE
    /* after Rice let its textures go, the device still there */
    if (rice_on_vulkan)

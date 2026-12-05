@@ -73,6 +73,9 @@ void RiceGLTex_SetTileRepeat(uint32_t tile);
 /* each enabled unit's min and mag filters for @filter (and the
  * mipmapping option), set when it or the bound texture changed */
 void RiceGLTex_ApplyFilter(TextureFilter filter);
+/* @texture is new under its name, or its filter was set behind the units'
+ * backs: what they remember of its filter and wrap modes no longer holds */
+void RiceGLTex_Forget(GLuint texture);
 
 #ifdef __cplusplus
 }

@@ -1122,7 +1122,11 @@ void gln64_vk_open(void)
    const unsigned h = config.screen.height ? config.screen.height : 240;
 
    if (!gln64_vulkan)
+   {
+      /* a session on GL after one on Vulkan */
+      gln64_gl = gl_calls;
       return;
+   }
    /* glN64's GL state from here on kept here, the renderer there or not */
    gln64_gl = vk_calls;
    if (vk.r)
@@ -1223,8 +1227,10 @@ void gln64_vk_close(void)
 
 void gln64_vk_context_destroy(void)
 {
+   /* the table stays: what glN64 lets go of at the next context_reset
+    * (its textures, its combiners) comes here, where the renderer is gone,
+    * and not to GL calls a Vulkan frontend has none of */
    gln64_vk_close();
-   gln64_gl = gl_calls;
 }
 
 void gln64_vk_swap(void)

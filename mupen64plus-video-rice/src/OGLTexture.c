@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "OGLTexture.h"
 #include "RiceVk.h"
+#include "RiceGLTex.h"
 
 /* RiceConfig.h's */
 #define TXT_QUALITY_DEFAULT 0
@@ -41,6 +42,8 @@ static void ogl_upload(CTexture *tex)
     }
     else
         RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    /* its filter is now this one, whatever a unit last set on it */
+    RiceGLTex_Forget(t->m_dwTextureName);
 
     /* from where the pixels were converted to the GPU */
     if (RICE_ON_VK)
@@ -90,6 +93,8 @@ CTexture *COGLTexture_New(uint32_t dwWidth, uint32_t dwHeight, TextureUsage usag
         t->m_dwTextureName = rice_vk_texture_new(tex->m_dwCreatedTextureWidth, tex->m_dwCreatedTextureHeight);
     else
         glGenTextures(1, &t->m_dwTextureName);
+    /* a name can be one a deleted texture had */
+    RiceGLTex_Forget(t->m_dwTextureName);
 
     tex->m_fYScale = (float)tex->m_dwCreatedTextureHeight / (float)tex->m_dwHeight;
     tex->m_fXScale = (float)tex->m_dwCreatedTextureWidth / (float)tex->m_dwWidth;

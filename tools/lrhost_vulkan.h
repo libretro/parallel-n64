@@ -211,6 +211,9 @@ static void vk_set_image(void *h, const struct retro_vulkan_image *image, uint32
  * destroys while the frame before may still be running, the validation
  * layer then reports. For a core that submits its own commands. */
 static unsigned vk_slots, vk_slot;
+static unsigned vk_resets;
+static VkPhysicalDevice vk_gpu;
+static PFN_vkGetInstanceProcAddr vk_dev_gipa;
 static void vk_slots_init(void)
 {
     unsigned n = 0, first = 0;
@@ -242,42 +245,15 @@ static void vk_set_signal_semaphore(void *h, VkSemaphore s) { (void)h; vk_signal
 
 static PFN_vkVoidFunction vk_dev_proc(const char *n) { return p_vkGetDeviceProcAddr(vk_ctx.device, n); }
 
-/* Creates the instance, lets the core create the device, and builds the
- * readback objects. Called after retro_load_game, before context_reset. */
-static int vk_init(void)
+/* Has the core create its device, and builds the host's objects on it. */
+static int vk_device_new(VkPhysicalDevice gpu, PFN_vkGetInstanceProcAddr gipa)
 {
-    VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
-    VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
-    VkPhysicalDevice gpus[8]; uint32_t ngpu = 8;
     VkCommandPoolCreateInfo cpi = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
     VkCommandBufferAllocateInfo cai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
     VkFenceCreateInfo fci = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
 
-    PFN_vkGetInstanceProcAddr gipa;
-#if defined(_WIN32)
-    vk_lib = (void*)LoadLibraryA("vulkan-1.dll");
-    if (!vk_lib) { fprintf(stderr, "lrhost_vk: no vulkan-1.dll\n"); return 0; }
-    *(void**)&vk_gipa = (void*)GetProcAddress((HMODULE)vk_lib, "vkGetInstanceProcAddr");
-#else
-    vk_lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (!vk_lib) { fprintf(stderr, "lrhost_vk: no libvulkan.so.1\n"); return 0; }
-    *(void**)&vk_gipa = dlsym(vk_lib, "vkGetInstanceProcAddr");
-#endif
-    vk_count = getenv("LRHOST_COUNT_PIPELINES") && atoi(getenv("LRHOST_COUNT_PIPELINES"));
-    gipa = vk_count ? vk_count_gipa : vk_gipa;
-    *(void**)&p_vkCreateInstance = (void*)vk_gipa(NULL, "vkCreateInstance");
-
-    app.pApplicationName = "lrhost"; app.apiVersion = VK_API_VERSION_1_1;
-    if (vk_neg && vk_neg->get_application_info && vk_neg->get_application_info())
-        app = *vk_neg->get_application_info();
-    ici.pApplicationInfo = &app;
-    if (p_vkCreateInstance(&ici, NULL, &vk_inst) != VK_SUCCESS) { fprintf(stderr, "lrhost_vk: vkCreateInstance failed\n"); return 0; }
-
-#define IFN(name) *(void**)&p_##name = (void*)vk_gipa(vk_inst, #name)
-    IFN(vkEnumeratePhysicalDevices); IFN(vkGetDeviceProcAddr); IFN(vkGetPhysicalDeviceMemoryProperties);
-    IFN(vkDestroyInstance); IFN(vkCreateDevice); IFN(vkEnumerateDeviceExtensionProperties);
-    if (p_vkEnumeratePhysicalDevices(vk_inst, &ngpu, gpus) < 0 || !ngpu) { fprintf(stderr, "lrhost_vk: no GPU\n"); return 0; }
-
+    vk_wrapper_calls = 0;
+    memset(&vk_ctx, 0, sizeof vk_ctx);
     /* no extensions or features of our own; cores may dereference the
      * features pointer, as RetroArch always passes one */
     if (vk_offer >= 2)
@@ -285,13 +261,13 @@ static int vk_init(void)
         /* RetroArch: create_device2 when the core has it */
         if (!vk_neg || vk_neg->interface_version < 2 || !vk_neg->create_device2)
         { fprintf(stderr, "lrhost_vk: the core did not offer create_device2\n"); return 0; }
-        if (!vk_neg->create_device2(&vk_ctx, vk_inst, gpus[0], VK_NULL_HANDLE, gipa, vk_create_device_wrapper, NULL))
+        if (!vk_neg->create_device2(&vk_ctx, vk_inst, gpu, VK_NULL_HANDLE, gipa, vk_create_device_wrapper, NULL))
         { fprintf(stderr, "lrhost_vk: the core did not create a device\n"); return 0; }
-        if (vk_wrapper_calls != 1 || vk_wrapper_gpu != gpus[0] || vk_ctx.gpu != gpus[0])
+        if (vk_wrapper_calls != 1 || vk_wrapper_gpu != gpu || vk_ctx.gpu != gpu)
         { fprintf(stderr, "lrhost_vk: the core did not create its device through the frontend (%u)\n", vk_wrapper_calls); return 0; }
     }
     else if (!vk_neg || !vk_neg->create_device ||
-        !vk_neg->create_device(&vk_ctx, vk_inst, gpus[0], VK_NULL_HANDLE, gipa, NULL, 0, NULL, 0, &vk_features))
+        !vk_neg->create_device(&vk_ctx, vk_inst, gpu, VK_NULL_HANDLE, gipa, NULL, 0, NULL, 0, &vk_features))
     { fprintf(stderr, "lrhost_vk: the core did not create a device\n"); return 0; }
 
 #define DFN(name) *(void**)&p_##name = (void*)vk_dev_proc(#name)
@@ -329,6 +305,67 @@ static int vk_init(void)
     vk_iface.lock_queue = vk_lock_queue;
     vk_iface.unlock_queue = vk_unlock_queue;
     vk_iface.set_signal_semaphore = vk_set_signal_semaphore;
+    return 1;
+}
+
+/* LRHOST_VK_RESET_EVERY=n: every n runs the core's device is taken away and
+ * another made, as a frontend setting its video driver up again does (a
+ * fullscreen toggle, a lost device): context_destroy, the device destroyed,
+ * the core asked for a new one, context_reset. Returns 0 on failure. */
+static int vk_reset_context(void)
+{
+    p_vkDeviceWaitIdle(vk_ctx.device);
+    if (vk_hw.context_destroy) vk_hw.context_destroy();
+    if (vk_rb) { p_vkDestroyBuffer(vk_ctx.device, vk_rb, NULL); p_vkFreeMemory(vk_ctx.device, vk_rb_mem, NULL); }
+    vk_rb = VK_NULL_HANDLE; vk_rb_size = 0;
+    p_vkDestroyFence(vk_ctx.device, vk_fence, NULL);
+    p_vkDestroyCommandPool(vk_ctx.device, vk_pool, NULL);
+    p_vkDestroyDevice(vk_ctx.device, NULL);
+    if (vk_neg && vk_neg->destroy_device) vk_neg->destroy_device();
+    memset(&vk_img, 0, sizeof vk_img);
+    vk_core_ncmds = 0; vk_img_nsems = 0; vk_signal_sem = VK_NULL_HANDLE;
+    vk_resets++;
+    if (!vk_device_new(vk_gpu, vk_dev_gipa))
+        return 0;
+    if (vk_hw.context_reset) vk_hw.context_reset();
+    return 1;
+}
+
+/* Creates the instance, lets the core create the device, and builds the
+ * readback objects. Called after retro_load_game, before context_reset. */
+static int vk_init(void)
+{
+    VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
+    VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
+    VkPhysicalDevice gpus[8]; uint32_t ngpu = 8;
+    PFN_vkGetInstanceProcAddr gipa;
+#if defined(_WIN32)
+    vk_lib = (void*)LoadLibraryA("vulkan-1.dll");
+    if (!vk_lib) { fprintf(stderr, "lrhost_vk: no vulkan-1.dll\n"); return 0; }
+    *(void**)&vk_gipa = (void*)GetProcAddress((HMODULE)vk_lib, "vkGetInstanceProcAddr");
+#else
+    vk_lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!vk_lib) { fprintf(stderr, "lrhost_vk: no libvulkan.so.1\n"); return 0; }
+    *(void**)&vk_gipa = dlsym(vk_lib, "vkGetInstanceProcAddr");
+#endif
+    vk_count = getenv("LRHOST_COUNT_PIPELINES") && atoi(getenv("LRHOST_COUNT_PIPELINES"));
+    gipa = vk_count ? vk_count_gipa : vk_gipa;
+    *(void**)&p_vkCreateInstance = (void*)vk_gipa(NULL, "vkCreateInstance");
+
+    app.pApplicationName = "lrhost"; app.apiVersion = VK_API_VERSION_1_1;
+    if (vk_neg && vk_neg->get_application_info && vk_neg->get_application_info())
+        app = *vk_neg->get_application_info();
+    ici.pApplicationInfo = &app;
+    if (p_vkCreateInstance(&ici, NULL, &vk_inst) != VK_SUCCESS) { fprintf(stderr, "lrhost_vk: vkCreateInstance failed\n"); return 0; }
+
+#define IFN(name) *(void**)&p_##name = (void*)vk_gipa(vk_inst, #name)
+    IFN(vkEnumeratePhysicalDevices); IFN(vkGetDeviceProcAddr); IFN(vkGetPhysicalDeviceMemoryProperties);
+    IFN(vkDestroyInstance); IFN(vkCreateDevice); IFN(vkEnumerateDeviceExtensionProperties);
+    if (p_vkEnumeratePhysicalDevices(vk_inst, &ngpu, gpus) < 0 || !ngpu) { fprintf(stderr, "lrhost_vk: no GPU\n"); return 0; }
+
+    vk_gpu = gpus[0]; vk_dev_gipa = gipa;
+    if (!vk_device_new(vk_gpu, vk_dev_gipa))
+        return 0;
     vk_ready = 1;
     return 1;
 }
@@ -518,6 +555,10 @@ static void vk_shutdown(void)
     if (vk_rb) { p_vkDestroyBuffer(vk_ctx.device, vk_rb, NULL); p_vkFreeMemory(vk_ctx.device, vk_rb_mem, NULL); }
     p_vkDestroyFence(vk_ctx.device, vk_fence, NULL);
     p_vkDestroyCommandPool(vk_ctx.device, vk_pool, NULL);
+    /* as a frontend closing: its device goes with its video driver, and
+     * what a core left on it the validation layer reports */
+    p_vkDestroyDevice(vk_ctx.device, NULL);
+    if (vk_neg && vk_neg->destroy_device) vk_neg->destroy_device();
     vk_ready = 0;
     vk_count_report();
 }

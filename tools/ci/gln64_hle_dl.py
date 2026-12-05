@@ -25,7 +25,12 @@ square and 16-bit texels through the palette):
     plugin that loaded: another drew in its place;
   * on Vulkan under synchronization validation, no error or hazard. Before,
     a copy into an image already a copy's destination did not wait for the
-    one that wrote it last.
+    one that wrote it last;
+  * its device taken away mid-game and another made, twice (context_destroy,
+    the device destroyed, context_reset on a new one, as a frontend setting
+    its video driver up again): the frame it draws left alone. Before, what
+    glN64 let go of at the reset went to GL calls a Vulkan frontend has
+    none of.
 
   gln64_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk
 """
@@ -124,6 +129,8 @@ def main():
                 else:
                     check(not found, "plain: on Vulkan, no validation error or hazard%s" %
                           "".join(" %s:%d" % kv for kv in sorted(found.items())))
+                ok, detail = g.device_reset(vk, core, rom, tmp, "opengl", "gln64", "opengl", VK_OPT)
+                check(ok, "plain: on Vulkan, a new device mid-game (%s)" % detail)
                 want = g.run(vk, core, rom, tmp, "opengl", "gln64", "opengl", None, options=VK_OPT)
                 for label, opt in (("its API option left out", ()),
                                    ("its API option OpenGL", ("parallel-n64-gln64-API=opengl",))):

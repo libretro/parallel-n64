@@ -247,10 +247,28 @@ void RiceGLTex_SetTileRepeat(uint32_t dwTile)
         RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_WRAP, dwTile);
 }
 
+/* the filter last set on each unit's texture */
+static uint32_t filter_flag[8];
+static uint32_t filter_tex[8];
+
+void RiceGLTex_Forget(GLuint texture)
+{
+    int i;
+    for (i = 0; i < 8; i++)
+    {
+        if (filter_tex[i] == texture)
+            filter_tex[i] = ~(uint32_t)0;
+        if (wrap_s_tex[i] == texture)
+            wrap_s_tex[i] = ~(GLuint)0;
+        if (wrap_t_tex[i] == texture)
+            wrap_t_tex[i] = ~(GLuint)0;
+    }
+}
+
 void RiceGLTex_ApplyFilter(TextureFilter filter)
 {
-    static uint32_t flag[8];
-    static uint32_t mtex[8];
+    uint32_t *flag = filter_flag;
+    uint32_t *mtex = filter_tex;
     GLint iMinFilter, iMagFilter;
     int i;
 

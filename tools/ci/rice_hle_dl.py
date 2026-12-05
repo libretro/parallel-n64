@@ -39,7 +39,9 @@ cannot. A frontend on Vulkan, which refuses OpenGL, loads Rice with its API
 option left out or set to OpenGL, on Vulkan, drawing the frame it draws
 asked for Vulkan. On Vulkan under synchronization validation, the plain
 cartridge brings no error or hazard (before, a copy into an image already
-a copy's destination did not wait for the one that wrote it last).
+a copy's destination did not wait for the one that wrote it last), and
+with its device taken away mid-game and another made, twice, Rice draws
+the frame it draws left alone.
 
   rice_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk]
 """
@@ -168,6 +170,8 @@ def main():
                 else:
                     check(not found, "plain: on Vulkan, no validation error or hazard%s" %
                           "".join(" %s:%d" % kv for kv in sorted(found.items())))
+                ok, detail = g.device_reset(vk, core, rom, tmp, "opengl", "rice", "opengl", RICE_VK)
+                check(ok, "plain: on Vulkan, a new device mid-game (%s)" % detail)
                 want = g.run(vk, core, rom, tmp, "opengl", "rice", "opengl", None,
                              options=("parallel-n64-rice-API=vulkan",))
                 for label, opt in (("its API option left out", ()), ("its API option OpenGL", ("parallel-n64-rice-API=opengl",))):

@@ -713,6 +713,11 @@ int main(int argc, char **argv)
                 for (k = 0; k < len; k++)
                     ram[off + k] = (unsigned char)((k * 7u + (unsigned)i * 13u) ^ (k >> 3));
         }
+#ifdef LRHOST_VULKAN
+        if (getenv("LRHOST_VK_RESET_EVERY") && i > 0 && vk_ready
+              && i % atoi(getenv("LRHOST_VK_RESET_EVERY")) == 0 && !vk_reset_context())
+        { fprintf(stderr, "lrhost_vk: no device after a reset at %d\n", i); return 1; }
+#endif
 #ifdef LRHOST_GL
         if (getenv("LRHOST_GL_SWITCH_EVERY") && i > 0 && gl_egl_ctx != EGL_NO_CONTEXT
               && i % atoi(getenv("LRHOST_GL_SWITCH_EVERY")) == 0 && !gl_switch_context())
