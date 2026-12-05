@@ -10,6 +10,9 @@ lrhost_vk keeps the pointer set_image() is given and reads it at
 video_refresh, as a frontend does: a run whose image is a local of the
 renderer's, gone by then, ends there.
 
+A card that is full: with each allocation after the renderer's own refused
+in turn (lrhost_vk's LRHOST_VK_FAIL_ALLOC), the run goes on to its end.
+
   gliden64_vulkan.py --core parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk [--roms krom-roms]
 """
 import argparse, os, re, struct, subprocess, sys, tempfile
@@ -236,6 +239,33 @@ def compare(a, name, rom, frames, options=(), modes=(("generic", {"GLIDEN64_VULK
     return failures
 
 
+# lrhost_vk's two sync indices: the renderer's two rings, its first
+# allocations. A renderer that cannot be made at all is not this check's.
+RINGS = 2
+
+
+def out_of_memory(a, name, rom, frames, options):
+    """With any one allocation after the renderer's own refused (a card
+    that is full: the window's image, a read-back buffer, a block of the
+    textures'), the run goes on to its end."""
+    def go(k):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, EGL_PLATFORM="surfaceless", LRHOST_SYSTEM_DIR=tmp, LRHOST_VK_FAIL_ALLOC=str(k))
+            p = subprocess.run([a.vk, a.core, rom, str(frames)] + OPTIONS + list(options)
+                               + ["parallel-n64-gliden64-API=vulkan"],
+                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        m = re.search(r"memory allocations: (\d+)", p.stdout.decode("utf-8", "replace"))
+        return p.returncode, int(m.group(1)) if m else 0
+    code, count = go(1 << 30)
+    bad = [] if code == 0 and count > RINGS else ["none refused: exit %d, %d allocations" % (code, count)]
+    for k in range(RINGS + 1, count + 1):
+        code, _ = go(k)
+        if code != 0:
+            bad.append("allocation %d refused: exit %d" % (k, code))
+    print("%-10s %-8s %s" % (name, "no-mem", "; ".join(bad) if bad else "ok (%d allocations)" % count))
+    return 1 if bad else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
@@ -280,6 +310,11 @@ def main():
         failures += compare(a, name, cart.fetch(a.roms, name), 20 if a.quick else 60)
         failures += compare(a, name + " fb", cart.fetch(a.roms, name), 20,
                             ["parallel-n64-gliden64-EnableFBEmulation=True"])
+    # a card with no memory left for one more allocation
+    failures += out_of_memory(a, "cube32 fb", cart.fetch(a.roms, "cube32"), 20,
+                              ["parallel-n64-gliden64-EnableFBEmulation=True",
+                               "parallel-n64-gliden64-EnableCopyColorToRDRAM=Async",
+                               "parallel-n64-gliden64-EnableCopyDepthToRDRAM=Software"])
     # GPUs without dynamic blending build a pipeline for each state instead
     if not a.quick:
         failures += compare(a, "static", cart.fetch(a.roms, "cube32"), 20,

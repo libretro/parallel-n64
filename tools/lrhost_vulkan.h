@@ -134,10 +134,30 @@ static VkResult VKAPI_CALL vk_count_cgp(VkDevice d, VkPipelineCache c, uint32_t 
     return res;
 }
 
+/* LRHOST_VK_FAIL_ALLOC=k: the core's k-th vkAllocateMemory (from 1) is out
+ * of device memory, as on a card that is full. The number of calls is
+ * printed at the end of the run. */
+static long vk_fail_alloc, vk_allocs;
+static PFN_vkAllocateMemory vk_real_am;
+
+static VkResult VKAPI_CALL vk_fail_am(VkDevice d, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *a,
+        VkDeviceMemory *out)
+{
+    if (__sync_add_and_fetch(&vk_allocs, 1) == vk_fail_alloc)
+    {
+        *out = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    return vk_real_am(d, info, a, out);
+}
+
 /* the creation functions are wrapped whichever way the core asks for them */
 static PFN_vkVoidFunction vk_count_wrap(const char *n, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
+    if (vk_fail_alloc && !strcmp(n, "vkAllocateMemory"))
+    { if (!vk_real_am) vk_real_am = (PFN_vkAllocateMemory)real; return (PFN_vkVoidFunction)vk_fail_am; }
+    if (vk_count != 1) return real;
     if (!strcmp(n, "vkCreateComputePipelines"))
     { if (!vk_real_ccp) vk_real_ccp = (PFN_vkCreateComputePipelines)real; return (PFN_vkVoidFunction)vk_count_ccp; }
     if (!strcmp(n, "vkCreateGraphicsPipelines"))
@@ -164,7 +184,8 @@ static PFN_vkVoidFunction VKAPI_CALL vk_count_gipa(VkInstance i, const char *n)
 
 static void vk_count_report(void)
 {
-    if (!vk_count) return;
+    if (vk_fail_alloc) printf("memory allocations: %ld\n", vk_allocs);
+    if (vk_count != 1) return;
     printf("pipelines: %ld built on the frame's threads, %ld on the pipeline worker; "
            "found in the driver's cache: %ld on the frame's threads, %ld on the pipeline worker\n",
            vk_built_frame, vk_built_worker, vk_cached_frame, vk_cached_worker);
@@ -376,6 +397,9 @@ static int vk_init(void)
     *(void**)&vk_gipa = dlsym(vk_lib, "vkGetInstanceProcAddr");
 #endif
     vk_count = getenv("LRHOST_COUNT_PIPELINES") && atoi(getenv("LRHOST_COUNT_PIPELINES"));
+    vk_fail_alloc = getenv("LRHOST_VK_FAIL_ALLOC") ? atol(getenv("LRHOST_VK_FAIL_ALLOC")) : 0;
+    /* (wrapped as the pipeline counts are, counting nothing) */
+    if (vk_fail_alloc && !vk_count) vk_count = 2;
     gipa = vk_count ? vk_count_gipa : vk_gipa;
     *(void**)&p_vkCreateInstance = (void*)vk_gipa(NULL, "vkCreateInstance");
 
@@ -461,6 +485,8 @@ static const uint32_t *vk_read_frame(unsigned w, unsigned h)
     VkDeviceSize size = (VkDeviceSize)w * h * 4;
 
     vk_image_kept();
+    /* (a core that has handed nothing over yet) */
+    if (image == VK_NULL_HANDLE) return NULL;
     if (vk_slots)
     {
         vk_slot = (vk_slot + 1) % vk_slots;
@@ -604,7 +630,7 @@ static void vk_shutdown(void)
     p_vkDeviceWaitIdle(vk_ctx.device);
     __sync_fetch_and_add(&vk_closing, 1);
     if (vk_hw.context_destroy) vk_hw.context_destroy();
-    if (vk_count) printf("pipelines begun after content close began: %ld\n", vk_begun_closing);
+    if (vk_count == 1) printf("pipelines begun after content close began: %ld\n", vk_begun_closing);
     if (vk_rb) { p_vkDestroyBuffer(vk_ctx.device, vk_rb, NULL); p_vkFreeMemory(vk_ctx.device, vk_rb_mem, NULL); }
     p_vkDestroyFence(vk_ctx.device, vk_fence, NULL);
     p_vkDestroyCommandPool(vk_ctx.device, vk_pool, NULL);

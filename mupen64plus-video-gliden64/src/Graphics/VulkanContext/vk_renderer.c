@@ -1810,24 +1810,26 @@ static int get_render_pass(vkr_renderer *r, VkFormat color, VkFormat depth, uint
    return (int)r->n_rps++;
 }
 
-static void window_image(vkr_renderer *r, vkr_frame *f)
+/* The frame's window image, of the window's size. False when the device
+ * has no memory for it (a window of several thousand pixels a side is a
+ * hundred megabytes a frame): the frame then keeps the image it had, of
+ * the size before, which is not drawn to and stays what the frontend was
+ * last handed, and the next use of the frame asks again. */
+static int window_image(vkr_renderer *r, vkr_frame *f)
 {
    VkImageCreateInfo info;
    VkImageViewCreateInfo view;
    VkMemoryRequirements req;
    VkMemoryAllocateInfo ma;
-   int rp;
+   VkFramebufferCreateInfo fbi;
+   VkImage image = VK_NULL_HANDLE;
+   VkDeviceMemory mem = VK_NULL_HANDLE;
+   VkImageView iv = VK_NULL_HANDLE;
+   VkFramebuffer fb = VK_NULL_HANDLE;
+   int rp, type;
 
    if (f->win_image != VK_NULL_HANDLE && f->win_w == r->window_w && f->win_h == r->window_h)
-      return;
-   if (f->win_fb != VK_NULL_HANDLE)
-      trash(r, G_FB, (uint64_t)(uintptr_t)f->win_fb, NULL);
-   if (f->win_view != VK_NULL_HANDLE)
-      trash(r, G_VIEW, (uint64_t)(uintptr_t)f->win_view, NULL);
-   if (f->win_image != VK_NULL_HANDLE)
-      trash(r, G_IMAGE, (uint64_t)(uintptr_t)f->win_image, NULL);
-   if (f->win_mem != VK_NULL_HANDLE)
-      trash(r, G_MEMORY, (uint64_t)(uintptr_t)f->win_mem, NULL);
+      return 1;
 
    if (!r->window_w || !r->window_h)
    {
@@ -1838,8 +1840,8 @@ static void window_image(vkr_renderer *r, vkr_frame *f)
    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
    info.imageType = VK_IMAGE_TYPE_2D;
    info.format = VK_FORMAT_R8G8B8A8_UNORM;
-   info.extent.width = r->window_w ? r->window_w : 1;
-   info.extent.height = r->window_h ? r->window_h : 1;
+   info.extent.width = r->window_w;
+   info.extent.height = r->window_h;
    info.extent.depth = 1;
    info.mipLevels = 1;
    info.arrayLayers = 1;
@@ -1847,39 +1849,62 @@ static void window_image(vkr_renderer *r, vkr_frame *f)
    info.tiling = VK_IMAGE_TILING_OPTIMAL;
    info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
       | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-   F(CreateImage)(r->device, &info, NULL, &f->win_image);
-   F(GetImageMemoryRequirements)(r->device, f->win_image, &req);
+   rp = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, 1);
+   if (rp < 0 || F(CreateImage)(r->device, &info, NULL, &image) != VK_SUCCESS)
+      return 0;
+   F(GetImageMemoryRequirements)(r->device, image, &req);
+   type = find_memory_type(r, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
    memset(&ma, 0, sizeof(ma));
    ma.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
    ma.allocationSize = req.size;
-   ma.memoryTypeIndex = (uint32_t)find_memory_type(r, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-   F(AllocateMemory)(r->device, &ma, NULL, &f->win_mem);
-   F(BindImageMemory)(r->device, f->win_image, f->win_mem, 0);
+   ma.memoryTypeIndex = (uint32_t)type;
    memset(&view, 0, sizeof(view));
    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-   view.image = f->win_image;
+   view.image = image;
    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
    view.format = info.format;
    view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
    view.subresourceRange.levelCount = 1;
    view.subresourceRange.layerCount = 1;
-   F(CreateImageView)(r->device, &view, NULL, &f->win_view);
-   rp = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, 1);
+   memset(&fbi, 0, sizeof(fbi));
+   fbi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+   fbi.renderPass = r->rps[rp].rp;
+   fbi.attachmentCount = 1;
+   fbi.pAttachments = &iv;
+   fbi.width = info.extent.width;
+   fbi.height = info.extent.height;
+   fbi.layers = 1;
+   if (type < 0
+         || F(AllocateMemory)(r->device, &ma, NULL, &mem) != VK_SUCCESS
+         || F(BindImageMemory)(r->device, image, mem, 0) != VK_SUCCESS
+         || F(CreateImageView)(r->device, &view, NULL, &iv) != VK_SUCCESS
+         || F(CreateFramebuffer)(r->device, &fbi, NULL, &fb) != VK_SUCCESS)
    {
-      VkFramebufferCreateInfo fbi;
-      memset(&fbi, 0, sizeof(fbi));
-      fbi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-      fbi.renderPass = r->rps[rp].rp;
-      fbi.attachmentCount = 1;
-      fbi.pAttachments = &f->win_view;
-      fbi.width = info.extent.width;
-      fbi.height = info.extent.height;
-      fbi.layers = 1;
-      F(CreateFramebuffer)(r->device, &fbi, NULL, &f->win_fb);
+      /* (nothing has used them) */
+      if (iv != VK_NULL_HANDLE)
+         F(DestroyImageView)(r->device, iv, NULL);
+      F(DestroyImage)(r->device, image, NULL);
+      if (mem != VK_NULL_HANDLE)
+         F(FreeMemory)(r->device, mem, NULL);
+      return 0;
    }
+
+   if (f->win_fb != VK_NULL_HANDLE)
+      trash(r, G_FB, (uint64_t)(uintptr_t)f->win_fb, NULL);
+   if (f->win_view != VK_NULL_HANDLE)
+      trash(r, G_VIEW, (uint64_t)(uintptr_t)f->win_view, NULL);
+   if (f->win_image != VK_NULL_HANDLE)
+      trash(r, G_IMAGE, (uint64_t)(uintptr_t)f->win_image, NULL);
+   if (f->win_mem != VK_NULL_HANDLE)
+      trash(r, G_MEMORY, (uint64_t)(uintptr_t)f->win_mem, NULL);
+   f->win_image = image;
+   f->win_mem = mem;
+   f->win_view = iv;
+   f->win_fb = fb;
    f->win_w = r->window_w;
    f->win_h = r->window_h;
    f->win_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+   return 1;
 }
 
 /* An image the draw also reads and writes as a storage image: it stays in
@@ -1972,7 +1997,8 @@ static int begin_pass(vkr_renderer *r)
    if (r->draw_fbo == 0)
    {
       int idx;
-      window_image(r, f);
+      if (!window_image(r, f))
+         return 0;
       if (f->win_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
       {
          image_barrier(r, r->cmd, f->win_image, VK_IMAGE_ASPECT_COLOR_BIT, f->win_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -3297,7 +3323,8 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
       blit_clip(src->w, src->h, &sx0, &sy0, &sx1, &sy1, &dx0, &dy0, &dx1, &dy1);
       if (window)
       {
-         window_image(r, r->f);
+         if (!window_image(r, r->f))
+            return 0;
          memset(&dst_window, 0, sizeof(dst_window));
          dst_window.image = r->f->win_image;
          dst_window.layout = r->f->win_layout;
@@ -3417,9 +3444,19 @@ vkr_readback *vkr_readback_new(vkr_renderer *r, size_t bytes)
    ma.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
    ma.allocationSize = req.size;
    ma.memoryTypeIndex = (uint32_t)type;
-   F(AllocateMemory)(r->device, &ma, NULL, &rb->mem);
-   F(BindBufferMemory)(r->device, rb->buffer, rb->mem, 0);
-   F(MapMemory)(r->device, rb->mem, 0, VK_WHOLE_SIZE, 0, &rb->map);
+   if (type < 0
+         || F(AllocateMemory)(r->device, &ma, NULL, &rb->mem) != VK_SUCCESS
+         || F(BindBufferMemory)(r->device, rb->buffer, rb->mem, 0) != VK_SUCCESS
+         || F(MapMemory)(r->device, rb->mem, 0, VK_WHOLE_SIZE, 0, &rb->map) != VK_SUCCESS)
+   {
+      /* no memory for it: there is none, and what would be read through
+       * it is not (the callers take NULL for no pixels) */
+      F(DestroyBuffer)(r->device, rb->buffer, NULL);
+      if (rb->mem != VK_NULL_HANDLE)
+         F(FreeMemory)(r->device, rb->mem, NULL);
+      free(rb);
+      return NULL;
+   }
    rb->bytes = bytes;
    return rb;
 }
@@ -3455,7 +3492,7 @@ static void readback_copy(vkr_renderer *r, vkr_readback *rb, vkr_image *i, int x
 void vkr_readback_tex(vkr_renderer *r, vkr_readback *rb, unsigned tex, int x, int y, unsigned w, unsigned hgt)
 {
    vkr_image *i;
-   if (!tex || tex >= MAX_IMAGES)
+   if (!rb || !tex || tex >= MAX_IMAGES)
       return;
    i = &r->images[tex];
    if (i->image == VK_NULL_HANDLE)
@@ -3473,7 +3510,7 @@ void vkr_readback_fbo(vkr_renderer *r, vkr_readback *rb, int x, int y, unsigned 
 int vkr_readback_ready(vkr_renderer *r, vkr_readback *rb, int wait)
 {
    unsigned i;
-   if (!rb->serial)
+   if (!rb || !rb->serial)
       return 1;
    if (rb->serial == r->serial && r->frame_open)
    {
@@ -3495,7 +3532,7 @@ int vkr_readback_ready(vkr_renderer *r, vkr_readback *rb, int wait)
 
 const void *vkr_readback_data(vkr_readback *rb)
 {
-   return rb->map;
+   return rb ? rb->map : NULL;
 }
 
 /* ---- programs ---- */
@@ -4148,7 +4185,16 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
 
    frame_begin(r);
    f = r->f;
-   window_image(r, f);
+   if (!window_image(r, f))
+   {
+      /* no memory for this frame's: nothing new is handed over, and the
+       * frontend shows the image it has */
+      end_pass(r);
+      submit(r);
+      r->frame_open = 0;
+      r->f = NULL;
+      return;
+   }
    end_pass(r);
    if (f->win_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
    {
