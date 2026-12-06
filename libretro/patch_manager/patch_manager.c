@@ -18,15 +18,17 @@
  * finds two of them still out runs the tick without drawing one: the CPU
  * had no time left for it.
  *
- * Every setting gives the CPU twice the time or more between two vertical
+ * Every setting gives the CPU twice the time between two vertical
  * blanks, so the tick and its picture fit and every tick is drawn. The
  * other two run the console's vertical blank at one and a half times and
  * twice its own rate, and the loop is pointed at kigold/kig_fps.c, which
- * has it run a tick at the console's own rate, go through as it does
- * paused at the other vertical blanks, and draw a fight's fighters,
- * things, sparks, weather and camera in between where a tick found them
- * and where it left them. The game's ticks, the pad they read and all they count
- * are the game's own, as often as they ever were.
+ * has it run a tick at the console's own rate, each with its own picture
+ * as the game draws it and when the game draws it, and go through as it
+ * does paused at the vertical blanks between, a fight's fighters, things,
+ * sparks, weather and camera put ahead of where the tick left them by as
+ * much of its step as the time since. The game's ticks, the pad they read
+ * and all they count are the game's own, as often as they ever were, and
+ * nothing is shown later than the game shows it.
  * docs/kigold-fps-unlock.md has the game's side of it and what was
  * measured.
  *
@@ -58,9 +60,11 @@ static const patch_manager_value_t kigold_fps_values_pal[] = {
    "time left for it. Every setting gives the CPU at least twice the " \
    "time, so every step is drawn. The two higher settings run the " \
    "console's vertical blank at one and a half times and twice its own " \
-   "rate and draw fights at each one: fighters, thrown things, sparks, " \
-   "weather and the camera move every frame between the game's steps, " \
-   "which run, and read the controls, as often as before."
+   "rate and draw fights at each one: a step's own picture as before, " \
+   "and between two steps a picture with fighters, thrown things, " \
+   "sparks, weather and the camera moved on by as much as the time " \
+   "since. The game's steps run, and read the controls, as often as " \
+   "before, and nothing is shown later than before."
 
 /* Code Optimizations. The game decompresses a fighter's sprite for one
  * fighter at each picture, the two taking turns, whether or not the

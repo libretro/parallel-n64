@@ -13,15 +13,17 @@
  * box, and draws what the last tick left; anywhere else it goes back to its
  * wait and the picture stays.
  *
- * So that the pictures move at every vertical blank, a tick's own picture
- * is not drawn where the tick left things but part of the way there from
- * where it found them: where the two fighters stood before the tick and
- * where the camera was before its step are kept, and after them fighters
- * and camera are put in between for the drawing, as far along as the
- * vertical blank is in time. The next vertical blank puts them back before
- * anything else runs. Nothing the game counts or decides runs more than
- * once a tick, and it goes on from what its own tick and the camera's own
- * step left.
+ * A tick's own picture is the game's, of what the tick left, at the
+ * vertical blank it always came at: nothing is shown later than the game
+ * shows it. So that the pictures move at the vertical blanks between, too,
+ * the picture there is drawn with everything put ahead of where the last
+ * tick left it, by as much of that tick's own step as the time since: where
+ * each thing stood before the tick is kept, and where the camera was before
+ * its step. A tick that comes late for where the vertical blanks fall
+ * (kig_send_c) has its own picture put ahead by that much too. The next
+ * vertical blank puts all of it back before anything else runs. Nothing the
+ * game counts or decides runs more than once a tick, and it goes on from
+ * what its own tick and the camera's own step left.
  *
  * The addresses in these comments are the USA 1.0 cartridge's; the code
  * is built for each of the four with its own (kig_versions.h).
@@ -49,8 +51,6 @@ typedef unsigned char kig_u8;
 #define KIGF_CAMERA_WORDS 10
 /* A camera that moved further than this in a tick was put there */
 #define KIGF_VIEW_MAX    32.0f
-/* what the renderer goes by, worked out again from where a fighter is */
-#define KIGF_SHOWN_DERIVE ((void (*)(kig_s32 *))KIG_OF(DERIVE))
 
 /* The audio thread's work at a vertical blank: what the DAC is short of
  * made and handed over, and everything of the sound that goes by time
@@ -115,15 +115,15 @@ struct kig_fps
    kig_u32 kf_placed;    /* the fighters are where the picture wants them */
    kig_u32 kf_forced;    /* the pause flag stands for more than a pause */
    kig_u32 kf_pause;     /* the game's own pause flag meanwhile */
-   kig_u32 kf_part;      /* the tick's picture is this far along, of the rate */
-   kig_u32 kf_twice;     /* the loop goes through twice for this tick */
+   kig_u32 kf_kept;      /* where things stood before the last tick is known */
+   kig_u32 kf_ticked;    /* this vertical blank had a tick */
    kig_u32 kf_audio_acc; /* the audio thread's sixtieths owed */
-   float kf_view_prev[KIGF_CAMERA_WORDS]; /* the camera before its step */
+   float kf_view_prev[KIGF_CAMERA_WORDS]; /* the camera before its last step */
    float kf_view[KIGF_CAMERA_WORDS];      /* what its step left */
    kig_u32 kf_shown[2][KIGF_SHOWN_WORDS]; /* what the tick left the renderer */
 };
 
-/* The rest, read only while kf_placed or kf_part says it holds something */
+/* The rest, read only while kf_placed or kf_kept says it holds something */
 struct kig_fps_big
 {
    /* each thing before the tick: its first word and where it stood */
@@ -131,7 +131,7 @@ struct kig_fps_big
    /* and what the tick left of the things after the fighters: where each
     * is and where on the screen */
    kig_s32 kfb_things[KIGF_THINGS - 2][6];
-   /* where each spark was before the tick, then how far back from where
+   /* where each spark was before the tick, then how far ahead of where
     * the tick left it the picture has it */
    kig_s32 kfb_sparks[KIGF_SPARKS_N][3];
    /* where each flake was before the tick, then where the tick left it */
@@ -176,7 +176,7 @@ static void kig_restore(void)
       {
          kig_s32 *p = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
          for (j = 0; j < 3; j++)
-            p[1 + j] += kig_big.kfb_sparks[i][j];
+            p[1 + j] -= kig_big.kfb_sparks[i][j];
       }
       for (i = 0; i < KIGF_WEATHER_N; i++)
          KIGF_WEATHER[i * KIGF_WEATHER_WORDS] = kig_big.kfb_weather[i];
@@ -186,102 +186,27 @@ static void kig_restore(void)
    }
    if (kig.kf_forced)
    {
-      KIGF_PAUSE      = (kig_u8)kig.kf_pause;
+      KIGF_PAUSE    = (kig_u8)kig.kf_pause;
       kig.kf_forced = 0;
    }
 }
 
-/* Nonzero where the loop is to go through for this vertical blank */
-int kig_vblank_c(void)
-{
-   kig_u32 rate = kig.kf_rate;
-   kig_u32 acc  = kig.kf_acc;
-
-   kig_restore();
-   kig.kf_between = 0;
-   kig.kf_part    = 0;
-   kig.kf_twice   = 0;
-   /* off: the core takes the ways in here back when it reads this. Until
-    * then the game's own loop */
-   kig.kf_idle    = !rate;
-   if (!rate)
-      return 1;
-   if (acc >= rate)
-      acc = 0;
-   acc += 60;
-   if (acc >= rate)
-   {
-      kig.kf_acc = acc - rate;
-      return 1;
-   }
-   kig.kf_acc = acc;
-   if (!kig_in_fight() || KIGF_PAUSE)
-      return 0;
-   /* as paused, for all that goes by the flag but the pause's box */
-   kig.kf_pause   = KIGF_PAUSE;
-   kig.kf_forced  = 1;
-   kig.kf_between = 1;
-   KIGF_PAUSE       = 2;
-   return 1;
-}
-
-/* The pause flag as the game left it */
-int kig_paused(void)
-{
-   return kig.kf_forced ? (int)kig.kf_pause : KIGF_PAUSE;
-}
-
-/* In place of the calls of the tick */
-void kig_tick_c(void)
+/* Fighters, things, sparks, weather and camera ahead of where the last
+ * tick left them, by part of rate of that tick's own step; what the tick
+ * left kept for kig_restore. A fighter standing on the ground (height 0)
+ * stays on it, and one that would go through it stops at it. */
+static void kig_ahead(kig_s32 part, kig_s32 rate)
 {
    unsigned i, j;
-   kig_u32 rate = kig.kf_rate;
-   /* how far along this vertical blank's picture is from the tick before
-    * to this one, in parts of the rate */
-   kig_u32 part = kig.kf_acc + rate - 60;
-
-   if (kig.kf_between)
-      return;
-   kig.kf_part  = 0;
-   kig.kf_twice = 0;
-   if (rate && part && part < rate && kig_in_fight())
-   {
-      kig.kf_part = part;
-      /* a tick is due at the next vertical blank too: see kig_send_c */
-      kig.kf_twice = kig.kf_acc + 60 >= rate;
-      for (i = 0; i < KIGF_THINGS; i++)
-         for (j = 0; j < 4; j++)
-            kig_big.kfb_prev[i][j] = KIGF_FIGHTERS[i * 0x40 + j];
-      for (i = 0; i < KIGF_SPARKS_N; i++)
-      {
-         const kig_s32 *p = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
-         for (j = 0; j < 3; j++)
-            kig_big.kfb_sparks[i][j] = p[1 + j];
-         if (!*(const kig_u8 *)p)
-            kig_big.kfb_sparks[i][0] = KIGF_SPARK_NEW;
-      }
-      for (i = 0; i < KIGF_WEATHER_N; i++)
-         kig_big.kfb_weather[i] = KIGF_WEATHER[i * KIGF_WEATHER_WORDS];
-   }
-   KIGF_TICK();
-}
-
-/* Fighters, things and camera in between where the tick found them and
- * where it left them, what it left kept for kig_restore */
-static void kig_place(void)
-{
-   unsigned i, j;
-   kig_s32 rate = (kig_s32)kig.kf_rate;
-   kig_s32 part = (kig_s32)kig.kf_part;
-   float t  = (float)part / (float)rate;
+   float t = (float)part / (float)rate;
 
    for (j = 0; j < KIGF_CAMERA_WORDS; j++)
    {
-      float to    = KIGF_VIEW[j];
-      float d     = to - kig.kf_view_prev[j];
-      kig.kf_view[j] = to;
+      float left     = KIGF_VIEW[j];
+      float d        = left - kig.kf_view_prev[j];
+      kig.kf_view[j] = left;
       if (d > -KIGF_VIEW_MAX && d < KIGF_VIEW_MAX)
-         KIGF_VIEW[j] = kig.kf_view_prev[j] + d * t;
+         KIGF_VIEW[j] = left + d * t;
    }
    for (i = 0; i < 2; i++)
    {
@@ -291,13 +216,17 @@ static void kig_place(void)
          kig_big.kfb_fighters[i][j] = (kig_u32)o[j];
       for (j = 0; j < KIGF_SHOWN_WORDS; j++)
          kig.kf_shown[i][j] = (kig_u32)s[j];
+      if (!o[0] || o[0] != kig_big.kfb_prev[i][0])
+         continue;
       for (j = 0; j < 3; j++)
       {
-         kig_s32 from = kig_big.kfb_prev[i][1 + j];
-         kig_s32 d    = o[1 + j] - from;
-         if (d > -KIGF_MOVE_MAX && d < KIGF_MOVE_MAX)
+         kig_s32 left = o[1 + j];
+         kig_s32 d    = left - kig_big.kfb_prev[i][1 + j];
+         if (d && d > -KIGF_MOVE_MAX && d < KIGF_MOVE_MAX)
          {
-            kig_s32 at   = from + d * part / rate;
+            kig_s32 at = left + d * part / rate;
+            if (j == 2 && (!left || (left < 0) != (at < 0)))
+               at = left ? 0 : left;
             o[1 + j] = at;
             s[j]     = at;
          }
@@ -316,91 +245,158 @@ static void kig_place(void)
          continue;
       for (j = 0; j < 3; j++)
       {
-         kig_s32 from = kig_big.kfb_prev[i][1 + j];
-         kig_s32 d    = o[1 + j] - from;
+         kig_s32 d = o[1 + j] - kig_big.kfb_prev[i][1 + j];
          if (d > -KIGF_MOVE_MAX && d < KIGF_MOVE_MAX)
-            o[1 + j] = from + d * part / rate;
+            o[1 + j] += d * part / rate;
       }
    }
    for (i = 0; i < KIGF_SPARKS_N; i++)
    {
-      kig_s32 *p   = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
-      int here = *(const kig_u8 *)p && kig_big.kfb_sparks[i][0] != KIGF_SPARK_NEW;
+      kig_s32 *p = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
+      int here   = *(const kig_u8 *)p && kig_big.kfb_sparks[i][0] != KIGF_SPARK_NEW;
       for (j = 0; j < 3; j++)
       {
-         kig_s32 d    = p[1 + j] - kig_big.kfb_sparks[i][j];
-         kig_s32 back = 0;
+         kig_s32 d     = p[1 + j] - kig_big.kfb_sparks[i][j];
+         kig_s32 ahead = 0;
          if (here && d > -KIGF_MOVE_MAX && d < KIGF_MOVE_MAX)
-            back = d * (rate - part) / rate;
-         kig_big.kfb_sparks[i][j] = back;
-         p[1 + j]        -= back;
+            ahead = d * part / rate;
+         kig_big.kfb_sparks[i][j] = ahead;
+         p[1 + j]                += ahead;
       }
    }
    for (i = 0; i < KIGF_WEATHER_N; i++)
    {
       kig_u32 *p    = KIGF_WEATHER + i * KIGF_WEATHER_WORDS;
-      kig_u32 to    = *p;
+      kig_u32 left  = *p;
       kig_u32 from  = kig_big.kfb_weather[i];
-      kig_s32 down  = (short)((to >> 16) - (from >> 16));
-      kig_s32 over  = (short)(to - from);
-      kig_big.kfb_weather[i] = to;
+      kig_s32 down  = (short)((left >> 16) - (from >> 16));
+      kig_s32 over  = (short)(left - from);
+      kig_big.kfb_weather[i] = left;
       if (down > -KIGF_FLAKE_MAX && down < KIGF_FLAKE_MAX
             && over > -KIGF_FLAKE_MAX && over < KIGF_FLAKE_MAX)
-         *p = (((from >> 16) + (kig_u32)(down * part / rate)) << 16)
-            | ((from + (kig_u32)(over * part / rate)) & 0xFFFF);
+         *p = (((left >> 16) + (kig_u32)(down * part / rate)) << 16)
+            | ((left + (kig_u32)(over * part / rate)) & 0xFFFF);
    }
-   kig.kf_part   = 0;
+   /* (where things stood before the tick is used up: once a tick) */
+   kig.kf_kept   = 0;
    kig.kf_placed = 1;
 }
 
+/* Nonzero where the loop is to go through for this vertical blank */
+int kig_vblank_c(void)
+{
+   kig_u32 rate = kig.kf_rate;
+   kig_u32 acc  = kig.kf_acc;
+
+   kig_restore();
+   kig.kf_between = 0;
+   kig.kf_ticked  = 0;
+   /* off: the core takes the ways in here back when it reads this. Until
+    * then the game's own loop */
+   kig.kf_idle    = !rate;
+   if (!rate)
+   {
+      kig.kf_kept = 0;
+      return 1;
+   }
+   if (acc >= rate)
+      acc = 0;
+   acc += 60;
+   if (acc >= rate)
+   {
+      kig.kf_acc = acc - rate;
+      return 1;
+   }
+   kig.kf_acc = acc;
+   if (!kig_in_fight() || KIGF_PAUSE)
+      return 0;
+   /* as paused, for all that goes by the flag but the pause's box, with
+    * everything as far ahead as the time since the tick */
+   if (kig.kf_kept)
+      kig_ahead((kig_s32)acc, (kig_s32)rate);
+   kig.kf_pause   = KIGF_PAUSE;
+   kig.kf_forced  = 1;
+   kig.kf_between = 1;
+   KIGF_PAUSE     = 2;
+   return 1;
+}
+
+/* The pause flag as the game left it */
+int kig_paused(void)
+{
+   return kig.kf_forced ? (int)kig.kf_pause : KIGF_PAUSE;
+}
+
+/* In place of the calls of the tick: where everything stands before it */
+void kig_tick_c(void)
+{
+   unsigned i, j;
+
+   if (kig.kf_between)
+      return;
+   kig.kf_kept = 0;
+   if (kig.kf_rate > 60 && kig_in_fight())
+   {
+      for (i = 0; i < KIGF_THINGS; i++)
+         for (j = 0; j < 4; j++)
+            kig_big.kfb_prev[i][j] = KIGF_FIGHTERS[i * 0x40 + j];
+      for (i = 0; i < KIGF_SPARKS_N; i++)
+      {
+         const kig_s32 *p = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
+         for (j = 0; j < 3; j++)
+            kig_big.kfb_sparks[i][j] = p[1 + j];
+         if (!*(const kig_u8 *)p)
+            kig_big.kfb_sparks[i][0] = KIGF_SPARK_NEW;
+      }
+      for (i = 0; i < KIGF_WEATHER_N; i++)
+         kig_big.kfb_weather[i] = KIGF_WEATHER[i * KIGF_WEATHER_WORDS];
+      for (j = 0; j < KIGF_CAMERA_WORDS; j++)
+         kig.kf_view_prev[j] = KIGF_VIEW[j];
+      kig.kf_kept   = 1;
+      kig.kf_ticked = 1;
+   }
+   KIGF_TICK();
+}
+
 /* In place of the main loop's call of the camera's step (0x80010854),
- * which follows the tick where a picture is drawn: the camera's step from
- * where the tick left the fighters, and then, where this picture is the
- * only one drawn of the tick, everything put in between for it */
+ * which follows the tick where a picture is drawn: where the camera was
+ * before it. (A tick without a picture has its step elsewhere: the camera
+ * is then put ahead by what it moved since the tick before.) */
 void kig_camera_c(kig_s32 *first, kig_s32 *second)
 {
    unsigned j;
 
-   if (!kig.kf_part || !kig_in_fight())
-   {
-      kig.kf_part = 0;
-      KIGF_CAMERA(first, second);
-      return;
-   }
-   for (j = 0; j < KIGF_CAMERA_WORDS; j++)
-      kig.kf_view_prev[j] = KIGF_VIEW[j];
+   if (kig.kf_kept)
+      for (j = 0; j < KIGF_CAMERA_WORDS; j++)
+         kig.kf_view_prev[j] = KIGF_VIEW[j];
    KIGF_CAMERA(first, second);
-   if (!kig.kf_twice)
-   {
-      kig_place();
-      /* what the renderer goes by, from where the fighters are now */
-      KIGF_SHOWN_DERIVE(KIGF_SHOWN);
-      KIGF_SHOWN_DERIVE(KIGF_SHOWN + KIGF_SHOWN_WORDS);
-   }
 }
 
 /* In place of the main loop's handing of the picture's list to the RSP
- * (0x800115A4). The fight reads at its next tick what the last picture
- * left: where on the screen each thing came. A vertical blank between two
- * ticks draws what the tick left, and leaves what the game's own picture
- * would. Where the next vertical blank has a tick of its own (one of
- * three at 90) there is no such picture: there the loop went through once
- * as the game's own, the list it made is dropped here, everything is put
- * in between and the loop goes through again as it does paused, for the
- * list that is handed over. Nonzero for that: back into the loop. */
+ * (0x800115A4). At a rate the ticks do not fall evenly in - one and a
+ * half times the console's - every other tick comes a third of its time
+ * late, the vertical blank it was due before having gone by. Its picture
+ * is then drawn that much ahead as well, so that things move as far from
+ * each picture to the next. The fight reads at its next tick what the
+ * tick's own picture left (where on the screen each thing came), so the
+ * loop has gone through once as the game's own: the list it made is
+ * dropped here, everything is put ahead and the loop goes through again
+ * as it does paused, for the list that is handed over. Nonzero for that:
+ * back into the loop. */
 int kig_send_c(void)
 {
-   if (kig.kf_twice != 1 || !kig.kf_part || !kig_in_fight() || KIGF_PAUSE)
-   {
-      kig.kf_twice = 0;
+   kig_u32 rate = kig.kf_rate;
+   kig_u32 late = kig.kf_acc;
+
+   if (!kig.kf_ticked || !kig.kf_kept || !late || late >= rate
+         || kig.kf_forced || !kig_in_fight() || KIGF_PAUSE)
       return 0;
-   }
-   kig.kf_twice = 2;
-   kig_place();
+   kig.kf_ticked = 0;
+   kig_ahead((kig_s32)late, (kig_s32)rate);
    kig.kf_pause   = KIGF_PAUSE;
    kig.kf_forced  = 1;
    kig.kf_between = 1;
-   KIGF_PAUSE       = 2;
+   KIGF_PAUSE     = 2;
    return 1;
 }
 

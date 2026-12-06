@@ -55,37 +55,47 @@ places of the loop are pointed at the patch's code (the four above and
 1. A tick is due at 60 of the vertical blanks a second (two of three at
    90, every second at 120). The game's ticks, the pads they read and all
    they count are the game's own, as often as they ever were.
-2. At a vertical blank between two ticks of a fight, the loop goes through
-   as it does paused, without the box: it draws what the last tick left.
-   Outside a fight, and while the game is really paused, it goes back to
-   its wait and the picture stays.
-3. A tick's own picture is drawn part of the way: where the fight's
-   things stood before the tick (41 of 0x100 bytes from 0x801D3430, the
-   two fighters first, what is thrown after them), the sparks of a hit
-   and of a thing's trail (200 of 0x1C bytes from 0x801D5D58), the
-   weather's flakes (200 of 12 bytes from 0x801D7490: where one is, down
-   the screen in the upper half of a word and across in the lower) and
-   where the camera was before its step are kept, and all are put in
-   between for the
-   drawing - half way at 120, a third or two thirds at 90, as the
-   vertical blank is in time. A thing that is new, or moved further than
-   a walk or a throw goes in a tick, is drawn where it is. The next
-   vertical blank puts everything back before anything else runs.
-4. The fight reads at its next tick where on the screen the last picture
-   had each thing (0x68 to 0x70 of it). After a picture drawn in between,
-   the vertical blank between two ticks draws what the tick left and
-   leaves what the game's own picture would. Where the next vertical
-   blank has a tick of its own (every other tick at 90), the loop first
-   goes through once as the game's own; that list is dropped, everything
-   is put in between, and the loop goes through again as it does paused
-   for the list that is handed over.
+2. A tick's own picture is the game's: what the tick left, drawn at the
+   vertical blank the tick ran at. Nothing is shown later than the game
+   shows it.
+3. At a vertical blank between two ticks of a fight, the loop goes through
+   as it does paused, without the box, and draws a picture of its own,
+   with everything put ahead of where the last tick left it by as much of
+   that tick's own step as the time since (half a step at 120, two thirds
+   at 90): the fight's things (41 of 0x100 bytes from 0x801D3430, the two
+   fighters first, what is thrown after them), the sparks of a hit and of
+   a thing's trail (200 of 0x1C bytes from 0x801D5D58), the weather's
+   flakes (200 of 12 bytes from 0x801D7490: where one is, down the screen
+   in the upper half of a word and across in the lower) and the camera.
+   Where each stood before the tick is kept for that, and where the
+   camera was before its step. A thing that is new, or moved further than
+   a walk or a throw goes in a tick, is drawn where it is; a fighter on
+   the ground (height 0) stays on it, and one coming down stops at it.
+   The next vertical blank puts everything back before anything else
+   runs. Outside a fight, and while the game is really paused, the loop
+   goes back to its wait and the picture stays.
+4. At 90 the ticks cannot fall evenly: every other one runs a third of
+   its time after it was due, the vertical blank before it being too
+   early. So that things move as far from each picture to the next, that
+   tick's picture is put ahead by a third of the step too. The fight
+   reads at its next tick where on the screen the tick's own picture had
+   each thing (0x68 to 0x70 of it), so the loop first goes through once
+   as the game's own; that list is dropped, everything is put ahead, and
+   the loop goes through again as it does paused for the list that is
+   handed over. A picture put ahead leaves those places as the game's own
+   picture had them: they are put back with the rest.
 
 So fighters, thrown things, sparks, the weather and the camera move at
-every vertical blank, a
-tick's last position being shown one vertical blank after the tick (8 ms
-at 120) where the game showed it at once. The simulation is not stepped
-faster; a fighter's picture still changes at most 60 times a second, as it
-was drawn.
+every vertical blank, and a tick's last position is shown when the game
+shows it. What is put ahead is where a thing would be if it went on as in
+its last tick: a thing that stops or turns is shown up to half a step
+(two thirds at 90) past where it stopped for one vertical blank, and is
+back at the next. The simulation is not stepped faster; a fighter's
+picture still changes at most 60 times a second, as it was drawn.
+
+A walking fighter's place on the screen from one picture to the next, in
+65536ths of a pixel: 33645, 33564, 33418, 33379, 33212 at 120 and 43691,
+43518, 43448, 43327, 43205 at 90.
 
 The patch's code and what it keeps are in the lower half of the main
 thread's stack: 0x80007E40 to 0x8000A4C0 of 0x80007E30 to 0x8000BE30
