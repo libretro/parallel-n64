@@ -59,6 +59,10 @@ struct ai_controller
     uint32_t last_read;
     uint32_t delayed_carry;
     unsigned int dma_modifier;
+    /* with nothing to play: the count up to which the silence the DAC
+     * clocked out has been handed over, and whether that is known */
+    uint32_t ai_idle_since;
+    unsigned int ai_idle_known;
 
     struct mi_controller* mi;
     struct ri_controller* ri;
@@ -80,6 +84,7 @@ void init_ai(struct ai_controller* ai,
 void poweron_ai(struct ai_controller* ai);
 
 void ai_deliver_frame(struct ai_controller* ai);
+void ai_keep_pace(struct ai_controller* ai);
 
 void read_ai_regs(void* opaque, uint32_t address, uint32_t* value);
 void write_ai_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask);

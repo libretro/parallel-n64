@@ -54,6 +54,10 @@ static void kigold_code(int there)
    W(0x80010854u) = there ? 0x0C00AEF4u : 0;
    W(0x800115A4u) = there ? 0x0C000E44u : 0;
    W(0x80010E9Cu) = there ? 0x530000F0u : 0;
+   /* the audio thread's call of its work, the loop's two for the sounds of the place */
+   W(0x8002AFA8u) = there ? 0x0C00AC0Du : 0;
+   W(0x80010810u) = there ? 0x0C00A1C2u : 0;
+   W(0x80010BF8u) = there ? 0x0C00A1F5u : 0;
 }
 
 #define T_JAL(a) (0x0C000000u | (((a) & 0x0FFFFFFFu) >> 2))
@@ -104,6 +108,9 @@ int main(void)
    CHECK(W(0x80010854u) == T_JAL(KIG_CAMERA), "the camera's step");
    CHECK(W(0x800115A4u) == T_JAL(KIG_SEND), "the picture's list handed over");
    CHECK(W(0x80010E9Cu) == T_J(KIG_PAUSE_BOX), "the pause's box");
+   CHECK(W(0x8002AFA8u) == T_JAL(KIG_AUDIO), "the audio thread's work: 60 times a second whatever the rate");
+   CHECK(W(0x80010810u) == T_JAL(KIG_SOUND1) && W(0x80010BF8u) == T_JAL(KIG_SOUND2),
+         "the sounds of the place: once a tick");
    CHECK(KIG_FPS_STATE >= 0x80007E40u && KIG_FPS_STATE + 4 * KIG_FPS_STATE_WORDS <= KIG_FPS_CODE
          && KIG_FPS_CODE + sizeof(kig_fps_code_r0) <= 0x8000A000u
          && KIG_FPS_CODE + sizeof(kig_fps_code_r1) <= 0x8000A000u
@@ -135,7 +142,9 @@ int main(void)
    W(KIG_FPS_IDLE) = 1;
    CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written)
          && W(0x80010308u) == 0x8C42A414u && W(0x800105C0u) == 0x0C0045E3u && W(0x80011630u) == 0x0C0045E3u
-         && W(0x80010854u) == 0x0C00AEF4u && W(0x800115A4u) == 0x0C000E44u && W(0x80010E9Cu) == 0x530000F0u, "off: out, the game's words back");
+         && W(0x80010854u) == 0x0C00AEF4u && W(0x800115A4u) == 0x0C000E44u && W(0x80010E9Cu) == 0x530000F0u
+         && W(0x8002AFA8u) == 0x0C00AC0Du && W(0x80010810u) == 0x0C00A1C2u && W(0x80010BF8u) == 0x0C00A1F5u,
+         "off: out, the game's words back");
    W(KIG_FPS_STATE + 0x20) = 0x12345678u;
    patch_manager_select(0, "120");
    patch_manager_frame(ram, RAM_WORDS, code_written);
@@ -220,6 +229,9 @@ int main(void)
       CHECK(vi_pace_count_per_scanline(clock, 60, 0x20D, 0) == line && vi_pace_counts(4520000u, 0, 0) == 4520000u
             && vi_pace_refresh_rate(clock, delay, 0, 0) == own, "a pace never set is the console's");
       CHECK(vi_pace_counts(4520000u, 120, 200) == 4 * 4520000u, "and four times as many at 120 with twice the CPU's time");
+      CHECK(vi_pace_own_counts(4 * 4520000u, 120, 200) == 4520000u && vi_pace_own_counts(4520000u, 60, 100) == 4520000u
+            && vi_pace_own_counts(4520000u, 0, 0) == 4520000u,
+            "and back: a field's silence is as long at any pace");
       CHECK(vi_pace_counts(0x3FFFFu * 0x4000u / 4, 120, 400) == (uint64_t)(0x3FFFFu * 0x4000u / 4) * 8,
             "the longest transfer does not wrap");
    }

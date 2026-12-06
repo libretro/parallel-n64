@@ -79,7 +79,12 @@ static const patch_manager_write_t kigold_##v##_writes[] = { \
    /* jal 0x80003910: the picture's list handed to the RSP */ \
    {KIG_##V##_SEND_AT, JAL(KIG_SEND), 0x0C000E44u}, \
    /* the branch past the pause's box when not paused */ \
-   {KIG_##V##_BOX_AT, J(KIG_PAUSE_BOX), KIG_##V##_BOX_WORD} \
+   {KIG_##V##_BOX_AT, J(KIG_PAUSE_BOX), KIG_##V##_BOX_WORD}, \
+   /* the audio thread's call of its work at a vertical blank */ \
+   {KIG_##V##_AUDIO_AT, JAL(KIG_AUDIO), JAL(KIG_##V##_AUDIO)}, \
+   /* the main loop's two calls for the sounds of the place */ \
+   {KIG_##V##_SOUND1_AT, JAL(KIG_SOUND1), JAL(KIG_##V##_SOUND1)}, \
+   {KIG_##V##_SOUND2_AT, JAL(KIG_SOUND2), JAL(KIG_##V##_SOUND2)} \
 }; \
 static const patch_manager_patch_t kigold_##v##_patches[] = { \
    { \

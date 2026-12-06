@@ -88,10 +88,42 @@ faster; a fighter's picture still changes at most 60 times a second, as it
 was drawn.
 
 The patch's code and what it keeps are in the lower half of the main
-thread's stack: 0x80007E40 to 0x80009F10 of 0x80007E30 to 0x8000BE30
+thread's stack: 0x80007E40 to 0x80009F90 of 0x80007E30 to 0x8000BE30
 (16 bytes lower on 1.2 and higher on the European cartridge). The lowest
 word of it the game is seen to use is 0x8000B060, reached while it
 starts; a savestate from the end of a long match shows the same.
+
+## The sound
+
+The game's audio thread has the vertical blank's message too, and at each
+does its work (0x8002B034, called at 0x8002AFA8): it hands the DAC what
+the call before made, asks the DAC how much it has left (AI_LEN), and makes
+what brings that up to what it keeps ahead (0x80068168, 368 frames; never
+less than the 352 at 0x80068164). How much sound comes out goes by the DAC
+alone, so it is the same at any rate of the vertical blank. What the game
+steps of its music and sound it steps once a call, though, so at 120 calls
+a second all of that ran twice as fast as the samples it went into. The
+option has the call made at 60 of the vertical blanks a second (50 on the
+European cartridge), counted apart from the main loop's ticks.
+
+The main loop's own two calls for the sounds of the place a fight is at
+(0x80028708 at 0x80010810 and 0x800287D4 at 0x80010BF8) count the times the
+loop goes through, and are left out where it goes through for a picture
+between two ticks.
+
+A call that finds the DAC run dry would leave it running dry at every
+call after: asked right after it took a whole call's worth, the DAC has
+that much left, the game makes its least, and that is less than the time
+to the next call. Changing the pace under the game is enough to start it.
+Such a call keeps 320 frames more ahead that once, which is as much as
+the game's buffers have room for.
+
+In the core, what was under way when the pace changes is kept as long as
+it was going to be outside the machine: the field (vi_set_pace) and the
+DAC's transfers (ai_keep_pace), also for a savestate made at another
+setting. The silence the DAC clocks out with nothing to play is handed
+to the frontend as long as it was (ai_hand_over_idle), not a field of it
+for each frame that ends with nothing in flight.
 
 ## Not in between yet
 
@@ -109,7 +141,14 @@ build, over the same 5.05 seconds:
 | vertical blanks | 303 | 303 | 454 | 606 |
 | ticks | 303 | 303 | 303 | 303 |
 | pictures | 292 | 302 | 455 | 607 |
-| sound, frames | 111671 | 111886 | 111836 | 111994 |
+| sound, frames | 111304 | 111306 | 111183 | 111306 |
+
+Over 5.00 seconds the DAC is handed 302, 302, 301 and 301 buffers.
+The sound at 90 and 120 is the sound at OFF 6 to 8 ms later: loudness in
+1 ms steps over ten seconds matches at 0.998 and 0.999 with that offset.
+With the setting changed three times in the middle of a fight
+(OFF, 120, 90, OFF) the sound that comes out is as long as the time, to
+4 frames in 238769, and the DAC runs dry three times in all.
 
 Moves, with the pad scripted: each step of the motion held 4 ticks,
 nothing for g ticks, then the button. The move that comes out and its

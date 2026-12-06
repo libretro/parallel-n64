@@ -837,6 +837,7 @@ static void patch_manager_sync(void)
    patch_manager_frame(g_dev.rdram.dram, g_dev.rdram.dram_size / 4,
          patch_manager_code_written);
    vi_set_pace(&g_dev.vi, patch_manager_rate(), patch_manager_cpu_percent());
+   ai_keep_pace(&g_dev.ai);
    /* (the CPU's time alone changes nothing the frontend goes by) */
    if (patch_manager_rate() != patch_manager_rate_told)
    {

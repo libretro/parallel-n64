@@ -57,4 +57,15 @@ VI_PACE_INLINE uint64_t vi_pace_counts(uint64_t counts, unsigned int rate,
    return counts * rate * cpu_percent / 6000;
 }
 
+/* And the other way: counts at the pace, in the console's own */
+VI_PACE_INLINE uint64_t vi_pace_own_counts(uint64_t counts, unsigned int rate,
+      unsigned int cpu_percent)
+{
+   if (rate < 60)
+      rate = 60;
+   if (cpu_percent < 100)
+      cpu_percent = 100;
+   return counts * 6000 / ((uint64_t)rate * cpu_percent);
+}
+
 #endif

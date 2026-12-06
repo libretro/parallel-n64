@@ -1,13 +1,13 @@
-/* Killer Instinct Gold (USA, 1.0): FPS Unlock, the ways in from the game.
+/* Killer Instinct Gold: FPS Unlock, the ways in from the game.
  * kig_fps.c is the code and says what it does; build.sh makes
  * kig_fps_code.h of both. Nothing here waits in a loop. */
 
 #include "kig_versions.h"
 
-/* K(x): x of the cartridge this is built for */
+/* KIG_OF(x): x of the cartridge this is built for */
 #define KIG_CAT2(a, b, c) a##b##_##c
 #define KIG_CAT(a, b, c)  KIG_CAT2(a, b, c)
-#define K(x)              KIG_CAT(KIG_, KV, x)
+#define KIG_OF(x)         KIG_CAT(KIG_, KV, x)
 
 #define zero $0
 #define v0   $2
@@ -26,6 +26,9 @@
     .globl kig_camera
     .globl kig_send
     .globl kig_pause_box
+    .globl kig_audio
+    .globl kig_sound1
+    .globl kig_sound2
 
 /* From 0x80010308, in place of the main loop's load of the pictures still
  * with the RDP (lw $v0, -0x5BEC($v0), $v0 being 0x80050000; $a0, $a3 and
@@ -43,11 +46,11 @@ kig_vblank:
     beqz    v0, 1f
     addiu   sp, sp, 0x20
     lui     $3, 0x8005          /* (the loop's, set in the call's delay slot) */
-    lui     v0, %hi(K(PENDING))
+    lui     v0, %hi(KIG_OF(PENDING))
     jr      ra
-    lw      v0, %lo(K(PENDING))(v0)
-1:  lui     t9, K(WAIT) >> 16
-    ori     t9, t9, K(WAIT) & 0xFFFF
+    lw      v0, %lo(KIG_OF(PENDING))(v0)
+1:  lui     t9, KIG_OF(WAIT) >> 16
+    ori     t9, t9, KIG_OF(WAIT) & 0xFFFF
     jr      t9
     nop
 
@@ -59,6 +62,20 @@ kig_tick:
 /* From 0x80010854, in place of the call of the camera's step */
 kig_camera:
     j       kig_camera_c
+    nop
+
+/* From 0x8002AFA8, in place of the audio thread's call of its work */
+kig_audio:
+    j       kig_audio_c
+    nop
+
+/* From 0x80010810 and 0x80010BF8, in place of the main loop's calls for
+ * the sounds of the place */
+kig_sound1:
+    j       kig_sound1_c
+    nop
+kig_sound2:
+    j       kig_sound2_c
     nop
 
 /* From 0x800115A4, in place of the call that hands the picture's list to
@@ -85,8 +102,8 @@ kig_send:
 1:  lui     $3, 0x8005
     lui     a0, 0x8005
     lui     a3, 0x8005
-    lui     t9, K(REENTER) >> 16
-    ori     t9, t9, K(REENTER) & 0xFFFF
+    lui     t9, KIG_OF(REENTER) >> 16
+    ori     t9, t9, KIG_OF(REENTER) & 0xFFFF
     jr      t9
     nop
 
@@ -103,14 +120,14 @@ kig_pause_box:
     addiu   sp, sp, 0x18
     move    t8, v0
     /* (the register the game's branch tested: or $reg, $v0, $zero) */
-    .word   0x00400025 | (K(BOX_REG) << 11)
+    .word   0x00400025 | (KIG_OF(BOX_REG) << 11)
     bnez    t8, 1f
     lw      v0, 0($22)
-    lui     t9, K(BOX_OUT) >> 16
-    ori     t9, t9, K(BOX_OUT) & 0xFFFF
+    lui     t9, KIG_OF(BOX_OUT) >> 16
+    ori     t9, t9, KIG_OF(BOX_OUT) & 0xFFFF
     jr      t9
     nop
-1:  lui     t9, K(BOX_IN) >> 16
-    ori     t9, t9, K(BOX_IN) & 0xFFFF
+1:  lui     t9, KIG_OF(BOX_IN) >> 16
+    ori     t9, t9, KIG_OF(BOX_IN) & 0xFFFF
     jr      t9
     nop

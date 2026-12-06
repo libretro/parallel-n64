@@ -38,6 +38,16 @@
 #define KIG_R0_BOX_REG     24
 #define KIG_R0_BOX_IN      0x80010EA4
 #define KIG_R0_BOX_OUT     0x80011260
+/* the audio thread's work at a vertical blank and its call */
+#define KIG_R0_AUDIO       0x8002B034
+#define KIG_R0_AUDIO_AT    0x8002AFA8
+#define KIG_R0_AHEAD       0x80068168
+#define KIG_R0_LEAST       0x80068164
+/* the sounds of the place a fight is at: two calls in the main loop */
+#define KIG_R0_SOUND1      0x80028708
+#define KIG_R0_SOUND1_AT   0x80010810
+#define KIG_R0_SOUND2      0x800287D4
+#define KIG_R0_SOUND2_AT   0x80010BF8
 /* the game's data */
 #define KIG_R0_PAUSE       0x8004A40C
 #define KIG_R0_SHOWN       0x8004A450
@@ -79,6 +89,16 @@
 #define KIG_R1_BOX_REG     24
 #define KIG_R1_BOX_IN      0x80010EC4
 #define KIG_R1_BOX_OUT     0x80011280
+/* the audio thread's work at a vertical blank and its call */
+#define KIG_R1_AUDIO       0x8002B054
+#define KIG_R1_AUDIO_AT    0x8002AFC8
+#define KIG_R1_AHEAD       0x800681C8
+#define KIG_R1_LEAST       0x800681C4
+/* the sounds of the place a fight is at: two calls in the main loop */
+#define KIG_R1_SOUND1      0x80028728
+#define KIG_R1_SOUND1_AT   0x80010834
+#define KIG_R1_SOUND2      0x800287F4
+#define KIG_R1_SOUND2_AT   0x80010C18
 /* the game's data */
 #define KIG_R1_PAUSE       0x8004A474
 #define KIG_R1_SHOWN       0x8004A4B8
@@ -120,6 +140,16 @@
 #define KIG_R2_BOX_REG     15
 #define KIG_R2_BOX_IN      0x80010F20
 #define KIG_R2_BOX_OUT     0x800112DC
+/* the audio thread's work at a vertical blank and its call */
+#define KIG_R2_AUDIO       0x8002AED8
+#define KIG_R2_AUDIO_AT    0x8002AE4C
+#define KIG_R2_AHEAD       0x80068058
+#define KIG_R2_LEAST       0x80068054
+/* the sounds of the place a fight is at: two calls in the main loop */
+#define KIG_R2_SOUND1      0x800285D4
+#define KIG_R2_SOUND1_AT   0x80010878
+#define KIG_R2_SOUND2      0x800286A0
+#define KIG_R2_SOUND2_AT   0x80010C64
 /* the game's data */
 #define KIG_R2_PAUSE       0x8004A302
 #define KIG_R2_SHOWN       0x8004A348
@@ -161,6 +191,16 @@
 #define KIG_EU_BOX_REG     24
 #define KIG_EU_BOX_IN      0x80010EE8
 #define KIG_EU_BOX_OUT     0x800112A4
+/* the audio thread's work at a vertical blank and its call */
+#define KIG_EU_AUDIO       0x8002B084
+#define KIG_EU_AUDIO_AT    0x8002AFF8
+#define KIG_EU_AHEAD       0x800681F8
+#define KIG_EU_LEAST       0x800681F4
+/* the sounds of the place a fight is at: two calls in the main loop */
+#define KIG_EU_SOUND1      0x80028738
+#define KIG_EU_SOUND1_AT   0x80010854
+#define KIG_EU_SOUND2      0x80028804
+#define KIG_EU_SOUND2_AT   0x80010C3C
 /* the game's data */
 #define KIG_EU_PAUSE       0x8004A4A4
 #define KIG_EU_SHOWN       0x8004A4E8

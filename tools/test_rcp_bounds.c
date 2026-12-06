@@ -63,9 +63,18 @@ rsp_plugin_functions rsp_audio;
 uint32_t CountPerScanlineOverride = 0;
 int angrylion_sync_full_seen = 0;
 
+static uint32_t s_cp0_regs[CP0_REGS_COUNT];
+/* the AI's and the VI's events, kept while a check asks for them */
+static int s_keep_events;
+static unsigned int s_ai_int, s_vi_int;
+static int s_ai_int_set, s_vi_int_set;
 void add_interrupt_event(struct cp0* cp0, int type, unsigned int delay)
 {
-    (void)cp0; (void)type; (void)delay;
+    (void)cp0;
+    if (!s_keep_events)
+        return;
+    if (type == AI_INT) { s_ai_int = s_cp0_regs[CP0_COUNT_REG] + delay; s_ai_int_set = 1; }
+    if (type == VI_INT) { s_vi_int = s_cp0_regs[CP0_COUNT_REG] + delay; s_vi_int_set = 1; }
 }
 unsigned int add_random_interrupt_time(struct r4300_core* r4300)
 {
@@ -78,14 +87,22 @@ static unsigned int s_sp_int_pending;
 unsigned int* get_event(const struct interrupt_queue* q, int type)
 {
     (void)q;
+    if (s_keep_events && type == AI_INT)
+        return s_ai_int_set ? &s_ai_int : NULL;
+    if (s_keep_events && type == VI_INT)
+        return s_vi_int_set ? &s_vi_int : NULL;
     return (type == SP_INT && s_sp_int_pending) ? &s_sp_int_pending : NULL;
 }
-void remove_event(struct interrupt_queue* q, int type) { (void)q; (void)type; }
+void remove_event(struct interrupt_queue* q, int type)
+{
+    (void)q;
+    if (type == AI_INT) s_ai_int_set = 0;
+    if (type == VI_INT) s_vi_int_set = 0;
+}
 void r4300_check_interrupt(struct r4300_core* r4300, uint32_t cause_ip, int set_cause)
 {
     (void)r4300; (void)cause_ip; (void)set_cause;
 }
-static uint32_t s_cp0_regs[CP0_REGS_COUNT];
 static int s_cycle_count;
 uint32_t* r4300_cp0_regs(struct cp0* cp0) { (void)cp0; return s_cp0_regs; }
 int* r4300_cp0_cycle_count(struct cp0* cp0) { (void)cp0; return &s_cycle_count; }
@@ -144,7 +161,8 @@ void raise_maskable_interrupt(struct r4300_core* r4300, uint32_t cause_ip)
     (void)r4300; (void)cause_ip;
 }
 void process_pif_ram(struct pif* pif) { (void)pif; }
-void push_audio_silence_via_libretro(size_t frames) { (void)frames; }
+static size_t s_silence_frames;
+void push_audio_silence_via_libretro(size_t frames) { s_silence_frames += frames; }
 void new_vi(void) { }
 void init_fb(struct fb* fb, struct memory* mem, struct rdram* rdram,
              struct r4300_core* r4300)
@@ -793,6 +811,84 @@ static void test_device_writes(void)
     write_ai_regs(&ai, MM_AI_REGS + 4u * AI_LEN_REG, 0x200u, ~0u);
     CHECK(ai.fifo[1].address == 0x1000 && ai.fifo[1].length == 0x100,
           "AI: AI_LEN with both FIFO slots taken is dropped");
+
+    /* The DAC's time: silence as long as it had nothing to play, and what
+     * is under way kept as long when the pace changes */
+    {
+        const unsigned int divider = 2208;       /* 22047 Hz */
+        const unsigned int field   = vi.delay;   /* 811125 counts */
+
+        s_keep_events = 1;
+        memset(&ai, 0, sizeof(ai));
+        ai.mi = &s_mi;
+        ai.ri = &ri;
+        ai.vi = &vi;
+        ai.dma_modifier = 100;
+        vi.pace_rate = 60;
+        vi.pace_cpu  = 100;
+        ai.regs[AI_DACRATE_REG] = divider - 1;
+        s_cp0_regs[CP0_COUNT_REG] = 1000;
+        s_silence_frames = 0;
+        ai_deliver_frame(&ai);
+        CHECK(s_silence_frames == 0, "AI: no silence before it is known since when");
+        s_cp0_regs[CP0_COUNT_REG] += field;
+        ai_deliver_frame(&ai);
+        CHECK(s_silence_frames == field / divider, "AI: a field with nothing to play is a field of silence");
+        s_cp0_regs[CP0_COUNT_REG] += field;
+        ai_deliver_frame(&ai);
+        CHECK(s_silence_frames == 2 * field / divider, "AI: and the part of a frame left over is not lost");
+
+        /* 352 frames, which is less than a field's 367: the DAC runs dry */
+        s_silence_frames = 0;
+        ai.regs[AI_DRAM_ADDR_REG] = 0x2000;
+        write_ai_regs(&ai, MM_AI_REGS + 4u * AI_LEN_REG, 352u * 4, ~0u);
+        CHECK(s_ai_int_set && s_ai_int - s_cp0_regs[CP0_COUNT_REG] == 352u * divider
+           && (ai.regs[AI_STATUS_REG] & UINT32_C(0x40000000)), "AI: 352 frames take 352 of the DAC's periods");
+        s_cp0_regs[CP0_COUNT_REG] = s_ai_int;
+        ai_end_of_dma_event(&ai);
+        s_cp0_regs[CP0_COUNT_REG] += 15 * divider + 7;
+        ai_deliver_frame(&ai);
+        CHECK(s_silence_frames == 15, "AI: dry for 15 periods at the frame's end is 15 frames of silence, not a field");
+        s_cp0_regs[CP0_COUNT_REG] += 3 * divider;
+        write_ai_regs(&ai, MM_AI_REGS + 4u * AI_LEN_REG, 352u * 4, ~0u);
+        CHECK(s_silence_frames == 18, "AI: and what went by until the next transfer is handed over before it");
+
+        /* at a patch's pace, 120 a second with twice the CPU's time, four
+         * times the counts go by in the same time */
+        s_cp0_regs[CP0_COUNT_REG] = s_ai_int;
+        ai_end_of_dma_event(&ai);
+        vi.pace_rate = 120;
+        vi.pace_cpu  = 200;
+        s_silence_frames = 0;
+        s_cp0_regs[CP0_COUNT_REG] += 4 * 10 * divider;
+        ai_deliver_frame(&ai);
+        CHECK(s_silence_frames == 10, "AI: silence at a patch's pace is as long as the time, not as the counts");
+        write_ai_regs(&ai, MM_AI_REGS + 4u * AI_LEN_REG, 352u * 4, ~0u);
+        CHECK(s_ai_int - s_cp0_regs[CP0_COUNT_REG] == 4 * 352u * divider, "AI: and a transfer takes four times the counts");
+        /* a quarter of it played, and the pace goes back to the console's */
+        s_cp0_regs[CP0_COUNT_REG] += 352u * divider;
+        vi.pace_rate = 60;
+        vi.pace_cpu  = 100;
+        ai_keep_pace(&ai);
+        CHECK(ai.fifo[0].duration == 352u * divider
+           && s_ai_int - s_cp0_regs[CP0_COUNT_REG] == 3 * 352u * divider / 4,
+              "AI: the pace changes: three quarters are left, in the new pace's counts");
+        ai_keep_pace(&ai);
+        CHECK(s_ai_int - s_cp0_regs[CP0_COUNT_REG] == 3 * 352u * divider / 4, "AI: once");
+
+        /* the field under way, the same */
+        vi.pace_rate = 60;
+        vi.pace_cpu  = 100;
+        vi_set_pace(&vi, 60, 100);
+        s_vi_int     = s_cp0_regs[CP0_COUNT_REG] + vi.delay / 2;
+        s_vi_int_set = 1;
+        vi_set_pace(&vi, 120, 200);
+        CHECK(vi.delay == 2 * (field / 0x20e) * 0x20e
+           && s_vi_int - s_cp0_regs[CP0_COUNT_REG] == (unsigned int)((uint64_t)(field / 2) * vi.delay / field),
+              "VI: the pace changes: half the field is left, in the new pace's counts");
+        s_keep_events = 0;
+        s_ai_int_set = s_vi_int_set = 0;
+    }
 
     free(rdram.dram);
 }

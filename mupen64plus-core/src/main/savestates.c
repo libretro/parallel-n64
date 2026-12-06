@@ -326,6 +326,8 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    g_dev.ai.fifo[0].duration     = GETDATA(curr, unsigned int);
    g_dev.ai.fifo[0].length       = GETDATA(curr, uint32_t);
    g_dev.ai.last_read       = GETDATA(curr, uint32_t);
+   /* (the count the DAC's silence was handed over up to is not this state's) */
+   g_dev.ai.ai_idle_known   = 0;
 
    /* best effort initialization of fifo addresses...
     * You might get a small sound "pop" because address might be wrong.

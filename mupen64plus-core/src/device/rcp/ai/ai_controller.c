@@ -64,7 +64,7 @@ static uint32_t get_remaining_dma_length(struct ai_controller* ai)
     return dma_length&~7;
 }
 
-static unsigned int get_dma_duration(struct ai_controller* ai)
+static unsigned int ai_dma_duration_of(struct ai_controller* ai, uint32_t length)
 {
     unsigned int bytes_per_sample = 4; /* XXX: assume 16bit stereo - should depends on bitrate instead */
     /* Counts per second is vi->clock, exactly.
@@ -113,10 +113,16 @@ static unsigned int get_dma_duration(struct ai_controller* ai)
     {
         /* (at a patch's pace more counts go by while the DAC plays them) */
         uint64_t counts = vi_pace_counts(
-                ((uint64_t)ai->regs[AI_LEN_REG] * divider) / bytes_per_sample,
+                ((uint64_t)length * divider) / bytes_per_sample,
                 ai->vi->pace_rate, ai->vi->pace_cpu);
+        counts = counts * ai->dma_modifier / 100;
         return counts > 0xffffffffu ? 0xffffffffu : (unsigned int)counts;
     }
+}
+
+static unsigned int get_dma_duration(struct ai_controller* ai)
+{
+    return ai_dma_duration_of(ai, ai->regs[AI_LEN_REG]);
 }
 
 
@@ -150,13 +156,45 @@ static void do_dma(struct ai_controller* ai, struct ai_dma* dma)
     add_interrupt_event(&ai->mi->r4300->cp0, AI_INT, dma->duration);
 }
 
+/* The DAC keeps clocking with nothing to play, and what comes out is
+ * silence: hand over as much of it as went by since the last was, so that
+ * the stream is as long as the time it covers. A game that lets the DAC
+ * run dry for a moment in each field gets that moment of silence, not a
+ * field of it. */
+static void ai_hand_over_idle(struct ai_controller* ai)
+{
+    const uint32_t* cp0_regs = r4300_cp0_regs(&ai->mi->r4300->cp0);
+    unsigned int divider = 1 + ai->regs[AI_DACRATE_REG];
+    uint64_t own;
+    uint32_t frames;
+
+    cp0_update_count(ai->mi->r4300);
+    if (!ai->ai_idle_known || ai->regs[AI_DACRATE_REG] == 0)
+    {
+        ai->ai_idle_since = cp0_regs[CP0_COUNT_REG];
+        ai->ai_idle_known = 1;
+        return;
+    }
+    /* (at a patch's pace more counts go by in the same time: vi_pace.h) */
+    own    = vi_pace_own_counts(cp0_regs[CP0_COUNT_REG] - ai->ai_idle_since,
+                ai->vi->pace_rate, ai->vi->pace_cpu);
+    frames = (uint32_t)(own / divider);
+    if (frames == 0)
+        return;
+    /* (never more than a second at once: a count that came from
+     * elsewhere - a savestate - is no time that went by) */
+    if (frames <= ai->vi->clock / divider)
+        push_audio_silence_via_libretro(frames);
+    ai->ai_idle_since += (uint32_t)vi_pace_counts((uint64_t)frames * divider,
+            ai->vi->pace_rate, ai->vi->pace_cpu);
+}
+
 static void fifo_push(struct ai_controller* ai)
 {
     /* dma_modifier is an integer percentage (100 == unscaled). Use 64-bit
      * integer math for determinism: floating-point scaling here varied by
      * platform/FP flags and lost precision past 2^24. */
-    unsigned int duration = (unsigned int)(
-            ((uint64_t)get_dma_duration(ai) * ai->dma_modifier) / 100);
+    unsigned int duration = get_dma_duration(ai);
 
     if (ai->regs[AI_STATUS_REG] & AI_STATUS_BUSY)
     {
@@ -171,6 +209,9 @@ static void fifo_push(struct ai_controller* ai)
         ai->fifo[0].length = ai->regs[AI_LEN_REG] & ~UINT32_C(7);
         ai->fifo[0].duration = duration;
         ai->regs[AI_STATUS_REG] |= AI_STATUS_BUSY;
+        /* (the silence up to here first) */
+        ai_hand_over_idle(ai);
+        ai->ai_idle_known = 0;
 
         do_dma(ai, &ai->fifo[0]);
     }
@@ -191,9 +232,56 @@ static void fifo_pop(struct ai_controller* ai)
     {
         ai->regs[AI_STATUS_REG] &= ~AI_STATUS_BUSY;
         ai->delayed_carry = 0;
+        /* silence from here on */
+        ai->ai_idle_known = 0;
+        ai_hand_over_idle(ai);
     }
 }
 
+
+/* The transfers under way at the pace the console is run at now: one
+ * queued at another pace - before a patch was turned on or off, or in a
+ * savestate made at another setting - would play in the counts that pace
+ * gave it, several times too fast or too slow, and the game would find the
+ * DAC run dry or still full when it next looked. What is left of the one
+ * playing takes as long outside the machine as it was going to. */
+void ai_keep_pace(struct ai_controller* ai)
+{
+    unsigned int i;
+
+    if (!(ai->regs[AI_STATUS_REG] & AI_STATUS_BUSY))
+        return;
+    for (i = 0; i < 2; i++)
+    {
+        unsigned int at_pace;
+
+        if (i == 1 && !(ai->regs[AI_STATUS_REG] & AI_STATUS_FULL))
+            break;
+        at_pace = ai_dma_duration_of(ai, ai->fifo[i].length);
+        if (ai->fifo[i].duration == at_pace || ai->fifo[i].duration == 0
+                || at_pace == 0)
+            continue;
+        if (i == 0)
+        {
+            unsigned int* next_ai_event;
+            const uint32_t* cp0_regs = r4300_cp0_regs(&ai->mi->r4300->cp0);
+
+            cp0_update_count(ai->mi->r4300);
+            next_ai_event = get_event(&ai->mi->r4300->cp0.q, AI_INT);
+            if (next_ai_event != NULL
+                    && (int)(*next_ai_event - cp0_regs[CP0_COUNT_REG]) > 0)
+            {
+                uint64_t left = *next_ai_event - cp0_regs[CP0_COUNT_REG];
+
+                left = left * at_pace / ai->fifo[0].duration;
+                remove_event(&ai->mi->r4300->cp0.q, AI_INT);
+                add_interrupt_event(&ai->mi->r4300->cp0, AI_INT,
+                        left > 0xffffffffu ? 0xffffffffu : (unsigned int)left);
+            }
+        }
+        ai->fifo[i].duration = at_pace;
+    }
+}
 
 void init_ai(struct ai_controller* ai,
              struct mi_controller* mi,
@@ -214,6 +302,8 @@ void poweron_ai(struct ai_controller* ai)
     ai->samples_format_changed = 0;
     ai->last_read = 0;
     ai->delayed_carry = 0;
+    ai->ai_idle_since = 0;
+    ai->ai_idle_known = 0;
 }
 
 /* Hand the backend everything the DAC has clocked out of the current
@@ -348,28 +438,23 @@ void ai_end_of_dma_event(void* opaque)
  * during it. */
 void ai_deliver_frame(struct ai_controller* ai)
 {
-    unsigned int divider = 1 + ai->regs[AI_DACRATE_REG];
-    unsigned int want;
-
-    if (ai->fifo[0].duration != 0
-            && ai_hand_over_played(ai, get_remaining_dma_length(ai)) != 0)
+    if (ai->regs[AI_STATUS_REG] & AI_STATUS_BUSY)
+    {
+        if (ai->fifo[0].duration != 0)
+            ai_hand_over_played(ai, get_remaining_dma_length(ai));
         return;
+    }
 
-    /* Nothing was clocked out this frame: either the game has queued no
-     * transfer - across a load, or whenever it has nothing to play - or
-     * the one it queued has already finished and the next has not
-     * arrived.  The DAC does not stop for that; it keeps clocking, and
-     * what comes out is silence.  Hand the same amount of silence over
-     * rather than handing over nothing, so the stream stays continuous
-     * and the frontend has no gap to underrun on.
-     *
-     * A field is delay counts and the DAC takes (1 + DACRATE) counts a
-     * sample, so the two divide to give what a field is worth without
-     * needing the clock. */
-    if (ai->regs[AI_DACRATE_REG] == 0 || ai->vi->delay == 0)
+    /* Nothing is in flight: either the game has queued no transfer -
+     * across a load, or whenever it has nothing to play - or the one it
+     * queued has already finished and the next has not arrived.  The DAC
+     * does not stop for that; it keeps clocking, and what comes out is
+     * silence.  Hand over the silence that went by rather than nothing,
+     * so the stream stays continuous and the frontend has no gap to
+     * underrun on - and no more than went by: a transfer that ended a
+     * moment before the frame did leaves a moment of silence, not a
+     * field's. */
+    if (ai->vi->delay == 0)
         return;
-
-    want = ai->vi->delay / divider;
-    if (want != 0)
-        push_audio_silence_via_libretro(want);
+    ai_hand_over_idle(ai);
 }

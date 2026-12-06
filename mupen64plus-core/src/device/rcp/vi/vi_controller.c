@@ -84,6 +84,10 @@ double vi_actual_refresh_rate(const struct vi_controller* vi)
 /* Counts in a scanline for the V_SYNC programmed */
 static unsigned int vi_count_per_scanline(const struct vi_controller* vi)
 {
+    /* (the core option's own count for a scanline is the console's too) */
+    if (CountPerScanlineOverride)
+        return (unsigned int)vi_pace_counts(CountPerScanlineOverride,
+                60, vi->pace_cpu);
     return vi_pace_count_per_scanline(vi->clock, vi->expected_refresh_rate,
             vi->regs[VI_V_SYNC_REG], vi->pace_cpu);
 }
@@ -100,12 +104,34 @@ int vi_set_pace(struct vi_controller* vi, unsigned int rate, unsigned int cpu_pe
     vi->pace_rate = rate;
     vi->pace_cpu  = cpu_percent;
     /* The field's length at this pace, whether or not the pace changed: a
-     * savestate brings the length it was made with. The field under way
-     * ends when it was going to. */
-    if (!CountPerScanlineOverride && vi->delay != 0)
+     * savestate brings the length it was made with. What is left of the
+     * field under way is as long outside the machine as it was going to
+     * be: left at the old pace's counts it would be several fields' time
+     * of everything else, the DAC's playing among it. */
+    if (vi->delay != 0 && (!CountPerScanlineOverride || vi->regs[VI_V_SYNC_REG] != 0))
     {
+        unsigned int was = vi->delay;
+
         vi->count_per_scanline = vi_count_per_scanline(vi);
         vi->delay = (vi->regs[VI_V_SYNC_REG] + 1) * vi->count_per_scanline;
+        if (vi->delay != was && vi->delay != 0)
+        {
+            struct cp0* cp0 = &vi->mi->r4300->cp0;
+            unsigned int* next_vi;
+
+            cp0_update_count(vi->mi->r4300);
+            next_vi = get_event(&cp0->q, VI_INT);
+            if (next_vi != NULL
+                    && (int)(*next_vi - r4300_cp0_regs(cp0)[CP0_COUNT_REG]) > 0)
+            {
+                uint64_t left = *next_vi - r4300_cp0_regs(cp0)[CP0_COUNT_REG];
+
+                left = left * vi->delay / was;
+                remove_event(&cp0->q, VI_INT);
+                add_interrupt_event(cp0, VI_INT,
+                        left > 0xffffffffu ? 0xffffffffu : (unsigned int)left);
+            }
+        }
     }
     return changed;
 }
@@ -211,11 +237,7 @@ void write_vi_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
         {
             masked_write(&vi->regs[VI_V_SYNC_REG], value, mask);
             vi->regs[VI_V_SYNC_REG] &= UINT32_C(0x3ff);
-            if(!CountPerScanlineOverride) {
-                vi->count_per_scanline = vi_count_per_scanline(vi);
-            } else {
-                vi->count_per_scanline = CountPerScanlineOverride;
-            }
+            vi->count_per_scanline = vi_count_per_scanline(vi);
             vi->delay = (vi->regs[VI_V_SYNC_REG] + 1) * vi->count_per_scanline;
             set_vi_vertical_interrupt(vi);
         }

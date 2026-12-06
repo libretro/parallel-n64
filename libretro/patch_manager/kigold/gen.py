@@ -3,7 +3,8 @@
 import struct, sys
 
 VERSIONS = ('R0', 'R1', 'R2', 'EU')
-NAMES = ('kig_vblank', 'kig_tick', 'kig_camera', 'kig_send', 'kig_pause_box')
+NAMES = ('kig_vblank', 'kig_tick', 'kig_camera', 'kig_send', 'kig_pause_box',
+         'kig_audio', 'kig_sound1', 'kig_sound2')
 
 def load(v):
     code = open('%s/kig_fps_%s.bin' % (sys.argv[1], v), 'rb').read()
