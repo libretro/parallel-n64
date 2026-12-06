@@ -419,6 +419,52 @@ changes width or type.
   behaviour on real GPUs. Call GPU work unverified on hardware until it runs
   on some.
 
+## Patch Manager
+
+`libretro/patch_manager/` holds built-in enhancement patches for single
+games. Each is a core option in the Patch Manager category, which is among
+the options only while a cartridge that has patches is loaded (known by the
+header's two check words).
+
+- **Nothing kept outside the emulated machine.** A patch is words in the
+  game's memory. Every frame `patch_manager_frame()` reads that memory and
+  brings it to the option: a reset, a savestate from another setting and the
+  option changed mid-game are one case.
+- **Checks.** Games inflate their code into memory as they go, and one
+  address holds different code at different times. A patch names words that
+  are the game's own while the code it is for is there; it is in only while
+  they are, and nothing is written otherwise.
+- **Single words.** A write replaces one word of the game's code and stands
+  alone, whatever the processor is doing. Code of a patch's own goes in
+  memory the game never uses, is written before the words that lead into it,
+  and stays there when the patch goes off.
+- **The game's own pace.** A patch that shows more pictures runs the
+  console's vertical blank faster (`pmv_rate`, for each 60 of the console's own)
+  and has the game draw at each one; what the game counts, decides and reads
+  from the pad happens as often as it did. `pmv_cpu_percent` is the CPU's time
+  between two vertical blanks of the console's own. Both count only while
+  the patch is in the game's memory (`vi_set_pace()`, `vi_pace.h`); the DAC
+  plays at its own rate throughout.
+- **No idle loops.** A patch's code never waits in a loop: it waits on what
+  the game waits on. A loop of the game's own that only waits is fixed with
+  the patch that meets it.
+- **The game goes on from its own state.** What a patch changes for a
+  picture (things put in between two ticks) is put back before the game's
+  next tick, and what the game's own picture would have left for that tick
+  (where on the screen each thing came) is what the tick finds. The gate is
+  the game's memory compared with a run at the console's rate, bit for bit.
+  What the code keeps is cleared as the patch goes in, and a patch with
+  something to put back goes off in two steps (`pmp_idle_address`): the code
+  is told, puts things back and says so, and only then are its ways in
+  taken back.
+- **Guest code is built into a header.** A patch's code is C and assembly
+  under `libretro/patch_manager/<game>/`, built for the VR4300 by its
+  `build.sh` into a header kept in the tree; the core's build needs no
+  cross compiler. `docs/<game>-fps-unlock.md` says how the game keeps time,
+  what each rewritten place is and what was measured.
+- `make platform=unix test_patch_manager && ./test_patch_manager` (in
+  `check-core`).
+
 ## What does not carry over from other cores
 
 The disciplines above transfer from the Xbox and 360 work; constants and

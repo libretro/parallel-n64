@@ -1,0 +1,175 @@
+/* Killer Instinct Gold's four cartridges: where each has what FPS Unlock
+ * goes by. The game's code is the same in all of them but for where it
+ * and its data lie, and for which register one branch tests. kig_fps.c
+ * and kig_fps.S are built once for each (KV names the one);
+ * patch_manager.c has the words that lead into them.
+ * docs/kigold-fps-unlock.md says what each place is, by the 1.0
+ * cartridge's addresses. */
+#ifndef KIG_VERSIONS_H__
+#define KIG_VERSIONS_H__
+
+/* USA, 1.0: header check words 9E8FE2BA 8B270770. The main thread's stack is
+ * 0x80007E30 to 0x8000BE30; the lowest word of it seen used is 0x8000B060. */
+#define KIG_R0_CRC1        0x9E8FE2BA
+#define KIG_R0_CRC2        0x8B270770
+/* the main loop: its load of the pictures still with the RDP */
+#define KIG_R0_VBLANK_AT   0x80010308
+#define KIG_R0_VBLANK_WORD 0x8C42A414
+#define KIG_R0_PENDING     0x8004A414
+/* slti $at, $v0, 2 and the branch to the tick without a picture */
+#define KIG_R0_CHECK1_AT   0x80010310
+#define KIG_R0_CHECK2_AT   0x80010314
+#define KIG_R0_CHECK2_WORD 0x102004C2
+/* the loop's wait, and where it goes on after the load */
+#define KIG_R0_WAIT        0x8001028C
+#define KIG_R0_REENTER     0x8001031C
+/* the tick and its two calls */
+#define KIG_R0_TICK        0x8001178C
+#define KIG_R0_TICK1_AT    0x800105C0
+#define KIG_R0_TICK2_AT    0x80011630
+/* the camera's step and its call where a picture is drawn */
+#define KIG_R0_CAMERA      0x8002BBD0
+#define KIG_R0_CAMERA_AT   0x80010854
+/* the picture's list handed to the RSP */
+#define KIG_R0_SEND_AT     0x800115A4
+/* the branch past the pause's box, the register it tests, its two ways */
+#define KIG_R0_BOX_AT      0x80010E9C
+#define KIG_R0_BOX_WORD    0x530000F0
+#define KIG_R0_BOX_REG     24
+#define KIG_R0_BOX_IN      0x80010EA4
+#define KIG_R0_BOX_OUT     0x80011260
+/* the game's data */
+#define KIG_R0_PAUSE       0x8004A40C
+#define KIG_R0_SHOWN       0x8004A450
+#define KIG_R0_DERIVE      0x8002BAF0
+#define KIG_R0_VIEW        0x800695B8
+/* the fight's code and data */
+#define KIG_R0_FIGHT0      0x801AE454
+#define KIG_R0_FIGHT1      0x801AE53C
+#define KIG_R0_FIGHTERS    0x801D3430
+#define KIG_R0_SPARKS      0x801D5D58
+
+/* USA, 1.1: header check words 9E8FCDFA 49F5652B. The main thread's stack is
+ * 0x80007E30 to 0x8000BE30; the lowest word of it seen used is 0x8000B060. */
+#define KIG_R1_CRC1        0x9E8FCDFA
+#define KIG_R1_CRC2        0x49F5652B
+/* the main loop: its load of the pictures still with the RDP */
+#define KIG_R1_VBLANK_AT   0x8001032C
+#define KIG_R1_VBLANK_WORD 0x8C42A47C
+#define KIG_R1_PENDING     0x8004A47C
+/* slti $at, $v0, 2 and the branch to the tick without a picture */
+#define KIG_R1_CHECK1_AT   0x80010334
+#define KIG_R1_CHECK2_AT   0x80010338
+#define KIG_R1_CHECK2_WORD 0x102004C1
+/* the loop's wait, and where it goes on after the load */
+#define KIG_R1_WAIT        0x800102B0
+#define KIG_R1_REENTER     0x80010340
+/* the tick and its two calls */
+#define KIG_R1_TICK        0x800117AC
+#define KIG_R1_TICK1_AT    0x800105E4
+#define KIG_R1_TICK2_AT    0x80011650
+/* the camera's step and its call where a picture is drawn */
+#define KIG_R1_CAMERA      0x8002BBF0
+#define KIG_R1_CAMERA_AT   0x80010878
+/* the picture's list handed to the RSP */
+#define KIG_R1_SEND_AT     0x800115C4
+/* the branch past the pause's box, the register it tests, its two ways */
+#define KIG_R1_BOX_AT      0x80010EBC
+#define KIG_R1_BOX_WORD    0x530000F0
+#define KIG_R1_BOX_REG     24
+#define KIG_R1_BOX_IN      0x80010EC4
+#define KIG_R1_BOX_OUT     0x80011280
+/* the game's data */
+#define KIG_R1_PAUSE       0x8004A474
+#define KIG_R1_SHOWN       0x8004A4B8
+#define KIG_R1_DERIVE      0x8002BB10
+#define KIG_R1_VIEW        0x80069618
+/* the fight's code and data */
+#define KIG_R1_FIGHT0      0x801AE454
+#define KIG_R1_FIGHT1      0x801AE53C
+#define KIG_R1_FIGHTERS    0x801D3430
+#define KIG_R1_SPARKS      0x801D5D58
+
+/* USA, 1.2: header check words F908CA4C 36464327. The main thread's stack is
+ * 0x80007E20 to 0x8000BE20; the lowest word of it seen used is 0x8000B050. */
+#define KIG_R2_CRC1        0xF908CA4C
+#define KIG_R2_CRC2        0x36464327
+/* the main loop: its load of the pictures still with the RDP */
+#define KIG_R2_VBLANK_AT   0x8001036C
+#define KIG_R2_VBLANK_WORD 0x8C42A308
+#define KIG_R2_PENDING     0x8004A308
+/* slti $at, $v0, 2 and the branch to the tick without a picture */
+#define KIG_R2_CHECK1_AT   0x80010378
+#define KIG_R2_CHECK2_AT   0x8001037C
+#define KIG_R2_CHECK2_WORD 0x102004C9
+/* the loop's wait, and where it goes on after the load */
+#define KIG_R2_WAIT        0x800102F0
+#define KIG_R2_REENTER     0x80010384
+/* the tick and its two calls */
+#define KIG_R2_TICK        0x80011824
+#define KIG_R2_TICK1_AT    0x80010628
+#define KIG_R2_TICK2_AT    0x800116B4
+/* the camera's step and its call where a picture is drawn */
+#define KIG_R2_CAMERA      0x8002BA70
+#define KIG_R2_CAMERA_AT   0x800108C0
+/* the picture's list handed to the RSP */
+#define KIG_R2_SEND_AT     0x80011620
+/* the branch past the pause's box, the register it tests, its two ways */
+#define KIG_R2_BOX_AT      0x80010F18
+#define KIG_R2_BOX_WORD    0x51E000F0
+#define KIG_R2_BOX_REG     15
+#define KIG_R2_BOX_IN      0x80010F20
+#define KIG_R2_BOX_OUT     0x800112DC
+/* the game's data */
+#define KIG_R2_PAUSE       0x8004A302
+#define KIG_R2_SHOWN       0x8004A348
+#define KIG_R2_DERIVE      0x8002B990
+#define KIG_R2_VIEW        0x800694A8
+/* the fight's code and data */
+#define KIG_R2_FIGHT0      0x801AE460
+#define KIG_R2_FIGHT1      0x801AE548
+#define KIG_R2_FIGHTERS    0x801D34C0
+#define KIG_R2_SPARKS      0x801D5DE8
+
+/* Europe: header check words 979B263E F8470004. The main thread's stack is
+ * 0x80007E40 to 0x8000BE40; the lowest word of it seen used is 0x8000B070. */
+#define KIG_EU_CRC1        0x979B263E
+#define KIG_EU_CRC2        0xF8470004
+/* the main loop: its load of the pictures still with the RDP */
+#define KIG_EU_VBLANK_AT   0x8001034C
+#define KIG_EU_VBLANK_WORD 0x8C42A4AC
+#define KIG_EU_PENDING     0x8004A4AC
+/* slti $at, $v0, 2 and the branch to the tick without a picture */
+#define KIG_EU_CHECK1_AT   0x80010354
+#define KIG_EU_CHECK2_AT   0x80010358
+#define KIG_EU_CHECK2_WORD 0x102004C2
+/* the loop's wait, and where it goes on after the load */
+#define KIG_EU_WAIT        0x800102D0
+#define KIG_EU_REENTER     0x80010360
+/* the tick and its two calls */
+#define KIG_EU_TICK        0x800117D0
+#define KIG_EU_TICK1_AT    0x80010604
+#define KIG_EU_TICK2_AT    0x80011674
+/* the camera's step and its call where a picture is drawn */
+#define KIG_EU_CAMERA      0x8002BC20
+#define KIG_EU_CAMERA_AT   0x80010898
+/* the picture's list handed to the RSP */
+#define KIG_EU_SEND_AT     0x800115E8
+/* the branch past the pause's box, the register it tests, its two ways */
+#define KIG_EU_BOX_AT      0x80010EE0
+#define KIG_EU_BOX_WORD    0x530000F0
+#define KIG_EU_BOX_REG     24
+#define KIG_EU_BOX_IN      0x80010EE8
+#define KIG_EU_BOX_OUT     0x800112A4
+/* the game's data */
+#define KIG_EU_PAUSE       0x8004A4A4
+#define KIG_EU_SHOWN       0x8004A4E8
+#define KIG_EU_DERIVE      0x8002BB40
+#define KIG_EU_VIEW        0x80069648
+/* the fight's code and data */
+#define KIG_EU_FIGHT0      0x801AE460
+#define KIG_EU_FIGHT1      0x801AE548
+#define KIG_EU_FIGHTERS    0x801D3530
+#define KIG_EU_SPARKS      0x801D5E58
+
+#endif

@@ -20,6 +20,7 @@
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
 #include "vi_controller.h"
+#include "vi_pace.h"
 
 #include <string.h>
 
@@ -77,7 +78,36 @@ double vi_actual_refresh_rate(const struct vi_controller* vi)
     if (vi == NULL || vi->delay == 0)
         return 0.0;
 
-    return (double)vi->clock / (double)vi->delay;
+    return vi_pace_refresh_rate(vi->clock, vi->delay, vi->pace_rate, vi->pace_cpu);
+}
+
+/* Counts in a scanline for the V_SYNC programmed */
+static unsigned int vi_count_per_scanline(const struct vi_controller* vi)
+{
+    return vi_pace_count_per_scanline(vi->clock, vi->expected_refresh_rate,
+            vi->regs[VI_V_SYNC_REG], vi->pace_cpu);
+}
+
+int vi_set_pace(struct vi_controller* vi, unsigned int rate, unsigned int cpu_percent)
+{
+    int changed;
+
+    if (rate < 60)
+        rate = 60;
+    if (cpu_percent < 100)
+        cpu_percent = 100;
+    changed = vi->pace_rate != rate || vi->pace_cpu != cpu_percent;
+    vi->pace_rate = rate;
+    vi->pace_cpu  = cpu_percent;
+    /* The field's length at this pace, whether or not the pace changed: a
+     * savestate brings the length it was made with. The field under way
+     * ends when it was going to. */
+    if (!CountPerScanlineOverride && vi->delay != 0)
+    {
+        vi->count_per_scanline = vi_count_per_scanline(vi);
+        vi->delay = (vi->regs[VI_V_SYNC_REG] + 1) * vi->count_per_scanline;
+    }
+    return changed;
 }
 
 void set_vi_vertical_interrupt(struct vi_controller* vi)
@@ -94,6 +124,8 @@ void init_vi(struct vi_controller* vi, unsigned int clock, unsigned int expected
 {
     vi->clock = clock;
     vi->expected_refresh_rate = expected_refresh_rate;
+    vi->pace_rate = 60;
+    vi->pace_cpu = 100;
     vi->mi = mi;
     vi->dp = dp;
 }
@@ -180,7 +212,7 @@ void write_vi_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
             masked_write(&vi->regs[VI_V_SYNC_REG], value, mask);
             vi->regs[VI_V_SYNC_REG] &= UINT32_C(0x3ff);
             if(!CountPerScanlineOverride) {
-                vi->count_per_scanline = (vi->clock / vi->expected_refresh_rate) / (vi->regs[VI_V_SYNC_REG] + 1);
+                vi->count_per_scanline = vi_count_per_scanline(vi);
             } else {
                 vi->count_per_scanline = CountPerScanlineOverride;
             }

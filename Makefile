@@ -1970,6 +1970,13 @@ test_gliden64_xbrz$(EXE_EXT): tools/test_gliden64_xbrz.c tools/test_gliden64_xbr
 	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/GLideNHQ -I$(LIBRETRO_COMM_DIR)/include $< \
 		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
+# The Patch Manager and the pace it runs the console at (tools/test_patch_manager.c)
+test_patch_manager$(EXE_EXT): tools/test_patch_manager.c $(ROOT_DIR)/libretro/patch_manager/patch_manager.c \
+		$(ROOT_DIR)/libretro/patch_manager/patch_manager.h $(CORE_DIR)/src/device/rcp/vi/vi_pace.h \
+		$(ROOT_DIR)/libretro/patch_manager/kigold/kig_fps_code.h $(ROOT_DIR)/libretro/patch_manager/kigold/kig_versions.h
+	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src \
+		tools/test_patch_manager.c $(ROOT_DIR)/libretro/patch_manager/patch_manager.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_input_bitmasks$(EXE_EXT): tools/test_input_bitmasks.c \
 		$(CORE_DIR)/src/plugin/emulate_game_controller_via_libretro.c
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
@@ -2811,6 +2818,7 @@ CORE_CHECKS += test_gliden64_vk_cache$(EXE_EXT)
 endif
 
 CORE_CHECKS += test_frame_reentry$(EXE_EXT)
+CORE_CHECKS += test_patch_manager$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done

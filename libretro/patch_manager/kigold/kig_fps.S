@@ -1,0 +1,116 @@
+/* Killer Instinct Gold (USA, 1.0): FPS Unlock, the ways in from the game.
+ * kig_fps.c is the code and says what it does; build.sh makes
+ * kig_fps_code.h of both. Nothing here waits in a loop. */
+
+#include "kig_versions.h"
+
+/* K(x): x of the cartridge this is built for */
+#define KIG_CAT2(a, b, c) a##b##_##c
+#define KIG_CAT(a, b, c)  KIG_CAT2(a, b, c)
+#define K(x)              KIG_CAT(KIG_, KV, x)
+
+#define zero $0
+#define v0   $2
+#define a0   $4
+#define a3   $7
+#define t8   $24
+#define t9   $25
+#define sp   $29
+#define ra   $31
+
+    .set noreorder
+    .set noat
+    .section .text.entry, "ax"
+    .globl kig_vblank
+    .globl kig_tick
+    .globl kig_camera
+    .globl kig_send
+    .globl kig_pause_box
+
+/* From 0x80010308, in place of the main loop's load of the pictures still
+ * with the RDP (lw $v0, -0x5BEC($v0), $v0 being 0x80050000; $a0, $a3 and
+ * the $v1 of the next instruction are the loop's): that count for a vertical blank the loop is to go
+ * through, and back to the loop's wait for another otherwise. */
+kig_vblank:
+    addiu   sp, sp, -0x20
+    sw      ra, 0x14(sp)
+    sw      a0, 0x18(sp)
+    jal     kig_vblank_c
+    sw      a3, 0x1C(sp)
+    lw      ra, 0x14(sp)
+    lw      a0, 0x18(sp)
+    lw      a3, 0x1C(sp)
+    beqz    v0, 1f
+    addiu   sp, sp, 0x20
+    lui     $3, 0x8005          /* (the loop's, set in the call's delay slot) */
+    lui     v0, %hi(K(PENDING))
+    jr      ra
+    lw      v0, %lo(K(PENDING))(v0)
+1:  lui     t9, K(WAIT) >> 16
+    ori     t9, t9, K(WAIT) & 0xFFFF
+    jr      t9
+    nop
+
+/* From 0x800105C0 and 0x80011630, in place of the calls of the tick */
+kig_tick:
+    j       kig_tick_c
+    nop
+
+/* From 0x80010854, in place of the call of the camera's step */
+kig_camera:
+    j       kig_camera_c
+    nop
+
+/* From 0x800115A4, in place of the call that hands the picture's list to
+ * the RSP (osSendMesg, its arguments set): that, or back into the main
+ * loop (0x8001031C) for another go through it, as kig_send_c says. The
+ * loop's registers there are what the load of its count left. */
+kig_send:
+    addiu   sp, sp, -0x28
+    sw      ra, 0x14(sp)
+    sw      a0, 0x18(sp)
+    sw      $5, 0x1C(sp)
+    jal     kig_send_c
+    sw      $6, 0x20(sp)
+    lw      ra, 0x14(sp)
+    lw      a0, 0x18(sp)
+    lw      $5, 0x1C(sp)
+    lw      $6, 0x20(sp)
+    bnez    v0, 1f
+    addiu   sp, sp, 0x28
+    lui     t9, 0x8000
+    ori     t9, t9, 0x3910
+    jr      t9
+    nop
+1:  lui     $3, 0x8005
+    lui     a0, 0x8005
+    lui     a3, 0x8005
+    lui     t9, K(REENTER) >> 16
+    ori     t9, t9, K(REENTER) & 0xFFFF
+    jr      t9
+    nop
+
+/* From 0x80010E9C, in place of the branch past the pause's box where the
+ * game is not paused (beql $t8, $zero, 0x80011260 with lw $v0, ($s6) for
+ * both ways): by what kig_paused gives, the game's own flag standing for
+ * more than a pause at a vertical blank between two ticks. */
+kig_pause_box:
+    addiu   sp, sp, -0x18
+    sw      ra, 0x14(sp)
+    jal     kig_paused
+    nop
+    lw      ra, 0x14(sp)
+    addiu   sp, sp, 0x18
+    move    t8, v0
+    /* (the register the game's branch tested: or $reg, $v0, $zero) */
+    .word   0x00400025 | (K(BOX_REG) << 11)
+    bnez    t8, 1f
+    lw      v0, 0($22)
+    lui     t9, K(BOX_OUT) >> 16
+    ori     t9, t9, K(BOX_OUT) & 0xFFFF
+    jr      t9
+    nop
+1:  lui     t9, K(BOX_IN) >> 16
+    ori     t9, t9, K(BOX_IN) & 0xFFFF
+    jr      t9
+    nop

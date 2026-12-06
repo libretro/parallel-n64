@@ -1,0 +1,234 @@
+/* The Patch Manager (libretro/patch_manager) and the pace it runs the
+ * console at (device/rcp/vi/vi_pace.h).
+ *
+ *   make platform=unix test_patch_manager && ./test_patch_manager
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "patch_manager/patch_manager.h"
+#include "device/rcp/vi/vi_pace.h"
+#include "patch_manager/kigold/kig_fps_code.h"
+
+static int failures;
+#define CHECK(c, what) do { if (!(c)) { printf("FAIL (line %d): %s\n", __LINE__, what); failures++; } } while (0)
+
+#define RAM_WORDS 0x100000u   /* 4 MiB */
+static uint32_t ram[RAM_WORDS];
+#define W(address) ram[((address) & 0x1FFFFFFFu) >> 2]
+
+static unsigned written_runs, written_words;
+static uint32_t written_last;
+static void code_written(uint32_t address, uint32_t words)
+{
+   written_runs++;
+   written_words += words;
+   written_last   = address;
+}
+
+/* A patch with words of its own, as a later setting will have */
+static const patch_manager_write_t t_checks[] = { {0x80010000u, 0, 0x11111111u} };
+static const patch_manager_write_t t_writes[] = {
+   {0x80010010u, 0x0C002000u, 0x0C001000u},
+   {0x80010020u, 0x00000000u, 0x0C001234u}
+};
+static const uint32_t t_code[] = { 0x03E00008u, 0x00000000u, 0x24020001u };
+static const patch_manager_value_t t_values[] = {
+   {"90", "90fps", 3, 90, 150}, {"120", "120fps", 4, 120, 200}
+};
+static const patch_manager_patch_t t_patches[] = {
+   {"t-key", "T", "t", t_values, t_checks, t_writes, t_code, 0x80008000u, 0x80008100u, 0x80008100u, 0,
+    3, 2, 2, 1, 2}
+};
+static const patch_manager_game_t t_game = {1, 2, "test", t_patches, 1};
+
+/* Killer Instinct Gold's main loop as the game inflates it, or not */
+static void kigold_code(int there)
+{
+   W(0x80010310u) = there ? 0x28410002u : 0;
+   W(0x80010314u) = there ? 0x102004C2u : 0;
+   W(0x8001178Cu) = there ? 0x27BDFF90u : 0;
+   W(0x80010308u) = there ? 0x8C42A414u : 0;
+   W(0x800105C0u) = there ? 0x0C0045E3u : 0;
+   W(0x80011630u) = there ? 0x0C0045E3u : 0;
+   W(0x80010854u) = there ? 0x0C00AEF4u : 0;
+   W(0x800115A4u) = there ? 0x0C000E44u : 0;
+   W(0x80010E9Cu) = there ? 0x530000F0u : 0;
+}
+
+#define T_JAL(a) (0x0C000000u | (((a) & 0x0FFFFFFFu) >> 2))
+#define T_J(a)   (0x08000000u | (((a) & 0x0FFFFFFFu) >> 2))
+
+int main(void)
+{
+   const patch_manager_game_t *kig = patch_manager_find(0x9E8FE2BAu, 0x8B270770u);
+
+   /* ---- which cartridge ---- */
+   CHECK(kig && kig->pmg_num_patches == 1, "Killer Instinct Gold 1.0 is known");
+   {
+      /* the other three cartridges: each its own places, its own code */
+      const patch_manager_game_t *r1 = patch_manager_find(0x9E8FCDFAu, 0x49F5652Bu);
+      const patch_manager_game_t *r2 = patch_manager_find(0xF908CA4Cu, 0x36464327u);
+      const patch_manager_game_t *eu = patch_manager_find(0x979B263Eu, 0xF8470004u);
+      CHECK(r1 && r2 && eu && r1 != kig && r2 != r1 && eu != r2, "and 1.1, 1.2 and the European one");
+      CHECK(r1 && r1->pmg_patches[0].pmp_writes[0].pmw_address == 0x8001032Cu
+            && r2 && r2->pmg_patches[0].pmp_writes[0].pmw_address == 0x8001036Cu
+            && eu && eu->pmg_patches[0].pmp_writes[0].pmw_address == 0x8001034Cu, "by their own addresses");
+      CHECK(r2 && r2->pmg_patches[0].pmp_code != kig->pmg_patches[0].pmp_code && r2->pmg_patches[0].pmp_code[0] == kig->pmg_patches[0].pmp_code[0],
+            "with code built for each, entered at the same places");
+      CHECK(eu && !strcmp(eu->pmg_patches[0].pmp_values[2].pmv_label, "100fps") && eu->pmg_patches[0].pmp_values[2].pmv_rate == 120
+            && !strcmp(kig->pmg_patches[0].pmp_values[2].pmv_label, "120fps"),
+            "a European console's twice is 100 a second");
+   }
+   CHECK(!patch_manager_find(0x9E8FE2BAu, 0), "by both check words");
+   CHECK(!patch_manager_find(0, 0), "and no other cartridge");
+   CHECK(patch_manager_rate() == 60 && patch_manager_cpu_percent() == 100
+         && !patch_manager_frame(ram, RAM_WORDS, code_written), "no game: the console's pace");
+
+   /* ---- Killer Instinct Gold: FPS Unlock ---- */
+   patch_manager_set_game(kig);
+   CHECK(patch_manager_game() == kig, "the game is set");
+   patch_manager_select(0, "120");
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written)
+         && patch_manager_rate() == 60 && patch_manager_cpu_percent() == 100
+         && W(KIG_FPS_CODE) == 0, "its loop not in memory yet: the console's pace, nothing written");
+   kigold_code(1);
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written), "the loop is there: the patch goes in");
+   CHECK(patch_manager_rate() == 120 && patch_manager_cpu_percent() == 200, "120 a second, twice the CPU's time");
+   CHECK(W(KIG_FPS_CODE) == kig_fps_code_r0[0]
+         && W(KIG_FPS_CODE + 4 * (sizeof(kig_fps_code_r0) / 4 - 1)) == kig_fps_code_r0[sizeof(kig_fps_code_r0) / 4 - 1],
+         "its code");
+   CHECK(W(KIG_FPS_RATE) == 120, "the rate, for the code");
+   CHECK(W(0x80010308u) == T_JAL(KIG_VBLANK), "the loop asks at each vertical blank");
+   CHECK(W(0x800105C0u) == T_JAL(KIG_TICK) && W(0x80011630u) == T_JAL(KIG_TICK), "both calls of the tick");
+   CHECK(W(0x80010854u) == T_JAL(KIG_CAMERA), "the camera's step");
+   CHECK(W(0x800115A4u) == T_JAL(KIG_SEND), "the picture's list handed over");
+   CHECK(W(0x80010E9Cu) == T_J(KIG_PAUSE_BOX), "the pause's box");
+   CHECK(KIG_FPS_STATE >= 0x80007E40u && KIG_FPS_STATE + 4 * KIG_FPS_STATE_WORDS <= KIG_FPS_CODE
+         && KIG_FPS_CODE + sizeof(kig_fps_code_r0) <= 0x8000A000u
+         && KIG_FPS_CODE + sizeof(kig_fps_code_r1) <= 0x8000A000u
+         && KIG_FPS_CODE + sizeof(kig_fps_code_r2) <= 0x8000A000u
+         && KIG_FPS_CODE + sizeof(kig_fps_code_eu) <= 0x8000A000u,
+         "all of it under 0x8000A000 of the main thread's stack, which is used from 0x8000B050 up");
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written), "and stays in");
+   patch_manager_select(0, "90");
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) == 0 && W(KIG_FPS_RATE) == 90
+         && patch_manager_rate() == 90 && patch_manager_cpu_percent() == 300,
+         "90: the rate's word, the console's rate, three times the CPU's time");
+   patch_manager_select(0, "60");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(KIG_FPS_RATE) == 60 && patch_manager_rate() == 60 && patch_manager_cpu_percent() == 200,
+         "60: the console's rate, twice the CPU's time");
+   /* off, in two steps: the code undoes what it does between two frames
+    * and says so, then its ways in are taken back */
+   patch_manager_select(0, "disabled");
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && patch_manager_cpu_percent() == 100
+         && patch_manager_rate() == 60, "off: the console's pace at once");
+   CHECK(W(KIG_FPS_RATE) == 0 && W(0x80010308u) == T_JAL(KIG_VBLANK), "the code is told, its ways in still there");
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010308u) == T_JAL(KIG_VBLANK),
+         "and stay until it answers");
+   patch_manager_select(0, "120");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(KIG_FPS_RATE) == 120 && patch_manager_rate() == 120, "on again meanwhile: as it was");
+   patch_manager_select(0, "disabled");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   W(KIG_FPS_IDLE) = 1;
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written)
+         && W(0x80010308u) == 0x8C42A414u && W(0x800105C0u) == 0x0C0045E3u && W(0x80011630u) == 0x0C0045E3u
+         && W(0x80010854u) == 0x0C00AEF4u && W(0x800115A4u) == 0x0C000E44u && W(0x80010E9Cu) == 0x530000F0u, "off: out, the game's words back");
+   W(KIG_FPS_STATE + 0x20) = 0x12345678u;
+   patch_manager_select(0, "120");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(KIG_FPS_STATE + 0x20) == 0 && W(KIG_FPS_IDLE) == 0 && W(KIG_FPS_RATE) == 120,
+         "in again: what the code keeps is cleared");
+   patch_manager_select(0, "no such value");
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && patch_manager_rate() == 60,
+         "a value it has none for is off");
+   patch_manager_select(0, "120");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   kigold_code(0);
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && patch_manager_rate() == 60
+         && W(0x80010308u) == 0, "other code where the loop was: out, and that code left alone");
+   patch_manager_select(0, NULL);
+   patch_manager_select(7, "60");
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written), "a patch it has not is nothing");
+   CHECK(!patch_manager_frame(NULL, 0, code_written), "nor is no memory");
+
+   /* ---- a patch with words and code of its own ---- */
+   memset(ram, 0, sizeof(ram));
+   patch_manager_set_game(&t_game);
+   CHECK(patch_manager_rate() == 60, "a game set has every patch off");
+   patch_manager_select(0, "120");
+   W(0x80010010u) = 0x0C001000u;
+   W(0x80010020u) = 0x0C001234u;
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010010u) == 0x0C001000u
+         && W(0x80008000u) == 0, "without its check nothing is written");
+   W(0x80010000u) = 0x11111111u;
+   W(0x80008104u) = 0x55555555u;
+   written_runs = written_words = 0;
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written), "with it the patch goes in");
+   CHECK(W(0x80010010u) == 0x0C002000u && W(0x80010020u) == 0, "its words");
+   CHECK(W(0x80008000u) == 0x03E00008u && W(0x80008008u) == 0x24020001u, "its code");
+   CHECK(W(0x80008100u) == 4 && W(0x80008104u) == 0, "its setting, in what it keeps, cleared");
+   CHECK(written_runs == 3 && written_words == 5, "the processor is told of the code and of each word");
+   CHECK(patch_manager_rate() == 120 && patch_manager_cpu_percent() == 200, "its pace");
+   written_runs = 0;
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written) && written_runs == 0, "nothing more the next frame");
+   patch_manager_select(0, "90");
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80008100u) == 3
+         && patch_manager_rate() == 90 && patch_manager_cpu_percent() == 150, "another setting: its word and pace");
+   W(0x80008004u) = 0xDEADBEEFu;
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(0x80008004u) == 0 && written_runs == 1 && written_last == 0x80008000u, "code the game wrote over is put back");
+   /* half of it gone, as a game loading other code over it: left alone */
+   W(0x80010020u) = 0x12345678u;
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && patch_manager_rate() == 60
+         && W(0x80010010u) == 0x0C002000u, "words that are neither the game's nor the patch's: out, untouched");
+   W(0x80010020u) = 0;
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(patch_manager_rate() == 90, "and in again as they come back");
+   patch_manager_select(0, NULL);
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010010u) == 0x0C001000u
+         && W(0x80010020u) == 0x0C001234u && patch_manager_rate() == 60, "off: the game's words back");
+   CHECK(W(0x80008000u) == 0x03E00008u, "the code stays: the processor may be in it");
+   /* memory that ends before the patch's addresses */
+   patch_manager_select(0, "120");
+   CHECK(!patch_manager_frame(ram, 0x1000, code_written) && W(0x80010010u) == 0x0C001000u, "a word outside the memory is not there");
+   patch_manager_set_game(NULL);
+
+   /* ---- the pace ---- */
+   {
+      /* NTSC: the VI clock, 60 expected, V_SYNC 0x20D */
+      const unsigned clock = 48681812u;
+      unsigned line  = vi_pace_count_per_scanline(clock, 60, 0x20D, 100);
+      unsigned delay = 0x20E * line;
+      double own     = vi_pace_refresh_rate(clock, delay, 60, 100);
+      unsigned line2 = vi_pace_count_per_scanline(clock, 60, 0x20D, 200);
+      unsigned line3 = vi_pace_count_per_scanline(clock, 60, 0x20D, 150);
+      double r;
+
+      CHECK(delay == 811092u, "the console's own field");
+      CHECK(own == (double)clock / 811092.0, "and its own rate, to the bit");
+      CHECK(line2 == 2 * line, "twice the CPU's time: a field of twice the counts");
+      r = vi_pace_refresh_rate(clock, 0x20E * line2, 60, 200);
+      CHECK(r > own * 0.999999 && r < own * 1.000001, "at the same rate");
+      r = vi_pace_refresh_rate(clock, 0x20E * line3, 90, 150);
+      CHECK(r > own * 1.5 * 0.99999 && r < own * 1.5 * 1.00001, "90: one and a half times the vertical blanks");
+      r = vi_pace_refresh_rate(clock, 0x20E * line2, 120, 200);
+      CHECK(r > own * 2 * 0.999999 && r < own * 2 * 1.000001, "120: twice");
+      CHECK(vi_pace_counts(4520000u, 60, 100) == 4520000u, "the DAC's counts are the console's at its own pace");
+      CHECK(vi_pace_count_per_scanline(clock, 60, 0x20D, 0) == line && vi_pace_counts(4520000u, 0, 0) == 4520000u
+            && vi_pace_refresh_rate(clock, delay, 0, 0) == own, "a pace never set is the console's");
+      CHECK(vi_pace_counts(4520000u, 120, 200) == 4 * 4520000u, "and four times as many at 120 with twice the CPU's time");
+      CHECK(vi_pace_counts(0x3FFFFu * 0x4000u / 4, 120, 400) == (uint64_t)(0x3FFFFu * 0x4000u / 4) * 8,
+            "the longest transfer does not wrap");
+   }
+
+   if (failures)
+   {
+      printf("test_patch_manager: %d failed\n", failures);
+      return 1;
+   }
+   printf("test_patch_manager: ok\n");
+   return 0;
+}

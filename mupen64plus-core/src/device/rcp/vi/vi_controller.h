@@ -58,6 +58,10 @@ struct vi_controller
     unsigned int expected_refresh_rate;
     unsigned int count_per_scanline;
 
+    /* The pace a patch runs the console at: see vi_pace.h */
+    unsigned int pace_rate;
+    unsigned int pace_cpu;
+
     struct mi_controller* mi;
     struct rdp_core* dp;
 };
@@ -73,6 +77,10 @@ unsigned int vi_expected_refresh_rate_from_tv_standard(m64p_system_type tv_stand
 
 /* Emulated VI refresh rate in Hz, or 0 before V_SYNC is programmed. */
 double vi_actual_refresh_rate(const struct vi_controller* vi);
+
+/* The pace to run at from the next field on: see pace_rate and pace_cpu.
+ * Nonzero where it changed. */
+int vi_set_pace(struct vi_controller* vi, unsigned int rate, unsigned int cpu_percent);
 void set_vi_vertical_interrupt(struct vi_controller* vi);
 
 void init_vi(struct vi_controller* vi, unsigned int clock, unsigned int expected_refresh_rate,

@@ -32,6 +32,7 @@
  * and the system and save folders as saf://<folder>.
  * LRHOST_UPSCALER (lrhost_vk) offers a temporal upscaler, and LRHOST_COUNT_PIPELINES=1
  * counts the pipelines the core creates by thread; see lrhost_vulkan.h.
+ * LRHOST_SETOPT="frame:key=value,..." changes a core option before that run.
  * LRHOST_SYSTEM_DIR=dir is the system and save folder (lrhost-system). LRHOST_POKE=offset,length
  * writes bytes that change every frame into the system RAM through the memory map
  * before each run after the first, as a cheat or achievement frontend may.
@@ -68,6 +69,30 @@
 static const char *system_dir = "lrhost-system";
 static struct { char key[64]; char val[64]; } opts[64];
 static int nopts;
+/* LRHOST_SETOPT="frame:key=value,...": the option changed before that run,
+ * as a player changing it in the frontend's menu */
+static bool opts_changed;
+static void opts_at(long frame)
+{
+    const char *e = getenv("LRHOST_SETOPT");
+    while (e && *e)
+    {
+        long at; char key[64], val[64]; int n = 0, i;
+        if (sscanf(e, "%ld:%63[^=]=%63[^,]%n", &at, key, val, &n) != 3) break;
+        if (at == frame)
+        {
+            for (i = 0; i < nopts && strcmp(opts[i].key, key); i++) ;
+            if (i < 64)
+            {
+                snprintf(opts[i].key, sizeof opts[i].key, "%s", key);
+                snprintf(opts[i].val, sizeof opts[i].val, "%s", val);
+                if (i == nopts) nopts++;
+                opts_changed = true;
+            }
+        }
+        e += n; if (*e == ',') e++;
+    }
+}
 static const char *opt(const char *key)
 {
     int i;
@@ -403,7 +428,7 @@ static bool env_cb(unsigned cmd, void *data)
         return v->value != NULL;
     }
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
-        *(bool*)data = false; return true;
+        *(bool*)data = opts_changed; opts_changed = false; return true;
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
         pixfmt = *(enum retro_pixel_format*)data; return true;
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
@@ -731,6 +756,7 @@ int main(int argc, char **argv)
          * paced by the display does: work on the core's own threads gets
          * real time between runs */
         if (getenv("LRHOST_PACE_MS")) pace_sleep((unsigned)atoi(getenv("LRHOST_PACE_MS")));
+        opts_at(i);
         run_frame = i; t0 = now_ms();
         if (getenv("LRHOST_RUNAHEAD") && i > 0)
         {

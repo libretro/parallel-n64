@@ -1,0 +1,23 @@
+#!/bin/sh
+# Rebuilds kig_fps_code.h, the words of kig_fps.c and kig_fps.S the core writes into the
+# game's memory. Needs a mips-linux-gnu GCC and binutils (Debian:
+# gcc-mips-linux-gnu) and python3. The header is kept in the tree: the
+# core's own build needs none of this.
+set -e
+cd "$(dirname "$0")"
+CC=${MIPS_CC:-mips-linux-gnu-gcc}
+LD=${MIPS_LD:-mips-linux-gnu-ld}
+OBJCOPY=${MIPS_OBJCOPY:-mips-linux-gnu-objcopy}
+NM=${MIPS_NM:-mips-linux-gnu-nm}
+TMP=${TMPDIR:-/tmp}/kig_fps.$$
+mkdir -p "$TMP"
+FLAGS="-EB -mips3 -mabi=32 -mfp32 -mhard-float -fno-math-errno -fno-trapping-math -mno-abicalls -fno-pic -G0 -mno-check-zero-division -ffreestanding -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -O2 -std=c89 -pedantic -Wall -Wextra -Werror"
+for V in R0 R1 R2 EU; do
+   $CC $FLAGS -DKV=$V -c kig_fps.c -o "$TMP/kig_fps_c.o"
+   $CC $FLAGS -DKV=$V -c kig_fps.S -o "$TMP/kig_fps_s.o"
+   $LD -EB -T kig_fps.ld "$TMP/kig_fps_s.o" "$TMP/kig_fps_c.o" -o "$TMP/kig_fps.elf"
+   $OBJCOPY -O binary -j .text "$TMP/kig_fps.elf" "$TMP/kig_fps_$V.bin"
+   $NM "$TMP/kig_fps.elf" > "$TMP/kig_fps_$V.sym"
+done
+python3 gen.py "$TMP" > kig_fps_code.h
+rm -rf "$TMP"

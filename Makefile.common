@@ -318,6 +318,7 @@ SOURCES_C += $(LIBRETRO_DIR)/glsm/glsm.c \
 endif
 
 SOURCES_C += $(LIBRETRO_DIR)/libretro.c \
+				 $(LIBRETRO_DIR)/patch_manager/patch_manager.c \
 				 $(LIBRETRO_DIR)/aleck64_mame.c \
 				 $(CORE_DIR)/src/plugin/emulate_game_controller_via_libretro.c \
 				 $(LIBRETRO_COMM_DIR)/memmap/memalign.c \

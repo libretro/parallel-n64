@@ -32,6 +32,7 @@
 #include "device/rcp/mi/mi_controller.h"
 #include "device/rcp/ri/ri_controller.h"
 #include "device/rcp/vi/vi_controller.h"
+#include "device/rcp/vi/vi_pace.h"
 #include "device/rdram/rdram.h"
 
 
@@ -109,8 +110,13 @@ static unsigned int get_dma_duration(struct ai_controller* ai)
      *
      * The 64-bit intermediate cannot overflow: AI_LEN is an 18-bit field and
      * the divider is 14 bits. */
-    return (unsigned int)(((uint64_t)ai->regs[AI_LEN_REG] * divider)
-                          / bytes_per_sample);
+    {
+        /* (at a patch's pace more counts go by while the DAC plays them) */
+        uint64_t counts = vi_pace_counts(
+                ((uint64_t)ai->regs[AI_LEN_REG] * divider) / bytes_per_sample,
+                ai->vi->pace_rate, ai->vi->pace_cpu);
+        return counts > 0xffffffffu ? 0xffffffffu : (unsigned int)counts;
+    }
 }
 
 

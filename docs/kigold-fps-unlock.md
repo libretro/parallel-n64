@@ -1,0 +1,138 @@
+# Killer Instinct Gold - FPS Unlock
+
+Patch Manager > FPS Unlock: OFF, 60fps, 90fps, 120fps (50fps, 75fps and
+100fps on the European cartridge, whose console runs at 50). The code is
+`libretro/patch_manager/kigold/`; the words that lead into it are in
+`libretro/patch_manager/patch_manager.c`.
+
+| cartridge | header check words |
+|---|---|
+| USA, 1.0 | 9E8FE2BA 8B270770 |
+| USA, 1.1 | 9E8FCDFA 49F5652B |
+| USA, 1.2 | F908CA4C 36464327 |
+| Europe | 979B263E F8470004 |
+
+The four have the same code at other addresses, and in 1.2 one branch
+tests another register; `kigold/kig_versions.h` has each one's places and
+the patch's code is built for each. The addresses below are the USA 1.0
+cartridge's.
+
+## How the game keeps time
+
+The game runs at 60 everywhere: the title, the menus and the fights. Its
+main loop (0x80010298, in the code inflated to 0x8000F960 at start) waits
+on a queue (0x8004A298) for two kinds of message: a vertical blank, and a
+picture the RDP has finished. At a vertical blank it goes through once:
+
+| | |
+|---|---|
+| 0x80010308 | the pictures still with the RDP (0x8004A414). With two out it runs the tick and draws nothing (0x80011620): the game's own frame skip, taken when the CPU had no time left |
+| 0x800105C0 | the tick (0x8001178C): reads the pads, handles Start, calls 0x801AE454 - the fight's tick while the fight's code is inflated there, the menus' while theirs is - and copies where the two fighters are to what the renderer goes by (0x8004A450, 0x30 bytes each) |
+| 0x80010854 | the camera's step (0x8002BBD0) from those two, into ten floats at 0x800695B8 |
+| after it | the picture, drawn from all of that |
+
+Paused (the flag at 0x8004A40C), it goes through without the tick and
+without the camera's step and draws the same picture again, with a box
+over it (0x80010E9C).
+
+Nothing scales: the fight (0x801AD900 on, hand-written) adds whole
+velocities to positions and counts its animations and input windows in
+ticks. Its random numbers mix in the CPU's Count register (0x801B6538).
+
+## What the option does
+
+Every setting gives the CPU twice the time between two vertical blanks
+(three times at 90, where some vertical blanks have the loop go through
+twice: see 4).
+The tick and its picture fit, and the frame skip is never taken: in
+practice mode 11 ticks of 303 went without a picture, with the option
+none.
+
+At 90 and 120 the console's vertical blank runs at that rate, and five
+places of the loop are pointed at the patch's code (the four above and
+0x800115A4, where the picture's list is handed to the RSP):
+
+1. A tick is due at 60 of the vertical blanks a second (two of three at
+   90, every second at 120). The game's ticks, the pads they read and all
+   they count are the game's own, as often as they ever were.
+2. At a vertical blank between two ticks of a fight, the loop goes through
+   as it does paused, without the box: it draws what the last tick left.
+   Outside a fight, and while the game is really paused, it goes back to
+   its wait and the picture stays.
+3. A tick's own picture is drawn part of the way: where the fight's
+   things stood before the tick (41 of 0x100 bytes from 0x801D3430, the
+   two fighters first, what is thrown after them), the sparks of a hit
+   and of a thing's trail (200 of 0x1C bytes from 0x801D5D58), the
+   weather's flakes (200 of 12 bytes from 0x801D7490: where one is, down
+   the screen in the upper half of a word and across in the lower) and
+   where the camera was before its step are kept, and all are put in
+   between for the
+   drawing - half way at 120, a third or two thirds at 90, as the
+   vertical blank is in time. A thing that is new, or moved further than
+   a walk or a throw goes in a tick, is drawn where it is. The next
+   vertical blank puts everything back before anything else runs.
+4. The fight reads at its next tick where on the screen the last picture
+   had each thing (0x68 to 0x70 of it). After a picture drawn in between,
+   the vertical blank between two ticks draws what the tick left and
+   leaves what the game's own picture would. Where the next vertical
+   blank has a tick of its own (every other tick at 90), the loop first
+   goes through once as the game's own; that list is dropped, everything
+   is put in between, and the loop goes through again as it does paused
+   for the list that is handed over.
+
+So fighters, thrown things, sparks, the weather and the camera move at
+every vertical blank, a
+tick's last position being shown one vertical blank after the tick (8 ms
+at 120) where the game showed it at once. The simulation is not stepped
+faster; a fighter's picture still changes at most 60 times a second, as it
+was drawn.
+
+The patch's code and what it keeps are in the lower half of the main
+thread's stack: 0x80007E40 to 0x80009F10 of 0x80007E30 to 0x8000BE30
+(16 bytes lower on 1.2 and higher on the European cartridge). The lowest
+word of it the game is seen to use is 0x8000B060, reached while it
+starts; a savestate from the end of a long match shows the same.
+
+## Not in between yet
+
+The bars and what else the game draws flat on the screen move at each
+tick, 60 a second, also at 90 and 120. The menus and the character select show each
+picture for two vertical blanks (or one and two).
+
+## Measured
+
+In practice mode (Jago against Fulgore), on the interpreter in a trace
+build, over the same 5.05 seconds:
+
+| | OFF | 60 | 90 | 120 |
+|---|---|---|---|---|
+| vertical blanks | 303 | 303 | 454 | 606 |
+| ticks | 303 | 303 | 303 | 303 |
+| pictures | 292 | 302 | 455 | 607 |
+| sound, frames | 111671 | 111886 | 111836 | 111994 |
+
+Moves, with the pad scripted: each step of the motion held 4 ticks,
+nothing for g ticks, then the button. The move that comes out and its
+animation's count 12 ticks later are the same at every setting:
+
+| | comes out for | otherwise |
+|---|---|---|
+| down, down-forward, forward + punch (0x4D) | g <= 8 | the plain punch |
+| down-back, down, down-forward + quick kick (0x17) | g <= 3 | 0x11 |
+| forward, down, down-forward + fierce punch (0x43) | g <= 3 | the plain punch |
+
+With the Count register taken out of the random numbers (a trace build
+only), the fight's own memory (0x801D32C0 to 0x801DA0C0: every thing,
+spark, flake, timer and health bar) was compared at a vertical blank that shows
+what the tick left: after 270, 420, 421 and 422 ticks of scripted
+walking, jumping and punches, and with a fireball in flight (70 ticks)
+and just landed (96). At 90 and 120 it is the same as at 60 to the last
+bit. (At 90 with only twice the CPU's time it was not: one vertical blank
+in eight ended with the loop still drawing, and the screen places it
+left were a tick old, as the game's own are when it leaves a picture
+out.)
+
+The counts and the memory comparison were repeated on each of the four
+cartridges, with the same result; the moves on 1.0.
+
+Nothing here has been run on a console or on a player's machine.

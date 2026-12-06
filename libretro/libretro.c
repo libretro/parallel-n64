@@ -48,6 +48,7 @@ bool glsm_ctl(enum glsm_state_ctl state, void *data) { return false; }
 #include "main/rom.h"
 #include "libretro_memory.h"
 #include "libretro_core_options.h"
+#include "patch_manager/patch_manager.h"
 
 /* Cxd4 RSP */
 #include "../mupen64plus-rsp-cxd4/config.h"
@@ -707,6 +708,141 @@ static void core_settings_autoselect_rsp_plugin(void)
 #endif
    }
 
+}
+
+static bool set_variable_visibility(void);
+
+/* The core's options with the loaded game's patches after them, in a
+ * Patch Manager category of their own: made when a game that has patches
+ * is loaded, so the category is there for such a game only. */
+static struct retro_core_option_v2_definition *patch_option_defs;
+static struct retro_core_option_v2_category   *patch_option_cats;
+/* The vertical blank's rate changed with a patch: the frontend is to hear */
+static bool patch_manager_timing_dirty;
+static unsigned patch_manager_rate_told = 60;
+
+static void patch_manager_register_options(void)
+{
+   bool categories = false;
+
+   libretro_set_core_options(environ_cb, &categories);
+   CoreOptionCategoriesSupported = categories ? 1 : 0;
+   /* Setting the options made every one visible again */
+   set_variable_visibility();
+}
+
+static void patch_manager_free_options(void)
+{
+   if (!patch_option_defs && !patch_option_cats)
+      return;
+   options_us.categories  = option_cats_us;
+   options_us.definitions = option_defs_us;
+   free(patch_option_defs);
+   free(patch_option_cats);
+   patch_option_defs = NULL;
+   patch_option_cats = NULL;
+   /* The frontend holds pointers into the tables just freed */
+   patch_manager_register_options();
+}
+
+static void patch_manager_set_options(void)
+{
+   const patch_manager_game_t *game = patch_manager_game();
+   size_t num_defs = 0;
+   size_t num_cats = 0;
+   unsigned i, j;
+
+   patch_manager_free_options();
+   if (!game || !game->pmg_num_patches)
+      return;
+   while (option_defs_us[num_defs].key)
+      num_defs++;
+   while (option_cats_us[num_cats].key)
+      num_cats++;
+   patch_option_defs = (struct retro_core_option_v2_definition*)calloc(
+         num_defs + game->pmg_num_patches + 1, sizeof(*patch_option_defs));
+   patch_option_cats = (struct retro_core_option_v2_category*)calloc(
+         num_cats + 2, sizeof(*patch_option_cats));
+   if (!patch_option_defs || !patch_option_cats)
+   {
+      free(patch_option_defs);
+      free(patch_option_cats);
+      patch_option_defs = NULL;
+      patch_option_cats = NULL;
+      return;
+   }
+   memcpy(patch_option_defs, option_defs_us, num_defs * sizeof(*patch_option_defs));
+   memcpy(patch_option_cats, option_cats_us, num_cats * sizeof(*patch_option_cats));
+   patch_option_cats[num_cats].key  = "patch_manager";
+   patch_option_cats[num_cats].desc = "Patch Manager";
+   patch_option_cats[num_cats].info =
+      "Built-in enhancement patches for the loaded game.";
+   for (i = 0; i < game->pmg_num_patches; i++)
+   {
+      const patch_manager_patch_t *patch = &game->pmg_patches[i];
+      struct retro_core_option_v2_definition *def =
+         &patch_option_defs[num_defs + i];
+
+      def->key             = patch->pmp_key;
+      def->desc            = patch->pmp_label;
+      def->info            = patch->pmp_info;
+      def->category_key    = "patch_manager";
+      def->values[0].value = "disabled";
+      def->values[0].label = "OFF";
+      for (j = 0; j < patch->pmp_num_values
+            && j + 2 < RETRO_NUM_CORE_OPTION_VALUES_MAX; j++)
+      {
+         def->values[j + 1].value = patch->pmp_values[j].pmv_value;
+         def->values[j + 1].label = patch->pmp_values[j].pmv_label;
+      }
+      def->default_value   = "disabled";
+   }
+   options_us.categories  = patch_option_cats;
+   options_us.definitions = patch_option_defs;
+   patch_manager_register_options();
+}
+
+/* Reads the loaded game's Patch Manager options */
+static void patch_manager_check_variables(void)
+{
+   const patch_manager_game_t *game = patch_manager_game();
+   unsigned i;
+
+   if (!game)
+      return;
+   for (i = 0; i < game->pmg_num_patches; i++)
+   {
+      struct retro_variable var;
+
+      var.key   = game->pmg_patches[i].pmp_key;
+      var.value = NULL;
+      if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var))
+         var.value = NULL;
+      patch_manager_select(i, var.value);
+   }
+}
+
+static void patch_manager_code_written(uint32_t address, uint32_t words)
+{
+   invalidate_r4300_cached_code(&g_dev.r4300, address, (size_t)words * 4);
+}
+
+/* Brings the game's memory to the patches turned on, and the console's
+ * pace to what those in it ask for. A patch's pace counts from when it is
+ * in that memory: until then the console's own */
+static void patch_manager_sync(void)
+{
+   if (!patch_manager_game())
+      return;
+   patch_manager_frame(g_dev.rdram.dram, g_dev.rdram.dram_size / 4,
+         patch_manager_code_written);
+   vi_set_pace(&g_dev.vi, patch_manager_rate(), patch_manager_cpu_percent());
+   /* (the CPU's time alone changes nothing the frontend goes by) */
+   if (patch_manager_rate() != patch_manager_rate_told)
+   {
+      patch_manager_rate_told    = patch_manager_rate();
+      patch_manager_timing_dirty = true;
+   }
 }
 
 static bool set_variable_visibility(void)
@@ -3761,6 +3897,8 @@ void update_variables(bool startup)
    /* Aleck64 dipswitches follow the core options live */
    aleck64_apply_dips();
 
+   patch_manager_check_variables();
+
 #ifdef HAVE_GLIDEN64
    vr_update_variables(startup);
 #endif
@@ -4092,6 +4230,17 @@ bool retro_load_game(const struct retro_game_info *game)
    if (mupencorestop)
       return false;
 
+   /* The loaded game's patches, as options of its own */
+   patch_manager_set_game(patch_manager_find(tohl(ROM_HEADER.CRC1),
+            tohl(ROM_HEADER.CRC2)));
+   patch_manager_timing_dirty = false;
+   patch_manager_rate_told    = 60;
+   if (patch_manager_game())
+   {
+      patch_manager_set_options();
+      patch_manager_check_variables();
+   }
+
 #if defined(__SWITCH2__) && defined(NEW_DYNAREC)
    if (r4300_emumode >= 2 && !new_dynarec_prepare())
    {
@@ -4162,6 +4311,13 @@ void retro_unload_game(void)
 #endif
     emu_initialized = false;
     context_setup_first_init = false;
+
+    if (patch_manager_game())
+    {
+       patch_manager_set_game(NULL);
+       patch_manager_free_options();
+    }
+    patch_manager_timing_dirty = false;
 
 #ifdef HAVE_GLIDEN64
     /* The frontend clears the views map when content unloads */
@@ -4406,6 +4562,16 @@ void retro_run (void)
 #ifdef HAVE_GLIDEN64
       vr_aim_update();
 #endif
+
+      patch_manager_sync();
+      /* The vertical blank's rate of the patches turned on */
+      if (patch_manager_timing_dirty)
+      {
+         struct retro_system_av_info info;
+         retro_get_system_av_info(&info);
+         if (environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info))
+            patch_manager_timing_dirty = false;
+      }
 
       EmuThreadStep();
 
