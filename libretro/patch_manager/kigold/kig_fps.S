@@ -29,8 +29,7 @@
     .globl kig_audio
     .globl kig_sound1
     .globl kig_sound2
-    .globl kig_rotate
-    .globl kig_decode
+    .globl kig_retrace
 
 /* From 0x80010308, in place of the main loop's load of the pictures still
  * with the RDP (lw $v0, -0x5BEC($v0), $v0 being 0x80050000; $a0, $a3 and
@@ -56,6 +55,12 @@ kig_vblank:
     jr      t9
     nop
 
+/* From 0x800020D8, in place of the scheduler's call that hands the
+ * vertical blank's message to a queue */
+kig_retrace:
+    j       kig_retrace_c
+    nop
+
 /* From 0x800105C0 and 0x80011630, in place of the calls of the tick */
 kig_tick:
     j       kig_tick_c
@@ -78,16 +83,6 @@ kig_sound1:
     nop
 kig_sound2:
     j       kig_sound2_c
-    nop
-
-/* From 0x80010A34 and 0x8001DE34, in place of the calls that give a
- * fighter the spare sprite buffer and decompress its sprite into it
- * (kig_sprites.c) */
-kig_rotate:
-    j       kig_rotate_c
-    nop
-kig_decode:
-    j       kig_decode_c
     nop
 
 /* From 0x800115A4, in place of the call that hands the picture's list to
@@ -142,4 +137,19 @@ kig_pause_box:
 1:  lui     t9, KIG_OF(BOX_IN) >> 16
     ori     t9, t9, KIG_OF(BOX_IN) & 0xFFFF
     jr      t9
+    nop
+
+/* The sprites' part has its own code, apart from the rest (kig_fps.ld) */
+    .section .text.sprites, "ax"
+    .globl kig_rotate
+    .globl kig_decode
+
+/* From 0x80010A34 and 0x8001DE34, in place of the calls that give a
+ * fighter the spare sprite buffer and decompress its sprite into it
+ * (kig_sprites.c) */
+kig_rotate:
+    j       kig_rotate_c
+    nop
+kig_decode:
+    j       kig_decode_c
     nop

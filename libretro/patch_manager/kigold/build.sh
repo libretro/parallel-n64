@@ -18,6 +18,7 @@ for V in R0 R1 R2 EU; do
    $CC $FLAGS -DKV=$V -c kig_sprites.c -o "$KIG_OUT/kig_sprites.o"
    $LD -EB -T kig_fps.ld "$KIG_OUT/kig_fps_s.o" "$KIG_OUT/kig_fps_c.o" "$KIG_OUT/kig_sprites.o" -o "$KIG_OUT/kig_fps.elf"
    $OBJCOPY -O binary -j .text "$KIG_OUT/kig_fps.elf" "$KIG_OUT/kig_fps_$V.bin"
+   $OBJCOPY -O binary -j .text2 "$KIG_OUT/kig_fps.elf" "$KIG_OUT/kig_sprites_$V.bin"
    $NM "$KIG_OUT/kig_fps.elf" > "$KIG_OUT/kig_fps_$V.sym"
 done
 python3 gen.py "$KIG_OUT" > kig_fps_code.h

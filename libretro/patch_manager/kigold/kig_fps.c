@@ -7,8 +7,10 @@
  * draws the same picture again.
  *
  * With the console's vertical blank at 90 or 120 a second a tick is due at
- * 60 of them. kig_vblank_c counts the vertical blanks against the rate. At
- * one a tick is due at the loop runs as it always did. At one between two
+ * 60 of them. kig_retrace_c, in the game's scheduler, counts the vertical
+ * blanks against the rate and hands the game's loops the message of those
+ * a tick is due at: the main loop's and the menus' own run as they always
+ * did. From a fight the main loop asks for the ones between as well. At one between two
  * ticks of a fight it goes through as it does paused, without the pause's
  * box, and draws what the last tick left; anywhere else it goes back to its
  * wait and the picture stays.
@@ -44,6 +46,9 @@ typedef int kig_s32;
 typedef unsigned char kig_u8;
 
 #define KIGF_TICK        ((void (*)(void))KIG_OF(TICK))
+/* osSendMesg, and the main loop's queue */
+#define KIGF_SEND        ((int (*)(void *, void *, int))0x80003910)
+#define KIGF_QUEUE       ((void *)KIG_OF(QUEUE))
 /* the camera's step, from what the renderer goes by of the two fighters */
 #define KIGF_CAMERA      ((void (*)(kig_s32 *, kig_s32 *))KIG_OF(CAMERA))
 /* where the camera is and where it is going: ten floats */
@@ -110,7 +115,7 @@ struct kig_fps
 {
    kig_u32 kf_rate;      /* the core's: vertical blanks a second, 0 for off */
    kig_u32 kf_idle;      /* off, and nothing is as it is not the game's: for the core */
-   kig_u32 kf_acc;       /* sixtieths owed, in parts of the rate */
+   kig_u32 kf_acc;       /* how late the last tick ran, in parts of the rate */
    kig_u32 kf_between;   /* this vertical blank is between two ticks of a fight */
    kig_u32 kf_placed;    /* the fighters are where the picture wants them */
    kig_u32 kf_forced;    /* the pause flag stands for more than a pause */
@@ -123,6 +128,20 @@ struct kig_fps
    kig_u32 kf_shown[2][KIGF_SHOWN_WORDS]; /* what the tick left the renderer */
    /* each fighter as it was put ahead: its first word and where it stands */
    kig_s32 kf_ahead[2][4];
+   /* the scheduler's side (kig_retrace_c): sixtieths owed in parts of the
+    * rate, the vertical blanks it handed the main loop's queue for a tick
+    * and for a picture between two, how late the last tick's was and how
+    * far along the last one between */
+   kig_u32 kf_sched_acc;
+   kig_u32 kf_tick_sent;
+   kig_u32 kf_between_sent;
+   kig_u32 kf_tick_late;
+   kig_u32 kf_between_part;
+   /* the main loop's side: those it has taken, and whether it wants the
+    * next vertical blank between two ticks */
+   kig_u32 kf_tick_seen;
+   kig_u32 kf_between_seen;
+   kig_u32 kf_want;
 };
 
 /* The rest, read only while kf_placed or kf_kept says it holds something */
@@ -138,7 +157,9 @@ struct kig_fps_big
    kig_s32 kfb_sparks[KIGF_SPARKS_N][3];
    /* where each flake was before the tick, then where the tick left it */
    kig_u32 kfb_weather[KIGF_WEATHER_N];
-   kig_u32 kfb_fighters[2][KIGF_FIGHTER_WORDS]; /* what the tick left */
+   /* what the tick left of each fighter: where it is and where on the
+    * screen */
+   kig_s32 kfb_fighters[2][6];
 };
 
 extern struct kig_fps_big kig_big;
@@ -176,8 +197,8 @@ static void kig_restore(void)
          kig_u32 *s = (kig_u32 *)KIGF_SHOWN + i * KIGF_SHOWN_WORDS;
          for (j = 0; j < 3; j++)
          {
-            o[1 + j]    = kig_big.kfb_fighters[i][1 + j];
-            o[0x1A + j] = kig_big.kfb_fighters[i][0x1A + j];
+            o[1 + j]    = (kig_u32)kig_big.kfb_fighters[i][j];
+            o[0x1A + j] = (kig_u32)kig_big.kfb_fighters[i][3 + j];
          }
          for (j = 0; j < KIGF_SHOWN_WORDS; j++)
             s[j] = kig.kf_shown[i][j];
@@ -233,8 +254,11 @@ static void kig_ahead(kig_s32 part, kig_s32 rate)
    {
       kig_s32 *o = KIGF_FIGHTERS + i * 0x40;
       kig_s32 *s = KIGF_SHOWN + i * KIGF_SHOWN_WORDS;
-      for (j = 0; j < KIGF_FIGHTER_WORDS; j++)
-         kig_big.kfb_fighters[i][j] = (kig_u32)o[j];
+      for (j = 0; j < 3; j++)
+      {
+         kig_big.kfb_fighters[i][j]     = o[1 + j];
+         kig_big.kfb_fighters[i][3 + j] = o[0x1A + j];
+      }
       for (j = 0; j < KIGF_SHOWN_WORDS; j++)
          kig.kf_shown[i][j] = (kig_u32)s[j];
       for (j = 0; j < 4; j++)
@@ -310,11 +334,60 @@ static void kig_ahead(kig_s32 part, kig_s32 rate)
    kig.kf_placed = 1;
 }
 
+/* In place of the scheduler's handing of the vertical blank's message to
+ * a queue (0x800020D8, osSendMesg with its arguments set). Every loop of
+ * the game that takes that message from the main loop's queue runs once
+ * for it: the main loop, and the loops the menus have of their own. So
+ * the queue is handed the message at 60 of the vertical blanks a second,
+ * and at one between two of those only when the main loop has asked for
+ * it, which it does from a fight, for the one picture. Everything else
+ * runs as often as it ever did. */
+int kig_retrace_c(void *queue, void *message, int flags)
+{
+   kig_u32 rate = kig.kf_rate;
+   kig_u32 acc  = kig.kf_sched_acc;
+   int full;
+
+   if (queue != KIGF_QUEUE || !rate)
+   {
+      /* off, and a loop that is not the main loop has the queue: nothing
+       * is as it is not the game's, which the core waits to hear */
+      if (!rate && !kig.kf_placed && !kig.kf_forced)
+         kig.kf_idle = 1;
+      return KIGF_SEND(queue, message, flags);
+   }
+   if (acc >= rate)
+      acc = 0;
+   acc += 60;
+   if (acc >= rate)
+   {
+      acc              -= rate;
+      kig.kf_sched_acc  = acc;
+      full              = KIGF_SEND(queue, message, flags);
+      if (!full)
+      {
+         kig.kf_tick_late = acc;
+         kig.kf_tick_sent++;
+      }
+      return full;
+   }
+   kig.kf_sched_acc = acc;
+   if (!kig.kf_want)
+      return 0;
+   full = KIGF_SEND(queue, message, flags);
+   if (!full)
+   {
+      kig.kf_want         = 0;
+      kig.kf_between_part = acc;
+      kig.kf_between_sent++;
+   }
+   return full;
+}
+
 /* Nonzero where the loop is to go through for this vertical blank */
 int kig_vblank_c(void)
 {
    kig_u32 rate = kig.kf_rate;
-   kig_u32 acc  = kig.kf_acc;
 
    kig_restore();
    kig.kf_between = 0;
@@ -327,21 +400,27 @@ int kig_vblank_c(void)
       kig.kf_kept = 0;
       return 1;
    }
-   if (acc >= rate)
-      acc = 0;
-   acc += 60;
-   if (acc >= rate)
+   /* (more than the queue holds were not for this loop: a menu's took
+    * them) */
+   if (kig.kf_tick_sent - kig.kf_tick_seen > 8)
+      kig.kf_tick_seen = kig.kf_tick_sent - 1;
+   if (kig.kf_tick_sent != kig.kf_tick_seen
+         || kig.kf_between_sent == kig.kf_between_seen)
    {
-      kig.kf_acc = acc - rate;
+      /* a tick's, or one handed over before the scheduler was asked */
+      if (kig.kf_tick_sent != kig.kf_tick_seen)
+         kig.kf_tick_seen++;
+      kig.kf_acc  = kig.kf_tick_late;
+      kig.kf_want = kig_in_fight();
       return 1;
    }
-   kig.kf_acc = acc;
+   kig.kf_between_seen = kig.kf_between_sent;
    if (!kig_in_fight() || KIGF_PAUSE)
       return 0;
    /* as paused, for all that goes by the flag but the pause's box, with
     * everything as far ahead as the time since the tick */
    if (kig.kf_kept)
-      kig_ahead((kig_s32)acc, (kig_s32)rate);
+      kig_ahead((kig_s32)kig.kf_between_part, (kig_s32)rate);
    kig.kf_pause   = KIGF_PAUSE;
    kig.kf_forced  = 1;
    kig.kf_between = 1;

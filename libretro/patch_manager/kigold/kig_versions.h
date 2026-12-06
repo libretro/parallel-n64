@@ -23,6 +23,9 @@
 /* the loop's wait, and where it goes on after the load */
 #define KIG_R0_WAIT        0x8001028C
 #define KIG_R0_REENTER     0x8001031C
+/* the scheduler handing the vertical blank's message to a queue, and the main loop's queue */
+#define KIG_R0_RETRACE_AT  0x800020D8
+#define KIG_R0_QUEUE       0x8004A298
 /* the tick and its two calls */
 #define KIG_R0_TICK        0x8001178C
 #define KIG_R0_TICK1_AT    0x800105C0
@@ -88,6 +91,9 @@
 /* the loop's wait, and where it goes on after the load */
 #define KIG_R1_WAIT        0x800102B0
 #define KIG_R1_REENTER     0x80010340
+/* the scheduler handing the vertical blank's message to a queue, and the main loop's queue */
+#define KIG_R1_RETRACE_AT  0x800020D8
+#define KIG_R1_QUEUE       0x8004A2F8
 /* the tick and its two calls */
 #define KIG_R1_TICK        0x800117AC
 #define KIG_R1_TICK1_AT    0x800105E4
@@ -153,6 +159,9 @@
 /* the loop's wait, and where it goes on after the load */
 #define KIG_R2_WAIT        0x800102F0
 #define KIG_R2_REENTER     0x80010384
+/* the scheduler handing the vertical blank's message to a queue, and the main loop's queue */
+#define KIG_R2_RETRACE_AT  0x800020C0
+#define KIG_R2_QUEUE       0x8004A168
 /* the tick and its two calls */
 #define KIG_R2_TICK        0x80011824
 #define KIG_R2_TICK1_AT    0x80010628
@@ -218,6 +227,9 @@
 /* the loop's wait, and where it goes on after the load */
 #define KIG_EU_WAIT        0x800102D0
 #define KIG_EU_REENTER     0x80010360
+/* the scheduler handing the vertical blank's message to a queue, and the main loop's queue */
+#define KIG_EU_RETRACE_AT  0x800020D8
+#define KIG_EU_QUEUE       0x8004A328
 /* the tick and its two calls */
 #define KIG_EU_TICK        0x800117D0
 #define KIG_EU_TICK1_AT    0x80010604

@@ -48,13 +48,22 @@ The tick and its picture fit, and the frame skip is never taken: in
 practice mode 11 ticks of 303 went without a picture, with the option
 none.
 
-At 90 and 120 the console's vertical blank runs at that rate, and five
-places of the loop are pointed at the patch's code (the four above and
-0x800115A4, where the picture's list is handed to the RSP):
+At 90 and 120 the console's vertical blank runs at that rate, and six
+places of the game are pointed at the patch's code (the four above,
+0x800115A4 where the picture's list is handed to the RSP, and 0x800020D8
+in the game's scheduler):
 
 1. A tick is due at 60 of the vertical blanks a second (two of three at
-   90, every second at 120). The game's ticks, the pads they read and all
-   they count are the game's own, as often as they ever were.
+   90, every second at 120). The scheduler (the loop at 0x80001FBC) hands
+   the vertical blank's message to three queues, the main loop's
+   (0x8004A298) first; the patch has it hand that queue the message only
+   at the vertical blanks a tick is due at. Every loop that takes the
+   message from that queue then runs as often as it ever did: the main
+   loop, and the loops the menus have of their own (the character select
+   reads the queue at 0x801ACB4C and never comes by the main loop). The
+   game's ticks, the pads they read and all they count are the game's
+   own. From a fight the main loop asks for the vertical blank between
+   as well, each time it has run a tick.
 2. A tick's own picture is the game's: what the tick left, drawn at the
    vertical blank the tick ran at. Nothing is shown later than the game
    shows it.
@@ -204,8 +213,21 @@ recompiler).
 ## Not in between yet
 
 The bars and what else the game draws flat on the screen move at each
-tick, 60 a second, also at 90 and 120. The menus and the character select show each
-picture for two vertical blanks (or one and two).
+tick, 60 a second, also at 90 and 120. The menus and the character select
+run and draw 60 times a second at every setting, each picture shown for
+two vertical blanks (or one and two).
+
+## Savestates from another build
+
+A savestate holds the game's memory, the patch's code and the jumps into
+it among it. One made by another build of the core has that build's code
+and jumps to where its entries were. The Patch Manager gives back to the
+game any word a part replaces that is a jump into the memory the patches
+lie in (0x80007E40 to 0x8000B000) but not this build's, and the part
+then goes in as it does into a game just loaded. A state caught while
+the game was inside the other build's code - in the middle of a
+decompression, mostly - has a return address into it, which nothing
+mends.
 
 ## Measured
 

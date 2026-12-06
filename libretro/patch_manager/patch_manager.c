@@ -22,13 +22,16 @@
  * blanks, so the tick and its picture fit and every tick is drawn. The
  * other two run the console's vertical blank at one and a half times and
  * twice its own rate, and the loop is pointed at kigold/kig_fps.c, which
- * has it run a tick at the console's own rate, each with its own picture
- * as the game draws it and when the game draws it, and go through as it
- * does paused at the vertical blanks between, a fight's fighters, things,
- * sparks, weather and camera put ahead of where the tick left them by as
- * much of its step as the time since. The game's ticks, the pad they read
- * and all they count are the game's own, as often as they ever were, and
- * nothing is shown later than the game shows it.
+ * has the game's scheduler hand its loops the vertical blank's message at
+ * the console's own rate - the main loop and the menus' own run as often
+ * as they did - each tick with its own picture as the game draws it and
+ * when the game draws it; from a fight the main loop asks for the
+ * vertical blanks between as well and goes through as it does paused,
+ * the fight's fighters, things, sparks, weather and camera put ahead of
+ * where the tick left them by as much of its step as the time since. The
+ * game's ticks, the pad they read and all they count are the game's own,
+ * as often as they ever were, and nothing is shown later than the game
+ * shows it.
  * docs/kigold-fps-unlock.md has the game's side of it and what was
  * measured.
  *
@@ -91,6 +94,9 @@ static const patch_manager_write_t kigold_##v##_fps_checks[] = { \
    {KIG_##V##_TICK,      0, 0x27BDFF90u}             /* addiu $sp, -0x70 */ \
 }; \
 static const patch_manager_write_t kigold_##v##_fps_writes[] = { \
+   /* jal 0x80003910: the scheduler handing the vertical blank's message \
+    * to a queue */ \
+   {KIG_##V##_RETRACE_AT, JAL(KIG_RETRACE), 0x0C000E44u}, \
    /* lw $v0, ...($v0): the pictures still with the RDP */ \
    {KIG_##V##_VBLANK_AT, JAL(KIG_VBLANK), KIG_##V##_VBLANK_WORD}, \
    /* the calls of the tick, with a picture and without */ \
@@ -137,12 +143,12 @@ static const patch_manager_write_t kigold_##v##_sprites_writes[] = { \
 static const patch_manager_part_t kigold_##v##_sprites_part = { \
    kigold_##v##_sprites_checks, \
    kigold_##v##_sprites_writes, \
-   kig_fps_code_##v, \
-   KIG_FPS_CODE, \
+   kig_sprites_code_##v, \
+   KIG_SPRITES_CODE, \
    KIG_SPRITES_STATE, \
    0, \
    0, \
-   COUNT(kig_fps_code_##v), \
+   COUNT(kig_sprites_code_##v), \
    KIG_SPRITES_STATE_WORDS, \
    COUNT(kigold_##v##_sprites_checks), \
    COUNT(kigold_##v##_sprites_writes) \
@@ -183,15 +189,23 @@ KIGOLD(eu, EU, kigold_fps_values_pal);
 
 /* ---------------------------------------------------------------------- */
 
+/* (the main thread's stack from its foot to where the game is seen to
+ * use it: no build's code has lain outside that) */
+#define KIGOLD_MEMORY_END 0x8000B000u
+
 static const patch_manager_game_t patch_manager_games[] = {
    {KIG_R0_CRC1, KIG_R0_CRC2, "Killer Instinct Gold (USA) (v1.0)",
-      kigold_r0_patches, COUNT(kigold_r0_patches)},
+      kigold_r0_patches, COUNT(kigold_r0_patches),
+      KIG_FPS_STATE, KIGOLD_MEMORY_END},
    {KIG_R1_CRC1, KIG_R1_CRC2, "Killer Instinct Gold (USA) (v1.1)",
-      kigold_r1_patches, COUNT(kigold_r1_patches)},
+      kigold_r1_patches, COUNT(kigold_r1_patches),
+      KIG_FPS_STATE, KIGOLD_MEMORY_END},
    {KIG_R2_CRC1, KIG_R2_CRC2, "Killer Instinct Gold (USA) (v1.2)",
-      kigold_r2_patches, COUNT(kigold_r2_patches)},
+      kigold_r2_patches, COUNT(kigold_r2_patches),
+      KIG_FPS_STATE, KIGOLD_MEMORY_END},
    {KIG_EU_CRC1, KIG_EU_CRC2, "Killer Instinct Gold (Europe)",
-      kigold_eu_patches, COUNT(kigold_eu_patches)}
+      kigold_eu_patches, COUNT(kigold_eu_patches),
+      KIG_FPS_STATE, KIGOLD_MEMORY_END}
 };
 
 #define PATCH_MANAGER_MAX_PATCHES 8
@@ -390,6 +404,27 @@ static int pm_writes_are(const uint32_t *ram, size_t words,
    return 1;
 }
 
+/* Is every word the part replaces the game's or the part's, some of
+ * each? What is left when another build's jumps were given back and one
+ * of them was this build's too. */
+static int pm_writes_are_mixed(const uint32_t *ram, size_t words,
+      const patch_manager_part_t *p)
+{
+   unsigned i;
+   unsigned on = 0;
+
+   for (i = 0; i < p->pmt_num_writes; i++)
+   {
+      uint32_t word = pm_read(ram, words, p->pmt_writes[i].pmw_address);
+
+      if (word == p->pmt_writes[i].pmw_value)
+         on++;
+      else if (word != p->pmt_writes[i].pmw_original)
+         return 0;
+   }
+   return on != 0 && on != p->pmt_num_writes;
+}
+
 static void pm_write_all(uint32_t *ram, size_t words,
       const patch_manager_part_t *p, int on,
       void (*code_written)(uint32_t address, uint32_t words))
@@ -423,14 +458,45 @@ static int pm_code(uint32_t *ram, size_t words, const patch_manager_part_t *p,
    return written;
 }
 
+/* Is this word a jump into the memory the game's patches lie in */
+static int pm_jumps_into_patch(uint32_t word)
+{
+   uint32_t target = 0x80000000u | ((word & 0x03FFFFFFu) << 2);
+
+   return (word >> 26 == 2 || word >> 26 == 3)
+      && target >= pm_game->pmg_memory_start && target < pm_game->pmg_memory_end;
+}
+
 int patch_manager_frame(uint32_t *ram, size_t words,
       void (*code_written)(uint32_t address, uint32_t words))
 {
-   unsigned i;
+   unsigned i, j;
    int changed = 0;
 
    if (!pm_game || !ram)
       return 0;
+   /* What another build of this left, as a savestate of its making has
+    * it: its jumps into code that is not there, back to the game's words */
+   for (i = 0; i < pm_num_parts; i++)
+   {
+      const patch_manager_part_t *p = pm_parts[i];
+
+      if (!pm_checks_hold(ram, words, p))
+         continue;
+      for (j = 0; j < p->pmt_num_writes; j++)
+      {
+         uint32_t word = pm_read(ram, words, p->pmt_writes[j].pmw_address);
+
+         if (word != p->pmt_writes[j].pmw_value
+               && word != p->pmt_writes[j].pmw_original
+               && pm_jumps_into_patch(word))
+         {
+            pm_write(ram, words, p->pmt_writes[j].pmw_address,
+                  p->pmt_writes[j].pmw_original);
+            code_written(p->pmt_writes[j].pmw_address, 1);
+         }
+      }
+   }
    for (i = 0; i < pm_num_parts; i++)
    {
       const patch_manager_part_t *p = pm_parts[i];
@@ -440,6 +506,9 @@ int patch_manager_frame(uint32_t *ram, size_t words,
 
       if (pm_checks_hold(ram, words, p))
       {
+         /* some of its words in, some not: all out first */
+         if (pm_writes_are_mixed(ram, words, p))
+            pm_write_all(ram, words, p, 0, code_written);
          if (!wanted)
          {
             /* Off: the game's own words back, once the code has undone
@@ -462,7 +531,6 @@ int patch_manager_frame(uint32_t *ram, size_t words,
          {
             /* The game as it loads: what the part keeps cleared, the code,
              * then the way into it */
-            unsigned j;
             for (j = 0; j < p->pmt_state_words; j++)
                pm_write(ram, words, p->pmt_state_address + 4 * j, 0);
             if (pm_code(ram, words, p, param))

@@ -97,6 +97,14 @@ typedef struct patch_manager_game
    const char *pmg_name;
    const patch_manager_patch_t *pmg_patches;
    unsigned pmg_num_patches;
+   /* The memory the patches' code and what it keeps lie in, this build's
+    * and every earlier one's. A savestate made by another build has that
+    * build's code there and its jumps into it at the words the parts
+    * replace: such a word, which is neither the game's nor this build's,
+    * is given back to the game before anything else, and the part then
+    * goes in as it does into a game just loaded. */
+   uint32_t pmg_memory_start;
+   uint32_t pmg_memory_end;
 } patch_manager_game_t;
 
 /* The patches of the cartridge with these check words, NULL for none */
