@@ -121,6 +121,8 @@ struct kig_fps
    float kf_view_prev[KIGF_CAMERA_WORDS]; /* the camera before its last step */
    float kf_view[KIGF_CAMERA_WORDS];      /* what its step left */
    kig_u32 kf_shown[2][KIGF_SHOWN_WORDS]; /* what the tick left the renderer */
+   /* each fighter as it was put ahead: its first word and where it stands */
+   kig_s32 kf_ahead[2][4];
 };
 
 /* The rest, read only while kf_placed or kf_kept says it holds something */
@@ -147,40 +149,59 @@ static int kig_in_fight(void)
    return KIGF_FIGHT_TICK0 == 0x40086000u && KIGF_FIGHT_TICK1 == 0x11000007u;
 }
 
-/* What the last vertical blank changed for its picture, back */
+/* What the last vertical blank changed for its picture, back: where
+ * things stand, and where on the screen the picture put them, which the
+ * fight reads at its next tick. Only where the fighters are still as they
+ * were put: the game can begin another fight in the time between (it
+ * loads the next opponent from the loop, not from the tick), and what was
+ * kept is then of a fight that is over. */
 static void kig_restore(void)
 {
    unsigned i, j;
 
    if (kig.kf_placed)
    {
+      int same = 1;
+
       for (i = 0; i < 2; i++)
+      {
+         const kig_s32 *o = KIGF_FIGHTERS + i * 0x40;
+         for (j = 0; j < 4; j++)
+            if (o[j] != kig.kf_ahead[i][j])
+               same = 0;
+      }
+      for (i = 0; same && i < 2; i++)
       {
          kig_u32 *o = (kig_u32 *)KIGF_FIGHTERS + i * 0x40;
          kig_u32 *s = (kig_u32 *)KIGF_SHOWN + i * KIGF_SHOWN_WORDS;
-         for (j = 0; j < KIGF_FIGHTER_WORDS; j++)
-            o[j] = kig_big.kfb_fighters[i][j];
+         for (j = 0; j < 3; j++)
+         {
+            o[1 + j]    = kig_big.kfb_fighters[i][1 + j];
+            o[0x1A + j] = kig_big.kfb_fighters[i][0x1A + j];
+         }
          for (j = 0; j < KIGF_SHOWN_WORDS; j++)
             s[j] = kig.kf_shown[i][j];
       }
-      for (i = 2; i < KIGF_THINGS; i++)
+      for (i = 2; same && i < KIGF_THINGS; i++)
       {
          kig_s32 *o = KIGF_FIGHTERS + i * 0x40;
+         if (o[0] != kig_big.kfb_prev[i][0])
+            continue;
          for (j = 0; j < 3; j++)
          {
             o[1 + j]    = kig_big.kfb_things[i - 2][j];
             o[0x1A + j] = kig_big.kfb_things[i - 2][3 + j];
          }
       }
-      for (i = 0; i < KIGF_SPARKS_N; i++)
+      for (i = 0; same && i < KIGF_SPARKS_N; i++)
       {
          kig_s32 *p = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
          for (j = 0; j < 3; j++)
             p[1 + j] -= kig_big.kfb_sparks[i][j];
       }
-      for (i = 0; i < KIGF_WEATHER_N; i++)
+      for (i = 0; same && i < KIGF_WEATHER_N; i++)
          KIGF_WEATHER[i * KIGF_WEATHER_WORDS] = kig_big.kfb_weather[i];
-      for (j = 0; j < KIGF_CAMERA_WORDS; j++)
+      for (j = 0; same && j < KIGF_CAMERA_WORDS; j++)
          KIGF_VIEW[j] = kig.kf_view[j];
       kig.kf_placed = 0;
    }
@@ -216,6 +237,8 @@ static void kig_ahead(kig_s32 part, kig_s32 rate)
          kig_big.kfb_fighters[i][j] = (kig_u32)o[j];
       for (j = 0; j < KIGF_SHOWN_WORDS; j++)
          kig.kf_shown[i][j] = (kig_u32)s[j];
+      for (j = 0; j < 4; j++)
+         kig.kf_ahead[i][j] = o[j];
       if (!o[0] || o[0] != kig_big.kfb_prev[i][0])
          continue;
       for (j = 0; j < 3; j++)
@@ -227,8 +250,9 @@ static void kig_ahead(kig_s32 part, kig_s32 rate)
             kig_s32 at = left + d * part / rate;
             if (j == 2 && (!left || (left < 0) != (at < 0)))
                at = left ? 0 : left;
-            o[1 + j] = at;
-            s[j]     = at;
+            o[1 + j]              = at;
+            s[j]                  = at;
+            kig.kf_ahead[i][1 + j] = at;
          }
       }
    }
@@ -242,7 +266,11 @@ static void kig_ahead(kig_s32 part, kig_s32 rate)
          kig_big.kfb_things[i - 2][3 + j] = o[0x1A + j];
       }
       if (!o[0] || o[0] != kig_big.kfb_prev[i][0])
+      {
+         /* (as it is now, for kig_restore) */
+         kig_big.kfb_prev[i][0] = o[0];
          continue;
+      }
       for (j = 0; j < 3; j++)
       {
          kig_s32 d = o[1 + j] - kig_big.kfb_prev[i][1 + j];

@@ -71,8 +71,11 @@ places of the loop are pointed at the patch's code (the four above and
    camera was before its step. A thing that is new, or moved further than
    a walk or a throw goes in a tick, is drawn where it is; a fighter on
    the ground (height 0) stays on it, and one coming down stops at it.
-   The next vertical blank puts everything back before anything else
-   runs. Outside a fight, and while the game is really paused, the loop
+   The next vertical blank puts back where each thing stands and where
+   on the screen the picture had it, before anything else runs - unless
+   the fighters are no longer as they were put: the game begins the next
+   fight from the loop, between two vertical blanks, and what was kept is
+   then of a fight that is over. Outside a fight, and while the game is really paused, the loop
    goes back to its wait and the picture stays.
 4. At 90 the ticks cannot fall evenly: every other one runs a third of
    its time after it was due, the vertical blank before it being too
