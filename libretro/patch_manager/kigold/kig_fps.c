@@ -103,6 +103,9 @@ typedef unsigned char kig_u8;
 /* A fighter that moved further than this in a tick was put there */
 #define KIGF_MOVE_MAX    0x4000
 
+/* What the code keeps, in two places: the recompiler makes the code
+ * again whenever something is written to the 4 KiB of memory it lies in,
+ * so nothing kept shares those with it (kig_fps.ld). */
 struct kig_fps
 {
    kig_u32 kf_rate;      /* the core's: vertical blanks a second, 0 for off */
@@ -114,23 +117,29 @@ struct kig_fps
    kig_u32 kf_pause;     /* the game's own pause flag meanwhile */
    kig_u32 kf_part;      /* the tick's picture is this far along, of the rate */
    kig_u32 kf_twice;     /* the loop goes through twice for this tick */
-   /* each thing before the tick: its first word and where it stood */
-   kig_s32 kf_prev[KIGF_THINGS][4];
-   /* and what the tick left of the things after the fighters: where each
-    * is and where on the screen */
-   kig_s32 kf_things[KIGF_THINGS - 2][6];
-   /* where each spark was before the tick, then how far back from where
-    * the tick left it the picture has it */
-   kig_s32 kf_sparks[KIGF_SPARKS_N][3];
-   /* where each flake was before the tick, then where the tick left it */
-   kig_u32 kf_weather[KIGF_WEATHER_N];
-   float kf_view_prev[KIGF_CAMERA_WORDS]; /* and the camera before its step */
-   float kf_view[KIGF_CAMERA_WORDS];      /* what its step left */
-   kig_u32 kf_fighters[2][KIGF_FIGHTER_WORDS]; /* what the tick left */
-   kig_u32 kf_shown[2][KIGF_SHOWN_WORDS];
    kig_u32 kf_audio_acc; /* the audio thread's sixtieths owed */
+   float kf_view_prev[KIGF_CAMERA_WORDS]; /* the camera before its step */
+   float kf_view[KIGF_CAMERA_WORDS];      /* what its step left */
+   kig_u32 kf_shown[2][KIGF_SHOWN_WORDS]; /* what the tick left the renderer */
 };
 
+/* The rest, read only while kf_placed or kf_part says it holds something */
+struct kig_fps_big
+{
+   /* each thing before the tick: its first word and where it stood */
+   kig_s32 kfb_prev[KIGF_THINGS][4];
+   /* and what the tick left of the things after the fighters: where each
+    * is and where on the screen */
+   kig_s32 kfb_things[KIGF_THINGS - 2][6];
+   /* where each spark was before the tick, then how far back from where
+    * the tick left it the picture has it */
+   kig_s32 kfb_sparks[KIGF_SPARKS_N][3];
+   /* where each flake was before the tick, then where the tick left it */
+   kig_u32 kfb_weather[KIGF_WEATHER_N];
+   kig_u32 kfb_fighters[2][KIGF_FIGHTER_WORDS]; /* what the tick left */
+};
+
+extern struct kig_fps_big kig_big;
 extern struct kig_fps kig;
 
 static int kig_in_fight(void)
@@ -150,7 +159,7 @@ static void kig_restore(void)
          kig_u32 *o = (kig_u32 *)KIGF_FIGHTERS + i * 0x40;
          kig_u32 *s = (kig_u32 *)KIGF_SHOWN + i * KIGF_SHOWN_WORDS;
          for (j = 0; j < KIGF_FIGHTER_WORDS; j++)
-            o[j] = kig.kf_fighters[i][j];
+            o[j] = kig_big.kfb_fighters[i][j];
          for (j = 0; j < KIGF_SHOWN_WORDS; j++)
             s[j] = kig.kf_shown[i][j];
       }
@@ -159,18 +168,18 @@ static void kig_restore(void)
          kig_s32 *o = KIGF_FIGHTERS + i * 0x40;
          for (j = 0; j < 3; j++)
          {
-            o[1 + j]    = kig.kf_things[i - 2][j];
-            o[0x1A + j] = kig.kf_things[i - 2][3 + j];
+            o[1 + j]    = kig_big.kfb_things[i - 2][j];
+            o[0x1A + j] = kig_big.kfb_things[i - 2][3 + j];
          }
       }
       for (i = 0; i < KIGF_SPARKS_N; i++)
       {
          kig_s32 *p = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
          for (j = 0; j < 3; j++)
-            p[1 + j] += kig.kf_sparks[i][j];
+            p[1 + j] += kig_big.kfb_sparks[i][j];
       }
       for (i = 0; i < KIGF_WEATHER_N; i++)
-         KIGF_WEATHER[i * KIGF_WEATHER_WORDS] = kig.kf_weather[i];
+         KIGF_WEATHER[i * KIGF_WEATHER_WORDS] = kig_big.kfb_weather[i];
       for (j = 0; j < KIGF_CAMERA_WORDS; j++)
          KIGF_VIEW[j] = kig.kf_view[j];
       kig.kf_placed = 0;
@@ -242,17 +251,17 @@ void kig_tick_c(void)
       kig.kf_twice = kig.kf_acc + 60 >= rate;
       for (i = 0; i < KIGF_THINGS; i++)
          for (j = 0; j < 4; j++)
-            kig.kf_prev[i][j] = KIGF_FIGHTERS[i * 0x40 + j];
+            kig_big.kfb_prev[i][j] = KIGF_FIGHTERS[i * 0x40 + j];
       for (i = 0; i < KIGF_SPARKS_N; i++)
       {
          const kig_s32 *p = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
          for (j = 0; j < 3; j++)
-            kig.kf_sparks[i][j] = p[1 + j];
+            kig_big.kfb_sparks[i][j] = p[1 + j];
          if (!*(const kig_u8 *)p)
-            kig.kf_sparks[i][0] = KIGF_SPARK_NEW;
+            kig_big.kfb_sparks[i][0] = KIGF_SPARK_NEW;
       }
       for (i = 0; i < KIGF_WEATHER_N; i++)
-         kig.kf_weather[i] = KIGF_WEATHER[i * KIGF_WEATHER_WORDS];
+         kig_big.kfb_weather[i] = KIGF_WEATHER[i * KIGF_WEATHER_WORDS];
    }
    KIGF_TICK();
 }
@@ -279,12 +288,12 @@ static void kig_place(void)
       kig_s32 *o = KIGF_FIGHTERS + i * 0x40;
       kig_s32 *s = KIGF_SHOWN + i * KIGF_SHOWN_WORDS;
       for (j = 0; j < KIGF_FIGHTER_WORDS; j++)
-         kig.kf_fighters[i][j] = (kig_u32)o[j];
+         kig_big.kfb_fighters[i][j] = (kig_u32)o[j];
       for (j = 0; j < KIGF_SHOWN_WORDS; j++)
          kig.kf_shown[i][j] = (kig_u32)s[j];
       for (j = 0; j < 3; j++)
       {
-         kig_s32 from = kig.kf_prev[i][1 + j];
+         kig_s32 from = kig_big.kfb_prev[i][1 + j];
          kig_s32 d    = o[1 + j] - from;
          if (d > -KIGF_MOVE_MAX && d < KIGF_MOVE_MAX)
          {
@@ -300,14 +309,14 @@ static void kig_place(void)
       kig_s32 *o = KIGF_FIGHTERS + i * 0x40;
       for (j = 0; j < 3; j++)
       {
-         kig.kf_things[i - 2][j]     = o[1 + j];
-         kig.kf_things[i - 2][3 + j] = o[0x1A + j];
+         kig_big.kfb_things[i - 2][j]     = o[1 + j];
+         kig_big.kfb_things[i - 2][3 + j] = o[0x1A + j];
       }
-      if (!o[0] || o[0] != kig.kf_prev[i][0])
+      if (!o[0] || o[0] != kig_big.kfb_prev[i][0])
          continue;
       for (j = 0; j < 3; j++)
       {
-         kig_s32 from = kig.kf_prev[i][1 + j];
+         kig_s32 from = kig_big.kfb_prev[i][1 + j];
          kig_s32 d    = o[1 + j] - from;
          if (d > -KIGF_MOVE_MAX && d < KIGF_MOVE_MAX)
             o[1 + j] = from + d * part / rate;
@@ -316,14 +325,14 @@ static void kig_place(void)
    for (i = 0; i < KIGF_SPARKS_N; i++)
    {
       kig_s32 *p   = KIGF_SPARKS + i * KIGF_SPARK_WORDS;
-      int here = *(const kig_u8 *)p && kig.kf_sparks[i][0] != KIGF_SPARK_NEW;
+      int here = *(const kig_u8 *)p && kig_big.kfb_sparks[i][0] != KIGF_SPARK_NEW;
       for (j = 0; j < 3; j++)
       {
-         kig_s32 d    = p[1 + j] - kig.kf_sparks[i][j];
+         kig_s32 d    = p[1 + j] - kig_big.kfb_sparks[i][j];
          kig_s32 back = 0;
          if (here && d > -KIGF_MOVE_MAX && d < KIGF_MOVE_MAX)
             back = d * (rate - part) / rate;
-         kig.kf_sparks[i][j] = back;
+         kig_big.kfb_sparks[i][j] = back;
          p[1 + j]        -= back;
       }
    }
@@ -331,10 +340,10 @@ static void kig_place(void)
    {
       kig_u32 *p    = KIGF_WEATHER + i * KIGF_WEATHER_WORDS;
       kig_u32 to    = *p;
-      kig_u32 from  = kig.kf_weather[i];
+      kig_u32 from  = kig_big.kfb_weather[i];
       kig_s32 down  = (short)((to >> 16) - (from >> 16));
       kig_s32 over  = (short)(to - from);
-      kig.kf_weather[i] = to;
+      kig_big.kfb_weather[i] = to;
       if (down > -KIGF_FLAKE_MAX && down < KIGF_FLAKE_MAX
             && over > -KIGF_FLAKE_MAX && over < KIGF_FLAKE_MAX)
          *p = (((from >> 16) + (kig_u32)(down * part / rate)) << 16)

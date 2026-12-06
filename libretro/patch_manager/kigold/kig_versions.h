@@ -48,6 +48,20 @@
 #define KIG_R0_SOUND1_AT   0x80010810
 #define KIG_R0_SOUND2      0x800287D4
 #define KIG_R0_SOUND2_AT   0x80010BF8
+/* a sprite decompressed, and its call for a fighter's */
+#define KIG_R0_DECODE      0x800310C0
+#define KIG_R0_DECODE_AT   0x8001DE34
+/* the fighters' sprite buffers taking turns, and its call */
+#define KIG_R0_ROTATE      0x8001D080
+#define KIG_R0_ROTATE_AT   0x80010A34
+/* whose turn, the sprite being decompressed, the sprites' buffers, the spare one, the code trees */
+#define KIG_R0_TURN        0x8004EAA4
+#define KIG_R0_SPRITE_INDEX 0x8004EA78
+#define KIG_R0_SPRITES     0x8004CED0
+#define KIG_R0_SPARE       0x8004EAA8
+#define KIG_R0_TREES0      0x80065C64
+#define KIG_R0_TREES1      0x80065C70
+#define KIG_R0_COLOURS_AT  0x8001CF5C
 /* the game's data */
 #define KIG_R0_PAUSE       0x8004A40C
 #define KIG_R0_SHOWN       0x8004A450
@@ -99,6 +113,20 @@
 #define KIG_R1_SOUND1_AT   0x80010834
 #define KIG_R1_SOUND2      0x800287F4
 #define KIG_R1_SOUND2_AT   0x80010C18
+/* a sprite decompressed, and its call for a fighter's */
+#define KIG_R1_DECODE      0x800310E0
+#define KIG_R1_DECODE_AT   0x8001DE54
+/* the fighters' sprite buffers taking turns, and its call */
+#define KIG_R1_ROTATE      0x8001D0A0
+#define KIG_R1_ROTATE_AT   0x80010A54
+/* whose turn, the sprite being decompressed, the sprites' buffers, the spare one, the code trees */
+#define KIG_R1_TURN        0x8004EB04
+#define KIG_R1_SPRITE_INDEX 0x8004EAD8
+#define KIG_R1_SPRITES     0x8004CF30
+#define KIG_R1_SPARE       0x8004EB08
+#define KIG_R1_TREES0      0x80065CC4
+#define KIG_R1_TREES1      0x80065CD0
+#define KIG_R1_COLOURS_AT  0x8001CF7C
 /* the game's data */
 #define KIG_R1_PAUSE       0x8004A474
 #define KIG_R1_SHOWN       0x8004A4B8
@@ -150,6 +178,20 @@
 #define KIG_R2_SOUND1_AT   0x80010878
 #define KIG_R2_SOUND2      0x800286A0
 #define KIG_R2_SOUND2_AT   0x80010C64
+/* a sprite decompressed, and its call for a fighter's */
+#define KIG_R2_DECODE      0x80030F60
+#define KIG_R2_DECODE_AT   0x8001DE74
+/* the fighters' sprite buffers taking turns, and its call */
+#define KIG_R2_ROTATE      0x8001D0C0
+#define KIG_R2_ROTATE_AT   0x80010AA0
+/* whose turn, the sprite being decompressed, the sprites' buffers, the spare one, the code trees */
+#define KIG_R2_TURN        0x8004E994
+#define KIG_R2_SPRITE_INDEX 0x8004E968
+#define KIG_R2_SPRITES     0x8004CDC0
+#define KIG_R2_SPARE       0x8004E998
+#define KIG_R2_TREES0      0x80065B54
+#define KIG_R2_TREES1      0x80065B60
+#define KIG_R2_COLOURS_AT  0x8001CF9C
 /* the game's data */
 #define KIG_R2_PAUSE       0x8004A302
 #define KIG_R2_SHOWN       0x8004A348
@@ -201,6 +243,20 @@
 #define KIG_EU_SOUND1_AT   0x80010854
 #define KIG_EU_SOUND2      0x80028804
 #define KIG_EU_SOUND2_AT   0x80010C3C
+/* a sprite decompressed, and its call for a fighter's */
+#define KIG_EU_DECODE      0x80031110
+#define KIG_EU_DECODE_AT   0x8001DE64
+/* the fighters' sprite buffers taking turns, and its call */
+#define KIG_EU_ROTATE      0x8001D0B0
+#define KIG_EU_ROTATE_AT   0x80010A78
+/* whose turn, the sprite being decompressed, the sprites' buffers, the spare one, the code trees */
+#define KIG_EU_TURN        0x8004EB34
+#define KIG_EU_SPRITE_INDEX 0x8004EB08
+#define KIG_EU_SPRITES     0x8004CF60
+#define KIG_EU_SPARE       0x8004EB38
+#define KIG_EU_TREES0      0x80065CF4
+#define KIG_EU_TREES1      0x80065D00
+#define KIG_EU_COLOURS_AT  0x8001CF8C
 /* the game's data */
 #define KIG_EU_PAUSE       0x8004A4A4
 #define KIG_EU_SHOWN       0x8004A4E8

@@ -795,7 +795,7 @@ static void patch_manager_set_options(void)
          def->values[j + 1].value = patch->pmp_values[j].pmv_value;
          def->values[j + 1].label = patch->pmp_values[j].pmv_label;
       }
-      def->default_value   = "disabled";
+      def->default_value   = patch->pmp_default ? patch->pmp_default : "disabled";
    }
    options_us.categories  = patch_option_cats;
    options_us.definitions = patch_option_defs;

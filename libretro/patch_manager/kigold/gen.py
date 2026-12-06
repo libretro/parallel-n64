@@ -4,7 +4,7 @@ import struct, sys
 
 VERSIONS = ('R0', 'R1', 'R2', 'EU')
 NAMES = ('kig_vblank', 'kig_tick', 'kig_camera', 'kig_send', 'kig_pause_box',
-         'kig_audio', 'kig_sound1', 'kig_sound2')
+         'kig_audio', 'kig_sound1', 'kig_sound2', 'kig_rotate', 'kig_decode')
 
 def load(v):
     code = open('%s/kig_fps_%s.bin' % (sys.argv[1], v), 'rb').read()
@@ -21,16 +21,19 @@ syms = built['R0'][1]
 base = syms['kig_vblank']
 for v in VERSIONS:
     # the ways in are at the same places in every one
-    assert all(built[v][1][n] == syms[n] for n in NAMES + ('kig',)), v
+    assert all(built[v][1][n] == syms[n] for n in NAMES + ('kig', 'kig_sprites', 'kig_end')), v
 print('/* Made by build.sh from kig_fps.c and kig_fps.S: do not edit. */')
 print('#ifndef KIG_FPS_CODE_H__')
 print('#define KIG_FPS_CODE_H__')
 print()
 print('#define KIG_FPS_CODE   0x%08Xu' % base)
 print('#define KIG_FPS_STATE  0x%08Xu' % syms['kig'])
-print('#define KIG_FPS_STATE_WORDS %d' % ((base - syms['kig']) // 4))
+print('#define KIG_FPS_STATE_WORDS %d' % ((syms['kig_sprites'] - syms['kig']) // 4))
 print('#define KIG_FPS_RATE   0x%08Xu' % syms['kig'])
 print('#define KIG_FPS_IDLE   0x%08Xu' % (syms['kig'] + 4))
+print('#define KIG_SPRITES_STATE 0x%08Xu' % syms['kig_sprites'])
+print('#define KIG_SPRITES_STATE_WORDS %d' % (0x40 // 4))
+print('#define KIG_FPS_END    0x%08Xu' % syms['kig_end'])
 for name in NAMES:
     print('#define %-14s 0x%08Xu' % (name.upper(), syms[name]))
 for v in VERSIONS:

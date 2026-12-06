@@ -36,11 +36,22 @@ static const uint32_t t_code[] = { 0x03E00008u, 0x00000000u, 0x24020001u };
 static const patch_manager_value_t t_values[] = {
    {"90", "90fps", 3, 90, 150}, {"120", "120fps", 4, 120, 200}
 };
-static const patch_manager_patch_t t_patches[] = {
-   {"t-key", "T", "t", t_values, t_checks, t_writes, t_code, 0x80008000u, 0x80008100u, 0x80008100u, 0,
-    3, 2, 2, 1, 2}
+static const patch_manager_part_t t_part = {
+   t_checks, t_writes, t_code, 0x80008000u, 0x80008100u, 0x80008100u, 0, 3, 2, 1, 2
 };
-static const patch_manager_game_t t_game = {1, 2, "test", t_patches, 1};
+/* and a part of two patches: a word of the game, nothing else */
+static const patch_manager_write_t t_shared_writes[] = { {0x80010030u, 0x0C002222u, 0x0C001111u} };
+static const patch_manager_part_t t_shared = {
+   NULL, t_shared_writes, NULL, 0, 0, 0, 0, 0, 0, 0, 1
+};
+static const patch_manager_part_t *const t_parts[]       = { &t_part, &t_shared };
+static const patch_manager_part_t *const t_other_parts[] = { &t_shared };
+static const patch_manager_value_t t_other_values[] = { {"enabled", "ON", 0, 0, 0} };
+static const patch_manager_patch_t t_patches[] = {
+   {"t-key", "T", "t", t_values, NULL, t_parts, 2, 2},
+   {"t-other", "O", "o", t_other_values, "enabled", t_other_parts, 1, 1}
+};
+static const patch_manager_game_t t_game = {1, 2, "test", t_patches, 2};
 
 /* Killer Instinct Gold's main loop as the game inflates it, or not */
 static void kigold_code(int there)
@@ -58,6 +69,13 @@ static void kigold_code(int there)
    W(0x8002AFA8u) = there ? 0x0C00AC0Du : 0;
    W(0x80010810u) = there ? 0x0C00A1C2u : 0;
    W(0x80010BF8u) = there ? 0x0C00A1F5u : 0;
+   /* the sprite decoder and the buffers' turn, and their calls */
+   W(0x800310C0u) = there ? 0x27BDFFD0u : 0;
+   W(0x8001D080u) = there ? 0x3C0E8005u : 0;
+   W(0x80010A34u) = there ? 0x0C007420u : 0;
+   W(0x8001DE34u) = there ? 0x0C00C430u : 0;
+   W(0x8001CF5Cu) = there ? 0x3C07003Au : 0;
+   W(0x8001CF70u) = there ? 0x34E74000u : 0;
 }
 
 #define T_JAL(a) (0x0C000000u | (((a) & 0x0FFFFFFFu) >> 2))
@@ -68,17 +86,25 @@ int main(void)
    const patch_manager_game_t *kig = patch_manager_find(0x9E8FE2BAu, 0x8B270770u);
 
    /* ---- which cartridge ---- */
-   CHECK(kig && kig->pmg_num_patches == 1, "Killer Instinct Gold 1.0 is known");
+   CHECK(kig && kig->pmg_num_patches == 2, "Killer Instinct Gold 1.0 is known");
+   CHECK(kig && !kig->pmg_patches[0].pmp_default && kig->pmg_patches[1].pmp_default
+         && !strcmp(kig->pmg_patches[1].pmp_default, "enabled")
+         && !strcmp(kig->pmg_patches[1].pmp_label, "Code Optimizations"),
+         "FPS Unlock starts off, Code Optimizations on");
+   CHECK(kig && kig->pmg_patches[0].pmp_num_parts == 2 && kig->pmg_patches[1].pmp_num_parts == 1
+         && kig->pmg_patches[0].pmp_parts[1] == kig->pmg_patches[1].pmp_parts[0],
+         "and the sprites decompressed once is a part of both");
    {
       /* the other three cartridges: each its own places, its own code */
       const patch_manager_game_t *r1 = patch_manager_find(0x9E8FCDFAu, 0x49F5652Bu);
       const patch_manager_game_t *r2 = patch_manager_find(0xF908CA4Cu, 0x36464327u);
       const patch_manager_game_t *eu = patch_manager_find(0x979B263Eu, 0xF8470004u);
       CHECK(r1 && r2 && eu && r1 != kig && r2 != r1 && eu != r2, "and 1.1, 1.2 and the European one");
-      CHECK(r1 && r1->pmg_patches[0].pmp_writes[0].pmw_address == 0x8001032Cu
-            && r2 && r2->pmg_patches[0].pmp_writes[0].pmw_address == 0x8001036Cu
-            && eu && eu->pmg_patches[0].pmp_writes[0].pmw_address == 0x8001034Cu, "by their own addresses");
-      CHECK(r2 && r2->pmg_patches[0].pmp_code != kig->pmg_patches[0].pmp_code && r2->pmg_patches[0].pmp_code[0] == kig->pmg_patches[0].pmp_code[0],
+      CHECK(r1 && r1->pmg_patches[0].pmp_parts[0]->pmt_writes[0].pmw_address == 0x8001032Cu
+            && r2 && r2->pmg_patches[0].pmp_parts[0]->pmt_writes[0].pmw_address == 0x8001036Cu
+            && eu && eu->pmg_patches[0].pmp_parts[0]->pmt_writes[0].pmw_address == 0x8001034Cu, "by their own addresses");
+      CHECK(r2 && r2->pmg_patches[0].pmp_parts[0]->pmt_code != kig->pmg_patches[0].pmp_parts[0]->pmt_code
+            && r2->pmg_patches[0].pmp_parts[0]->pmt_code[0] == kig->pmg_patches[0].pmp_parts[0]->pmt_code[0],
             "with code built for each, entered at the same places");
       CHECK(eu && !strcmp(eu->pmg_patches[0].pmp_values[2].pmv_label, "100fps") && eu->pmg_patches[0].pmp_values[2].pmv_rate == 120
             && !strcmp(kig->pmg_patches[0].pmp_values[2].pmv_label, "120fps"),
@@ -108,15 +134,22 @@ int main(void)
    CHECK(W(0x80010854u) == T_JAL(KIG_CAMERA), "the camera's step");
    CHECK(W(0x800115A4u) == T_JAL(KIG_SEND), "the picture's list handed over");
    CHECK(W(0x80010E9Cu) == T_J(KIG_PAUSE_BOX), "the pause's box");
+   CHECK(W(0x80010A34u) == T_JAL(KIG_ROTATE) && W(0x8001DE34u) == T_JAL(KIG_DECODE),
+         "and its other part: the sprites decompressed once");
    CHECK(W(0x8002AFA8u) == T_JAL(KIG_AUDIO), "the audio thread's work: 60 times a second whatever the rate");
    CHECK(W(0x80010810u) == T_JAL(KIG_SOUND1) && W(0x80010BF8u) == T_JAL(KIG_SOUND2),
          "the sounds of the place: once a tick");
-   CHECK(KIG_FPS_STATE >= 0x80007E40u && KIG_FPS_STATE + 4 * KIG_FPS_STATE_WORDS <= KIG_FPS_CODE
-         && KIG_FPS_CODE + sizeof(kig_fps_code_r0) <= 0x8000A000u
-         && KIG_FPS_CODE + sizeof(kig_fps_code_r1) <= 0x8000A000u
-         && KIG_FPS_CODE + sizeof(kig_fps_code_r2) <= 0x8000A000u
-         && KIG_FPS_CODE + sizeof(kig_fps_code_eu) <= 0x8000A000u,
-         "all of it under 0x8000A000 of the main thread's stack, which is used from 0x8000B050 up");
+   CHECK(KIG_FPS_STATE >= 0x80007E40u
+         && KIG_FPS_STATE + 4 * KIG_FPS_STATE_WORDS <= KIG_SPRITES_STATE
+         && KIG_SPRITES_STATE + 4 * KIG_SPRITES_STATE_WORDS <= KIG_FPS_CODE,
+         "what the core clears lies before the code, each part's own");
+   CHECK(!(KIG_FPS_CODE & 0xFFFu)
+         && sizeof(kig_fps_code_r0) <= 0x1000u && sizeof(kig_fps_code_r1) <= 0x1000u
+         && sizeof(kig_fps_code_r2) <= 0x1000u && sizeof(kig_fps_code_eu) <= 0x1000u
+         && (KIG_FPS_STATE >> 12) < (KIG_FPS_CODE >> 12),
+         "the code has 4 KiB to itself: nothing kept is written beside it, which would have the recompiler make it again");
+   CHECK(KIG_FPS_END <= 0x8000A800u,
+         "all of it under 0x8000A800 of the main thread's stack, which is used from 0x8000B060 up");
    CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written), "and stays in");
    patch_manager_select(0, "90");
    CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) == 0 && W(KIG_FPS_RATE) == 90
@@ -145,6 +178,41 @@ int main(void)
          && W(0x80010854u) == 0x0C00AEF4u && W(0x800115A4u) == 0x0C000E44u && W(0x80010E9Cu) == 0x530000F0u
          && W(0x8002AFA8u) == 0x0C00AC0Du && W(0x80010810u) == 0x0C00A1C2u && W(0x80010BF8u) == 0x0C00A1F5u,
          "off: out, the game's words back");
+   CHECK(W(0x80010A34u) == 0x0C007420u && W(0x8001DE34u) == 0x0C00C430u,
+         "the sprites' part went out at once: it has nothing to undo");
+
+   /* ---- Code Optimizations, and the part it has with FPS Unlock ---- */
+   patch_manager_select(1, "enabled");
+   written_runs = 0;
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written)
+         && W(0x80010A34u) == T_JAL(KIG_ROTATE) && W(0x8001DE34u) == T_JAL(KIG_DECODE)
+         && W(0x80010308u) == 0x8C42A414u && patch_manager_rate() == 60 && patch_manager_cpu_percent() == 100,
+         "Code Optimizations alone: the sprites' part and no other, at the console's pace");
+   W(KIG_SPRITES_STATE + 4) = 0x12345678u;
+   patch_manager_select(0, "120");
+   written_runs = 0;
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010308u) == T_JAL(KIG_VBLANK)
+         && W(0x80010A34u) == T_JAL(KIG_ROTATE) && W(KIG_SPRITES_STATE + 4) == 0x12345678u
+         && written_runs == 9,
+         "FPS Unlock too: its own nine words, the part they share left as it is");
+   patch_manager_select(1, "disabled");
+   CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010A34u) == T_JAL(KIG_ROTATE)
+         && W(0x8001DE34u) == T_JAL(KIG_DECODE), "Code Optimizations off with FPS Unlock on: the part stays");
+   patch_manager_select(1, "enabled");
+   patch_manager_select(0, "disabled");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   W(KIG_FPS_IDLE) = 1;
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(0x80010308u) == 0x8C42A414u && W(0x80010A34u) == T_JAL(KIG_ROTATE)
+         && W(KIG_SPRITES_STATE + 4) == 0x12345678u, "FPS Unlock off with Code Optimizations on: the same");
+   patch_manager_select(1, "disabled");
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written)
+         && W(0x80010A34u) == 0x0C007420u && W(0x8001DE34u) == 0x0C00C430u, "both off: out");
+   patch_manager_select(1, "enabled");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(KIG_SPRITES_STATE + 4) == 0, "in again: what the part keeps is cleared");
+   patch_manager_select(1, "disabled");
+   patch_manager_frame(ram, RAM_WORDS, code_written);
    W(KIG_FPS_STATE + 0x20) = 0x12345678u;
    patch_manager_select(0, "120");
    patch_manager_frame(ram, RAM_WORDS, code_written);
@@ -172,6 +240,9 @@ int main(void)
    W(0x80010020u) = 0x0C001234u;
    CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010010u) == 0x0C001000u
          && W(0x80008000u) == 0, "without its check nothing is written");
+   W(0x80010030u) = 0x0C001111u;
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010030u) == 0x0C002222u
+         && patch_manager_rate() == 60, "but a part that needs no check goes in, and the pace is not yet the patch's");
    W(0x80010000u) = 0x11111111u;
    W(0x80008104u) = 0x55555555u;
    written_runs = written_words = 0;
@@ -180,6 +251,7 @@ int main(void)
    CHECK(W(0x80008000u) == 0x03E00008u && W(0x80008008u) == 0x24020001u, "its code");
    CHECK(W(0x80008100u) == 4 && W(0x80008104u) == 0, "its setting, in what it keeps, cleared");
    CHECK(written_runs == 3 && written_words == 5, "the processor is told of the code and of each word");
+   CHECK(W(0x80010030u) == 0x0C002222u, "the part it shares was in already");
    CHECK(patch_manager_rate() == 120 && patch_manager_cpu_percent() == 200, "its pace");
    written_runs = 0;
    CHECK(!patch_manager_frame(ram, RAM_WORDS, code_written) && written_runs == 0, "nothing more the next frame");
@@ -200,6 +272,23 @@ int main(void)
    CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010010u) == 0x0C001000u
          && W(0x80010020u) == 0x0C001234u && patch_manager_rate() == 60, "off: the game's words back");
    CHECK(W(0x80008000u) == 0x03E00008u, "the code stays: the processor may be in it");
+   CHECK(W(0x80010030u) == 0x0C001111u, "and the part it shared is out with it");
+   /* a part of two patches: in while either is on, written once */
+   patch_manager_select(1, "enabled");
+   written_runs = 0;
+   CHECK(patch_manager_frame(ram, RAM_WORDS, code_written) && W(0x80010030u) == 0x0C002222u && written_runs == 1
+         && W(0x80010010u) == 0x0C001000u, "the other patch alone: the shared part, once");
+   patch_manager_select(0, "120");
+   written_runs = 0;
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(0x80010030u) == 0x0C002222u && W(0x80010010u) == 0x0C002000u && written_runs == 2,
+         "both: the first patch's own words written, the shared one not again");
+   patch_manager_select(1, NULL);
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(0x80010030u) == 0x0C002222u, "one of the two off: still in");
+   patch_manager_select(0, NULL);
+   patch_manager_frame(ram, RAM_WORDS, code_written);
+   CHECK(W(0x80010030u) == 0x0C001111u && W(0x80010010u) == 0x0C001000u, "both off: out");
    /* memory that ends before the patch's addresses */
    patch_manager_select(0, "120");
    CHECK(!patch_manager_frame(ram, 0x1000, code_written) && W(0x80010010u) == 0x0C001000u, "a word outside the memory is not there");

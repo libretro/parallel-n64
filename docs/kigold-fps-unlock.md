@@ -88,8 +88,11 @@ faster; a fighter's picture still changes at most 60 times a second, as it
 was drawn.
 
 The patch's code and what it keeps are in the lower half of the main
-thread's stack: 0x80007E40 to 0x80009F90 of 0x80007E30 to 0x8000BE30
-(16 bytes lower on 1.2 and higher on the European cartridge). The lowest
+thread's stack: 0x80007E40 to 0x8000A4C0 of 0x80007E30 to 0x8000BE30
+(16 bytes lower on 1.2 and higher on the European cartridge): what the
+core clears from 0x80007E40, the code in 0x80008000 to 0x80008FFF with
+nothing else in those 4 KiB (the recompiler makes code again when its
+4 KiB are written to), and the rest of what is kept from 0x80009000. The lowest
 word of it the game is seen to use is 0x8000B060, reached while it
 starts; a savestate from the end of a long match shows the same.
 
@@ -124,6 +127,66 @@ DAC's transfers (ai_keep_pace), also for a savestate made at another
 setting. The silence the DAC clocks out with nothing to play is handed
 to the frontend as long as it was (ai_hand_over_idle), not a field of it
 for each frame that ends with nothing in flight.
+
+## Code Optimizations: a sprite decompressed once
+
+A fighter is drawn from a sprite the game decompresses into a buffer
+(0x800310C0, with 0x80032600 and 0x80032670 reading its codes a bit at a
+time): in a fight that is 66 of every 100 instructions the CPU runs. It is
+done for one fighter at each picture, the two taking turns (the byte at
+0x8004EAA4, flipped once a picture), whether or not the fighter shows
+another sprite than at its last turn. A fighter stands in one sprite for
+some five ticks, so most of that work makes what is there already. (It
+also means a fighter's sprite changes 30 times a second at most in the
+game as it is; with two pictures a tick, at 90 and 120, each has a turn
+every tick.)
+
+There are three buffers for the two fighters. At its turn a fighter is
+given the spare one (0x8001D080, called at 0x80010A34, changes the
+fighter's entry at 0x8004CED0 + 0x1C * fighter and the spare at 0x8004EAA8
+round), its colours are copied to the page the game maps at address 0
+(0x803A4000), and the sprite is decompressed (the call at 0x8001DE34).
+
+kig_sprites.c is called in place of both calls. It leaves the
+decompression out where the stream, the 256 colours and the two code trees
+(0x80065C64, 0x80065C70) are those of the fighter's last one and the
+buffer it gave up a moment ago is the one made from them: the fighter is
+given that buffer back, and the spare stays spare. Nothing is copied. A
+turn whose sprite came by another of the game's decoders, or by none, is
+followed by a decompression whatever comes next, and so is anything
+outside a fight.
+
+This is a part of its own in the Patch Manager, of two patches: Code
+Optimizations (on to begin with) and FPS Unlock at every setting. With
+both on it is in the game once.
+
+What is the same and what is not, measured on the interpreter with the
+game's use of the Count register for its random numbers held still (it
+reads Count, and less work changes when):
+
+- The fight's memory after 600 frames of a scripted fight with moves is
+  word for word the same with and without it.
+- The sprite in a buffer is byte for byte what the decoder makes.
+- The decoder does not write every texel of a buffer: some at the end of
+  a line and the lines after the sprite's last keep what an earlier sprite
+  left, and the RDP's filter reads a texel of that at the sprite's edge.
+  Which earlier sprite depends on which buffer, in the game as here. So a
+  few pixels at a fighter's edge come out a little different: over 300
+  frames on each cartridge 26, 2, 6 and 3 pictures differ (1.0, 1.1, 1.2,
+  Europe), by 12 pixels at most in a box of 7 by 2, the largest difference
+  64 of 765 summed over red, green and blue; over the 600-frame fight on
+  1.0, 6 pictures, 12 pixels at most.
+- Instructions run for a vertical blank in that test, with it and without:
+  212920 and 309792 (1.0), 214995 and 305422 (1.1), 260948 and 347976
+  (1.2), 253750 and 352464 (Europe).
+
+- Pictures the game draws at its own rate in 601 vertical blanks, with it
+  and without: 593 and 581 standing in practice mode on 1.0, 503 and 407
+  on the snow stage on 1.2.
+
+Savestates made with either setting load with the other, and both options
+were switched nine times in a fight; the game went on each time (on the
+recompiler).
 
 ## Not in between yet
 

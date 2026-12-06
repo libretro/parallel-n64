@@ -15,7 +15,8 @@ FLAGS="-EB -mips3 -mabi=32 -mfp32 -mhard-float -fno-math-errno -fno-trapping-mat
 for V in R0 R1 R2 EU; do
    $CC $FLAGS -DKV=$V -c kig_fps.c -o "$KIG_OUT/kig_fps_c.o"
    $CC $FLAGS -DKV=$V -c kig_fps.S -o "$KIG_OUT/kig_fps_s.o"
-   $LD -EB -T kig_fps.ld "$KIG_OUT/kig_fps_s.o" "$KIG_OUT/kig_fps_c.o" -o "$KIG_OUT/kig_fps.elf"
+   $CC $FLAGS -DKV=$V -c kig_sprites.c -o "$KIG_OUT/kig_sprites.o"
+   $LD -EB -T kig_fps.ld "$KIG_OUT/kig_fps_s.o" "$KIG_OUT/kig_fps_c.o" "$KIG_OUT/kig_sprites.o" -o "$KIG_OUT/kig_fps.elf"
    $OBJCOPY -O binary -j .text "$KIG_OUT/kig_fps.elf" "$KIG_OUT/kig_fps_$V.bin"
    $NM "$KIG_OUT/kig_fps.elf" > "$KIG_OUT/kig_fps_$V.sym"
 done

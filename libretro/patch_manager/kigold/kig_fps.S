@@ -29,6 +29,8 @@
     .globl kig_audio
     .globl kig_sound1
     .globl kig_sound2
+    .globl kig_rotate
+    .globl kig_decode
 
 /* From 0x80010308, in place of the main loop's load of the pictures still
  * with the RDP (lw $v0, -0x5BEC($v0), $v0 being 0x80050000; $a0, $a3 and
@@ -76,6 +78,16 @@ kig_sound1:
     nop
 kig_sound2:
     j       kig_sound2_c
+    nop
+
+/* From 0x80010A34 and 0x8001DE34, in place of the calls that give a
+ * fighter the spare sprite buffer and decompress its sprite into it
+ * (kig_sprites.c) */
+kig_rotate:
+    j       kig_rotate_c
+    nop
+kig_decode:
+    j       kig_decode_c
     nop
 
 /* From 0x800115A4, in place of the call that hands the picture's list to

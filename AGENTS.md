@@ -454,9 +454,24 @@ header's two check words).
   (where on the screen each thing came) is what the tick finds. The gate is
   the game's memory compared with a run at the console's rate, bit for bit.
   What the code keeps is cleared as the patch goes in, and a patch with
-  something to put back goes off in two steps (`pmp_idle_address`): the code
+  something to put back goes off in two steps (`pmt_idle_address`): the code
   is told, puts things back and says so, and only then are its ways in
   taken back.
+- **Parts, each in once.** A patch is made of parts
+  (`patch_manager_part_t`: checks, words, code, what the code keeps). A
+  part can be of several patches - what FPS Unlock needs of a game's waste
+  taken out is what Code Optimizations is - and it is in the game's memory
+  once while any patch it is of is on, and out when none is. A patch's
+  setting goes to its first part, and a part with a setting is of one patch.
+- **Code Optimizations.** Where a game's own code does work it has no
+  need to (the same thing made again, a wait that spins), the part that
+  takes it out is a patch of this name, on to begin with (`pmp_default`),
+  and a part of that game's FPS Unlock too. The gate is the game's memory
+  with and without it, word for word, and its pictures; what cannot be the
+  same is said, with how much it differs.
+- **Code in memory of its own.** The recompiler makes code again whenever
+  the 4 KiB it lies in are written to: a patch's code shares none with
+  what it keeps.
 - **Guest code is built into a header.** A patch's code is C and assembly
   under `libretro/patch_manager/<game>/`, built for the VR4300 by its
   `build.sh` into a header kept in the tree; the core's build needs no

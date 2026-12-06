@@ -62,13 +62,31 @@ static const patch_manager_value_t kigold_fps_values_pal[] = {
    "weather and the camera move every frame between the game's steps, " \
    "which run, and read the controls, as often as before."
 
+/* Code Optimizations. The game decompresses a fighter's sprite for one
+ * fighter at each picture, the two taking turns, whether or not the
+ * fighter shows another sprite than at its last turn: most of what the
+ * console's CPU does in a fight, and most of the time for a sprite it has
+ * already. kigold/kig_sprites.c leaves that out and has the game keep the
+ * sprite it made. FPS Unlock has the same part, so with both on it is in
+ * the game once. */
+#define KIGOLD_CODE_INFO \
+   "The game decompresses each fighter's sprite again and again while " \
+   "the fighter goes on showing the same one. With this on a sprite is " \
+   "decompressed once and kept for as long as it is shown, which is " \
+   "much less work for the console's CPU, so it leaves fewer pictures " \
+   "out. FPS Unlock does this too, at every setting."
+
+static const patch_manager_value_t kigold_code_values[] = {
+   {"enabled", "ON", 0, 0, 0}
+};
+
 #define KIGOLD(v, V, values) \
-static const patch_manager_write_t kigold_##v##_checks[] = { \
+static const patch_manager_write_t kigold_##v##_fps_checks[] = { \
    {KIG_##V##_CHECK1_AT, 0, 0x28410002u},            /* slti $at, $v0, 2 */ \
    {KIG_##V##_CHECK2_AT, 0, KIG_##V##_CHECK2_WORD},  /* beqz $at, ...    */ \
    {KIG_##V##_TICK,      0, 0x27BDFF90u}             /* addiu $sp, -0x70 */ \
 }; \
-static const patch_manager_write_t kigold_##v##_writes[] = { \
+static const patch_manager_write_t kigold_##v##_fps_writes[] = { \
    /* lw $v0, ...($v0): the pictures still with the RDP */ \
    {KIG_##V##_VBLANK_AT, JAL(KIG_VBLANK), KIG_##V##_VBLANK_WORD}, \
    /* the calls of the tick, with a picture and without */ \
@@ -86,24 +104,71 @@ static const patch_manager_write_t kigold_##v##_writes[] = { \
    {KIG_##V##_SOUND1_AT, JAL(KIG_SOUND1), JAL(KIG_##V##_SOUND1)}, \
    {KIG_##V##_SOUND2_AT, JAL(KIG_SOUND2), JAL(KIG_##V##_SOUND2)} \
 }; \
+static const patch_manager_part_t kigold_##v##_fps_part = { \
+   kigold_##v##_fps_checks, \
+   kigold_##v##_fps_writes, \
+   kig_fps_code_##v, \
+   KIG_FPS_CODE, \
+   KIG_FPS_STATE, \
+   KIG_FPS_RATE, \
+   KIG_FPS_IDLE, \
+   COUNT(kig_fps_code_##v), \
+   KIG_FPS_STATE_WORDS, \
+   COUNT(kigold_##v##_fps_checks), \
+   COUNT(kigold_##v##_fps_writes) \
+}; \
+static const patch_manager_write_t kigold_##v##_sprites_checks[] = { \
+   {KIG_##V##_DECODE, 0, 0x27BDFFD0u},               /* addiu $sp, -0x30 */ \
+   {KIG_##V##_ROTATE, 0, 0x3C0E8005u},               /* lui $t6, 0x8005  */ \
+   /* the page mapped at address 0 for the colours is 0x003A4000 */ \
+   {KIG_##V##_COLOURS_AT, 0, 0x3C07003Au},           /* lui $a3, 0x003A  */ \
+   {KIG_##V##_COLOURS_AT + 0x14, 0, 0x34E74000u}     /* ori $a3, 0x4000  */ \
+}; \
+static const patch_manager_write_t kigold_##v##_sprites_writes[] = { \
+   /* the fighter whose turn it is given the spare sprite buffer */ \
+   {KIG_##V##_ROTATE_AT, JAL(KIG_ROTATE), JAL(KIG_##V##_ROTATE)}, \
+   /* and its sprite decompressed into it */ \
+   {KIG_##V##_DECODE_AT, JAL(KIG_DECODE), JAL(KIG_##V##_DECODE)} \
+}; \
+static const patch_manager_part_t kigold_##v##_sprites_part = { \
+   kigold_##v##_sprites_checks, \
+   kigold_##v##_sprites_writes, \
+   kig_fps_code_##v, \
+   KIG_FPS_CODE, \
+   KIG_SPRITES_STATE, \
+   0, \
+   0, \
+   COUNT(kig_fps_code_##v), \
+   KIG_SPRITES_STATE_WORDS, \
+   COUNT(kigold_##v##_sprites_checks), \
+   COUNT(kigold_##v##_sprites_writes) \
+}; \
+static const patch_manager_part_t *const kigold_##v##_fps_parts[] = { \
+   &kigold_##v##_fps_part, &kigold_##v##_sprites_part \
+}; \
+static const patch_manager_part_t *const kigold_##v##_code_parts[] = { \
+   &kigold_##v##_sprites_part \
+}; \
 static const patch_manager_patch_t kigold_##v##_patches[] = { \
    { \
       "parallel-n64-patch-kigold-fps", \
       "FPS Unlock", \
       KIGOLD_FPS_INFO, \
       values, \
-      kigold_##v##_checks, \
-      kigold_##v##_writes, \
-      kig_fps_code_##v, \
-      KIG_FPS_CODE, \
-      KIG_FPS_STATE, \
-      KIG_FPS_RATE, \
-      KIG_FPS_IDLE, \
-      COUNT(kig_fps_code_##v), \
-      KIG_FPS_STATE_WORDS, \
+      NULL, \
+      kigold_##v##_fps_parts, \
       3, \
-      COUNT(kigold_##v##_checks), \
-      COUNT(kigold_##v##_writes) \
+      COUNT(kigold_##v##_fps_parts) \
+   }, \
+   { \
+      "parallel-n64-patch-kigold-code", \
+      "Code Optimizations", \
+      KIGOLD_CODE_INFO, \
+      kigold_code_values, \
+      "enabled", \
+      kigold_##v##_code_parts, \
+      COUNT(kigold_code_values), \
+      COUNT(kigold_##v##_code_parts) \
    } \
 }
 
@@ -126,13 +191,17 @@ static const patch_manager_game_t patch_manager_games[] = {
 };
 
 #define PATCH_MANAGER_MAX_PATCHES 8
+#define PATCH_MANAGER_MAX_PARTS   16
 
 static const patch_manager_game_t *pm_game;
 /* For each patch of the game 1 + the value it is set to, 0 for off */
 static unsigned pm_selected[PATCH_MANAGER_MAX_PATCHES];
-/* Whether the patch is in the game's memory, as the last frame found it:
- * what it asks of the console counts only then */
-static unsigned char pm_in[PATCH_MANAGER_MAX_PATCHES];
+/* The game's parts, each once however many patches it is of, and whether
+ * each is in the game's memory, as the last frame found it: what a patch
+ * asks of the console counts only while its first part is */
+static const patch_manager_part_t *pm_parts[PATCH_MANAGER_MAX_PARTS];
+static unsigned char pm_part_in[PATCH_MANAGER_MAX_PARTS];
+static unsigned pm_num_parts;
 
 const patch_manager_game_t *patch_manager_find(uint32_t crc1, uint32_t crc2)
 {
@@ -145,11 +214,41 @@ const patch_manager_game_t *patch_manager_find(uint32_t crc1, uint32_t crc2)
    return NULL;
 }
 
+static unsigned pm_num_patches(void)
+{
+   if (!pm_game)
+      return 0;
+   return pm_game->pmg_num_patches < PATCH_MANAGER_MAX_PATCHES
+      ? pm_game->pmg_num_patches : PATCH_MANAGER_MAX_PATCHES;
+}
+
+/* Which of pm_parts a part is: pm_num_parts for none */
+static unsigned pm_part_index(const patch_manager_part_t *part)
+{
+   unsigned i;
+
+   for (i = 0; i < pm_num_parts; i++)
+      if (pm_parts[i] == part)
+         break;
+   return i;
+}
+
 void patch_manager_set_game(const patch_manager_game_t *game)
 {
-   pm_game = game;
+   unsigned i, j;
+
+   pm_game      = game;
+   pm_num_parts = 0;
    memset(pm_selected, 0, sizeof(pm_selected));
-   memset(pm_in, 0, sizeof(pm_in));
+   memset(pm_part_in, 0, sizeof(pm_part_in));
+   for (i = 0; i < pm_num_patches(); i++)
+      for (j = 0; j < game->pmg_patches[i].pmp_num_parts; j++)
+      {
+         const patch_manager_part_t *part = game->pmg_patches[i].pmp_parts[j];
+         if (pm_part_index(part) == pm_num_parts
+               && pm_num_parts < PATCH_MANAGER_MAX_PARTS)
+            pm_parts[pm_num_parts++] = part;
+      }
 }
 
 const patch_manager_game_t *patch_manager_game(void)
@@ -162,8 +261,7 @@ void patch_manager_select(unsigned patch, const char *value)
    const patch_manager_patch_t *p;
    unsigned i;
 
-   if (!pm_game || patch >= pm_game->pmg_num_patches
-         || patch >= PATCH_MANAGER_MAX_PATCHES)
+   if (patch >= pm_num_patches())
       return;
    p                  = &pm_game->pmg_patches[patch];
    pm_selected[patch] = 0;
@@ -181,10 +279,16 @@ static const patch_manager_value_t *pm_value(unsigned patch)
    return &pm_game->pmg_patches[patch].pmp_values[pm_selected[patch] - 1];
 }
 
-/* The setting of a patch that is in */
+/* The setting of a patch whose first part is in */
 static const patch_manager_value_t *pm_value_in(unsigned patch)
 {
-   return pm_in[patch] ? pm_value(patch) : NULL;
+   const patch_manager_patch_t *p = &pm_game->pmg_patches[patch];
+   unsigned part;
+
+   if (!p->pmp_num_parts)
+      return NULL;
+   part = pm_part_index(p->pmp_parts[0]);
+   return part < pm_num_parts && pm_part_in[part] ? pm_value(patch) : NULL;
 }
 
 unsigned patch_manager_rate(void)
@@ -192,9 +296,7 @@ unsigned patch_manager_rate(void)
    unsigned i;
    unsigned rate = 60;
 
-   if (!pm_game)
-      return rate;
-   for (i = 0; i < pm_game->pmg_num_patches && i < PATCH_MANAGER_MAX_PATCHES; i++)
+   for (i = 0; i < pm_num_patches(); i++)
    {
       const patch_manager_value_t *v = pm_value_in(i);
       if (v && v->pmv_rate > rate)
@@ -208,15 +310,39 @@ unsigned patch_manager_cpu_percent(void)
    unsigned i;
    unsigned percent = 100;
 
-   if (!pm_game)
-      return percent;
-   for (i = 0; i < pm_game->pmg_num_patches && i < PATCH_MANAGER_MAX_PATCHES; i++)
+   for (i = 0; i < pm_num_patches(); i++)
    {
       const patch_manager_value_t *v = pm_value_in(i);
       if (v && v->pmv_cpu_percent > percent)
          percent = v->pmv_cpu_percent;
    }
    return percent;
+}
+
+/* Is any patch the part is of on, and what does the patch it is the
+ * first part of set its code to (0 with that patch off) */
+static int pm_part_wanted(const patch_manager_part_t *part, uint32_t *param)
+{
+   unsigned i, j;
+   int wanted = 0;
+
+   *param = 0;
+   for (i = 0; i < pm_num_patches(); i++)
+   {
+      const patch_manager_patch_t *p = &pm_game->pmg_patches[i];
+      const patch_manager_value_t *v = pm_value(i);
+
+      if (!v)
+         continue;
+      for (j = 0; j < p->pmp_num_parts; j++)
+         if (p->pmp_parts[j] == part)
+         {
+            wanted = 1;
+            if (j == 0)
+               *param = v->pmv_param;
+         }
+   }
+   return wanted;
 }
 
 /* The word at a KSEG0 address; 0 outside the memory there is */
@@ -234,62 +360,62 @@ static void pm_write(uint32_t *ram, size_t words, uint32_t address,
       ram[i] = value;
 }
 
-/* Is the code the patch is for the one in memory */
+/* Is the code the part is for the one in memory */
 static int pm_checks_hold(const uint32_t *ram, size_t words,
-      const patch_manager_patch_t *p)
+      const patch_manager_part_t *p)
 {
    unsigned i;
 
-   for (i = 0; i < p->pmp_num_checks; i++)
-      if (pm_read(ram, words, p->pmp_checks[i].pmw_address) != p->pmp_checks[i].pmw_original)
+   for (i = 0; i < p->pmt_num_checks; i++)
+      if (pm_read(ram, words, p->pmt_checks[i].pmw_address) != p->pmt_checks[i].pmw_original)
          return 0;
    return 1;
 }
 
-/* Does every write of the patch find the word it replaces (on 0) or the
+/* Does every write of the part find the word it replaces (on 0) or the
  * word it puts there (on 1)? */
 static int pm_writes_are(const uint32_t *ram, size_t words,
-      const patch_manager_patch_t *p, int on)
+      const patch_manager_part_t *p, int on)
 {
    unsigned i;
 
-   for (i = 0; i < p->pmp_num_writes; i++)
-      if (pm_read(ram, words, p->pmp_writes[i].pmw_address)
-            != (on ? p->pmp_writes[i].pmw_value : p->pmp_writes[i].pmw_original))
+   for (i = 0; i < p->pmt_num_writes; i++)
+      if (pm_read(ram, words, p->pmt_writes[i].pmw_address)
+            != (on ? p->pmt_writes[i].pmw_value : p->pmt_writes[i].pmw_original))
          return 0;
    return 1;
 }
 
 static void pm_write_all(uint32_t *ram, size_t words,
-      const patch_manager_patch_t *p, int on,
+      const patch_manager_part_t *p, int on,
       void (*code_written)(uint32_t address, uint32_t words))
 {
    unsigned i;
 
-   for (i = 0; i < p->pmp_num_writes; i++)
+   for (i = 0; i < p->pmt_num_writes; i++)
    {
-      pm_write(ram, words, p->pmp_writes[i].pmw_address,
-            on ? p->pmp_writes[i].pmw_value : p->pmp_writes[i].pmw_original);
-      code_written(p->pmp_writes[i].pmw_address, 1);
+      pm_write(ram, words, p->pmt_writes[i].pmw_address,
+            on ? p->pmt_writes[i].pmw_value : p->pmt_writes[i].pmw_original);
+      code_written(p->pmt_writes[i].pmw_address, 1);
    }
 }
 
-/* The patch's code where it is not there yet, and its setting. Nonzero
- * where code was written */
-static int pm_code(uint32_t *ram, size_t words, const patch_manager_patch_t *p,
-      const patch_manager_value_t *v)
+/* The part's code where it is not there yet - another part's going in may
+ * have put it there - and its setting. Nonzero where code was written */
+static int pm_code(uint32_t *ram, size_t words, const patch_manager_part_t *p,
+      uint32_t param)
 {
    unsigned j;
    int written = 0;
 
-   for (j = 0; j < p->pmp_code_words; j++)
-      if (pm_read(ram, words, p->pmp_code_address + 4 * j) != p->pmp_code[j])
+   for (j = 0; j < p->pmt_code_words; j++)
+      if (pm_read(ram, words, p->pmt_code_address + 4 * j) != p->pmt_code[j])
       {
-         pm_write(ram, words, p->pmp_code_address + 4 * j, p->pmp_code[j]);
+         pm_write(ram, words, p->pmt_code_address + 4 * j, p->pmt_code[j]);
          written = 1;
       }
-   if (p->pmp_code_words && pm_read(ram, words, p->pmp_param_address) != v->pmv_param)
-      pm_write(ram, words, p->pmp_param_address, v->pmv_param);
+   if (p->pmt_param_address && pm_read(ram, words, p->pmt_param_address) != param)
+      pm_write(ram, words, p->pmt_param_address, param);
    return written;
 }
 
@@ -301,41 +427,42 @@ int patch_manager_frame(uint32_t *ram, size_t words,
 
    if (!pm_game || !ram)
       return 0;
-   for (i = 0; i < pm_game->pmg_num_patches && i < PATCH_MANAGER_MAX_PATCHES; i++)
+   for (i = 0; i < pm_num_parts; i++)
    {
-      const patch_manager_patch_t *p = &pm_game->pmg_patches[i];
-      const patch_manager_value_t *v = pm_value(i);
-      unsigned char in               = 0;
+      const patch_manager_part_t *p = pm_parts[i];
+      uint32_t param;
+      int wanted       = pm_part_wanted(p, &param);
+      unsigned char in = 0;
 
       if (pm_checks_hold(ram, words, p))
       {
-         if (!v)
+         if (!wanted)
          {
             /* Off: the game's own words back, once the code has undone
-             * what it does between two frames. The patch's code stays,
-             * for the processor may be in it; nothing calls it again */
-            if (p->pmp_num_writes && pm_writes_are(ram, words, p, 1))
+             * what it does between two frames. The code stays, for the
+             * processor may be in it; nothing of this part calls it again */
+            if (p->pmt_num_writes && pm_writes_are(ram, words, p, 1))
             {
-               if (!p->pmp_idle_address)
+               if (!p->pmt_idle_address)
                   pm_write_all(ram, words, p, 0, code_written);
-               else if (pm_read(ram, words, p->pmp_param_address) != 0)
+               else if (pm_read(ram, words, p->pmt_param_address) != 0)
                {
-                  pm_write(ram, words, p->pmp_idle_address, 0);
-                  pm_write(ram, words, p->pmp_param_address, 0);
+                  pm_write(ram, words, p->pmt_idle_address, 0);
+                  pm_write(ram, words, p->pmt_param_address, 0);
                }
-               else if (pm_read(ram, words, p->pmp_idle_address) == 1)
+               else if (pm_read(ram, words, p->pmt_idle_address) == 1)
                   pm_write_all(ram, words, p, 0, code_written);
             }
          }
          else if (pm_writes_are(ram, words, p, 0))
          {
-            /* The game as it loads: what the code keeps cleared, the code,
+            /* The game as it loads: what the part keeps cleared, the code,
              * then the way into it */
             unsigned j;
-            for (j = 0; j < p->pmp_state_words; j++)
-               pm_write(ram, words, p->pmp_state_address + 4 * j, 0);
-            if (pm_code(ram, words, p, v))
-               code_written(p->pmp_code_address, p->pmp_code_words);
+            for (j = 0; j < p->pmt_state_words; j++)
+               pm_write(ram, words, p->pmt_state_address + 4 * j, 0);
+            if (pm_code(ram, words, p, param))
+               code_written(p->pmt_code_address, p->pmt_code_words);
             pm_write_all(ram, words, p, 1, code_written);
             in = 1;
          }
@@ -343,15 +470,15 @@ int patch_manager_frame(uint32_t *ram, size_t words,
          {
             /* On already, as in a savestate: this setting, and the code
              * again where the game wrote over it */
-            if (pm_code(ram, words, p, v))
-               code_written(p->pmp_code_address, p->pmp_code_words);
+            if (pm_code(ram, words, p, param))
+               code_written(p->pmt_code_address, p->pmt_code_words);
             in = 1;
          }
       }
-      if (in != pm_in[i])
+      if (in != pm_part_in[i])
       {
-         pm_in[i] = in;
-         changed  = 1;
+         pm_part_in[i] = in;
+         changed       = 1;
       }
    }
    return changed;
