@@ -80,6 +80,13 @@ in the game's scheduler):
    camera was before its step. A thing that is new, or moved further than
    a walk or a throw goes in a tick, is drawn where it is; a fighter on
    the ground (height 0) stays on it, and one coming down stops at it.
+   The camera's ten floats are two halves of five: the second is the
+   first with the screen's shake on it (a hit jolts the fourth of them,
+   and holds it for four ticks). A shake jumps and is on its way nowhere,
+   so the second half goes ahead as the first does, and by its own step
+   away from the first only as far as the tick before stepped away the
+   same way: put ahead whole, each jolt went half as far again for one
+   picture and came back.
    The next vertical blank puts back where each thing stands and where
    on the screen the picture had it, before anything else runs - unless
    the fighters are no longer as they were put: the game begins the next

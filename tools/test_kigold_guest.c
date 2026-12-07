@@ -30,7 +30,23 @@ static const char *kgt_name;
 
 static uint32_t kgt_reg[32];
 static uint32_t kgt_hi, kgt_lo;
+static uint32_t kgt_freg[32];   /* the FPU's registers, single precision's bits */
+static int kgt_fcond;
 static int kgt_bad;
+
+static float kgt_float(uint32_t bits)
+{
+   float f;
+   memcpy(&f, &bits, 4);
+   return f;
+}
+
+static uint32_t kgt_bits(float f)
+{
+   uint32_t bits;
+   memcpy(&bits, &f, 4);
+   return bits;
+}
 
 static uint32_t kgt_load(uint32_t address, unsigned bytes)
 {
@@ -165,6 +181,41 @@ static void kgt_step(uint32_t pc, int *taken, uint32_t *target, int *skip)
          kgt_reg[rt] = (v & 0x8000u) ? (v | 0xFFFF0000u) : v;
          break;
       }
+      case 17:
+         /* the FPU, single precision: what kig_fps.c's arithmetic comes to */
+         if (rs == 0)
+            kgt_reg[rt] = kgt_freg[rd];
+         else if (rs == 4)
+            kgt_freg[rd] = t;
+         else if (rs == 8)
+         {
+            cond   = (rt & 1) ? kgt_fcond : !kgt_fcond;
+            likely = (rt & 2) != 0;
+         }
+         else if (rs == 16)
+         {
+            float a = kgt_float(kgt_freg[rd]), b = kgt_float(kgt_freg[rt]);
+            switch (op & 63)
+            {
+               case 0: kgt_freg[shift] = kgt_bits(a + b); break;
+               case 1: kgt_freg[shift] = kgt_bits(a - b); break;
+               case 2: kgt_freg[shift] = kgt_bits(a * b); break;
+               case 3: kgt_freg[shift] = kgt_bits(a / b); break;
+               case 6: kgt_freg[shift] = kgt_freg[rd]; break;
+               case 7: kgt_freg[shift] = kgt_bits(-a); break;
+               case 0x32: kgt_fcond = a == b; break;
+               case 0x3C: kgt_fcond = a < b; break;
+               case 0x3E: kgt_fcond = a <= b; break;
+               default: kgt_bad = 1; break;
+            }
+         }
+         else if (rs == 20 && (op & 63) == 0x20)
+            kgt_freg[shift] = kgt_bits((float)(int32_t)kgt_freg[rd]);
+         else
+            kgt_bad = 1;
+         break;
+      case 49: kgt_freg[rt] = kgt_load(s + simm, 4); break;
+      case 57: kgt_store(s + simm, 4, kgt_freg[rt]); break;
       case 35: kgt_reg[rt] = kgt_load(s + simm, 4); break;
       case 36: kgt_reg[rt] = kgt_load(s + simm, 1); break;
       case 37: kgt_reg[rt] = kgt_load(s + simm, 2); break;
@@ -235,13 +286,13 @@ struct kgt_version
    const uint32_t *kv_code;
    unsigned kv_words;
    uint32_t kv_queue, kv_wait, kv_pause, kv_message, kv_fight0, kv_fight1;
-   uint32_t kv_tick, kv_sound1, kv_sound2;
+   uint32_t kv_tick, kv_sound1, kv_sound2, kv_camera, kv_view;
 };
 
 #define KGT_VERSION(name, v, code) \
    { name, code, sizeof(code) / 4, KIG_##v##_QUEUE, KIG_##v##_WAIT, KIG_##v##_PAUSE, \
      KIG_##v##_MESSAGE, KIG_##v##_FIGHT0, KIG_##v##_FIGHT1, KIG_##v##_TICK, \
-     KIG_##v##_SOUND1, KIG_##v##_SOUND2 }
+     KIG_##v##_SOUND1, KIG_##v##_SOUND2, KIG_##v##_CAMERA, KIG_##v##_VIEW }
 
 static const struct kgt_version kgt_versions[] = {
    KGT_VERSION("USA 1.0", R0, kig_fps_code_r0),
@@ -294,6 +345,78 @@ static unsigned kgt_tick(const struct kgt_version *v, uint32_t message)
    return between;
 }
 
+/* A tick's pass through the loop with a picture: the tick, the camera's
+ * step leaving the camera's first word at along, its fourth at height and
+ * the same two of its second half - the first with the screen's shake on
+ * it - at along and height + shake. Then every vertical blank up to the
+ * next tick's; got is those four as the picture between has them. Nonzero
+ * where there was one. */
+static int kgt_camera_tick(const struct kgt_version *v, float along, float height, float shake, float *got)
+{
+   unsigned i;
+   int between = 0;
+
+   kgt_call(KIG_TICK, 0, 0, 0, 0);
+   kgt_call(KIG_CAMERA, 0, 0, 0, 0);
+   KGT_W(v->kv_view + 4 * 0) = kgt_bits(along);
+   KGT_W(v->kv_view + 4 * 3) = kgt_bits(height);
+   KGT_W(v->kv_view + 4 * 5) = kgt_bits(along);
+   KGT_W(v->kv_view + 4 * 8) = kgt_bits(height + shake);
+   kgt_call(KIG_SOUND2, 0, 0, 0, 0);
+   for (i = 0; i < 8; i++)
+   {
+      if (!kgt_vblank(v))
+         continue;
+      if (kgt_load(v->kv_pause, 1) != 2)
+      {
+         KGT_CHECK(kgt_float(KGT_W(v->kv_view + 4 * 0)) == along
+               && kgt_float(KGT_W(v->kv_view + 4 * 3)) == height
+               && kgt_float(KGT_W(v->kv_view + 4 * 5)) == along
+               && kgt_float(KGT_W(v->kv_view + 4 * 8)) == height + shake,
+               "a tick's vertical blank: the camera as its step left it");
+         return between;
+      }
+      between = 1;
+      got[0]  = kgt_float(KGT_W(v->kv_view + 4 * 0));
+      got[1]  = kgt_float(KGT_W(v->kv_view + 4 * 3));
+      got[2]  = kgt_float(KGT_W(v->kv_view + 4 * 5));
+      got[3]  = kgt_float(KGT_W(v->kv_view + 4 * 8));
+   }
+   KGT_CHECK(0, "a tick's vertical blank follows");
+   return between;
+}
+
+/* The camera in the pictures between two ticks, at twice the game's
+ * rate: half a step ahead. (Every figure here is one a float holds.) */
+static void kgt_camera(const struct kgt_version *v)
+{
+   float got[4];
+
+   kgt_camera_tick(v, 100.0f, 6.375f, 0.0f, got);
+   kgt_camera_tick(v, 101.0f, 6.375f, 0.0f, got);
+   KGT_CHECK(kgt_camera_tick(v, 102.0f, 6.375f, 0.0f, got), "a picture between two ticks");
+   KGT_CHECK(got[0] == 102.5f && got[2] == 102.5f && got[1] == 6.375f && got[3] == 6.375f,
+         "the camera goes ahead by half of its last step, both halves");
+   /* the screen shakes: the second half jumps by it */
+   kgt_camera_tick(v, 103.0f, 6.375f, 0.25f, got);
+   KGT_CHECK(got[0] == 103.5f && got[2] == 103.5f && got[1] == 6.375f,
+         "the camera goes on ahead while the screen shakes");
+   KGT_CHECK(got[3] == 6.625f, "a shake's jump is not gone ahead with");
+   kgt_camera_tick(v, 104.0f, 6.375f, -0.125f, got);
+   KGT_CHECK(got[3] == 6.25f && got[2] == 104.5f, "nor one the other way");
+   kgt_camera_tick(v, 105.0f, 6.375f, -0.125f, got);
+   KGT_CHECK(got[3] == 6.25f && got[2] == 105.5f, "a shake held is held");
+   kgt_camera_tick(v, 106.0f, 6.375f, 0.0f, got);
+   KGT_CHECK(got[3] == 6.375f && got[2] == 106.5f, "its end is a jump as well");
+   /* the second half leaving the first steadily is on its way */
+   kgt_camera_tick(v, 107.0f, 6.375f, 0.25f, got);
+   kgt_camera_tick(v, 108.0f, 6.375f, 0.5f, got);
+   KGT_CHECK(got[3] == 7.0f && got[2] == 108.5f,
+         "the second half goes ahead by its own step where the tick before stepped the same way");
+   kgt_camera_tick(v, 109.0f, 6.375f, 1.0f, got);
+   KGT_CHECK(got[3] == 7.5f, "and by no more than the tick before did");
+}
+
 static void kgt_run(const struct kgt_version *v, uint32_t rate)
 {
    unsigned i, between;
@@ -309,6 +432,7 @@ static void kgt_run(const struct kgt_version *v, uint32_t rate)
    kgt_returns(v->kv_tick);
    kgt_returns(v->kv_sound1);
    kgt_returns(v->kv_sound2);
+   kgt_returns(v->kv_camera);
    /* a fight's code in memory, the game not paused */
    KGT_W(v->kv_fight0) = 0x40086000u;
    KGT_W(v->kv_fight1) = 0x11000007u;
@@ -328,6 +452,8 @@ static void kgt_run(const struct kgt_version *v, uint32_t rate)
    kgt_tick(v, 0);
    kgt_tick(v, 0);
    kgt_tick(v, 0xC000u);
+   if (rate == 120)
+      kgt_camera(v);
    KGT_CHECK(!kgt_load(v->kv_pause, 1) && !KGT_W(v->kv_message),
          "after it all: the pause flag and the message's word as the game left them");
    KGT_CHECK((KGT_W(pause_word) & ~(0xFFu << ((3 - (v->kv_pause & 3)) * 8))) == 0,

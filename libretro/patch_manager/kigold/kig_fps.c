@@ -166,7 +166,9 @@ struct kig_fps_big
    kig_u32 kfb_weather[KIGF_WEATHER_N];
    /* what the tick left of each fighter: where it is and where on the
     * screen */
-   kig_s32 kfb_fighters[2][6];
+   kig_s32 kfb_fighters[2][6];   /* how far the camera's second half stepped away from its first at the
+    * tick before the last */
+   float kfb_view_apart[KIGF_CAMERA_WORDS / 2];
 };
 
 extern struct kig_fps_big kig_big;
@@ -258,6 +260,24 @@ static void kig_ahead(kig_s32 part, kig_s32 rate)
       float left     = KIGF_VIEW[j];
       float d        = left - kig.kf_view_prev[j];
       kig.kf_view[j] = left;
+      if (j >= KIGF_CAMERA_WORDS / 2)
+      {
+         /* The second half is the first with the screen's shake on it,
+          * and a shake jumps: it is not on its way anywhere. This half
+          * goes ahead as the first does, and by its own step away from
+          * the first only as far as the tick before stepped away the
+          * same way. */
+         unsigned k  = j - KIGF_CAMERA_WORDS / 2;
+         float first = kig.kf_view[k] - kig.kf_view_prev[k];
+         float apart = d - first;
+         float was   = kig_big.kfb_view_apart[k];
+         if (apart > 0.0f && was > 0.0f)
+            d = first + (apart < was ? apart : was);
+         else if (apart < 0.0f && was < 0.0f)
+            d = first + (apart > was ? apart : was);
+         else
+            d = first;
+      }
       if (d > -KIGF_VIEW_MAX && d < KIGF_VIEW_MAX)
          KIGF_VIEW[j] = left + d * t;
    }
@@ -468,6 +488,12 @@ void kig_tick_c(void)
       }
       for (i = 0; i < KIGF_WEATHER_N; i++)
          kig_big.kfb_weather[i] = KIGF_WEATHER[i * KIGF_WEATHER_WORDS];
+      /* (the camera as the tick before left it, against as it was before
+       * that tick) */
+      for (j = 0; j < KIGF_CAMERA_WORDS / 2; j++)
+         kig_big.kfb_view_apart[j] =
+            (KIGF_VIEW[j + KIGF_CAMERA_WORDS / 2] - kig.kf_view_prev[j + KIGF_CAMERA_WORDS / 2])
+            - (KIGF_VIEW[j] - kig.kf_view_prev[j]);
       for (j = 0; j < KIGF_CAMERA_WORDS; j++)
          kig.kf_view_prev[j] = KIGF_VIEW[j];
       kig.kf_kept   = 1;
