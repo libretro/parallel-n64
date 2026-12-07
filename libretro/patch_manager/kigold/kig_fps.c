@@ -75,6 +75,11 @@ typedef unsigned char kig_u8;
 #define KIGF_SOUND2      ((void (*)(void))KIG_OF(SOUND2))
 
 #define KIGF_PAUSE       (*(volatile kig_u8 *)KIG_OF(PAUSE))
+/* A message a tick of the fight asks the next picture for ("READY" and
+ * the like): where on the screen, nonzero. The picture's code (0x800269AC)
+ * draws it and, where the game is not paused, takes the word back
+ * (0x800257E4) */
+#define KIGF_MESSAGE     (*(volatile kig_u32 *)KIG_OF(MESSAGE))
 /* The fight's things, the two fighters first: 0x100 bytes each, in use
  * while the first word is not 0, with where each is at 4, 8 and 0xC and
  * where on the screen the last picture had it at 0x68, 0x6C and 0x70 */
@@ -142,6 +147,8 @@ struct kig_fps
    kig_u32 kf_tick_seen;
    kig_u32 kf_between_seen;
    kig_u32 kf_want;
+   /* the message the last tick asked its picture for */
+   kig_u32 kf_message;
 };
 
 /* The rest, read only while kf_placed or kf_kept says it holds something */
@@ -228,6 +235,10 @@ static void kig_restore(void)
    }
    if (kig.kf_forced)
    {
+      /* (the message was asked for again for that picture, and as paused
+       * the picture's code left the word) */
+      if (kig.kf_message && KIGF_MESSAGE == kig.kf_message)
+         KIGF_MESSAGE = 0;
       KIGF_PAUSE    = (kig_u8)kig.kf_pause;
       kig.kf_forced = 0;
    }
@@ -557,8 +568,17 @@ void kig_sound1_c(void)
       KIGF_SOUND1();
 }
 
+/* The second comes after the fight's tick and before the picture is
+ * made: the message that tick asked the picture for is known here, and a
+ * picture between two ticks asks for the same again, as the tick's own
+ * picture took the word back */
 void kig_sound2_c(void)
 {
    if (!kig.kf_forced)
+   {
+      kig.kf_message = KIGF_MESSAGE;
       KIGF_SOUND2();
+   }
+   else if (kig.kf_message && !KIGF_MESSAGE)
+      KIGF_MESSAGE = kig.kf_message;
 }

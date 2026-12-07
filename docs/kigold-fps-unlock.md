@@ -136,6 +136,19 @@ The main loop's own two calls for the sounds of the place a fight is at
 loop goes through, and are left out where it goes through for a picture
 between two ticks.
 
+## What a tick asks the picture for
+
+The fight's tick asks the next picture for a message - "READY" and the
+like - by a word (0x801D8760: where on the screen, nonzero; which one
+follows it). The picture's code draws it (0x800269AC) and, where the game
+is not paused, takes the word back (0x800257E4), so that it is drawn for
+as long as the ticks go on asking. A picture between two ticks has no tick
+before it and found the word taken back: the message was in every other
+picture and looked dim. The second of the two calls above lies between
+the fight's tick and the picture's code. There the word the tick left is
+kept, and a picture between two ticks is given it again; the next
+vertical blank takes it back as the game would have.
+
 A call that finds the DAC run dry would leave it running dry at every
 call after: asked right after it took a whole call's worth, the DAC has
 that much left, the game makes its least, and that is less than the time

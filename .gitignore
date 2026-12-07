@@ -43,6 +43,7 @@ new_dynarec_disasm.txt
 /test_dynarec_cache_pages
 /test_frame_reentry
 /test_patch_manager
+/test_kigold_guest
 /test_pipeline_pending
 /test_combiner_journal
 /dynarec_long_block_test

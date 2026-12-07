@@ -479,6 +479,10 @@ header's two check words).
   what each rewritten place is and what was measured.
 - `make platform=unix test_patch_manager && ./test_patch_manager` (in
   `check-core`).
+- `make platform=unix test_kigold_guest && ./test_kigold_guest` (in
+  `check-core`) steps a patch's guest code itself, in memory laid out as
+  the game's: what a way in does at the game's vertical blanks is checked
+  there, for each cartridge.
 
 ## What does not carry over from other cores
 

@@ -68,6 +68,7 @@
 /* the game's data */
 #define KIG_R0_PAUSE       0x8004A40C
 #define KIG_R0_SHOWN       0x8004A450
+#define KIG_R0_MESSAGE     0x801D8760
 #define KIG_R0_DERIVE      0x8002BAF0
 #define KIG_R0_VIEW        0x800695B8
 /* the fight's code and data */
@@ -136,6 +137,7 @@
 /* the game's data */
 #define KIG_R1_PAUSE       0x8004A474
 #define KIG_R1_SHOWN       0x8004A4B8
+#define KIG_R1_MESSAGE     0x801D8760
 #define KIG_R1_DERIVE      0x8002BB10
 #define KIG_R1_VIEW        0x80069618
 /* the fight's code and data */
@@ -204,6 +206,7 @@
 /* the game's data */
 #define KIG_R2_PAUSE       0x8004A302
 #define KIG_R2_SHOWN       0x8004A348
+#define KIG_R2_MESSAGE     0x801D87F0
 #define KIG_R2_DERIVE      0x8002B990
 #define KIG_R2_VIEW        0x800694A8
 /* the fight's code and data */
@@ -272,6 +275,7 @@
 /* the game's data */
 #define KIG_EU_PAUSE       0x8004A4A4
 #define KIG_EU_SHOWN       0x8004A4E8
+#define KIG_EU_MESSAGE     0x801D8860
 #define KIG_EU_DERIVE      0x8002BB40
 #define KIG_EU_VIEW        0x80069648
 /* the fight's code and data */

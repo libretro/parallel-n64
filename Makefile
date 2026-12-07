@@ -1977,6 +1977,12 @@ test_patch_manager$(EXE_EXT): tools/test_patch_manager.c $(ROOT_DIR)/libretro/pa
 	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src \
 		tools/test_patch_manager.c $(ROOT_DIR)/libretro/patch_manager/patch_manager.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# Killer Instinct Gold's FPS Unlock: its code for the game's memory, stepped (tools/test_kigold_guest.c)
+test_kigold_guest$(EXE_EXT): tools/test_kigold_guest.c $(ROOT_DIR)/libretro/patch_manager/patch_manager.h \
+		$(ROOT_DIR)/libretro/patch_manager/kigold/kig_fps_code.h $(ROOT_DIR)/libretro/patch_manager/kigold/kig_versions.h
+	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src \
+		tools/test_kigold_guest.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_input_bitmasks$(EXE_EXT): tools/test_input_bitmasks.c \
 		$(CORE_DIR)/src/plugin/emulate_game_controller_via_libretro.c
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
@@ -2819,6 +2825,7 @@ endif
 
 CORE_CHECKS += test_frame_reentry$(EXE_EXT)
 CORE_CHECKS += test_patch_manager$(EXE_EXT)
+CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done
