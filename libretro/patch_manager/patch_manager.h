@@ -71,6 +71,10 @@ typedef struct patch_manager_part
    unsigned pmt_state_words;
    unsigned pmt_num_checks;
    unsigned pmt_num_writes;
+   /* The console's memory the part needs, words: 0 for any. A part that
+    * lies in or keeps things in the Expansion Pak's memory is out on a
+    * console without it, whatever its patch is set to */
+   uint32_t pmt_min_words;
 } patch_manager_part_t;
 
 typedef struct patch_manager_patch

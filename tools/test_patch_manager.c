@@ -14,7 +14,8 @@ static int failures;
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL (line %d): %s\n", __LINE__, what); failures++; } } while (0)
 
 #define RAM_WORDS 0x100000u   /* 4 MiB */
-static uint32_t ram[RAM_WORDS];
+#define RAM_WORDS_XPAK 0x200000u   /* with the Expansion Pak */
+static uint32_t ram[RAM_WORDS_XPAK];
 #define W(address) ram[((address) & 0x1FFFFFFFu) >> 2]
 
 static unsigned written_runs, written_words;
@@ -72,6 +73,9 @@ static void kigold_code(int there)
    W(0x80010BF8u) = there ? 0x0C00A1F5u : 0;
    /* the sprite decoder and the buffers' turn, and their calls */
    W(0x800310C0u) = there ? 0x27BDFFD0u : 0;
+   W(0x800310C4u) = there ? 0xAFB00028u : 0;
+   W(0x800310C8u) = there ? 0x00808025u : 0;
+   W(0x800310CCu) = there ? 0x3C048005u : 0;
    W(0x8001D080u) = there ? 0x3C0E8005u : 0;
    W(0x80010A34u) = there ? 0x0C007420u : 0;
    W(0x8001DE34u) = there ? 0x0C00C430u : 0;
@@ -87,7 +91,11 @@ int main(void)
    const patch_manager_game_t *kig = patch_manager_find(0x9E8FE2BAu, 0x8B270770u);
 
    /* ---- which cartridge ---- */
-   CHECK(kig && kig->pmg_num_patches == 3, "Killer Instinct Gold 1.0 is known");
+   CHECK(kig && kig->pmg_num_patches == 4, "Killer Instinct Gold 1.0 is known");
+   CHECK(kig && kig->pmg_patches[3].pmp_default && !strcmp(kig->pmg_patches[3].pmp_default, "auto")
+         && !strcmp(kig->pmg_patches[3].pmp_label, "Expansion Pak Enhancements")
+         && kig->pmg_patches[3].pmp_parts[0]->pmt_min_words == 0x200000u,
+         "Expansion Pak Enhancements starts at Auto, and needs the Expansion Pak's memory");
    CHECK(kig && !kig->pmg_patches[2].pmp_default && !strcmp(kig->pmg_patches[2].pmp_label, "Reduce Audio Latency"),
          "Reduce Audio Latency starts off");
    CHECK(kig && !kig->pmg_patches[0].pmp_default && kig->pmg_patches[1].pmp_default
@@ -432,6 +440,52 @@ int main(void)
          patch_manager_frame(ram, RAM_WORDS, code_written);
          for (k = 0; k < ap->pmt_num_writes; k++)
             CHECK(W(ap->pmt_writes[k].pmw_address) == ap->pmt_writes[k].pmw_original, "off: the game's own again");
+      }
+      patch_manager_set_game(NULL);
+      memset(ram, 0, sizeof(ram));
+   }
+
+   /* ---- Killer Instinct Gold: Expansion Pak Enhancements ---- */
+   {
+      static const uint32_t kig_crc[4][2] = {
+         {0x9E8FE2BAu, 0x8B270770u}, {0x9E8FCDFAu, 0x49F5652Bu},
+         {0xF908CA4Cu, 0x36464327u}, {0x979B263Eu, 0xF8470004u}
+      };
+      unsigned c;
+      for (c = 0; c < 4; c++)
+      {
+         const patch_manager_game_t *kg = patch_manager_find(kig_crc[c][0], kig_crc[c][1]);
+         const patch_manager_part_t *xp;
+         uint32_t at;
+         unsigned k;
+         if (!kg)
+            continue;
+         xp = kg->pmg_patches[3].pmp_parts[0];
+         at = xp->pmt_writes[0].pmw_address;
+         memset(ram, 0, sizeof(ram));
+         for (k = 0; k < xp->pmt_num_checks; k++)
+            W(xp->pmt_checks[k].pmw_address) = xp->pmt_checks[k].pmw_original;
+         W(at) = xp->pmt_writes[0].pmw_original;
+         patch_manager_set_game(kg);
+         patch_manager_select(1, NULL);
+         patch_manager_select(3, "auto");
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         CHECK(W(at) == 0x27BDFFD0u && W(KIG_XPAK_CODE) == 0, "Auto without the Expansion Pak: nothing written");
+         patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+         CHECK(W(at) == T_J(KIG_XPAK_DECODE), "with it: the decompression's way in leads to the sprites kept");
+         CHECK(W(KIG_XPAK_CODE) == xp->pmt_code[0] && KIG_XPAK_CODE >= 0x80401000u
+               && KIG_XPAK_END <= KIG_XPAK_STATE && (KIG_XPAK_STATE & 0xFFFu) == 0
+               && KIG_XPAK_STATE + 4 * KIG_XPAK_STATE_WORDS <= 0x80410000u,
+               "its code and what it keeps in the Expansion Pak's memory, apart, below the store");
+         W(KIG_XPAK_STATE) = 5;
+         patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+         CHECK(W(KIG_XPAK_STATE) == 5, "in already: what it keeps left as it is");
+         patch_manager_select(3, NULL);
+         patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+         CHECK(W(at) == 0x27BDFFD0u, "off: the game's own word again");
+         patch_manager_select(3, "auto");
+         patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+         CHECK(W(KIG_XPAK_STATE) == 0, "in again: what it keeps cleared");
       }
       patch_manager_set_game(NULL);
       memset(ram, 0, sizeof(ram));

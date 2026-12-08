@@ -162,3 +162,32 @@ kig_decode:
 kig_audio_done:
     j       kig_audio_done_c
     nop
+
+/* Expansion Pak Enhancements (kig_xpak.c), in the Expansion Pak's memory:
+ * from the decompression's first word, the sprite kept or made (the
+ * second, in the jump's delay slot, is a nop); the decompression itself
+ * with those two words done here; and a copy 8 bytes at a time */
+    .section .text.xpak, "ax"
+    .globl kig_xpak_decode
+    .globl kig_xpak_decompress
+    .globl kig_xpak_copy
+kig_xpak_decode:
+    j       kig_xpak_decode_c
+    nop
+kig_xpak_decompress:
+    addiu   sp, sp, -0x30
+    lui     t9, (KIG_OF(DECODE) + 8) >> 16
+    ori     t9, t9, (KIG_OF(DECODE) + 8) & 0xFFFF
+    jr      t9
+    sw      $16, 0x28(sp)
+kig_xpak_copy:
+    beqz    $6, 2f
+    nop
+1:  ld      $8, 0($5)
+    addiu   $6, $6, -8
+    addiu   $5, $5, 8
+    sd      $8, 0($4)
+    bnez    $6, 1b
+    addiu   $4, $4, 8
+2:  jr      $31
+    nop

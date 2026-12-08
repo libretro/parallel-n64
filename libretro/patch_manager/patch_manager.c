@@ -111,6 +111,23 @@ static const patch_manager_value_t kigold_audio_values[] = {
    {"enabled", "ON", 0, 0, 0}
 };
 
+/* Expansion Pak Enhancements. A fighter going through a move shows
+ * sprites it showed a moment ago, and each of them is decompressed again.
+ * kigold/kig_xpak.c keeps every sprite decompressed in the 4 MiB the
+ * Expansion Pak adds, which the game never uses, and copies one asked for
+ * again from there. With no Expansion Pak the part is out (Auto). */
+#define KIGOLD_XPAK_INFO \
+   "Uses the Expansion Pak's memory, which the game leaves unused, where " \
+   "it saves work without changing what the game does. Each fighter " \
+   "sprite the game decompresses is kept there and copied back when the " \
+   "fighter shows it again, instead of being decompressed again: much " \
+   "less work for the console's CPU in a fight. Auto: on when the " \
+   "Expansion Pak is enabled, off without it."
+
+static const patch_manager_value_t kigold_xpak_values[] = {
+   {"auto", "Auto", 0, 0, 0}
+};
+
 static const patch_manager_value_t kigold_code_values[] = {
    {"enabled", "ON", 0, 0, 0}
 };
@@ -181,7 +198,9 @@ static const patch_manager_part_t kigold_##v##_fps_part = { \
    COUNT(kigold_##v##_fps_writes) \
 }; \
 static const patch_manager_write_t kigold_##v##_sprites_checks[] = { \
-   {KIG_##V##_DECODE, 0, 0x27BDFFD0u},               /* addiu $sp, -0x30 */ \
+   /* (the decompression's third word: Expansion Pak Enhancements has \
+    * its first two) */ \
+   {KIG_##V##_DECODE + 8, 0, 0x00808025u},           /* move $s0, $a0    */ \
    {KIG_##V##_ROTATE, 0, 0x3C0E8005u},               /* lui $t6, 0x8005  */ \
    /* the page mapped at address 0 for the colours is 0x003A4000 */ \
    {KIG_##V##_COLOURS_AT, 0, 0x3C07003Au},           /* lui $a3, 0x003A  */ \
@@ -235,6 +254,33 @@ static const patch_manager_part_t kigold_##v##_audio_part = { \
 static const patch_manager_part_t *const kigold_##v##_audio_parts[] = { \
    &kigold_##v##_audio_part \
 }; \
+static const patch_manager_write_t kigold_##v##_xpak_checks[] = { \
+   {KIG_##V##_DECODE + 8, 0, 0x00808025u},           /* move $s0, $a0     */ \
+   {KIG_##V##_DECODE + 12, 0, 0x3C048005u}           /* lui $a0, 0x8005   */ \
+}; \
+static const patch_manager_write_t kigold_##v##_xpak_writes[] = { \
+   /* the decompression's first two words, addiu $sp, -0x30 and \
+    * sw $s0, 0x28($sp): a jump to the sprites kept and its delay slot */ \
+   {KIG_##V##_DECODE, J(KIG_XPAK_DECODE), 0x27BDFFD0u}, \
+   {KIG_##V##_DECODE + 4, 0x00000000u, 0xAFB00028u} \
+}; \
+static const patch_manager_part_t kigold_##v##_xpak_part = { \
+   kigold_##v##_xpak_checks, \
+   kigold_##v##_xpak_writes, \
+   kig_xpak_code_##v, \
+   KIG_XPAK_CODE, \
+   KIG_XPAK_STATE, \
+   0, \
+   0, \
+   COUNT(kig_xpak_code_##v), \
+   KIG_XPAK_STATE_WORDS, \
+   COUNT(kigold_##v##_xpak_checks), \
+   COUNT(kigold_##v##_xpak_writes), \
+   0x200000u \
+}; \
+static const patch_manager_part_t *const kigold_##v##_xpak_parts[] = { \
+   &kigold_##v##_xpak_part \
+}; \
 static const patch_manager_part_t *const kigold_##v##_fps_parts[] = { \
    &kigold_##v##_fps_part, &kigold_##v##_sprites_part, &kigold_##v##_cache_part \
 }; \
@@ -271,6 +317,16 @@ static const patch_manager_patch_t kigold_##v##_patches[] = { \
       kigold_##v##_audio_parts, \
       COUNT(kigold_audio_values), \
       COUNT(kigold_##v##_audio_parts) \
+   }, \
+   { \
+      "parallel-n64-patch-kigold-xpak", \
+      "Expansion Pak Enhancements", \
+      KIGOLD_XPAK_INFO, \
+      kigold_xpak_values, \
+      "auto", \
+      kigold_##v##_xpak_parts, \
+      COUNT(kigold_xpak_values), \
+      COUNT(kigold_##v##_xpak_parts) \
    } \
 }
 
@@ -675,6 +731,9 @@ static int pm_checks_hold(const uint32_t *ram, size_t words,
       const patch_manager_part_t *p)
 {
    unsigned i;
+
+   if (words < p->pmt_min_words)
+      return 0;
 
    for (i = 0; i < p->pmt_num_checks; i++)
       if (pm_read(ram, words, p->pmt_checks[i].pmw_address) != p->pmt_checks[i].pmw_original)

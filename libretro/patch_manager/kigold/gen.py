@@ -4,7 +4,7 @@ import struct, sys
 
 VERSIONS = ('R0', 'R1', 'R2', 'EU')
 NAMES = ('kig_vblank', 'kig_retrace', 'kig_tick', 'kig_camera', 'kig_send', 'kig_pause_box',
-         'kig_audio', 'kig_sound1', 'kig_sound2', 'kig_rotate', 'kig_decode', 'kig_audio_done')
+         'kig_audio', 'kig_sound1', 'kig_sound2', 'kig_rotate', 'kig_decode', 'kig_audio_done', 'kig_xpak_decode')
 
 def words(path):
     code = open(path, 'rb').read()
@@ -18,7 +18,8 @@ def load(v):
         if len(parts) == 3:
             syms[parts[2]] = int(parts[0], 16)
     return (words('%s/kig_fps_%s.bin' % (sys.argv[1], v)),
-            words('%s/kig_sprites_%s.bin' % (sys.argv[1], v)), syms)
+            words('%s/kig_sprites_%s.bin' % (sys.argv[1], v)), syms,
+            words('%s/kig_xpak_%s.bin' % (sys.argv[1], v)))
 
 built = dict((v, load(v)) for v in VERSIONS)
 syms = built['R0'][2]
@@ -40,9 +41,13 @@ print('#define KIG_SPRITES_CODE  0x%08Xu' % syms['kig_rotate'])
 print('#define KIG_SPRITES_STATE 0x%08Xu' % syms['kig_sprites'])
 print('#define KIG_SPRITES_STATE_WORDS %d' % (0x40 // 4))
 print('#define KIG_FPS_END    0x%08Xu' % max(built[v][2]['kig_end'] for v in VERSIONS))
+print('#define KIG_XPAK_CODE  0x%08Xu' % syms['kig_xpak_decode'])
+print('#define KIG_XPAK_STATE 0x%08Xu' % syms['kig_xpak'])
+print('#define KIG_XPAK_STATE_WORDS %d' % (0x3808 // 4))
+print('#define KIG_XPAK_END   0x%08Xu' % max(built[v][2]['kig_xpak_end'] for v in VERSIONS))
 for name in NAMES:
     print('#define %-14s 0x%08Xu' % (name.upper(), syms[name]))
-for which, at in (('fps', 0), ('sprites', 1)):
+for which, at in (('fps', 0), ('sprites', 1), ('xpak', 3)):
     for v in VERSIONS:
         code = built[v][at]
         print()

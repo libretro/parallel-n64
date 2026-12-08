@@ -367,3 +367,66 @@ Turning it off while the game runs hands the last buffer over a second
 time once (the work at the next vertical blank is given it again); on
 while the game runs, the buffer the thread had waiting is not handed over
 once. Not tested on hardware.
+
+## Expansion Pak Enhancements: the fighters' sprites kept
+
+`parallel-n64-patch-kigold-xpak`: Auto (on to begin with) or OFF. Auto
+is in only on a console with the Expansion Pak's memory (the core's
+"Enable Expansion Pak RAM"): the part needs 8 MiB (`pmt_min_words`) and
+is out without it, whatever the option says.
+
+The game never touches the 4 MiB the Expansion Pak adds: with it enabled,
+through the title, the menus and a fight, the only words written there
+are the boot's test of the memory's size (0x80400000 and 0x80600000).
+
+Code Optimizations leaves a fighter's sprite undecompressed when it is
+the one the fighter showed at its turn before. A fighter going through a
+move shows sprites it showed a moment ago, and those are decompressed
+again: in a fight of 20 seconds 987 decompressions were left, of 151
+sprites, 85% of them of a sprite decompressed before. A sprite is about
+28 KiB (the buffer's two halves), so the 4 MiB keep some 140.
+
+`kigold/kig_xpak.c`, in the Expansion Pak's memory (code at 0x80401100,
+the list at 0x80402000, the sprites from 0x80410000): the decompression's
+first two words (`addiu $sp, -0x30`, `sw $s0, 0x28($sp)`) become a jump
+there and a nop in its delay slot, and the decompression itself is
+entered at its third word with those two done. Only in a fight (the
+fight's code in memory, as Code Optimizations checks): the menus'
+screens decompress each sprite once, and keeping it there only cost
+them time. A sprite is known by its stream (where it is, and two sums of
+its first 256 bytes: the game loads streams into the same place one after
+another, as on the screen that shows the fighters, and a new fight's
+fighters where the last's were), the two code trees and two sums of its
+256 colours. What the
+decompression writes is the buffer's two halves from their start (a
+sprite's lines times its line's length, and 16 bytes more, in the first;
+lines times the line rounded up to 8 in the second), the sprite's place
+and size in the fighter's entry (halfwords 0x8 to 0x10) and, where the
+main loop has pointed the word at 0x8004F2C8 at a fighter's table of
+lines (0x8004EAC8, 0x8004EEC8), a record of 4 bytes for each line, the
+pointer moved on past them. A sprite asked for again is copied back,
+records and pointer with it; the game's buffers, entries and the
+buffers' turns are its own throughout, so the game's other decoders,
+which write into the same buffers, are left as they are. Where the
+decompression leaves a word of the copy as it was (beside a line, after
+the last) the copy has what lay there when the sprite was kept: the
+texels at a fighter's edge Code Optimizations tells of.
+
+Measured from `ust4/s4.st`, 1200 frames, FPS Unlock at 60 and the fight's
+reads of Count held (as for the cache part): every picture the same as
+with the option off; decompressions 677 without it, 26 with it; the CPU's
+instructions a vertical blank 220,189 without it, 133,819 with it.
+
+Checked hit by hit: a build that, at every sprite copied back, also
+decompresses it over the copy and compares the two halves, the table's
+records and the entry's halfwords found them the same at all 1657 hits
+of the four cartridges (USA 1.0 a fight of 1800 frames, the others 4000
+frames from power on through the menus and the fight the game plays by
+itself). Pictures from power on differ from the option off once that
+fight begins, as with any change of timing: the game reads Count there
+too.
+
+At the console's own rate the game still leaves out as many pictures
+(94 of 600 without, 93 with, the fight above): those wait on the RCP,
+not the CPU. What it buys is the CPU's time: FPS Unlock's settings, and
+the host's time on the interpreters.

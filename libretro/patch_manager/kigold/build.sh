@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuilds kig_fps_code.h, the words of kig_fps.c, kig_sprites.c, kig_audio.c and kig_fps.S the core writes into the
+# Rebuilds kig_fps_code.h, the words of kig_fps.c, kig_sprites.c, kig_audio.c, kig_xpak.c and kig_fps.S the core writes into the
 # game's memory. Needs a mips-linux-gnu GCC and binutils (Debian:
 # gcc-mips-linux-gnu) and python3. The header is kept in the tree: the
 # core's own build needs none of this.
@@ -17,9 +17,11 @@ for V in R0 R1 R2 EU; do
    $CC $FLAGS -DKV=$V -c kig_fps.S -o "$KIG_OUT/kig_fps_s.o"
    $CC $FLAGS -DKV=$V -c kig_sprites.c -o "$KIG_OUT/kig_sprites.o"
    $CC $FLAGS -DKV=$V -c kig_audio.c -o "$KIG_OUT/kig_audio.o"
-   $LD -EB -T kig_fps.ld "$KIG_OUT/kig_fps_s.o" "$KIG_OUT/kig_fps_c.o" "$KIG_OUT/kig_sprites.o" "$KIG_OUT/kig_audio.o" -o "$KIG_OUT/kig_fps.elf"
+   $CC $FLAGS -DKV=$V -c kig_xpak.c -o "$KIG_OUT/kig_xpak.o"
+   $LD -EB -T kig_fps.ld "$KIG_OUT/kig_fps_s.o" "$KIG_OUT/kig_fps_c.o" "$KIG_OUT/kig_sprites.o" "$KIG_OUT/kig_audio.o" "$KIG_OUT/kig_xpak.o" -o "$KIG_OUT/kig_fps.elf"
    $OBJCOPY -O binary -j .text "$KIG_OUT/kig_fps.elf" "$KIG_OUT/kig_fps_$V.bin"
    $OBJCOPY -O binary -j .text2 "$KIG_OUT/kig_fps.elf" "$KIG_OUT/kig_sprites_$V.bin"
+   $OBJCOPY -O binary -j .text3 "$KIG_OUT/kig_fps.elf" "$KIG_OUT/kig_xpak_$V.bin"
    $NM "$KIG_OUT/kig_fps.elf" > "$KIG_OUT/kig_fps_$V.sym"
 done
 python3 gen.py "$KIG_OUT" > kig_fps_code.h

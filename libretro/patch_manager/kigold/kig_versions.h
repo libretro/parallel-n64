@@ -74,6 +74,8 @@
 #define KIG_R0_TREES0      0x80065C64
 #define KIG_R0_TREES1      0x80065C70
 #define KIG_R0_COLOURS_AT  0x8001CF5C
+/* the decompression's table of lines, a pointer, 0 for none */
+#define KIG_R0_LINES_TABLE 0x8004F2C8
 /* the game's data */
 #define KIG_R0_PAUSE       0x8004A40C
 #define KIG_R0_SHOWN       0x8004A450
@@ -149,6 +151,7 @@
 #define KIG_R1_TREES0      0x80065CC4
 #define KIG_R1_TREES1      0x80065CD0
 #define KIG_R1_COLOURS_AT  0x8001CF7C
+#define KIG_R1_LINES_TABLE 0x8004F328
 /* the game's data */
 #define KIG_R1_PAUSE       0x8004A474
 #define KIG_R1_SHOWN       0x8004A4B8
@@ -224,6 +227,7 @@
 #define KIG_R2_TREES0      0x80065B54
 #define KIG_R2_TREES1      0x80065B60
 #define KIG_R2_COLOURS_AT  0x8001CF9C
+#define KIG_R2_LINES_TABLE 0x8004F1B8
 /* the game's data */
 #define KIG_R2_PAUSE       0x8004A302
 #define KIG_R2_SHOWN       0x8004A348
@@ -299,6 +303,7 @@
 #define KIG_EU_TREES0      0x80065CF4
 #define KIG_EU_TREES1      0x80065D00
 #define KIG_EU_COLOURS_AT  0x8001CF8C
+#define KIG_EU_LINES_TABLE 0x8004F358
 /* the game's data */
 #define KIG_EU_PAUSE       0x8004A4A4
 #define KIG_EU_SHOWN       0x8004A4E8
