@@ -98,11 +98,13 @@ static const patch_manager_value_t kigold_fps_values_pal[] = {
    "The game decompresses each fighter's sprite again and again while " \
    "the fighter goes on showing the same one, cleans a CPU cache the " \
    "emulated console does not have, and unpacks what it loads with code " \
-   "that does more work than it needs. With this on a sprite is " \
-   "decompressed once and kept for as long as it is shown, the cache is " \
-   "left alone and loading is unpacked faster: much less work for the " \
-   "console's CPU, so it leaves fewer pictures out and loads are " \
-   "shorter. FPS Unlock does this too, at every setting."
+   "that does more work than it needs, and reads long runs of the " \
+   "cartridge waiting for the screen between parts. With this on a " \
+   "sprite is decompressed once and kept for as long as it is shown, the " \
+   "cache is left alone, loading is unpacked faster and read without " \
+   "those waits: much less work for the console's CPU, so it leaves " \
+   "fewer pictures out and loads are shorter. FPS Unlock does this too, " \
+   "at every setting."
 
 /* Reduce Audio Latency. The game's audio thread is the library's audio
  * manager: at a vertical blank it hands the DAC the buffer of sound it
@@ -154,6 +156,13 @@ static const patch_manager_value_t kigold_code_values[] = {
 #define KIG_WRITEBACK_DCACHE 0x80004610u
 #define KIG_JR_RA            0x03E00008u
 
+/* The boot code's read of a long run of the cartridge: 80 KB at a time,
+ * each waiting for a vertical blank first (the message it gets must be
+ * a vertical blank's), so that the bus is not held for longer than a
+ * picture. The emulated bus is not that slow: without the wait the
+ * parts follow each other at once, each still a DMA waited for. */
+#define KIG_READ             0x800007B4u
+
 #define KIGOLD(v, V, values, wball) \
 static const patch_manager_write_t kigold_##v##_cache_checks[] = { \
    {(wball) + 4, 0, 0x240A2000u},                    /* addiu $t2, $zero, 0x2000 */ \
@@ -174,6 +183,26 @@ static const patch_manager_part_t kigold_##v##_cache_part = { \
    NULL, 0, 0, 0, 0, 0, 0, \
    COUNT(kigold_##v##_cache_checks), \
    COUNT(kigold_##v##_cache_writes) \
+}; \
+static const patch_manager_write_t kigold_##v##_read_checks[] = { \
+   {KIG_READ, 0, 0x27BDFF88u},                       /* addiu $sp, -0x78 */ \
+   {KIG_READ + 0x4C, 0, 0x3C178001u},                /* lui $s7, 0x8001  */ \
+   {KIG_READ + 0x8C, 0, 0x3C140001u},                /* lui $s4, 1       */ \
+   {KIG_READ + 0xC0, 0, 0x15E10012u},                /* bne $t7, $at, .. */ \
+   {KIG_READ + 0xE8, 0, 0x0C000BC0u}                 /* jal osPiStartDma */ \
+}; \
+static const patch_manager_write_t kigold_##v##_read_writes[] = { \
+   /* jal osRecvMesg, the wait for a vertical blank */ \
+   {KIG_READ + 0xA0, 0x00000000u, 0x0C000C04u}, \
+   /* lh $t7, ($t6), the message's type: a vertical blank's, 1 */ \
+   {KIG_READ + 0xB4, 0x240F0001u, 0x85CF0000u} \
+}; \
+static const patch_manager_part_t kigold_##v##_read_part = { \
+   kigold_##v##_read_checks, \
+   kigold_##v##_read_writes, \
+   NULL, 0, 0, 0, 0, 0, 0, \
+   COUNT(kigold_##v##_read_checks), \
+   COUNT(kigold_##v##_read_writes) \
 }; \
 static const patch_manager_write_t kigold_##v##_fps_checks[] = { \
    {KIG_##V##_CHECK1_AT, 0, 0x28410002u},            /* slti $at, $v0, 2 */ \
@@ -330,11 +359,11 @@ static const patch_manager_part_t *const kigold_##v##_xpak_parts[] = { \
 }; \
 static const patch_manager_part_t *const kigold_##v##_fps_parts[] = { \
    &kigold_##v##_fps_part, &kigold_##v##_sprites_part, &kigold_##v##_cache_part, \
-   &kigold_##v##_inflate_part \
+   &kigold_##v##_inflate_part, &kigold_##v##_read_part \
 }; \
 static const patch_manager_part_t *const kigold_##v##_code_parts[] = { \
    &kigold_##v##_sprites_part, &kigold_##v##_cache_part, \
-   &kigold_##v##_inflate_part \
+   &kigold_##v##_inflate_part, &kigold_##v##_read_part \
 }; \
 static const patch_manager_patch_t kigold_##v##_patches[] = { \
    { \

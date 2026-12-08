@@ -301,6 +301,45 @@ fight (`te/sel.st`): the codes' instructions over the load 9.6 million
 against 7.5 million, and the fight's load, the frames without a picture,
 74 against 63.
 
+## Code Optimizations: the cartridge read without waiting for a vertical blank
+
+The boot code's read of a long run of the cartridge (0x800007B4, the
+same place on every cartridge: source, destination, length) reads it 80
+KiB (0x14000 bytes) at a time, and before each part waits on its own
+queue for the scheduler's vertical blank message (it first empties the
+queue, then takes one, and reads a part only if the message is a
+vertical blank's, type 1). Each part is then a DMA through the PI
+manager, waited for. A fight's load reads the two fighters' sprites so:
+about 1.5 MiB, 20 parts, 20 vertical blanks at the end of the load with
+nothing else to do. The boot and the screens between read with it too.
+
+The wait was the bus's: on the console 80 KiB take about as long as a
+picture to come from the cartridge, and the audio thread's own reads (2
+KiB at a time, through the same PI manager) get in between the parts. In
+the emulator a DMA is done long before a vertical blank. A fourth part
+of Code Optimizations (and of FPS Unlock) writes a nop over the wait
+(`jal osRecvMesg`, at +0xA0) and makes the message's type a 1 (`lh $t7,
+($t6)` at +0xB4 becomes `addiu $t7, $zero, 1`): the parts follow each
+other at once, each still a DMA the read waits for, and the audio
+thread's reads still get in between them. The queue fills with
+vertical blanks the read no longer takes; the scheduler gives up on a
+full queue without waiting. Checked, besides the words written: the
+function's first word, `lui $s7, 0x8001` before the queue's address
+(which differs by cartridge), the part's size and the call of
+osPiStartDma.
+
+Checked: from the screen before a fight (USA 1.0, the interpreter), the
+sound made is the same sample for sample up to the frame the shorter load
+ends (no gap in it with either, and the AI no more often dry than
+before), and the
+memory the sprites are read into is the same after it. The fight comes
+in that much earlier: the game's own sequence after a load (READY and
+what follows) begins the same number of frames after the load's last
+frame as before. The camera's sweep before READY is timed from before
+the load, so more of it is seen. A fight between the computer's fighters
+then goes its own way, as with any change of timing: the game reads
+Count.
+
 ## Not in between yet
 
 The bars and what else the game draws flat on the screen move at each
@@ -496,13 +535,19 @@ power on (two fights lost, continued, a third), on the recompiler:
 | | first fight | after it | second fight | after it | third fight |
 |---|---|---|---|---|---|
 | Off, Code Optimizations off | 80 | 67 | 80 | 67 | 80 |
-| Code Optimizations | 62 | 50 | 63 | 50 | 63 |
+| Code Optimizations | 37 | 46 | 37 | 46 | 37 |
 | Expansion Pak Enhancements | 70 | 47 | 39 | 47 | 39 |
-| Both (as they begin) | 63 | 47 | 35 | 47 | 35 |
+| Both (as they begin) | 38 | 43 | 11 | 43 | 11 |
+
+Code Optimizations here is the faster inflater and the read without the
+vertical blanks' waits; before the second it was 62, 50, 63, 50, 63, and
+both 63, 47, 35, 47, 35. The other cartridges, Code Optimizations off and
+on, the first fight and after it: USA 1.1 72 and 67 against 37 and 46,
+USA 1.2 80 and 67 against 44 and 46, Europe 64 and 56 against 30 and 38.
 
 From the screen before a Team Elimination match's fight, nothing kept
-yet: 74 off, 63 with Code Optimizations, 65 with Expansion Pak
-Enhancements, 65 with both. In the match, the fighter coming in after a
+yet, on the recompiler: 79 off, 43 with Code Optimizations, 70 with
+Expansion Pak Enhancements, 44 with both. In the match, the fighter coming in after a
 knockout inflates its things too (3 of them were already kept in the
 first two knockouts); that happens while the knocked-out one falls, with
 no load of its own to shorten.

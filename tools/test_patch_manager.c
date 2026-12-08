@@ -92,6 +92,14 @@ static void kigold_code(int there)
    W(0x80000FA8u) = there ? 0x3C1E8000u : 0;
    W(0x80000FACu) = there ? 0x27DE6630u : 0;
    W(0x800012E8u) = there ? 0x0C000C54u : 0;
+   /* the read of a long run of the cartridge, a vertical blank a part */
+   W(0x800007B4u) = there ? 0x27BDFF88u : 0;
+   W(0x80000800u) = there ? 0x3C178001u : 0;
+   W(0x80000840u) = there ? 0x3C140001u : 0;
+   W(0x80000854u) = there ? 0x0C000C04u : 0;
+   W(0x80000868u) = there ? 0x85CF0000u : 0;
+   W(0x80000874u) = there ? 0x15E10012u : 0;
+   W(0x8000089Cu) = there ? 0x0C000BC0u : 0;
 }
 
 #define T_JAL(a) (0x0C000000u | (((a) & 0x0FFFFFFFu) >> 2))
@@ -113,11 +121,13 @@ int main(void)
          && !strcmp(kig->pmg_patches[1].pmp_default, "enabled")
          && !strcmp(kig->pmg_patches[1].pmp_label, "Code Optimizations"),
          "FPS Unlock starts off, Code Optimizations on");
-   CHECK(kig && kig->pmg_patches[0].pmp_num_parts == 4 && kig->pmg_patches[1].pmp_num_parts == 3
+   CHECK(kig && kig->pmg_patches[0].pmp_num_parts == 5 && kig->pmg_patches[1].pmp_num_parts == 4
          && kig->pmg_patches[0].pmp_parts[1] == kig->pmg_patches[1].pmp_parts[0]
          && kig->pmg_patches[0].pmp_parts[2] == kig->pmg_patches[1].pmp_parts[1]
-         && kig->pmg_patches[0].pmp_parts[3] == kig->pmg_patches[1].pmp_parts[2],
-         "and the sprites decompressed once, the cache left alone and the faster inflater are parts of both");
+         && kig->pmg_patches[0].pmp_parts[3] == kig->pmg_patches[1].pmp_parts[2]
+         && kig->pmg_patches[0].pmp_parts[4] == kig->pmg_patches[1].pmp_parts[3],
+         "and the sprites decompressed once, the cache left alone, the faster inflater and the read "
+         "without waits are parts of both");
    CHECK(kig && kig->pmg_patches[3].pmp_num_parts == 2
          && kig->pmg_patches[3].pmp_parts[1] == kig->pmg_patches[1].pmp_parts[2]
          && kig->pmg_patches[3].pmp_parts[1]->pmt_min_words == 0,
@@ -415,6 +425,25 @@ int main(void)
             patch_manager_frame(ram, RAM_WORDS, code_written);
             for (k = 0; k < cp->pmt_num_writes; k++)
                CHECK(W(cp->pmt_writes[k].pmw_address) == cp->pmt_writes[k].pmw_original, "off: the game's own again");
+
+            /* the read of a long run without a vertical blank's wait */
+            cp = kg->pmg_patches[1].pmp_parts[3];
+            CHECK(cp->pmt_num_writes == 2 && !cp->pmt_code && cp->pmt_writes[0].pmw_address == 0x80000854u
+                  && cp->pmt_writes[0].pmw_value == 0 && cp->pmt_writes[1].pmw_value == 0x240F0001u,
+                  "the read: the wait taken out, the message read as a vertical blank's, words alone");
+            memset(ram, 0, sizeof(ram));
+            for (k = 0; k < cp->pmt_num_writes; k++)
+               W(cp->pmt_writes[k].pmw_address) = cp->pmt_writes[k].pmw_original;
+            patch_manager_select(p ? 0 : 1, p ? "60" : "enabled");
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(0x80000854u) == 0x0C000C04u, "the read not all there: nothing written");
+            for (k = 0; k < cp->pmt_num_checks; k++)
+               W(cp->pmt_checks[k].pmw_address) = cp->pmt_checks[k].pmw_original;
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(0x80000854u) == 0 && W(0x80000868u) == 0x240F0001u, "then both words");
+            patch_manager_select(p ? 0 : 1, NULL);
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(0x80000854u) == 0x0C000C04u && W(0x80000868u) == 0x85CF0000u, "off: the game's own again");
          }
       patch_manager_set_game(NULL);
       memset(ram, 0, sizeof(ram));
