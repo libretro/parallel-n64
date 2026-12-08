@@ -292,8 +292,47 @@ static const patch_manager_value_t sm64_code_values[] = {
 
 #define SM64_JR_RA 0x03E00008u
 
-#define SM64(v, shape, at, wball, invd, wbd) \
+/* Reduce Audio Latency. Each frame the audio thread makes the RSP's work
+ * for one buffer of sound and hands the DAC the buffer of two frames ago
+ * (create_next_audio_frame_task, "the sound that was generated two frames
+ * ago"): one frame for the task to reach the RSP at a vertical blank, one
+ * for the RSP to finish it. The emulated RSP runs a task as it is given,
+ * so a buffer is made a frame after its task was, at the vertical blank
+ * that starts it, and is there for the next frame's call: the patch hands
+ * the DAC the buffer of the frame before. The buffers are three; the
+ * index the game works out as (this one + 1) mod 3 becomes (this one + 2)
+ * mod 3. The sound is the game's own and comes 16.5 ms sooner (a buffer at
+ * 60 frames a second); as the game sizes each buffer by what the DAC still
+ * has to play, the buffers' sizes come in another order. */
+#define SM64_AUDIO_INFO \
+   "The game hands its sound to the console's audio output two frames " \
+   "after making it, as the console's RSP needed the time. The emulated " \
+   "RSP does not, and with this on the sound is handed over one frame " \
+   "after it is made: sound comes a frame (about 17 ms) sooner."
+
+static const patch_manager_value_t sm64_audio_values[] = {
+   {"enabled", "ON", 0, 0, 0}
+};
+
+#define SM64(v, shape, at, wball, invd, wbd, aud, audword, audbefore, audnext, audnextword) \
 shape(v, at) \
+static const patch_manager_write_t sm64_##v##_audio_checks[] = { \
+   {(aud) - 4, 0, (audbefore)}, \
+   {(aud) + (audnext), 0, (audnextword)}   /* the div by 3 */ \
+}; \
+static const patch_manager_write_t sm64_##v##_audio_writes[] = { \
+   {(aud), (audword) + 1, (audword)}       /* addiu ..., 1 -> 2 */ \
+}; \
+static const patch_manager_part_t sm64_##v##_audio_part = { \
+   sm64_##v##_audio_checks, \
+   sm64_##v##_audio_writes, \
+   NULL, 0, 0, 0, 0, 0, 0, \
+   COUNT(sm64_##v##_audio_checks), \
+   COUNT(sm64_##v##_audio_writes) \
+}; \
+static const patch_manager_part_t *const sm64_##v##_audio_parts[] = { \
+   &sm64_##v##_audio_part \
+}; \
 static const patch_manager_part_t sm64_##v##_lod_part = { \
    sm64_##v##_lod_checks, \
    sm64_##v##_lod_writes, \
@@ -347,14 +386,32 @@ static const patch_manager_patch_t sm64_##v##_patches[] = { \
       sm64_##v##_code_parts, \
       COUNT(sm64_code_values), \
       COUNT(sm64_##v##_code_parts) \
+   }, \
+   { \
+      "parallel-n64-patch-sm64-audio", \
+      "Reduce Audio Latency", \
+      SM64_AUDIO_INFO, \
+      sm64_audio_values, \
+      NULL, \
+      sm64_##v##_audio_parts, \
+      COUNT(sm64_audio_values), \
+      COUNT(sm64_##v##_audio_parts) \
    } \
 };
 
-SM64(us, SM64_O0, 0x8027BE20u, 0x80322F40u, 0x803243B0u, 0x80325D20u)
-SM64(jp, SM64_O0, 0x8027B870u, 0x80322010u, 0x80323480u, 0x80324DF0u)
-SM64(eu, SM64_O2, 0x8026C180u, 0x802EF610u, 0x802F1120u, 0x802F41F0u)
-SM64(sh, SM64_O2, 0x802746BCu, 0x80301390u, 0x80303690u, 0x80306740u)
-SM64(ln, SM64_O2, 0x8026FF34u, 0x802F71E0u, 0x802F8750u, 0x802FA0C0u)
+/* the audio word: addiu $t4, $t8, 1 after sw $t4, ($v1) (USA, Japan,
+ * LodgeNet); addiu $t9, $t7, 1 after mfhi $t7 (Europe); addiu $t3, $t9, 1
+ * after mfhi $t9 (Shindou) */
+SM64(us, SM64_O0, 0x8027BE20u, 0x80322F40u, 0x803243B0u, 0x80325D20u,
+      0x8031E828u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au)
+SM64(jp, SM64_O0, 0x8027B870u, 0x80322010u, 0x80323480u, 0x80324DF0u,
+      0x8031D994u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au)
+SM64(eu, SM64_O2, 0x8026C180u, 0x802EF610u, 0x802F1120u, 0x802F41F0u,
+      0x802ED88Cu, 0x25F90001u, 0x00007810u, 8, 0x0324001Au)
+SM64(sh, SM64_O2, 0x802746BCu, 0x80301390u, 0x80303690u, 0x80306740u,
+      0x802F5B64u, 0x272B0001u, 0x0000C810u, 8, 0x0163001Au)
+SM64(ln, SM64_O2, 0x8026FF34u, 0x802F71E0u, 0x802F8750u, 0x802FA0C0u,
+      0x802F2B08u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au)
 
 /* ---------------------------------------------------------------------- */
 

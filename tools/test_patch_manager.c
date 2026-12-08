@@ -408,11 +408,12 @@ int main(void)
       {
          const patch_manager_game_t *sm = patch_manager_find(sm64_carts[c].c1, sm64_carts[c].c2);
          const patch_manager_write_t *checks;
-         CHECK(sm && sm->pmg_num_patches == 2 && !sm->pmg_patches[0].pmp_default
+         CHECK(sm && sm->pmg_num_patches == 3 && !sm->pmg_patches[0].pmp_default
+               && !sm->pmg_patches[2].pmp_default && !strcmp(sm->pmg_patches[2].pmp_label, "Reduce Audio Latency")
                && !strcmp(sm->pmg_patches[0].pmp_label, "Graphics Enhancements")
                && sm->pmg_patches[1].pmp_default && !strcmp(sm->pmg_patches[1].pmp_default, "enabled")
                && !strcmp(sm->pmg_patches[1].pmp_label, "Code Optimizations"),
-               "each Super Mario 64 cartridge is known, Graphics Enhancements off to start, Code Optimizations on");
+               "each Super Mario 64 cartridge is known, Graphics Enhancements and Reduce Audio Latency off to start, Code Optimizations on");
          if (!sm)
             continue;
          checks = sm->pmg_patches[0].pmp_parts[0]->pmt_checks;
@@ -448,6 +449,22 @@ int main(void)
             patch_manager_frame(ram, RAM_WORDS, code_written);
             for (k = 0; k < cp->pmt_num_writes; k++)
                CHECK(W(cp->pmt_writes[k].pmw_address) == cp->pmt_writes[k].pmw_original, "off: the game's own again");
+         }
+         {
+            /* Reduce Audio Latency: the buffer index's +1 becomes +2 */
+            const patch_manager_part_t *ap = sm->pmg_patches[2].pmp_parts[0];
+            uint32_t a = ap->pmt_writes[0].pmw_address;
+            unsigned k;
+            for (k = 0; k < ap->pmt_num_checks; k++)
+               W(ap->pmt_checks[k].pmw_address) = ap->pmt_checks[k].pmw_original;
+            W(a) = ap->pmt_writes[0].pmw_original;
+            CHECK((W(a) & 0xFFFFu) == 1 && (W(a) >> 26) == 9, "an addiu of 1");
+            patch_manager_select(2, "enabled");
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(a) == ap->pmt_writes[0].pmw_original + 1, "on: of 2");
+            patch_manager_select(2, NULL);
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(a) == ap->pmt_writes[0].pmw_original, "off: of 1 again");
          }
       }
       patch_manager_set_game(NULL);

@@ -1,9 +1,10 @@
 # Super Mario 64: Patch Manager
 
-Two options for the USA, Japan, Europe, Japan Shindou Edition and USA
+Three options for the USA, Japan, Europe, Japan Shindou Edition and USA
 LodgeNet cartridges: Graphics Enhancements (`parallel-n64-patch-sm64-gfx`,
 off to begin with) and Code Optimizations (`parallel-n64-patch-sm64-code`,
-on to begin with).
+on to begin with) and Reduce Audio Latency
+(`parallel-n64-patch-sm64-audio`, off to begin with).
 
 # Graphics Enhancements
 
@@ -102,3 +103,51 @@ frames (`0x8032D5D4`) is 1054 against 1032 after 2400 vertical blanks and
 the pictures at a given vertical blank are not the ones of the option
 off; the title's Mario head, which moves by the time that passes, moves
 differently. Not tested on hardware.
+
+# Reduce Audio Latency
+
+## What the game does
+
+Each frame the audio thread (`create_next_audio_frame_task`) makes the
+RSP's work for one buffer of sound, of the frame's length, and hands the
+console's audio output (the AI) the buffer made two frames before: one
+frame for the task to reach the RSP at a vertical blank, one for the RSP
+to finish it. The buffers are three, and the index of the one handed
+over is worked out as (this frame's + 1) mod 3. The AI is one buffer
+deep: when the game hands it a buffer, one is playing (measured at every
+hand-over, USA and Killer Instinct Gold alike).
+
+## The patch
+
+The emulated RSP runs a task as it is started, so the buffer a frame's
+task makes is there at the vertical blank that starts it, a frame before
+the game hands it over. The index becomes (this frame's + 2) mod 3: the
+buffer of the frame before.
+
+| Cartridge | Address | Game's word | Patched |
+|---|---|---|---|
+| USA | `0x8031E828` | `addiu $t4, $t8, 1` | `addiu $t4, $t8, 2` |
+| Japan | `0x8031D994` | `addiu $t4, $t8, 1` | `addiu $t4, $t8, 2` |
+| Europe | `0x802ED88C` | `addiu $t9, $t7, 1` | `addiu $t9, $t7, 2` |
+| Japan (Shindou) | `0x802F5B64` | `addiu $t3, $t9, 1` | `addiu $t3, $t9, 2` |
+| USA (LodgeNet) | `0x802F2B08` | `addiu $t4, $t8, 1` | `addiu $t4, $t8, 2` |
+
+## Measured
+
+- Each cartridge, 1800 frames from power on, the sound with the option
+  off against on: the same sound a frame sooner (544 samples at 32 kHz,
+  16.5 ms; Europe 640, a frame at 50). The game sizes each buffer by what
+  the AI still has to play, so the buffers' sizes come in another order
+  and notes start up to 32 samples (1 ms) from where they did: in 1024
+  sample windows the median correlation is 0.99.
+- A buffer handed over before the RSP made it this time round would be
+  the one it made three frames before. The trace build stamps every write
+  the RSP makes to memory and every hand-over: no buffer was handed over
+  without having been made since it was last handed over, in Castle
+  Grounds (900 frames, interpreter and recompiler) or from power on
+  (1800 frames).
+- Handing over the buffer of this very frame (+3) is not the game's sound
+  (5% of samples as they were): the RSP has not made it yet.
+
+What the frontend buffers comes after this and is its own setting. Not
+tested on hardware.
