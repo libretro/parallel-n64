@@ -41,6 +41,8 @@
  * and the tick's first word. */
 #include "kigold/kig_versions.h"
 #include "kigold/kig_fps_code.h"
+#include "sm64/sm64_versions.h"
+#include "sm64/sm64_xpak_code.h"
 
 /* The code's setting is vertical blanks for each 60 of the console's own.
  * At one and a half times the rate every other tick has the loop go
@@ -426,8 +428,54 @@ static const patch_manager_value_t sm64_audio_values[] = {
    {"enabled", "ON", 0, 0, 0}
 };
 
-#define SM64(v, shape, at, wball, invd, wbd, aud, audword, audbefore, audnext, audnextword) \
+/* Expansion Pak Enhancements. A level is loaded in segments, most of them
+ * compressed in the cartridge; going into a level again decompresses the
+ * same segments again. sm64/sm64_xpak.c keeps each decompressed segment
+ * in the 4 MiB the Expansion Pak adds, which the game never uses, and
+ * copies it where the game decompresses it again; the cartridge's read is
+ * the game's own. With no Expansion Pak the part is out (Auto). */
+#define SM64_XPAK_INFO \
+   "Uses the Expansion Pak's memory, which the game leaves unused, where " \
+   "it saves work without changing what the game does. Each part of a " \
+   "level the game decompresses is kept there and copied back when the " \
+   "level is loaded again: levels visited before load a little faster. " \
+   "Auto: on when the Expansion Pak is enabled, off without it."
+
+static const patch_manager_value_t sm64_xpak_values[] = {
+   {"auto", "Auto", 0, 0, 0}
+};
+
+#define SM64(v, V, shape, at, wball, invd, wbd, aud, audword, audbefore, audnext, audnextword, dma0, dma1, dec0, dec1) \
 shape(v, at) \
+static const patch_manager_write_t sm64_##v##_xpak_checks[] = { \
+   {SM64_##V##_DMA, 0, (dma0)},         /* dma_read's first two words */ \
+   {SM64_##V##_DMA + 4, 0, (dma1)}, \
+   {SM64_##V##_DECOMPRESS, 0, (dec0)},  /* decompress's */ \
+   {SM64_##V##_DECOMPRESS + 4, 0, (dec1)} \
+}; \
+static const patch_manager_write_t sm64_##v##_xpak_writes[] = { \
+   {SM64_##V##_DMA_AT1, JAL(SM64_XPAK_DMA), JAL(SM64_##V##_DMA)}, \
+   {SM64_##V##_DMA_AT2, JAL(SM64_XPAK_DMA), JAL(SM64_##V##_DMA)}, \
+   {SM64_##V##_DECOMPRESS_AT1, JAL(SM64_XPAK_DECOMPRESS), JAL(SM64_##V##_DECOMPRESS)}, \
+   {SM64_##V##_DECOMPRESS_AT2, JAL(SM64_XPAK_DECOMPRESS), JAL(SM64_##V##_DECOMPRESS)} \
+}; \
+static const patch_manager_part_t sm64_##v##_xpak_part = { \
+   sm64_##v##_xpak_checks, \
+   sm64_##v##_xpak_writes, \
+   sm64_xpak_code_##v, \
+   SM64_XPAK_CODE, \
+   SM64_XPAK_STATE, \
+   0, \
+   0, \
+   COUNT(sm64_xpak_code_##v), \
+   SM64_XPAK_STATE_WORDS, \
+   COUNT(sm64_##v##_xpak_checks), \
+   COUNT(sm64_##v##_xpak_writes), \
+   0x200000u \
+}; \
+static const patch_manager_part_t *const sm64_##v##_xpak_parts[] = { \
+   &sm64_##v##_xpak_part \
+}; \
 static const patch_manager_write_t sm64_##v##_audio_checks[] = { \
    {(aud) - 4, 0, (audbefore)}, \
    {(aud) + (audnext), 0, (audnextword)}   /* the div by 3 */ \
@@ -508,22 +556,37 @@ static const patch_manager_patch_t sm64_##v##_patches[] = { \
       sm64_##v##_audio_parts, \
       COUNT(sm64_audio_values), \
       COUNT(sm64_##v##_audio_parts) \
+   }, \
+   { \
+      "parallel-n64-patch-sm64-xpak", \
+      "Expansion Pak Enhancements", \
+      SM64_XPAK_INFO, \
+      sm64_xpak_values, \
+      "auto", \
+      sm64_##v##_xpak_parts, \
+      COUNT(sm64_xpak_values), \
+      COUNT(sm64_##v##_xpak_parts) \
    } \
 };
 
 /* the audio word: addiu $t4, $t8, 1 after sw $t4, ($v1) (USA, Japan,
  * LodgeNet); addiu $t9, $t7, 1 after mfhi $t7 (Europe); addiu $t3, $t9, 1
  * after mfhi $t9 (Shindou) */
-SM64(us, SM64_O0, 0x8027BE20u, 0x80322F40u, 0x803243B0u, 0x80325D20u,
-      0x8031E828u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au)
-SM64(jp, SM64_O0, 0x8027B870u, 0x80322010u, 0x80323480u, 0x80324DF0u,
-      0x8031D994u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au)
-SM64(eu, SM64_O2, 0x8026C180u, 0x802EF610u, 0x802F1120u, 0x802F41F0u,
-      0x802ED88Cu, 0x25F90001u, 0x00007810u, 8, 0x0324001Au)
-SM64(sh, SM64_O2, 0x802746BCu, 0x80301390u, 0x80303690u, 0x80306740u,
-      0x802F5B64u, 0x272B0001u, 0x0000C810u, 8, 0x0163001Au)
-SM64(ln, SM64_O2, 0x8026FF34u, 0x802F71E0u, 0x802F8750u, 0x802FA0C0u,
-      0x802F2B08u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au)
+SM64(us, US, SM64_O0, 0x8027BE20u, 0x80322F40u, 0x803243B0u, 0x80325D20u,
+      0x8031E828u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au,
+      0x27BDFFD0u, 0xAFBF0024u, 0x8C980004u, 0x8C870008u)
+SM64(jp, JP, SM64_O0, 0x8027B870u, 0x80322010u, 0x80323480u, 0x80324DF0u,
+      0x8031D994u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au,
+      0x27BDFFD0u, 0xAFBF0024u, 0x8C980004u, 0x8C870008u)
+SM64(eu, EU, SM64_O2, 0x8026C180u, 0x802EF610u, 0x802F1120u, 0x802F41F0u,
+      0x802ED88Cu, 0x25F90001u, 0x00007810u, 8, 0x0324001Au,
+      0x27BDFFB8u, 0xAFB00028u, 0x8C870008u, 0x8C99000Cu)
+SM64(sh, SH, SM64_O2, 0x802746BCu, 0x80301390u, 0x80303690u, 0x80306740u,
+      0x802F5B64u, 0x272B0001u, 0x0000C810u, 8, 0x0163001Au,
+      0x27BDFFB8u, 0xAFB00028u, 0x8C870008u, 0x8C99000Cu)
+SM64(ln, LN, SM64_O2, 0x8026FF34u, 0x802F71E0u, 0x802F8750u, 0x802FA0C0u,
+      0x802F2B08u, 0x270C0001u, 0xAC6C0000u, 4, 0x0182001Au,
+      0x27BDFFB8u, 0xAFB00028u, 0x8C870008u, 0x8C99000Cu)
 
 /* ---------------------------------------------------------------------- */
 

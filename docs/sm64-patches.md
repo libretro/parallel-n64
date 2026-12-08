@@ -1,10 +1,11 @@
 # Super Mario 64: Patch Manager
 
-Three options for the USA, Japan, Europe, Japan Shindou Edition and USA
+Four options for the USA, Japan, Europe, Japan Shindou Edition and USA
 LodgeNet cartridges: Graphics Enhancements (`parallel-n64-patch-sm64-gfx`,
-off to begin with) and Code Optimizations (`parallel-n64-patch-sm64-code`,
-on to begin with) and Reduce Audio Latency
-(`parallel-n64-patch-sm64-audio`, off to begin with).
+off to begin with), Code Optimizations (`parallel-n64-patch-sm64-code`,
+on to begin with), Reduce Audio Latency
+(`parallel-n64-patch-sm64-audio`, off to begin with) and Expansion Pak
+Enhancements (`parallel-n64-patch-sm64-xpak`, Auto to begin with).
 
 # Graphics Enhancements
 
@@ -151,3 +152,47 @@ buffer of the frame before.
 
 What the frontend buffers comes after this and is its own setting. Not
 tested on hardware.
+
+# Expansion Pak Enhancements
+
+## What the game does
+
+A level, the title or a demo loads its data from the cartridge with
+`dma_read` and unpacks what is packed (MIO0) with `decompress`, into the
+4 MiB every console has. Going back to a level it has left, it reads and
+unpacks the same data again. With the Pak enabled, the game writes
+nothing above 4 MiB but the boot's size test (`0x80400000`,
+`0x80600000`).
+
+## The patch
+
+Two calls are sent to code of the patch's at `0x80401100`, after the
+game's own: the `dma_read` that reads a packed block, which notes the
+cartridge range read and where it went, and the `decompress` of that
+block, which looks for the range and the unpacked size among what it
+kept. Found, the unpacked data is copied from the store (`0x80410000` up
+to 8 MiB); not found, the game's `decompress` runs and what it made is
+kept, the oldest given up when the store or the list (128) is full. The
+cartridge is read as before, so the data in memory is the game's.
+
+| Cartridge | `dma_read` | `decompress` | Calls sent |
+|---|---|---|---|
+| USA | `0x80278504` | `0x8027F4E0` | `0x8027883C`, `0x80278918`, `0x80278868`, `0x80278928` |
+| Japan | `0x80277F54` | `0x8027EF30` | `0x8027828C`, `0x80278368`, `0x802782B8`, `0x80278378` |
+| Europe | `0x80269758` | `0x8026ED60` | `0x802699E4`, `0x80269A78`, `0x80269A08`, `0x80269A88` |
+| Japan (Shindou) | `0x80271CB8` | `0x802772A0` | `0x80271F44`, `0x80271FD8`, `0x80271F68`, `0x80271FE8` |
+| USA (LodgeNet) | `0x8026D568` | `0x80272B10` | `0x8026D7F4`, `0x8026D888`, `0x8026D818`, `0x8026D898` |
+
+The option is Auto (on when the Pak is enabled) or OFF; without the Pak
+the patch is out. It does not need Code Optimizations.
+
+## Measured
+
+- A build that, at every block found, also runs the game's `decompress`
+  over the copy and compares: each cartridge from power on through the
+  attract cycle (9000 frames), 4 to 10 blocks found, none different.
+- A `decompress` is about 1.1 million instructions, some 12 ms of the
+  console's CPU; a block found saves that, on a load the game shows a
+  black screen for. Small: a load is shorter by under a frame per block.
+
+Not tested on hardware.

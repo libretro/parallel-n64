@@ -9,6 +9,7 @@
 #include "patch_manager/patch_manager.h"
 #include "device/rcp/vi/vi_pace.h"
 #include "patch_manager/kigold/kig_fps_code.h"
+#include "patch_manager/sm64/sm64_xpak_code.h"
 
 static int failures;
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL (line %d): %s\n", __LINE__, what); failures++; } } while (0)
@@ -491,6 +492,48 @@ int main(void)
       memset(ram, 0, sizeof(ram));
    }
 
+   /* ---- Super Mario 64: Expansion Pak Enhancements ---- */
+   {
+      static const uint32_t sm64_crc[5][2] = {
+         {0x635A2BFFu, 0x8B022326u}, {0x4EAA3D0Eu, 0x74757C24u}, {0xA03CF036u, 0xBCC1C5D2u},
+         {0xD6FBA4A8u, 0x6326AA2Cu}, {0x81300A19u, 0xFFA52CB7u}
+      };
+      unsigned c;
+      for (c = 0; c < 5; c++)
+      {
+         const patch_manager_game_t *sg = patch_manager_find(sm64_crc[c][0], sm64_crc[c][1]);
+         const patch_manager_part_t *xp;
+         unsigned k;
+         if (!sg)
+            continue;
+         xp = sg->pmg_patches[3].pmp_parts[0];
+         memset(ram, 0, sizeof(ram));
+         for (k = 0; k < xp->pmt_num_checks; k++)
+            W(xp->pmt_checks[k].pmw_address) = xp->pmt_checks[k].pmw_original;
+         for (k = 0; k < xp->pmt_num_writes; k++)
+            W(xp->pmt_writes[k].pmw_address) = xp->pmt_writes[k].pmw_original;
+         patch_manager_set_game(sg);
+         patch_manager_select(1, NULL);
+         patch_manager_select(3, "auto");
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         CHECK(W(xp->pmt_writes[0].pmw_address) == xp->pmt_writes[0].pmw_original && W(SM64_XPAK_CODE) == 0,
+               "Super Mario 64, Auto without the Expansion Pak: nothing written");
+         patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+         CHECK(xp->pmt_num_writes == 4 && W(xp->pmt_writes[0].pmw_address) == T_JAL(SM64_XPAK_DMA)
+               && W(xp->pmt_writes[2].pmw_address) == T_JAL(SM64_XPAK_DECOMPRESS),
+               "with it: the two reads and the two decompressions lead to the segments kept");
+         CHECK(W(SM64_XPAK_CODE) == xp->pmt_code[0] && SM64_XPAK_END <= SM64_XPAK_STATE
+               && SM64_XPAK_STATE + 4 * SM64_XPAK_STATE_WORDS <= 0x80410000u,
+               "its code and its list in the Expansion Pak's memory, below the store");
+         patch_manager_select(3, NULL);
+         patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+         for (k = 0; k < xp->pmt_num_writes; k++)
+            CHECK(W(xp->pmt_writes[k].pmw_address) == xp->pmt_writes[k].pmw_original, "off: the game's own again");
+      }
+      patch_manager_set_game(NULL);
+      memset(ram, 0, sizeof(ram));
+   }
+
    /* ---- Super Mario 64: Graphics Enhancements ---- */
    {
       static const struct { uint32_t c1, c2, at, check, value, original; } sm64_carts[] = {
@@ -505,7 +548,9 @@ int main(void)
       {
          const patch_manager_game_t *sm = patch_manager_find(sm64_carts[c].c1, sm64_carts[c].c2);
          const patch_manager_write_t *checks;
-         CHECK(sm && sm->pmg_num_patches == 3 && !sm->pmg_patches[0].pmp_default
+         CHECK(sm && sm->pmg_num_patches == 4 && !sm->pmg_patches[0].pmp_default
+               && sm->pmg_patches[3].pmp_default && !strcmp(sm->pmg_patches[3].pmp_default, "auto")
+               && sm->pmg_patches[3].pmp_parts[0]->pmt_min_words == 0x200000u
                && !sm->pmg_patches[2].pmp_default && !strcmp(sm->pmg_patches[2].pmp_label, "Reduce Audio Latency")
                && !strcmp(sm->pmg_patches[0].pmp_label, "Graphics Enhancements")
                && sm->pmg_patches[1].pmp_default && !strcmp(sm->pmg_patches[1].pmp_default, "enabled")
