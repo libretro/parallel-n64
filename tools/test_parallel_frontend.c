@@ -85,6 +85,9 @@ int retro_return(bool just_flipping)
 }
 
 static unsigned dlists;
+/* the core's (pi_controller.c): the plugin's check before a cartridge DMA */
+void (*pi_dma_rdram_write_hook)(uint32_t dram_addr, uint32_t length);
+
 void parallel_hle_process_dlist(void)
 {
 	dlists++;
@@ -483,6 +486,24 @@ int main(void)
 		*gfx_info.DPC_CURRENT_REG = 0x1008;
 		parallelProcessRDPList();
 		CHECK(timeline_waits == 1 && interrupts_checked == 2, "not waited for unless synchronous");
+
+		/* not synchronous: a 320x240 16-bit image at 0x100000, drawn */
+		w[0] = 0x3f000000u | (2u << 19) | 319u; w[1] = 0x100000;
+		w[2] = 0x2d000000u; w[3] = 240u << 2;
+		memcpy(rdram + 0x1100, w, sizeof(w));
+		w[0] = 0x29000000u; w[1] = 0;
+		memcpy(rdram + 0x1110, w, 2 * sizeof(w[0]));
+		*gfx_info.DPC_CURRENT_REG = 0x1100;
+		*gfx_info.DPC_END_REG = 0x1118;
+		parallelProcessRDPList();
+		CHECK(pi_dma_rdram_write_hook != NULL, "the core asks before a cartridge DMA");
+		pi_dma_rdram_write_hook(0x100000 + 320 * 2 * 240, 0x1000);
+		CHECK(timeline_waits == 1, "a DMA after the image: no wait");
+		pi_dma_rdram_write_hook(0x100000 + 0x8000, 0x100);
+		CHECK(timeline_waits == 2, "a DMA into the image drawn: the device waited for first");
+		pi_dma_rdram_write_hook(0x100000 + 0x8000, 0x100);
+		CHECK(timeline_waits == 2, "and not again for what it has already written");
+		parallel_set_synchronous_rdp(true);
 	}
 	parallelProcessDList();
 	CHECK(dlists == 1, "a display list to the HLE emitter");
@@ -542,6 +563,7 @@ int main(void)
 
 	/* close */
 	parallel_deinit();
+	CHECK(pi_dma_rdram_write_hook == NULL, "nothing asked once closed");
 	CHECK(live_images == 0, "every image let go");
 	CHECK(files_saved == 1 && devices_freed == 1 && contexts_destroyed >= 1, "the files saved, the device freed");
 	CHECK(owned_destroyed == 0, "the device left to the frontend, whose it is");
