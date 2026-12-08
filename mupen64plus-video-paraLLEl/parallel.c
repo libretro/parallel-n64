@@ -49,6 +49,7 @@
 #include "command_ops.h"
 #include "pipeline_cache.h"
 #include "rdp_processor.h"
+#include "device/rcp/pi/pi_controller.h"
 
 extern retro_log_printf_t log_cb;
 extern retro_environment_t environ_cb;
@@ -118,6 +119,22 @@ static bool native_tex_rect = true;
 static bool super_sampled_read_back;
 static bool super_sampled_dither;
 static bool synchronous = true;
+
+/* Not synchronous, the RDP's full sync is answered at once, while the
+ * device writes the images into RDRAM later. A game that has had its
+ * answer may load over an image straight away (a framebuffer taken for
+ * what it loads, or what it unpacks there), and the device's late
+ * writes land on what was loaded. The images drawn since the device was
+ * last waited for, as ranges of RDRAM: a cartridge DMA into one of them
+ * waits for the device first (parallel_async_dma). */
+#define PARALLEL_ASYNC_RANGES 8
+static uint32_t parallel_async_lo[PARALLEL_ASYNC_RANGES];
+static uint32_t parallel_async_hi[PARALLEL_ASYNC_RANGES];
+static unsigned parallel_async_ranges;
+/* the images the commands draw: color, depth, the bytes of a color row,
+ * the rows the scissor lets through */
+static uint32_t parallel_async_color, parallel_async_depth;
+static uint32_t parallel_async_row, parallel_async_rows = 1024;
 static bool divot_filter = true;
 static bool gamma_dither = true;
 static bool vi_aa = true;
@@ -175,9 +192,92 @@ static uint32_t quirks(void)
 }
 
 /* ---- the command list ---- */
+/* [@lo, @hi) among the images drawn: next to one with the same start,
+ * else in a free slot, else all made one */
+static void parallel_async_add(uint32_t lo, uint32_t hi)
+{
+	unsigned i;
+	for (i = 0; i < parallel_async_ranges; i++)
+		if (parallel_async_lo[i] == lo)
+		{
+			if (hi > parallel_async_hi[i])
+				parallel_async_hi[i] = hi;
+			return;
+		}
+	if (parallel_async_ranges < PARALLEL_ASYNC_RANGES)
+	{
+		parallel_async_lo[parallel_async_ranges] = lo;
+		parallel_async_hi[parallel_async_ranges] = hi;
+		parallel_async_ranges++;
+		return;
+	}
+	for (i = 1; i < PARALLEL_ASYNC_RANGES; i++)
+	{
+		if (parallel_async_lo[i] < lo)
+			lo = parallel_async_lo[i];
+		if (parallel_async_hi[i] > hi)
+			hi = parallel_async_hi[i];
+	}
+	if (parallel_async_lo[0] < lo)
+		lo = parallel_async_lo[0];
+	if (parallel_async_hi[0] > hi)
+		hi = parallel_async_hi[0];
+	parallel_async_lo[0] = lo;
+	parallel_async_hi[0] = hi;
+	parallel_async_ranges = 1;
+}
+
+/* The images the commands so far draw into, among those drawn */
+static void parallel_async_note(void)
+{
+	const uint32_t bytes = parallel_async_row * parallel_async_rows;
+	if (parallel_async_row && parallel_async_color)
+		parallel_async_add(parallel_async_color, parallel_async_color + bytes);
+	/* depth: 16 bits a pixel, the color image's width */
+	if (parallel_async_row && parallel_async_depth)
+		parallel_async_add(parallel_async_depth, parallel_async_depth + bytes);
+}
+
+/* A cartridge DMA of @length bytes to RDRAM at @addr (pi_controller.c):
+ * into an image the device may still be writing, the device first */
+static void parallel_async_dma(uint32_t addr, uint32_t length)
+{
+	unsigned i;
+	const uint32_t end = addr + length;
+	for (i = 0; i < parallel_async_ranges; i++)
+		if (addr < parallel_async_hi[i] && end > parallel_async_lo[i])
+		{
+			if (have_processor)
+				rdp_processor_wait_for_timeline(&processor, rdp_processor_signal_timeline(&processor));
+			parallel_async_ranges = 0;
+			return;
+		}
+}
+
 static void intake_enqueue(void *user, unsigned num_words, const uint32_t *words)
 {
 	(void)user;
+	if (!synchronous)
+	{
+		switch ((words[0] >> 24) & 63)
+		{
+			case 0x3f: /* set color image */
+				parallel_async_note();
+				parallel_async_color = words[1] & 0xffffff;
+				/* width times the bytes of a pixel: 4, 8, 16 or 32 bits */
+				parallel_async_row = ((((words[0] & 0x3ff) + 1) << ((words[0] >> 19) & 3)) + 1) >> 1;
+				break;
+			case 0x3e: /* set depth image */
+				parallel_async_note();
+				parallel_async_depth = words[1] & 0xffffff;
+				break;
+			case 0x2d: /* set scissor: the lower edge, 10.2 */
+				parallel_async_rows = ((words[1] & 0xfff) + 3) >> 2;
+				break;
+			default:
+				break;
+		}
+	}
 	if (have_processor)
 		rdp_processor_enqueue(&processor, num_words, words);
 }
@@ -188,6 +288,8 @@ static void intake_sync_full(void *user)
 	/* (a synchronous RDP waits for it) */
 	if (synchronous && have_processor)
 		rdp_processor_wait_for_timeline(&processor, rdp_processor_signal_timeline(&processor));
+	else
+		parallel_async_note();
 	*gfx_info.MI_INTR_REG |= DP_INTERRUPT;
 	gfx_info.CheckInterrupts();
 }
@@ -482,11 +584,15 @@ bool parallel_init(const struct retro_hw_render_interface_vulkan *iface)
 	frame_width = 0;
 	frame_height = 0;
 	device_supported = true;
+	parallel_async_ranges = 0;
+	pi_dma_rdram_write_hook = parallel_async_dma;
 	return true;
 }
 
 void parallel_deinit(void)
 {
+	pi_dma_rdram_write_hook = NULL;
+	parallel_async_ranges = 0;
 	device_supported = false;
 	set_num_sync_frames(0);
 	upscaler_iface = NULL;

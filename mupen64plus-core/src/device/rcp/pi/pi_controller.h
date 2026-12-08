@@ -74,6 +74,11 @@ struct pi_dma_handler
  * the joybus command list; 0 (default): the fixed per-handler durations */
 extern int g_dma_bus_timing;
 
+/* Called before a cartridge DMA writes @length bytes of RDRAM at
+ * @dram_addr; NULL: none. The graphics plugin's, for an RDP whose writes
+ * to RDRAM may land after the game has been told they are done. */
+extern void (*pi_dma_rdram_write_hook)(uint32_t dram_addr, uint32_t length);
+
 /* PI DMA duration in count cycles from the domain's latency, pulse width,
  * release and page size registers, counting page crossings and 128-byte
  * buffer flushes */

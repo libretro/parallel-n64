@@ -64,6 +64,7 @@ static uint32_t pi_dram_span(const struct pi_controller* pi,
 }
 
 int g_dma_bus_timing = 0;
+void (*pi_dma_rdram_write_hook)(uint32_t dram_addr, uint32_t length) = NULL;
 
 unsigned int pi_dma_duration(const uint32_t* regs, uint32_t cart_addr, uint32_t length)
 {
@@ -191,6 +192,8 @@ static void dma_pi_write(struct pi_controller* pi)
     }
 
     span   = pi_dram_span(pi, dram_addr, length);
+    if (pi_dma_rdram_write_hook != NULL && span != 0)
+        pi_dma_rdram_write_hook(dram_addr, span);
     cycles = handler->dma_write(opaque, dram, dram_addr, cart_addr, span);
     if (g_dma_bus_timing)
         cycles = pi_dma_duration(pi->regs, cart_addr, length);
