@@ -349,6 +349,44 @@ int main(void)
             "the longest transfer does not wrap");
    }
 
+   /* ---- Super Mario 64: Graphics Enhancements ---- */
+   {
+      static const struct { uint32_t c1, c2, at, check, value, original; } sm64_carts[] = {
+         {0x635A2BFFu, 0x8B022326u, 0x8027BE20u, 0x8728001Cu, 0x00004825u, 0x00084823u}, /* USA */
+         {0x4EAA3D0Eu, 0x74757C24u, 0x8027B870u, 0x8728001Cu, 0x00004825u, 0x00084823u}, /* Japan */
+         {0xA03CF036u, 0xBCC1C5D2u, 0x8026C180u, 0x8443001Cu, 0x00001825u, 0x00031823u}, /* Europe */
+         {0xD6FBA4A8u, 0x6326AA2Cu, 0x802746BCu, 0x8443001Cu, 0x00001825u, 0x00031823u}, /* Shindou */
+         {0x81300A19u, 0xFFA52CB7u, 0x8026FF34u, 0x8443001Cu, 0x00001825u, 0x00031823u}  /* LodgeNet */
+      };
+      unsigned c;
+      for (c = 0; c < sizeof(sm64_carts) / sizeof(sm64_carts[0]); c++)
+      {
+         const patch_manager_game_t *sm = patch_manager_find(sm64_carts[c].c1, sm64_carts[c].c2);
+         const patch_manager_write_t *checks;
+         CHECK(sm && sm->pmg_num_patches == 1 && !sm->pmg_patches[0].pmp_default
+               && !strcmp(sm->pmg_patches[0].pmp_label, "Graphics Enhancements"),
+               "each Super Mario 64 cartridge is known, Graphics Enhancements off to start");
+         if (!sm)
+            continue;
+         checks = sm->pmg_patches[0].pmp_parts[0]->pmt_checks;
+         memset(ram, 0, sizeof(ram));
+         patch_manager_set_game(sm);
+         patch_manager_select(0, "enabled");
+         W(sm64_carts[c].at) = sm64_carts[c].original;
+         W(sm64_carts[c].at - 4) = sm64_carts[c].check;
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         CHECK(W(sm64_carts[c].at) == sm64_carts[c].original, "the word after the negation not the game's: nothing written");
+         W(sm64_carts[c].at + 4) = checks[1].pmw_original;
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         CHECK(W(sm64_carts[c].at) == sm64_carts[c].value, "on: the distance read is 0");
+         CHECK(patch_manager_rate() == 60 && patch_manager_cpu_percent() == 100, "and the console's pace");
+         patch_manager_select(0, NULL);
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         CHECK(W(sm64_carts[c].at) == sm64_carts[c].original, "off: the game's own word again");
+      }
+      patch_manager_set_game(NULL);
+   }
+
    if (failures)
    {
       printf("test_patch_manager: %d failed\n", failures);

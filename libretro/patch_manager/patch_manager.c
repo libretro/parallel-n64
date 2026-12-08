@@ -187,6 +187,87 @@ KIGOLD(r1, R1, kigold_fps_values);
 KIGOLD(r2, R2, kigold_fps_values);
 KIGOLD(eu, EU, kigold_fps_values_pal);
 
+/* ---- Super Mario 64: USA, Japan, Europe, Japan (Shindou), USA (LodgeNet)
+ *
+ * Graphics Enhancements. A model or a piece of a level can have versions
+ * of less detail for farther away, or none at all past a distance: a
+ * node of the scene's graph (geo_process_level_of_detail) draws what is
+ * below it only while the distance to the camera, read from the matrix
+ * it is drawn with, lies in the node's range. With the patch the distance
+ * it reads is 0: every such node draws as it does for the camera right
+ * beside it. A model is always its most detailed version (Mario's own
+ * three among them) and the pieces of a level that the game leaves out
+ * past a distance are drawn at any distance. Every range of the game has
+ * 0 in it or is the far version of one that has: nothing goes from the
+ * picture.
+ *
+ * One word: the negation of the distance becomes a 0. The checks are the
+ * load of the distance before it and the word after, both the game's own
+ * while its code is in memory, which it is from the start.
+ *
+ * The USA and Japan cartridges were built without optimisation, the
+ * others with: hence two shapes of the same few words. */
+
+/* the word made 0: negu $t1, $t0 (and move $t1, $zero) */
+#define SM64_O0(v, at) \
+static const patch_manager_write_t sm64_##v##_lod_checks[] = { \
+   {(at) - 4, 0, 0x8728001Cu},          /* lh $t0, 0x1c($t9) */ \
+   {(at) + 4, 0, 0xA7A9001Au}           /* sh $t1, 0x1a($sp) */ \
+}; \
+static const patch_manager_write_t sm64_##v##_lod_writes[] = { \
+   {(at), 0x00004825u, 0x00084823u} \
+};
+
+/* the word made 0: negu $v1, $v1 (and move $v1, $zero) */
+#define SM64_O2(v, at) \
+static const patch_manager_write_t sm64_##v##_lod_checks[] = { \
+   {(at) - 4, 0, 0x8443001Cu},          /* lh $v1, 0x1c($v0) */ \
+   {(at) + 4, 0, 0x0003C400u}           /* sll $t8, $v1, 16  */ \
+}; \
+static const patch_manager_write_t sm64_##v##_lod_writes[] = { \
+   {(at), 0x00001825u, 0x00031823u} \
+};
+
+#define SM64_GFX_INFO \
+   "Always draws models at their most detailed version and every piece " \
+   "of a level however far away it is: nothing turns into a simpler " \
+   "model or goes from the picture as the camera moves away."
+
+static const patch_manager_value_t sm64_gfx_values[] = {
+   {"enabled", "ON", 0, 0, 0}
+};
+
+#define SM64(v, shape, at) \
+shape(v, at) \
+static const patch_manager_part_t sm64_##v##_lod_part = { \
+   sm64_##v##_lod_checks, \
+   sm64_##v##_lod_writes, \
+   NULL, 0, 0, 0, 0, 0, 0, \
+   COUNT(sm64_##v##_lod_checks), \
+   COUNT(sm64_##v##_lod_writes) \
+}; \
+static const patch_manager_part_t *const sm64_##v##_gfx_parts[] = { \
+   &sm64_##v##_lod_part \
+}; \
+static const patch_manager_patch_t sm64_##v##_patches[] = { \
+   { \
+      "parallel-n64-patch-sm64-gfx", \
+      "Graphics Enhancements", \
+      SM64_GFX_INFO, \
+      sm64_gfx_values, \
+      NULL, \
+      sm64_##v##_gfx_parts, \
+      COUNT(sm64_gfx_values), \
+      COUNT(sm64_##v##_gfx_parts) \
+   } \
+};
+
+SM64(us, SM64_O0, 0x8027BE20u)
+SM64(jp, SM64_O0, 0x8027B870u)
+SM64(eu, SM64_O2, 0x8026C180u)
+SM64(sh, SM64_O2, 0x802746BCu)
+SM64(ln, SM64_O2, 0x8026FF34u)
+
 /* ---------------------------------------------------------------------- */
 
 /* (the main thread's stack from its foot to where the game is seen to
@@ -205,7 +286,17 @@ static const patch_manager_game_t patch_manager_games[] = {
       KIG_FPS_STATE, KIGOLD_MEMORY_END},
    {KIG_EU_CRC1, KIG_EU_CRC2, "Killer Instinct Gold (Europe)",
       kigold_eu_patches, COUNT(kigold_eu_patches),
-      KIG_FPS_STATE, KIGOLD_MEMORY_END}
+      KIG_FPS_STATE, KIGOLD_MEMORY_END},
+   {0x635A2BFFu, 0x8B022326u, "Super Mario 64 (USA)",
+      sm64_us_patches, COUNT(sm64_us_patches), 0, 0},
+   {0x4EAA3D0Eu, 0x74757C24u, "Super Mario 64 (Japan)",
+      sm64_jp_patches, COUNT(sm64_jp_patches), 0, 0},
+   {0xA03CF036u, 0xBCC1C5D2u, "Super Mario 64 (Europe)",
+      sm64_eu_patches, COUNT(sm64_eu_patches), 0, 0},
+   {0xD6FBA4A8u, 0x6326AA2Cu, "Super Mario 64 (Japan) (Shindou Edition)",
+      sm64_sh_patches, COUNT(sm64_sh_patches), 0, 0},
+   {0x81300A19u, 0xFFA52CB7u, "Super Mario 64 (USA) (LodgeNet)",
+      sm64_ln_patches, COUNT(sm64_ln_patches), 0, 0}
 };
 
 #define PATCH_MANAGER_MAX_PATCHES 8

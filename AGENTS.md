@@ -469,6 +469,11 @@ header's two check words).
   and a part of that game's FPS Unlock too. The gate is the game's memory
   with and without it, word for word, and its pictures; what cannot be the
   same is said, with how much it differs.
+- **Graphics Enhancements.** A patch that changes the picture on purpose
+  (more detail, farther drawing) is a patch of this name, off to begin
+  with. The gate is the game's state with and without it - the player's
+  position and action at the same moments of a demo the game plays by
+  itself - and what the pictures show that differs.
 - **Code in memory of its own.** The recompiler makes code again whenever
   the 4 KiB it lies in are written to: a patch's code shares none with
   what it keeps.
