@@ -166,11 +166,16 @@ kig_audio_done:
 /* Expansion Pak Enhancements (kig_xpak.c), in the Expansion Pak's memory:
  * from the decompression's first word, the sprite kept or made (the
  * second, in the jump's delay slot, is a nop); the decompression itself
- * with those two words done here; and a copy 8 bytes at a time */
+ * with those two words done here; and copies and a comparison 8 bytes
+ * at a time */
     .section .text.xpak, "ax"
     .globl kig_xpak_decode
     .globl kig_xpak_decompress
     .globl kig_xpak_copy
+    .globl kig_xpak_copy_in
+    .globl kig_xpak_same
+    .globl kig_xpak_inflate
+    .globl kig_xpak_inflate_game
 kig_xpak_decode:
     j       kig_xpak_decode_c
     nop
@@ -180,14 +185,86 @@ kig_xpak_decompress:
     ori     t9, t9, (KIG_OF(DECODE) + 8) & 0xFFFF
     jr      t9
     sw      $16, 0x28(sp)
+/* ld, sd, ldl and ldr as the processor's, 64 bits each (the assembler
+ * would make each two 32-bit ones for o32) */
+    .set    push
+    .set    gp=64
 kig_xpak_copy:
-    beqz    $6, 2f
-    nop
+    andi    $9, $6, 24
+    beqz    $9, 2f
+    subu    $6, $6, $9
 1:  ld      $8, 0($5)
-    addiu   $6, $6, -8
+    addiu   $9, $9, -8
     addiu   $5, $5, 8
     sd      $8, 0($4)
-    bnez    $6, 1b
+    bnez    $9, 1b
     addiu   $4, $4, 8
+2:  beqz    $6, 4f
+    nop
+3:  ld      $8, 0($5)
+    ld      $9, 8($5)
+    ld      $10, 16($5)
+    ld      $11, 24($5)
+    addiu   $6, $6, -32
+    addiu   $5, $5, 32
+    sd      $8, 0($4)
+    sd      $9, 8($4)
+    sd      $10, 16($4)
+    sd      $11, 24($4)
+    bnez    $6, 3b
+    addiu   $4, $4, 32
+4:  jr      $31
+    nop
+kig_xpak_copy_in:
+    andi    $9, $6, 8
+    beqz    $9, 2f
+    subu    $6, $6, $9
+    ldl     $8, 0($5)
+    ldr     $8, 7($5)
+    addiu   $5, $5, 8
+    sd      $8, 0($4)
+    addiu   $4, $4, 8
+2:  beqz    $6, 4f
+    nop
+3:  ldl     $8, 0($5)
+    ldr     $8, 7($5)
+    ldl     $9, 8($5)
+    ldr     $9, 15($5)
+    addiu   $6, $6, -16
+    addiu   $5, $5, 16
+    sd      $8, 0($4)
+    sd      $9, 8($4)
+    bnez    $6, 3b
+    addiu   $4, $4, 16
+4:  jr      $31
+    nop
+kig_xpak_same:
+    beqz    $6, 2f
+    addiu   $2, $0, 1
+1:  ld      $8, 0($4)
+    ldl     $9, 0($5)
+    ldr     $9, 7($5)
+    addiu   $6, $6, -8
+    addiu   $4, $4, 8
+    bne     $8, $9, 3f
+    addiu   $5, $5, 8
+    bnez    $6, 1b
+    nop
 2:  jr      $31
+    nop
+3:  jr      $31
+    move    $2, $0
+    .set    pop
+/* from the inflater's first word (the second, in the jump's delay slot,
+ * a nop), the inflate kept or made; and the inflater itself with those
+ * two words done here */
+kig_xpak_inflate:
+    j       kig_xpak_inflate_c
+    nop
+kig_xpak_inflate_game:
+    lui     v0, 0x8001
+    addiu   v0, v0, KIG_OF(INFLATE_VARS) - 0x80010000
+    lui     t9, (KIG_OF(INFLATE) + 8) >> 16
+    ori     t9, t9, (KIG_OF(INFLATE) + 8) & 0xFFFF
+    jr      t9
     nop

@@ -82,6 +82,16 @@ static void kigold_code(int there)
    W(0x8001DE34u) = there ? 0x0C00C430u : 0;
    W(0x8001CF5Cu) = there ? 0x3C07003Au : 0;
    W(0x8001CF70u) = there ? 0x34E74000u : 0;
+   /* the inflater's way in and its codes */
+   W(0x80000900u) = there ? 0x3C028001u : 0;
+   W(0x80000904u) = there ? 0x2442BF80u : 0;
+   W(0x80000908u) = there ? 0xAC440000u : 0;
+   W(0x8000093Cu) = there ? 0x0C000744u : 0;
+   W(0x80000FA0u) = there ? 0x27BDFFA0u : 0;
+   W(0x80000FA4u) = there ? 0xAFBE0038u : 0;
+   W(0x80000FA8u) = there ? 0x3C1E8000u : 0;
+   W(0x80000FACu) = there ? 0x27DE6630u : 0;
+   W(0x800012E8u) = there ? 0x0C000C54u : 0;
 }
 
 #define T_JAL(a) (0x0C000000u | (((a) & 0x0FFFFFFFu) >> 2))
@@ -103,10 +113,15 @@ int main(void)
          && !strcmp(kig->pmg_patches[1].pmp_default, "enabled")
          && !strcmp(kig->pmg_patches[1].pmp_label, "Code Optimizations"),
          "FPS Unlock starts off, Code Optimizations on");
-   CHECK(kig && kig->pmg_patches[0].pmp_num_parts == 3 && kig->pmg_patches[1].pmp_num_parts == 2
+   CHECK(kig && kig->pmg_patches[0].pmp_num_parts == 4 && kig->pmg_patches[1].pmp_num_parts == 3
          && kig->pmg_patches[0].pmp_parts[1] == kig->pmg_patches[1].pmp_parts[0]
-         && kig->pmg_patches[0].pmp_parts[2] == kig->pmg_patches[1].pmp_parts[1],
-         "and the sprites decompressed once and the cache left alone are parts of both");
+         && kig->pmg_patches[0].pmp_parts[2] == kig->pmg_patches[1].pmp_parts[1]
+         && kig->pmg_patches[0].pmp_parts[3] == kig->pmg_patches[1].pmp_parts[2],
+         "and the sprites decompressed once, the cache left alone and the faster inflater are parts of both");
+   CHECK(kig && kig->pmg_patches[3].pmp_num_parts == 2
+         && kig->pmg_patches[3].pmp_parts[1] == kig->pmg_patches[1].pmp_parts[2]
+         && kig->pmg_patches[3].pmp_parts[1]->pmt_min_words == 0,
+         "and the faster inflater of Expansion Pak Enhancements too");
    {
       /* the other three cartridges: each its own places, its own code */
       const patch_manager_game_t *r1 = patch_manager_find(0x9E8FCDFAu, 0x49F5652Bu);
@@ -461,19 +476,35 @@ int main(void)
          unsigned k;
          if (!kg)
             continue;
+         const patch_manager_part_t *ip;
+         unsigned q;
          xp = kg->pmg_patches[3].pmp_parts[0];
+         ip = kg->pmg_patches[3].pmp_parts[1];
          at = xp->pmt_writes[0].pmw_address;
          memset(ram, 0, sizeof(ram));
-         for (k = 0; k < xp->pmt_num_checks; k++)
-            W(xp->pmt_checks[k].pmw_address) = xp->pmt_checks[k].pmw_original;
-         W(at) = xp->pmt_writes[0].pmw_original;
+         for (q = 0; q < 2; q++)
+         {
+            const patch_manager_part_t *pp = q ? ip : xp;
+            for (k = 0; k < pp->pmt_num_checks; k++)
+               W(pp->pmt_checks[k].pmw_address) = pp->pmt_checks[k].pmw_original;
+            for (k = 0; k < pp->pmt_num_writes; k++)
+               W(pp->pmt_writes[k].pmw_address) = pp->pmt_writes[k].pmw_original;
+         }
          patch_manager_set_game(kg);
          patch_manager_select(1, NULL);
          patch_manager_select(3, "auto");
          patch_manager_frame(ram, RAM_WORDS, code_written);
-         CHECK(W(at) == 0x27BDFFD0u && W(KIG_XPAK_CODE) == 0, "Auto without the Expansion Pak: nothing written");
+         CHECK(W(at) == 0x27BDFFD0u && W(KIG_XPAK_CODE) == 0
+               && W(0x80000900u) == 0x3C028001u && W(0x80000FA0u) == 0x27BDFFA0u
+               && W(KIG_INFLATE_CODE) == 0,
+               "Auto without the Expansion Pak: nothing written, the faster inflater neither");
          patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
          CHECK(W(at) == T_J(KIG_XPAK_DECODE), "with it: the decompression's way in leads to the sprites kept");
+         CHECK(W(0x80000900u) == T_J(KIG_XPAK_INFLATE) && W(0x80000904u) == 0
+               && W(0x80000FA0u) == T_J(KIG_INFLATE_CODES) && W(0x80000FA4u) == 0
+               && W(KIG_INFLATE_CODE) == ip->pmt_code[0]
+               && KIG_INFLATE_CODE >= 0x8000A400u && KIG_INFLATE_END <= 0x8000B000u,
+               "the inflater's way in leads to what it made kept, its codes to the faster reader, below the stack");
          CHECK(W(KIG_XPAK_CODE) == xp->pmt_code[0] && KIG_XPAK_CODE >= 0x80401000u
                && KIG_XPAK_END <= KIG_XPAK_STATE && (KIG_XPAK_STATE & 0xFFFu) == 0
                && KIG_XPAK_STATE + 4 * KIG_XPAK_STATE_WORDS <= 0x80410000u,
@@ -483,7 +514,14 @@ int main(void)
          CHECK(W(KIG_XPAK_STATE) == 5, "in already: what it keeps left as it is");
          patch_manager_select(3, NULL);
          patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
-         CHECK(W(at) == 0x27BDFFD0u, "off: the game's own word again");
+         CHECK(W(at) == 0x27BDFFD0u && W(0x80000900u) == 0x3C028001u && W(0x80000FA0u) == 0x27BDFFA0u,
+               "off: the game's own words again");
+         patch_manager_select(1, "enabled");
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         CHECK(W(0x80000FA0u) == T_J(KIG_INFLATE_CODES) && W(0x80000900u) == 0x3C028001u,
+               "Code Optimizations alone: the faster inflater, no Expansion Pak needed");
+         patch_manager_select(1, NULL);
+         patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
          patch_manager_select(3, "auto");
          patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
          CHECK(W(KIG_XPAK_STATE) == 0, "in again: what it keeps cleared");

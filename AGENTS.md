@@ -483,10 +483,13 @@ header's two check words).
 - **Expansion Pak Enhancements.** A patch that puts code or what it keeps
   in the 4 MiB the Expansion Pak adds, for a game that never uses them
   (check: with the Pak enabled, run the game's screens and see nothing
-  but the boot's size test written there). Its parts need 8 MiB
-  (`pmt_min_words`) and are out without it; the option is Auto (on, the
-  default) or OFF. The gate is a build that redoes, at every place the
-  patch saves work, the work it saves and compares: no difference.
+  but the boot's size test written there). Its first part needs 8 MiB
+  (`pmt_min_words`), and without it the patch's other parts are out with
+  it; the option is Auto (on, the default) or OFF. The gate is a build
+  that redoes, at every place the patch saves work, the work it saves and
+  compares: no difference. Keeping what it saves costs the first time;
+  where that is on the game's path (a load), a faster way to the same
+  result goes in with the patch so the first time is not slower.
 - **Code in memory of its own.** The recompiler makes code again whenever
   the 4 KiB it lies in are written to: a patch's code shares none with
   what it keeps.

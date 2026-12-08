@@ -33,9 +33,20 @@
  * with the sprite, and a sprite copied out of the store has them copied
  * to where the pointer is and the pointer moved on as far.
  *
- * What is kept is in the Expansion Pak's memory: the list of sprites at
- * 0x80402000, cleared as the part goes in, and the sprites one after the
- * other from 0x80410000 to the end, the oldest giving way.
+ * What is kept is in the Expansion Pak's memory: the lists at 0x80402000,
+ * cleared as the part goes in, and the sprites one after the other from
+ * 0x80410000 to 0x80600000, the oldest giving way.
+ *
+ * The game inflates (deflate, Rare's) what it loads from the cartridge
+ * for a screen or a fight: the fight's code, the stage, the fighters, the
+ * things every fight shows. A fight's load is mostly this, and the next
+ * fight inflates much of the same again. The inflater's way in (0x80000900)
+ * leads here as well: what it makes is kept from 0x80600000 to the end,
+ * known by what it was made from (the bytes the inflater read, kept with
+ * it and compared), and made again it is copied to where it is asked for,
+ * the inflater's variables set to what it left them at. Its tables, made
+ * in the memory it is given for them, are not: they are made again from
+ * the stream at each block and nothing reads them after.
  *
  * The addresses in these comments are the USA 1.0 cartridge's; see
  * kig_versions.h. */
@@ -55,16 +66,20 @@ typedef unsigned short kig_u16;
 #define KXP_TREES1      (*(const kig_u32 *)KIG_OF(TREES1))
 #define KXP_LINES_TABLE (*(kig_u32 *)KIG_OF(LINES_TABLE))
 #define KXP_COLOURS     ((const volatile kig_u32 *)0x803A4000u)
-/* the fight's tick as it is while the fight's code is the code in memory */
-#define KXP_FIGHT0      (*(const kig_u32 *)KIG_OF(FIGHT0))
-#define KXP_FIGHT1      (*(const kig_u32 *)KIG_OF(FIGHT1))
 #define KXP_COLOUR_WORDS 128
 #define KXP_STREAM_BYTES 256
 
 /* The sprites kept: from here to the end of the Expansion Pak's memory */
 #define KXP_STORE       0x80410000u
-#define KXP_STORE_END   0x80800000u
+#define KXP_STORE_END   0x80600000u
 #define KXP_SPRITES     256
+
+/* What the inflater made: from here to the end */
+#define KXI_STORE       0x80600000u
+#define KXI_STORE_END   0x80800000u
+#define KXI_MADE        64
+#define KXI_HEAD_BYTES  32
+#define KXI_VARS        ((kig_u32 *)KIG_OF(INFLATE_VARS))
 
 struct kig_xpak_sprite
 {
@@ -79,18 +94,42 @@ struct kig_xpak_sprite
    kig_u16 kxs_unused;
 };
 
+struct kig_xpak_made
+{
+   kig_u32 kxm_read;        /* bytes the inflater read, 0 for none */
+   kig_u32 kxm_head[2];     /* two sums of the first of them */
+   kig_u32 kxm_bytes;       /* made */
+   kig_u32 kxm_at;          /* where it is kept: what was read (to 8
+                             * bytes), then what was made */
+   kig_u32 kxm_vars[8];     /* the inflater's, less where it read, wrote
+                             * and made its tables */
+};
+
 struct kig_xpak
 {
    kig_u32 kx_next;         /* the list's next place to take */
    kig_u32 kx_head;         /* the store's next byte, 0 for its start */
    struct kig_xpak_sprite kx_sprites[KXP_SPRITES];
+   kig_u32 kx_made_next;
+   kig_u32 kx_made_head;
+   struct kig_xpak_made kx_made[KXI_MADE];
 };
+
+/* kig_fps.ld keeps this much for it */
+typedef char kig_xpak_fits[sizeof(struct kig_xpak) == 0x4510 ? 1 : -1];
 
 extern struct kig_xpak kig_xpak;
 /* the decompression as the game has it, its first word done here */
 extern void kig_xpak_decompress(const void *from);
 /* words copied, 8 bytes at a time; to and from 8-byte aligned */
 extern void kig_xpak_copy(void *to, const void *from, kig_u32 bytes);
+/* 8 bytes at a time: a copy from anywhere to 8-byte aligned memory
+ * (bytes rounded up to 8), and whether the bytes from anywhere are the
+ * same as those at 8-byte aligned memory (bytes a multiple of 8) */
+extern void kig_xpak_copy_in(void *to, const void *from, kig_u32 bytes);
+extern kig_u32 kig_xpak_same(const void *kept, const void *from, kig_u32 bytes);
+/* the inflater as the game has it, its first two words done here */
+extern kig_u32 kig_xpak_inflate_game(kig_u32 from, kig_u32 to, kig_u32 tables);
 
 static void kig_xpak_forget(kig_u32 from, kig_u32 to)
 {
@@ -126,14 +165,6 @@ void kig_xpak_decode_c(const void *from)
    struct kig_xpak_sprite *s;
    unsigned i;
 
-   /* Only in a fight, where fighters show their sprites again and again:
-    * the menus' screens decompress a sprite once each, and keeping it would
-    * only make them a little slower */
-   if (KXP_FIGHT0 != 0x40086000u || KXP_FIGHT1 != 0x11000007u)
-   {
-      kig_xpak_decompress(from);
-      return;
-   }
    for (i = 0; i < KXP_COLOUR_WORDS; i++)
    {
       kig_u32 w = KXP_COLOURS[i];
@@ -206,4 +237,112 @@ void kig_xpak_decode_c(const void *from)
    for (i = 0; i < 5; i++)
       s->kxs_size[i] = size[i];
    s->kxs_from       = (kig_u32)from;
+}
+
+/* Bytes copied, 8 or 4 at a time where both ends allow */
+static void kig_xpak_bytes(unsigned char *to, const unsigned char *from, kig_u32 bytes)
+{
+   kig_u32 n = 0;
+
+   if (!(((kig_u32)to | (kig_u32)from) & 7))
+   {
+      n = bytes & ~7u;
+      kig_xpak_copy(to, from, n);
+   }
+   else if (!(((kig_u32)to | (kig_u32)from) & 3))
+   {
+      n = bytes & ~3u;
+      kig_xpak_words((kig_u32 *)to, (const kig_u32 *)from, n);
+   }
+   for (; n < bytes; n++)
+      to[n] = from[n];
+}
+
+/* Two sums of a few bytes */
+static void kig_xpak_sums(const unsigned char *p, kig_u32 bytes, kig_u32 *sums)
+{
+   kig_u32 s0 = 0, s1 = 0, i;
+
+   for (i = 0; i < bytes; i++)
+   {
+      s0 = (s0 ^ p[i]) * 0x01000193u;
+      s1 = ((s1 << 7) | (s1 >> 25)) + p[i];
+   }
+   sums[0] = s0;
+   sums[1] = s1;
+}
+
+/* The inflater's variables are relative to where it read (its 2-byte
+ * header skipped), where it wrote and where it made its tables */
+static kig_u32 kig_xpak_var_base(unsigned k, kig_u32 from, kig_u32 to, kig_u32 tables)
+{
+   return k == 0 ? from : k == 1 ? to : k == 4 ? tables : 0;
+}
+
+static void kig_xpak_made_forget(kig_u32 from, kig_u32 to)
+{
+   unsigned i;
+
+   for (i = 0; i < KXI_MADE; i++)
+   {
+      struct kig_xpak_made *m = &kig_xpak.kx_made[i];
+      kig_u32 end = m->kxm_at + ((m->kxm_read + 7) & ~7u) + m->kxm_bytes;
+      if (m->kxm_read && m->kxm_at < to && end > from)
+         m->kxm_read = 0;
+   }
+}
+
+/* In place of the inflater (its first two words): from, the stream (two
+ * bytes of header first); to, where it goes; tables, the memory the
+ * inflater makes its tables in. Gives the bytes made. */
+kig_u32 kig_xpak_inflate_c(kig_u32 from, kig_u32 to, kig_u32 tables)
+{
+   const unsigned char *in = (const unsigned char *)(from + 2);
+   struct kig_xpak_made *m;
+   kig_u32 head[2], made, read, read8, at;
+   unsigned i, k;
+
+   kig_xpak_sums(in, KXI_HEAD_BYTES, head);
+   for (i = 0; i < KXI_MADE; i++)
+   {
+      const unsigned char *kept;
+      m = &kig_xpak.kx_made[i];
+      if (!m->kxm_read || m->kxm_head[0] != head[0] || m->kxm_head[1] != head[1])
+         continue;
+      kept  = (const unsigned char *)m->kxm_at;
+      read8 = m->kxm_read & ~7u;
+      if (!kig_xpak_same(kept, in, read8))
+         continue;
+      for (k = read8; k < m->kxm_read && kept[k] == in[k]; k++)
+         ;
+      if (k < m->kxm_read)
+         continue;
+      kig_xpak_bytes((unsigned char *)to, kept + ((m->kxm_read + 7) & ~7u), m->kxm_bytes);
+      for (k = 0; k < 8; k++)
+         KXI_VARS[k] = m->kxm_vars[k] + kig_xpak_var_base(k, from, to, tables);
+      return m->kxm_bytes;
+   }
+
+   made  = kig_xpak_inflate_game(from, to, tables);
+   read  = KXI_VARS[2];
+   read8 = (read + 7) & ~7u;
+   if (!made || !read || read8 + made > (KXI_STORE_END - KXI_STORE) / 4)
+      return made;
+   at = KXI_STORE + kig_xpak.kx_made_head;
+   if (at + read8 + made > KXI_STORE_END)
+      at = KXI_STORE;
+   kig_xpak_made_forget(at, at + read8 + made);
+   m = &kig_xpak.kx_made[kig_xpak.kx_made_next];
+   kig_xpak.kx_made_next = (kig_xpak.kx_made_next + 1) % KXI_MADE;
+   kig_xpak.kx_made_head = ((at + read8 + made + 7) & ~7u) - KXI_STORE;
+   kig_xpak_copy_in((void *)at, in, read8);
+   kig_xpak_bytes((unsigned char *)(at + read8), (const unsigned char *)to, made);
+   m->kxm_head[0] = head[0];
+   m->kxm_head[1] = head[1];
+   m->kxm_bytes   = made;
+   m->kxm_at      = at;
+   for (k = 0; k < 8; k++)
+      m->kxm_vars[k] = KXI_VARS[k] - kig_xpak_var_base(k, from, to, tables);
+   m->kxm_read    = read;
+   return made;
 }

@@ -76,6 +76,13 @@
 #define KIG_R0_COLOURS_AT  0x8001CF5C
 /* the decompression's table of lines, a pointer, 0 for none */
 #define KIG_R0_LINES_TABLE 0x8004F2C8
+/* the inflater's way in (lui $v0, 0x8001 and addiu $v0, its
+ * variables; then sw $a0, ($v0)) and its eight variables */
+#define KIG_R0_INFLATE      0x80000900
+#define KIG_R0_INFLATE_VARS 0x8000BF80
+/* the inflater's codes (inflate_codes) and the masks they use */
+#define KIG_R0_INFLATE_CODES 0x80000FA0
+#define KIG_R0_INFLATE_MASKS 0x80006630
 /* the game's data */
 #define KIG_R0_PAUSE       0x8004A40C
 #define KIG_R0_SHOWN       0x8004A450
@@ -152,6 +159,13 @@
 #define KIG_R1_TREES1      0x80065CD0
 #define KIG_R1_COLOURS_AT  0x8001CF7C
 #define KIG_R1_LINES_TABLE 0x8004F328
+/* the inflater's way in (lui $v0, 0x8001 and addiu $v0, its
+ * variables; then sw $a0, ($v0)) and its eight variables */
+#define KIG_R1_INFLATE      0x80000900
+#define KIG_R1_INFLATE_VARS 0x8000BF80
+/* the inflater's codes (inflate_codes) and the masks they use */
+#define KIG_R1_INFLATE_CODES 0x80000FA0
+#define KIG_R1_INFLATE_MASKS 0x80006630
 /* the game's data */
 #define KIG_R1_PAUSE       0x8004A474
 #define KIG_R1_SHOWN       0x8004A4B8
@@ -228,6 +242,13 @@
 #define KIG_R2_TREES1      0x80065B60
 #define KIG_R2_COLOURS_AT  0x8001CF9C
 #define KIG_R2_LINES_TABLE 0x8004F1B8
+/* the inflater's way in (lui $v0, 0x8001 and addiu $v0, its
+ * variables; then sw $a0, ($v0)) and its eight variables */
+#define KIG_R2_INFLATE      0x80000900
+#define KIG_R2_INFLATE_VARS 0x8000BF70
+/* the inflater's codes (inflate_codes) and the masks they use */
+#define KIG_R2_INFLATE_CODES 0x80000FA0
+#define KIG_R2_INFLATE_MASKS 0x80006630
 /* the game's data */
 #define KIG_R2_PAUSE       0x8004A302
 #define KIG_R2_SHOWN       0x8004A348
@@ -304,6 +325,13 @@
 #define KIG_EU_TREES1      0x80065D00
 #define KIG_EU_COLOURS_AT  0x8001CF8C
 #define KIG_EU_LINES_TABLE 0x8004F358
+/* the inflater's way in (lui $v0, 0x8001 and addiu $v0, its
+ * variables; then sw $a0, ($v0)) and its eight variables */
+#define KIG_EU_INFLATE      0x80000900
+#define KIG_EU_INFLATE_VARS 0x8000BF90
+/* the inflater's codes (inflate_codes) and the masks they use */
+#define KIG_EU_INFLATE_CODES 0x80000FA0
+#define KIG_EU_INFLATE_MASKS 0x80006640
 /* the game's data */
 #define KIG_EU_PAUSE       0x8004A4A4
 #define KIG_EU_SHOWN       0x8004A4E8

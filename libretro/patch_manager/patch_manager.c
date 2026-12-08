@@ -86,15 +86,23 @@ static const patch_manager_value_t kigold_fps_values_pal[] = {
  * cache and runs a cache instruction as nothing, so the three routines
  * return at their first word: memory and pictures are as they were. The
  * two for ranges lie in the boot code, at one address on every cartridge;
- * the whole cache's in the code the game inflates, at its own on each. */
+ * the whole cache's in the code the game inflates, at its own on each.
+ *
+ * A third: what the game loads from the cartridge is deflated, and the
+ * inflater's codes (0x80000FA0) load where they read and write from
+ * memory again for each byte. kigold/kig_inflate.c reads them with those
+ * kept in registers: the same bytes made, the same variables left, in
+ * less of the CPU's time, so a load is shorter. It is of Expansion Pak
+ * Enhancements too, whose misses it pays for. */
 #define KIGOLD_CODE_INFO \
    "The game decompresses each fighter's sprite again and again while " \
-   "the fighter goes on showing the same one, and cleans a CPU cache the " \
-   "emulated console does not have. With this on a sprite is " \
-   "decompressed once and kept for as long as it is shown, and the " \
-   "cache is left alone, which is much less work for the console's CPU, " \
-   "so it leaves fewer pictures out. FPS Unlock does this too, at every " \
-   "setting."
+   "the fighter goes on showing the same one, cleans a CPU cache the " \
+   "emulated console does not have, and unpacks what it loads with code " \
+   "that does more work than it needs. With this on a sprite is " \
+   "decompressed once and kept for as long as it is shown, the cache is " \
+   "left alone and loading is unpacked faster: much less work for the " \
+   "console's CPU, so it leaves fewer pictures out and loads are " \
+   "shorter. FPS Unlock does this too, at every setting."
 
 /* Reduce Audio Latency. The game's audio thread is the library's audio
  * manager: at a vertical blank it hands the DAC the buffer of sound it
@@ -114,16 +122,23 @@ static const patch_manager_value_t kigold_audio_values[] = {
 };
 
 /* Expansion Pak Enhancements. A fighter going through a move shows
- * sprites it showed a moment ago, and each of them is decompressed again.
- * kigold/kig_xpak.c keeps every sprite decompressed in the 4 MiB the
- * Expansion Pak adds, which the game never uses, and copies one asked for
- * again from there. With no Expansion Pak the part is out (Auto). */
+ * sprites it showed a moment ago, and each of them is decompressed again;
+ * so does a screen that shows the fighters when it comes back. And each
+ * fight's load inflates much of what the one before inflated: the fight's
+ * code, the stage, the fighters. kigold/kig_xpak.c keeps every sprite
+ * decompressed and everything inflated in the 4 MiB the Expansion Pak
+ * adds, which the game never uses, and copies one asked for again from
+ * there. The faster inflater (Code Optimizations' third part) is of this
+ * patch too: keeping what is inflated costs a load the first time, and it
+ * gives back more. With no Expansion Pak both are out (Auto). */
 #define KIGOLD_XPAK_INFO \
    "Uses the Expansion Pak's memory, which the game leaves unused, where " \
    "it saves work without changing what the game does. Each fighter " \
-   "sprite the game decompresses is kept there and copied back when the " \
-   "fighter shows it again, instead of being decompressed again: much " \
-   "less work for the console's CPU in a fight. Auto: on when the " \
+   "sprite the game decompresses, and everything it unpacks while " \
+   "loading, is kept there and copied back when it is asked for again, " \
+   "instead of being made again: much less work for the console's CPU " \
+   "in a fight and on the screens that show the fighters, and a load " \
+   "the game has done before is much shorter. Auto: on when the " \
    "Expansion Pak is enabled, off without it."
 
 static const patch_manager_value_t kigold_xpak_values[] = {
@@ -256,15 +271,45 @@ static const patch_manager_part_t kigold_##v##_audio_part = { \
 static const patch_manager_part_t *const kigold_##v##_audio_parts[] = { \
    &kigold_##v##_audio_part \
 }; \
+static const patch_manager_write_t kigold_##v##_inflate_checks[] = { \
+   {KIG_##V##_INFLATE_CODES + 8, 0, 0x3C1E8000u},     /* lui $fp, 0x8000   */ \
+   /* addiu $fp, $fp, the masks */ \
+   {KIG_##V##_INFLATE_CODES + 12, 0, 0x27DE0000u | (KIG_##V##_INFLATE_MASKS & 0xFFFFu)}, \
+   {KIG_##V##_INFLATE_CODES + 0x348, 0, 0x0C000C54u}  /* jal 0x80003150   */ \
+}; \
+static const patch_manager_write_t kigold_##v##_inflate_writes[] = { \
+   /* the codes' first two words, addiu $sp, -0x60 and sw $fp, 0x38($sp): \
+    * a jump to the faster one and its delay slot */ \
+   {KIG_##V##_INFLATE_CODES, J(KIG_INFLATE_CODES), 0x27BDFFA0u}, \
+   {KIG_##V##_INFLATE_CODES + 4, 0x00000000u, 0xAFBE0038u} \
+}; \
+static const patch_manager_part_t kigold_##v##_inflate_part = { \
+   kigold_##v##_inflate_checks, \
+   kigold_##v##_inflate_writes, \
+   kig_inflate_code_##v, \
+   KIG_INFLATE_CODE, \
+   0, 0, 0, \
+   COUNT(kig_inflate_code_##v), \
+   0, \
+   COUNT(kigold_##v##_inflate_checks), \
+   COUNT(kigold_##v##_inflate_writes), \
+   0 \
+}; \
 static const patch_manager_write_t kigold_##v##_xpak_checks[] = { \
    {KIG_##V##_DECODE + 8, 0, 0x00808025u},           /* move $s0, $a0     */ \
-   {KIG_##V##_DECODE + 12, 0, 0x3C048005u}           /* lui $a0, 0x8005   */ \
+   {KIG_##V##_DECODE + 12, 0, 0x3C048005u},          /* lui $a0, 0x8005   */ \
+   {KIG_##V##_INFLATE + 8, 0, 0xAC440000u},          /* sw $a0, ($v0)     */ \
+   {KIG_##V##_INFLATE + 0x3C, 0, 0x0C000744u}        /* jal 0x80001D10    */ \
 }; \
 static const patch_manager_write_t kigold_##v##_xpak_writes[] = { \
    /* the decompression's first two words, addiu $sp, -0x30 and \
     * sw $s0, 0x28($sp): a jump to the sprites kept and its delay slot */ \
    {KIG_##V##_DECODE, J(KIG_XPAK_DECODE), 0x27BDFFD0u}, \
-   {KIG_##V##_DECODE + 4, 0x00000000u, 0xAFB00028u} \
+   {KIG_##V##_DECODE + 4, 0x00000000u, 0xAFB00028u}, \
+   /* the inflater's: lui $v0, 0x8001 and addiu $v0, $v0, its variables */ \
+   {KIG_##V##_INFLATE, J(KIG_XPAK_INFLATE), 0x3C028001u}, \
+   {KIG_##V##_INFLATE + 4, 0x00000000u, \
+      0x24420000u | ((KIG_##V##_INFLATE_VARS - 0x80010000u) & 0xFFFFu)} \
 }; \
 static const patch_manager_part_t kigold_##v##_xpak_part = { \
    kigold_##v##_xpak_checks, \
@@ -281,13 +326,15 @@ static const patch_manager_part_t kigold_##v##_xpak_part = { \
    0x200000u \
 }; \
 static const patch_manager_part_t *const kigold_##v##_xpak_parts[] = { \
-   &kigold_##v##_xpak_part \
+   &kigold_##v##_xpak_part, &kigold_##v##_inflate_part \
 }; \
 static const patch_manager_part_t *const kigold_##v##_fps_parts[] = { \
-   &kigold_##v##_fps_part, &kigold_##v##_sprites_part, &kigold_##v##_cache_part \
+   &kigold_##v##_fps_part, &kigold_##v##_sprites_part, &kigold_##v##_cache_part, \
+   &kigold_##v##_inflate_part \
 }; \
 static const patch_manager_part_t *const kigold_##v##_code_parts[] = { \
-   &kigold_##v##_sprites_part, &kigold_##v##_cache_part \
+   &kigold_##v##_sprites_part, &kigold_##v##_cache_part, \
+   &kigold_##v##_inflate_part \
 }; \
 static const patch_manager_patch_t kigold_##v##_patches[] = { \
    { \
@@ -750,7 +797,8 @@ unsigned patch_manager_cpu_percent(void)
 
 /* Is any patch the part is of on, and what does the patch it is the
  * first part of set its code to (0 with that patch off) */
-static int pm_part_wanted(const patch_manager_part_t *part, uint32_t *param)
+static int pm_part_wanted(const patch_manager_part_t *part, size_t words,
+      uint32_t *param)
 {
    unsigned i, j;
    int wanted = 0;
@@ -761,7 +809,9 @@ static int pm_part_wanted(const patch_manager_part_t *part, uint32_t *param)
       const patch_manager_patch_t *p = &pm_game->pmg_patches[i];
       const patch_manager_value_t *v = pm_value(i);
 
-      if (!v)
+      /* A patch whose first part needs more memory than there is wants
+       * none of its parts: its others go with it */
+      if (!v || (p->pmp_num_parts && words < p->pmp_parts[0]->pmt_min_words))
          continue;
       for (j = 0; j < p->pmp_num_parts; j++)
          if (p->pmp_parts[j] == part)
@@ -915,7 +965,7 @@ int patch_manager_frame(uint32_t *ram, size_t words,
    {
       const patch_manager_part_t *p = pm_parts[i];
       uint32_t param;
-      int wanted       = pm_part_wanted(p, &param);
+      int wanted       = pm_part_wanted(p, words, &param);
       unsigned char in = 0;
 
       if (pm_checks_hold(ram, words, p))

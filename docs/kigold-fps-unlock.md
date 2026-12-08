@@ -267,6 +267,40 @@ with Code Optimizations on:
   taken away - the fight's two Count reads made 0 and FPS Unlock at 60,
   where every tick is drawn - the 600 pictures are identical.
 
+## Code Optimizations: the inflater's codes read faster
+
+What the game loads from the cartridge is deflated (gzip's inflate,
+Rare's, without the window: what it makes goes straight where it was
+asked for). 0x80000900 inflates a stream block by block, and each
+block's codes are read by inflate_codes at 0x80000FA0: most of a fight's
+load is spent there. It keeps where it reads and how far it has read in
+memory, and loads them again for each byte it reads and each byte it
+writes. A third part of Code Optimizations (and of FPS Unlock, and of
+Expansion Pak Enhancements) makes its first two words a jump to
+`kigold/kig_inflate.c` and a nop, and that reads the codes with those
+kept in registers: the same bytes read at the same points, the same
+bytes made, and the variables (how far it read, how much it made, the
+bits read and not used and how many) left as the game's leaves them.
+It lies after the sprites' code, below the stack (0x8000A780).
+
+| Cartridge | inflate_codes | its variables | its masks |
+|---|---|---|---|
+| USA 1.0, 1.1 | `0x80000FA0` | `0x8000BF80` | `0x80006630` |
+| USA 1.2 | `0x80000FA0` | `0x8000BF70` | `0x80006630` |
+| Europe | `0x80000FA0` | `0x8000BF90` | `0x80006640` |
+
+Checked block by block: a build that reads each block with both, the
+game's after this one from the same variables, and compares what they
+made and left, found them the same at every block (179 to 189 on each
+cartridge, from power on through two fights, the screens between and
+their loads, 12000 frames, and 51 through a Team Elimination match's
+first two fighters).
+
+Measured, USA 1.0, from the screen before a Team Elimination match's
+fight (`te/sel.st`): the codes' instructions over the load 9.6 million
+against 7.5 million, and the fight's load, the frames without a picture,
+74 against 63.
+
 ## Not in between yet
 
 The bars and what else the game draws flat on the screen move at each
@@ -368,32 +402,37 @@ time once (the work at the next vertical blank is given it again); on
 while the game runs, the buffer the thread had waiting is not handed over
 once. Not tested on hardware.
 
-## Expansion Pak Enhancements: the fighters' sprites kept
+## Expansion Pak Enhancements: the fighters' sprites and what is inflated, kept
 
 `parallel-n64-patch-kigold-xpak`: Auto (on to begin with) or OFF. Auto
 is in only on a console with the Expansion Pak's memory (the core's
 "Enable Expansion Pak RAM"): the part needs 8 MiB (`pmt_min_words`) and
-is out without it, whatever the option says.
+is out without it, whatever the option says, and the patch's other part
+(the faster inflater) with it.
 
 The game never touches the 4 MiB the Expansion Pak adds: with it enabled,
 through the title, the menus and a fight, the only words written there
 are the boot's test of the memory's size (0x80400000 and 0x80600000).
 
+`kigold/kig_xpak.c`, in the Expansion Pak's memory: code at 0x80401100,
+the lists at 0x80402000, the sprites from 0x80410000 to 0x80600000 and
+what is inflated from 0x80600000 to the end.
+
+### Sprites
+
 Code Optimizations leaves a fighter's sprite undecompressed when it is
 the one the fighter showed at its turn before. A fighter going through a
 move shows sprites it showed a moment ago, and those are decompressed
 again: in a fight of 20 seconds 987 decompressions were left, of 151
-sprites, 85% of them of a sprite decompressed before. A sprite is about
-28 KiB (the buffer's two halves), so the 4 MiB keep some 140.
+sprites, 85% of them of a sprite decompressed before. The screens that
+show the fighters (the one they are chosen on, the one before a fight)
+decompress them again each time they come back. A sprite is about 28 KiB
+(the buffer's two halves), so the 2 MiB keep some 70.
 
-`kigold/kig_xpak.c`, in the Expansion Pak's memory (code at 0x80401100,
-the list at 0x80402000, the sprites from 0x80410000): the decompression's
-first two words (`addiu $sp, -0x30`, `sw $s0, 0x28($sp)`) become a jump
-there and a nop in its delay slot, and the decompression itself is
-entered at its third word with those two done. Only in a fight (the
-fight's code in memory, as Code Optimizations checks): the menus'
-screens decompress each sprite once, and keeping it there only cost
-them time. A sprite is known by its stream (where it is, and two sums of
+The decompression's first two words (`addiu $sp, -0x30`, `sw $s0,
+0x28($sp)`) become a jump there and a nop in its delay slot, and the
+decompression itself is entered at its third word with those two done.
+A sprite is known by its stream (where it is, and two sums of
 its first 256 bytes: the game loads streams into the same place one after
 another, as on the screen that shows the fighters, and a new fight's
 fighters where the last's were), the two code trees and two sums of its
@@ -412,21 +451,76 @@ decompression leaves a word of the copy as it was (beside a line, after
 the last) the copy has what lay there when the sprite was kept: the
 texels at a fighter's edge Code Optimizations tells of.
 
+It was in fights only at first: the menus' screens decompress each
+sprite once a visit, and keeping it cost them time. With the copies 32
+bytes at a time it costs them nothing seen (the screen the fighters are
+chosen on, first visit: 8 pictures left out with it and without), and
+the screens coming back leave fewer out (29 and 46 against 22 and 42, the
+350 frames before the second and third fights of the run below).
+
 Measured from `ust4/s4.st`, 1200 frames, FPS Unlock at 60 and the fight's
 reads of Count held (as for the cache part): every picture the same as
 with the option off; decompressions 677 without it, 26 with it; the CPU's
 instructions a vertical blank 220,189 without it, 133,819 with it.
 
-Checked hit by hit: a build that, at every sprite copied back, also
-decompresses it over the copy and compares the two halves, the table's
-records and the entry's halfwords found them the same at all 1657 hits
-of the four cartridges (USA 1.0 a fight of 1800 frames, the others 4000
-frames from power on through the menus and the fight the game plays by
-itself). Pictures from power on differ from the option off once that
-fight begins, as with any change of timing: the game reads Count there
-too.
+### What is inflated
 
-At the console's own rate the game still leaves out as many pictures
-(94 of 600 without, 93 with, the fight above): those wait on the RCP,
-not the CPU. What it buys is the CPU's time: FPS Unlock's settings, and
-the host's time on the interpreters.
+A fight's load inflates the fight's code (150 KiB), the stage, the
+fighters and what every fight shows: some 420 KiB in 24 streams, about 40
+of the load's 74 frames (USA 1.0, Team Elimination's first fight). The
+next fight inflates much of it again. The inflater's first two words
+(`lui $v0, 0x8001`, `addiu $v0, its variables`) become a jump to the
+patch's code and a nop; the inflater itself is entered at its third word
+with those two done. What it made is kept with the bytes it read to make
+it (the stream after its 2-byte header, as far as the inflater read,
+kept with it), known by two sums of the stream's first 32 bytes and
+compared whole; asked for again it is copied to where it is asked for,
+and the inflater's eight variables are set to what it left them at
+(where it read, wrote and made its tables taken as the call's). The
+tables it makes in the memory it is given are not: they are made again
+from the stream at each block, and nothing reads them after.
+
+| Cartridge | inflater | its variables |
+|---|---|---|
+| USA 1.0, 1.1 | `0x80000900` | `0x8000BF80` |
+| USA 1.2 | `0x80000900` | `0x8000BF70` |
+| Europe | `0x80000900` | `0x8000BF90` |
+
+Keeping what is made costs a load its first time: the copies, 32 bytes at
+a time, are some 360,000 instructions over a fight's load. The faster
+inflater, a part of this patch as well, gives back more.
+
+The frames without a picture at each load, USA 1.0, the same input from
+power on (two fights lost, continued, a third), on the recompiler:
+
+| | first fight | after it | second fight | after it | third fight |
+|---|---|---|---|---|---|
+| Off, Code Optimizations off | 80 | 67 | 80 | 67 | 80 |
+| Code Optimizations | 62 | 50 | 63 | 50 | 63 |
+| Expansion Pak Enhancements | 70 | 47 | 39 | 47 | 39 |
+| Both (as they begin) | 63 | 47 | 35 | 47 | 35 |
+
+From the screen before a Team Elimination match's fight, nothing kept
+yet: 74 off, 63 with Code Optimizations, 65 with Expansion Pak
+Enhancements, 65 with both. In the match, the fighter coming in after a
+knockout inflates its things too (3 of them were already kept in the
+first two knockouts); that happens while the knocked-out one falls, with
+no load of its own to shorten.
+
+### Checked
+
+A build that, at every sprite copied back, also decompresses it over the
+copy and compares the two halves, the table's records and the entry's
+halfwords; and at every inflate copied back, inflates it again over the
+copy and compares what was made, the 64 bytes after it and the
+variables: the same at every one. On each cartridge, from power on
+through two fights, the screens between and their loads (12000 frames):
+707 to 856 sprites and 48 inflates; through a Team Elimination match's
+first two fighters (USA 1.0, 3000 frames): 1464 sprites and 3 inflates.
+Pictures from power on differ from the option off once a fight begins,
+as with any change of timing: the game reads Count there.
+
+At the console's own rate the game still leaves out as many pictures in
+a fight (94 of 600 without, 93 with, the fight above): those wait on the
+RCP, not the CPU. What it buys there is the CPU's time: FPS Unlock's
+settings, and the host's time on the interpreters.
