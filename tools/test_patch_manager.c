@@ -92,9 +92,10 @@ int main(void)
          && !strcmp(kig->pmg_patches[1].pmp_default, "enabled")
          && !strcmp(kig->pmg_patches[1].pmp_label, "Code Optimizations"),
          "FPS Unlock starts off, Code Optimizations on");
-   CHECK(kig && kig->pmg_patches[0].pmp_num_parts == 2 && kig->pmg_patches[1].pmp_num_parts == 1
-         && kig->pmg_patches[0].pmp_parts[1] == kig->pmg_patches[1].pmp_parts[0],
-         "and the sprites decompressed once is a part of both");
+   CHECK(kig && kig->pmg_patches[0].pmp_num_parts == 3 && kig->pmg_patches[1].pmp_num_parts == 2
+         && kig->pmg_patches[0].pmp_parts[1] == kig->pmg_patches[1].pmp_parts[0]
+         && kig->pmg_patches[0].pmp_parts[2] == kig->pmg_patches[1].pmp_parts[1],
+         "and the sprites decompressed once and the cache left alone are parts of both");
    {
       /* the other three cartridges: each its own places, its own code */
       const patch_manager_game_t *r1 = patch_manager_find(0x9E8FCDFAu, 0x49F5652Bu);
@@ -347,6 +348,50 @@ int main(void)
             "and back: a field's silence is as long at any pace");
       CHECK(vi_pace_counts(0x3FFFFu * 0x4000u / 4, 120, 400) == (uint64_t)(0x3FFFFu * 0x4000u / 4) * 8,
             "the longest transfer does not wrap");
+   }
+
+   /* ---- Killer Instinct Gold: the cache routines return at once ---- */
+   {
+      static const struct { uint32_t c1, c2, wball; } kig_carts[] = {
+         {0x9E8FE2BAu, 0x8B270770u, 0x80036DC0u},  /* USA 1.0 */
+         {0x9E8FCDFAu, 0x49F5652Bu, 0x80036E20u},  /* USA 1.1 */
+         {0xF908CA4Cu, 0x36464327u, 0x80036CA0u},  /* USA 1.2 */
+         {0x979B263Eu, 0xF8470004u, 0x80036E10u}   /* Europe */
+      };
+      unsigned c, p;
+      for (c = 0; c < sizeof(kig_carts) / sizeof(kig_carts[0]); c++)
+         for (p = 0; p < 2; p++)
+         {
+            /* through Code Optimizations, then through FPS Unlock alone */
+            const patch_manager_game_t *kg = patch_manager_find(kig_carts[c].c1, kig_carts[c].c2);
+            const patch_manager_part_t *cp;
+            unsigned k;
+            CHECK(kg != NULL, "each Killer Instinct Gold cartridge");
+            if (!kg)
+               continue;
+            cp = kg->pmg_patches[1].pmp_parts[1];
+            CHECK(cp->pmt_num_writes == 3 && !cp->pmt_code && cp->pmt_writes[0].pmw_address == kig_carts[c].wball,
+                  "three routines, words alone, the whole cache's at the cartridge's own place");
+            memset(ram, 0, sizeof(ram));
+            for (k = 0; k < cp->pmt_num_writes; k++)
+               W(cp->pmt_writes[k].pmw_address) = cp->pmt_writes[k].pmw_original;
+            patch_manager_set_game(kg);
+            patch_manager_select(p ? 0 : 1, p ? "60" : "enabled");
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(kig_carts[c].wball) == cp->pmt_writes[0].pmw_original,
+                  "the inflated code not there yet: nothing written");
+            for (k = 0; k < cp->pmt_num_checks; k++)
+               W(cp->pmt_checks[k].pmw_address) = cp->pmt_checks[k].pmw_original;
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            for (k = 0; k < cp->pmt_num_writes; k++)
+               CHECK(W(cp->pmt_writes[k].pmw_address) == 0x03E00008u, "each returns at its first word");
+            patch_manager_select(p ? 0 : 1, NULL);
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            for (k = 0; k < cp->pmt_num_writes; k++)
+               CHECK(W(cp->pmt_writes[k].pmw_address) == cp->pmt_writes[k].pmw_original, "off: the game's own again");
+         }
+      patch_manager_set_game(NULL);
+      memset(ram, 0, sizeof(ram));
    }
 
    /* ---- Super Mario 64: Graphics Enhancements ---- */

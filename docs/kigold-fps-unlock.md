@@ -230,6 +230,43 @@ Savestates made with either setting load with the other, and both options
 were switched nine times in a fight; the game went on each time (on the
 recompiler).
 
+## Code Optimizations: the data cache left alone
+
+The game writes back and invalidates the CPU's data cache before the RSP
+and the DMA use memory: the whole cache with libultra's
+osWritebackDCacheAll (512 turns of a loop, about twice a frame) and ranges
+with osInvalDCache and osWritebackDCache. The emulated CPU has no data
+cache and runs a cache instruction as nothing, so the three only take
+time. A second part of Code Optimizations (and of FPS Unlock) has each
+return at its first word (`jr $ra`; the word after it, in the delay slot,
+only sets a register the routine would have clobbered anyway).
+
+| Cartridge | osWritebackDCacheAll | osInvalDCache | osWritebackDCache |
+|---|---|---|---|
+| USA 1.0 | `0x80036DC0` | `0x80002CA0` | `0x80004610` |
+| USA 1.1 | `0x80036E20` | `0x80002CA0` | `0x80004610` |
+| USA 1.2 | `0x80036CA0` | `0x80002CA0` | `0x80004610` |
+| Europe | `0x80036E10` | `0x80002CA0` | `0x80004610` |
+
+The first is in the code the game inflates; the checks are the routines'
+next words.
+
+Measured (USA 1.0, from the instruction profile of the stock code, 300
+frames): the three cost about 2,840 instructions a vertical blank in a
+fight (1.1% of 265,000) and 3,110 in the menus (2.9% of 105,000); with the
+part in, 2 a call.
+
+Pictures, 600 frames from a state, the build before against this one, both
+with Code Optimizations on:
+
+- The menus: identical, on the recompiler and the interpreter.
+- A fight: different from the second frame. The fight seeds its random
+  numbers from the CPU's Count register, and the game leaves a tick's
+  picture out when the CPU has no time left, so any change in the CPU's
+  work changes what follows (the sprite part does the same). With both
+  taken away - the fight's two Count reads made 0 and FPS Unlock at 60,
+  where every tick is drawn - the 600 pictures are identical.
+
 ## Not in between yet
 
 The bars and what else the game draws flat on the screen move at each

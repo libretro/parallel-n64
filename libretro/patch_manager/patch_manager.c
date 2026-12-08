@@ -75,19 +75,55 @@ static const patch_manager_value_t kigold_fps_values_pal[] = {
  * console's CPU does in a fight, and most of the time for a sprite it has
  * already. kigold/kig_sprites.c leaves that out and has the game keep the
  * sprite it made. FPS Unlock has the same part, so with both on it is in
- * the game once. */
+ * the game once.
+ *
+ * A second part: the game writes back and invalidates the CPU's data
+ * cache before the RSP and the DMA use memory, the whole cache
+ * (osWritebackDCacheAll, 512 turns of a loop, twice a frame) and ranges of
+ * it (osInvalDCache, osWritebackDCache). The emulated CPU has no data
+ * cache and runs a cache instruction as nothing, so the three routines
+ * return at their first word: memory and pictures are as they were. The
+ * two for ranges lie in the boot code, at one address on every cartridge;
+ * the whole cache's in the code the game inflates, at its own on each. */
 #define KIGOLD_CODE_INFO \
    "The game decompresses each fighter's sprite again and again while " \
-   "the fighter goes on showing the same one. With this on a sprite is " \
-   "decompressed once and kept for as long as it is shown, which is " \
-   "much less work for the console's CPU, so it leaves fewer pictures " \
-   "out. FPS Unlock does this too, at every setting."
+   "the fighter goes on showing the same one, and cleans a CPU cache the " \
+   "emulated console does not have. With this on a sprite is " \
+   "decompressed once and kept for as long as it is shown, and the " \
+   "cache is left alone, which is much less work for the console's CPU, " \
+   "so it leaves fewer pictures out. FPS Unlock does this too, at every " \
+   "setting."
 
 static const patch_manager_value_t kigold_code_values[] = {
    {"enabled", "ON", 0, 0, 0}
 };
 
-#define KIGOLD(v, V, values) \
+/* libultra's data cache routines: the range ones in the boot code */
+#define KIG_INVAL_DCACHE     0x80002CA0u
+#define KIG_WRITEBACK_DCACHE 0x80004610u
+#define KIG_JR_RA            0x03E00008u
+
+#define KIGOLD(v, V, values, wball) \
+static const patch_manager_write_t kigold_##v##_cache_checks[] = { \
+   {(wball) + 4, 0, 0x240A2000u},                    /* addiu $t2, $zero, 0x2000 */ \
+   {(wball) + 16, 0, 0xBD010000u},                   /* cache 1, ($t0)           */ \
+   {KIG_INVAL_DCACHE + 8, 0, 0x240B2000u},           /* addiu $t3, $zero, 0x2000 */ \
+   {KIG_INVAL_DCACHE + 16, 0, 0x1020001Du},          /* beqz $at, (the whole)    */ \
+   {KIG_WRITEBACK_DCACHE + 8, 0, 0x240B2000u}, \
+   {KIG_WRITEBACK_DCACHE + 16, 0, 0x1020000Fu} \
+}; \
+static const patch_manager_write_t kigold_##v##_cache_writes[] = { \
+   {(wball), KIG_JR_RA, 0x3C088000u},                /* lui $t0, 0x8000  */ \
+   {KIG_INVAL_DCACHE, KIG_JR_RA, 0x18A0001Fu},       /* blez $a1, return */ \
+   {KIG_WRITEBACK_DCACHE, KIG_JR_RA, 0x18A00011u}    /* blez $a1, return */ \
+}; \
+static const patch_manager_part_t kigold_##v##_cache_part = { \
+   kigold_##v##_cache_checks, \
+   kigold_##v##_cache_writes, \
+   NULL, 0, 0, 0, 0, 0, 0, \
+   COUNT(kigold_##v##_cache_checks), \
+   COUNT(kigold_##v##_cache_writes) \
+}; \
 static const patch_manager_write_t kigold_##v##_fps_checks[] = { \
    {KIG_##V##_CHECK1_AT, 0, 0x28410002u},            /* slti $at, $v0, 2 */ \
    {KIG_##V##_CHECK2_AT, 0, KIG_##V##_CHECK2_WORD},  /* beqz $at, ...    */ \
@@ -154,10 +190,10 @@ static const patch_manager_part_t kigold_##v##_sprites_part = { \
    COUNT(kigold_##v##_sprites_writes) \
 }; \
 static const patch_manager_part_t *const kigold_##v##_fps_parts[] = { \
-   &kigold_##v##_fps_part, &kigold_##v##_sprites_part \
+   &kigold_##v##_fps_part, &kigold_##v##_sprites_part, &kigold_##v##_cache_part \
 }; \
 static const patch_manager_part_t *const kigold_##v##_code_parts[] = { \
-   &kigold_##v##_sprites_part \
+   &kigold_##v##_sprites_part, &kigold_##v##_cache_part \
 }; \
 static const patch_manager_patch_t kigold_##v##_patches[] = { \
    { \
@@ -182,10 +218,10 @@ static const patch_manager_patch_t kigold_##v##_patches[] = { \
    } \
 }
 
-KIGOLD(r0, R0, kigold_fps_values);
-KIGOLD(r1, R1, kigold_fps_values);
-KIGOLD(r2, R2, kigold_fps_values);
-KIGOLD(eu, EU, kigold_fps_values_pal);
+KIGOLD(r0, R0, kigold_fps_values, 0x80036DC0u);
+KIGOLD(r1, R1, kigold_fps_values, 0x80036E20u);
+KIGOLD(r2, R2, kigold_fps_values, 0x80036CA0u);
+KIGOLD(eu, EU, kigold_fps_values_pal, 0x80036E10u);
 
 /* ---- Super Mario 64: USA, Japan, Europe, Japan (Shindou), USA (LodgeNet)
  *
