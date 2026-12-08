@@ -363,9 +363,11 @@ int main(void)
       {
          const patch_manager_game_t *sm = patch_manager_find(sm64_carts[c].c1, sm64_carts[c].c2);
          const patch_manager_write_t *checks;
-         CHECK(sm && sm->pmg_num_patches == 1 && !sm->pmg_patches[0].pmp_default
-               && !strcmp(sm->pmg_patches[0].pmp_label, "Graphics Enhancements"),
-               "each Super Mario 64 cartridge is known, Graphics Enhancements off to start");
+         CHECK(sm && sm->pmg_num_patches == 2 && !sm->pmg_patches[0].pmp_default
+               && !strcmp(sm->pmg_patches[0].pmp_label, "Graphics Enhancements")
+               && sm->pmg_patches[1].pmp_default && !strcmp(sm->pmg_patches[1].pmp_default, "enabled")
+               && !strcmp(sm->pmg_patches[1].pmp_label, "Code Optimizations"),
+               "each Super Mario 64 cartridge is known, Graphics Enhancements off to start, Code Optimizations on");
          if (!sm)
             continue;
          checks = sm->pmg_patches[0].pmp_parts[0]->pmt_checks;
@@ -383,6 +385,25 @@ int main(void)
          patch_manager_select(0, NULL);
          patch_manager_frame(ram, RAM_WORDS, code_written);
          CHECK(W(sm64_carts[c].at) == sm64_carts[c].original, "off: the game's own word again");
+         {
+            /* Code Optimizations: the three cache routines return at once */
+            const patch_manager_part_t *cp = sm->pmg_patches[1].pmp_parts[0];
+            unsigned k;
+            for (k = 0; k < cp->pmt_num_checks; k++)
+               W(cp->pmt_checks[k].pmw_address) = cp->pmt_checks[k].pmw_original;
+            for (k = 0; k < cp->pmt_num_writes; k++)
+               W(cp->pmt_writes[k].pmw_address) = cp->pmt_writes[k].pmw_original;
+            patch_manager_select(1, "enabled");
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(cp->pmt_num_writes == 3, "three routines");
+            for (k = 0; k < cp->pmt_num_writes; k++)
+               CHECK(W(cp->pmt_writes[k].pmw_address) == 0x03E00008u, "each returns at its first word");
+            CHECK(W(sm64_carts[c].at) == sm64_carts[c].original, "and the distance is the game's");
+            patch_manager_select(1, NULL);
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            for (k = 0; k < cp->pmt_num_writes; k++)
+               CHECK(W(cp->pmt_writes[k].pmw_address) == cp->pmt_writes[k].pmw_original, "off: the game's own again");
+         }
       }
       patch_manager_set_game(NULL);
    }

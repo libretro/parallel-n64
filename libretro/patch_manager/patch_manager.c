@@ -237,7 +237,26 @@ static const patch_manager_value_t sm64_gfx_values[] = {
    {"enabled", "ON", 0, 0, 0}
 };
 
-#define SM64(v, shape, at) \
+/* Code Optimizations. The game writes back and invalidates the CPU's
+ * data cache before the RSP and the DMA read or write memory: the whole
+ * cache (osWritebackDCacheAll, 512 turns of a loop) and ranges of it
+ * (osInvalDCache, osWritebackDCache), every frame. The emulated CPU has no
+ * data cache and runs a cache instruction as nothing, so the loops do
+ * nothing but take time: each now returns at its first word. Memory and
+ * pictures are what they were. The libraries' code is the same in every
+ * cartridge, at other addresses; the checks are its next words. */
+#define SM64_CODE_INFO \
+   "The game cleans the CPU's data cache many times a frame, which the " \
+   "emulated console does not have. With this on those routines return " \
+   "at once: less work for the emulated CPU, the same pictures."
+
+static const patch_manager_value_t sm64_code_values[] = {
+   {"enabled", "ON", 0, 0, 0}
+};
+
+#define SM64_JR_RA 0x03E00008u
+
+#define SM64(v, shape, at, wball, invd, wbd) \
 shape(v, at) \
 static const patch_manager_part_t sm64_##v##_lod_part = { \
    sm64_##v##_lod_checks, \
@@ -246,8 +265,31 @@ static const patch_manager_part_t sm64_##v##_lod_part = { \
    COUNT(sm64_##v##_lod_checks), \
    COUNT(sm64_##v##_lod_writes) \
 }; \
+static const patch_manager_write_t sm64_##v##_cache_checks[] = { \
+   {(wball) + 4, 0, 0x240A2000u},     /* addiu $t2, $zero, 0x2000 */ \
+   {(wball) + 16, 0, 0xBD010000u},    /* cache 1, ($t0)           */ \
+   {(invd) + 8, 0, 0x240B2000u},      /* addiu $t3, $zero, 0x2000 */ \
+   {(invd) + 16, 0, 0x1020001Du},     /* beqz $at, (the whole)    */ \
+   {(wbd) + 8, 0, 0x240B2000u}, \
+   {(wbd) + 16, 0, 0x1020000Fu} \
+}; \
+static const patch_manager_write_t sm64_##v##_cache_writes[] = { \
+   {(wball), SM64_JR_RA, 0x3C088000u}, /* lui $t0, 0x8000  */ \
+   {(invd), SM64_JR_RA, 0x18A0001Fu},  /* blez $a1, return */ \
+   {(wbd), SM64_JR_RA, 0x18A00011u}    /* blez $a1, return */ \
+}; \
+static const patch_manager_part_t sm64_##v##_cache_part = { \
+   sm64_##v##_cache_checks, \
+   sm64_##v##_cache_writes, \
+   NULL, 0, 0, 0, 0, 0, 0, \
+   COUNT(sm64_##v##_cache_checks), \
+   COUNT(sm64_##v##_cache_writes) \
+}; \
 static const patch_manager_part_t *const sm64_##v##_gfx_parts[] = { \
    &sm64_##v##_lod_part \
+}; \
+static const patch_manager_part_t *const sm64_##v##_code_parts[] = { \
+   &sm64_##v##_cache_part \
 }; \
 static const patch_manager_patch_t sm64_##v##_patches[] = { \
    { \
@@ -259,14 +301,24 @@ static const patch_manager_patch_t sm64_##v##_patches[] = { \
       sm64_##v##_gfx_parts, \
       COUNT(sm64_gfx_values), \
       COUNT(sm64_##v##_gfx_parts) \
+   }, \
+   { \
+      "parallel-n64-patch-sm64-code", \
+      "Code Optimizations", \
+      SM64_CODE_INFO, \
+      sm64_code_values, \
+      "enabled", \
+      sm64_##v##_code_parts, \
+      COUNT(sm64_code_values), \
+      COUNT(sm64_##v##_code_parts) \
    } \
 };
 
-SM64(us, SM64_O0, 0x8027BE20u)
-SM64(jp, SM64_O0, 0x8027B870u)
-SM64(eu, SM64_O2, 0x8026C180u)
-SM64(sh, SM64_O2, 0x802746BCu)
-SM64(ln, SM64_O2, 0x8026FF34u)
+SM64(us, SM64_O0, 0x8027BE20u, 0x80322F40u, 0x803243B0u, 0x80325D20u)
+SM64(jp, SM64_O0, 0x8027B870u, 0x80322010u, 0x80323480u, 0x80324DF0u)
+SM64(eu, SM64_O2, 0x8026C180u, 0x802EF610u, 0x802F1120u, 0x802F41F0u)
+SM64(sh, SM64_O2, 0x802746BCu, 0x80301390u, 0x80303690u, 0x80306740u)
+SM64(ln, SM64_O2, 0x8026FF34u, 0x802F71E0u, 0x802F8750u, 0x802FA0C0u)
 
 /* ---------------------------------------------------------------------- */
 

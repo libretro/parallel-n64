@@ -1,7 +1,11 @@
-# Super Mario 64: Graphics Enhancements
+# Super Mario 64: Patch Manager
 
-Patch Manager option `parallel-n64-patch-sm64-gfx` (off / ON), for the
-USA, Japan, Europe, Japan Shindou Edition and USA LodgeNet cartridges.
+Two options for the USA, Japan, Europe, Japan Shindou Edition and USA
+LodgeNet cartridges: Graphics Enhancements (`parallel-n64-patch-sm64-gfx`,
+off to begin with) and Code Optimizations (`parallel-n64-patch-sm64-code`,
+on to begin with).
+
+# Graphics Enhancements
 
 ## What the game does
 
@@ -56,3 +60,45 @@ ones after), 9000 frames from power on, option off against on:
 
 More geometry is drawn, so the RSP and RDP have more to do than with the
 option off. Not measured on hardware.
+
+# Code Optimizations
+
+## What the game does
+
+Before the RSP or a DMA reads or writes memory the game cleans the CPU's
+data cache, every frame: the whole of it (`osWritebackDCacheAll`, a loop
+of 512 `cache` instructions) and ranges of it (`osInvalDCache`,
+`osWritebackDCache`). The emulated CPU has no data cache: a `cache`
+instruction does nothing (`mips_instructions.def`). The loops are time
+and nothing else: about 2,600 of the 110,000 instructions of a frame in
+Castle Grounds.
+
+## The patch
+
+Each routine returns at its first word (`jr $ra`; the word after it,
+run in the delay slot, is a `nop` or sets a scratch register):
+
+| Cartridge | osWritebackDCacheAll | osInvalDCache | osWritebackDCache |
+|---|---|---|---|
+| USA | `0x80322F40` | `0x803243B0` | `0x80325D20` |
+| Japan | `0x80322010` | `0x80323480` | `0x80324DF0` |
+| Europe | `0x802EF610` | `0x802F1120` | `0x802F41F0` |
+| Japan (Shindou) | `0x80301390` | `0x80303690` | `0x80306740` |
+| USA (LodgeNet) | `0x802F71E0` | `0x802F8750` | `0x802FA0C0` |
+
+The checks are the next words of each routine, the same in every
+cartridge.
+
+## Measured
+
+Every cartridge, 9000 frames from power on (title, Mario's head, the
+attract demos), off against on. What memory and the pictures hold for a
+given step of the game is not the point of difference: the time is. With
+the emulator's timing a frame of the game sometimes takes longer than its
+two vertical blanks and the next one starts late. Without the loops
+fewer frames start late: in the USA cartridge the game's count of its own
+frames (`0x8032D5D4`) is 1054 against 1032 after 2400 vertical blanks and
+2498 against 2432 after 5500. So the same demos are reached sooner and
+the pictures at a given vertical blank are not the ones of the option
+off; the title's Mario head, which moves by the time that passes, moves
+differently. Not tested on hardware.
