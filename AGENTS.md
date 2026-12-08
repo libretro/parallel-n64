@@ -474,6 +474,12 @@ header's two check words).
   with. The gate is the game's state with and without it - the player's
   position and action at the same moments of a demo the game plays by
   itself - and what the pictures show that differs.
+- **Reduce Audio Latency.** A patch that hands the game's sound to the
+  audio output sooner, where the game waited for a console's RSP that the
+  emulated one does not need waiting for. Off to begin with. The gate is
+  the sound with and without it, from the same savestate with anything
+  the game draws randomness from (a game reading Count) held: the same
+  samples, sooner by what was measured.
 - **Code in memory of its own.** The recompiler makes code again whenever
   the 4 KiB it lies in are written to: a patch's code shares none with
   what it keeps.

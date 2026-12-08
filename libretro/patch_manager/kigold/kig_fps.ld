@@ -15,7 +15,7 @@ SECTIONS
    . = 0x80009000;
    .big (NOLOAD) : { kig_big = .; . += 0x1300; }
    . = 0x8000A400;
-   .text2 : { *(.text.sprites) *kig_sprites.o(.text* .rodata* .data*) kig_end = .; }
+   .text2 : { *(.text.sprites) *kig_sprites.o(.text* .rodata* .data*) *(.text.audio) *kig_audio.o(.text* .rodata* .data*) kig_end = .; }
    /DISCARD/ : { *(.reginfo) *(.MIPS.abiflags) *(.pdr) *(.comment) *(.gnu.attributes) *(.mdebug*) *(.note*) *(.eh_frame*) }
    .bss : { *(.bss*) *(COMMON) }
 }

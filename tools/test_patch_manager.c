@@ -87,7 +87,9 @@ int main(void)
    const patch_manager_game_t *kig = patch_manager_find(0x9E8FE2BAu, 0x8B270770u);
 
    /* ---- which cartridge ---- */
-   CHECK(kig && kig->pmg_num_patches == 2, "Killer Instinct Gold 1.0 is known");
+   CHECK(kig && kig->pmg_num_patches == 3, "Killer Instinct Gold 1.0 is known");
+   CHECK(kig && !kig->pmg_patches[2].pmp_default && !strcmp(kig->pmg_patches[2].pmp_label, "Reduce Audio Latency"),
+         "Reduce Audio Latency starts off");
    CHECK(kig && !kig->pmg_patches[0].pmp_default && kig->pmg_patches[1].pmp_default
          && !strcmp(kig->pmg_patches[1].pmp_default, "enabled")
          && !strcmp(kig->pmg_patches[1].pmp_label, "Code Optimizations"),
@@ -390,6 +392,47 @@ int main(void)
             for (k = 0; k < cp->pmt_num_writes; k++)
                CHECK(W(cp->pmt_writes[k].pmw_address) == cp->pmt_writes[k].pmw_original, "off: the game's own again");
          }
+      patch_manager_set_game(NULL);
+      memset(ram, 0, sizeof(ram));
+   }
+
+   /* ---- Killer Instinct Gold: Reduce Audio Latency ---- */
+   {
+      static const uint32_t kig_crc[4][2] = {
+         {0x9E8FE2BAu, 0x8B270770u}, {0x9E8FCDFAu, 0x49F5652Bu},
+         {0xF908CA4Cu, 0x36464327u}, {0x979B263Eu, 0xF8470004u}
+      };
+      unsigned c;
+      for (c = 0; c < 4; c++)
+      {
+         const patch_manager_game_t *kg = patch_manager_find(kig_crc[c][0], kig_crc[c][1]);
+         const patch_manager_part_t *ap;
+         unsigned k;
+         if (!kg)
+            continue;
+         ap = kg->pmg_patches[2].pmp_parts[0];
+         CHECK(ap->pmt_num_writes == 2 && ap->pmt_code == kg->pmg_patches[1].pmp_parts[0]->pmt_code
+               && ap->pmt_code_address == KIG_SPRITES_CODE && ap->pmt_state_words == 0,
+               "two words, into the sprites' code, nothing kept");
+         memset(ram, 0, sizeof(ram));
+         for (k = 0; k < ap->pmt_num_writes; k++)
+            W(ap->pmt_writes[k].pmw_address) = ap->pmt_writes[k].pmw_original;
+         for (k = 0; k < ap->pmt_num_checks; k++)
+            W(ap->pmt_checks[k].pmw_address) = ap->pmt_checks[k].pmw_original;
+         patch_manager_set_game(kg);
+         patch_manager_select(1, NULL);
+         patch_manager_select(2, "enabled");
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         CHECK(W(ap->pmt_writes[0].pmw_address) == 0x00002825u, "the work at a vertical blank hands over nothing");
+         CHECK(W(ap->pmt_writes[1].pmw_address) == T_JAL(KIG_AUDIO_DONE), "the buffer handed over when made");
+         CHECK(W(KIG_AUDIO_DONE) == ap->pmt_code[(KIG_AUDIO_DONE - KIG_SPRITES_CODE) / 4],
+               "its code there without Code Optimizations");
+         CHECK(W(KIG_SPRITES_STATE) == 0 && W(KIG_DECODE) != 0, "the sprites' state left alone");
+         patch_manager_select(2, NULL);
+         patch_manager_frame(ram, RAM_WORDS, code_written);
+         for (k = 0; k < ap->pmt_num_writes; k++)
+            CHECK(W(ap->pmt_writes[k].pmw_address) == ap->pmt_writes[k].pmw_original, "off: the game's own again");
+      }
       patch_manager_set_game(NULL);
       memset(ram, 0, sizeof(ram));
    }

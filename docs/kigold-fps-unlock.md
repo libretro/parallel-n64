@@ -330,3 +330,40 @@ The counts and the memory comparison were repeated on each of the four
 cartridges, with the same result; the moves on 1.0.
 
 Nothing here has been run on a console or on a player's machine.
+
+## Reduce Audio Latency
+
+`parallel-n64-patch-kigold-audio`, off to begin with, all four cartridges.
+
+The audio thread is the library's audio manager. At a vertical blank its
+work (`0x8002B034`) hands the DAC the buffer of sound made at the one
+before (`osAiSetNextBuffer`, the call at `0x8002B070`), asks how much the
+DAC has left of what it is playing, and makes the RSP's task for a buffer
+that brings it to what it keeps ahead; the thread then waits for the RSP
+to be done (`0x8002AFCC`) and calls the work for that (`0x8002AFD8`). A
+buffer is ready from then on and waits for the next vertical blank, a
+frame, to be handed over.
+
+With the patch the call at `0x8002AFD8` goes to `kig_audio_done`
+(`kigold/kig_audio.c`, in the sprites' code page after the sprites' code,
+so their code stays where it was): it hands the DAC the buffer the RSP is
+done with, then calls the game's work. The work at the vertical blank is
+given no buffer before (`move $a1, $s0` at `0x8002AF94` becomes `move $a1,
+$zero`; the 1.2 cartridge keeps it in `$s2`). What the DAC has left is
+asked a frame after a hand-over, as before, so the game keeps the DAC as
+far ahead as it did.
+
+Measured from `ust4/s4.st` (a fight), 600 frames: the fight draws its
+random numbers from the Count register, so its course, and the sound
+effects with it, change with any change of timing. With the fight's two
+reads of Count held at 0 (the trace build's `KT_NOCOUNT`) the sound with
+the option on is the sound with it off 352 samples (16 ms) sooner, every
+1024-sample window with a correlation of 1.000, at FPS Unlock 60, 90 and
+120; no write to the DAC refused, as many times dry as without it. The
+menus (`ust/menu.st`), which draw no such numbers, give the same at the
+console's rate: 348 samples sooner, correlation 1.000.
+
+Turning it off while the game runs hands the last buffer over a second
+time once (the work at the next vertical blank is given it again); on
+while the game runs, the buffer the thread had waiting is not handed over
+once. Not tested on hardware.

@@ -94,6 +94,23 @@ static const patch_manager_value_t kigold_fps_values_pal[] = {
    "so it leaves fewer pictures out. FPS Unlock does this too, at every " \
    "setting."
 
+/* Reduce Audio Latency. The game's audio thread is the library's audio
+ * manager: at a vertical blank it hands the DAC the buffer of sound it
+ * made at the one before, then makes the RSP's task for the next and
+ * waits for the RSP to be done with it. The buffer is ready from then on
+ * and waits for the next vertical blank to be handed over. With the
+ * patch it is handed over when the RSP is done with it
+ * (kigold/kig_audio.c), and the work at the vertical blank has none to
+ * hand over. */
+#define KIGOLD_AUDIO_INFO \
+   "The game hands its sound to the console's audio output at the frame " \
+   "after the one it was made in. With this on it is handed over as soon " \
+   "as it is made: sound comes almost a frame (about 15 ms) sooner."
+
+static const patch_manager_value_t kigold_audio_values[] = {
+   {"enabled", "ON", 0, 0, 0}
+};
+
 static const patch_manager_value_t kigold_code_values[] = {
    {"enabled", "ON", 0, 0, 0}
 };
@@ -189,6 +206,35 @@ static const patch_manager_part_t kigold_##v##_sprites_part = { \
    COUNT(kigold_##v##_sprites_checks), \
    COUNT(kigold_##v##_sprites_writes) \
 }; \
+static const patch_manager_write_t kigold_##v##_audio_checks[] = { \
+   {KIG_##V##_AUDIO, 0, 0x27BDFFC0u},                /* addiu $sp, -0x40 */ \
+   /* the work's hand-over of the buffer before: jal osAiSetNextBuffer */ \
+   {KIG_##V##_AUDIO + 0x3C, 0, JAL(KIG_##V##_AISET)}, \
+   /* lw $a0, 4(...): the buffer the RSP is done with, for the call */ \
+   {KIG_##V##_AUDIO_DONE_AT + 4, 0, KIG_##V##_AUDIO_DONE_SLOT} \
+}; \
+static const patch_manager_write_t kigold_##v##_audio_writes[] = { \
+   /* the work at a vertical blank given no buffer before */ \
+   {KIG_##V##_AUDIO_LAST_AT, 0x00002825u, KIG_##V##_AUDIO_LAST_WORD}, \
+   /* the buffer handed over when the RSP is done with it */ \
+   {KIG_##V##_AUDIO_DONE_AT, JAL(KIG_AUDIO_DONE), JAL(KIG_##V##_AUDIO_DONE)} \
+}; \
+static const patch_manager_part_t kigold_##v##_audio_part = { \
+   kigold_##v##_audio_checks, \
+   kigold_##v##_audio_writes, \
+   kig_sprites_code_##v, \
+   KIG_SPRITES_CODE, \
+   0, \
+   0, \
+   0, \
+   COUNT(kig_sprites_code_##v), \
+   0, \
+   COUNT(kigold_##v##_audio_checks), \
+   COUNT(kigold_##v##_audio_writes) \
+}; \
+static const patch_manager_part_t *const kigold_##v##_audio_parts[] = { \
+   &kigold_##v##_audio_part \
+}; \
 static const patch_manager_part_t *const kigold_##v##_fps_parts[] = { \
    &kigold_##v##_fps_part, &kigold_##v##_sprites_part, &kigold_##v##_cache_part \
 }; \
@@ -215,6 +261,16 @@ static const patch_manager_patch_t kigold_##v##_patches[] = { \
       kigold_##v##_code_parts, \
       COUNT(kigold_code_values), \
       COUNT(kigold_##v##_code_parts) \
+   }, \
+   { \
+      "parallel-n64-patch-kigold-audio", \
+      "Reduce Audio Latency", \
+      KIGOLD_AUDIO_INFO, \
+      kigold_audio_values, \
+      NULL, \
+      kigold_##v##_audio_parts, \
+      COUNT(kigold_audio_values), \
+      COUNT(kigold_##v##_audio_parts) \
    } \
 }
 

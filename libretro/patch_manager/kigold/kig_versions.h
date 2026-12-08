@@ -46,6 +46,15 @@
 #define KIG_R0_AUDIO_AT    0x8002AFA8
 #define KIG_R0_AHEAD       0x80068168
 #define KIG_R0_LEAST       0x80068164
+/* osAiSetNextBuffer, the audio thread's work when the RSP is done with
+ * a buffer and its call, and the hand-over of the buffer before to the
+ * work at a vertical blank (move $a1, <the buffer before>) */
+#define KIG_R0_AISET       0x80039A00
+#define KIG_R0_AUDIO_DONE  0x8002B1EC
+#define KIG_R0_AUDIO_DONE_AT 0x8002AFD8
+#define KIG_R0_AUDIO_LAST_AT 0x8002AF94
+#define KIG_R0_AUDIO_LAST_WORD 0x02002825
+#define KIG_R0_AUDIO_DONE_SLOT 0x8D240004
 /* the sounds of the place a fight is at: two calls in the main loop */
 #define KIG_R0_SOUND1      0x80028708
 #define KIG_R0_SOUND1_AT   0x80010810
@@ -115,6 +124,12 @@
 #define KIG_R1_AUDIO_AT    0x8002AFC8
 #define KIG_R1_AHEAD       0x800681C8
 #define KIG_R1_LEAST       0x800681C4
+#define KIG_R1_AISET       0x80039A60
+#define KIG_R1_AUDIO_DONE  0x8002B20C
+#define KIG_R1_AUDIO_DONE_AT 0x8002AFF8
+#define KIG_R1_AUDIO_LAST_AT 0x8002AFB4
+#define KIG_R1_AUDIO_LAST_WORD 0x02002825
+#define KIG_R1_AUDIO_DONE_SLOT 0x8D240004
 /* the sounds of the place a fight is at: two calls in the main loop */
 #define KIG_R1_SOUND1      0x80028728
 #define KIG_R1_SOUND1_AT   0x80010834
@@ -184,6 +199,12 @@
 #define KIG_R2_AUDIO_AT    0x8002AE4C
 #define KIG_R2_AHEAD       0x80068058
 #define KIG_R2_LEAST       0x80068054
+#define KIG_R2_AISET       0x800398E0
+#define KIG_R2_AUDIO_DONE  0x8002B090
+#define KIG_R2_AUDIO_DONE_AT 0x8002AE7C
+#define KIG_R2_AUDIO_LAST_AT 0x8002AE38
+#define KIG_R2_AUDIO_LAST_WORD 0x02402825
+#define KIG_R2_AUDIO_DONE_SLOT 0x8D640004
 /* the sounds of the place a fight is at: two calls in the main loop */
 #define KIG_R2_SOUND1      0x800285D4
 #define KIG_R2_SOUND1_AT   0x80010878
@@ -253,6 +274,12 @@
 #define KIG_EU_AUDIO_AT    0x8002AFF8
 #define KIG_EU_AHEAD       0x800681F8
 #define KIG_EU_LEAST       0x800681F4
+#define KIG_EU_AISET       0x80039A50
+#define KIG_EU_AUDIO_DONE  0x8002B23C
+#define KIG_EU_AUDIO_DONE_AT 0x8002B028
+#define KIG_EU_AUDIO_LAST_AT 0x8002AFE4
+#define KIG_EU_AUDIO_LAST_WORD 0x02002825
+#define KIG_EU_AUDIO_DONE_SLOT 0x8D240004
 /* the sounds of the place a fight is at: two calls in the main loop */
 #define KIG_EU_SOUND1      0x80028738
 #define KIG_EU_SOUND1_AT   0x80010854

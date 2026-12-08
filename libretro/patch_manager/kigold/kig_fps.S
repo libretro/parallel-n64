@@ -153,3 +153,12 @@ kig_rotate:
 kig_decode:
     j       kig_decode_c
     nop
+
+/* After the sprites' code, so that it stays where it was: from the audio
+ * thread's call of its work when the RSP is done with a buffer (Reduce
+ * Audio Latency, kig_audio.c) */
+    .section .text.audio, "ax"
+    .globl kig_audio_done
+kig_audio_done:
+    j       kig_audio_done_c
+    nop

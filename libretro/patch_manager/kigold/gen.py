@@ -4,7 +4,7 @@ import struct, sys
 
 VERSIONS = ('R0', 'R1', 'R2', 'EU')
 NAMES = ('kig_vblank', 'kig_retrace', 'kig_tick', 'kig_camera', 'kig_send', 'kig_pause_box',
-         'kig_audio', 'kig_sound1', 'kig_sound2', 'kig_rotate', 'kig_decode')
+         'kig_audio', 'kig_sound1', 'kig_sound2', 'kig_rotate', 'kig_decode', 'kig_audio_done')
 
 def words(path):
     code = open(path, 'rb').read()
