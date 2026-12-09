@@ -107,8 +107,10 @@ the game's loads from the header, which the routine makes again). It
 makes the same bytes in the same places and writes nowhere else: a
 reference of 4 bytes or more from at least 4 back is copied 4 at a time
 with unaligned loads and stores, its last 4 bytes once more over what is
-made already; a shorter one, or one closer than 4, a byte at a time; and
-the delay slots do work. It lies at `0x80000190`, after the general
+made already; one of 3 bytes, the commonest, with three loads and stores
+and no loop; any other shorter one, or one closer than 4, a byte at a
+time. A byte stored as it is is loaded while the one before it is
+stored, and the delay slots do work. It lies at `0x80000190`, after the general
 exception vector, where the boot leaves words of its own that nothing runs
 or reads after it; libultra's variables begin at `0x80000300`. It is the
 same in every cartridge. The checks are `decompress`'s second word, its
@@ -148,8 +150,8 @@ and nothing after one touched, on each cartridge from power on through
 the title, the file select and the castle (4000 frames, 14 to 21 blocks),
 and on the USA cartridge through the attract cycle with and without
 Expansion Pak Enhancements (9000 frames, 27 and 20 blocks). Unpacking
-those 10 blocks of the USA cartridge from power on takes 5.8 million
-instructions against the game's 10.2 million.
+the first 18 blocks of the USA cartridge from power on takes 9.45 million
+instructions against the game's 19.20 million.
 
 Not tested on hardware.
 
