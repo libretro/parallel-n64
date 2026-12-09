@@ -503,6 +503,12 @@ int main(void)
 		CHECK(timeline_waits == 2, "a DMA into the image drawn: the device waited for first");
 		pi_dma_rdram_write_hook(0x100000 + 0x8000, 0x100);
 		CHECK(timeline_waits == 2, "and not again for what it has already written");
+		parallel_begin_frame();
+		CHECK(timeline_waits == 2, "a frame begins: no wait, but for a game that asks for one");
+		parallel_set_async_frame_fence(true);
+		parallel_begin_frame();
+		CHECK(timeline_waits == 3, "one that does: the device waited for at the frame's start");
+		parallel_set_async_frame_fence(false);
 		parallel_set_synchronous_rdp(true);
 	}
 	parallelProcessDList();

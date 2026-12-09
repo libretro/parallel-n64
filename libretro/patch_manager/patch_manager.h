@@ -110,7 +110,16 @@ typedef struct patch_manager_game
     * goes in as it does into a game just loaded. */
    uint32_t pmg_memory_start;
    uint32_t pmg_memory_end;
+   /* PATCH_MANAGER_GAME_* */
+   unsigned pmg_flags;
 } patch_manager_game_t;
+
+/* The game writes with the CPU into an image the frame after the RDP drew
+ * it (Killer Instinct Gold: the unpacker's tables, in a framebuffer, while
+ * a fighter is swapped in). An asynchronous RDP, whose writes may land
+ * after the game has been told they are done, waits at each frame's start
+ * for what it was given before: the game's own behaviour, patched or not. */
+#define PATCH_MANAGER_GAME_RDP_FENCE 1u
 
 /* The patches of the cartridge with these check words, NULL for none */
 const patch_manager_game_t *patch_manager_find(uint32_t crc1, uint32_t crc2);

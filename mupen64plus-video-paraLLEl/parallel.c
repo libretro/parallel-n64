@@ -135,6 +135,10 @@ static unsigned parallel_async_ranges;
  * the rows the scissor lets through */
 static uint32_t parallel_async_color, parallel_async_depth;
 static uint32_t parallel_async_row, parallel_async_rows = 1024;
+/* Not synchronous, a game that writes with the CPU into an image the frame
+ * after it was drawn (the Patch Manager's PATCH_MANAGER_GAME_RDP_FENCE):
+ * each frame waits at its start for what the device was given before */
+static bool parallel_async_frame_fence;
 static bool divot_filter = true;
 static bool gamma_dither = true;
 static bool vi_aa = true;
@@ -321,6 +325,16 @@ void parallel_begin_frame(void)
 	set_num_sync_frames(sync_frames(NULL));
 	vulkan->wait_sync_index(vulkan->handle);
 	upscaler_poll();
+	if (parallel_async_frame_fence && have_processor && !synchronous)
+	{
+		rdp_processor_wait_for_timeline(&processor, rdp_processor_signal_timeline(&processor));
+		parallel_async_ranges = 0;
+	}
+}
+
+void parallel_set_async_frame_fence(bool enable)
+{
+	parallel_async_frame_fence = enable;
 }
 
 /* ---- the pipelines ---- */

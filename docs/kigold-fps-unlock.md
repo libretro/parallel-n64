@@ -340,6 +340,28 @@ the load, so more of it is seen. A fight between the computer's fighters
 then goes its own way, as with any change of timing: the game reads
 Count.
 
+## With paraLLEl-RDP's asynchronous mode
+
+In that mode the RDP's work is finished on the GPU some time after the
+game is told it is done, and what it draws is written back to the
+console's memory then. The game uses parts of the memory its pictures
+are drawn in for other things between pictures: what is inflated is read
+in at `0x802D4000` and its tables built at `0x803A2000`, both in picture
+memory. Reads from the cartridge into memory the GPU is still to write
+wait for it already (the rest of the time nothing waits). A check over
+the attract cycle, fights and the team mode, which compared each picture
+when last drawn with the memory under it later, also found 30 bytes at
+`0x803A4000` written by the CPU in the frame after the picture was drawn,
+when a fighter is changed. So for this game alone, every frame begins by
+waiting for the GPU to finish the frame before (the core knows the game
+by its cartridge, whatever the options). Other games keep the overlap.
+The same check found nothing in Super Mario 64 or Mario Kart 64; in
+Ocarina of Time some 50 bytes of the depth buffer about every 220
+frames, which is left as it is.
+
+The wait could not be timed here: on a software GPU the run-to-run
+spread is larger than any difference.
+
 ## Not in between yet
 
 The bars and what else the game draws flat on the screen move at each

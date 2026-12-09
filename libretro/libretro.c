@@ -4234,6 +4234,10 @@ bool retro_load_game(const struct retro_game_info *game)
    /* The loaded game's patches, as options of its own */
    patch_manager_set_game(patch_manager_find(tohl(ROM_HEADER.CRC1),
             tohl(ROM_HEADER.CRC2)));
+#ifdef HAVE_PARALLEL
+   parallel_set_async_frame_fence(patch_manager_game()
+         && (patch_manager_game()->pmg_flags & PATCH_MANAGER_GAME_RDP_FENCE));
+#endif
    patch_manager_timing_dirty = false;
    patch_manager_rate_told    = 60;
    if (patch_manager_game())
@@ -4316,6 +4320,9 @@ void retro_unload_game(void)
     if (patch_manager_game())
     {
        patch_manager_set_game(NULL);
+#ifdef HAVE_PARALLEL
+       parallel_set_async_frame_fence(false);
+#endif
        patch_manager_free_options();
     }
     patch_manager_timing_dirty = false;
