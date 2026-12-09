@@ -127,6 +127,43 @@ same in every cartridge. The checks are `decompress`'s second word, its
 With Expansion Pak Enhancements the segments not kept yet are unpacked by
 it too.
 
+### The matrix routines (USA and Japan)
+
+These two cartridges were built without optimisation. In `math_util.c`
+(at the same addresses in both) every value goes through the stack and
+every index is worked out again; `mtxf_mul` makes its matrix on the
+stack and calls `mtxf_copy` to copy it out. Drawing a frame calls
+`mtxf_mul`, `mtxf_copy`, `mtxf_scale_vec3f` and `mtxf_to_mtx` for every
+object and every piece of a level: in Castle Grounds about 18% of the
+CPU's instructions. The other three cartridges were built with
+optimisation and are left as they are.
+
+Code Optimizations makes each one's second word a jump to its version in
+`sm64/sm64_math.S`. The first word, which lowers `$sp`, stays the game's,
+and so does the third, run in the jump's delay slot (a move, a set, or a
+store of `$a0` into the caller's frame, as the game does); each version
+gives the frame back as it returns. A thread stopped anywhere in the
+game's routine when the word changes goes on in the game's routine.
+
+| Routine | Address | Second word | Checks (first and third words, `jr $ra`) |
+|---|---|---|---|
+| `mtxf_copy` | `0x80378E68` | `move $a3, $a0` | `0x80378E68`, `0x80378E70`, `0x80378EAC` |
+| `mtxf_mul` | `0x80379F60` | `sw $ra, 52($sp)` | `0x80379F60`, `0x80379F68`, `0x8037A294` |
+| `mtxf_scale_vec3f` | `0x8037A29C` | `move $a3, $zero` | `0x8037A29C`, `0x8037A2A4`, `0x8037A340` |
+| `mtxf_to_mtx` | `0x8037A434` | `move $a3, $a0` | `0x8037A434`, `0x8037A43C`, `0x8037A4B0` |
+
+Each version does the same floating-point operations on the same
+operands in the same order as the game's, so every result is rounded the
+same way. `mtxf_mul` writes its matrix straight to the destination: b's
+first three rows are in registers before anything is written, and each
+row of a is read before that row is written, so a destination that is a
+or b comes out as the game's does. It saves `$f20` to `$f26` where the
+game does. The code lies at `0x80378000` (`sm64_math.ld`), below
+`math_util.c`, in memory the game leaves empty from `0x803673CC` in the
+USA cartridge and `0x8036605C` in Japan's: nothing writes there, by the
+CPU or by DMA, through the attract cycle (9000
+frames) of either cartridge or 3000 frames of Castle Grounds.
+
 ## Measured
 
 Every cartridge, 9000 frames from power on (title, Mario's head, the
@@ -152,6 +189,16 @@ and on the USA cartridge through the attract cycle with and without
 Expansion Pak Enhancements (9000 frames, 27 and 20 blocks). Unpacking
 the first 18 blocks of the USA cartridge from power on takes 9.45 million
 instructions against the game's 19.20 million.
+
+The matrix routines: the game's own (taken from memory) and these were
+run side by side under `qemu-mips` on 400,000 sets of inputs (ordinary
+values, any bit patterns including NaNs and infinities, signed zeros),
+`mtxf_mul` also with the destination being a and being b: every output
+byte the same, and `$f20` to `$f30` kept. From a savestate in Castle
+Grounds, 2000 frames with the option off and on give the same picture
+every frame; the four routines take 17.5 million instructions against
+the game's 47.2 million, and the CPU's instructions in all are 11%
+fewer.
 
 Not tested on hardware.
 

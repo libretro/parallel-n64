@@ -442,7 +442,21 @@ static const patch_manager_write_t sm64_##v##_lod_checks[] = { \
 }; \
 static const patch_manager_write_t sm64_##v##_lod_writes[] = { \
    {(at), 0x00004825u, 0x00084823u} \
+}; \
+static const patch_manager_part_t sm64_##v##_math_part = { \
+   sm64_math_checks, \
+   sm64_math_writes, \
+   sm64_math_code, \
+   SM64_MATH, \
+   0, 0, 0, \
+   COUNT(sm64_math_code), \
+   0, \
+   COUNT(sm64_math_checks), \
+   COUNT(sm64_math_writes) \
 };
+#define SM64_O0_MATH(v) , &sm64_##v##_math_part
+
+/* the word made 0: negu $v1, $v1 (and move $v1, $zero) */
 
 /* the word made 0: negu $v1, $v1 (and move $v1, $zero) */
 #define SM64_O2(v, at) \
@@ -453,6 +467,7 @@ static const patch_manager_write_t sm64_##v##_lod_checks[] = { \
 static const patch_manager_write_t sm64_##v##_lod_writes[] = { \
    {(at), 0x00001825u, 0x00031823u} \
 };
+#define SM64_O2_MATH(v)
 
 #define SM64_GFX_INFO \
    "Always draws models at their most detailed version and every piece " \
@@ -473,20 +488,49 @@ static const patch_manager_value_t sm64_gfx_values[] = {
  * cartridge, at other addresses; the checks are its next words.
  *
  * And what a load unpacks (MIO0, decompress) goes through sm64/sm64_mio0.S,
- * which makes the same bytes in the same places with some 40% fewer
+ * which makes the same bytes in the same places with about half the
  * instructions: decompress's first word becomes a jump to it. */
 #define SM64_CODE_INFO \
    "The game cleans the CPU's data cache many times a frame, which the " \
    "emulated console does not have, and unpacks what it loads with code " \
-   "that does more work than it needs. With this on those routines return " \
-   "at once and loading is unpacked faster: less work for the emulated " \
-   "CPU, the same pictures and data."
+   "that does more work than it needs, as are some of its math routines. " \
+   "With this on the cache routines return at once and the others run " \
+   "with fewer instructions: less work for the emulated CPU, the same " \
+   "pictures and data."
 
 static const patch_manager_value_t sm64_code_values[] = {
    {"enabled", "ON", 0, 0, 0}
 };
 
 #define SM64_JR_RA 0x03E00008u
+
+/* And in the USA and Japan cartridges, built without optimisation (math_util.c
+ * at the same addresses in both), mtxf_copy, mtxf_mul, mtxf_scale_vec3f
+ * and mtxf_to_mtx go through sm64/sm64_math.S: the same results with
+ * under 40% of the instructions. Each one's second word becomes a
+ * jump there; the checks are its first and third words, the first
+ * lowering $sp and the third run in the jump's delay slot, and its
+ * jr $ra. */
+static const patch_manager_write_t sm64_math_checks[] = {
+   {0x80378E68u, 0, 0x27BDFFF0u},       /* mtxf_copy: addiu $sp, $sp, -16 */
+   {0x80378E70u, 0, 0x00A04025u},       /* move $t0, $a1 */
+   {0x80378EACu, 0, SM64_JR_RA},
+   {0x80379F60u, 0, 0x27BDFF78u},       /* mtxf_mul: addiu $sp, $sp, -136 */
+   {0x80379F68u, 0, 0xAFA40088u},       /* sw $a0, 136($sp) */
+   {0x8037A294u, 0, SM64_JR_RA},
+   {0x8037A29Cu, 0, 0x27BDFFF8u},       /* mtxf_scale_vec3f: addiu $sp, $sp, -8 */
+   {0x8037A2A4u, 0, 0x28E10004u},       /* slti $at, $a3, 4 */
+   {0x8037A340u, 0, SM64_JR_RA},
+   {0x8037A434u, 0, 0x27BDFFE8u},       /* mtxf_to_mtx: addiu $sp, $sp, -24 */
+   {0x8037A43Cu, 0, 0x24880020u},       /* addiu $t0, $a0, 32 */
+   {0x8037A4B0u, 0, SM64_JR_RA}
+};
+static const patch_manager_write_t sm64_math_writes[] = {
+   {0x80378E6Cu, J(SM64_MATH_COPY), 0x00803825u},   /* move $a3, $a0 */
+   {0x80379F64u, J(SM64_MATH_MUL), 0xAFBF0034u},    /* sw $ra, 52($sp) */
+   {0x8037A2A0u, J(SM64_MATH_SCALE), 0x00003825u},  /* move $a3, $zero */
+   {0x8037A438u, J(SM64_MATH_TO_MTX), 0x00803825u}  /* move $a3, $a0 */
+};
 
 /* Reduce Audio Latency. Each frame the audio thread makes the RSP's work
  * for one buffer of sound and hands the DAC the buffer of two frames ago
@@ -630,7 +674,7 @@ static const patch_manager_part_t sm64_##v##_mio0_part = { \
    COUNT(sm64_##v##_mio0_writes) \
 }; \
 static const patch_manager_part_t *const sm64_##v##_code_parts[] = { \
-   &sm64_##v##_cache_part, &sm64_##v##_mio0_part \
+   &sm64_##v##_cache_part, &sm64_##v##_mio0_part shape##_MATH(v) \
 }; \
 static const patch_manager_patch_t sm64_##v##_patches[] = { \
    { \

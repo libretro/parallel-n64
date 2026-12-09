@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """gen.py dir: sm64_xpak_code.h on stdout, from dir/sm64_xpak_<V>.bin and .sym
-and dir/sm64_mio0.bin and .sym."""
+dir/sm64_mio0.bin and .sym and dir/sm64_math.bin and .sym."""
 import struct, sys
 
 VERSIONS = ('US', 'JP', 'EU', 'SH', 'LN')
@@ -21,7 +21,7 @@ syms = built['US'][1]
 for v in VERSIONS:
     # the ways in are at the same places in every one
     assert all(built[v][1][n] == syms[n] for n in NAMES), v
-print('/* Made by build.sh from sm64_xpak.c, sm64_xpak.S and sm64_mio0.S: do not edit. */')
+print('/* Made by build.sh from sm64_xpak.c, sm64_xpak.S, sm64_mio0.S and sm64_math.S: do not edit. */')
 print('#ifndef SM64_XPAK_CODE_H__')
 print('#define SM64_XPAK_CODE_H__')
 print()
@@ -57,6 +57,26 @@ print()
 print('static const uint32_t sm64_mio0_code[] = {')
 for i in range(0, len(mio0), 4):
     print('   ' + ', '.join('0x%08Xu' % w for w in mio0[i:i + 4]) + (',' if i + 4 < len(mio0) else ''))
+print('};')
+
+# the matrix routines of the USA and Japan cartridges, below math_util.c
+math_syms = {}
+for line in open('%s/sm64_math.sym' % sys.argv[1]):
+    parts = line.split()
+    if len(parts) == 3:
+        math_syms[parts[2]] = int(parts[0], 16)
+math = open('%s/sm64_math.bin' % sys.argv[1], 'rb').read()
+math = struct.unpack('>%dI' % (len(math) // 4), math)
+assert math_syms['sm64_math_end'] <= 0x80378800
+math = math[:(math_syms['sm64_math_end'] - math_syms['sm64_math']) // 4]
+print()
+print('#define SM64_MATH            0x%08Xu' % math_syms['sm64_math'])
+for n in ('copy', 'mul', 'scale', 'to_mtx'):
+    print('#define SM64_MATH_%-10s 0x%08Xu' % (n.upper(), math_syms['sm64_math_' + n]))
+print()
+print('static const uint32_t sm64_math_code[] = {')
+for i in range(0, len(math), 4):
+    print('   ' + ', '.join('0x%08Xu' % w for w in math[i:i + 4]) + (',' if i + 4 < len(math) else ''))
 print('};')
 print()
 print('#endif')

@@ -676,10 +676,12 @@ int main(void)
          }
          {
             /* Code Optimizations: MIO0 unpacked by sm64_mio0.S */
+            const int sm64_o0 = !strcmp(sm->pmg_name, "Super Mario 64 (USA)")
+                  || !strcmp(sm->pmg_name, "Super Mario 64 (Japan)");
             const patch_manager_part_t *mp = sm->pmg_patches[1].pmp_parts[1];
             const uint32_t d = mp->pmt_writes[0].pmw_address;
             unsigned k;
-            CHECK(sm->pmg_patches[1].pmp_num_parts == 2 && mp->pmt_num_writes == 1
+            CHECK(sm->pmg_patches[1].pmp_num_parts == (sm64_o0 ? 3u : 2u) && mp->pmt_num_writes == 1
                   && mp->pmt_code_words == sizeof(sm64_mio0_code) / sizeof(sm64_mio0_code[0])
                   && mp->pmt_code[0] == sm64_mio0_code[0] && mp->pmt_code_address == SM64_MIO0
                   && SM64_MIO0 + 4 * mp->pmt_code_words <= 0x80000300u,
@@ -697,6 +699,35 @@ int main(void)
             patch_manager_select(1, NULL);
             patch_manager_frame(ram, RAM_WORDS, code_written);
             CHECK(W(d) == mp->pmt_writes[0].pmw_original, "off: decompress the game's own again");
+         }
+         if (!strcmp(sm->pmg_name, "Super Mario 64 (USA)") || !strcmp(sm->pmg_name, "Super Mario 64 (Japan)"))
+         {
+            /* Code Optimizations, the cartridges built without optimisation:
+             * four matrix routines jump to sm64_math.S from their second word */
+            const patch_manager_part_t *tp = sm->pmg_patches[1].pmp_parts[2];
+            unsigned k;
+            CHECK(tp->pmt_num_writes == 4 && tp->pmt_code_address == SM64_MATH
+                  && tp->pmt_code_words == sizeof(sm64_math_code) / sizeof(sm64_math_code[0])
+                  && SM64_MATH + 4 * tp->pmt_code_words <= 0x80378800u,
+                  "the matrix routines below math_util.c, four ways in");
+            for (k = 0; k < tp->pmt_num_writes; k++)
+               W(tp->pmt_writes[k].pmw_address) = tp->pmt_writes[k].pmw_original;
+            patch_manager_select(1, "enabled");
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(tp->pmt_writes[0].pmw_address) == tp->pmt_writes[0].pmw_original && W(SM64_MATH) == 0,
+                  "math_util.c not there: nothing written");
+            for (k = 0; k < tp->pmt_num_checks; k++)
+               W(tp->pmt_checks[k].pmw_address) = tp->pmt_checks[k].pmw_original;
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(0x80378E6Cu) == T_J(SM64_MATH_COPY) && W(0x80379F64u) == T_J(SM64_MATH_MUL)
+                  && W(0x8037A2A0u) == T_J(SM64_MATH_SCALE) && W(0x8037A438u) == T_J(SM64_MATH_TO_MTX)
+                  && W(SM64_MATH) == sm64_math_code[0]
+                  && W(SM64_MATH + 4 * (tp->pmt_code_words - 2)) == 0x03E00008u,
+                  "on: each routine's second word jumps to its version, there in full");
+            patch_manager_select(1, NULL);
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            for (k = 0; k < tp->pmt_num_writes; k++)
+               CHECK(W(tp->pmt_writes[k].pmw_address) == tp->pmt_writes[k].pmw_original, "off: the game's own words again");
          }
          {
             /* Reduce Audio Latency: the buffer index's +1 becomes +2 */
