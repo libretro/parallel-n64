@@ -201,6 +201,26 @@ product is scaled before it is stored instead of being stored, read back
 and stored again. The code lies at `0x80377000`, below the matrix
 routines, in the same empty memory.
 
+### The object update (USA and Japan)
+
+`cur_obj_update` (`behavior_script.c`, `0x80385C00` in both cartridges)
+runs for every object every frame: its distance and angle to Mario, its
+behaviour script, its timer, what its flags ask for and whether it is
+drawn. Built without optimisation, it keeps its locals on the stack and
+loads `gCurrentObject` again for every field: in Castle Grounds about 6%
+of the CPU's instructions, the routine's own.
+
+Code Optimizations makes its second word a jump to its version in
+`sm64/sm64_update.S` at `0x80376C00`, built for each cartridge as what it
+uses and calls is at other addresses (`sm64_versions.h`). The first word
+lowers `$sp`, the third (`lui $t6, 0x8036`, run in the delay slot) is not
+read; the checks are those two and the `jr $ra` at `0x80385F80`. The same
+calls with the same arguments in the same order and the same writes:
+`gCurrentObject` and `gCurBhvCommand` are read again after each call,
+`objFlags` is the low half of `oFlags` read where the game reads it, and
+the distance the end compares is the one stored to `oDistanceToMario`,
+read back.
+
 ## Measured
 
 Every cartridge, 9000 frames from power on (title, Mario's head, the
@@ -247,6 +267,15 @@ three only in the threads' stacks, in a timer and in the patch's own
 words. In Castle Grounds the routines, with the rotation, product and
 scaling, take 26.3 million instructions against 38.9 million, 5.6% fewer
 for the CPU in all (on top of the matrix routines).
+
+The object update: the same pictures every frame from both Castle Grounds
+savestates, and from the Bowser fight until the Mario head. In Castle
+Grounds it takes 8.0 million instructions against 12.7 million, 2.2%
+fewer for the CPU in all. Every object in memory is the same after 2000
+frames. The sound comes out slightly different (two samples fewer in all,
+the first difference after four seconds): how many samples the game makes
+each frame depends on how much room the audio interface has left when the
+audio thread runs, and so on how long the CPU took before it.
 
 Not tested on hardware.
 

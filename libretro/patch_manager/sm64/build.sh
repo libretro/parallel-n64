@@ -1,6 +1,6 @@
 #!/bin/sh
 # Rebuilds sm64_xpak_code.h, the words of sm64_xpak.c, sm64_xpak.S and
-# sm64_mio0.S, sm64_math.S and sm64_draw.S the core writes into the game's memory. Needs a mips-linux-gnu GCC and
+# sm64_mio0.S, sm64_math.S, sm64_draw.S and sm64_update.S the core writes into the game's memory. Needs a mips-linux-gnu GCC and
 # binutils (Debian: gcc-mips-linux-gnu) and python3. The header is kept in
 # the tree: the core's own build needs none of this.
 set -e
@@ -23,11 +23,13 @@ $CC $FLAGS -c sm64_mio0.S -o "$SM64_OUT/sm64_mio0.o"
 $LD -EB -T sm64_mio0.ld "$SM64_OUT/sm64_mio0.o" -o "$SM64_OUT/sm64_mio0.elf"
 $OBJCOPY -O binary -j .text "$SM64_OUT/sm64_mio0.elf" "$SM64_OUT/sm64_mio0.bin"
 $NM "$SM64_OUT/sm64_mio0.elf" > "$SM64_OUT/sm64_mio0.sym"
-for V in US JP; do
-   $CC $FLAGS -DSV=$V -c sm64_draw.S -o "$SM64_OUT/sm64_draw.o"
-   $LD -EB -T sm64_draw.ld "$SM64_OUT/sm64_draw.o" -o "$SM64_OUT/sm64_draw.elf"
-   $OBJCOPY -O binary -j .text "$SM64_OUT/sm64_draw.elf" "$SM64_OUT/sm64_draw_$V.bin"
-   $NM "$SM64_OUT/sm64_draw.elf" > "$SM64_OUT/sm64_draw_$V.sym"
+for F in sm64_draw sm64_update; do
+   for V in US JP; do
+      $CC $FLAGS -DSV=$V -c $F.S -o "$SM64_OUT/$F.o"
+      $LD -EB -T $F.ld "$SM64_OUT/$F.o" -o "$SM64_OUT/$F.elf"
+      $OBJCOPY -O binary -j .text "$SM64_OUT/$F.elf" "$SM64_OUT/${F}_$V.bin"
+      $NM "$SM64_OUT/$F.elf" > "$SM64_OUT/${F}_$V.sym"
+   done
 done
 $CC $FLAGS -c sm64_math.S -o "$SM64_OUT/sm64_math.o"
 $LD -EB -T sm64_math.ld "$SM64_OUT/sm64_math.o" -o "$SM64_OUT/sm64_math.elf"

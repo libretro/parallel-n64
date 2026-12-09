@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gen.py dir: sm64_xpak_code.h on stdout, from dir/sm64_xpak_<V>.bin and .sym
-dir/sm64_mio0.bin and .sym, dir/sm64_math.bin and .sym and dir/sm64_draw_<V>.bin
-and .sym (USA and Japan)."""
+dir/sm64_mio0.bin and .sym, dir/sm64_math.bin and .sym, and dir/sm64_draw_<V>
+and dir/sm64_update_<V> .bin and .sym (USA and Japan)."""
 import struct, sys
 
 VERSIONS = ('US', 'JP', 'EU', 'SH', 'LN')
@@ -22,7 +22,7 @@ syms = built['US'][1]
 for v in VERSIONS:
     # the ways in are at the same places in every one
     assert all(built[v][1][n] == syms[n] for n in NAMES), v
-print('/* Made by build.sh from sm64_xpak.c, sm64_xpak.S, sm64_mio0.S, sm64_math.S and sm64_draw.S: do not edit. */')
+print('/* Made by build.sh from sm64_xpak.c, sm64_xpak.S, sm64_mio0.S, sm64_math.S, sm64_draw.S and sm64_update.S: do not edit. */')
 print('#ifndef SM64_XPAK_CODE_H__')
 print('#define SM64_XPAK_CODE_H__')
 print()
@@ -80,31 +80,36 @@ for i in range(0, len(math), 4):
     print('   ' + ', '.join('0x%08Xu' % w for w in math[i:i + 4]) + (',' if i + 4 < len(math) else ''))
 print('};')
 
-# rendering_graph_node.c's routines of the same two, built for each
-def load_draw(v):
+# rendering_graph_node.c's and behavior_script.c's routines of the same two,
+# built for each
+def load_built(f, v):
     syms = {}
-    for line in open('%s/sm64_draw_%s.sym' % (sys.argv[1], v)):
+    for line in open('%s/%s_%s.sym' % (sys.argv[1], f, v)):
         parts = line.split()
         if len(parts) == 3:
             syms[parts[2]] = int(parts[0], 16)
-    code = open('%s/sm64_draw_%s.bin' % (sys.argv[1], v), 'rb').read()
+    code = open('%s/%s_%s.bin' % (sys.argv[1], f, v), 'rb').read()
     code = struct.unpack('>%dI' % (len(code) // 4), code)
-    return code[:(syms['sm64_draw_end'] - syms['sm64_draw']) // 4], syms
-draw = dict((v, load_draw(v)) for v in ('US', 'JP'))
-dsyms = draw['US'][1]
-for n in ('sm64_draw', 'sm64_draw_siblings', 'sm64_draw_object', 'sm64_draw_in_view', 'sm64_draw_end'):
-    assert draw['JP'][1][n] == dsyms[n], n
-assert dsyms['sm64_draw_end'] <= math_syms['sm64_math']
-print()
-print('#define SM64_DRAW            0x%08Xu' % dsyms['sm64_draw'])
-for n in ('siblings', 'object', 'in_view'):
-    print('#define SM64_DRAW_%-10s 0x%08Xu' % (n.upper(), dsyms['sm64_draw_' + n]))
-for v in ('US', 'JP'):
-    code = draw[v][0]
+    return code[:(syms[f + '_end'] - syms[f]) // 4], syms
+def emit_built(f, names, below):
+    built = dict((v, load_built(f, v)) for v in ('US', 'JP'))
+    syms = built['US'][1]
+    for n in [f, f + '_end'] + [f + '_' + n for n in names]:
+        assert built['JP'][1][n] == syms[n], n
+    assert syms[f + '_end'] <= below
     print()
-    print('static const uint32_t sm64_draw_code_%s[] = {' % v.lower())
-    for i in range(0, len(code), 4):
-        print('   ' + ', '.join('0x%08Xu' % w for w in code[i:i + 4]) + (',' if i + 4 < len(code) else ''))
-    print('};')
+    print('#define %-20s 0x%08Xu' % (f.upper(), syms[f]))
+    for n in names:
+        print('#define %-20s 0x%08Xu' % ((f + '_' + n).upper(), syms[f + '_' + n]))
+    for v in ('US', 'JP'):
+        code = built[v][0]
+        print()
+        print('static const uint32_t %s_code_%s[] = {' % (f, v.lower()))
+        for i in range(0, len(code), 4):
+            print('   ' + ', '.join('0x%08Xu' % w for w in code[i:i + 4]) + (',' if i + 4 < len(code) else ''))
+        print('};')
+    return syms[f]
+draw_at = emit_built('sm64_draw', ('siblings', 'object', 'in_view'), math_syms['sm64_math'])
+emit_built('sm64_update', ('obj',), draw_at)
 print()
 print('#endif')

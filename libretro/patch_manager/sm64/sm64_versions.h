@@ -128,4 +128,35 @@
 #define SM64_JP_GEO_300           0x8027C2A8
 #define SM64_JP_GEO_302           0x8027D4D4
 
+/* behavior_script.c's cur_obj_update in the USA and Japan cartridges
+ * (sm64_update.S, at the same address in both), the globals it uses and
+ * what it calls */
+#define SM64_CUR_OBJ_UPDATE        0x80385C00
+#define SM64_BHV_TABLE             0x8038B9B0
+#define SM64_US_CUR_OBJECT        0x80361160
+#define SM64_US_MARIO_OBJECT      0x80361158
+#define SM64_US_BHV_COMMAND       0x80361164
+#define SM64_US_OBJ_DIST          0x8029E2F8
+#define SM64_US_OBJ_ANGLE         0x8029E694
+#define SM64_US_OBJ_FACE_MOVE     0x8029F8EC
+#define SM64_US_OBJ_MOVE_XZ       0x802A120C
+#define SM64_US_OBJ_MOVE_Y        0x802A12A4
+#define SM64_US_OBJ_REL_PARENT    0x802A2A84
+#define SM64_US_OBJ_THROW_MTX     0x802A2A18
+#define SM64_US_OBJ_GFX_POS       0x80383D68
+#define SM64_US_OBJ_ROOM          0x802A4210
+
+#define SM64_JP_CUR_OBJECT        0x8035FDF0
+#define SM64_JP_MARIO_OBJECT      0x8035FDE8
+#define SM64_JP_BHV_COMMAND       0x8035FDF4
+#define SM64_JP_OBJ_DIST          0x8029DB7C
+#define SM64_JP_OBJ_ANGLE         0x8029DF18
+#define SM64_JP_OBJ_FACE_MOVE     0x8029F170
+#define SM64_JP_OBJ_MOVE_XZ       0x802A0A90
+#define SM64_JP_OBJ_MOVE_Y        0x802A0B28
+#define SM64_JP_OBJ_REL_PARENT    0x802A22DC
+#define SM64_JP_OBJ_THROW_MTX     0x802A2270
+#define SM64_JP_OBJ_GFX_POS       0x80383D68
+#define SM64_JP_OBJ_ROOM          0x802A3A68
+
 #endif

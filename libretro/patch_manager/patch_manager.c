@@ -470,6 +470,25 @@ static const patch_manager_part_t sm64_##v##_draw_part = { \
    COUNT(sm64_##v##_draw_checks), \
    COUNT(sm64_##v##_draw_writes) \
 }; \
+static const patch_manager_write_t sm64_##v##_update_checks[] = { \
+   {SM64_CUR_OBJ_UPDATE, 0, 0x27BDFFD0u},        /* addiu $sp, $sp, -48 */ \
+   {SM64_CUR_OBJ_UPDATE + 8, 0, 0x3C0E8036u},    /* lui $t6, 0x8036 */ \
+   {SM64_CUR_OBJ_UPDATE + 0x380, 0, SM64_JR_RA} \
+}; \
+static const patch_manager_write_t sm64_##v##_update_writes[] = { \
+   {SM64_CUR_OBJ_UPDATE + 4, J(SM64_UPDATE_OBJ), 0xAFBF0014u}  /* sw $ra, 20($sp) */ \
+}; \
+static const patch_manager_part_t sm64_##v##_update_part = { \
+   sm64_##v##_update_checks, \
+   sm64_##v##_update_writes, \
+   sm64_update_code_##v, \
+   SM64_UPDATE, \
+   0, 0, 0, \
+   COUNT(sm64_update_code_##v), \
+   0, \
+   COUNT(sm64_##v##_update_checks), \
+   COUNT(sm64_##v##_update_writes) \
+}; \
 static const patch_manager_part_t sm64_##v##_math_part = { \
    sm64_math_checks, \
    sm64_math_writes, \
@@ -481,7 +500,7 @@ static const patch_manager_part_t sm64_##v##_math_part = { \
    COUNT(sm64_math_checks), \
    COUNT(sm64_math_writes) \
 };
-#define SM64_O0_MATH(v) , &sm64_##v##_math_part, &sm64_##v##_draw_part
+#define SM64_O0_MATH(v) , &sm64_##v##_math_part, &sm64_##v##_draw_part, &sm64_##v##_update_part
 
 /* the word made 0: negu $v1, $v1 (and move $v1, $zero) */
 
@@ -540,7 +559,8 @@ static const patch_manager_value_t sm64_code_values[] = {
  * jr $ra. geo_process_node_and_siblings, geo_process_object and
  * obj_is_in_view go through sm64/sm64_draw.S the same way: the same
  * calls, writes and results, built for each cartridge as the two have
- * them at other addresses (sm64/sm64_versions.h). */
+ * them at other addresses (sm64/sm64_versions.h). So does cur_obj_update,
+ * through sm64/sm64_update.S. */
 static const patch_manager_write_t sm64_math_checks[] = {
    {0x80378E68u, 0, 0x27BDFFF0u},       /* mtxf_copy: addiu $sp, $sp, -16 */
    {0x80378E70u, 0, 0x00A04025u},       /* move $t0, $a1 */

@@ -681,7 +681,7 @@ int main(void)
             const patch_manager_part_t *mp = sm->pmg_patches[1].pmp_parts[1];
             const uint32_t d = mp->pmt_writes[0].pmw_address;
             unsigned k;
-            CHECK(sm->pmg_patches[1].pmp_num_parts == (sm64_o0 ? 4u : 2u) && mp->pmt_num_writes == 1
+            CHECK(sm->pmg_patches[1].pmp_num_parts == (sm64_o0 ? 5u : 2u) && mp->pmt_num_writes == 1
                   && mp->pmt_code_words == sizeof(sm64_mio0_code) / sizeof(sm64_mio0_code[0])
                   && mp->pmt_code[0] == sm64_mio0_code[0] && mp->pmt_code_address == SM64_MIO0
                   && SM64_MIO0 + 4 * mp->pmt_code_words <= 0x80000300u,
@@ -757,6 +757,22 @@ int main(void)
                   && W(SM64_DRAW) == code[0] && W(SM64_DRAW + 4 * (dp->pmt_code_words - 1)) == code[dp->pmt_code_words - 1],
                   "on: each routine's second word jumps to its version, there in full");
             CHECK(dp->pmt_writes[0].pmw_address == (us ? 0x8027DEACu : 0x8027D8FCu), "geo_process_node_and_siblings of this cartridge");
+            {
+               /* and cur_obj_update, from its second word too */
+               const patch_manager_part_t *up = sm->pmg_patches[1].pmp_parts[4];
+               const uint32_t *ucode = us ? sm64_update_code_us : sm64_update_code_jp;
+               CHECK(up->pmt_num_writes == 1 && up->pmt_code_address == SM64_UPDATE
+                     && SM64_UPDATE + 4 * up->pmt_code_words <= SM64_DRAW
+                     && up->pmt_writes[0].pmw_address == 0x80385C04u
+                     && !memcmp(up->pmt_code, ucode, 4 * up->pmt_code_words),
+                     "cur_obj_update below the drawing routines");
+               for (k = 0; k < up->pmt_num_checks; k++)
+                  W(up->pmt_checks[k].pmw_address) = up->pmt_checks[k].pmw_original;
+               W(0x80385C04u) = 0xAFBF0014u;
+               patch_manager_frame(ram, RAM_WORDS, code_written);
+               CHECK(W(0x80385C04u) == T_J(SM64_UPDATE_OBJ) && W(SM64_UPDATE) == ucode[0],
+                     "on: cur_obj_update's second word jumps to its version");
+            }
             patch_manager_select(1, NULL);
             patch_manager_frame(ram, RAM_WORDS, code_written);
             for (k = 0; k < dp->pmt_num_writes; k++)
