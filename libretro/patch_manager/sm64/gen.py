@@ -72,7 +72,7 @@ assert math_syms['sm64_math_end'] <= 0x80378800
 math = math[:(math_syms['sm64_math_end'] - math_syms['sm64_math']) // 4]
 print()
 print('#define SM64_MATH            0x%08Xu' % math_syms['sm64_math'])
-for n in ('copy', 'mul', 'scale', 'to_mtx'):
+for n in ('copy', 'mul', 'scale', 'to_mtx', 'rotate_xyz', 'billboard'):
     print('#define SM64_MATH_%-10s 0x%08Xu' % (n.upper(), math_syms['sm64_math_' + n]))
 print()
 print('static const uint32_t sm64_math_code[] = {')

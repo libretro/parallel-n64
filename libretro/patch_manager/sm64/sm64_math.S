@@ -1,4 +1,4 @@
-/* Super Mario 64 (USA, Japan): four of math_util.c's matrix routines with
+/* Super Mario 64 (USA, Japan): six of math_util.c's matrix routines with
  * fewer instructions (Code Optimizations). These two cartridges were built
  * without optimisation: every value goes through the stack, every index
  * is worked out again, and mtxf_mul makes its matrix on the stack and
@@ -7,9 +7,10 @@
  *
  * Each routine's second word becomes a jump here; its first, which lowers
  * $sp, is the game's still, and so is the third, run in the jump's delay
- * slot (a move, a set or a store into the game's own frame). So a thread
- * stopped anywhere in the game's routine goes on in it, and each of these
- * gives the frame back as it returns.
+ * slot (a move, a set, a lui or a store into the game's own frame). So a
+ * thread stopped anywhere in the game's routine goes on in it, and each of
+ * these gives the frame back as it returns. mtxf_billboard has no
+ * frame: its first word shifts $a3 up, and its version shifts it back.
  *
  * The same results in the same places: the same floating-point operations
  * on the same operands, in the same order, each rounded as the game's
@@ -29,6 +30,8 @@
     .globl sm64_math_mul
     .globl sm64_math_scale
     .globl sm64_math_to_mtx
+    .globl sm64_math_rotate_xyz
+    .globl sm64_math_billboard
     .globl sm64_math_end
 sm64_math:
 
@@ -166,4 +169,112 @@ sm64_math_to_mtx:
     .endr
     jr      $ra
     addiu   $sp, $sp, 24
+/* mtxf_rotate_xyz_and_translate(dest, b, c), from a $sp lowered by 24:
+ * the rotation by the angles c, then b, as the game makes them */
+sm64_math_rotate_xyz:
+    lhu     $t0, 0($a2)
+    lhu     $t1, 2($a2)
+    lhu     $t2, 4($a2)
+    lui     $t7, 0x8038             /* gSineTable 0x80386000, cosines 0x1000 on */
+    andi    $t0, $t0, 0xFFF0
+    andi    $t1, $t1, 0xFFF0
+    andi    $t2, $t2, 0xFFF0
+    srl     $t0, $t0, 2
+    srl     $t1, $t1, 2
+    srl     $t2, $t2, 2
+    addu    $t0, $t0, $t7
+    addu    $t1, $t1, $t7
+    addu    $t2, $t2, $t7
+    lwc1    $f12, 0x6000($t0)       /* sx */
+    lwc1    $f14, 0x7000($t0)       /* cx */
+    lwc1    $f16, 0x6000($t1)       /* sy */
+    lwc1    $f18, 0x7000($t1)       /* cy */
+    lwc1    $f2, 0x6000($t2)        /* sz */
+    lwc1    $f0, 0x7000($t2)        /* cz */
+    mul.s   $f4, $f18, $f0
+    mul.s   $f6, $f18, $f2
+    neg.s   $f8, $f16
+    swc1    $f4, 0($a0)             /* cy*cz */
+    swc1    $f6, 4($a0)             /* cy*sz */
+    swc1    $f8, 8($a0)             /* -sy */
+    sw      $zero, 12($a0)
+    mul.s   $f10, $f12, $f16        /* sx*sy */
+    mul.s   $f4, $f10, $f0
+    mul.s   $f6, $f14, $f2
+    sub.s   $f4, $f4, $f6
+    mul.s   $f6, $f10, $f2
+    mul.s   $f8, $f14, $f0
+    add.s   $f6, $f6, $f8
+    mul.s   $f8, $f12, $f18
+    swc1    $f4, 16($a0)            /* sx*sy*cz - cx*sz */
+    swc1    $f6, 20($a0)            /* sx*sy*sz + cx*cz */
+    swc1    $f8, 24($a0)            /* sx*cy */
+    sw      $zero, 28($a0)
+    mul.s   $f10, $f14, $f16        /* cx*sy */
+    mul.s   $f4, $f10, $f0
+    mul.s   $f6, $f12, $f2
+    add.s   $f4, $f4, $f6
+    mul.s   $f6, $f10, $f2
+    mul.s   $f8, $f12, $f0
+    sub.s   $f6, $f6, $f8
+    mul.s   $f8, $f14, $f18
+    swc1    $f4, 32($a0)            /* cx*sy*cz + sx*sz */
+    swc1    $f6, 36($a0)            /* cx*sy*sz - sx*cz */
+    swc1    $f8, 40($a0)            /* cx*cy */
+    sw      $zero, 44($a0)
+    lw      $t0, 0($a1)
+    lw      $t1, 4($a1)
+    lw      $t2, 8($a1)
+    lui     $at, 0x3F80             /* 1.0 */
+    sw      $t0, 48($a0)
+    sw      $t1, 52($a0)
+    sw      $t2, 56($a0)
+    sw      $at, 60($a0)
+    jr      $ra
+    addiu   $sp, $sp, 24
+
+/* mtxf_billboard(dest, mtx, position, angle), which has no frame:
+ * entered after its first word, a3 << 16. Rows 0 to 2 the rotation by
+ * angle, written first; then row 3, mtx by position, read after them as
+ * the game reads it: (m0*p0 + m1*p1) + m2*p2, then m3 + that */
+sm64_math_billboard:
+    sra     $a3, $a3, 16
+    andi    $t0, $a3, 0xFFF0
+    srl     $t0, $t0, 2
+    lui     $at, 0x8038
+    addu    $at, $at, $t0
+    lwc1    $f4, 0x7000($at)        /* cos */
+    lwc1    $f6, 0x6000($at)        /* sin */
+    lui     $t1, 0x3F80             /* 1.0 */
+    neg.s   $f8, $f6
+    swc1    $f4, 0($a0)
+    swc1    $f6, 4($a0)
+    sw      $zero, 8($a0)
+    sw      $zero, 12($a0)
+    swc1    $f8, 16($a0)
+    swc1    $f4, 20($a0)
+    sw      $zero, 24($a0)
+    sw      $zero, 28($a0)
+    sw      $zero, 32($a0)
+    sw      $zero, 36($a0)
+    sw      $t1, 40($a0)
+    sw      $zero, 44($a0)
+    lwc1    $f0, 0($a2)
+    lwc1    $f2, 4($a2)
+    lwc1    $f12, 8($a2)
+    .irp j, 0, 4, 8
+    lwc1    $f4, \j+0($a1)
+    lwc1    $f6, \j+16($a1)
+    lwc1    $f8, \j+32($a1)
+    lwc1    $f10, \j+48($a1)
+    mul.s   $f4, $f4, $f0
+    mul.s   $f6, $f6, $f2
+    mul.s   $f8, $f8, $f12
+    add.s   $f4, $f4, $f6
+    add.s   $f4, $f4, $f8
+    add.s   $f4, $f10, $f4
+    swc1    $f4, \j+48($a0)
+    .endr
+    jr      $ra
+    sw      $t1, 60($a0)
 sm64_math_end:

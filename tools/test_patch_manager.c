@@ -706,10 +706,10 @@ int main(void)
              * four matrix routines jump to sm64_math.S from their second word */
             const patch_manager_part_t *tp = sm->pmg_patches[1].pmp_parts[2];
             unsigned k;
-            CHECK(tp->pmt_num_writes == 4 && tp->pmt_code_address == SM64_MATH
+            CHECK(tp->pmt_num_writes == 6 && tp->pmt_code_address == SM64_MATH
                   && tp->pmt_code_words == sizeof(sm64_math_code) / sizeof(sm64_math_code[0])
                   && SM64_MATH + 4 * tp->pmt_code_words <= 0x80378800u,
-                  "the matrix routines below math_util.c, four ways in");
+                  "the matrix routines below math_util.c, six ways in");
             for (k = 0; k < tp->pmt_num_writes; k++)
                W(tp->pmt_writes[k].pmw_address) = tp->pmt_writes[k].pmw_original;
             patch_manager_select(1, "enabled");
@@ -721,6 +721,7 @@ int main(void)
             patch_manager_frame(ram, RAM_WORDS, code_written);
             CHECK(W(0x80378E6Cu) == T_J(SM64_MATH_COPY) && W(0x80379F64u) == T_J(SM64_MATH_MUL)
                   && W(0x8037A2A0u) == T_J(SM64_MATH_SCALE) && W(0x8037A438u) == T_J(SM64_MATH_TO_MTX)
+                  && W(0x803795F4u) == T_J(SM64_MATH_ROTATE_XYZ) && W(0x8037979Cu) == T_J(SM64_MATH_BILLBOARD)
                   && W(SM64_MATH) == sm64_math_code[0]
                   && W(SM64_MATH + 4 * (tp->pmt_code_words - 2)) == 0x03E00008u,
                   "on: each routine's second word jumps to its version, there in full");

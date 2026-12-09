@@ -551,16 +551,17 @@ static const patch_manager_value_t sm64_code_values[] = {
 #define SM64_JR_RA 0x03E00008u
 
 /* And in the USA and Japan cartridges, built without optimisation (math_util.c
- * at the same addresses in both), mtxf_copy, mtxf_mul, mtxf_scale_vec3f
- * and mtxf_to_mtx go through sm64/sm64_math.S: the same results with
- * under 40% of the instructions. Each one's second word becomes a
- * jump there; the checks are its first and third words, the first
- * lowering $sp and the third run in the jump's delay slot, and its
- * jr $ra. geo_process_node_and_siblings, geo_process_object and
- * obj_is_in_view go through sm64/sm64_draw.S the same way: the same
- * calls, writes and results, built for each cartridge as the two have
- * them at other addresses (sm64/sm64_versions.h). So does cur_obj_update,
- * through sm64/sm64_update.S. */
+ * at the same addresses in both), mtxf_copy, mtxf_mul, mtxf_scale_vec3f,
+ * mtxf_to_mtx, mtxf_rotate_xyz_and_translate and mtxf_billboard go
+ * through sm64/sm64_math.S: the same results with about half the
+ * instructions or fewer. Each one's second word becomes a jump there; the
+ * checks are its first and third words, the first lowering $sp (or, in
+ * the last, which has no frame, shifting $a3 up) and the third run in the
+ * jump's delay slot, and its jr $ra. geo_process_node_and_siblings,
+ * geo_process_object and obj_is_in_view go through sm64/sm64_draw.S the
+ * same way: the same calls, writes and results, built for each cartridge
+ * as the two have them at other addresses (sm64/sm64_versions.h). So does
+ * cur_obj_update, through sm64/sm64_update.S. */
 static const patch_manager_write_t sm64_math_checks[] = {
    {0x80378E68u, 0, 0x27BDFFF0u},       /* mtxf_copy: addiu $sp, $sp, -16 */
    {0x80378E70u, 0, 0x00A04025u},       /* move $t0, $a1 */
@@ -573,13 +574,21 @@ static const patch_manager_write_t sm64_math_checks[] = {
    {0x8037A340u, 0, SM64_JR_RA},
    {0x8037A434u, 0, 0x27BDFFE8u},       /* mtxf_to_mtx: addiu $sp, $sp, -24 */
    {0x8037A43Cu, 0, 0x24880020u},       /* addiu $t0, $a0, 32 */
-   {0x8037A4B0u, 0, SM64_JR_RA}
+   {0x8037A4B0u, 0, SM64_JR_RA},
+   {0x803795F0u, 0, 0x27BDFFE8u},       /* mtxf_rotate_xyz_and_translate: addiu $sp, $sp, -24 */
+   {0x803795F8u, 0, 0x3C018038u},       /* lui $at, 0x8038 */
+   {0x80379790u, 0, SM64_JR_RA},
+   {0x80379798u, 0, 0x00073C00u},       /* mtxf_billboard: sll $a3, $a3, 16 */
+   {0x803797A0u, 0, 0x30EEFFFFu},       /* andi $t6, $a3, 0xffff */
+   {0x80379908u, 0, SM64_JR_RA}
 };
 static const patch_manager_write_t sm64_math_writes[] = {
    {0x80378E6Cu, J(SM64_MATH_COPY), 0x00803825u},   /* move $a3, $a0 */
    {0x80379F64u, J(SM64_MATH_MUL), 0xAFBF0034u},    /* sw $ra, 52($sp) */
    {0x8037A2A0u, J(SM64_MATH_SCALE), 0x00003825u},  /* move $a3, $zero */
-   {0x8037A438u, J(SM64_MATH_TO_MTX), 0x00803825u}  /* move $a3, $a0 */
+   {0x8037A438u, J(SM64_MATH_TO_MTX), 0x00803825u}, /* move $a3, $a0 */
+   {0x803795F4u, J(SM64_MATH_ROTATE_XYZ), 0x94CE0000u}, /* lhu $t6, 0($a2) */
+   {0x8037979Cu, J(SM64_MATH_BILLBOARD), 0x00073C03u}   /* sra $a3, $a3, 16 */
 };
 
 /* Reduce Audio Latency. Each frame the audio thread makes the RSP's work

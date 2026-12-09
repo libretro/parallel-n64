@@ -135,7 +135,8 @@ every index is worked out again; `mtxf_mul` makes its matrix on the
 stack and calls `mtxf_copy` to copy it out. Drawing a frame calls
 `mtxf_mul`, `mtxf_copy`, `mtxf_scale_vec3f` and `mtxf_to_mtx` for every
 object and every piece of a level: in Castle Grounds about 18% of the
-CPU's instructions. The other three cartridges were built with
+CPU's instructions. `mtxf_rotate_xyz_and_translate` and `mtxf_billboard`
+take another 2.5%. The other three cartridges were built with
 optimisation and are left as they are.
 
 Code Optimizations makes each one's second word a jump to its version in
@@ -151,6 +152,12 @@ game's routine when the word changes goes on in the game's routine.
 | `mtxf_mul` | `0x80379F60` | `sw $ra, 52($sp)` | `0x80379F60`, `0x80379F68`, `0x8037A294` |
 | `mtxf_scale_vec3f` | `0x8037A29C` | `move $a3, $zero` | `0x8037A29C`, `0x8037A2A4`, `0x8037A340` |
 | `mtxf_to_mtx` | `0x8037A434` | `move $a3, $a0` | `0x8037A434`, `0x8037A43C`, `0x8037A4B0` |
+| `mtxf_rotate_xyz_and_translate` | `0x803795F0` | `lhu $t6, 0($a2)` | `0x803795F0`, `0x803795F8`, `0x80379790` |
+| `mtxf_billboard` | `0x80379798` | `sra $a3, $a3, 16` | `0x80379798`, `0x803797A0`, `0x80379908` |
+
+`mtxf_billboard` has no frame: its first word, kept, shifts the angle in `$a3` up
+by 16, and its version starts by shifting it back down, as the second
+word did; its third word (`andi $t6, $a3, 0xffff`) is not read.
 
 Each version does the same floating-point operations on the same
 operands in the same order as the game's, so every result is rounded the
@@ -158,7 +165,10 @@ same way. `mtxf_mul` writes its matrix straight to the destination: b's
 first three rows are in registers before anything is written, and each
 row of a is read before that row is written, so a destination that is a
 or b comes out as the game's does. It saves `$f20` to `$f26` where the
-game does. The code lies at `0x80378000` (`sm64_math.ld`), below
+game does. `mtxf_billboard` writes the rotation before it reads the
+matrix and the position, as the game's does, so a destination that is
+the matrix comes out the same too. The code lies at `0x80378000`
+(`sm64_math.ld`), below
 `math_util.c`, in memory the game leaves empty from `0x803673CC` in the
 USA cartridge and `0x8036605C` in Japan's: nothing writes there, by the
 CPU or by DMA, through the attract cycle (9000
@@ -249,9 +259,12 @@ instructions against the game's 19.20 million.
 
 The matrix routines: the game's own (taken from memory) and these were
 run side by side under `qemu-mips` on 400,000 sets of inputs (ordinary
-values, any bit patterns including NaNs and infinities, signed zeros),
-`mtxf_mul` also with the destination being a and being b: every output
-byte the same, and `$f20` to `$f30` kept. From a savestate in Castle
+values, any bit patterns including NaNs and infinities, signed zeros,
+any angles), `mtxf_mul` also with the destination being a and being b
+and `mtxf_billboard` with the destination being the matrix: every
+output byte the same, and `$f20` to `$f30` kept. In Castle Grounds
+`mtxf_rotate_xyz_and_translate` and `mtxf_billboard` take 2.8 million
+instructions against 5.3 million, 1.2% fewer for the CPU in all. From a savestate in Castle
 Grounds, 2000 frames with the option off and on give the same picture
 every frame; the four routines take 17.5 million instructions against
 the game's 47.2 million, and the CPU's instructions in all are 11%
