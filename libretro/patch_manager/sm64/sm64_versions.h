@@ -128,6 +128,38 @@
 #define SM64_JP_GEO_300           0x8027C2A8
 #define SM64_JP_GEO_302           0x8027D4D4
 
+/* and alloc_display_list, geo_append_display_list, geo_process_master_
+ * list_sub and geo_process_animated_part (GEO_25), with what they use */
+#define SM64_ANIM_INDEX            0x8037C7D8
+#define SM64_VEC3S_ZERO            0x80385FDC
+#define SM64_US_APPEND            0x8027B904
+#define SM64_US_MASTER_SUB        0x8027B6C0
+#define SM64_US_POOL_ALLOC        0x80278AB8
+#define SM64_US_DL_HEAD           0x8033B06C
+#define SM64_US_POOL_END          0x8033B070
+#define SM64_US_MASTER_LIST       0x8032DEF4
+#define SM64_US_DL_HEAP           0x8033C388
+#define SM64_US_MODES_1CYCLE      0x8032DE70
+#define SM64_US_MODES_2CYCLE      0x8032DEB0
+#define SM64_US_ANIM_FRAME        0x8033C37A
+#define SM64_US_ANIM_MULT         0x8033C37C
+#define SM64_US_ANIM_ATTR         0x8033C380
+#define SM64_US_ANIM_DATA         0x8033C384
+
+#define SM64_JP_APPEND            0x8027B354
+#define SM64_JP_MASTER_SUB        0x8027B110
+#define SM64_JP_POOL_ALLOC        0x80278508
+#define SM64_JP_DL_HEAD           0x80339CFC
+#define SM64_JP_POOL_END          0x80339D00
+#define SM64_JP_MASTER_LIST       0x8032CF94
+#define SM64_JP_DL_HEAP           0x8033B018
+#define SM64_JP_MODES_1CYCLE      0x8032CF10
+#define SM64_JP_MODES_2CYCLE      0x8032CF50
+#define SM64_JP_ANIM_FRAME        0x8033B00A
+#define SM64_JP_ANIM_MULT         0x8033B00C
+#define SM64_JP_ANIM_ATTR         0x8033B010
+#define SM64_JP_ANIM_DATA         0x8033B014
+
 /* behavior_script.c's cur_obj_update in the USA and Japan cartridges
  * (sm64_update.S, at the same address in both), the globals it uses and
  * what it calls */

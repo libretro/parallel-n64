@@ -196,6 +196,10 @@ cartridges, and so are the globals they use and the routines they call
 | `geo_process_node_and_siblings` | `0x8027DEA8` | `0x8027D8F8` | `sw $a0, 48($sp)` |
 | `geo_process_object` | `0x8027D6FC` | `0x8027D14C` | `sw $a0, 112($sp)` |
 | `obj_is_in_view` | `0x8027D518` | `0x8027CF68` | `andi $t7, $t6, 0x10` (its result unused) |
+| `geo_process_animated_part` | `0x8027CA70` | `0x8027C4C0` | `sw $a0, 128($sp)` |
+| `geo_append_display_list` | `0x8027B904` | `0x8027B354` | `sw $a0, 32($sp)` |
+| `geo_process_master_list_sub` | `0x8027B6C0` | `0x8027B110` | `andi $t7, $t6, 8` (its result unused) |
+| `alloc_display_list` | `0x80278F2C` | `0x8027897C` | `addiu $a0, $a0, 7` (its version goes on from it) |
 
 The checks are the first and third words and the `jr $ra`. Each version
 makes the same calls with the same arguments in the same order, writes
@@ -208,8 +212,14 @@ game's switch. For an object that is neither thrown nor a billboard,
 `mtxf_mul` and `mtxf_scale_vec3f` in one pass: the rotation stays in
 registers instead of going through a matrix on the stack, and each
 product is scaled before it is stored instead of being stored, read back
-and stored again. The code lies at `0x80377000`, below the matrix
-routines, in the same empty memory.
+and stored again. `geo_process_animated_part`, which places each part of
+an animated model (Mario's limbs, for one), likewise does the work of
+`mtxf_rotate_xyz_and_translate` and `mtxf_mul` in one pass.
+`geo_process_master_list_sub`, which writes the display list's matrix
+and display list commands for every node, calls nothing, so it keeps
+`gDisplayListHead` in a register and stores it once at the end. The code
+lies at `0x80376C00`, below the matrix routines, in the same empty
+memory.
 
 ### The object update (USA and Japan)
 
@@ -221,7 +231,7 @@ loads `gCurrentObject` again for every field: in Castle Grounds about 6%
 of the CPU's instructions, the routine's own.
 
 Code Optimizations makes its second word a jump to its version in
-`sm64/sm64_update.S` at `0x80376C00`, built for each cartridge as what it
+`sm64/sm64_update.S` at `0x80376800`, built for each cartridge as what it
 uses and calls is at other addresses (`sm64_versions.h`). The first word
 lowers `$sp`, the third (`lui $t6, 0x8036`, run in the delay slot) is not
 read; the checks are those two and the `jr $ra` at `0x80385F80`. The same
@@ -289,6 +299,12 @@ frames. The sound comes out slightly different (two samples fewer in all,
 the first difference after four seconds): how many samples the game makes
 each frame depends on how much room the audio interface has left when the
 audio thread runs, and so on how long the CPU took before it.
+
+`geo_process_animated_part`, `geo_append_display_list`,
+`geo_process_master_list_sub` and `alloc_display_list`: the same pictures
+every frame from both Castle Grounds savestates and from the Bowser fight
+until the Mario head; every object in memory the same. The CPU's
+instructions in Castle Grounds are 1.8% fewer in all.
 
 Not tested on hardware.
 

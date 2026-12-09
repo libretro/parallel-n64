@@ -738,11 +738,11 @@ int main(void)
             const int us = !strcmp(sm->pmg_name, "Super Mario 64 (USA)");
             const uint32_t *code = us ? sm64_draw_code_us : sm64_draw_code_jp;
             unsigned k;
-            CHECK(dp->pmt_num_writes == 3 && dp->pmt_code_address == SM64_DRAW
+            CHECK(dp->pmt_num_writes == 7 && dp->pmt_code_address == SM64_DRAW
                   && dp->pmt_code_words == (us ? sizeof(sm64_draw_code_us) : sizeof(sm64_draw_code_jp)) / 4
                   && !memcmp(dp->pmt_code, code, 4 * dp->pmt_code_words)
                   && SM64_DRAW + 4 * dp->pmt_code_words <= SM64_MATH,
-                  "the drawing routines below the matrix routines, three ways in");
+                  "the drawing routines below the matrix routines, seven ways in");
             for (k = 0; k < dp->pmt_num_writes; k++)
                W(dp->pmt_writes[k].pmw_address) = dp->pmt_writes[k].pmw_original;
             patch_manager_select(1, "enabled");
@@ -755,6 +755,10 @@ int main(void)
             CHECK(W(dp->pmt_writes[0].pmw_address) == T_J(SM64_DRAW_SIBLINGS)
                   && W(dp->pmt_writes[1].pmw_address) == T_J(SM64_DRAW_OBJECT)
                   && W(dp->pmt_writes[2].pmw_address) == T_J(SM64_DRAW_IN_VIEW)
+                  && W(dp->pmt_writes[3].pmw_address) == T_J(SM64_DRAW_ANIMATED)
+                  && W(dp->pmt_writes[4].pmw_address) == T_J(SM64_DRAW_APPEND)
+                  && W(dp->pmt_writes[5].pmw_address) == T_J(SM64_DRAW_MASTER_SUB)
+                  && W(dp->pmt_writes[6].pmw_address) == T_J(SM64_DRAW_ALLOC)
                   && W(SM64_DRAW) == code[0] && W(SM64_DRAW + 4 * (dp->pmt_code_words - 1)) == code[dp->pmt_code_words - 1],
                   "on: each routine's second word jumps to its version, there in full");
             CHECK(dp->pmt_writes[0].pmw_address == (us ? 0x8027DEACu : 0x8027D8FCu), "geo_process_node_and_siblings of this cartridge");

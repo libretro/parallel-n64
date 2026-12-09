@@ -109,7 +109,8 @@ def emit_built(f, names, below):
             print('   ' + ', '.join('0x%08Xu' % w for w in code[i:i + 4]) + (',' if i + 4 < len(code) else ''))
         print('};')
     return syms[f]
-draw_at = emit_built('sm64_draw', ('siblings', 'object', 'in_view'), math_syms['sm64_math'])
+draw_at = emit_built('sm64_draw', ('siblings', 'object', 'in_view', 'animated', 'append', 'master_sub', 'alloc'),
+                     math_syms['sm64_math'])
 emit_built('sm64_update', ('obj',), draw_at)
 print()
 print('#endif')

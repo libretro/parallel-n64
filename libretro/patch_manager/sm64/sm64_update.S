@@ -17,7 +17,7 @@
  * half of oFlags read where the game reads it, and the distance kept for
  * the end is what was stored to oDistanceToMario, read back.
  *
- * At 0x80376C00 (sm64_update.ld), below sm64_draw.S, in memory these
+ * At 0x80376800 (sm64_update.ld), below sm64_draw.S, in memory these
  * cartridges leave empty. */
 #include "sm64_versions.h"
 

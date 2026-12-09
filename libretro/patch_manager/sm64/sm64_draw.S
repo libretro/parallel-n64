@@ -1,15 +1,18 @@
-/* Super Mario 64 (USA, Japan): three of rendering_graph_node.c's routines
- * with fewer instructions (Code Optimizations): geo_process_node_and_
- * siblings, geo_process_object and obj_is_in_view, which drawing a frame
- * runs for every node of the scene and every object. These cartridges
- * were built without optimisation: every local lives on the stack and
- * every global is loaded again where it is used.
+/* Super Mario 64 (USA, Japan): rendering_graph_node.c's routines that
+ * drawing a frame runs for every node of the scene, with fewer
+ * instructions (Code Optimizations): geo_process_node_and_siblings,
+ * geo_process_object, obj_is_in_view, geo_process_animated_part,
+ * geo_append_display_list, geo_process_master_list_sub, and
+ * alloc_display_list from game.c. These cartridges were built without
+ * optimisation: every local lives on the stack and every global is loaded
+ * again where it is used.
  *
  * Built once for each (SV names it, sm64_versions.h has the addresses).
  * Each routine's second word becomes a jump here; the first, lowering $sp,
  * is the game's still, and so is the third, run in the jump's delay slot
- * (a store of $a0 into the caller's frame, or an and whose result is not
- * used), as in sm64_math.S.
+ * (a store of $a0 into the caller's frame, an and whose result is not
+ * used, or alloc_display_list's size + 7, which its version goes on
+ * from), as in sm64_math.S.
  *
  * What each does is what the game's does: the same calls with the same
  * arguments in the same order, the same writes, the same floating-point
@@ -21,8 +24,12 @@
  * one pass: the rotation in registers instead of a matrix on the stack,
  * the product scaled before it is stored instead of stored, read back and
  * stored again, the same operations as the three routines.
+ * geo_process_animated_part likewise does mtxf_rotate_xyz_and_translate
+ * and mtxf_mul itself. geo_process_master_list_sub keeps
+ * gDisplayListHead in a register and stores it once at the end, as it
+ * calls nothing.
  *
- * At 0x80377000 (sm64_draw.ld), below sm64_math.S, in memory these
+ * At 0x80376C00 (sm64_draw.ld), below sm64_math.S, in memory these
  * cartridges leave empty. */
 #include "sm64_versions.h"
 
@@ -44,6 +51,16 @@
 #define IN_VIEW      V(IN_VIEW)
 #define SIBLINGS     V(SIBLINGS)
 #define CHILDREN     V(CHILDREN)
+
+#define DL_HEAD      V(DL_HEAD)
+#define POOL_END     V(POOL_END)
+#define MASTER_LIST  V(MASTER_LIST)
+#define DL_HEAP      V(DL_HEAP)
+#define ANIM_FRAME   V(ANIM_FRAME)
+#define ANIM_MULT    V(ANIM_MULT)
+#define ANIM_ATTR    V(ANIM_ATTR)
+#define ANIM_DATA    V(ANIM_DATA)
+#define APPEND       V(APPEND)
 
 #define MTXF_MUL     0x80379F60
 #define BILLBOARD    0x80379798
@@ -88,6 +105,82 @@
     swc1    $f26, 16*\r+12($t9)
     .endm
 
+/* Row r of mtxf_mul(dest, R, b) for R's row e0, e1, e2 ($t8 b, $t9 dest),
+ * the fourth column 0 */
+    .macro SM64_DRAW_ROW_PLAIN r, e0, e1, e2
+    lwc1    $f28, 0($t8)
+    mul.s   $f20, \e0, $f28
+    lwc1    $f28, 4($t8)
+    mul.s   $f22, \e0, $f28
+    lwc1    $f28, 8($t8)
+    mul.s   $f24, \e0, $f28
+    lwc1    $f28, 16($t8)
+    mul.s   $f26, \e1, $f28
+    add.s   $f20, $f20, $f26
+    lwc1    $f28, 20($t8)
+    mul.s   $f26, \e1, $f28
+    add.s   $f22, $f22, $f26
+    lwc1    $f28, 24($t8)
+    mul.s   $f26, \e1, $f28
+    add.s   $f24, $f24, $f26
+    lwc1    $f28, 32($t8)
+    mul.s   $f26, $f28, \e2
+    add.s   $f20, $f26, $f20
+    lwc1    $f28, 36($t8)
+    mul.s   $f26, $f28, \e2
+    add.s   $f22, $f26, $f22
+    lwc1    $f28, 40($t8)
+    mul.s   $f26, $f28, \e2
+    add.s   $f24, $f26, $f24
+    swc1    $f20, 16*\r+0($t9)
+    swc1    $f22, 16*\r+4($t9)
+    swc1    $f24, 16*\r+8($t9)
+    sw      $zero, 16*\r+12($t9)
+    .endm
+
+/* geo_process_animated_part's translation[x] += gCurAnimData[retrieve_
+ * animation_index(gCurrAnimFrame, &gCurrAnimAttribute)] * multiplier,
+ * translation at 44($sp), and its rotation[x] = that value, at 56($sp) */
+    .macro SM64_DRAW_ANIM_TRANSLATE x
+    lui     $a0, %hi(ANIM_FRAME)
+    lui     $a1, %hi(ANIM_ATTR)
+    addiu   $a1, $a1, %lo(ANIM_ATTR)
+    jal     SM64_ANIM_INDEX
+    lh      $a0, %lo(ANIM_FRAME)($a0)
+    lui     $t1, %hi(ANIM_DATA)
+    lw      $t1, %lo(ANIM_DATA)($t1)
+    sll     $t2, $v0, 1
+    addu    $t3, $t1, $t2
+    lh      $t4, 0($t3)
+    lui     $at, %hi(ANIM_MULT)
+    lwc1    $f18, %lo(ANIM_MULT)($at)
+    mtc1    $t4, $f10
+    lwc1    $f6, 44+4*\x($sp)
+    cvt.s.w $f16, $f10
+    mul.s   $f4, $f16, $f18
+    add.s   $f8, $f6, $f4
+    swc1    $f8, 44+4*\x($sp)
+    .endm
+    .macro SM64_DRAW_ANIM_ROTATE x
+    lui     $a0, %hi(ANIM_FRAME)
+    lui     $a1, %hi(ANIM_ATTR)
+    addiu   $a1, $a1, %lo(ANIM_ATTR)
+    jal     SM64_ANIM_INDEX
+    lh      $a0, %lo(ANIM_FRAME)($a0)
+    lui     $t1, %hi(ANIM_DATA)
+    lw      $t1, %lo(ANIM_DATA)($t1)
+    sll     $t2, $v0, 1
+    addu    $t3, $t1, $t2
+    lh      $t4, 0($t3)
+    sh      $t4, 56+2*\x($sp)
+    .endm
+    .macro SM64_DRAW_ANIM_SKIP n
+    lui     $at, %hi(ANIM_ATTR)
+    lw      $t3, %lo(ANIM_ATTR)($at)
+    addiu   $t3, $t3, \n
+    sw      $t3, %lo(ANIM_ATTR)($at)
+    .endm
+
     .set noreorder
     .set noat
     .section .text.draw, "ax"
@@ -95,6 +188,10 @@
     .globl sm64_draw_siblings
     .globl sm64_draw_object
     .globl sm64_draw_in_view
+    .globl sm64_draw_animated
+    .globl sm64_draw_append
+    .globl sm64_draw_master_sub
+    .globl sm64_draw_alloc
     .globl sm64_draw_end
 sm64_draw:
 
@@ -497,6 +594,362 @@ sm64_draw_in_view:
     move    $v0, $zero
     jr      $ra
     addiu   $sp, $sp, 16
+
+/* geo_process_animated_part(node), from a $sp lowered by 128: the
+ * display list's matrix at 40($sp), the translation at 44, the rotation
+ * at 56, as the game keeps them; $s0 the node; $f20 to $f28 saved at 64
+ * to 96, where the game keeps the matrix this does not need */
+sm64_draw_animated:
+    sw      $ra, 28($sp)
+    sw      $s0, 24($sp)
+    move    $s0, $a0
+    jal     ALLOC_DL                /* alloc_display_list */
+    li      $a0, 64
+    sw      $v0, 40($sp)
+    lui     $t0, %hi(SM64_VEC3S_ZERO)   /* vec3s_copy(rotation, gVec3sZero) */
+    lh      $t1, %lo(SM64_VEC3S_ZERO)($t0)
+    lh      $t2, %lo(SM64_VEC3S_ZERO + 2)($t0)
+    lh      $t3, %lo(SM64_VEC3S_ZERO + 4)($t0)
+    sh      $t1, 56($sp)
+    sh      $t2, 58($sp)
+    sh      $t3, 60($sp)
+    lh      $t7, 24($s0)            /* vec3f_set(translation, node->translation) */
+    lh      $t8, 26($s0)
+    lh      $t9, 28($s0)
+    mtc1    $t7, $f4
+    mtc1    $t8, $f6
+    mtc1    $t9, $f8
+    cvt.s.w $f4, $f4
+    cvt.s.w $f6, $f6
+    cvt.s.w $f8, $f8
+    swc1    $f4, 44($sp)
+    swc1    $f6, 48($sp)
+    swc1    $f8, 52($sp)
+    lui     $t0, %hi(ANIM_TYPE)
+    lbu     $t0, %lo(ANIM_TYPE)($t0)
+    li      $at, 1                  /* ANIM_TYPE_TRANSLATION */
+    bne     $t0, $at, 1f
+    li      $at, 3
+    SM64_DRAW_ANIM_TRANSLATE 0
+    SM64_DRAW_ANIM_TRANSLATE 1
+    SM64_DRAW_ANIM_TRANSLATE 2
+    b       4f
+    nop
+1:
+    bne     $t0, $at, 2f            /* ANIM_TYPE_LATERAL_TRANSLATION */
+    li      $at, 2
+    SM64_DRAW_ANIM_TRANSLATE 0
+    SM64_DRAW_ANIM_SKIP 4
+    SM64_DRAW_ANIM_TRANSLATE 2
+    b       4f
+    nop
+2:
+    bne     $t0, $at, 3f            /* ANIM_TYPE_VERTICAL_TRANSLATION */
+    li      $at, 4
+    SM64_DRAW_ANIM_SKIP 4
+    SM64_DRAW_ANIM_TRANSLATE 1
+    SM64_DRAW_ANIM_SKIP 4
+    b       4f
+    nop
+3:
+    bne     $t0, $at, 5f            /* ANIM_TYPE_NO_TRANSLATION */
+    nop
+    SM64_DRAW_ANIM_SKIP 12
+4:
+    li      $t7, 5                  /* ANIM_TYPE_ROTATION */
+    lui     $at, %hi(ANIM_TYPE)
+    sb      $t7, %lo(ANIM_TYPE)($at)
+5:
+    lui     $t0, %hi(ANIM_TYPE)
+    lbu     $t0, %lo(ANIM_TYPE)($t0)
+    li      $at, 5
+    bne     $t0, $at, 6f
+    nop
+    SM64_DRAW_ANIM_ROTATE 0
+    SM64_DRAW_ANIM_ROTATE 1
+    SM64_DRAW_ANIM_ROTATE 2
+6:
+    /* mtxf_rotate_xyz_and_translate(matrix, translation, rotation) and
+     * mtxf_mul(gMatStack[i + 1], matrix, gMatStack[i]) in one */
+    sdc1    $f20, 64($sp)
+    sdc1    $f22, 72($sp)
+    sdc1    $f24, 80($sp)
+    sdc1    $f26, 88($sp)
+    sdc1    $f28, 96($sp)
+    lui     $t6, %hi(GMSI)
+    lh      $t6, %lo(GMSI)($t6)
+    lui     $t8, %hi(GMS)
+    addiu   $t8, $t8, %lo(GMS)
+    sll     $t6, $t6, 6
+    addu    $t8, $t8, $t6           /* gMatStack[i] */
+    addiu   $t9, $t8, 64            /* gMatStack[i + 1] */
+    lhu     $t0, 56($sp)
+    lhu     $t1, 58($sp)
+    lhu     $t2, 60($sp)
+    lui     $t7, SINE_HI
+    andi    $t0, $t0, 0xFFF0
+    andi    $t1, $t1, 0xFFF0
+    andi    $t2, $t2, 0xFFF0
+    srl     $t0, $t0, 2
+    srl     $t1, $t1, 2
+    srl     $t2, $t2, 2
+    addu    $t0, $t0, $t7
+    addu    $t1, $t1, $t7
+    addu    $t2, $t2, $t7
+    lwc1    $f18, 0x6000($t0)       /* sx */
+    lwc1    $f20, 0x7000($t0)       /* cx */
+    lwc1    $f22, 0x6000($t1)       /* sy */
+    lwc1    $f24, 0x7000($t1)       /* cy */
+    lwc1    $f26, 0x6000($t2)       /* sz */
+    lwc1    $f28, 0x7000($t2)       /* cz */
+    /* the rotation, as mtxf_rotate_xyz_and_translate makes it */
+    mul.s   $f0, $f24, $f28         /* [0][0] cy*cz */
+    mul.s   $f2, $f24, $f26         /* [0][1] cy*sz */
+    neg.s   $f4, $f22               /* [0][2] -sy */
+    mul.s   $f12, $f18, $f22        /* sx*sy */
+    mul.s   $f6, $f12, $f28
+    mul.s   $f16, $f20, $f26
+    sub.s   $f6, $f6, $f16          /* [1][0] sx*sy*cz - cx*sz */
+    mul.s   $f8, $f12, $f26
+    mul.s   $f16, $f20, $f28
+    add.s   $f8, $f8, $f16          /* [1][1] sx*sy*sz + cx*cz */
+    mul.s   $f10, $f18, $f24        /* [1][2] sx*cy */
+    mul.s   $f14, $f20, $f22        /* cx*sy */
+    mul.s   $f12, $f14, $f28
+    mul.s   $f16, $f18, $f26
+    add.s   $f12, $f12, $f16        /* [2][0] cx*sy*cz + sx*sz */
+    mul.s   $f14, $f14, $f26
+    mul.s   $f16, $f18, $f28
+    sub.s   $f14, $f14, $f16        /* [2][1] cx*sy*sz - sx*cz */
+    mul.s   $f16, $f20, $f24        /* [2][2] cx*cy */
+    SM64_DRAW_ROW_PLAIN 0, $f0, $f2, $f4
+    SM64_DRAW_ROW_PLAIN 1, $f6, $f8, $f10
+    SM64_DRAW_ROW_PLAIN 2, $f12, $f14, $f16
+    /* row 3: the translation by gMatStack[i] (e*b, e*b, + e*b), then b[3]
+     * + that */
+    lwc1    $f0, 44($sp)
+    lwc1    $f2, 48($sp)
+    lwc1    $f4, 52($sp)
+    lwc1    $f28, 0($t8)
+    mul.s   $f20, $f0, $f28
+    lwc1    $f28, 4($t8)
+    mul.s   $f22, $f0, $f28
+    lwc1    $f28, 8($t8)
+    mul.s   $f24, $f0, $f28
+    lwc1    $f28, 16($t8)
+    mul.s   $f26, $f2, $f28
+    add.s   $f20, $f20, $f26
+    lwc1    $f28, 20($t8)
+    mul.s   $f26, $f2, $f28
+    add.s   $f22, $f22, $f26
+    lwc1    $f28, 24($t8)
+    mul.s   $f26, $f2, $f28
+    add.s   $f24, $f24, $f26
+    lwc1    $f28, 32($t8)
+    mul.s   $f26, $f4, $f28
+    add.s   $f20, $f20, $f26
+    lwc1    $f28, 36($t8)
+    mul.s   $f26, $f4, $f28
+    add.s   $f22, $f22, $f26
+    lwc1    $f28, 40($t8)
+    mul.s   $f26, $f4, $f28
+    add.s   $f24, $f24, $f26
+    lwc1    $f28, 48($t8)
+    add.s   $f20, $f28, $f20
+    lwc1    $f28, 52($t8)
+    add.s   $f22, $f28, $f22
+    lwc1    $f28, 56($t8)
+    add.s   $f24, $f28, $f24
+    lui     $at, 0x3F80             /* 1.0 */
+    swc1    $f20, 48($t9)
+    swc1    $f22, 52($t9)
+    swc1    $f24, 56($t9)
+    sw      $at, 60($t9)
+    ldc1    $f20, 64($sp)
+    ldc1    $f22, 72($sp)
+    ldc1    $f24, 80($sp)
+    ldc1    $f26, 88($sp)
+    ldc1    $f28, 96($sp)
+    /* gMatStackIndex++, mtxf_to_mtx(matrixPtr, gMatStack[i]), and it
+     * in gMatStackFixed[i] */
+    lui     $t6, %hi(GMSI)
+    lh      $t7, %lo(GMSI)($t6)
+    lui     $t0, %hi(GMS)
+    addiu   $t0, $t0, %lo(GMS)
+    addiu   $t7, $t7, 1
+    sh      $t7, %lo(GMSI)($t6)
+    sll     $t7, $t7, 16
+    sra     $t7, $t7, 10            /* (s16) i * 64 */
+    addu    $a1, $t7, $t0
+    jal     0x8037A434              /* mtxf_to_mtx */
+    lw      $a0, 40($sp)
+    lui     $t2, %hi(GMSI)
+    lh      $t2, %lo(GMSI)($t2)
+    lw      $t1, 40($sp)
+    sll     $t4, $t2, 2
+    lui     $at, %hi(GMSF)
+    addu    $at, $at, $t4
+    sw      $t1, %lo(GMSF)($at)
+    lw      $a0, 20($s0)            /* displayList */
+    beqz    $a0, 7f
+    lh      $a1, 2($s0)
+    jal     APPEND                  /* geo_append_display_list(dl, flags >> 8) */
+    sra     $a1, $a1, 8
+7:
+    lw      $a0, 16($s0)            /* children */
+    beqz    $a0, 8f
+    nop
+    jal     SIBLINGS
+    nop
+8:
+    lui     $at, %hi(GMSI)
+    lh      $t2, %lo(GMSI)($at)
+    addiu   $t1, $t2, -1
+    sh      $t1, %lo(GMSI)($at)
+    lw      $ra, 28($sp)
+    lw      $s0, 24($sp)
+    jr      $ra
+    addiu   $sp, $sp, 128
+
+/* geo_append_display_list(displayList, layer), from a $sp lowered by 32
+ * with displayList at 32: a DisplayListNode from gDisplayListHeap at the
+ * end of the master list's layer, (s16) layer */
+sm64_draw_append:
+    lui     $t6, %hi(MASTER_LIST)
+    lw      $t6, %lo(MASTER_LIST)($t6)
+    beqz    $t6, 9f
+    sw      $a1, 36($sp)
+    sw      $ra, 20($sp)
+    lui     $a0, %hi(DL_HEAP)
+    lw      $a0, %lo(DL_HEAP)($a0)
+    jal     V(POOL_ALLOC)           /* alloc_only_pool_alloc */
+    li      $a1, 12
+    lui     $t7, %hi(GMSI)
+    lh      $t7, %lo(GMSI)($t7)
+    lui     $t9, %hi(GMSF)
+    lw      $t1, 32($sp)
+    sll     $t8, $t7, 2
+    addu    $t9, $t9, $t8
+    lw      $t9, %lo(GMSF)($t9)
+    lh      $t5, 38($sp)
+    lui     $t4, %hi(MASTER_LIST)
+    lw      $t4, %lo(MASTER_LIST)($t4)
+    sw      $t9, 0($v0)             /* transform */
+    sw      $t1, 4($v0)             /* displayList */
+    sw      $zero, 8($v0)           /* next */
+    sll     $t6, $t5, 2
+    addu    $t7, $t4, $t6
+    lw      $t8, 20($t7)            /* listHeads[layer] */
+    bnezl   $t8, 1f
+    lw      $t1, 52($t7)            /* listTails[layer] */
+    b       2f
+    sw      $v0, 20($t7)
+1:
+    sw      $v0, 8($t1)
+2:
+    sw      $v0, 52($t7)
+    lw      $ra, 20($sp)
+9:
+    jr      $ra
+    addiu   $sp, $sp, 32
+
+/* geo_process_master_list_sub(node), from a $sp lowered by 48: for each
+ * layer with a list, its render modes, then each node's gSPMatrix and
+ * gSPDisplayList; around them a pipe sync and setting or clearing
+ * G_ZBUFFER when the node has GRAPH_RENDER_Z_BUFFER. gDisplayListHead in
+ * $v1, stored at the end */
+sm64_draw_master_sub:
+    lh      $t6, 2($a0)
+    lui     $t1, %hi(V(MODES_1CYCLE))
+    addiu   $t1, $t1, %lo(V(MODES_1CYCLE))
+    andi    $t7, $t6, 0x8           /* GRAPH_RENDER_Z_BUFFER */
+    sltu    $t8, $zero, $t7
+    sll     $t9, $t8, 5
+    lui     $t2, %hi(V(MODES_2CYCLE))
+    addiu   $t2, $t2, %lo(V(MODES_2CYCLE))
+    addu    $t1, $t1, $t9
+    addu    $t2, $t2, $t9
+    lui     $t3, %hi(DL_HEAD)
+    lw      $v1, %lo(DL_HEAD)($t3)
+    beqz    $t8, 1f
+    lui     $t4, 0xE700             /* gDPPipeSync */
+    lui     $t5, 0xB700             /* gSPSetGeometryMode(G_ZBUFFER) */
+    li      $t6, 1
+    sw      $t4, 0($v1)
+    sw      $zero, 4($v1)
+    sw      $t5, 8($v1)
+    sw      $t6, 12($v1)
+    addiu   $v1, $v1, 16
+1:
+    move    $t0, $zero
+    li      $t9, 32
+    lui     $a1, 0xB900             /* gDPSetRenderMode */
+    ori     $a1, $a1, 0x31D
+    lui     $a2, 0x0102             /* gSPMatrix, modelview load nopush */
+    ori     $a2, $a2, 0x40
+    lui     $a3, 0x1FFF
+    ori     $a3, $a3, 0xFFFF
+    lui     $t7, 0x0600             /* gSPDisplayList */
+2:
+    addu    $t5, $a0, $t0
+    lw      $t6, 20($t5)            /* listHeads[i] */
+    beqz    $t6, 4f
+    addu    $t5, $t1, $t0
+    lw      $t5, 0($t5)
+    addu    $at, $t2, $t0
+    lw      $at, 0($at)
+    sw      $a1, 0($v1)
+    or      $t5, $t5, $at
+    sw      $t5, 4($v1)
+    addiu   $v1, $v1, 8
+3:
+    lw      $t5, 0($t6)             /* transform */
+    sw      $a2, 0($v1)
+    and     $t5, $t5, $a3
+    sw      $t5, 4($v1)
+    lw      $t5, 4($t6)             /* displayList */
+    sw      $t7, 8($v1)
+    sw      $t5, 12($v1)
+    lw      $t6, 8($t6)             /* next */
+    bnez    $t6, 3b
+    addiu   $v1, $v1, 16
+4:
+    addiu   $t0, $t0, 4
+    bne     $t0, $t9, 2b
+    nop
+    beqz    $t8, 5f
+    lui     $t4, 0xE700             /* gDPPipeSync */
+    lui     $t5, 0xB600             /* gSPClearGeometryMode(G_ZBUFFER) */
+    li      $t6, 1
+    sw      $t4, 0($v1)
+    sw      $zero, 4($v1)
+    sw      $t5, 8($v1)
+    sw      $t6, 12($v1)
+    addiu   $v1, $v1, 16
+5:
+    sw      $v1, %lo(DL_HEAD)($t3)
+    jr      $ra
+    addiu   $sp, $sp, 48
+
+/* alloc_display_list(size), from a $sp lowered by 8 and size + 7: the
+ * size rounded up to 8 taken off the end of the pool if what is left
+ * reaches gDisplayListHead, else NULL */
+sm64_draw_alloc:
+    li      $at, -8
+    and     $a0, $a0, $at
+    lui     $t9, %hi(POOL_END)
+    lw      $t7, %lo(POOL_END)($t9)
+    lui     $t8, %hi(DL_HEAD)
+    lw      $t8, %lo(DL_HEAD)($t8)
+    subu    $t6, $t7, $a0
+    sltu    $at, $t6, $t8
+    bnez    $at, 1f
+    move    $v0, $zero
+    sw      $t6, %lo(POOL_END)($t9)
+    move    $v0, $t6
+1:
+    jr      $ra
+    addiu   $sp, $sp, 8
 
     .align  2
 sm64_draw_in_view_k:

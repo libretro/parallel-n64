@@ -452,12 +452,28 @@ static const patch_manager_write_t sm64_##v##_draw_checks[] = { \
    {SM64_##V##_OBJECT + 0x30C, 0, SM64_JR_RA}, \
    {SM64_##V##_IN_VIEW, 0, 0x27BDFFF0u},       /* addiu $sp, $sp, -16 */ \
    {SM64_##V##_IN_VIEW + 8, 0, 0x31CF0010u},   /* andi $t7, $t6, 0x10 */ \
-   {SM64_##V##_IN_VIEW + 0x1DC, 0, SM64_JR_RA} \
+   {SM64_##V##_IN_VIEW + 0x1DC, 0, SM64_JR_RA}, \
+   {SM64_##V##_GEO_25, 0, 0x27BDFF80u},        /* geo_process_animated_part: addiu $sp, $sp, -128 */ \
+   {SM64_##V##_GEO_25 + 8, 0, 0xAFA40080u},    /* sw $a0, 128($sp) */ \
+   {SM64_##V##_GEO_25 + 0x4C0, 0, SM64_JR_RA}, \
+   {SM64_##V##_APPEND, 0, 0x27BDFFE0u},        /* geo_append_display_list: addiu $sp, $sp, -32 */ \
+   {SM64_##V##_APPEND + 8, 0, 0xAFA40020u},    /* sw $a0, 32($sp) */ \
+   {SM64_##V##_APPEND + 0xF4, 0, SM64_JR_RA}, \
+   {SM64_##V##_MASTER_SUB, 0, 0x27BDFFD0u},    /* geo_process_master_list_sub: addiu $sp, $sp, -48 */ \
+   {SM64_##V##_MASTER_SUB + 8, 0, 0x31CF0008u},   /* andi $t7, $t6, 8 */ \
+   {SM64_##V##_MASTER_SUB + 0x23C, 0, SM64_JR_RA}, \
+   {SM64_##V##_ALLOC_DL, 0, 0x27BDFFF8u},      /* alloc_display_list: addiu $sp, $sp, -8 */ \
+   {SM64_##V##_ALLOC_DL + 8, 0, 0x24840007u},  /* addiu $a0, $a0, 7 */ \
+   {SM64_##V##_ALLOC_DL + 0x6C, 0, SM64_JR_RA} \
 }; \
 static const patch_manager_write_t sm64_##v##_draw_writes[] = { \
    {SM64_##V##_SIBLINGS + 4, J(SM64_DRAW_SIBLINGS), 0xAFBF001Cu},  /* sw $ra, 28($sp) */ \
    {SM64_##V##_OBJECT + 4, J(SM64_DRAW_OBJECT), 0xAFBF001Cu}, \
-   {SM64_##V##_IN_VIEW + 4, J(SM64_DRAW_IN_VIEW), 0x848E0002u}     /* lh $t6, 2($a0) */ \
+   {SM64_##V##_IN_VIEW + 4, J(SM64_DRAW_IN_VIEW), 0x848E0002u},    /* lh $t6, 2($a0) */ \
+   {SM64_##V##_GEO_25 + 4, J(SM64_DRAW_ANIMATED), 0xAFBF001Cu},    /* sw $ra, 28($sp) */ \
+   {SM64_##V##_APPEND + 4, J(SM64_DRAW_APPEND), 0xAFBF0014u},      /* sw $ra, 20($sp) */ \
+   {SM64_##V##_MASTER_SUB + 4, J(SM64_DRAW_MASTER_SUB), 0x848E0002u}, \
+   {SM64_##V##_ALLOC_DL + 4, J(SM64_DRAW_ALLOC), 0xAFA00004u}      /* sw $zero, 4($sp) */ \
 }; \
 static const patch_manager_part_t sm64_##v##_draw_part = { \
    sm64_##v##_draw_checks, \
@@ -558,10 +574,12 @@ static const patch_manager_value_t sm64_code_values[] = {
  * checks are its first and third words, the first lowering $sp (or, in
  * the last, which has no frame, shifting $a3 up) and the third run in the
  * jump's delay slot, and its jr $ra. geo_process_node_and_siblings,
- * geo_process_object and obj_is_in_view go through sm64/sm64_draw.S the
- * same way: the same calls, writes and results, built for each cartridge
- * as the two have them at other addresses (sm64/sm64_versions.h). So does
- * cur_obj_update, through sm64/sm64_update.S. */
+ * geo_process_object, obj_is_in_view, geo_process_animated_part,
+ * geo_append_display_list, geo_process_master_list_sub and
+ * alloc_display_list go through sm64/sm64_draw.S the same way: the same
+ * calls, writes and results, built for each cartridge as the two have
+ * them at other addresses (sm64/sm64_versions.h). So does cur_obj_update,
+ * through sm64/sm64_update.S. */
 static const patch_manager_write_t sm64_math_checks[] = {
    {0x80378E68u, 0, 0x27BDFFF0u},       /* mtxf_copy: addiu $sp, $sp, -16 */
    {0x80378E70u, 0, 0x00A04025u},       /* move $t0, $a1 */
