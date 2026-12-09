@@ -1,6 +1,6 @@
 #!/bin/sh
-# Rebuilds sm64_xpak_code.h, the words of sm64_xpak.c and sm64_xpak.S the
-# core writes into the game's memory. Needs a mips-linux-gnu GCC and
+# Rebuilds sm64_xpak_code.h, the words of sm64_xpak.c, sm64_xpak.S and
+# sm64_mio0.S the core writes into the game's memory. Needs a mips-linux-gnu GCC and
 # binutils (Debian: gcc-mips-linux-gnu) and python3. The header is kept in
 # the tree: the core's own build needs none of this.
 set -e
@@ -19,5 +19,9 @@ for V in US JP EU SH LN; do
    $OBJCOPY -O binary -j .text "$SM64_OUT/sm64_xpak.elf" "$SM64_OUT/sm64_xpak_$V.bin"
    $NM "$SM64_OUT/sm64_xpak.elf" > "$SM64_OUT/sm64_xpak_$V.sym"
 done
+$CC $FLAGS -c sm64_mio0.S -o "$SM64_OUT/sm64_mio0.o"
+$LD -EB -T sm64_mio0.ld "$SM64_OUT/sm64_mio0.o" -o "$SM64_OUT/sm64_mio0.elf"
+$OBJCOPY -O binary -j .text "$SM64_OUT/sm64_mio0.elf" "$SM64_OUT/sm64_mio0.bin"
+$NM "$SM64_OUT/sm64_mio0.elf" > "$SM64_OUT/sm64_mio0.sym"
 python3 gen.py "$SM64_OUT" > sm64_xpak_code.h
 rm -rf "$SM64_OUT"

@@ -592,6 +592,21 @@ int main(void)
          CHECK(W(SM64_XPAK_CODE) == xp->pmt_code[0] && SM64_XPAK_END <= SM64_XPAK_STATE
                && SM64_XPAK_STATE + 4 * SM64_XPAK_STATE_WORDS <= 0x80410000u,
                "its code and its list in the Expansion Pak's memory, below the store");
+         {
+            /* with Code Optimizations, whose jump at decompress's first
+             * word the misses go through */
+            const patch_manager_part_t *mp = sg->pmg_patches[1].pmp_parts[1];
+            for (k = 0; k < mp->pmt_num_checks; k++)
+               W(mp->pmt_checks[k].pmw_address) = mp->pmt_checks[k].pmw_original;
+            W(mp->pmt_writes[0].pmw_address) = mp->pmt_writes[0].pmw_original;
+            patch_manager_select(1, "enabled");
+            patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+            CHECK(W(mp->pmt_writes[0].pmw_address) == T_J(SM64_MIO0)
+                  && W(xp->pmt_writes[2].pmw_address) == T_JAL(SM64_XPAK_DECOMPRESS),
+                  "and Code Optimizations' unpacker beside it");
+            patch_manager_select(1, NULL);
+            patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
+         }
          patch_manager_select(3, NULL);
          patch_manager_frame(ram, RAM_WORDS_XPAK, code_written);
          for (k = 0; k < xp->pmt_num_writes; k++)
@@ -658,6 +673,30 @@ int main(void)
             patch_manager_frame(ram, RAM_WORDS, code_written);
             for (k = 0; k < cp->pmt_num_writes; k++)
                CHECK(W(cp->pmt_writes[k].pmw_address) == cp->pmt_writes[k].pmw_original, "off: the game's own again");
+         }
+         {
+            /* Code Optimizations: MIO0 unpacked by sm64_mio0.S */
+            const patch_manager_part_t *mp = sm->pmg_patches[1].pmp_parts[1];
+            const uint32_t d = mp->pmt_writes[0].pmw_address;
+            unsigned k;
+            CHECK(sm->pmg_patches[1].pmp_num_parts == 2 && mp->pmt_num_writes == 1
+                  && mp->pmt_code_words == sizeof(sm64_mio0_code) / sizeof(sm64_mio0_code[0])
+                  && mp->pmt_code[0] == sm64_mio0_code[0] && mp->pmt_code_address == SM64_MIO0
+                  && SM64_MIO0 + 4 * mp->pmt_code_words <= 0x80000300u,
+                  "the unpacker below libultra's variables, one word into it");
+            W(d) = mp->pmt_writes[0].pmw_original;
+            patch_manager_select(1, "enabled");
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(d) == mp->pmt_writes[0].pmw_original && W(SM64_MIO0) == 0, "decompress not all there: nothing written");
+            for (k = 0; k < mp->pmt_num_checks; k++)
+               W(mp->pmt_checks[k].pmw_address) = mp->pmt_checks[k].pmw_original;
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(d) == T_J(SM64_MIO0) && W(SM64_MIO0) == sm64_mio0_code[0]
+                  && W(SM64_MIO0 + 4 * (mp->pmt_code_words - 2)) == 0x03E00008u,
+                  "on: decompress jumps to the unpacker, there in full");
+            patch_manager_select(1, NULL);
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(d) == mp->pmt_writes[0].pmw_original, "off: decompress the game's own again");
          }
          {
             /* Reduce Audio Latency: the buffer index's +1 becomes +2 */

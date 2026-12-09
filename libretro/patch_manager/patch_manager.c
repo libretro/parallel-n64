@@ -470,11 +470,17 @@ static const patch_manager_value_t sm64_gfx_values[] = {
  * data cache and runs a cache instruction as nothing, so the loops do
  * nothing but take time: each now returns at its first word. Memory and
  * pictures are what they were. The libraries' code is the same in every
- * cartridge, at other addresses; the checks are its next words. */
+ * cartridge, at other addresses; the checks are its next words.
+ *
+ * And what a load unpacks (MIO0, decompress) goes through sm64/sm64_mio0.S,
+ * which makes the same bytes in the same places with some 40% fewer
+ * instructions: decompress's first word becomes a jump to it. */
 #define SM64_CODE_INFO \
    "The game cleans the CPU's data cache many times a frame, which the " \
-   "emulated console does not have. With this on those routines return " \
-   "at once: less work for the emulated CPU, the same pictures."
+   "emulated console does not have, and unpacks what it loads with code " \
+   "that does more work than it needs. With this on those routines return " \
+   "at once and loading is unpacked faster: less work for the emulated " \
+   "CPU, the same pictures and data."
 
 static const patch_manager_value_t sm64_code_values[] = {
    {"enabled", "ON", 0, 0, 0}
@@ -526,8 +532,11 @@ shape(v, at) \
 static const patch_manager_write_t sm64_##v##_xpak_checks[] = { \
    {SM64_##V##_DMA, 0, (dma0)},         /* dma_read's first two words */ \
    {SM64_##V##_DMA + 4, 0, (dma1)}, \
-   {SM64_##V##_DECOMPRESS, 0, (dec0)},  /* decompress's */ \
-   {SM64_##V##_DECOMPRESS + 4, 0, (dec1)} \
+   /* decompress's second word and two later: Code Optimizations makes \
+    * its first a jump */ \
+   {SM64_##V##_DECOMPRESS + 4, 0, (dec1)}, \
+   {SM64_##V##_DECOMPRESS_SUB, 0, 0x00AA4822u}, \
+   {SM64_##V##_DECOMPRESS_RET, 0, SM64_JR_RA} \
 }; \
 static const patch_manager_write_t sm64_##v##_xpak_writes[] = { \
    {SM64_##V##_DMA_AT1, JAL(SM64_XPAK_DMA), JAL(SM64_##V##_DMA)}, \
@@ -599,8 +608,29 @@ static const patch_manager_part_t sm64_##v##_cache_part = { \
 static const patch_manager_part_t *const sm64_##v##_gfx_parts[] = { \
    &sm64_##v##_lod_part \
 }; \
+static const patch_manager_write_t sm64_##v##_mio0_checks[] = { \
+   {SM64_##V##_DECOMPRESS + 4, 0, (dec1)}, \
+   {SM64_##V##_DECOMPRESS_SUB, 0, 0x00AA4822u},  /* sub $t1, $a1, $t2 */ \
+   {SM64_##V##_DECOMPRESS_RET, 0, SM64_JR_RA} \
+}; \
+static const patch_manager_write_t sm64_##v##_mio0_writes[] = { \
+   /* the word after, in the jump's delay slot, is a load from the \
+    * header, which sm64_mio0.S makes again */ \
+   {SM64_##V##_DECOMPRESS, J(SM64_MIO0), (dec0)} \
+}; \
+static const patch_manager_part_t sm64_##v##_mio0_part = { \
+   sm64_##v##_mio0_checks, \
+   sm64_##v##_mio0_writes, \
+   sm64_mio0_code, \
+   SM64_MIO0, \
+   0, 0, 0, \
+   COUNT(sm64_mio0_code), \
+   0, \
+   COUNT(sm64_##v##_mio0_checks), \
+   COUNT(sm64_##v##_mio0_writes) \
+}; \
 static const patch_manager_part_t *const sm64_##v##_code_parts[] = { \
-   &sm64_##v##_cache_part \
+   &sm64_##v##_cache_part, &sm64_##v##_mio0_part \
 }; \
 static const patch_manager_patch_t sm64_##v##_patches[] = { \
    { \

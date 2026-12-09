@@ -91,6 +91,40 @@ run in the delay slot, is a `nop` or sets a scratch register):
 The checks are the next words of each routine, the same in every
 cartridge.
 
+### What a load unpacks
+
+A level, the title or a demo unpacks what it loads with `decompress`
+(MIO0: a header, words of flags, the bytes stored as they are and the
+references back, 3 to 18 bytes from up to 4096 back). The game's routine
+is hand-written, in two shapes (USA and Japan; the others reordered), and
+makes a byte at a time with a `nop` in most delay slots: about 13
+instructions for a byte stored as it is and 7 for each byte of a
+reference. A block is about a million instructions.
+
+Code Optimizations makes `decompress`'s first word a jump to
+`sm64/sm64_mio0.S` (the word after it, in the jump's delay slot, is one of
+the game's loads from the header, which the routine makes again). It
+makes the same bytes in the same places and writes nowhere else: a
+reference of 4 bytes or more from at least 4 back is copied 4 at a time
+with unaligned loads and stores, its last 4 bytes once more over what is
+made already; a shorter one, or one closer than 4, a byte at a time; and
+the delay slots do work. It lies at `0x80000190`, after the general
+exception vector, where the boot leaves words of its own that nothing runs
+or reads after it; libultra's variables begin at `0x80000300`. It is the
+same in every cartridge. The checks are `decompress`'s second word, its
+`sub $t1, $a1, $t2` and its `jr $ra`:
+
+| Cartridge | `decompress` | `sub` | `jr $ra` |
+|---|---|---|---|
+| USA | `0x8027F4E0` | `0x8027F548` | `0x8027F57C` |
+| Japan | `0x8027EF30` | `0x8027EF98` | `0x8027EFCC` |
+| Europe | `0x8026ED60` | `0x8026EDC4` | `0x8026EDF0` |
+| Japan (Shindou) | `0x802772A0` | `0x80277304` | `0x80277330` |
+| USA (LodgeNet) | `0x80272B10` | `0x80272B74` | `0x80272BA0` |
+
+With Expansion Pak Enhancements the segments not kept yet are unpacked by
+it too.
+
 ## Measured
 
 Every cartridge, 9000 frames from power on (title, Mario's head, the
@@ -100,10 +134,24 @@ the emulator's timing a frame of the game sometimes takes longer than its
 two vertical blanks and the next one starts late. Without the loops
 fewer frames start late: in the USA cartridge the game's count of its own
 frames (`0x8032D5D4`) is 1054 against 1032 after 2400 vertical blanks and
-2498 against 2432 after 5500. So the same demos are reached sooner and
+2498 against 2432 after 5500 with the cache routines alone, and 1059
+and 2509 with the unpacker as well (4181 against 4029 after 9000). So the
+same demos are reached sooner and
 the pictures at a given vertical blank are not the ones of the option
 off; the title's Mario head, which moves by the time that passes, moves
-differently. Not tested on hardware.
+differently.
+
+The unpacker: a build that, at every return from `decompress`, unpacks
+the block again with a reference decoder on the host and compares, and
+checks that the 16 bytes after it are as they were: every block the same
+and nothing after one touched, on each cartridge from power on through
+the title, the file select and the castle (4000 frames, 14 to 21 blocks),
+and on the USA cartridge through the attract cycle with and without
+Expansion Pak Enhancements (9000 frames, 27 and 20 blocks). Unpacking
+those 10 blocks of the USA cartridge from power on takes 5.8 million
+instructions against the game's 10.2 million.
+
+Not tested on hardware.
 
 # Reduce Audio Latency
 
