@@ -681,7 +681,7 @@ int main(void)
             const patch_manager_part_t *mp = sm->pmg_patches[1].pmp_parts[1];
             const uint32_t d = mp->pmt_writes[0].pmw_address;
             unsigned k;
-            CHECK(sm->pmg_patches[1].pmp_num_parts == (sm64_o0 ? 3u : 2u) && mp->pmt_num_writes == 1
+            CHECK(sm->pmg_patches[1].pmp_num_parts == (sm64_o0 ? 4u : 2u) && mp->pmt_num_writes == 1
                   && mp->pmt_code_words == sizeof(sm64_mio0_code) / sizeof(sm64_mio0_code[0])
                   && mp->pmt_code[0] == sm64_mio0_code[0] && mp->pmt_code_address == SM64_MIO0
                   && SM64_MIO0 + 4 * mp->pmt_code_words <= 0x80000300u,
@@ -728,6 +728,39 @@ int main(void)
             patch_manager_frame(ram, RAM_WORDS, code_written);
             for (k = 0; k < tp->pmt_num_writes; k++)
                CHECK(W(tp->pmt_writes[k].pmw_address) == tp->pmt_writes[k].pmw_original, "off: the game's own words again");
+         }
+         if (!strcmp(sm->pmg_name, "Super Mario 64 (USA)") || !strcmp(sm->pmg_name, "Super Mario 64 (Japan)"))
+         {
+            /* and three drawing routines jump to sm64_draw.S from their
+             * second word, the code built for the cartridge */
+            const patch_manager_part_t *dp = sm->pmg_patches[1].pmp_parts[3];
+            const int us = !strcmp(sm->pmg_name, "Super Mario 64 (USA)");
+            const uint32_t *code = us ? sm64_draw_code_us : sm64_draw_code_jp;
+            unsigned k;
+            CHECK(dp->pmt_num_writes == 3 && dp->pmt_code_address == SM64_DRAW
+                  && dp->pmt_code_words == (us ? sizeof(sm64_draw_code_us) : sizeof(sm64_draw_code_jp)) / 4
+                  && !memcmp(dp->pmt_code, code, 4 * dp->pmt_code_words)
+                  && SM64_DRAW + 4 * dp->pmt_code_words <= SM64_MATH,
+                  "the drawing routines below the matrix routines, three ways in");
+            for (k = 0; k < dp->pmt_num_writes; k++)
+               W(dp->pmt_writes[k].pmw_address) = dp->pmt_writes[k].pmw_original;
+            patch_manager_select(1, "enabled");
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(dp->pmt_writes[0].pmw_address) == dp->pmt_writes[0].pmw_original && W(SM64_DRAW) == 0,
+                  "rendering_graph_node.c not there: nothing written");
+            for (k = 0; k < dp->pmt_num_checks; k++)
+               W(dp->pmt_checks[k].pmw_address) = dp->pmt_checks[k].pmw_original;
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            CHECK(W(dp->pmt_writes[0].pmw_address) == T_J(SM64_DRAW_SIBLINGS)
+                  && W(dp->pmt_writes[1].pmw_address) == T_J(SM64_DRAW_OBJECT)
+                  && W(dp->pmt_writes[2].pmw_address) == T_J(SM64_DRAW_IN_VIEW)
+                  && W(SM64_DRAW) == code[0] && W(SM64_DRAW + 4 * (dp->pmt_code_words - 1)) == code[dp->pmt_code_words - 1],
+                  "on: each routine's second word jumps to its version, there in full");
+            CHECK(dp->pmt_writes[0].pmw_address == (us ? 0x8027DEACu : 0x8027D8FCu), "geo_process_node_and_siblings of this cartridge");
+            patch_manager_select(1, NULL);
+            patch_manager_frame(ram, RAM_WORDS, code_written);
+            for (k = 0; k < dp->pmt_num_writes; k++)
+               CHECK(W(dp->pmt_writes[k].pmw_address) == dp->pmt_writes[k].pmw_original, "off: the game's own words again");
          }
          {
             /* Reduce Audio Latency: the buffer index's +1 becomes +2 */

@@ -54,4 +54,78 @@
 #define SM64_LN_DECOMPRESS_SUB 0x80272B74
 #define SM64_LN_DECOMPRESS_RET 0x80272BA0
 
+/* rendering_graph_node.c in the USA and Japan cartridges (sm64_draw.S):
+ * geo_process_node_and_siblings, geo_process_object, obj_is_in_view and
+ * geo_try_process_children, what geo_process_object calls and the globals
+ * they use; GEO_n the routine the switch runs for a node of type n */
+#define SM64_US_SIBLINGS          0x8027DEA8
+#define SM64_US_OBJECT            0x8027D6FC
+#define SM64_US_IN_VIEW           0x8027D518
+#define SM64_US_CHILDREN          0x8027DE68
+#define SM64_US_ALLOC_DL          0x80278F2C
+#define SM64_US_SET_ANIM          0x8027CF38
+#define SM64_US_MAT_STACK_INDEX   0x8033BAE0
+#define SM64_US_MAT_STACK         0x8033BAE8
+#define SM64_US_MAT_STACK_FIXED   0x8033C2E8
+#define SM64_US_ANIM_TYPE         0x8033C378
+#define SM64_US_GRAPH_ROOT        0x8032DEF0
+#define SM64_US_GRAPH_FRUSTUM     0x8032DEF8
+#define SM64_US_GRAPH_CAMERA      0x8032DEFC
+#define SM64_US_GRAPH_OBJECT      0x8032DF00
+#define SM64_US_VIEW_FAR          0x80336F98
+#define SM64_US_GEO_2             0x8027BA98
+#define SM64_US_GEO_4             0x8027BA00
+#define SM64_US_GEO_11            0x8027BDF0
+#define SM64_US_GEO_21            0x8027C114
+#define SM64_US_GEO_22            0x8027C238
+#define SM64_US_GEO_23            0x8027C35C
+#define SM64_US_GEO_24            0x8027D6FC
+#define SM64_US_GEO_25            0x8027CA70
+#define SM64_US_GEO_26            0x8027C594
+#define SM64_US_GEO_27            0x8027C73C
+#define SM64_US_GEO_28            0x8027C474
+#define SM64_US_GEO_40            0x8027D0B8
+#define SM64_US_GEO_41            0x8027DA10
+#define SM64_US_GEO_259           0x8027BC74
+#define SM64_US_GEO_268           0x8027BE84
+#define SM64_US_GEO_276           0x8027BF58
+#define SM64_US_GEO_298           0x8027C7A4
+#define SM64_US_GEO_300           0x8027C858
+#define SM64_US_GEO_302           0x8027DA84
+
+#define SM64_JP_SIBLINGS          0x8027D8F8
+#define SM64_JP_OBJECT            0x8027D14C
+#define SM64_JP_IN_VIEW           0x8027CF68
+#define SM64_JP_CHILDREN          0x8027D8B8
+#define SM64_JP_ALLOC_DL          0x8027897C
+#define SM64_JP_SET_ANIM          0x8027C988
+#define SM64_JP_MAT_STACK_INDEX   0x8033A770
+#define SM64_JP_MAT_STACK         0x8033A778
+#define SM64_JP_MAT_STACK_FIXED   0x8033AF78
+#define SM64_JP_ANIM_TYPE         0x8033B008
+#define SM64_JP_GRAPH_ROOT        0x8032CF90
+#define SM64_JP_GRAPH_FRUSTUM     0x8032CF98
+#define SM64_JP_GRAPH_CAMERA      0x8032CF9C
+#define SM64_JP_GRAPH_OBJECT      0x8032CFA0
+#define SM64_JP_VIEW_FAR          0x80335DF8
+#define SM64_JP_GEO_2             0x8027B4E8
+#define SM64_JP_GEO_4             0x8027B450
+#define SM64_JP_GEO_11            0x8027B840
+#define SM64_JP_GEO_21            0x8027BB64
+#define SM64_JP_GEO_22            0x8027BC88
+#define SM64_JP_GEO_23            0x8027BDAC
+#define SM64_JP_GEO_24            0x8027D14C
+#define SM64_JP_GEO_25            0x8027C4C0
+#define SM64_JP_GEO_26            0x8027BFE4
+#define SM64_JP_GEO_27            0x8027C18C
+#define SM64_JP_GEO_28            0x8027BEC4
+#define SM64_JP_GEO_40            0x8027CB08
+#define SM64_JP_GEO_41            0x8027D460
+#define SM64_JP_GEO_259           0x8027B6C4
+#define SM64_JP_GEO_268           0x8027B8D4
+#define SM64_JP_GEO_276           0x8027B9A8
+#define SM64_JP_GEO_298           0x8027C1F4
+#define SM64_JP_GEO_300           0x8027C2A8
+#define SM64_JP_GEO_302           0x8027D4D4
+
 #endif

@@ -435,13 +435,40 @@ KIGOLD(eu, EU, kigold_fps_values_pal, 0x80036E10u);
  * others with: hence two shapes of the same few words. */
 
 /* the word made 0: negu $t1, $t0 (and move $t1, $zero) */
-#define SM64_O0(v, at) \
+#define SM64_O0(v, V, at) \
 static const patch_manager_write_t sm64_##v##_lod_checks[] = { \
    {(at) - 4, 0, 0x8728001Cu},          /* lh $t0, 0x1c($t9) */ \
    {(at) + 4, 0, 0xA7A9001Au}           /* sh $t1, 0x1a($sp) */ \
 }; \
 static const patch_manager_write_t sm64_##v##_lod_writes[] = { \
    {(at), 0x00004825u, 0x00084823u} \
+}; \
+static const patch_manager_write_t sm64_##v##_draw_checks[] = { \
+   {SM64_##V##_SIBLINGS, 0, 0x27BDFFD0u},      /* addiu $sp, $sp, -48 */ \
+   {SM64_##V##_SIBLINGS + 8, 0, 0xAFA40030u},  /* sw $a0, 48($sp) */ \
+   {SM64_##V##_SIBLINGS + 0x280, 0, SM64_JR_RA}, \
+   {SM64_##V##_OBJECT, 0, 0x27BDFF90u},        /* addiu $sp, $sp, -112 */ \
+   {SM64_##V##_OBJECT + 8, 0, 0xAFA40070u},    /* sw $a0, 112($sp) */ \
+   {SM64_##V##_OBJECT + 0x30C, 0, SM64_JR_RA}, \
+   {SM64_##V##_IN_VIEW, 0, 0x27BDFFF0u},       /* addiu $sp, $sp, -16 */ \
+   {SM64_##V##_IN_VIEW + 8, 0, 0x31CF0010u},   /* andi $t7, $t6, 0x10 */ \
+   {SM64_##V##_IN_VIEW + 0x1DC, 0, SM64_JR_RA} \
+}; \
+static const patch_manager_write_t sm64_##v##_draw_writes[] = { \
+   {SM64_##V##_SIBLINGS + 4, J(SM64_DRAW_SIBLINGS), 0xAFBF001Cu},  /* sw $ra, 28($sp) */ \
+   {SM64_##V##_OBJECT + 4, J(SM64_DRAW_OBJECT), 0xAFBF001Cu}, \
+   {SM64_##V##_IN_VIEW + 4, J(SM64_DRAW_IN_VIEW), 0x848E0002u}     /* lh $t6, 2($a0) */ \
+}; \
+static const patch_manager_part_t sm64_##v##_draw_part = { \
+   sm64_##v##_draw_checks, \
+   sm64_##v##_draw_writes, \
+   sm64_draw_code_##v, \
+   SM64_DRAW, \
+   0, 0, 0, \
+   COUNT(sm64_draw_code_##v), \
+   0, \
+   COUNT(sm64_##v##_draw_checks), \
+   COUNT(sm64_##v##_draw_writes) \
 }; \
 static const patch_manager_part_t sm64_##v##_math_part = { \
    sm64_math_checks, \
@@ -454,12 +481,12 @@ static const patch_manager_part_t sm64_##v##_math_part = { \
    COUNT(sm64_math_checks), \
    COUNT(sm64_math_writes) \
 };
-#define SM64_O0_MATH(v) , &sm64_##v##_math_part
+#define SM64_O0_MATH(v) , &sm64_##v##_math_part, &sm64_##v##_draw_part
 
 /* the word made 0: negu $v1, $v1 (and move $v1, $zero) */
 
 /* the word made 0: negu $v1, $v1 (and move $v1, $zero) */
-#define SM64_O2(v, at) \
+#define SM64_O2(v, V, at) \
 static const patch_manager_write_t sm64_##v##_lod_checks[] = { \
    {(at) - 4, 0, 0x8443001Cu},          /* lh $v1, 0x1c($v0) */ \
    {(at) + 4, 0, 0x0003C400u}           /* sll $t8, $v1, 16  */ \
@@ -510,7 +537,10 @@ static const patch_manager_value_t sm64_code_values[] = {
  * under 40% of the instructions. Each one's second word becomes a
  * jump there; the checks are its first and third words, the first
  * lowering $sp and the third run in the jump's delay slot, and its
- * jr $ra. */
+ * jr $ra. geo_process_node_and_siblings, geo_process_object and
+ * obj_is_in_view go through sm64/sm64_draw.S the same way: the same
+ * calls, writes and results, built for each cartridge as the two have
+ * them at other addresses (sm64/sm64_versions.h). */
 static const patch_manager_write_t sm64_math_checks[] = {
    {0x80378E68u, 0, 0x27BDFFF0u},       /* mtxf_copy: addiu $sp, $sp, -16 */
    {0x80378E70u, 0, 0x00A04025u},       /* move $t0, $a1 */
@@ -572,7 +602,7 @@ static const patch_manager_value_t sm64_xpak_values[] = {
 };
 
 #define SM64(v, V, shape, at, wball, invd, wbd, aud, audword, audbefore, audnext, audnextword, dma0, dma1, dec0, dec1) \
-shape(v, at) \
+shape(v, V, at) \
 static const patch_manager_write_t sm64_##v##_xpak_checks[] = { \
    {SM64_##V##_DMA, 0, (dma0)},         /* dma_read's first two words */ \
    {SM64_##V##_DMA + 4, 0, (dma1)}, \

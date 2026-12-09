@@ -164,6 +164,43 @@ USA cartridge and `0x8036605C` in Japan's: nothing writes there, by the
 CPU or by DMA, through the attract cycle (9000
 frames) of either cartridge or 3000 frames of Castle Grounds.
 
+### The drawing routines (USA and Japan)
+
+Drawing a frame walks the scene's graph: `geo_process_node_and_siblings`
+runs the routine for each node's type, `geo_process_object` places each
+object (its matrix from its position, angle and scale, the check whether
+it is in view, its display list's matrix) and `obj_is_in_view` does that
+check. Built without optimisation, they keep every local on the stack
+and load every global again where it is used: in Castle Grounds about
+17% of the CPU's instructions, with the rotation, product and scaling
+that `geo_process_object` calls.
+
+Code Optimizations makes each one's second word a jump to its version in
+`sm64/sm64_draw.S`, the first and third words the game's as with the
+matrix routines. These routines are at other addresses in the two
+cartridges, and so are the globals they use and the routines they call
+(`sm64_versions.h`), so the code is built for each:
+
+| Routine | USA | Japan | Third word |
+|---|---|---|---|
+| `geo_process_node_and_siblings` | `0x8027DEA8` | `0x8027D8F8` | `sw $a0, 48($sp)` |
+| `geo_process_object` | `0x8027D6FC` | `0x8027D14C` | `sw $a0, 112($sp)` |
+| `obj_is_in_view` | `0x8027D518` | `0x8027CF68` | `andi $t7, $t6, 0x10` (its result unused) |
+
+The checks are the first and third words and the `jr $ra`. Each version
+makes the same calls with the same arguments in the same order, writes
+the same globals and fields, and does the same floating-point operations
+on the same operands in the same order; the globals are read again after
+each call, as the game reads them. `geo_process_node_and_siblings` looks
+up each type's routine in a table of its own instead of jumping into the
+game's switch. For an object that is neither thrown nor a billboard,
+`geo_process_object` does the work of `mtxf_rotate_zxy_and_translate`,
+`mtxf_mul` and `mtxf_scale_vec3f` in one pass: the rotation stays in
+registers instead of going through a matrix on the stack, and each
+product is scaled before it is stored instead of being stored, read back
+and stored again. The code lies at `0x80377000`, below the matrix
+routines, in the same empty memory.
+
 ## Measured
 
 Every cartridge, 9000 frames from power on (title, Mario's head, the
@@ -199,6 +236,17 @@ Grounds, 2000 frames with the option off and on give the same picture
 every frame; the four routines take 17.5 million instructions against
 the game's 47.2 million, and the CPU's instructions in all are 11%
 fewer.
+
+The drawing routines: from the same savestate the same picture every
+frame with the option off and on (2000 frames), and the same from one of
+the Japanese cartridge; and from savestates in the attract demos (the
+Bowser fight, where Mario holds and throws Bowser) the same pictures
+until the Mario head comes back, whose sparkles depend on the time the
+CPU takes. Memory after 2000 frames differs from the run without these
+three only in the threads' stacks, in a timer and in the patch's own
+words. In Castle Grounds the routines, with the rotation, product and
+scaling, take 26.3 million instructions against 38.9 million, 5.6% fewer
+for the CPU in all (on top of the matrix routines).
 
 Not tested on hardware.
 
