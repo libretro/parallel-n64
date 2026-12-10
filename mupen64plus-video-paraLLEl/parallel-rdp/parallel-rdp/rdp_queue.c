@@ -140,7 +140,8 @@ void rdp_queue_add_primitive(rdp_queue_t *q, const rdp_renderer_caps_t *caps, co
 {
 	static const rdp_attribute_setup_t flat;
 	rdp_triangle_setup_t setup = *setup_in;
-	rdp_attribute_setup_t *attributes;
+	rdp_attribute_setup_t attributes;
+	rdp_derived_setup_t derived;
 	rdp_instance_indices_t indices;
 	rdp_static_state_t normalized;
 	const unsigned n = q->num_primitives;
@@ -163,17 +164,20 @@ void rdp_queue_add_primitive(rdp_queue_t *q, const rdp_renderer_caps_t *caps, co
 	q->span_offsets[n] = add_span_jobs(q, &setup);
 	q->triangles[n] = setup;
 
-	attributes = &q->attributes[n];
-	*attributes = *attr;
+	/* The streams are mapped device memory, likely write-combined: each
+	 * element is built here and stored once, whole */
+	attributes = *attr;
 	if (constants->use_prim_depth)
 	{
-		attributes->z = constants->prim_depth;
-		attributes->dzdx = 0;
-		attributes->dzde = 0;
-		attributes->dzdy = 0;
+		attributes.z = constants->prim_depth;
+		attributes.dzdx = 0;
+		attributes.dzde = 0;
+		attributes.dzdy = 0;
 	}
+	q->attributes[n] = attributes;
 
-	rdp_derived_setup(constants, &q->static_state, attr, &q->derived[n]);
+	rdp_derived_setup(constants, &q->static_state, attr, &derived);
+	q->derived[n] = derived;
 	q->scissors[n] = q->scissor;
 
 	rdp_deduce_static_texture_state(&q->static_state, tiles, setup.tile & 7, setup.tile >> 3);
