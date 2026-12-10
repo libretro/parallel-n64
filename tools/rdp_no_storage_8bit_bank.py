@@ -15,8 +15,10 @@ have the features run exactly the old binaries.
                NO_STORAGE_8BIT binary declares an 8-bit capability and no
                NO_STORAGE_16BIT one an 8- or 16-bit capability, each passes
                spirv-val (when installed), each uses only bindings its
-               reflection record declares, and unmerging gives back a bank of
-               the original binaries only. Used by CI.
+               reflection record declares, unmerging gives back a bank of
+               the original binaries only, and (with glslangValidator and
+               spirv-opt) compiling the fallbacks again from the shaders gives
+               the binaries committed. Used by CI.
 
   regenerate:  rdp_no_storage_8bit_bank.py
                After a shader change. Needs glslangValidator and spirv-opt
@@ -243,6 +245,12 @@ def check(src):
         errors.append("unmerging and merging again does not give back slangmosh's header")
     if not validate:
         print("spirv-val not found, the fallback binaries were not validated")
+    if shutil.which("glslangValidator") and shutil.which("spirv-opt"):
+        if build(src) != src:
+            errors.append("the fallback binaries are not what the shaders compile to: "
+                          "run tools/rdp_no_storage_8bit_bank.py")
+    else:
+        print("glslangValidator or spirv-opt not found, the fallback binaries were not compiled again")
     return errors, len(set(needs_8bit(base))), count
 
 
@@ -267,8 +275,9 @@ def combos_of(shader):
     return combos
 
 
-def regenerate():
-    base, _ = unmerge(parse(slangmosh_to_c.read_hpp()))
+def build(src):
+    """slangmosh's header with its fallbacks compiled again from the shaders"""
+    base, _ = unmerge(parse(src))
     refl_of = {}
     for name, cond, refl, _ in entries(base, base["body"]):
         if cond.pop("SMALL_TYPES", 0) == 0:
@@ -307,7 +316,11 @@ def regenerate():
             fallback[name] = nest16(name, text8, text16)
     finally:
         shutil.rmtree(tmp)
-    slangmosh_to_c.write(emit(with_fallback(base, spirv, fallback)))
+    return emit(with_fallback(base, spirv, fallback))
+
+
+def regenerate():
+    slangmosh_to_c.write(build(slangmosh_to_c.read_hpp()))
     print("wrote", slangmosh_to_c.TABLES, slangmosh_to_c.BANK_H, slangmosh_to_c.BANK_C)
 
 

@@ -9,8 +9,11 @@
 # and downscaled frames must be the upscaled ones halved as a blit halves
 # them, every byte; and with 128 MiB storage buffer bindings each
 # upscaling setting must render at the factor that fits. The shader bank
-# check needs no GPU: those variants must not use 8-bit storage; nor does
-# the upscaler shaders' check: the SPIR-V committed must be current.
+# check needs no GPU: those variants must not use 8-bit storage, and
+# compiled again from the shaders they must be the binaries committed; nor
+# does the upscaler shaders' check: the SPIR-V committed must be current.
+# Triangles whose edges start left of x = 0 must leave angrylion's image in
+# RDRAM, every pixel (the binning shader once binned them to every tile).
 #
 # A second session must build ahead the pipelines the first one built:
 # none on the frame's threads, with the driver's cache there or gone, and
@@ -44,7 +47,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential nasm git ca-certificates curl python3 \
-            mesa-vulkan-drivers libvulkan1 libgl-dev spirv-tools vulkan-validationlayers
+            mesa-vulkan-drivers libvulkan1 libgl-dev spirv-tools glslang-tools vulkan-validationlayers
 
       - name: Build
         run: |
@@ -60,6 +63,9 @@ jobs:
 
       - name: krom frames
         run: python3 tools/ci/parallel_rdp_regress.py --core ./parallel_n64_libretro.so --host ./lrhost_vk --out parallel-rdp-artifacts
+
+      - name: Edges from x < 0
+        run: python3 tools/ci/parallel_rdp_negative_x.py --core ./parallel_n64_libretro.so --host ./lrhost_vk
 
       - name: Synchronization validation
         run: python3 tools/ci/parallel_rdp_syncval.py --core ./parallel_n64_libretro.so --host ./lrhost_vk
