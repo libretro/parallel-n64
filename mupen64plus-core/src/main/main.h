@@ -62,6 +62,7 @@ void main_change_gb_cart(int control_id);
 void main_message(m64p_msg_level level, unsigned int osd_corner, const char *format, ...) ATTR_FMT(3, 4);
 
 m64p_error main_run(void);
+void main_close_content(void);
 void main_stop(void);
 
 m64p_error main_reset(int do_hard_reset);
@@ -72,8 +73,4 @@ m64p_error close_pif(void);
 #endif /* __MAIN_H__ */
 
 
-/* libretro-fork threading entry points */
-m64p_error main_pre_run(void);
-void mupen_main_stop(void);
-void mupen_main_exit(void);
 extern void* g_mem_base;

@@ -174,7 +174,6 @@ void init_device(struct device* dev,
         { A(MM_DD_ROM, 0x1ffffff), M64P_MEM_NOTHING, { NULL, RW(open_bus) } },
         { A(MM_DOM2_ADDR2, 0x1ffff), M64P_MEM_FLASHRAMSTAT, { &dev->cart, RW(cart_dom2) } },
         { A(MM_IS_VIEWER, 0xfff), M64P_MEM_NOTHING, { &dev->is, RW(is_viewer) } },
-        { A(MM_CART_ROM, rom_size-1), M64P_MEM_ROM, { &dev->cart.cart_rom, RW(cart_rom) } },
         { A(MM_PIF_MEM, 0xffff), M64P_MEM_PIF, { &dev->pif, RW(pif_mem) } },
         /* Aleck64 arcade board: replaced below when an Aleck64 romset is loaded */
         { A(0x80000000, 0x3fffffff), M64P_MEM_NOTHING, { NULL, RW(open_bus) } },
@@ -208,12 +207,17 @@ void init_device(struct device* dev,
     }
 
     struct mem_handler dbg_handler = { &dev->r4300, RW(with_bp_checks) };
+    init_memory(&dev->mem, mappings, ARRAY_SIZE(mappings), base, &dbg_handler);
+
+    /* Leave the cartridge window on the open bus for a disk-only boot. */
+    if (rom_size != 0) {
+        const struct mem_mapping cart_rom = { A(MM_CART_ROM, rom_size-1), M64P_MEM_ROM, { &dev->cart.cart_rom, RW(cart_rom) } };
+        apply_mem_mapping(&dev->mem, &cart_rom);
+    }
 #undef A
 #undef R
 #undef W
 #undef RW
-
-    init_memory(&dev->mem, mappings, ARRAY_SIZE(mappings), base, &dbg_handler);
 
     init_rdram(&dev->rdram, mem_base_u32(base, MM_RDRAM_DRAM), dram_size, &dev->r4300);
 
