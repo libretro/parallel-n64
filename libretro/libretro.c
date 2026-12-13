@@ -431,8 +431,6 @@ int vr_aim_btn_down;
 int vr_aim_btn_left;
 int vr_aim_btn_right;
 
-static bool initializing            = true;
-
 extern int g_count_per_scanline;
 
 static char rdp_plugin_last[32] = {0};
@@ -1055,10 +1053,28 @@ static void dd_staged_name(char* out, size_t out_len, const char* dir,
             dir, slash, (unsigned long long)h);
 }
 
-static bool emu_step_load_data()
+static bool cart_open;
+static bool disk_open;
+
+static void close_game_media(void)
+{
+   if (disk_open)
+      CoreDoCommand(M64CMD_DISK_CLOSE, 0, NULL);
+   if (cart_open)
+      CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
+   disk_open = false;
+   cart_open = false;
+
+   free(retro_dd_path_img);
+   retro_dd_path_img = NULL;
+   free(retro_dd_path_rom);
+   retro_dd_path_rom = NULL;
+   g_dd_disk = NULL;
+}
+
+static bool emu_step_load_data(void)
 {
    const char *dir;
-   bool loaded = false;
    char slash;
 
    #if defined(_WIN32)
@@ -1073,8 +1089,6 @@ static bool emu_step_load_data()
    if (cart_data != NULL && cart_size != 0)
    {
       /* N64 Cartridge loading */
-      loaded = true;
-
       if (log_cb)
          log_cb(RETRO_LOG_INFO, "EmuThread: M64CMD_ROM_OPEN\n");
 
@@ -1084,6 +1098,7 @@ static bool emu_step_load_data()
             log_cb(RETRO_LOG_ERROR, "mupen64plus: Failed to load ROM\n");
          goto load_fail;
       }
+      cart_open = true;
 
 #if defined(HAVE_PARALLEL)
       /* The per-game override is only known once the ROM header has been
@@ -1114,8 +1129,7 @@ static bool emu_step_load_data()
    {
       /* 64DD Disk loading */
 
-      loaded = true;
-      if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir)
+      if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir || !*dir)
          goto load_fail;
 
       /* connect saved_memory.disk to disk */
@@ -1130,6 +1144,7 @@ static bool emu_step_load_data()
        * Stage the disk image to a file and point the loader at it. */
       {
          char disk_tmp_path[512];
+         char ipl_path[512];
          RFILE* df;
 
          dd_staged_name(disk_tmp_path, sizeof(disk_tmp_path), dir, slash,
@@ -1150,18 +1165,11 @@ static bool emu_step_load_data()
          }
          filestream_close(df);
 
-         if (retro_dd_path_img)
-            free(retro_dd_path_img);
          retro_dd_path_img = strdup(disk_tmp_path);
-
-         /* IPL: load_dd_rom() prefers retro_dd_path_rom when set */
-         if (retro_dd_path_rom)
-            free(retro_dd_path_rom);
-         {
-            char ipl_path[512];
-            snprintf(ipl_path, sizeof(ipl_path), "%s%c64DD_IPL.bin", dir, slash);
-            retro_dd_path_rom = strdup(ipl_path);
-         }
+         snprintf(ipl_path, sizeof(ipl_path), "%s%c64DD_IPL.bin", dir, slash);
+         retro_dd_path_rom = strdup(ipl_path);
+         if (!retro_dd_path_img || !retro_dd_path_rom)
+            goto load_fail;
       }
 
       free(disk_data);
@@ -1176,6 +1184,7 @@ static bool emu_step_load_data()
             log_cb(RETRO_LOG_ERROR, "mupen64plus: Failed to load DISK\n");
          goto load_fail;
       }
+      disk_open = true;
 
       if (log_cb)
          log_cb(RETRO_LOG_INFO, "EmuThread: M64CMD_ROM_GET_HEADER\n");
@@ -1187,9 +1196,11 @@ static bool emu_step_load_data()
          goto load_fail;
       }
    }
-   return loaded;
+   if (cart_open || disk_open)
+      return true;
 
 load_fail:
+   close_game_media();
    free(cart_data);
    cart_data = NULL;
    free(disk_data);
@@ -1532,13 +1543,13 @@ static bool emu_step_initialize(void)
    if (log_cb)
       log_cb(RETRO_LOG_INFO, "EmuThread: M64CMD_EXECUTE.\n");
 
-   CoreDoCommand(M64CMD_EXECUTE, 0, NULL);
-   return true;
+   if (CoreDoCommand(M64CMD_EXECUTE, 0, NULL) != M64ERR_SUCCESS || !g_EmulatorRunning)
+      g_real_stop = 1;
+   return g_EmulatorRunning;
 }
 
 extern void gliden64RomOpen();
 extern void gliden64RomClosed();
-static bool EmuThreadInit(void);
 void reinit_gfx_plugin(void)
 {
     /* the plugins just opened by the machine's set up */
@@ -1549,7 +1560,7 @@ void reinit_gfx_plugin(void)
         /* Runs emu_step_initialize before the plugin RomOpen calls below:
          * GLideN64's RomOpen dereferences core state (RSP, memory) that
          * only exists after initialization. */
-        opened = EmuThreadInit();
+        opened = emu_step_initialize();
     }
 
     switch (gfx_plugin)
@@ -1626,23 +1637,6 @@ void deinit_gfx_plugin(void)
     }
 }
 
-static bool EmuThreadInit(void)
-{
-    bool ran;
-    /* May be reached twice: from the first context_reset (GL plugins) and
-     * from the first retro_run (angrylion/parallel have no context reset).
-     * Only the first call may initialize. */
-    if (!initializing)
-        return false;
-
-    ran = emu_step_initialize();
-
-    initializing = false;
-
-    main_pre_run();
-    return ran;
-}
-
 static void EmuThreadStep(void)
 {
     /* Once the core has genuinely stopped (CoreDoCommand STOP, fatal
@@ -1654,7 +1648,8 @@ static void EmuThreadStep(void)
 
     stop_stepping = false;
     frame_break = 0;
-    main_run();
+    if (main_run() != M64ERR_SUCCESS || !g_EmulatorRunning)
+        g_real_stop = 1;
 }
 
 const char* retro_get_system_directory(void)
@@ -2133,7 +2128,6 @@ void retro_init(void)
    environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
 
    environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &serialization_quirks);
-   initializing = true;
 
    /* hacky stuff for Glide64 */
    polygonOffsetUnits = -3.0f;
@@ -2145,19 +2139,8 @@ void retro_init(void)
 extern void gli_TFH_shutdown(void);
 #endif
 
-void retro_deinit(void)
+static void reset_render_selection(void)
 {
-   mupen_main_stop();
-   mupen_main_exit();
-
-   set_transfer_pak_path(&retro_transferpak_rom_path, NULL);
-   set_transfer_pak_path(&retro_transferpak_ram_path, NULL);
-
-   deinit_audio_libretro();
-
-   if (perf_cb.perf_log)
-      perf_cb.perf_log();
-
    vulkan_inited     = false;
    gl_inited         = false;
    gliden64_on_vulkan = false;
@@ -2175,6 +2158,24 @@ void retro_deinit(void)
 #endif
 #ifdef HAVE_GLIDEN64
    gliden64_vulkan_enable(0);
+#endif
+}
+
+void retro_deinit(void)
+{
+   if (cart_open || disk_open)
+      retro_unload_game();
+
+   set_transfer_pak_path(&retro_transferpak_rom_path, NULL);
+   set_transfer_pak_path(&retro_transferpak_ram_path, NULL);
+
+   deinit_audio_libretro();
+
+   if (perf_cb.perf_log)
+      perf_cb.perf_log();
+
+   reset_render_selection();
+#ifdef HAVE_GLIDEN64
    gliden64_upscaler_close();
    update_gliden64_upscaler_options(false);
    /* GLideNHQ's filter, its caches and buffers, freed with the core */
@@ -4005,6 +4006,12 @@ bool retro_load_game(const struct retro_game_info *game)
 #ifdef HAVE_GLN64
    bool gln64_tried_vulkan = false;
 #endif
+   if (!game || cart_open || disk_open)
+      return false;
+
+   /* These describe the context negotiated for this content. The previous
+    * context's destroy callback can still use them after retro_unload_game. */
+   reset_render_selection();
    format_saved_memory();
 
    if (!transfer_pak_from_subsystem)
@@ -4206,6 +4213,11 @@ bool retro_load_game(const struct retro_game_info *game)
       }
       else
       {
+         if (disk_data)
+         {
+            free(rom);
+            return false;
+         }
          disk_data = rom;
          disk_size = (uint32_t)rom_size;
       }
@@ -4224,11 +4236,10 @@ bool retro_load_game(const struct retro_game_info *game)
 
    mupencorestop      = false;
    g_rsp_force_halt   = 0;
+   g_real_stop        = 0;
    /* Finish ROM load before doing anything funny,
     * so we can return failure if needed. */
-   emu_step_load_data();
-
-   if (mupencorestop)
+   if (!emu_step_load_data())
       return false;
 
    /* The loaded game's patches, as options of its own */
@@ -4260,6 +4271,9 @@ bool retro_load_game(const struct retro_game_info *game)
 
 bool retro_load_game_special(unsigned game_type, const struct retro_game_info *info, size_t num_info)
 {
+   if (!info || cart_open || disk_open)
+      return false;
+
    if (game_type == SUBSYSTEM_TRANSFER_PAK)
    {
       bool ok;
@@ -4270,19 +4284,29 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
       transfer_pak_from_subsystem = true;
       ok = retro_load_game(&info[2]);
       transfer_pak_from_subsystem = false;
+      if (!ok)
+      {
+         set_transfer_pak_path(&retro_transferpak_rom_path, NULL);
+         set_transfer_pak_path(&retro_transferpak_ram_path, NULL);
+      }
       return ok;
    }
 
-   if (game_type == SUBSYSTEM_CART_DISK)
+   if (game_type == SUBSYSTEM_CART_DISK && num_info == 2)
    {
-      if (!info[1].data || info[1].size == 0)
+      if (!info[1].data || info[1].size == 0 || info[1].size > UINT32_MAX)
          return false;
       
       disk_size = info[1].size;
       disk_data = malloc(disk_size);
+      if (!disk_data)
+         return false;
       memcpy(disk_data, info[1].data, disk_size);
 
-      return retro_load_game(&info[0]);
+      if (retro_load_game(&info[0]))
+         return true;
+      free(disk_data);
+      disk_data = NULL;
    }
  
    return false;
@@ -4290,6 +4314,9 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
 
 void retro_unload_game(void)
 {
+    if (!cart_open && !disk_open)
+        return;
+
     /* Force the RSP plugin's run loop to bail: the EmuThreadStep() below
      * drives one more emulation step, and parallel-rsp's DoRspCycles spins
      * until SP_STATUS_HALT, which a half-finished task may never reach.
@@ -4298,24 +4325,25 @@ void retro_unload_game(void)
     mupencorestop = 1;
     first_time = 1;
 
-    EmuThreadStep();
+    if (g_EmulatorRunning)
+        EmuThreadStep();
+    g_real_stop = 1;
 
-    /* The run loop has stopped (mupencorestop above; r4300_execute torn
-     * down).  Mark the emulator stopped so the core lets us release the
-     * ROM image now: M64CMD_ROM_CLOSE bails while g_EmulatorRunning is
-     * set, which leaked the ROM buffer (up to 64 MiB, allocated by
-     * open_rom()) on every unload and made a subsequent load fail
-     * open_rom()'s "previous ROM image was not freed" guard.  The plugin
-     * romClosed teardown still runs later from mupen_main_exit() in
-     * retro_deinit(), unchanged. */
-    g_EmulatorRunning = 0;
-
-    CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
+    if (emu_initialized)
+    {
+        main_close_content();
+        gfx.romClosed();
+    }
+    close_game_media();
+    set_transfer_pak_path(&retro_transferpak_rom_path, NULL);
+    set_transfer_pak_path(&retro_transferpak_ram_path, NULL);
 #if defined(__SWITCH2__) && defined(NEW_DYNAREC)
     switch2_jit_close();
 #endif
     emu_initialized = false;
     context_setup_first_init = false;
+    first_context_reset = false;
+    frame_latched = false;
 
     if (patch_manager_game())
     {
@@ -4423,6 +4451,9 @@ void retro_run (void)
       else
          frame_hidden = 0;
    }
+
+   if (g_real_stop)
+      goto stopped;
 
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
    {
@@ -4564,7 +4595,6 @@ void retro_run (void)
          /* Additional check for vioverlay not set at start */
          update_variables(false);
          gfx_set_filtering();
-         EmuThreadInit();
       }
       
 #ifdef HAVE_GLIDEN64
@@ -4599,6 +4629,9 @@ void retro_run (void)
       }
    }
 
+   if (!g_EmulatorRunning)
+      goto stopped;
+
    emu_step_render();
 
    /* Hand over the audio the DAC clocked out during this frame, then
@@ -4608,6 +4641,13 @@ void retro_run (void)
    ai_deliver_frame(&g_dev.ai);
 
    /* Exactly one audio batch per retro_run iteration. */
+   flush_audio_libretro();
+   return;
+
+stopped:
+   frame_latched = false;
+   if (!frame_hidden)
+      video_cb(NULL, screen_width, screen_height, screen_pitch);
    flush_audio_libretro();
 }
 
@@ -4683,7 +4723,7 @@ size_t retro_serialize_size (void)
 
 bool retro_serialize(void *data, size_t size)
 {
-    if (initializing)
+    if (!g_EmulatorRunning)
        return false;
 
     if (savestates_save_m64p(data, size))
@@ -4694,7 +4734,7 @@ bool retro_serialize(void *data, size_t size)
 
 bool retro_unserialize(const void * data, size_t size)
 {
-    if (initializing)
+    if (!g_EmulatorRunning)
        return false;
 
     if (savestates_load_m64p(data, size))
@@ -4883,7 +4923,9 @@ int retro_return(bool just_flipping)
    }
 
    stop_stepping = true;
-   frame_break = 1;
+   /* Unload ends at this VI, but must let the CPU tear down its execution
+    * state so the next content starts from its own boot PC. */
+   frame_break = !g_rsp_force_halt;
    /* Break the device-execution loop for this frame. main_run() clears this
     * and re-enters run_device() on the next slice; EmuThreadStep distinguishes
     * a real stop (mupencorestop latched by CoreDoCommand STOP) from this

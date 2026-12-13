@@ -263,7 +263,10 @@ m64p_error open_rom(const unsigned char* romimage, unsigned int size)
 
 m64p_error close_rom(void)
 {
-    /* Clear Byte-swapped flag, since ROM is now deleted. */
+    /* Disk open and device setup use the size to detect a combo cart. */
+    g_rom_size = 0;
+    memset(&ROM_HEADER, 0, sizeof(ROM_HEADER));
+    memset(ROM_PARAMS.headername, 0, sizeof(ROM_PARAMS.headername));
     g_RomWordsLittleEndian = 0;
     DebugMessage(M64MSG_STATUS, "Rom closed.");
 
