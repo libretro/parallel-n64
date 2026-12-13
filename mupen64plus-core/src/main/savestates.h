@@ -25,6 +25,8 @@
 #ifndef __SAVESTAVES_H__
 #define __SAVESTAVES_H__
 
+#include <stddef.h>
+
 typedef enum _savestates_job
 {
     savestates_job_nothing,
@@ -53,6 +55,7 @@ unsigned int savestates_get_slot(void);
 void savestates_set_autoinc_slot(int b);
 void savestates_inc_slot(void);
 
+size_t savestates_m64p_buffer_size(void);
 int savestates_save_m64p(unsigned char *data, size_t size);
 int savestates_load_m64p(const unsigned char *data, size_t size);
 
