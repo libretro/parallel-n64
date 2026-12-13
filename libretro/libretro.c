@@ -38,6 +38,7 @@ bool glsm_ctl(enum glsm_state_ctl state, void *data) { return false; }
 #endif
 #include "device/memory/m64p_memory.h"
 #include "main/main.h"
+#include "backends/libretro_clock.h"
 #include "main/cheat.h"
 #include "main/version.h"
 #include "main/savestates.h"
@@ -2129,6 +2130,7 @@ void retro_init(void)
    else
       perf_get_cpu_features_cb = NULL;
 
+   clock_libretro_query(environ_cb);
    environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &colorMode);
    environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
 
@@ -4314,6 +4316,7 @@ void retro_unload_game(void)
 #if defined(__SWITCH2__) && defined(NEW_DYNAREC)
     switch2_jit_close();
 #endif
+    memset(&g_clock_libretro, 0, sizeof(g_clock_libretro));
     emu_initialized = false;
     context_setup_first_init = false;
 
@@ -4613,6 +4616,9 @@ void retro_run (void)
 
 void retro_reset (void)
 {
+    /* A held frontend clock keeps its phase across reset. */
+    clock_libretro_resync(&g_clock_libretro);
+
     /* Soft reset (console RESET button): raises the pre-NMI interrupt
      * immediately and the NMI half a second later, giving the game's
      * libultra reset handler its grace window to finish in-flight work

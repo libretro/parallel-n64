@@ -49,6 +49,7 @@
 #include "backends/plugins_compat/plugins_compat.h"
 #include "backends/clock_ctime_plus_delta.h"
 #include "backends/file_storage.h"
+#include "backends/libretro_clock.h"
 #include "cheat.h"
 #include "device/device.h"
 #include "device/dd/disk.h"
@@ -142,6 +143,10 @@ static size_t l_pak_type_idx[6];
 
 /* PRNG state - used for Mempaks ID generation */
 struct xoshiro256pp_state l_mpk_idgen;
+
+/* Transfer Pak swaps use the same clock as the cartridge and 64DD. */
+static void* l_rtc_clock;
+static const struct clock_backend_interface* l_rtc_iclock = &g_iclock_ctime_plus_delta;
 
 /*********************************************************************************************************
 * static functions
@@ -273,6 +278,12 @@ void new_vi(void)
     gs_apply_cheats(&g_cheat_ctx);
 
     main_check_inputs();
+    if (g_clock_libretro.active) {
+        unsigned int rate = g_dev.vi.expected_refresh_rate;
+        if (g_dev.vi.pace_rate > 60)
+            rate = rate * g_dev.vi.pace_rate / 60;
+        clock_libretro_vi(&g_clock_libretro, rate);
+    }
     retro_return(false);
 }
 
@@ -747,7 +758,7 @@ void main_change_gb_cart(int control_id)
     init_gb_cart(gb_cart,
             data, init_gb_rom, release_gb_rom,
             data, init_gb_ram, release_gb_ram,
-            NULL, &g_iclock_ctime_plus_delta,
+            l_rtc_clock, l_rtc_iclock,
             &data->control_id, &g_irumble_backend_plugin_compat,
             data->gbcam_backend, data->igbcam_backend);
 
@@ -830,6 +841,14 @@ m64p_error main_run(void)
         R4300_CLEAR_FRAME_STOP(&g_dev.r4300);
         run_device(&g_dev);
         return M64ERR_SUCCESS;
+    }
+
+    if (clock_libretro_start(&g_clock_libretro)) {
+        l_rtc_clock = &g_clock_libretro;
+        l_rtc_iclock = &g_iclock_libretro;
+    } else {
+        l_rtc_clock = NULL;
+        l_rtc_iclock = &g_iclock_ctime_plus_delta;
     }
 
     emumode = r4300_emumode;
@@ -933,7 +952,7 @@ m64p_error main_run(void)
     /* try to load DD disk first, if that succeeds, pass the region to load_dd_rom */
     if (load_dd_disk(&dd_disk, &dd_idisk))
     {
-        dd_rtc_iclock = &g_iclock_ctime_plus_delta;
+        dd_rtc_iclock = l_rtc_iclock;
         load_dd_rom((uint8_t*)mem_base_u32(g_mem_base, MM_DD_ROM), &dd_rom_size, &dd_disk.region);
     }
     else
@@ -1059,7 +1078,7 @@ m64p_error main_run(void)
                     init_gb_cart(&g_dev.gb_carts[i],
                             &l_gb_carts_data[i], init_gb_rom, release_gb_rom,
                             &l_gb_carts_data[i], init_gb_ram, release_gb_ram,
-                            NULL, &g_iclock_ctime_plus_delta,
+                            l_rtc_clock, l_rtc_iclock,
                             &l_gb_carts_data[i].control_id, &g_irumble_backend_plugin_compat,
                             l_gb_carts_data[i].gbcam_backend, l_gb_carts_data[i].igbcam_backend);
 
@@ -1121,14 +1140,14 @@ m64p_error main_run(void)
                 rdram_size,
                 joybus_devices, ijoybus_devices,
                 vi_clock_from_tv_standard(ROM_PARAMS.systemtype), vi_expected_refresh_rate_from_tv_standard(ROM_PARAMS.systemtype),
-                NULL, &g_iclock_ctime_plus_delta,
+                l_rtc_clock, l_rtc_iclock,
                 g_rom_size,
                 eeprom_type,
                 &eep, &g_ifile_storage_ro,
                 flashram_type,
                 &fla, &g_ifile_storage_ro,
                 &sra, &g_ifile_storage_ro,
-                NULL, dd_rtc_iclock,
+                l_rtc_clock, dd_rtc_iclock,
                 dd_rom_size,
                 &dd_disk, dd_idisk);
 

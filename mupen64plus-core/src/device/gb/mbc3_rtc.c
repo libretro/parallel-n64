@@ -28,12 +28,13 @@
 static void update_rtc_regs(struct mbc3_rtc* rtc)
 {
     /* compute elapsed time since last update */
-    time_t now = rtc->iclock->get_time(rtc->clock);
-    time_t diff = now - rtc->last_time;
+    int64_t now = rtc->iclock->get_time(rtc->clock);
+    uint64_t diff = now > rtc->last_time ? (uint64_t)now - (uint64_t)rtc->last_time : 0;
     rtc->last_time = now;
 
     /* increment regs */
     if (diff > 0) {
+        uint64_t days;
         rtc->regs[MBC3_RTC_SECONDS] += (int)(diff % 60);
         if (rtc->regs[MBC3_RTC_SECONDS] >= 60) {
             rtc->regs[MBC3_RTC_SECONDS] -= 60;
@@ -56,8 +57,8 @@ static void update_rtc_regs(struct mbc3_rtc* rtc)
         diff /= 24;
 
         /* update days counter */
-        unsigned int days = (((rtc->regs[MBC3_RTC_DAYS_H] & 0x01) << 8) | rtc->regs[MBC3_RTC_DAYS_L])
-            + (int)diff;
+        days = (((rtc->regs[MBC3_RTC_DAYS_H] & 0x01) << 8) | rtc->regs[MBC3_RTC_DAYS_L])
+            + diff;
 
         rtc->regs[MBC3_RTC_DAYS_L] = days & 0xff;
         rtc->regs[MBC3_RTC_DAYS_H] = (rtc->regs[MBC3_RTC_DAYS_H] & ~0x01) | (days & 0x100);
