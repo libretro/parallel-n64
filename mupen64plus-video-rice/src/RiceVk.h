@@ -109,8 +109,6 @@ void rice_vk_close(void);
 void rice_vk_swap(void);
 /* the frame last swapped, to the frontend */
 void rice_vk_present(void);
-/* the device is going away: everything made on it goes first */
-void rice_vk_context_destroy(void);
 
 /* a texture of @w by @h (Rice's, BGRA in memory), its texels, gone */
 GLuint rice_vk_texture_new(unsigned w, unsigned h);

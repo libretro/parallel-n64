@@ -118,14 +118,12 @@ extern GLN64_HIDDEN gln64_gl_calls gln64_gl;
 /* The window opened (OGL_Start): on Vulkan the table is this file's from
  * here on, the renderer made where the frontend's device is there yet */
 void gln64_vk_open(void);
-/* OGL_Stop: what was made on the device let go */
+/* ROM close: what was made on the device let go */
 void gln64_vk_close(void);
 /* the buffer swap: the frame drawn, to the window */
 void gln64_vk_swap(void);
 /* the frame last swapped, to the frontend */
 void gln64_vk_present(void);
-/* the device is going away: everything made on it goes first */
-void gln64_vk_context_destroy(void);
 /* The program in use: the combiner's ops (4 stages of A, B, C, D, each
  * one of Combiner.h's inputs) and gln64VkValues.h's flags. Its own
  * program, made behind the shared one where it is first used, is kept at

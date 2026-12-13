@@ -19,12 +19,20 @@ def main():
                         default=root / "libretro/libretro.c")
     args = parser.parse_args()
     source = args.libretro_source.read_text()
-    start = source.index("static void glsm_exit(void)")
+    start = source.index("static bool glsm_enter(void)")
     end = source.index("/* RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE", start)
     # Remove only the surrounding HAVE_OPENGL/HAVE_OPENGLES closing #endif.
     functions = source[start:end].rstrip()
     assert functions.endswith("#endif")
     functions = functions[:-len("#endif")]
+    run = source.index("void retro_run (void)", end)
+    bound = source.index("bool glsm_bound = false;", run)
+    slice_start = source.rindex("\n   {\n", run, bound)
+    slice_end = source.index("\n   if (!g_EmulatorRunning)", bound)
+    # Compile the frame block itself so the test cannot supply its own
+    # bind result or skip the production unbind condition.
+    functions += "\nstatic void run_frame_slice(void)\n"
+    functions += source[slice_start:slice_end]
     with tempfile.TemporaryDirectory(prefix="glsm-frame-") as directory:
         directory = Path(directory)
         header = directory / "frame_boundary.h"

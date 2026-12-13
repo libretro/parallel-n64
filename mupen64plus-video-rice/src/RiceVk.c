@@ -1098,11 +1098,6 @@ void rice_vk_close(void)
     rice_gl = gl_calls;
 }
 
-void rice_vk_context_destroy(void)
-{
-    rice_vk_close();
-}
-
 void rice_vk_swap(void)
 {
     if (!vk.r)
@@ -1124,7 +1119,6 @@ int  rice_vk_open(void) { return 0; }
 void rice_vk_close(void) { }
 void rice_vk_swap(void) { }
 void rice_vk_present(void) { }
-void rice_vk_context_destroy(void) { }
 GLuint rice_vk_texture_new(unsigned w, unsigned h) { (void)w; (void)h; return 0; }
 void rice_vk_texture_upload(GLuint tex, unsigned w, unsigned h, const void *texels)
 {

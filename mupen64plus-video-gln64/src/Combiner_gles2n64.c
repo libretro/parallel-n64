@@ -255,15 +255,6 @@ void Combiner_Init(void)
    char game[COMBINER_JOURNAL_GAME + 1];
 
    ShaderCombiner_Init();
-   /* The start the plugin's init makes comes before the core has the ROM
-    * in the host's order (its first word, 0x80371240 and the like, still
-    * the wrong way round), its CRCs not yet the game's; the start the
-    * context makes after it has them. No keys for the first. */
-   {
-      const uint32_t first = *(const uint32_t*)gfx_info.HEADER;
-      if ((first >> 24) != 0x80 && (first & 0xff) == 0x80)
-         return;
-   }
    /* one journal every game shares, this game's keys built; the files a
     * game of before read into it once */
    combiner_key_shared(path, folder, sizeof(path), "gln64", game, gfx_info.HEADER);

@@ -251,6 +251,9 @@ void _VIDEO_DisplayTemporaryMessage(const char *Message)
 /* Mupen64Plus plugin functions */
 void riceRomClosed(void)
 {
+    if (!video_started)
+        return;
+
     TRACE0("To stop video");
 
     status.bGameIsRunning = false;
@@ -261,12 +264,9 @@ void riceRomClosed(void)
     RDP_Cleanup();
 
     RiceRender_Stop();
-    if (video_started)
-    {
-        RiceFB_CloseUp();
-        RiceGC_Release();
-        video_started = false;
-    }
+    RiceFB_CloseUp();
+    RiceGC_Release();
+    video_started = false;
 
     windowSetting.dps = windowSetting.fps = -1;
     windowSetting.lastSecDlistCount = windowSetting.lastSecFrameCount = 0xFFFFFFFF;
