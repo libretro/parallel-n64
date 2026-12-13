@@ -47,7 +47,7 @@ struct mbc3_rtc
     unsigned int latch;
     uint8_t latched_regs[MBC3_RTC_REGS_COUNT];
 
-    time_t last_time;
+    int64_t last_time;
 
     void* clock;
     const struct clock_backend_interface* iclock;

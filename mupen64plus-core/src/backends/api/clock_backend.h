@@ -22,13 +22,18 @@
 #ifndef M64P_BACKENDS_API_CLOCK_BACKEND_H
 #define M64P_BACKENDS_API_CLOCK_BACKEND_H
 
+#include <stdint.h>
 #include <time.h>
 
 struct clock_backend_interface
 {
     /* Returns the current time
      */
-    time_t (*get_time)(void* clock);
+    int64_t (*get_time)(void* clock);
+
+    /* Breaks a time from get_time into local calendar fields
+     */
+    const struct tm* (*local_time)(void* clock, int64_t sec);
 };
 
 #endif
