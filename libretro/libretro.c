@@ -105,6 +105,7 @@ extern void riceRomClosed(void);
 #include "../mupen64plus-video-gliden64/src/Graphics/VulkanContext/vk_ContextImpl.h"
 #endif
 #ifdef HAVE_GLIDE64
+#include "../mupen64plus-video-glide64/src/Glitch64/glide.h"
 #include "../mupen64plus-video-glide64/src/Glitch64/glitch64_vk.h"
 #endif
 #ifdef HAVE_RICE
@@ -1550,12 +1551,11 @@ static void reset_upscaler_options(void)
 }
 #endif
 
-/* The machine set up and its first EXECUTE run, the plugins' RomOpen with
- * it: false where that was done before */
-static bool emu_step_initialize(void)
+/* Set up the machine and execute the first slice, opening the plugins. */
+static void emu_step_initialize(void)
 {
    if (emu_initialized)
-      return false;
+      return;
 
    emu_initialized = true;
 
@@ -1597,23 +1597,19 @@ static bool emu_step_initialize(void)
 
    if (CoreDoCommand(M64CMD_EXECUTE, 0, NULL) != M64ERR_SUCCESS || !g_EmulatorRunning)
       g_real_stop = 1;
-   return g_EmulatorRunning;
 }
 
 extern void gliden64RomOpen();
-extern void gliden64RomClosed();
-void reinit_gfx_plugin(void)
+static void reinit_gfx_plugin(void)
 {
-    /* the plugins just opened by the machine's set up */
-    bool opened = false;
-    if(first_context_reset)
+    if (first_context_reset)
     {
         first_context_reset = false;
-        /* Runs emu_step_initialize before the plugin RomOpen calls below:
-         * GLideN64's RomOpen dereferences core state (RSP, memory) that
-         * only exists after initialization. */
-        opened = emu_step_initialize();
+        emu_step_initialize();
+        return;
     }
+    if (!g_EmulatorRunning)
+        return;
 
     switch (gfx_plugin)
     {
@@ -1629,28 +1625,14 @@ void reinit_gfx_plugin(void)
           break;
        case GFX_GLIDEN64:
 #ifdef HAVE_GLIDEN64
-          /* opened at the set up a moment ago: not closed and opened
-           * again, its load-time work done twice */
-          if (!opened)
-          {
-             gliden64RomClosed();
-             gliden64RomOpen();
-          }
+          /* A reset without a destroy already rebuilt the GL context. */
+          gliden64RomOpen();
 #endif
           break;
        case GFX_RICE:
 #ifdef HAVE_RICE
-          {
-             /* rice's RomClosed dereferences singletons (CGraphicsContext::Get()
-              * etc.) that are NULL until the first RomOpen, so -- unlike the
-              * gliden64 branch -- it must not run on the initial connect. Only
-              * tear down once rice has actually been opened. */
-             static bool rice_opened = false;
-             if (rice_opened)
-                riceRomClosed();
-             riceRomOpen();
-             rice_opened = true;
-          }
+          riceRomClosed();
+          riceRomOpen();
 #endif
           break;
        case GFX_ANGRYLION:
@@ -1872,6 +1854,12 @@ extern void gliden64ReinitGfxContext(void);
 
 static void context_reset(void)
 {
+#if (defined(HAVE_GLIDEN64) || defined(HAVE_GLN64)) && (defined(HAVE_OPENGL) || defined(HAVE_OPENGLES))
+   bool was_parked = gfx_parked;
+#endif
+   /* A halted game won't reopen the renderer after context destruction. */
+   if (gfx_parked && g_real_stop)
+      return;
    gfx_unpark();
 #if defined(HAVE_GLIDEN64)
 #ifdef HAVE_VKR_D3D
@@ -1958,13 +1946,27 @@ static void context_reset(void)
           * where 'emu_initialized' only says the machine has been set up --
           * which is not the same thing the moment anything initialises it
           * before a context exists. */
-         if (gfx_plugin == GFX_GLIDEN64 && !first_context_reset)
+         if (gfx_plugin == GFX_GLIDEN64 && !first_context_reset &&
+             !was_parked)
          {
             /* its objects were the lost context's: forgotten, not deleted */
             glsm_abandon_objects(true);
-            gliden64DestroyGfxContext();
+            if (g_EmulatorRunning)
+               gliden64DestroyGfxContext();
+            else
+               gfx.romClosed();
             glsm_abandon_objects(false);
-            gliden64ReinitGfxContext();
+            if (g_EmulatorRunning)
+               gliden64ReinitGfxContext();
+         }
+#endif
+#ifdef HAVE_GLN64
+         if (gfx_plugin == GFX_GLN64 && emu_initialized && !was_parked)
+         {
+            /* Retire the caches; their GL names belong to the lost context. */
+            glsm_abandon_objects(true);
+            gfx.romClosed();
+            glsm_abandon_objects(false);
          }
 #endif
 #endif
@@ -1977,32 +1979,30 @@ static void context_reset(void)
 
 static void context_destroy(void)
 {
+   if (gfx_parked)
+      return;
    gfx_park();
+
+   /* Release these renderers' textures and pipelines on the old context.
+    * A stopped CPU can still own a renderer until unload. */
+   if (emu_initialized &&
+       (gfx_plugin == GFX_GLIDEN64 || gfx_plugin == GFX_RICE || gfx_plugin == GFX_GLN64))
+   {
+      gfx.romClosed();
+      gfx.romClosed = dummyvideo_RomClosed;
+   }
 #ifdef HAVE_GLIDE64
-   if (glide64_on_vulkan)
-      glitch64_vk_context_destroy();
+   /* Glide64's RDP buffers survive a context reset. Only close its window. */
+   if (gfx_plugin == GFX_GLIDE64)
+      grSstWinClose();
 #endif
+
    if (!gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan && !gln64_on_vulkan)
       aleck64_e90_gl_destroy();
    deinit_gfx_plugin();
 #ifdef HAVE_GLIDEN64
-   /* GLideN64 on Vulkan lets go of everything it made on the device while
-    * the device is there: the frontend destroys it next (content closing, a
-    * fullscreen toggle, a lost device). Left for retro_unload_game or the
-    * next context_reset, its images, pipelines and command buffers were
-    * still on the device as it was destroyed, and were then destroyed
-    * through it. */
-   if (gliden64_on_vulkan)
-      gliden64RomClosed();
-#endif
-#ifdef HAVE_RICE
-   /* after Rice let its textures go, the device still there */
-   if (rice_on_vulkan)
-      rice_vk_context_destroy();
-#endif
-#ifdef HAVE_GLN64
-   if (gln64_on_vulkan)
-      gln64_vk_context_destroy();
+   if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan)
+      gliden64_vulkan_set_interface(NULL);
 #endif
 }
 #endif
@@ -4602,60 +4602,23 @@ void retro_unload_game(void)
 }
 
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
-static void glsm_exit(void)
+static bool glsm_enter(void)
 {
-   if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan)
-      return;
 #ifndef HAVE_SHARED_CONTEXT
-   if (g_real_stop)
-      return;
-#ifdef HAVE_THR_AL
-   if (gfx_plugin == GFX_ANGRYLION)
-      return;
-#endif
-#ifdef HAVE_PARALLEL
-   if (gfx_plugin == GFX_PARALLEL)
-      return;
-#endif
-   /* GLideN64 caches viewport, scissor, program and vertex state. With
-    * non-threaded video the frontend changes that same context during
-    * video_cb, so restore the core state around every emulation slice. */
-   if (gfx_plugin != GFX_GLIDE64 && gfx_plugin != GFX_GLN64 &&
-       gfx_plugin != GFX_RICE && gfx_plugin != GFX_GLIDEN64)
-      return;
-   glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
-#endif
-}
-
-static void glsm_enter(void)
-{
    if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan)
-      return;
-#ifndef HAVE_SHARED_CONTEXT
-   if (g_real_stop)
-      return;
-#ifdef HAVE_THR_AL
-   if (gfx_plugin == GFX_ANGRYLION)
-      return;
-#endif
-#ifdef HAVE_PARALLEL
-   if (gfx_plugin == GFX_PARALLEL)
-      return;
-#endif
-   /* Pair with glsm_exit() before the frontend presents the frame. */
-   if (gfx_plugin != GFX_GLIDE64 && gfx_plugin != GFX_GLN64 &&
-       gfx_plugin != GFX_RICE && gfx_plugin != GFX_GLIDEN64)
-      return;
+      return false;
    /* Glide64, glN64 and Rice draw on into the next frame after a swap,
     * before the VI ends the slice: they draw into a target of the core's
     * own, retro_return(true) keeps each frame they finish, and
-    * emu_step_render puts it in the frontend's. GLideN64 draws into its own framebuffers and blits the
-    * finished frame to the frontend's itself. */
+    * emu_step_render puts it in the frontend's. GLideN64 draws into its own
+    * framebuffers and blits the finished frame to the frontend itself. */
    if (gfx_plugin == GFX_GLIDEN64)
       glsm_draw_target(0, 0);
    else
       glsm_draw_target(screen_width, screen_height);
-   glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
+   return glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
+#else
+   return false;
 #endif
 }
 #endif
@@ -4795,6 +4758,9 @@ void retro_run (void)
    }
 
    {
+#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
+      bool glsm_bound = false;
+#endif
       switch (gfx_plugin)
       {
          case GFX_GLIDE64:
@@ -4802,7 +4768,7 @@ void retro_run (void)
          case GFX_GLIDEN64:
          case GFX_RICE:
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
-            glsm_enter();
+            glsm_bound = glsm_enter();
 #endif
 #ifdef HAVE_GLIDEN64
             if (gliden64_on_vulkan)
@@ -4849,20 +4815,11 @@ void retro_run (void)
 
       EmuThreadStep();
 
-      switch (gfx_plugin)
-      {
-         case GFX_GLIDE64:
-         case GFX_GLN64:
-         case GFX_GLIDEN64:
-         case GFX_RICE:
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
-            glsm_exit();
+      /* Match this slice's bind even if it stopped emulation. */
+      if (glsm_bound)
+         glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
 #endif
-            break;
-         case GFX_PARALLEL:
-         case GFX_ANGRYLION:
-            break;
-      }
    }
 
    if (!g_EmulatorRunning)
@@ -5126,7 +5083,7 @@ int retro_return(bool just_flipping)
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
    /* Flush Glitch64's buffered vertices on every return - including
     * the VI frame break, which can land mid-draw: the VBO state must
-    * not span glsm_exit()/glsm_enter() across the slice boundary. */
+    * not span GLSM unbind/bind across the slice boundary. */
    vbo_disable();
 #endif
 

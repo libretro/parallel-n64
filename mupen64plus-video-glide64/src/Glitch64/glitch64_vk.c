@@ -1090,11 +1090,6 @@ void vk_grSstWinClose(void)
    vk.staging = NULL;
 }
 
-void glitch64_vk_context_destroy(void)
-{
-   vk_grSstWinClose();
-}
-
 void vk_grBufferClear(uint32_t color, uint32_t alpha, uint32_t depth)
 {
    float rgba[4];
@@ -1333,7 +1328,6 @@ void vk_grDepthImageWrite(const void *words, uint32_t w, uint32_t h,
 
 /* without GLideN64's renderer glitch64_vulkan stays 0: nothing reaches these */
 void glitch64_vk_present(void) { }
-void glitch64_vk_context_destroy(void) { }
 uint32_t vk_grSstWinOpen(void) { return 0; }
 void vk_grSstWinClose(void) { }
 void vk_grBufferSwap(void) { }

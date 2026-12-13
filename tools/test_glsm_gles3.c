@@ -21,10 +21,27 @@ static int rice_on_vulkan = 0;
 static int gln64_on_vulkan = 0;
 static unsigned screen_width = 16, screen_height = 16;
 enum gfx_plugin_type gfx_plugin = GFX_GLIDEN64;
+static int first_time;
+static bool patch_manager_timing_dirty;
+static retro_environment_t environ_cb;
+static GLint program_at_step;
+static void emu_step_initialize(void) {}
+static void update_variables(bool startup) { (void)startup; }
+static void gfx_set_filtering(void) {}
+static void patch_manager_sync(void) {}
+#ifdef HAVE_PARALLEL
+static void parallel_begin_frame(void) {}
+static void update_upscaler_options(void) {}
+#endif
+void retro_get_system_av_info(struct retro_system_av_info *info) { (void)info; }
+static void EmuThreadStep(void)
+{
+   glGetIntegerv(GL_CURRENT_PROGRAM, &program_at_step);
+   g_real_stop = 1;
+}
 #include GLSM_FRAME_BOUNDARY_SOURCE
 #else
 #define glsm_enter() glsm_state_bind()
-#define glsm_exit() glsm_state_unbind()
 #endif
 
 retro_log_printf_t log_cb;
@@ -124,7 +141,7 @@ int main(void)
    rglEnableVertexAttribArray(0);
    for (frame = 0; frame < 10; ++frame)
    {
-      glsm_exit();
+      glsm_state_unbind();
       glBindVertexArray(frontend_vao);
       glBindBuffer(GL_ARRAY_BUFFER, frontend_vbo);
       glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
@@ -163,7 +180,7 @@ int main(void)
    rglBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
    for (frame = 0; frame < 10; ++frame)
    {
-      glsm_exit();
+      glsm_state_unbind();
       glBindVertexArray(core_vao);
       check_binding(GL_ELEMENT_ARRAY_BUFFER_BINDING, core_ebo);
       glBindVertexArray(frontend_vao);
@@ -190,12 +207,12 @@ int main(void)
       glGenFramebuffers(1, &offscreen);
       rglBindFramebuffer(GL_DRAW_FRAMEBUFFER, offscreen);
       rglBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-      glsm_exit();
+      glsm_state_unbind();
       glsm_enter();
       check_binding(GL_FRAMEBUFFER_BINDING, offscreen);
       check_binding(GL_READ_FRAMEBUFFER_BINDING, target);
       rglBindFramebuffer(GL_FRAMEBUFFER, 0);
-      glsm_exit();
+      glsm_state_unbind();
       /* Swap the frontend FBO without another rglBindFramebuffer(0). */
       glGenFramebuffers(1, &target);
       glBindFramebuffer(GL_FRAMEBUFFER, target);
@@ -207,6 +224,16 @@ int main(void)
       assert(glGetError() == GL_NO_ERROR);
    }
    puts("GLES3 client arrays and VAO buffers survive frontend presentation");
+#ifdef GLSM_FRAME_BOUNDARY_SOURCE
+   /* The core stops inside the slice. Presentation still needs the
+    * frontend's GL state, with the core VAO and program detached. */
+   run_frame_slice();
+   assert(g_real_stop && (GLuint)program_at_step == program);
+   check_binding(GL_CURRENT_PROGRAM, 0);
+   check_binding(GL_VERTEX_ARRAY_BINDING, 0);
+   check_binding(GL_ARRAY_BUFFER_BINDING, 0);
+   puts("GLES3 stop slice restores frontend GL state");
+#endif
    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
    eglDestroySurface(display, surface);
    eglDestroyContext(display, context);

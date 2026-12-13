@@ -35,8 +35,6 @@ extern int glitch64_shared_shader;
 
 /* the frame last swapped, to the frontend */
 void glitch64_vk_present(void);
-/* the device is going away: everything made on it goes first */
-void glitch64_vk_context_destroy(void);
 
 uint32_t vk_grSstWinOpen(void);
 void vk_grSstWinClose(void);

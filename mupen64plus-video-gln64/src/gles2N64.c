@@ -23,13 +23,27 @@
 
 uint32_t    last_good_ucode     = (uint32_t) -1;
 void        (*renderCallback)() = NULL;
+static bool ogl_started;
+
+EXPORT void CALL StartGL(void)
+{
+    if (!ogl_started)
+        ogl_started = OGL_Start();
+}
+
+EXPORT void CALL StopGL(void)
+{
+    if (ogl_started)
+    {
+        OGL_Stop();
+        ogl_started = false;
+    }
+}
 
 int gln64InitiateGFX (GFX_INFO Gfx_Info)
 {
     Config_gln64_LoadConfig();
     Config_gln64_LoadRomConfig(Gfx_Info.HEADER);
-
-    OGL_Start();
 
     return 1;
 }
@@ -44,10 +58,16 @@ void gln64ProcessDList(void)
 
 void gln64RomClosed (void)
 {
+    StopGL();
+    gln64_vk_close();
 }
 
 int gln64RomOpen (void)
 {
+    /* The core has byte-swapped the ROM, so the journal sees its real CRCs. */
+    StartGL();
+    if (!ogl_started)
+        return 0;
     RSP_Init();
     OGL.frame_dl = 0;
     OGL.frame_prevdl = -1;
@@ -160,20 +180,9 @@ void gln64SetRenderingCallback(void (*callback)())
    renderCallback = callback;
 }
 
-EXPORT void CALL StartGL(void)
-{
-   OGL_Start();
-}
-
-EXPORT void CALL StopGL(void)
-{
-   OGL_Stop();
-}
-
 void gles2n64_reset(void)
 {
-   // HACK: Check for leaks!
-   OGL_Stop();
-   OGL_Start();
+   StopGL();
+   StartGL();
    RSP_Init();
 }
