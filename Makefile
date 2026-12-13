@@ -1701,6 +1701,12 @@ test_gb_cart_banks$(EXE_EXT): tools/test_gb_cart_banks.c $(TEST_GB_CART_SRCS)
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
 		$^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+test_calendar_time$(EXE_EXT): tools/test_calendar_time.c \
+		$(CORE_DIR)/src/backends/libretro_clock.c $(CORE_DIR)/src/backends/clock_ctime_plus_delta.c \
+		$(CORE_DEVICE_DIR)/cart/af_rtc.c $(CORE_DEVICE_DIR)/gb/mbc3_rtc.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(LIBRETRO_COMM_DIR)/include \
+		$^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_dynarec_cache_pages$(EXE_EXT): tools/test_dynarec_cache_pages.c \
 		$(CORE_DEVICE_DIR)/r4300/new_dynarec/cache_protect.h
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src \
@@ -2824,6 +2830,7 @@ CORE_CHECKS += test_gliden64_vk_cache$(EXE_EXT)
 endif
 
 CORE_CHECKS += test_frame_reentry$(EXE_EXT)
+CORE_CHECKS += test_calendar_time$(EXE_EXT)
 CORE_CHECKS += test_patch_manager$(EXE_EXT)
 CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 
