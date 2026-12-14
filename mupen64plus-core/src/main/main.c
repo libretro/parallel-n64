@@ -176,15 +176,12 @@ static char *get_gb_ram_path(const char* gbrom, unsigned int control_id)
 
 const char *get_dd_disk_save_path(const char* diskname, int save_format)
 {
-    char* newPath = (char*)malloc(PATH_MAX);
-    strcpy(newPath, diskname);
-    
-    if(save_format == 0)
-        strcat(newPath, ".disk_save");
-    else
-        strcat(newPath, ".ram");
-
-    return newPath;
+    const char* suffix = save_format == 0 ? ".disk_save" : ".ram";
+    size_t len = strlen(diskname) + strlen(suffix) + 1;
+    char* path = malloc(len);
+    if (path)
+        snprintf(path, len, "%s%s", diskname, suffix);
+    return path;
 }
 
 void main_message(m64p_msg_level level, unsigned int corner, const char *format, ...)
@@ -350,28 +347,23 @@ static void load_dd_rom(uint8_t* rom, size_t* rom_size, uint8_t* disk_region)
         ? NULL
         : g_media_loader.get_dd_rom(g_media_loader.cb_data);
 
-    char* sys_pathname;
-    environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &sys_pathname);
-    char* pathname = (char*)malloc(2048);
-    strncpy(pathname, sys_pathname, 2048 - 1);
-    if (pathname[(strlen(pathname)-1)] != '/' && pathname[(strlen(pathname)-1)] != '\\')
-        strcat(pathname, PATH_DEFAULT_SLASH());
-    strcat(pathname, "Mupen64plus");
-    strcat(pathname, PATH_DEFAULT_SLASH());
-    strcat(pathname, "IPL.n64");
-
-    if(retro_dd_path_rom && strlen(retro_dd_path_rom) > 0)
+    if (retro_dd_path_rom && *retro_dd_path_rom)
     {
-        /* explicit IPL path staged by the libretro frontend */
-        dd_ipl_rom_filename = retro_dd_path_rom;
+        free(dd_ipl_rom_filename);
+        dd_ipl_rom_filename = strdup(retro_dd_path_rom);
     }
-    else if(retro_dd_path_img)
+    else if (!dd_ipl_rom_filename && retro_dd_path_img)
     {
-        dd_ipl_rom_filename = pathname;
-    }
-    else
-    {
-        dd_ipl_rom_filename = NULL;
+        const char* sys_pathname = NULL;
+        if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &sys_pathname)
+            && sys_pathname && *sys_pathname) {
+            char pathname[2048];
+            const char last = sys_pathname[strlen(sys_pathname) - 1];
+            const char* slash = PATH_DEFAULT_SLASH();
+            snprintf(pathname, sizeof(pathname), "%s%sMupen64plus%sIPL.n64",
+                     sys_pathname, (last == '/' || last == '\\') ? "" : slash, slash);
+            dd_ipl_rom_filename = strdup(pathname);
+        }
     }
 
     if ((dd_ipl_rom_filename == NULL) || (strlen(dd_ipl_rom_filename) == 0)) {
@@ -387,6 +379,7 @@ static void load_dd_rom(uint8_t* rom, size_t* rom_size, uint8_t* disk_region)
     }
 
     DebugMessage(M64MSG_INFO, "DD IPL ROM: %s", dd_ipl_rom_filename);
+    dd_ipl_rom_filename = NULL; /* now owned by dd_rom */
 
     /* load and swap DD IPL ROM; it has to fit its memory block */
     *rom_size = g_ifile_storage_ro.size(&dd_rom);
@@ -421,18 +414,15 @@ static void load_dd_rom(uint8_t* rom, size_t* rom_size, uint8_t* disk_region)
         break;
 
     default: /* unknown */
-        DebugMessage(M64MSG_ERROR, "Invalid DD IPL ROM: %s", dd_ipl_rom_filename);
+        DebugMessage(M64MSG_ERROR, "Invalid DD IPL ROM format");
         goto no_dd;
     }
 
-    free(pathname);
     dd_ipl_hle_set_enabled(0);
     return;
 
 no_dd:
-    /* the name is the frontend's staged path or this function's buffer,
-     * never ours to free on its own */
-    free(pathname);
+    free(dd_ipl_rom_filename);
 
     /* No usable IPL ROM: boot the disk through the cleanroom IPL. */
     DebugMessage(M64MSG_INFO, "DD IPL ROM not available: using the built-in IPL");
@@ -605,7 +595,9 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
 wrong_disk_format:
     /* no need to close save_storage as it is a child of disk->storage */
     close_file_storage(fstorage);
+    save_filename = NULL;
 free_fstorage:
+    free((void*)save_filename);
     free(fstorage);
     free(fstorage_save);
 no_disk:
@@ -734,6 +726,24 @@ static void release_gb_ram(void* opaque)
     memset(&data->ram_fstorage, 0, sizeof(data->ram_fstorage));
 }
 
+static struct dd_disk dd_disk;
+
+/* Called on content unload, even when the first slice failed to start. */
+void main_close_content(void)
+{
+    size_t i;
+    for (i = 0; i < GAME_CONTROLLERS_COUNT; ++i) {
+        release_gb_rom(&l_gb_carts_data[i]);
+        release_gb_ram(&l_gb_carts_data[i]);
+    }
+    close_pif();
+    memset(&g_dev.dd, 0, sizeof(g_dev.dd));
+    close_dd_disk(&dd_disk);
+    dd_ipl_hle_set_enabled(0);
+    rsp.romClosed();
+    inputRomClosed();
+}
+
 void main_change_gb_cart(int control_id)
 {
     struct transferpak* tpk = &g_dev.transferpaks[control_id];
@@ -782,7 +792,6 @@ size_t rdram_size;
 
 m64p_error main_run(void)
 {
-    static int l_setup_done = 0;
     size_t i, k;
     uint32_t count_per_op;
     uint32_t count_per_op_denom_pot;
@@ -796,14 +805,12 @@ m64p_error main_run(void)
      * main_run() returns after every frame, so they must NOT live on the stack
      * (that memory is reused once main_run returns, leaving g_dev pointing at
      * garbage -- e.g. ai->iaout->set_frequency jumping to a stale address). They
-     * are set up once (l_setup_done) and torn down once on a real stop, so file
+     * are set up once per content and torn down on unload, so static
      * scope is correct and does not leak. */
     static struct file_storage eep;
     static struct file_storage fla;
     static struct file_storage sra;
     size_t dd_rom_size;
-    static struct dd_disk dd_disk;
-    m64p_error failure_rval;
 
     static int control_ids[GAME_CONTROLLERS_COUNT];
     static struct controller_input_compat cin_compats[GAME_CONTROLLERS_COUNT];
@@ -824,12 +831,11 @@ m64p_error main_run(void)
      * and its logging -- does NOT re-run on every frame (it was spamming the log
      * with controller/pak messages once per frame and redundantly reinitializing
      * everything). The re-entry path only touches globals, so it is safe here. */
-    if (l_setup_done) {
+    if (g_EmulatorRunning) {
         /* Clear the per-frame stop latches and run a slice; run_device
          * returns when retro_return sets them again. */
         R4300_CLEAR_FRAME_STOP(&g_dev.r4300);
-        run_device(&g_dev);
-        return M64ERR_SUCCESS;
+        goto run_slice;
     }
 
     emumode = r4300_emumode;
@@ -945,9 +951,7 @@ m64p_error main_run(void)
     /* ensure the 64DD rom & disk are loaded,
      * otherwise we have to bail right now */
     if (g_rom_size == 0 && dd_rom_size == 0)
-    {
-        goto on_disk_failure;
-    }
+        return M64ERR_INVALID_STATE;
 
     /* setup pif channel devices */
     static void* joybus_devices[PIF_CHANNELS_COUNT];
@@ -1107,7 +1111,6 @@ m64p_error main_run(void)
         ijoybus_devices[i] = &g_ijoybus_device_cart;
     }
 
-    l_setup_done = 1;
     init_device(&g_dev,
                 g_mem_base,
                 r4300_emumode,
@@ -1132,16 +1135,10 @@ m64p_error main_run(void)
                 dd_rom_size,
                 &dd_disk, dd_idisk);
 
-    // Attach rom to plugins
-    failure_rval = M64ERR_PLUGIN_FAIL;
-    if (!gfx.romOpen())
-    {
-        goto on_gfx_open_failure;
-    }
-    if (!inputRomOpen())
-    {
-        goto on_input_open_failure;
-    }
+    /* The frontend will close the connected plugins on unload even if
+     * setup fails here or the CPU stops on its first slice. */
+    if (!gfx.romOpen() || !inputRomOpen())
+        return M64ERR_PLUGIN_FAIL;
 
     // setup rendering callback from video plugin to the core
     gfx.setRenderingCallback(video_plugin_render_callback);
@@ -1152,90 +1149,17 @@ m64p_error main_run(void)
     poweron_device(&g_dev);
     pif_bootrom_hle_execute(&g_dev.r4300);
 
+run_slice:
     run_device(&g_dev);
 
-    /* Per-frame yield (frame_break set by retro_return at the VI interrupt):
-     * the game is still running, so return WITHOUT tearing anything down. The
-     * next retro_run re-enters via the l_setup_done path above. Only a genuine
-     * stop (frame_break clear) falls through to the teardown below. */
-    if (frame_break)
-        return M64ERR_SUCCESS;
-
-    /* Genuine stop: allow the one-time setup to run again for the next ROM. */
-    l_setup_done = 0;
-
-    /* release gb_carts */
-    for(i = 0; i < GAME_CONTROLLERS_COUNT; ++i) {
-        if (!Controls[i].RawData  && (Controls[i].Type == CONT_TYPE_STANDARD) && g_dev.gb_carts[i].read_gb_cart != NULL) {
-            release_gb_rom(&l_gb_carts_data[i]);
-            release_gb_ram(&l_gb_carts_data[i]);
-        }
+    /* The CPU has unwound on a genuine stop. Leave content and renderer
+     * cleanup to the frontend's unload and context-destroy callbacks. */
+    if (!frame_break) {
+        g_EmulatorRunning = 0;
+        StateChanged(M64CORE_EMU_STATE, M64EMU_STOPPED);
     }
-
-#if 0
-    igbcam_backend->close(gbcam_backend);
-    igbcam_backend->release(gbcam_backend);
-
-    close_file_storage(&sra);
-    close_file_storage(&fla);
-    close_file_storage(&eep);
-    close_file_storage(&mpk);
-#endif
-
-    /* reset pif */
-    close_pif();
-    close_dd_disk(&dd_disk);
-
-    /* Emulation stopped */
-    rsp.romClosed();
-    inputRomClosed();
-    gfx.romClosed();
-
-    // clean up
-    g_EmulatorRunning = 0;
-    StateChanged(M64CORE_EMU_STATE, M64EMU_STOPPED);
-
-    /**
-     * Actually never returns.
-     * Jump back to frontend for deinit
-     */
-    /* libretro-fork: no libco. The frontend deinit is driven by the
-     * RetroArch emu-thread loop (retro_return); just yield back. */
-    retro_return(true);
 
     return M64ERR_SUCCESS;
-
-on_disk_failure:
-    failure_rval = M64ERR_INVALID_STATE;
-    rsp.romClosed();
-    inputRomClosed();
-on_input_open_failure:
-    gfx.romClosed();
-on_gfx_open_failure:
-    /* release gb_carts */
-    for(i = 0; i < GAME_CONTROLLERS_COUNT; ++i) {
-        if (!Controls[i].RawData  && (Controls[i].Type == CONT_TYPE_STANDARD) && g_dev.gb_carts[i].read_gb_cart != NULL) {
-            release_gb_rom(&l_gb_carts_data[i]);
-            release_gb_ram(&l_gb_carts_data[i]);
-        }
-    }
-
-#if 0
-    igbcam_backend->close(gbcam_backend);
-    igbcam_backend->release(gbcam_backend);
-
-    /* release storage files */
-    close_file_storage(&sra);
-    close_file_storage(&fla);
-    close_file_storage(&eep);
-    close_file_storage(&mpk);
-    close_dd_disk(&dd_disk);
-#endif
-
-    /* reset pif */
-    close_pif();
-
-    return failure_rval;
 }
 
 void main_stop(void)
@@ -1294,29 +1218,4 @@ m64p_error close_pif(void)
 {
     g_start_address = UINT32_C(0xa4000040);
     return M64ERR_SUCCESS;
-}
-
-/* ---- libretro-fork threading shims --------------------------------------
- * The RetroArch in-tree libretro.c drives the core through main_pre_run() +
- * main_run() + mupen_main_stop()/exit(); upstream next folds setup into
- * main_run(). main_pre_run is a no-op here (init_device now happens inside
- * main_run before run_device, as upstream); the stop/exit entry points alias
- * next's main_stop() plus the fork's plugin romClosed teardown. */
-m64p_error main_pre_run(void)
-{
-   return M64ERR_SUCCESS;
-}
-
-extern int g_real_stop;
-void mupen_main_stop(void)
-{
-   g_real_stop = 1;
-   main_stop();
-}
-
-void mupen_main_exit(void)
-{
-   if (rsp.romClosed)   rsp.romClosed();
-   inputRomClosed();
-   if (gfx.romClosed)   gfx.romClosed();
 }

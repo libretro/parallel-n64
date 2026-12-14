@@ -146,8 +146,10 @@ EXPORT m64p_error CALL CoreDoCommand(m64p_command Command, int ParamInt, void *P
             if (g_EmulatorRunning || !l_ROMOpen)
                 return M64ERR_INVALID_STATE;
             l_ROMOpen = 0;
-            cheat_delete_all(&g_cheat_ctx);
-            cheat_uninit(&g_cheat_ctx);
+            if (!l_DiskOpen) {
+                cheat_delete_all(&g_cheat_ctx);
+                cheat_uninit(&g_cheat_ctx);
+            }
             return close_rom();
         case M64CMD_DISK_OPEN:
             /* A cartridge ROM being open is not a conflict: 64DD combo titles
@@ -161,15 +163,18 @@ EXPORT m64p_error CALL CoreDoCommand(m64p_command Command, int ParamInt, void *P
             if (rval == M64ERR_SUCCESS)
             {
                 l_DiskOpen = 1;
-                cheat_init(&g_cheat_ctx);
+                if (!l_ROMOpen)
+                    cheat_init(&g_cheat_ctx);
             }
             return rval;
         case M64CMD_DISK_CLOSE:
             if (g_EmulatorRunning || !l_DiskOpen)
                 return M64ERR_INVALID_STATE;
             l_DiskOpen = 0;
-            cheat_delete_all(&g_cheat_ctx);
-            cheat_uninit(&g_cheat_ctx);
+            if (!l_ROMOpen) {
+                cheat_delete_all(&g_cheat_ctx);
+                cheat_uninit(&g_cheat_ctx);
+            }
             return close_disk();
         case M64CMD_PIF_OPEN:
             if (g_EmulatorRunning)

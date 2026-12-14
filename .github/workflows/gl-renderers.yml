@@ -84,6 +84,24 @@ jobs:
           for t in $GL_TESTS; do env EGL_PLATFORM=surfaceless ${{ matrix.sanitizer_env }} ./$t || exit 1; done
           python3 tools/test_glsm_frame_boundary.py
 
+      - name: Renderer context replacement and content reload
+        run: |
+          dir="$(mktemp -d)"
+          sanitizer="${{ matrix.sanitizer }}"
+          flags=
+          if [ -n "$sanitizer" ]; then flags="-fsanitize=$sanitizer -no-pie"; fi
+          cc -std=gnu99 $flags -Ilibretro-common/include tools/test_gliden64_stopped_reset.c \
+            libretro-common/features/features_cpu.c -o "$dir/stopped-reset" -ldl -lEGL -lm
+          cc -std=gnu99 $flags -Ilibretro-common/include tools/test_gln64_reload.c \
+            libretro-common/features/features_cpu.c -o "$dir/gln64-gl" -ldl -lEGL -lm
+          cc -std=gnu99 $flags -DLRHOST_VULKAN -Ilibretro-common/include -Imupen64plus-core/src/api \
+            -Imupen64plus-video-paraLLEl/parallel-rdp/vulkan-headers/include tools/test_gln64_reload.c \
+            libretro-common/features/features_cpu.c -o "$dir/gln64-vk" -ldl -lpthread -lm
+          python3 -c 'import sys; sys.path.insert(0, "tools/ci"); from gliden64_hle_dl import cartridge; cartridge(sys.argv[1], False, "GLN64 RELOAD")' "$dir/gln64.z64"
+          env EGL_PLATFORM=surfaceless ${{ matrix.sanitizer_env }} "$dir/stopped-reset" ./parallel_n64_libretro.so "$dir"
+          env EGL_PLATFORM=surfaceless ${{ matrix.sanitizer_env }} "$dir/gln64-gl" ./parallel_n64_libretro.so "$dir/gln64.z64" "$dir"
+          env ${{ matrix.sanitizer_env }} "$dir/gln64-vk" ./parallel_n64_libretro.so "$dir/gln64.z64" "$dir"
+
       - name: krom ROMs cache
         uses: actions/cache@v4
         with:

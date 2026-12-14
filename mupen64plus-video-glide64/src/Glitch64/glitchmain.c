@@ -131,6 +131,8 @@ uint32_t grSstWinOpen(void)
 
 void grSstWinClose(void)
 {
+   if (!win_open)
+      return;
    win_open = 0;
    if (glitch64_vulkan)
    {

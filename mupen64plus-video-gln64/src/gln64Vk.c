@@ -1144,8 +1144,6 @@ void gln64_vk_open(void)
          return;
       vk.spv_ready = 1;
    }
-   /* the plugin's own start comes before the frontend's device: the
-    * context's makes it */
    if (!gliden64_vulkan_interface())
       return;
    memset(&cfg, 0, sizeof(cfg));
@@ -1225,14 +1223,6 @@ void gln64_vk_close(void)
    vk.w = vk.h = 0;
 }
 
-void gln64_vk_context_destroy(void)
-{
-   /* the table stays: what glN64 lets go of at the next context_reset
-    * (its textures, its combiners) comes here, where the renderer is gone,
-    * and not to GL calls a Vulkan frontend has none of */
-   gln64_vk_close();
-}
-
 void gln64_vk_swap(void)
 {
    if (!vk.r)
@@ -1254,7 +1244,6 @@ void gln64_vk_open(void) { }
 void gln64_vk_close(void) { }
 void gln64_vk_swap(void) { }
 void gln64_vk_present(void) { }
-void gln64_vk_context_destroy(void) { }
 void gln64_vk_use(const int ops[16], int flags, int *own) { (void)ops; (void)flags; (void)own; }
 void gln64_vk_texture_levels(unsigned levels) { (void)levels; }
 void *gln64_vk_texture_lend(size_t bytes) { (void)bytes; return NULL; }
