@@ -3,6 +3,7 @@
  *  - the pak writes 32 bytes at a time, and Pokemon Stadium 2's GB Tower
  *    sends the 0 and the 1 that latch the clock in one such block: every
  *    block has to latch again;
+ *  - the day counter has nine bits and a carry, however the day ends;
  *  - the clock counts from the host's time at power on, with no carry.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
@@ -128,6 +129,15 @@ static void poweron(struct gb_cart* cart, time_t now)
     latch(cart);
 }
 
+static void set_clock(struct gb_cart* cart, unsigned int days, uint8_t hours, uint8_t minutes, uint8_t seconds)
+{
+    write_reg(cart, REG_SECONDS, seconds);
+    write_reg(cart, REG_MINUTES, minutes);
+    write_reg(cart, REG_HOURS, hours);
+    write_reg(cart, REG_DAYS_L, days & 0xff);
+    write_reg(cart, REG_DAYS_H, days >> 8);
+}
+
 static void check_clock(struct gb_cart* cart, const char* what, unsigned int days, uint8_t hours, uint8_t minutes, uint8_t seconds)
 {
     unsigned int d, h, m, s;
@@ -174,6 +184,20 @@ static void test_no_saved_clock(struct gb_cart* cart)
     check_clock(cart, "no saved clock, a day later", 72, 15, 45, 30);
 }
 
+static void test_days(struct gb_cart* cart)
+{
+    poweron(cart, 1000);
+    set_clock(cart, 255, 23, 59, 59);
+    s_now += 1;
+    check_clock(cart, "midnight after day 255", 256, 0, 0, 0);
+    set_clock(cart, 300, 0, 0, 0);
+    s_now += DAY;
+    check_clock(cart, "a day after day 300", 301, 0, 0, 0);
+    set_clock(cart, 511, 23, 59, 59);
+    s_now += 1;
+    check_clock(cart, "midnight after day 511", 0x8000, 0, 0, 0);
+}
+
 int main(void)
 {
     struct gb_cart cart;
@@ -190,6 +214,7 @@ int main(void)
 
     test_latch(&cart);
     test_no_saved_clock(&cart);
+    test_days(&cart);
 
     if (s_failures)
     {
