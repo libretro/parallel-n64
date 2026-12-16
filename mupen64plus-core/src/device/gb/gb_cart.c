@@ -346,8 +346,27 @@ static int write_gb_cart_mbc2(struct gb_cart* gb_cart, uint16_t address, const u
 }
 
 
+/* An RTC cart's clock is saved after its RAM. Returns where, or 0 if the cart
+ * has no clock or no RAM to save it with. */
+static size_t rtc_save_offset(const struct gb_cart* gb_cart)
+{
+    if (!(gb_cart->extra_devices & GED_RTC) || gb_cart->iram_storage == NULL)
+        return 0;
+
+    return gb_cart->iram_storage->size(gb_cart->ram_storage) - MBC3_RTC_SAVE_SIZE;
+}
+
+static int is_rtc_save(const struct gb_cart* gb_cart, uint32_t address, size_t size)
+{
+    size_t offset = rtc_save_offset(gb_cart);
+
+    return offset != 0 && address + size > offset;
+}
+
 static int read_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, uint8_t* data, size_t size)
 {
+    uint32_t ram_address;
+
     switch(address >> 13)
     {
     /* 0x0000-0x3fff: ROM bank 00 */
@@ -375,7 +394,12 @@ static int read_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, uint8_t*
         case 0x05:
         case 0x06:
         case 0x07:
-            read_ram(gb_cart->ram_storage, gb_cart->iram_storage, gb_cart->ram_enable, (address - 0xa000) + (gb_cart->ram_bank * 0x2000), data, size, UINT8_C(0xff));
+            ram_address = (address - 0xa000) + (gb_cart->ram_bank * 0x2000);
+            if (gb_cart->ram_enable && is_rtc_save(gb_cart, ram_address, size)) {
+                DebugMessage(M64MSG_WARNING, "Out of bound read from GB RAM %05x", (unsigned)ram_address);
+                break;
+            }
+            read_ram(gb_cart->ram_storage, gb_cart->iram_storage, gb_cart->ram_enable, ram_address, data, size, UINT8_C(0xff));
             break;
 
         /* RTC registers */
@@ -414,6 +438,9 @@ static int read_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, uint8_t*
 
 static int write_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, const uint8_t* data, size_t size)
 {
+    size_t i;
+    size_t rtc_offset;
+    uint32_t ram_address;
     uint8_t bank;
     uint8_t value = data[size-1];
 
@@ -444,7 +471,9 @@ static int write_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, const u
             break;
         }
 
-        latch_mbc3_rtc_regs(&gb_cart->rtc, value);
+        /* a 0 then 1 latches, and one Transfer Pak block can hold both */
+        for (i = 0; i < size; ++i)
+            latch_mbc3_rtc_regs(&gb_cart->rtc, data[i]);
         break;
 
     /* 0xa000-0xbfff: RAM bank 00-07 or RTC register 08-0c */
@@ -460,7 +489,12 @@ static int write_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, const u
         case 0x05:
         case 0x06:
         case 0x07:
-            write_ram(gb_cart->ram_storage, gb_cart->iram_storage, gb_cart->ram_enable, (address - 0xa000) + (gb_cart->ram_bank * 0x2000), data, size, UINT8_C(0xff));
+            ram_address = (address - 0xa000) + (gb_cart->ram_bank * 0x2000);
+            if (is_rtc_save(gb_cart, ram_address, size)) {
+                DebugMessage(M64MSG_WARNING, "Out of bound write to GB RAM %05x", (unsigned)ram_address);
+                break;
+            }
+            write_ram(gb_cart->ram_storage, gb_cart->iram_storage, gb_cart->ram_enable, ram_address, data, size, UINT8_C(0xff));
             break;
 
         /* RTC registers */
@@ -481,6 +515,14 @@ static int write_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, const u
             }
 
             write_mbc3_rtc_regs(&gb_cart->rtc, gb_cart->ram_bank - 0x08, value);
+
+            /* the registers and their time give the clock at any later time,
+             * so only a write has to be saved */
+            rtc_offset = rtc_save_offset(gb_cart);
+            if (rtc_offset != 0) {
+                save_mbc3_rtc(&gb_cart->rtc, gb_cart->iram_storage->data(gb_cart->ram_storage) + rtc_offset);
+                gb_cart->iram_storage->save(gb_cart->ram_storage, rtc_offset, MBC3_RTC_SAVE_SIZE);
+            }
             break;
 
         default:
@@ -1037,7 +1079,11 @@ void init_gb_cart(struct gb_cart* gb_cart,
 
         if (ram_size != 0)
         {
-            init_ram(ram_opaque, ram_size, &ram_storage, &iram_storage);
+            size_t save_size = ram_size;
+            if (type->extra_devices & GED_RTC)
+                save_size += MBC3_RTC_SAVE_SIZE;
+
+            init_ram(ram_opaque, save_size, &ram_storage, &iram_storage);
 
             /* check that init_ram succeeded */
             if (iram_storage == NULL) {
@@ -1045,7 +1091,7 @@ void init_gb_cart(struct gb_cart* gb_cart,
                 goto error_release_ram;
             }
 
-            if (iram_storage->data(ram_storage) == NULL || iram_storage->size(ram_storage) != ram_size)
+            if (iram_storage->data(ram_storage) == NULL || iram_storage->size(ram_storage) != save_size)
             {
                 DebugMessage(M64MSG_ERROR, "Cannot get GB RAM (%d bytes)", (uint32_t) ram_size);
                 goto error_release_ram;
@@ -1095,7 +1141,16 @@ void poweron_gb_cart(struct gb_cart* gb_cart)
     gb_cart->mbc1_mode = 0;
 
     if (gb_cart->extra_devices & GED_RTC) {
+        size_t rtc_offset = rtc_save_offset(gb_cart);
+
         poweron_mbc3_rtc(&gb_cart->rtc);
+        if (rtc_offset != 0) {
+            uint8_t* rtc_save = gb_cart->iram_storage->data(gb_cart->ram_storage) + rtc_offset;
+
+            /* a save that has no clock gets this one when it is next written */
+            if (!load_mbc3_rtc(&gb_cart->rtc, rtc_save))
+                save_mbc3_rtc(&gb_cart->rtc, rtc_save);
+        }
     }
 
     if (gb_cart->extra_devices & GED_CAMERA) {
