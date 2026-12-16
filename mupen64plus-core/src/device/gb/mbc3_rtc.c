@@ -81,6 +81,12 @@ void poweron_mbc3_rtc(struct mbc3_rtc* rtc)
     memset(rtc->latched_regs, 0, MBC3_RTC_REGS_COUNT);
     rtc->latch = 0;
     rtc->last_time = 0;
+
+    /* Count from the host's epoch, so that time passes between launches. Saves
+     * set their time against this count with its days cut to 8 bits, and the
+     * rest is not an overflow. */
+    update_rtc_regs(rtc);
+    rtc->regs[MBC3_RTC_DAYS_H] = 0;
 }
 
 uint8_t read_mbc3_rtc_regs(struct mbc3_rtc* rtc, unsigned int reg)

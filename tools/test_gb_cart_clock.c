@@ -1,9 +1,9 @@
-/* test_gb_cart_clock -- latching the MBC3 clock through the Transfer Pak.
+/* test_gb_cart_clock -- the MBC3 clock through the Transfer Pak.
  *
- * The pak writes 32 bytes at a time, and Pokemon Stadium 2's GB Tower sends
- * the 0 and the 1 that latch the clock in one such block. Every block has to
- * latch again: GB Tower writes the day register, latches, and repeats until
- * it reads its value back.
+ *  - the pak writes 32 bytes at a time, and Pokemon Stadium 2's GB Tower
+ *    sends the 0 and the 1 that latch the clock in one such block: every
+ *    block has to latch again;
+ *  - the clock counts from the host's time at power on, with no carry.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
@@ -19,8 +19,10 @@
 #include "device/gb/gb_cart.h"
 
 #define BLOCK 0x20
+#define RAM_SIZE 0x8000
+#define DAY 86400
 
-enum { REG_SECONDS = 0x08, REG_DAYS_H = 0x0c };
+enum { REG_SECONDS = 0x08, REG_MINUTES, REG_HOURS, REG_DAYS_L, REG_DAYS_H };
 
 void DebugMessage(int level, const char *message, ...)
 {
@@ -28,11 +30,15 @@ void DebugMessage(int level, const char *message, ...)
 }
 
 static uint8_t s_rom[0x8000];
-static uint8_t s_ram[0x8000];
+static uint8_t s_ram[RAM_SIZE];
 static time_t s_now;
 
 static uint8_t* mem_data(const void* storage) { return (uint8_t*)storage; }
-static size_t mem_size(const void* storage) { (void)storage; return 0x8000; }
+
+static size_t mem_size(const void* storage)
+{
+    return (storage == s_rom) ? sizeof(s_rom) : sizeof(s_ram);
+}
 
 static void mem_save(void* storage, size_t start, size_t size)
 {
@@ -122,6 +128,20 @@ static void poweron(struct gb_cart* cart, time_t now)
     latch(cart);
 }
 
+static void check_clock(struct gb_cart* cart, const char* what, unsigned int days, uint8_t hours, uint8_t minutes, uint8_t seconds)
+{
+    unsigned int d, h, m, s;
+
+    latch(cart);
+    d = read_reg(cart, REG_DAYS_L) | (read_reg(cart, REG_DAYS_H) << 8);
+    h = read_reg(cart, REG_HOURS);
+    m = read_reg(cart, REG_MINUTES);
+    s = read_reg(cart, REG_SECONDS);
+    CHECK(d == days && h == hours && m == minutes && s == seconds,
+            "%s: day %04x %02u:%02u:%02u, expected %04x %02u:%02u:%02u",
+            what, d, h, m, s, days, hours, minutes, seconds);
+}
+
 static void test_latch(struct gb_cart* cart)
 {
     uint8_t before, after;
@@ -143,6 +163,17 @@ static void test_latch(struct gb_cart* cart)
     CHECK(after == 15, "seconds read %u after a latch 5 s later, expected 15", after);
 }
 
+static void test_no_saved_clock(struct gb_cart* cart)
+{
+    /* 20807 days since 1970, 71 in the low byte */
+    const time_t now = (time_t)20807 * DAY + 13 * 3600 + 45 * 60 + 30;
+
+    poweron(cart, now);
+    check_clock(cart, "no saved clock", 71, 13, 45, 30);
+    poweron(cart, now + DAY + 2 * 3600);
+    check_clock(cart, "no saved clock, a day later", 72, 15, 45, 30);
+}
+
 int main(void)
 {
     struct gb_cart cart;
@@ -158,6 +189,7 @@ int main(void)
         return 1;
 
     test_latch(&cart);
+    test_no_saved_clock(&cart);
 
     if (s_failures)
     {
