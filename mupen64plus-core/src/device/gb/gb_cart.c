@@ -414,6 +414,7 @@ static int read_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, uint8_t*
 
 static int write_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, const uint8_t* data, size_t size)
 {
+    size_t i;
     uint8_t bank;
     uint8_t value = data[size-1];
 
@@ -444,7 +445,9 @@ static int write_gb_cart_mbc3(struct gb_cart* gb_cart, uint16_t address, const u
             break;
         }
 
-        latch_mbc3_rtc_regs(&gb_cart->rtc, value);
+        /* a 0 then 1 latches, and one Transfer Pak block can hold both */
+        for (i = 0; i < size; ++i)
+            latch_mbc3_rtc_regs(&gb_cart->rtc, data[i]);
         break;
 
     /* 0xa000-0xbfff: RAM bank 00-07 or RTC register 08-0c */

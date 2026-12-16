@@ -40,6 +40,7 @@ new_dynarec_disasm.txt
 
 # check-core executables
 /test_gb_cart_banks
+/test_gb_cart_clock
 /test_dynarec_cache_pages
 /test_frame_reentry
 /test_patch_manager
