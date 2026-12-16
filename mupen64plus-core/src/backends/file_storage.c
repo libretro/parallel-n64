@@ -38,8 +38,8 @@ int open_file_storage(struct file_storage* fstorage, size_t size, const char* fi
     fstorage->size = size;
     fstorage->first_access = 1;
 
-    /* allocate memory for holding data */
-    fstorage->data = malloc(fstorage->size);
+    /* allocate memory for holding data, zeroed as the file can be shorter */
+    fstorage->data = calloc(1, fstorage->size);
     if (fstorage->data == NULL) {
         return -1;
     }
