@@ -1,29 +1,39 @@
 #!/usr/bin/env python3
-"""The renderer on D3D11 draws what it draws on Vulkan.
+"""The renderer on D3D11 and on D3D12 draws what it draws on Vulkan.
 
 GLideN64, Glide64, Rice and glN64 all draw through the vkr_* renderer; on a
-frontend whose driver is D3D11 it runs on that device, its SPIR-V shaders
-translated to DXBC. The Windows core runs the same content under
-tools/lrhost_d3d11.exe and under lrhost_vk.exe (tools/lrhost.c built for
-Windows), and each presented frame must match the Vulkan one to within one
-step per channel, the first frame presented aside (what of the window
-nothing drew is cleared on D3D11, and left as it was on Vulkan). CI runs
-both under Wine, D3D11 through DXVK, both on
-Mesa's lavapipe.
+frontend whose driver is D3D11 or D3D12 it runs on that device, its SPIR-V
+shaders translated to DXBC or DXIL. The Windows core runs the same content
+under tools/lrhost_d3d11.exe or lrhost_d3d12.exe and under lrhost_vk.exe
+(tools/lrhost.c built for Windows), and each presented frame must match
+the Vulkan one to within one step per channel, the first frame presented
+aside (what of the window nothing drew is cleared on D3D, and left as it
+was on Vulkan). CI runs both under Wine, D3D11 through DXVK and D3D12
+through vkd3d-proton, all on Mesa's lavapipe.
 
 The content is gliden64_vulkan.py's: the combine modes' cartridge, the
 culling cartridge with frame buffer emulation, resizing, FXAA and gamma,
 the shadow map with MSAA and with N64 depth compare, and krom's ROMs. Each
-D3D11 run is checked with every combiner through the generic shader and
+D3D run is checked with every combiner through the generic shader and
 with their own shaders, the krom ROMs through Glide64, Rice and glN64 too,
-and the D3D11 renderer also with its rings shrunk to go round many times
-(GLIDEN64_RING_BYTES), and under interface version 1, whose frame is left
-at pixel shader slot 0 with no lock or sync index. lrhost_d3d11 reports a
-renderer that holds the context's lock across video_refresh or a return
-from retro_run, or waits for a sync index with it: any such line fails.
+and the D3D renderer also with its rings shrunk to go round many times
+(GLIDEN64_RING_BYTES), and under interface version 1: on D3D11 the frame
+left at pixel shader slot 0 with no lock or sync index, on D3D12 the frame
+handed over with no fence. lrhost_d3d11 reports a renderer that holds the
+context's lock across video_refresh or a return from retro_run, or waits
+for a sync index with it: any such line fails.
 
-  d3d11_renderers.py --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d11.exe
-                     [--wine wine] [--roms krom-roms] [--quick]
+On D3D12 a pipeline state not built yet is waited for
+(PARALLEL_RDP_TEST_WAIT_PIPELINES), so each frame is what it is with every
+pipeline built, and the ones built at creation are left to one run
+("prewarm"): lavapipe keeps megabytes for each. One more run ("base") is
+as a device without dynamic depth bias or copies of any row pitch draws.
+The runs of one host share a system folder, so each but the first starts
+from the cache the one before handed back.
+
+  d3d_renderers.py --api 11 --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d11.exe
+  d3d_renderers.py --api 12 --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d12.exe
+                   [--wine wine] [--roms krom-roms] [--quick]
 """
 import argparse, os, shlex, subprocess, sys, tempfile
 
@@ -38,6 +48,9 @@ FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
 # glN64 presents nothing for display lists sent straight to the RDP (gl_renderers.py)
 PRESENTS_NOTHING = {"gln64"}
 D3D_MODES = (("own", {}), ("generic", {"GLIDEN64_VULKAN": "generic"}))
+# what every D3D12 run has: no pipeline left out while it is built, and
+# none built but those drawn with
+D3D12_ENV = {"PARALLEL_RDP_TEST_WAIT_PIPELINES": "1", "GLIDEN64_D3D12_NO_PREWARM": "1"}
 
 
 def run(a, host, rom, tmp, name, frames, options, env_extra):
@@ -47,7 +60,13 @@ def run(a, host, rom, tmp, name, frames, options, env_extra):
     os.makedirs(dump, exist_ok=True)
     env = dict(os.environ, LRHOST_SYSTEM_DIR=sysdir, LRHOST_DUMPDIR=dump,
                LRHOST_DUMP_FROM="1", LRHOST_DUMP_TO=str(frames))
-    env.update(env_extra)
+    if host == a.d3d and a.api == 12:
+        env.update(D3D12_ENV)
+    for k, v in env_extra.items():
+        if v is None:
+            env.pop(k, None)
+        else:
+            env[k] = v
     args = shlex.split(a.wine) + [host, a.core, rom, str(frames)] + BASE + list(options)
     p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
     out = p.stdout.decode("utf-8", "replace")
@@ -77,7 +96,7 @@ def worst(a, b):
     return m
 
 
-def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True):
+def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True, prewarm=False):
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -89,7 +108,11 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
         if small:
             runs.append(("rings", {"GLIDEN64_RING_BYTES": SMALL_RING}))
         if v1:
-            runs.append(("v1", {"LRHOST_D3D11_VERSION": "1"}))
+            runs.append(("v1", {"LRHOST_D3D%d_VERSION" % a.api: "1"}))
+        if v1 and a.api == 12:
+            runs.append(("base", {"GLIDEN64_D3D12_BASE": "1"}))
+        if prewarm and a.api == 12:
+            runs.append(("prewarm", {"GLIDEN64_D3D12_NO_PREWARM": None}))
         for label, env in runs:
             d3d = run(a, a.d3d, rom, tmp, label, frames, opts, env)
             if d3d is None:
@@ -99,7 +122,7 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
             bad = abs(len(vk) - len(d3d))
             top = 0
             # (the first frame presented: what of the window nothing drew
-            # is cleared on D3D11 and left as it was on Vulkan)
+            # is cleared on D3D and left as it was on Vulkan)
             for f in sorted(set(vk) & set(d3d))[1:]:
                 w = worst(vk[f], d3d[f])
                 top = max(top, w)
@@ -116,6 +139,7 @@ def main():
     ap.add_argument("--core", required=True)
     ap.add_argument("--vk", required=True)
     ap.add_argument("--d3d", required=True)
+    ap.add_argument("--api", type=int, choices=(11, 12), default=11)
     ap.add_argument("--wine", default="wine")
     ap.add_argument("--roms", default="krom-roms")
     ap.add_argument("--quick", action="store_true")
@@ -124,7 +148,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         rom = os.path.join(tmp, "combiners0.z64")
         cart.cartridge(rom, 0)
-        failures += compare(a, "cart0", rom, 8, "gliden64")
+        failures += compare(a, "cart0", rom, 8, "gliden64", prewarm=True)
         rom = os.path.join(tmp, "culling.z64")
         culling_cartridge(rom)
         failures += compare(a, "culling", rom, 8, "gliden64")

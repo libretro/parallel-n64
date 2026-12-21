@@ -124,6 +124,10 @@ static struct retro_hw_render_context_negotiation_interface_vulkan hw_context_ne
  * frontend's D3D11 device rather than a Vulkan one */
 static bool vkr_on_d3d11 = false;
 static struct retro_hw_render_context_negotiation_interface_d3d11 d3d11_negotiation;
+#include <libretro_d3d12.h>
+/* or on its D3D12 device and queue */
+static bool vkr_on_d3d12 = false;
+static struct retro_hw_render_context_negotiation_interface_d3d12 d3d12_negotiation;
 #endif
 
 #if defined(HAVE_PARALLEL)
@@ -1847,6 +1851,17 @@ static void context_reset(void)
       reinit_gfx_plugin();
       return;
    }
+   if (vkr_on_d3d12 && (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan))
+   {
+      const struct retro_hw_render_interface_d3d12 *d3d = NULL;
+      if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &d3d) && d3d
+            && d3d->interface_type == RETRO_HW_RENDER_INTERFACE_D3D12)
+         gliden64_d3d12_set_interface(d3d);
+      if (gliden64_on_vulkan)
+         gliden64_upscaler_set_interface(NULL);
+      reinit_gfx_plugin();
+      return;
+   }
 #endif
    if (glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan)
    {
@@ -1945,9 +1960,10 @@ static void context_destroy(void)
 #endif
 
 #ifdef HAVE_GLIDEN64
-/* A frontend whose driver is D3D11 gets the Vulkan renderer on its device */
+/* A frontend whose driver is D3D11 or D3D12 gets the Vulkan renderer on
+ * its device */
 #ifdef HAVE_VKR_D3D
-#define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_D3D11)
+#define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_D3D11 || (preferred) == RETRO_HW_CONTEXT_D3D12)
 #else
 #define VKR_D3D_PREFERRED(preferred) 0
 #endif
@@ -2043,10 +2059,41 @@ static bool retro_init_vkr_d3d11(void)
    }
    return true;
 }
+
+/* And on D3D12 where the driver is that: version 2 asked for, where the
+ * frame is handed over with the fence its commands signal and nothing is
+ * copied or waited for to make that safe */
+static bool retro_init_vkr_d3d12(void)
+{
+   struct retro_hw_render_context_negotiation_interface probe;
+   unsigned preferred = RETRO_HW_CONTEXT_NONE;
+
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred)
+         || preferred != RETRO_HW_CONTEXT_D3D12)
+      return false;
+   hw_render.context_type    = RETRO_HW_CONTEXT_D3D12;
+   hw_render.version_major   = 12;
+   hw_render.version_minor   = 0;
+   hw_render.context_reset   = context_reset;
+   hw_render.context_destroy = context_destroy;
+   if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
+      return false;
+   probe.interface_type    = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12;
+   probe.interface_version = 0;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT, &probe)
+         && probe.interface_version >= 1)
+   {
+      d3d12_negotiation.interface_type = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12;
+      d3d12_negotiation.interface_version = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12_VERSION;
+      d3d12_negotiation.max_render_interface_version = RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2;
+      environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE, &d3d12_negotiation);
+   }
+   return true;
+}
 #endif
 
 /* The context GLideN64's renderer draws with, which Glide64, Rice and glN64
- * share: Vulkan, or D3D11 where the frontend's driver is that */
+ * share: Vulkan, or D3D11 or D3D12 where the frontend's driver is that */
 static bool retro_init_gliden64_vulkan(void)
 {
    struct retro_hw_render_context_negotiation_interface support;
@@ -2055,6 +2102,10 @@ static bool retro_init_gliden64_vulkan(void)
    if (vkr_on_d3d11)
       return true;
    gliden64_d3d11_set_interface(NULL);
+   vkr_on_d3d12 = retro_init_vkr_d3d12();
+   if (vkr_on_d3d12)
+      return true;
+   gliden64_d3d12_set_interface(NULL);
 #endif
    hw_render.context_type    = RETRO_HW_CONTEXT_VULKAN;
    hw_render.version_major   = VK_API_VERSION_1_1;

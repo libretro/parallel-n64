@@ -791,7 +791,7 @@ static void ext_inst(dxl_ctx *c, const uint32_t *w)
          d = result(c, w[2], n);
          for (k = 0; k < n; k++)
             d->r[k] = call1(c, DXIL_FN_UNARY_F, DXIL_OP_EXP,
-                  dxil_binop(m, DXIL_MUL, call1(c, DXIL_FN_UNARY_F, DXIL_OP_LOG, comp(&a, k)), comp(&b, k)));
+                  dxil_binop(m, DXIL_MUL | DXIL_FAST, call1(c, DXIL_FN_UNARY_F, DXIL_OP_LOG, comp(&a, k)), comp(&b, k)));
          return;
       case 37: /* FMin */
       case 40: /* FMax */
@@ -813,8 +813,9 @@ static void ext_inst(dxl_ctx *c, const uint32_t *w)
          t = *get(c, w[7]);
          d = result(c, w[2], n);
          for (k = 0; k < n; k++)
-            d->r[k] = dxil_binop(m, DXIL_ADD,
-                  dxil_binop(m, DXIL_MUL, dxil_binop(m, DXIL_SUB, comp(&b, k), comp(&a, k)), comp(&t, k)), comp(&a, k));
+            d->r[k] = dxil_binop(m, DXIL_ADD | DXIL_FAST,
+                  dxil_binop(m, DXIL_MUL | DXIL_FAST, dxil_binop(m, DXIL_SUB | DXIL_FAST, comp(&b, k), comp(&a, k)), comp(&t, k)),
+                  comp(&a, k));
          return;
       case 48: /* Step(edge, x): x >= edge */
          b = *get(c, w[6]);
@@ -973,10 +974,16 @@ static void translate(dxl_ctx *c)
             for (k = 0; k < n; k++)
                d->r[k] = dxil_binop(m, DXIL_SUB, op == 126 ? dxil_i32(m, 0) : dxil_f32(m, 0x80000000u), comp(&a, k));
             break;
-         case 128: case 129: binary(c, w, DXIL_ADD); break;
-         case 130: case 131: binary(c, w, DXIL_SUB); break;
-         case 132: case 133: binary(c, w, DXIL_MUL); break;
-         case 135: case 136: binary(c, w, DXIL_SDIV); break; /* (of floats, fdiv) */
+         /* (float arithmetic is not precise in SPIR-V unless it says so,
+          * and the renderers' never does: nor is it here) */
+         case 128: binary(c, w, DXIL_ADD); break;
+         case 129: binary(c, w, DXIL_ADD | DXIL_FAST); break;
+         case 130: binary(c, w, DXIL_SUB); break;
+         case 131: binary(c, w, DXIL_SUB | DXIL_FAST); break;
+         case 132: binary(c, w, DXIL_MUL); break;
+         case 133: binary(c, w, DXIL_MUL | DXIL_FAST); break;
+         case 135: binary(c, w, DXIL_SDIV); break;
+         case 136: binary(c, w, DXIL_SDIV | DXIL_FAST); break; /* (of floats, fdiv) */
          case 138: binary(c, w, DXIL_SREM); break;
          case 148: /* OpDot */
          {
@@ -1041,7 +1048,7 @@ static void translate(dxl_ctx *c)
             a = *get(c, w[3]);
             d = result(c, w[2], n);
             for (k = 0; k < n; k++)
-               d->r[k] = dxil_binop(m, DXIL_ADD,
+               d->r[k] = dxil_binop(m, DXIL_ADD | DXIL_FAST,
                      call1(c, DXIL_FN_UNARY_F, DXIL_OP_FABS, call1(c, DXIL_FN_UNARY_F, DXIL_OP_DERIV_COARSE_X, comp(&a, k))),
                      call1(c, DXIL_FN_UNARY_F, DXIL_OP_FABS, call1(c, DXIL_FN_UNARY_F, DXIL_OP_DERIV_COARSE_Y, comp(&a, k))));
             break;

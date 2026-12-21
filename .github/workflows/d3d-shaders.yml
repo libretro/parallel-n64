@@ -4,9 +4,11 @@
 # container is read back by dxbc-spirv, DXVK's DXBC front end, and its
 # SPIR-V passed through spirv-val; each DXIL container goes through
 # Microsoft's validator (DirectXShaderCompiler's dxv), module and
-# container parts. The container digest is held to DirectXShaderCompiler's.
-# Both tools are built once per pinned commit and cached. And the D3D11
-# renderer drawing what the Vulkan one draws (the d3d11 job).
+# container parts, and is read back by dxil-spirv, vkd3d-proton's DXIL
+# front end, in the same way. The container digest is held to
+# DirectXShaderCompiler's. The tools are built once per pinned commit and
+# cached. And the D3D11 and D3D12 renderers drawing what the Vulkan one
+# draws (the d3d11 and d3d12 jobs, tools/ci/d3d_renderers.py).
 name: D3D
 
 on:
@@ -20,6 +22,8 @@ permissions:
 env:
   DXBC_SPIRV_COMMIT: 2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f
   DXC_COMMIT: 9c9779de3d7a60f9ff6bf7e3fdc566dd32de8956
+  DXIL_SPIRV_COMMIT: 41dae24cdba6771ceede9d45dae1c8580c147ce4
+  WIN_FLAGS: platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ AR=x86_64-w64-mingw32-ar WITH_DYNAREC=x86_64
 
 jobs:
   shaders:
@@ -76,16 +80,37 @@ jobs:
           cp -L build/bin/dxv ../dxc-tools/bin/
           cp -L build/lib/libdxcompiler.so ../dxc-tools/lib/
 
+      - name: dxil-spirv (cached)
+        id: dxilspv
+        uses: actions/cache@v4
+        with:
+          path: dxil-spirv-tools
+          key: dxil-spirv-tools-${{ env.DXIL_SPIRV_COMMIT }}
+
+      - name: Build dxil-spirv
+        if: steps.dxilspv.outputs.cache-hit != 'true'
+        run: |
+          git init -q dxil-spirv
+          cd dxil-spirv
+          git fetch -q --depth 1 https://github.com/HansKristian-Work/dxil-spirv.git "$DXIL_SPIRV_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          ninja -C build -j"$(nproc)" dxil-spirv
+          mkdir -p ../dxil-spirv-tools
+          cp -L build/dxil-spirv build/libdxil-spirv-c-shared.so* ../dxil-spirv-tools/
+
       - name: Translate, read back and validate
         run: |
           make platform=unix -j"$(nproc)" test_dx_shaders
           DXBC_SPIRV_TOOLS="$PWD/dxbc-spirv-tools" DX_CHECK_DXBC=tools/ci/dxbc_check.sh \
-            DXC_TOOLS="$PWD/dxc-tools" DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_dx_shaders
+            DXC_TOOLS="$PWD/dxc-tools" DXIL_SPIRV_TOOLS="$PWD/dxil-spirv-tools" \
+            DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_dx_shaders
           make platform=unix check_gliden64_c89
 
   # The renderer on D3D11 draws what it draws on Vulkan: the Windows core
   # under lrhost_d3d11.exe (D3D11 through DXVK) and lrhost_vk.exe, both
-  # under Wine on lavapipe (tools/ci/d3d11_renderers.py). DXVK 2.5, as
+  # under Wine on lavapipe (tools/ci/d3d_renderers.py). DXVK 2.5, as
   # Ubuntu's Wine 9 lacks an extension later ones require; built once and
   # cached.
   d3d11:
@@ -94,7 +119,6 @@ jobs:
     timeout-minutes: 60
     env:
       DXVK_TAG: v2.5.3
-      WIN_FLAGS: platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ AR=x86_64-w64-mingw32-ar WITH_DYNAREC=x86_64
     steps:
       - uses: actions/checkout@v4
 
@@ -141,5 +165,62 @@ jobs:
           export DISPLAY=:99 WINEDEBUG=-all WINEDLLOVERRIDES="d3d11,dxgi=n" \
                  VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
           /usr/lib/wine/wine64 wineboot -i
-          python3 tools/ci/d3d11_renderers.py --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
+          python3 tools/ci/d3d_renderers.py --api 11 --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
             --d3d ./d3d/lrhost_d3d11.exe --wine /usr/lib/wine/wine64
+
+  # And on D3D12: the same core under lrhost_d3d12.exe, D3D12 through
+  # vkd3d-proton. 2.13, which Ubuntu's Wine 9 runs; built once and cached.
+  d3d12:
+    name: D3D12 renderer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VKD3D_TAG: v2.13
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64 mingw-w64-tools nasm wine64 xvfb mesa-vulkan-drivers libvulkan1 \
+            meson ninja-build glslang-tools python3 curl
+
+      - name: vkd3d-proton (cached)
+        id: vkd3d
+        uses: actions/cache@v4
+        with:
+          path: vkd3d-dlls
+          key: vkd3d-dlls-${{ env.VKD3D_TAG }}
+
+      - name: Build vkd3d-proton
+        if: steps.vkd3d.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "$VKD3D_TAG" https://github.com/HansKristian-Work/vkd3d-proton.git vkd3d
+          cd vkd3d
+          git submodule update -q --init --recursive --depth 1
+          meson setup --cross-file build-win64.txt --buildtype release -Denable_tests=false -Denable_extras=false build
+          ninja -C build -j"$(nproc)"
+          mkdir -p ../vkd3d-dlls
+          cp build/libs/d3d12/d3d12.dll build/libs/d3d12core/d3d12core.dll ../vkd3d-dlls/
+
+      - name: krom ROMs cache
+        uses: actions/cache@v4
+        with:
+          path: krom-roms
+          key: krom-roms-${{ hashFiles('tools/ci/parallel_rdp_regress.py') }}
+
+      - name: Build the Windows core and hosts
+        run: |
+          make -j"$(nproc)" $WIN_FLAGS
+          make $WIN_FLAGS EXE_EXT=.exe lrhost_vk.exe lrhost_d3d12.exe
+          mkdir -p d3d
+          cp lrhost_d3d12.exe vkd3d-dlls/d3d12.dll vkd3d-dlls/d3d12core.dll d3d/
+
+      - name: D3D12 against Vulkan
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 &
+          export DISPLAY=:99 WINEDEBUG=-all WINEDLLOVERRIDES="d3d12,d3d12core=n" \
+                 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json VKD3D_DEBUG=none VKD3D_SHADER_CACHE_PATH=0
+          /usr/lib/wine/wine64 wineboot -i
+          python3 tools/ci/d3d_renderers.py --api 12 --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
+            --d3d ./d3d/lrhost_d3d12.exe --wine /usr/lib/wine/wine64

@@ -64,6 +64,10 @@ enum
    DXIL_ADD = 0, DXIL_SUB = 1, DXIL_MUL = 2, DXIL_SDIV = 4, DXIL_SREM = 6, DXIL_ASHR = 9,
    DXIL_AND = 10, DXIL_OR = 11, DXIL_XOR = 12
 };
+/* Or'd into a float binary operator: not precise, as SPIR-V arithmetic
+ * with no NoContraction is not (LLVM's unsafe-algebra flag, which readers
+ * take for "fast"; none of the flags that assume no NaN or infinity) */
+#define DXIL_FAST 0x100u
 enum { DXIL_ZEXT = 1, DXIL_FPTOSI = 4, DXIL_SITOFP = 6, DXIL_BITCAST = 11 };
 enum
 {

@@ -770,18 +770,13 @@ static void write_metadata(dxil_module *m, int dry)
    f[0] = md_i32(m, 1);
    f[1] = md_i32(m, 0);
    version = md_node(m, f, 2);
-   md_named(m, "dx.version", version);
-   md_named(m, "dx.valver", version);
 
    f[0] = md_string(m, m->stage == 4 ? "ps" : "vs");
    f[1] = md_i32(m, 6);
    f[2] = md_i32(m, 0);
    model = md_node(m, f, 3);
-   md_named(m, "dx.shaderModel", model);
 
    resources = md_resources(m);
-   if (resources != MD_NULL)
-      md_named(m, "dx.resources", resources);
 
    sigs[0] = md_signature(m, 0);
    sigs[1] = md_signature(m, 1);
@@ -800,6 +795,15 @@ static void write_metadata(dxil_module *m, int dry)
       f[4] = md_node(m, p, 2);
    }
    entry = md_node(m, f, 5);
+
+   /* The named ones last, as DirectXShaderCompiler has them: readers that
+    * number every record of the block (dxil-spirv, so vkd3d-proton) then
+    * agree with LLVM's numbering, which leaves these out. */
+   md_named(m, "dx.version", version);
+   md_named(m, "dx.valver", version);
+   md_named(m, "dx.shaderModel", model);
+   if (resources != MD_NULL)
+      md_named(m, "dx.resources", resources);
    md_named(m, "dx.entryPoints", entry);
 
    if (!dry)
@@ -857,8 +861,10 @@ static void write_function(dxil_module *m)
       switch (code)
       {
          case DXIL_I_BINOP:
-            record(s, FUNC_BINOP, 3);
-            put_op(s, REL(w[0])); put_op(s, REL(w[1])); put_op(s, w[2]);
+            record(s, FUNC_BINOP, (w[2] & DXIL_FAST) ? 4 : 3);
+            put_op(s, REL(w[0])); put_op(s, REL(w[1])); put_op(s, w[2] & ~DXIL_FAST);
+            if (w[2] & DXIL_FAST)
+               put_op(s, 1); /* fast-math flags: unsafe algebra */
             next++;
             break;
          case DXIL_I_CAST:

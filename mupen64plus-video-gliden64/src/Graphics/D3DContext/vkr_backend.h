@@ -26,6 +26,15 @@ vkr_renderer *vkr_create_d3d11(const struct retro_hw_render_interface_d3d11 *d3d
  * libretro_d3d11.h version 2 asks. Nothing where there is none. */
 void vkr_d3d11_end_turn(void);
 
+/* The frontend's D3D12 device and queue (interface version 1 or 2); NULL
+ * where the device has no shader model 6.0. The cache of an earlier
+ * session lent, @cache_size bytes at @cache, for the call (NULL, 0:
+ * none): the states it drew with and its pipeline library. One of another
+ * GPU, driver or API, or a damaged one, is a miss.
+ * vkr_destroy_taking_cache hands it back. */
+vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d,
+      const vkr_shader_config *cfg, const void *cache, size_t cache_size);
+
 #ifdef __cplusplus
 }
 #endif

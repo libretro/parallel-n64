@@ -503,9 +503,12 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxbc.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx11_renderer.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxil.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dxil_writer.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx12_renderer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/vkr_dispatch.c
-CFLAGS        += -DHAVE_VKR_D3D
-CXXFLAGS      += -DHAVE_VKR_D3D
+CFLAGS        += -DHAVE_VKR_D3D -DHAVE_VKR_D3D12
+CXXFLAGS      += -DHAVE_VKR_D3D -DHAVE_VKR_D3D12
 INCFLAGS      += -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext
 endif
 ifneq ($(HAVE_PARALLEL),1)

@@ -35,10 +35,14 @@ const struct retro_hw_render_interface_vulkan *gliden64_vulkan_interface(void);
  * context_reset when the content runs on D3D11; NULL otherwise. */
 struct retro_hw_render_interface_d3d11;
 void gliden64_d3d11_set_interface(const struct retro_hw_render_interface_d3d11 *d3d);
+/* Or its D3D12 device and queue */
+struct retro_hw_render_interface_d3d12;
+void gliden64_d3d12_set_interface(const struct retro_hw_render_interface_d3d12 *d3d);
 
-/* The vkr_* renderer on the frontend's device, whichever API it is: the
- * Vulkan one's pipeline cache of an earlier session lent, as
- * vkr_create_lent takes it (D3D drivers keep their own). */
+/* The vkr_* renderer on the frontend's device, whichever API it is: its
+ * pipeline cache of an earlier session lent, as vkr_create_lent takes it
+ * (D3D12's is a pipeline library; D3D11 drivers keep their own). One made
+ * by another API is a miss. */
 struct vkr_renderer;
 struct vkr_shader_config;
 struct vkr_renderer *gliden64_renderer_create(const struct vkr_shader_config *cfg,
