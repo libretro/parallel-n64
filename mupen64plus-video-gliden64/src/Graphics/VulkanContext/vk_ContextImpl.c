@@ -795,7 +795,7 @@ static void create(vk_context *_c, const void *_pipelines, size_t _size)
 	cfg.noise_width = NOISE_TEX_WIDTH;
 	cfg.noise_height = NOISE_TEX_HEIGHT;
 	cfg.interlock = cfg.n64_depth_compare && gliden64_vulkan_has_interlock();
-	g_r = vkr_create_lent(gliden64_vulkan_interface(), &cfg, _pipelines, _size);
+	g_r = gliden64_renderer_create(&cfg, _pipelines, _size);
 	if (g_r != NULL) {
 		window_size();
 		/* its pipelines at load, with the rest; a device that cannot

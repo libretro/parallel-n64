@@ -12,6 +12,11 @@
 #include <rdp_worker.h>
 
 #include "vk_device.h"
+#ifdef HAVE_VKR_D3D
+/* beside the D3D backends: vkr_dispatch.c calls these */
+#define VKR_NAME(n) vkr_vk_##n
+#include "../D3DContext/vkr_names.h"
+#endif
 #include "vk_renderer.h"
 #define UPSCALER_SHADERS_MOTION_ONLY
 #include <upscaler_shaders.h>
@@ -250,6 +255,7 @@ typedef struct pipe_job
 
 struct vkr_readback
 {
+   uint8_t backend; /* first, zero: as the renderer's */
    VkBuffer buffer;
    VkDeviceMemory mem;
    void *map;
@@ -271,6 +277,7 @@ typedef struct pipe_state
 
 struct vkr_renderer
 {
+   uint8_t backend; /* first, zero: vkr_dispatch.c reads it (vkr_backend.h) */
    const struct retro_hw_render_interface_vulkan *vk;
    VkDevice device;
    VkPhysicalDeviceProperties props;

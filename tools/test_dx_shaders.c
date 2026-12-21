@@ -14,6 +14,7 @@
 #include "../mupen64plus-video-rice/src/RiceVkShaders.h"
 #include "../mupen64plus-video-gln64/src/gln64VkShaders.h"
 #include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/dx_shader.h"
+#include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/dx_quads.h"
 
 static spv_module  module_;
 static void       *scratch_;
@@ -269,6 +270,19 @@ int main(int argc, char **argv)
          char what[32];
          sprintf(what, "special %d bits %u", k, bits);
          words = vkr_write_special(&module_, &cfg, k, &count);
+         check(words, count, what);
+      }
+   }
+
+   /* the D3D renderers' own */
+   for (k = 0; k < DXQ_COUNT; k++)
+   {
+      unsigned samples;
+      for (samples = 1; samples <= (k == DXQ_FS_COLOR_RESOLVE ? 8u : 1u); samples <<= 1)
+      {
+         char what[48];
+         sprintf(what, "d3d quad shader %d, %u samples", k, samples);
+         words = dxq_write(&module_, k, samples, &count);
          check(words, count, what);
       }
    }

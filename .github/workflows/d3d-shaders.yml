@@ -1,10 +1,11 @@
-# The D3D renderers' shaders: every shader GLideN64, Glide64, Rice and
-# glN64 write as SPIR-V, translated to D3D11 DXBC by spv_dxbc.c
+# The D3D renderers. Their shaders: every shader GLideN64, Glide64, Rice
+# and glN64 write as SPIR-V, translated to D3D11 DXBC by spv_dxbc.c
 # (tools/test_dx_shaders.c), each container read back by dxbc-spirv,
-# DXVK's DXBC front end, and its SPIR-V passed through spirv-val. The
-# container digest is held to DirectXShaderCompiler's. dxbc-spirv's tools
-# are built once per pinned commit and cached.
-name: D3D shaders
+# DXVK's DXBC front end, and its SPIR-V passed through spirv-val; the
+# container digest held to DirectXShaderCompiler's; dxbc-spirv's tools
+# built once per pinned commit and cached. And the D3D11 renderer drawing
+# what the Vulkan one draws (the d3d11 job).
+name: D3D
 
 on:
   push:
@@ -52,3 +53,64 @@ jobs:
         run: |
           make platform=unix -j"$(nproc)" test_dx_shaders
           DXBC_SPIRV_TOOLS="$PWD/dxbc-spirv-tools" DX_CHECK_DXBC=tools/ci/dxbc_check.sh ./test_dx_shaders
+
+  # The renderer on D3D11 draws what it draws on Vulkan: the Windows core
+  # under lrhost_d3d11.exe (D3D11 through DXVK) and lrhost_vk.exe, both
+  # under Wine on lavapipe (tools/ci/d3d11_renderers.py). DXVK 2.5, as
+  # Ubuntu's Wine 9 lacks an extension later ones require; built once and
+  # cached.
+  d3d11:
+    name: D3D11 renderer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DXVK_TAG: v2.5.3
+      WIN_FLAGS: platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ AR=x86_64-w64-mingw32-ar WITH_DYNAREC=x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64 nasm wine64 xvfb mesa-vulkan-drivers libvulkan1 \
+            meson ninja-build glslang-tools python3 curl
+
+      - name: DXVK (cached)
+        id: dxvk
+        uses: actions/cache@v4
+        with:
+          path: dxvk-dlls
+          key: dxvk-dlls-${{ env.DXVK_TAG }}
+
+      - name: Build DXVK
+        if: steps.dxvk.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "$DXVK_TAG" https://github.com/doitsujin/dxvk.git dxvk
+          cd dxvk
+          git submodule update -q --init --depth 1
+          meson setup --cross-file build-win64.txt --buildtype release build
+          ninja -C build -j"$(nproc)" src/d3d11/d3d11.dll src/dxgi/dxgi.dll
+          mkdir -p ../dxvk-dlls
+          cp build/src/d3d11/d3d11.dll build/src/dxgi/dxgi.dll ../dxvk-dlls/
+
+      - name: krom ROMs cache
+        uses: actions/cache@v4
+        with:
+          path: krom-roms
+          key: krom-roms-${{ hashFiles('tools/ci/parallel_rdp_regress.py') }}
+
+      - name: Build the Windows core and hosts
+        run: |
+          make -j"$(nproc)" $WIN_FLAGS
+          make $WIN_FLAGS EXE_EXT=.exe lrhost_vk.exe lrhost_d3d11.exe
+          mkdir -p d3d
+          cp lrhost_d3d11.exe dxvk-dlls/d3d11.dll dxvk-dlls/dxgi.dll d3d/
+
+      - name: D3D11 against Vulkan
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 &
+          export DISPLAY=:99 WINEDEBUG=-all WINEDLLOVERRIDES="d3d11,dxgi=n" \
+                 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+          /usr/lib/wine/wine64 wineboot -i
+          python3 tools/ci/d3d11_renderers.py --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
+            --d3d ./d3d/lrhost_d3d11.exe --wine /usr/lib/wine/wine64

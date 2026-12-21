@@ -1146,7 +1146,7 @@ void gln64_vk_open(void)
    }
    /* the plugin's own start comes before the frontend's device: the
     * context's makes it */
-   if (!gliden64_vulkan_interface())
+   if (!gliden64_renderer_has_device())
       return;
    memset(&cfg, 0, sizeof(cfg));
    {
@@ -1170,7 +1170,7 @@ void gln64_vk_open(void)
       vk.game_bit = g64vk_cache_game_bit(stem, sizeof(VK_GAME_PREFIX) - 1 + 16);
    }
    g64vk_cache_open(&vk.cache, vk.cache_path, NULL, 0, VK_CACHE_VERSION, VK_RECORD_WORDS);
-   vk.r = vkr_create_lent(gliden64_vulkan_interface(), &cfg, vk.cache.pipelines, vk.cache.pipelines_size);
+   vk.r = gliden64_renderer_create(&cfg, vk.cache.pipelines, vk.cache.pipelines_size);
    if (!vk.r)
    {
       g64vk_cache_close(&vk.cache);

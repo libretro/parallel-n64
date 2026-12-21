@@ -1,0 +1,33 @@
+#ifndef VKR_BACKEND_H
+#define VKR_BACKEND_H
+
+/* The backends behind the vkr_* renderer. Each one's renderer and readback
+ * structures start with a byte saying which made them (Vulkan's is zero,
+ * as its calloc leaves it), for vkr_dispatch.c. C89. */
+
+#include "vk_renderer.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { VKR_BACKEND_VULKAN = 0, VKR_BACKEND_D3D11 = 1, VKR_BACKEND_D3D12 = 2 };
+
+struct retro_hw_render_interface_d3d11;
+struct retro_hw_render_interface_d3d12;
+
+/* The frontend's D3D11 device (interface version 1 or 2); NULL where it
+ * cannot draw the renderer's shaders. Interlock is not used. */
+vkr_renderer *vkr_create_d3d11(const struct retro_hw_render_interface_d3d11 *d3d,
+      const vkr_shader_config *cfg);
+
+/* The D3D11 renderer's turn with the frontend's context ends: before the
+ * core calls video_refresh and before it returns from retro_run, which
+ * libretro_d3d11.h version 2 asks. Nothing where there is none. */
+void vkr_d3d11_end_turn(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

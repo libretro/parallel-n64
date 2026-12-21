@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""The renderer on D3D11 draws what it draws on Vulkan.
+
+GLideN64, Glide64, Rice and glN64 all draw through the vkr_* renderer; on a
+frontend whose driver is D3D11 it runs on that device, its SPIR-V shaders
+translated to DXBC. The Windows core runs the same content under
+tools/lrhost_d3d11.exe and under lrhost_vk.exe (tools/lrhost.c built for
+Windows), and each presented frame must match the Vulkan one to within one
+step per channel, the first frame presented aside (what of the window
+nothing drew is cleared on D3D11, and left as it was on Vulkan). CI runs
+both under Wine, D3D11 through DXVK, both on
+Mesa's lavapipe.
+
+The content is gliden64_vulkan.py's: the combine modes' cartridge, the
+culling cartridge with frame buffer emulation, resizing, FXAA and gamma,
+the shadow map with MSAA and with N64 depth compare, and krom's ROMs. Each
+D3D11 run is checked with every combiner through the generic shader and
+with their own shaders, the krom ROMs through Glide64, Rice and glN64 too,
+and the D3D11 renderer also with its rings shrunk to go round many times
+(GLIDEN64_RING_BYTES), and under interface version 1, whose frame is left
+at pixel shader slot 0 with no lock or sync index. lrhost_d3d11 reports a
+renderer that holds the context's lock across video_refresh or a return
+from retro_run, or waits for a sync index with it: any such line fails.
+
+  d3d11_renderers.py --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d11.exe
+                     [--wine wine] [--roms krom-roms] [--quick]
+"""
+import argparse, os, shlex, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gliden64_ubershader as cart  # noqa: E402
+from gliden64_vulkan import culling_cartridge  # noqa: E402
+
+BASE = ["parallel-n64-rspplugin=hle", "parallel-n64-cpucore=cached_interpreter"]
+TOLERANCE = 1
+SMALL_RING = "65536"
+FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
+# glN64 presents nothing for display lists sent straight to the RDP (gl_renderers.py)
+PRESENTS_NOTHING = {"gln64"}
+D3D_MODES = (("own", {}), ("generic", {"GLIDEN64_VULKAN": "generic"}))
+
+
+def run(a, host, rom, tmp, name, frames, options, env_extra):
+    sysdir = os.path.join(tmp, "sys-" + os.path.basename(host))
+    dump = os.path.join(tmp, name)
+    os.makedirs(sysdir, exist_ok=True)
+    os.makedirs(dump, exist_ok=True)
+    env = dict(os.environ, LRHOST_SYSTEM_DIR=sysdir, LRHOST_DUMPDIR=dump,
+               LRHOST_DUMP_FROM="1", LRHOST_DUMP_TO=str(frames))
+    env.update(env_extra)
+    args = shlex.split(a.wine) + [host, a.core, rom, str(frames)] + BASE + list(options)
+    p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    out = p.stdout.decode("utf-8", "replace")
+    broken = [l for l in out.splitlines()
+              if "with the lock" in l or "without the lock" in l]
+    if p.returncode != 0 or broken:
+        sys.stdout.write(out[-2000:])
+        return None
+    frames_out = {}
+    for f in sorted(os.listdir(dump)):
+        if f.endswith(".raw"):
+            with open(os.path.join(dump, f), "rb") as h:
+                frames_out[f] = h.read()
+    return frames_out
+
+
+def worst(a, b):
+    if len(a) != len(b):
+        return 256
+    m = 0
+    for i in range(len(a)):
+        if i & 3 == 3:
+            continue
+        d = abs(a[i] - b[i])
+        if d > m:
+            m = d
+    return m
+
+
+def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True):
+    opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        vk = run(a, a.vk, rom, tmp, "vk", frames, opts, {})
+        if vk is None or (not vk and plugin not in PRESENTS_NOTHING):
+            print("FAILED: %s on Vulkan presented nothing" % name)
+            return 1
+        runs = list(modes)
+        if small:
+            runs.append(("rings", {"GLIDEN64_RING_BYTES": SMALL_RING}))
+        if v1:
+            runs.append(("v1", {"LRHOST_D3D11_VERSION": "1"}))
+        for label, env in runs:
+            d3d = run(a, a.d3d, rom, tmp, label, frames, opts, env)
+            if d3d is None:
+                print("%-12s %-8s %-8s FAILED" % (name, plugin, label))
+                failures += 1
+                continue
+            bad = abs(len(vk) - len(d3d))
+            top = 0
+            # (the first frame presented: what of the window nothing drew
+            # is cleared on D3D11 and left as it was on Vulkan)
+            for f in sorted(set(vk) & set(d3d))[1:]:
+                w = worst(vk[f], d3d[f])
+                top = max(top, w)
+                if w > TOLERANCE:
+                    bad += 1
+            print("%-12s %-8s %-8s %s (%d frames, worst channel %d)" % (name, plugin, label,
+                  "ok" if not bad else "DIFFERENT", len(vk), top))
+            failures += 1 if bad else 0
+    return failures
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--core", required=True)
+    ap.add_argument("--vk", required=True)
+    ap.add_argument("--d3d", required=True)
+    ap.add_argument("--wine", default="wine")
+    ap.add_argument("--roms", default="krom-roms")
+    ap.add_argument("--quick", action="store_true")
+    a = ap.parse_args()
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        rom = os.path.join(tmp, "combiners0.z64")
+        cart.cartridge(rom, 0)
+        failures += compare(a, "cart0", rom, 8, "gliden64")
+        rom = os.path.join(tmp, "culling.z64")
+        culling_cartridge(rom)
+        failures += compare(a, "culling", rom, 8, "gliden64")
+        failures += compare(a, "culling fb", rom, 8, "gliden64", FB)
+        if not a.quick:
+            culling_cartridge(rom, resize=True)
+            failures += compare(a, "resize", rom, 40, "gliden64",
+                                FB + ["parallel-n64-gliden64-EnableOverscan=Enabled",
+                                      "parallel-n64-gliden64-EnableNativeResFactor=2"], small=False, v1=False)
+            culling_cartridge(rom, gamma=True)
+            failures += compare(a, "fxaa gamma", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-FXAA=1"])
+        culling_cartridge(rom, shadow=True)
+        failures += compare(a, "shadow", rom, 8, "gliden64", FB)
+        failures += compare(a, "shadow ms", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-MultiSampling=4"],
+                            (("own", {}),), small=False, v1=False)
+        for fb in ("True", "False"):
+            failures += compare(a, "shadow z", rom, 8, "gliden64",
+                                ["parallel-n64-gliden64-EnableFBEmulation=" + fb,
+                                 "parallel-n64-gliden64-EnableN64DepthCompare=True"], (("own", {}),),
+                                small=False, v1=False)
+    for name in (cart.KROM[:1] if a.quick else cart.KROM):
+        rom = cart.fetch(a.roms, name)
+        failures += compare(a, name, rom, 20 if a.quick else 40, "gliden64", small=not a.quick, v1=not a.quick)
+        failures += compare(a, name + " fb", rom, 20, "gliden64", FB, (("own", {}),), small=False, v1=False)
+        for plugin in ("glide64", "rice", "gln64"):
+            failures += compare(a, name, rom, 20, plugin, (), (("own", {}),), small=False, v1=False)
+    print("%d failed" % failures)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

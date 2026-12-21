@@ -1004,8 +1004,8 @@ uint32_t vk_grSstWinOpen(void)
             VK_OLD_WORDS, G64VK_KEY_WORDS, &vk.before, &vk.before_count, &vk.before_pipelines,
             &vk.before_pipelines_size);
    vk.r = vk.cache.records
-      ? vkr_create_lent(gliden64_vulkan_interface(), &cfg, vk.cache.pipelines, vk.cache.pipelines_size)
-      : vkr_create_lent(gliden64_vulkan_interface(), &cfg, vk.before_pipelines, vk.before_pipelines_size);
+      ? gliden64_renderer_create(&cfg, vk.cache.pipelines, vk.cache.pipelines_size)
+      : gliden64_renderer_create(&cfg, vk.before_pipelines, vk.before_pipelines_size);
    free(vk.before_pipelines);
    vk.before_pipelines = NULL;
    vk.before_pipelines_size = 0;

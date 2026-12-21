@@ -495,6 +495,19 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_renderer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_device.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_upscaler.c
+# The same renderer on the frontend's D3D11 device: its SPIR-V as DXBC, and
+# the dispatch to whichever backend made the renderer
+ifeq ($(HAVE_VKR_D3D),1)
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxbc.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx11_renderer.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/vkr_dispatch.c
+CFLAGS        += -DHAVE_VKR_D3D
+CXXFLAGS      += -DHAVE_VKR_D3D
+INCFLAGS      += -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext
+endif
 ifneq ($(HAVE_PARALLEL),1)
 SOURCES_C     += $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/rdp_worker.c
 SOURCES_C     += $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/temporal_upscaler.c

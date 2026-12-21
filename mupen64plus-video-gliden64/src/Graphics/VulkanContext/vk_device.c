@@ -4,8 +4,13 @@
 #include <boolean.h>
 
 #include "vk_device.h"
+#include "vk_renderer.h"
+#ifdef HAVE_VKR_D3D
+#include "../D3DContext/vkr_backend.h"
+#endif
 
 static const struct retro_hw_render_interface_vulkan *g_interface;
+static const struct retro_hw_render_interface_d3d11 *g_d3d11;
 static int g_enabled;
 static int g_interlock;
 static int g_dynamic_blend;
@@ -14,6 +19,29 @@ static int g_depth_resolve;
 
 void gliden64_vulkan_set_interface(const struct retro_hw_render_interface_vulkan *vk) { g_interface = vk; }
 const struct retro_hw_render_interface_vulkan *gliden64_vulkan_interface(void) { return g_interface; }
+
+void gliden64_d3d11_set_interface(const struct retro_hw_render_interface_d3d11 *d3d) { g_d3d11 = d3d; }
+
+vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void *cache, size_t cache_size)
+{
+#ifdef HAVE_VKR_D3D
+   if (g_d3d11)
+      return vkr_create_d3d11(g_d3d11, cfg);
+#endif
+   return vkr_create_lent(g_interface, cfg, cache, cache_size);
+}
+
+int gliden64_renderer_has_device(void)
+{
+   return g_interface != NULL || g_d3d11 != NULL;
+}
+
+void gliden64_renderer_end_turn(void)
+{
+#ifdef HAVE_VKR_D3D
+   vkr_d3d11_end_turn();
+#endif
+}
 void gliden64_vulkan_enable(int on) { g_enabled = on; }
 int gliden64_vulkan_enabled(void) { return g_enabled; }
 int gliden64_vulkan_has_interlock(void) { return g_interlock; }

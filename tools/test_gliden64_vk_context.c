@@ -110,10 +110,10 @@ static vkr_shader_config createdCfg;
 static unsigned char createdCache[16];
 static size_t createdCacheSize;
 static const void *createdIface;
-vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *_vk, const vkr_shader_config *_cfg,
-	const void *_cache, size_t _size)
+/* the frontend's device as vk_device.c's gliden64_renderer_create takes it */
+vkr_renderer *gliden64_renderer_create(const vkr_shader_config *_cfg, const void *_cache, size_t _size)
 {
-	createdIface = _vk;
+	createdIface = gliden64_vulkan_interface();
 	createdCfg = *_cfg;
 	createdCacheSize = _cache != NULL ? _size : 0;
 	if (createdCacheSize != 0 && createdCacheSize <= sizeof(createdCache))

@@ -31,6 +31,26 @@ bool gliden64_vulkan_create_device2(struct retro_vulkan_context *context,
 void gliden64_vulkan_set_interface(const struct retro_hw_render_interface_vulkan *vk);
 const struct retro_hw_render_interface_vulkan *gliden64_vulkan_interface(void);
 
+/* The frontend's D3D11 device, set instead of the Vulkan one at each
+ * context_reset when the content runs on D3D11; NULL otherwise. */
+struct retro_hw_render_interface_d3d11;
+void gliden64_d3d11_set_interface(const struct retro_hw_render_interface_d3d11 *d3d);
+
+/* The vkr_* renderer on the frontend's device, whichever API it is: the
+ * Vulkan one's pipeline cache of an earlier session lent, as
+ * vkr_create_lent takes it (D3D drivers keep their own). */
+struct vkr_renderer;
+struct vkr_shader_config;
+struct vkr_renderer *gliden64_renderer_create(const struct vkr_shader_config *cfg,
+      const void *cache, size_t cache_size);
+
+/* The frontend has given a device, of either API */
+int gliden64_renderer_has_device(void);
+
+/* Before video_refresh and before retro_run returns: a D3D renderer gives
+ * the frontend's context back. Nothing on Vulkan. */
+void gliden64_renderer_end_turn(void);
+
 /* Nonzero when this is the backend the content runs on. */
 void gliden64_vulkan_enable(int on);
 int  gliden64_vulkan_enabled(void);
