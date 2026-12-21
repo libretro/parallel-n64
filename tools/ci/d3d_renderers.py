@@ -153,6 +153,7 @@ def main():
         culling_cartridge(rom)
         failures += compare(a, "culling", rom, 8, "gliden64")
         failures += compare(a, "culling fb", rom, 8, "gliden64", FB)
+        failures += compare(a, "culling", rom, 8, "gln64", (), (("own", {}),), small=False, v1=False)
         if not a.quick:
             culling_cartridge(rom, resize=True)
             failures += compare(a, "resize", rom, 40, "gliden64",

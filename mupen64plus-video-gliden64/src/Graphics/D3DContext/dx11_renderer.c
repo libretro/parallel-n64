@@ -1812,6 +1812,10 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
    frame_begin(r);
    if (!p)
       return 0;
+   /* GL's and Vulkan's both faces culled: no triangle is drawn. D3D has no
+    * such state. */
+   if (topology != VKR_TOPO_LINES && r->enable[VKR_CAP_CULL] && r->cull_mode == VKR_CULL_BOTH)
+      return 0;
    r->depth_ro = samples_depth_attachment(r);
    if (!bind_targets(r, 1))
       return 0;

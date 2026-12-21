@@ -50,7 +50,7 @@ def run(host, core, rom, tmp, name, frames, api, env_extra, options=()):
 
 def culling_cartridge(path, resize=False, shadow=False, gamma=False):
     """An F3D task, run by the HLE RSP: triangles of both windings, under each
-    cull mode. The other test content goes straight to the RDP and never culls.
+    cull mode, both faces culled among them. The other test content goes straight to the RDP and never culls.
     With resize the game's image changes width every few frames. With shadow
     the rows are depth tested at three depths and a texrect then reads the
     depth image, which a game named BEETLE draws as a shadow map through the
@@ -80,7 +80,9 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False):
     # counter-clockwise on the left half, clockwise on the right, one row per cull mode
     verts = b""
     tris = []
-    rows = [(0, (255, 0, 0), (0, 255, 0)), (0x2000, (0, 0, 255), (255, 255, 0)), (0x1000, (255, 0, 255), (0, 255, 255))]
+    # (the last row culls both faces: nothing of it is drawn)
+    rows = [(0, (255, 0, 0), (0, 255, 0)), (0x2000, (0, 0, 255), (255, 255, 0)), (0x1000, (255, 0, 255), (0, 255, 255)),
+            (0x3000, (255, 128, 0), (128, 0, 255))]
     for r, (cull, left, right) in enumerate(rows):
         y0 = 70 - 60 * r
         for c, colour in enumerate((left, right)):
