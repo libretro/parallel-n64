@@ -122,6 +122,21 @@ void dx_container_digest(uint8_t *container, size_t size)
    dx_put32(container + 16, state[3]);
 }
 
+int dx_blob_reserve(dx_blob *b, size_t bytes)
+{
+   uint8_t *d;
+   size_t   cap;
+   if (b->cap >= bytes)
+      return 0;
+   cap = bytes + bytes / 2 + 256;
+   d   = (uint8_t*)realloc(b->data, cap);
+   if (!d)
+      return -1;
+   b->data = d;
+   b->cap  = cap;
+   return 0;
+}
+
 void dx_blob_free(dx_blob *b)
 {
    free(b->data);

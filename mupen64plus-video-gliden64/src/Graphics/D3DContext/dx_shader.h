@@ -51,7 +51,17 @@ int dxbc_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
  * given @scratch, or minus the line of spv_parse.c; 0 for neither. */
 int dxbc_refused_at(const void *scratch);
 
+/* Room for bytes in all, what it holds kept. 0 on success. */
+int  dx_blob_reserve(dx_blob *b, size_t bytes);
 void dx_blob_free(dx_blob *b);
+
+/* The same SPIR-V as a D3D12 DXIL container (shader model 6.0, spv_dxil.c
+ * through dxil_writer.c). scratch: dxil_scratch_size() bytes. */
+size_t dxil_scratch_size(void);
+int dxil_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
+      const dx_bindings *b, dx_blob *out);
+/* as dxbc_refused_at, of spv_dxil.c */
+int dxil_refused_at(const void *scratch);
 
 #ifdef __cplusplus
 }

@@ -1,10 +1,12 @@
 # The D3D renderers. Their shaders: every shader GLideN64, Glide64, Rice
-# and glN64 write as SPIR-V, translated to D3D11 DXBC by spv_dxbc.c
-# (tools/test_dx_shaders.c), each container read back by dxbc-spirv,
-# DXVK's DXBC front end, and its SPIR-V passed through spirv-val; the
-# container digest held to DirectXShaderCompiler's; dxbc-spirv's tools
-# built once per pinned commit and cached. And the D3D11 renderer drawing
-# what the Vulkan one draws (the d3d11 job).
+# and glN64 write as SPIR-V, translated to D3D11 DXBC by spv_dxbc.c and
+# to D3D12 DXIL by spv_dxil.c (tools/test_dx_shaders.c). Each DXBC
+# container is read back by dxbc-spirv, DXVK's DXBC front end, and its
+# SPIR-V passed through spirv-val; each DXIL container goes through
+# Microsoft's validator (DirectXShaderCompiler's dxv), module and
+# container parts. The container digest is held to DirectXShaderCompiler's.
+# Both tools are built once per pinned commit and cached. And the D3D11
+# renderer drawing what the Vulkan one draws (the d3d11 job).
 name: D3D
 
 on:
@@ -17,17 +19,19 @@ permissions:
 
 env:
   DXBC_SPIRV_COMMIT: 2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f
+  DXC_COMMIT: 9c9779de3d7a60f9ff6bf7e3fdc566dd32de8956
 
 jobs:
-  dxbc:
-    name: SPIR-V to DXBC
+  shaders:
+    name: SPIR-V to DXBC and DXIL
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # (the validator's first build is most of an hour; cached after)
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
       - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q spirv-tools meson ninja-build
+        run: sudo apt-get update -q && sudo apt-get install -y -q spirv-tools meson ninja-build cmake
 
       - name: dxbc-spirv tools (cached)
         id: cache
@@ -49,10 +53,35 @@ jobs:
           mkdir -p ../dxbc-spirv-tools
           cp build/tools/dxbc_compiler build/tools/dxbc_disasm ../dxbc-spirv-tools/
 
-      - name: Translate and read back
+      - name: DXIL validator (cached)
+        id: dxc
+        uses: actions/cache@v4
+        with:
+          path: dxc-tools
+          key: dxc-tools-${{ env.DXC_COMMIT }}
+
+      - name: Build the DXIL validator
+        if: steps.dxc.outputs.cache-hit != 'true'
+        run: |
+          git init -q dxc
+          cd dxc
+          git fetch -q --depth 1 https://github.com/microsoft/DirectXShaderCompiler.git "$DXC_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1
+          cmake -S . -B build -G Ninja -C cmake/caches/PredefinedParams.cmake -DCMAKE_BUILD_TYPE=Release \
+            -DENABLE_SPIRV_CODEGEN=OFF -DHLSL_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_TESTS=OFF \
+            -DCLANG_INCLUDE_TESTS=OFF -DSPIRV_SKIP_TESTS=ON
+          ninja -C build -j"$(nproc)" dxv
+          mkdir -p ../dxc-tools/bin ../dxc-tools/lib
+          cp -L build/bin/dxv ../dxc-tools/bin/
+          cp -L build/lib/libdxcompiler.so ../dxc-tools/lib/
+
+      - name: Translate, read back and validate
         run: |
           make platform=unix -j"$(nproc)" test_dx_shaders
-          DXBC_SPIRV_TOOLS="$PWD/dxbc-spirv-tools" DX_CHECK_DXBC=tools/ci/dxbc_check.sh ./test_dx_shaders
+          DXBC_SPIRV_TOOLS="$PWD/dxbc-spirv-tools" DX_CHECK_DXBC=tools/ci/dxbc_check.sh \
+            DXC_TOOLS="$PWD/dxc-tools" DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_dx_shaders
+          make platform=unix check_gliden64_c89
 
   # The renderer on D3D11 draws what it draws on Vulkan: the Windows core
   # under lrhost_d3d11.exe (D3D11 through DXVK) and lrhost_vk.exe, both

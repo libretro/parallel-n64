@@ -1,9 +1,11 @@
-/* Every shader the renderers write, as D3D11 DXBC: what test_gliden64_spirv
- * checks as SPIR-V goes through spv_dxbc.c, and each container is checked
- * by a DXBC reader (DX_CHECK_DXBC, a command given the file's name:
- * tools/ci/dxbc_check.sh: dxbc-spirv, then spirv-val). Interlock is left out:
- * the D3D renderers do not use it. The container digest is held to
- * DirectXShaderCompiler's. C89. */
+/* Every shader the renderers write, as D3D11 DXBC and as D3D12 DXIL: what
+ * test_gliden64_spirv checks as SPIR-V goes through spv_dxbc.c and
+ * spv_dxil.c. Each DXBC container is checked by a DXBC reader
+ * (DX_CHECK_DXBC, a command given the file's name: tools/ci/dxbc_check.sh,
+ * dxbc-spirv then spirv-val), each DXIL container by Microsoft's validator
+ * (DX_CHECK_DXIL: tools/ci/dxil_check.sh, DirectXShaderCompiler's dxv).
+ * Interlock is left out: the D3D renderers do not use it. The container
+ * digest is held to DirectXShaderCompiler's. C89. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,15 +19,44 @@
 #include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/dx_quads.h"
 
 static spv_module  module_;
-static void       *scratch_;
+static void       *scratch_, *dxil_scratch_;
 static dx_blob     blob_;
 static dx_bindings bind_;
 static unsigned    checked, failures;
-static const char *check_cmd;
+static const char *check_cmd, *check_dxil_cmd;
+
+/* a container written to @file and read by @cmd; 0 when it passes */
+static int read_back(const char *cmd, const char *file, const dx_blob *blob, const char *what,
+      const uint32_t *words, unsigned count)
+{
+   char line[512];
+   FILE *f = fopen(file, "wb");
+   if (!f)
+   {
+      printf("FAIL cannot write\n");
+      return 1;
+   }
+   fwrite(blob->data, 1, blob->size, f);
+   fclose(f);
+   sprintf(line, "%s %s", cmd, file);
+   if (system(line) == 0)
+      return 0;
+   printf("FAIL %s (%s)\n", what, file);
+   sprintf(line, "cp %s dx_failed_%u_%s", file, failures + 1, file);
+   if (failures < 8 && system(line) != 0)
+      printf("could not keep it\n");
+   f = fopen("dx_failed.spv", "wb");
+   if (f)
+   {
+      fwrite(words, 4, count, f);
+      fclose(f);
+   }
+   return 1;
+}
 
 static void check(const uint32_t *words, unsigned count, const char *what)
 {
-   FILE *f;
+   int bad = 0;
    checked++;
    if (!words)
    {
@@ -35,44 +66,27 @@ static void check(const uint32_t *words, unsigned count, const char *what)
    }
    if (dxbc_from_spirv(scratch_, words, count, &bind_, &blob_))
    {
-      printf("FAIL %s: not translated (refused at line %d)\n", what, dxbc_refused_at(scratch_));
-      failures++;
-      f = fopen("dx_failed.spv", "wb");
+      printf("FAIL %s: not translated to DXBC (refused at line %d)\n", what, dxbc_refused_at(scratch_));
+      bad = 1;
+   }
+   else if (check_cmd)
+      bad = read_back(check_cmd, "dx_check.dxbc", &blob_, what, words, count);
+   if (dxil_from_spirv(dxil_scratch_, words, count, &bind_, &blob_))
+   {
+      printf("FAIL %s: not translated to DXIL (refused at line %d)\n", what, dxil_refused_at(dxil_scratch_));
+      bad = 1;
+   }
+   else if (check_dxil_cmd)
+      bad |= read_back(check_dxil_cmd, "dx_check.dxil", &blob_, what, words, count);
+   if (bad)
+   {
+      FILE *f = fopen("dx_failed.spv", "wb");
       if (f)
       {
          fwrite(words, 4, count, f);
          fclose(f);
       }
-      return;
-   }
-   if (!check_cmd)
-      return;
-   f = fopen("dx_check.dxbc", "wb");
-   if (!f)
-   {
-      printf("FAIL cannot write\n");
       failures++;
-      return;
-   }
-   fwrite(blob_.data, 1, blob_.size, f);
-   fclose(f);
-   {
-      char cmd[512];
-      sprintf(cmd, "%s dx_check.dxbc", check_cmd);
-      if (system(cmd) != 0)
-      {
-         printf("FAIL %s\n", what);
-         failures++;
-         sprintf(cmd, "cp dx_check.dxbc dx_failed_%u.dxbc", failures);
-         if (failures < 8 && system(cmd) != 0)
-            printf("could not keep it\n");
-         f = fopen("dx_failed.spv", "wb");
-         if (f)
-         {
-            fwrite(words, 4, count, f);
-            fclose(f);
-         }
-      }
    }
 }
 
@@ -133,10 +147,12 @@ int main(int argc, char **argv)
    if (!digest_ok())
       return 1;
    check_cmd = getenv("DX_CHECK_DXBC");
+   check_dxil_cmd = getenv("DX_CHECK_DXIL");
    if (!spv_init(&module_))
       return 1;
    scratch_ = malloc(dxbc_scratch_size());
-   if (!scratch_)
+   dxil_scratch_ = malloc(dxil_scratch_size());
+   if (!scratch_ || !dxil_scratch_)
       return 1;
 
    memset(&bind_, DX_NONE, sizeof(bind_));
@@ -290,12 +306,15 @@ int main(int argc, char **argv)
    spv_free(&module_);
    dx_blob_free(&blob_);
    free(scratch_);
+   free(dxil_scratch_);
    remove("dx_check.dxbc");
+   remove("dx_check.dxil");
    if (failures)
    {
       printf("dx shaders: %u of %u failed\n", failures, checked);
       return 1;
    }
-   printf("dx shaders: %u DXBC containers ok%s\n", checked, check_cmd ? "" : " (translated, not read back)");
+   printf("dx shaders: %u translated to DXBC (%s) and DXIL (%s)\n", checked,
+         check_cmd ? "read back" : "not read back", check_dxil_cmd ? "validated" : "not validated");
    return 0;
 }
