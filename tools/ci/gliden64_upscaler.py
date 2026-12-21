@@ -40,9 +40,15 @@ A request no whole factor of the N64's frame fits (900 to 1100 wide: 640
 is too small, 1280 too large) must leave the frames as they are without
 one, and without inputs.
 
+The renderer's D3D12 backend draws the same inputs for a D3D12 frontend's
+upscaler: --d3d12 runs all of it but the validation layer's part with the
+Windows core under tools/lrhost_d3d12.exe (--wine: what runs it; CI has
+vkd3d-proton on lavapipe under it).
+
   gliden64_upscaler.py --core parallel_n64_libretro.so --vk ./lrhost_vk
+  gliden64_upscaler.py --core parallel_n64_libretro.dll --d3d12 lrhost_d3d12.exe [--wine wine]
 """
-import argparse, os, re, struct, subprocess, sys, tempfile
+import argparse, os, re, shlex, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gliden64_hle_dl as hle  # noqa: E402
@@ -111,21 +117,29 @@ def cartridge(path, moving, vi=None):
         hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas, vi=vi)
 
 
+WINE = []
+# as d3d_renderers.py runs the D3D12 backend: no pipeline left out while it
+# is built, and none built but those drawn with
+D3D12_ENV = {"PARALLEL_RDP_TEST_WAIT_PIPELINES": "1", "GLIDEN64_D3D12_NO_PREWARM": "1"}
+ENV = {}
+
+
 def run(host, core, rom, tmp, request, fb_emulation, validate=False):
     dump = tempfile.mkdtemp(dir=tmp)
     log = os.path.join(dump, "upscaler.log")
     env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
                LRHOST_DUMP_FROM=str(FIRST - 1), LRHOST_DUMP_TO=str(LAST), LRHOST_DUMP_EVERY="1",
                LRHOST_UPSCALER=request, LRHOST_UPSCALER_LOG=log, GLIDEN64_VULKAN_STRICT="1")
+    env.update(ENV)
     if validate:
         env.update(VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation",
                    VK_LAYER_ENABLES="VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT",
                    VK_KHRONOS_VALIDATION_DEBUG_ACTION="VK_DBG_LAYER_ACTION_LOG_MSG",
                    VK_KHRONOS_VALIDATION_REPORT_FLAGS="error,warn")
-    p = subprocess.run([host, core, rom, str(FRAMES)] + hle.OPTIONS +
+    p = subprocess.run(WINE + [host, core, rom, str(FRAMES)] + hle.OPTIONS +
                        ["parallel-n64-gliden64-API=vulkan", "parallel-n64-gfxplugin=gliden64",
                         "parallel-n64-gliden64-EnableFBEmulation=" + ("True" if fb_emulation else "False")],
-                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600 if WINE else 120)
     if p.returncode != 0:
         sys.stdout.write(p.stdout.decode("utf-8", "replace")[-2000:])
         raise RuntimeError("exit %d" % p.returncode)
@@ -183,9 +197,16 @@ def jitter_drawn(dump, log):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
-    ap.add_argument("--vk", required=True)
+    ap.add_argument("--vk")
+    ap.add_argument("--d3d12")
+    ap.add_argument("--wine", default="wine")
     a = ap.parse_args()
-    core, host = os.path.abspath(a.core), os.path.abspath(a.vk)
+    if bool(a.vk) == bool(a.d3d12):
+        ap.error("one of --vk and --d3d12")
+    core, host = os.path.abspath(a.core), os.path.abspath(a.vk or a.d3d12)
+    if a.d3d12:
+        WINE.extend(shlex.split(a.wine))
+        ENV.update(D3D12_ENV)
     failures = 0
 
     def report(what, error):
@@ -209,7 +230,9 @@ def main():
             dump, log = run(host, core, moving, tmp, "640,480", fb)
             failures += report("%s: motion vectors" % mode, checker(dump, log, "--moving"))
 
-        if have_validation():
+        if a.d3d12:
+            pass
+        elif have_validation():
             for fb in (False, True):
                 dump, log, found = run(host, core, moving, tmp, "640,480", fb, validate=True)
                 frames = upscaler_check.read_log(log)

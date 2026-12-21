@@ -11,7 +11,15 @@
  * frames written as NNNN.raw (RGBA, rows top-down) with NNNN.raw.size, as
  * lrhost_vk writes them, so the two can be compared frame for frame.
  * LRHOST_HASHLOG: a hash of each frame. LRHOST_SYSTEM_DIR: the system,
- * save and assets folder. C89. */
+ * save and assets folder.
+ *
+ * LRHOST_UPSCALER=W,H[,minW,minH,maxW,maxH[,outW,outH]] offers a temporal
+ * upscaler (RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE) asking for
+ * frames of that size. LRHOST_UPSCALER_LOG then has a line a frame with
+ * what the core handed over, and the dumps the frame's motion vectors,
+ * depth and translucency mask beside it (NNNN.mv.raw, NNNN.depth.raw,
+ * NNNN.mask.raw), both as lrhost_vk writes them: tools/ci/upscaler_check.py
+ * reads either host's. C89. */
 #define COBJMACROS
 #define CINTERFACE
 #include <windows.h>
@@ -54,6 +62,75 @@ static ID3D12Resource *staging;
 static unsigned staging_w, staging_h;
 static uint8_t *staging_map;
 static uint8_t *frame;
+
+/* the temporal upscaler offered */
+static struct retro_hw_render_upscaler_interface up_iface;
+static struct retro_hw_upscaler_request up_req;
+static struct retro_hw_upscaler_inputs up_inputs;
+static int up_on, up_ready, up_announced, up_have_inputs;
+static long up_frames;
+static uint8_t *up_pixels;
+
+static bool up_get_request(void *h, struct retro_hw_upscaler_request *r)
+{
+   (void)h;
+   *r = up_req;
+   return true;
+}
+
+static void up_set_inputs(void *h, const struct retro_hw_upscaler_inputs *in)
+{
+   (void)h;
+   up_have_inputs = in != NULL;
+   if (in)
+      up_inputs = *in;
+}
+
+static void up_init(void)
+{
+   unsigned v[8];
+   const char *e = getenv("LRHOST_UPSCALER");
+   int n;
+   memset(v, 0, sizeof(v));
+   if (!e)
+      return;
+   n = sscanf(e, "%u,%u,%u,%u,%u,%u,%u,%u", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+   if (n < 2)
+      return;
+   if (n < 6)
+   {
+      v[2] = v[0] / 4; v[3] = v[1] / 4;
+      v[4] = v[0] * 2; v[5] = v[1] * 2;
+   }
+   if (n < 8)
+   {
+      v[6] = v[0] * 2; v[7] = v[1] * 2;
+   }
+   up_req.render_width = v[0]; up_req.render_height = v[1];
+   up_req.min_render_width = v[2]; up_req.min_render_height = v[3];
+   up_req.max_render_width = v[4]; up_req.max_render_height = v[5];
+   up_req.output_width = v[6]; up_req.output_height = v[7];
+   up_iface.interface_version = RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION;
+   up_iface.handle = &up_iface;
+   up_iface.get_request = up_get_request;
+   up_iface.set_inputs = up_set_inputs;
+   up_on = 1;
+}
+
+/* a DXGI format as the VkFormat lrhost_vk's log has for it */
+static unsigned up_log_format(unsigned dxgi)
+{
+   switch (dxgi)
+   {
+      case DXGI_FORMAT_R16G16_FLOAT: return 83;  /* VK_FORMAT_R16G16_SFLOAT */
+      case DXGI_FORMAT_R32G32_FLOAT: return 103; /* VK_FORMAT_R32G32_SFLOAT */
+      case DXGI_FORMAT_D32_FLOAT:    return 126; /* VK_FORMAT_D32_SFLOAT */
+      case DXGI_FORMAT_D16_UNORM:    return 124; /* VK_FORMAT_D16_UNORM */
+      case DXGI_FORMAT_R8_UNORM:     return 9;   /* VK_FORMAT_R8_UNORM */
+      default: break;
+   }
+   return 0;
+}
 
 static const char *opt(const char *key)
 {
@@ -193,6 +270,17 @@ static bool env_cb(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
          *(unsigned*)data = 2;
          return true;
+      case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE:
+         if (!up_on)
+            return false;
+         /* before there is a context: a frontend readies its upscaler */
+         if (!up_ready)
+         {
+            up_announced++;
+            return false;
+         }
+         *(const struct retro_hw_render_upscaler_interface**)data = &up_iface;
+         return true;
       default:
          break;
    }
@@ -210,61 +298,74 @@ static void host_wait(void)
    }
 }
 
-/* the frame handed over, copied back as RGBA rows: the texture is in
- * required_state once the core's fence has the value, as a frontend that
- * reads it on its own queue would wait */
-static const uint8_t *read_frame(unsigned w, unsigned h)
+/* Room to copy an image of @w x @h, four bytes a pixel at most, back */
+static int staging_for(unsigned w, unsigned h)
+{
+   const unsigned pitch = (w * 4 + 255u) & ~255u;
+   D3D12_HEAP_PROPERTIES hp;
+   D3D12_RESOURCE_DESC d;
+   void *map = NULL;
+   if (staging && staging_w >= w && staging_h >= h)
+      return 1;
+   if (staging)
+      ID3D12Resource_Release(staging);
+   memset(&hp, 0, sizeof(hp));
+   hp.Type = D3D12_HEAP_TYPE_READBACK;
+   memset(&d, 0, sizeof(d));
+   d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   d.Width = (UINT64)pitch * h;
+   d.Height = 1;
+   d.DepthOrArraySize = 1;
+   d.MipLevels = 1;
+   d.SampleDesc.Count = 1;
+   d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   if (FAILED(ID3D12Device_CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &d,
+               D3D12_RESOURCE_STATE_COPY_DEST, NULL, &iid_resource, (void**)&staging))
+         || FAILED(ID3D12Resource_Map(staging, 0, NULL, &map)))
+   {
+      staging = NULL;
+      return 0;
+   }
+   staging_map = (uint8_t*)map;
+   staging_w = w;
+   staging_h = h;
+   free(frame);
+   free(up_pixels);
+   frame = (uint8_t*)malloc((size_t)w * h * 4);
+   up_pixels = (uint8_t*)malloc((size_t)w * h * 4);
+   return frame && up_pixels;
+}
+
+/* @from's texels as rows of @bytes a pixel in @out. It is in @state, and
+ * is again after: a texture in D3D12_RESOURCE_STATE_COPY_SOURCE is read
+ * as it is. */
+static void copy_back(ID3D12Resource *from_res, unsigned state, DXGI_FORMAT format, unsigned bytes,
+      unsigned w, unsigned h, uint8_t *out)
 {
    D3D12_TEXTURE_COPY_LOCATION from, to;
+   D3D12_RESOURCE_BARRIER b;
    D3D12_BOX box;
    ID3D12CommandList *lists[1];
    const unsigned pitch = (w * 4 + 255u) & ~255u;
    unsigned y;
 
-   if (!handed || !handed_new)
-      return NULL;
-   handed_new = 0;
-   if (!staging || staging_w < w || staging_h < h)
-   {
-      D3D12_HEAP_PROPERTIES hp;
-      D3D12_RESOURCE_DESC d;
-      void *map = NULL;
-      if (staging)
-         ID3D12Resource_Release(staging);
-      memset(&hp, 0, sizeof(hp));
-      hp.Type = D3D12_HEAP_TYPE_READBACK;
-      memset(&d, 0, sizeof(d));
-      d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-      d.Width = (UINT64)pitch * h;
-      d.Height = 1;
-      d.DepthOrArraySize = 1;
-      d.MipLevels = 1;
-      d.SampleDesc.Count = 1;
-      d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-      if (FAILED(ID3D12Device_CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &d,
-                  D3D12_RESOURCE_STATE_COPY_DEST, NULL, &iid_resource, (void**)&staging))
-            || FAILED(ID3D12Resource_Map(staging, 0, NULL, &map)))
-      {
-         staging = NULL;
-         return NULL;
-      }
-      staging_map = (uint8_t*)map;
-      staging_w = w;
-      staging_h = h;
-      free(frame);
-      frame = (uint8_t*)malloc((size_t)w * h * 4);
-   }
-   if (handed_fence)
-      ID3D12CommandQueue_Wait(queue, handed_fence, handed_value);
    ID3D12CommandAllocator_Reset(allocator);
    ID3D12GraphicsCommandList_Reset(list, allocator, NULL);
+   memset(&b, 0, sizeof(b));
+   b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+   b.Transition.pResource = from_res;
+   b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+   b.Transition.StateBefore = (D3D12_RESOURCE_STATES)state;
+   b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+   if (state != D3D12_RESOURCE_STATE_COPY_SOURCE)
+      ID3D12GraphicsCommandList_ResourceBarrier(list, 1, &b);
    memset(&from, 0, sizeof(from));
    memset(&to, 0, sizeof(to));
-   from.pResource = handed;
+   from.pResource = from_res;
    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
    to.pResource = staging;
    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-   to.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+   to.PlacedFootprint.Footprint.Format = format;
    to.PlacedFootprint.Footprint.Width = w;
    to.PlacedFootprint.Footprint.Height = h;
    to.PlacedFootprint.Footprint.Depth = 1;
@@ -274,20 +375,108 @@ static const uint8_t *read_frame(unsigned w, unsigned h)
    box.bottom = h;
    box.back = 1;
    ID3D12GraphicsCommandList_CopyTextureRegion(list, &to, 0, 0, 0, &from, &box);
+   if (state != D3D12_RESOURCE_STATE_COPY_SOURCE)
+   {
+      b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+      b.Transition.StateAfter = (D3D12_RESOURCE_STATES)state;
+      ID3D12GraphicsCommandList_ResourceBarrier(list, 1, &b);
+   }
    ID3D12GraphicsCommandList_Close(list);
    lists[0] = (ID3D12CommandList*)list;
    ID3D12CommandQueue_ExecuteCommandLists(queue, 1, lists);
    host_wait();
    for (y = 0; y < h; y++)
-      memcpy(frame + (size_t)y * w * 4, staging_map + (size_t)y * pitch, (size_t)w * 4);
+      memcpy(out + (size_t)y * w * bytes, staging_map + (size_t)y * pitch, (size_t)w * bytes);
+}
+
+/* the frame handed over, copied back as RGBA rows: the texture is in
+ * required_state once the core's fence has the value, as a frontend that
+ * reads it on its own queue would wait */
+static const uint8_t *read_frame(unsigned w, unsigned h)
+{
+   if (!handed || !handed_new)
+      return NULL;
+   handed_new = 0;
+   if (!staging_for(w, h))
+      return NULL;
+   if (handed_fence)
+      ID3D12CommandQueue_Wait(queue, handed_fence, handed_value);
+   copy_back(handed, D3D12_RESOURCE_STATE_COPY_SOURCE, DXGI_FORMAT_R8G8B8A8_UNORM, 4, w, h, frame);
    return frame;
+}
+
+/* What the frame brought the upscaler: a line of the log, and in the
+ * frames dumped its three images, each read from the state the core says
+ * it is in. @n: the frame's number, were it presented. */
+static void up_frame(long n, unsigned w, unsigned h)
+{
+   static FILE *ul;
+   if (!ul && getenv("LRHOST_UPSCALER_LOG"))
+      ul = fopen(getenv("LRHOST_UPSCALER_LOG"), "w");
+   if (ul)
+   {
+      if (up_have_inputs)
+         fprintf(ul, "%ld %ux%u jitter %.6f %.6f flags %u mv %ux%u fmt %u depth %ux%u fmt %u mask %ux%u fmt %u\n",
+               n, w, h, up_inputs.jitter_x, up_inputs.jitter_y, up_inputs.flags,
+               up_inputs.motion_vectors.width, up_inputs.motion_vectors.height,
+               up_log_format(up_inputs.motion_vectors.format),
+               up_inputs.depth.width, up_inputs.depth.height, up_log_format(up_inputs.depth.format),
+               up_inputs.transparency_mask.width, up_inputs.transparency_mask.height,
+               up_log_format(up_inputs.transparency_mask.format));
+      else
+         fprintf(ul, "%ld %ux%u none\n", n, w, h);
+      fflush(ul);
+   }
+   if (!up_have_inputs)
+      return;
+   up_frames++;
+   if (getenv("LRHOST_DUMPDIR") && n >= dump_from && n <= dump_to && (n - dump_from) % dump_every == 0)
+   {
+      static const char *names[3] = { "mv", "depth", "mask" };
+      const struct retro_hw_upscaler_image *imgs[3];
+      unsigned k;
+      imgs[0] = &up_inputs.motion_vectors;
+      imgs[1] = &up_inputs.depth;
+      imgs[2] = &up_inputs.transparency_mask;
+      for (k = 0; k < 3; k++)
+      {
+         const struct retro_hw_upscaler_image *img = imgs[k];
+         DXGI_FORMAT format = (DXGI_FORMAT)img->format;
+         unsigned bytes = 4;
+         char fn[512];
+         FILE *df;
+         if (!img->image || !staging_for(img->width, img->height))
+            continue;
+         if (format == DXGI_FORMAT_D32_FLOAT)
+            format = DXGI_FORMAT_R32_FLOAT;
+         else if (format == DXGI_FORMAT_R8_UNORM)
+            bytes = 1;
+         else if (format != DXGI_FORMAT_R16G16_FLOAT)
+            continue;
+         copy_back((ID3D12Resource*)(uintptr_t)img->image, img->state, format, bytes, img->width, img->height, up_pixels);
+         sprintf(fn, "%s/%04ld.%s.raw", getenv("LRHOST_DUMPDIR"), n, names[k]);
+         df = fopen(fn, "wb");
+         if (df)
+         {
+            fwrite(up_pixels, 1, (size_t)img->width * img->height * bytes, df);
+            fclose(df);
+         }
+      }
+   }
 }
 
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
    const uint8_t *p;
    (void)pitch;
-   if (data != RETRO_HW_FRAME_BUFFER_VALID || !(p = read_frame(w, h)))
+   p = data == RETRO_HW_FRAME_BUFFER_VALID ? read_frame(w, h) : NULL;
+   if (up_on)
+   {
+      /* (after the frame was read: the core's fence has its value) */
+      up_frame(frames_presented + 1, w, h);
+      up_have_inputs = 0;
+   }
+   if (!p)
    {
       frames_duped++;
       return;
@@ -382,6 +571,7 @@ int main(int argc, char **argv)
    if (getenv("LRHOST_DUMP_EVERY")) dump_every = atol(getenv("LRHOST_DUMP_EVERY"));
    if (dump_every < 1) dump_every = 1;
    if (getenv("LRHOST_SYSTEM_DIR")) system_dir = getenv("LRHOST_SYSTEM_DIR");
+   up_init();
    if (getenv("LRHOST_D3D12_VERSION")) offer = (unsigned)atoi(getenv("LRHOST_D3D12_VERSION"));
    CreateDirectoryA(system_dir, NULL);
 
@@ -463,6 +653,7 @@ int main(int argc, char **argv)
    iface.get_sync_index_mask = get_sync_index_mask;
    iface.wait_sync_index = wait_sync_index;
    iface.set_texture_fenced = set_texture_fenced;
+   up_ready = 1;
    if (hw.context_reset)
       hw.context_reset();
 
@@ -473,6 +664,8 @@ int main(int argc, char **argv)
    }
    printf("frames: %ld presented, %ld duped (interface version %u)\n", frames_presented, frames_duped,
          iface.interface_version);
+   if (up_on)
+      printf("upscaler: asked for in retro_load_game %d, frames with inputs %ld\n", up_announced, up_frames);
    if (hw.context_destroy)
       hw.context_destroy();
    if (handed && offer >= 2 && wanted >= 2)

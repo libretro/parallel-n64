@@ -7,6 +7,8 @@
  * shader is given as they are: texture coordinates, texel coordinates or
  * a colour. */
 
+#include <stddef.h>
+
 #include "dx_quads.h"
 #include "vk_shaders.h"
 
@@ -110,6 +112,132 @@ const uint32_t *dxq_write(spv_module *m, int kind, unsigned samples, unsigned *c
             spv_store(m, color, load_input(m, in));
             break;
       }
+   }
+   spv_end_main(m);
+   return spv_finish(m, count);
+}
+
+/* ---- the temporal upscaler's motion pass ---- */
+
+enum { MP_INV_RESOLUTION = 0, MP_TRANSLUCENT, MP_ORIGIN, MP_FARTHEST };
+
+static uint32_t declare_motion_push(spv_module *m)
+{
+   uint32_t members[4];
+   uint32_t block;
+   members[MP_INV_RESOLUTION] = spv_type(m, T_F2);
+   members[MP_TRANSLUCENT]    = spv_type(m, T_F1);
+   members[MP_ORIGIN]         = spv_type(m, T_F2);
+   members[MP_FARTHEST]       = spv_type(m, T_F1);
+   block = spv_struct(m, members, 4);
+   spv_decorate(m, block, SPV_DEC_BLOCK);
+   spv_member_decorate(m, block, MP_INV_RESOLUTION, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, inv_resolution));
+   spv_member_decorate(m, block, MP_TRANSLUCENT, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, translucent));
+   spv_member_decorate(m, block, MP_ORIGIN, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, origin));
+   spv_member_decorate(m, block, MP_FARTHEST, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, farthest));
+   return spv_global(m, block, SPV_PUSH_CONSTANT);
+}
+
+const uint32_t *dxq_write_motion(spv_module *m, int fragment, unsigned *count)
+{
+   spv_v    plane[6];
+   uint32_t push;
+   unsigned k;
+
+   if (!fragment)
+   {
+      spv_var pos, motion, out[6];
+      spv_v a_pos, a_motion, at, ndc;
+      spv_begin(m, SPV_STAGE_VERTEX);
+      pos      = spv_builtin_out(m, T_F4, SPV_BUILTIN_POSITION);
+      a_pos    = spv_input(m, T_F3, 0);
+      a_motion = spv_input(m, T_F2, 1);
+      motion   = spv_output(m, T_F2, 0);
+      for (k = 0; k < 6; k++)
+      {
+         plane[k] = spv_input(m, T_F3, 2 + k);
+         out[k]   = spv_output(m, T_F3, 1 + k);
+         spv_decorate(m, out[k].id, SPV_DEC_FLAT);
+      }
+      push = declare_motion_push(m);
+      spv_begin_main(m);
+      /* where it was drawn, in pixels of the pass's size */
+      at  = load_input(m, a_pos);
+      ndc = spv_sub(m, spv_mul(m, spv_mul(m, spv_xy(m, at),
+                     spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_INV_RESOLUTION, T_F2)),
+               spv_vec(m, T_F2, 2.f, 2.f, 0.f, 0.f)), spv_vec(m, T_F2, 1.f, 1.f, 0.f, 0.f));
+      spv_store(m, pos, spv_vec4(m, spv_x(m, ndc, 0), spv_x(m, ndc, 1), spv_x(m, at, 2), spv_f(m, 1.f)));
+      spv_store(m, motion, load_input(m, a_motion));
+      for (k = 0; k < 6; k++)
+         spv_store(m, out[k], load_input(m, plane[k]));
+      spv_end_main(m);
+      return spv_finish(m, count);
+   }
+
+   spv_begin(m, SPV_STAGE_FRAGMENT);
+   {
+      spv_v    in_motion = spv_input(m, T_F2, 0);
+      spv_v    fc, a0, a1, aw, d0, d1, dw, x, w, farthest;
+      spv_var  frag_motion, frag_translucent, motion;
+      spv_if_t has_planes, has_w, has_det, near_enough;
+
+      for (k = 0; k < 6; k++)
+      {
+         plane[k] = spv_input(m, T_F3, 1 + k);
+         spv_decorate(m, plane[k].id, SPV_DEC_FLAT);
+      }
+      fc               = spv_builtin_in(m, T_F4, SPV_BUILTIN_FRAGCOORD);
+      frag_motion      = spv_output(m, T_F2, 0);
+      frag_translucent = spv_output(m, T_F1, 1);
+      push             = declare_motion_push(m);
+      spv_begin_main(m);
+      motion = spv_local(m, T_F2);
+      spv_store(m, motion, load_input(m, in_motion));
+      a0 = load_input(m, plane[0]);
+      a1 = load_input(m, plane[1]);
+      aw = load_input(m, plane[2]);
+      d0 = load_input(m, plane[3]);
+      d1 = load_input(m, plane[4]);
+      dw = load_input(m, plane[5]);
+      if (spv_if(m, &has_planes, spv_not(m, spv_cond(spv_all(m, spv_eq(m, aw, spv_zero(m, T_F3)))))))
+      {
+         /* The pixel was where the primitive before, planes A + D, gave
+          * the attributes over w it has here, u and v: on the two lines
+          * (A + D - u AW - u DW) . x' = 0. With x' = x + d and
+          * (A - u AW) . x = 0 that is a 2x2 system in d, exact in it,
+          * and only the differences D carry the motion. */
+         spv_v from = spv_sub(m, spv_xy(m, load_input(m, fc)),
+               spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_ORIGIN, T_F2));
+         x = spv_vec3(m, spv_x(m, from, 0), spv_x(m, from, 1), spv_f(m, 1.f));
+         w = spv_dot(m, aw, x);
+         if (spv_if(m, &has_w, spv_cond(spv_ne(m, w, spv_f(m, 0.f)))))
+         {
+            spv_v u   = spv_div(m, spv_dot(m, a0, x), w);
+            spv_v v   = spv_div(m, spv_dot(m, a1, x), w);
+            spv_v sum = spv_add(m, aw, dw);
+            spv_v l0  = spv_sub(m, spv_add(m, a0, d0), spv_mul(m, spv_spread(m, u, 3), sum));
+            spv_v l1  = spv_sub(m, spv_add(m, a1, d1), spv_mul(m, spv_spread(m, v, 3), sum));
+            spv_v r0  = spv_dot(m, spv_sub(m, d0, spv_mul(m, spv_spread(m, u, 3), dw)), x);
+            spv_v r1  = spv_dot(m, spv_sub(m, d1, spv_mul(m, spv_spread(m, v, 3), dw)), x);
+            spv_v det = spv_sub(m, spv_mul(m, spv_x(m, l0, 0), spv_x(m, l1, 1)),
+                  spv_mul(m, spv_x(m, l0, 1), spv_x(m, l1, 0)));
+            if (spv_if(m, &has_det, spv_cond(spv_ne(m, det, spv_f(m, 0.f)))))
+            {
+               spv_v dx = spv_div(m, spv_sub(m, spv_mul(m, r1, spv_x(m, l0, 1)), spv_mul(m, r0, spv_x(m, l1, 1))), det);
+               spv_v dy = spv_div(m, spv_sub(m, spv_mul(m, r0, spv_x(m, l1, 0)), spv_mul(m, r1, spv_x(m, l0, 0))), det);
+               farthest = spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_FARTHEST, T_F1);
+               if (spv_if(m, &near_enough, spv_and(m, spv_cond(spv_le(m, spv_abs(m, dx), farthest)),
+                           spv_cond(spv_le(m, spv_abs(m, dy), farthest)))))
+                  spv_store(m, motion, spv_vec2(m, dx, dy));
+               spv_endif(m, &near_enough);
+            }
+            spv_endif(m, &has_det);
+         }
+         spv_endif(m, &has_w);
+      }
+      spv_endif(m, &has_planes);
+      spv_store(m, frag_motion, spv_load(m, motion));
+      spv_store(m, frag_translucent, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1));
    }
    spv_end_main(m);
    return spv_finish(m, count);

@@ -66,6 +66,11 @@
 #define D12_MAX_JOBS       512
 #define D12_MAX_PIPELINES  (1 << 14)
 #define D12_MAX_FRAMES     16
+/* an image format of the renderer's own, after its clients': the motion
+ * vectors a frontend's temporal upscaler is given */
+#define D12_FMT_MOTION     VKR_FMT_COUNT
+/* what a frame brings such an upscaler */
+enum { D12_UP_MOTION = 0, D12_UP_MASK, D12_UP_DEPTH, D12_UP_COUNT };
 #define D12_MAX_ALLOCATORS 8
 #define D12_MAX_SUBMITS    64
 #define D12_MAX_GARBAGE    4096
@@ -354,6 +359,12 @@ struct vkr_renderer
    d12_code quad_vs;
    d12_code quad_fs[DXQ_COUNT];
    ID3D12PipelineState *quad_pso[DXQ_COUNT][D12_RT_COUNT][2][2][4];
+   /* a frontend's temporal upscaler: the motion pass's shaders, and its
+    * pipeline states by depth test (bit 0) and depth write (bit 1) */
+   d12_code upscaler_vs, upscaler_fs;
+   ID3D12PipelineState *upscaler_pso[4];
+   int       upscaler_ready;
+   struct retro_hw_upscaler_inputs upscaler_inputs;
    IUnknown *library;        /* ID3D12PipelineLibrary; NULL: none */
    void     *library_blob;   /* what it was made from, kept for it */
    int       library_changed;
@@ -387,6 +398,7 @@ struct vkr_renderer
 
    /* frames */
    d12_tex   frames[D12_MAX_FRAMES];
+   d12_tex   upscaler_tex[D12_MAX_FRAMES][D12_UP_COUNT];
    unsigned  n_frames;
    d12_tex  *f;
    int       window_wait;    /* a frame was handed over: wait for the next index */
@@ -474,6 +486,7 @@ static DXGI_FORMAT dxgi_format(int fmt, int view)
       case VKR_FMT_R32F:     return DXGI_FORMAT_R32_FLOAT;
       case VKR_FMT_R32UI:    return DXGI_FORMAT_R32_UINT;
       case VKR_FMT_R16UI:    return DXGI_FORMAT_R16_UINT;
+      case D12_FMT_MOTION:   return DXGI_FORMAT_R16G16_FLOAT;
       case VKR_FMT_DEPTH:    return view == 0 ? DXGI_FORMAT_R32_TYPELESS
                                 : view == 1 ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_D32_FLOAT;
       default: break;
@@ -530,7 +543,7 @@ static void convert_rgb5a1(const uint8_t *src, uint8_t *dst, size_t n)
 
 static int color_attachable(int fmt)
 {
-   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8;
+   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8 || fmt == D12_FMT_MOTION;
 }
 
 static unsigned rt_kind(int fmt)
@@ -1096,7 +1109,11 @@ static void tex_zero(vkr_renderer *r, d12_tex *t)
    }
 }
 
-static int tex_make(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsigned w, unsigned h, unsigned levels)
+/* @cleared_to: what a target is cleared to before each use, so the
+ * device can clear it the fast way; NULL for one whose first content is
+ * zero and that is cleared to anything after. */
+static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsigned w, unsigned h,
+      unsigned levels, const D3D12_CLEAR_VALUE *cleared_to)
 {
    D3D12_RESOURCE_DESC desc;
    D3D12_RESOURCE_ALLOCATION_INFO info;
@@ -1150,7 +1167,7 @@ static int tex_make(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsi
       : (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) ? D3D12_RESOURCE_STATE_RENDER_TARGET
       : D3D12_RESOURCE_STATE_COPY_DEST;
    if (FAILED(ID3D12Device_CreatePlacedResource(r->dev, r->blocks[t->mem_block].heap, t->mem_offset, &desc,
-               (D3D12_RESOURCE_STATES)state, NULL, &d12_iid_resource, (void**)&t->res)))
+               (D3D12_RESOURCE_STATES)state, cleared_to, &d12_iid_resource, (void**)&t->res)))
    {
       block_give(&r->blocks[t->mem_block], t->mem_offset, t->mem_size);
       t->res = NULL;
@@ -1193,8 +1210,14 @@ static int tex_make(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsi
       t->has_uav = 1;
    }
    /* a target is never garbage until written */
-   tex_zero(r, t);
+   if (!cleared_to)
+      tex_zero(r, t);
    return 1;
+}
+
+static int tex_make(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsigned w, unsigned h, unsigned levels)
+{
+   return tex_make_cleared(r, t, fmt, samples, w, h, levels, NULL);
 }
 
 static void tex_free(vkr_renderer *r, d12_tex *t)
@@ -1873,6 +1896,33 @@ static void hex16(WCHAR *out, uint64_t v)
  * where an earlier session built it, else built and kept there. Called by
  * the worker, and before there is one. @layout: a client program's
  * vertices, else the renderer's own. */
+/* The pipeline state @d describes: the library's, by the shaders'
+ * digests and what @named and @shape say of the rest, else made and kept
+ * in it. */
+static ID3D12PipelineState *described_pipeline(vkr_renderer *r, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *d,
+      const d12_code *vs, const d12_code *fs, uint64_t named, uint64_t shape)
+{
+   ID3D12PipelineState *pso = NULL;
+   WCHAR name[65];
+   if (r->library)
+   {
+      hex16(name, vs->tag);
+      hex16(name + 16, fs->tag);
+      hex16(name + 32, named);
+      hex16(name + 48, shape);
+      name[64] = 0;
+      if (SUCCEEDED(((d12_lib_load_fn)D12_METHOD(r->library, D12_SLOT_LIBRARY_LOAD_GRAPHICS))(r->library, name, d,
+                  &d12_iid_pipeline_state, (void**)&pso)) && pso)
+         return pso;
+      pso = NULL;
+   }
+   if (FAILED(ID3D12Device_CreateGraphicsPipelineState(r->dev, d, &d12_iid_pipeline_state, (void**)&pso)))
+      return NULL;
+   if (r->library && SUCCEEDED(((d12_lib_store_fn)D12_METHOD(r->library, D12_SLOT_LIBRARY_STORE))(r->library, name, pso)))
+      r->library_changed = 1;
+   return pso;
+}
+
 static ID3D12PipelineState *build_pipeline(vkr_renderer *r, const d12_code *vs, const d12_code *fs, uint64_t key,
       const vkr_client_layout *layout)
 {
@@ -1882,10 +1932,8 @@ static ID3D12PipelineState *build_pipeline(vkr_renderer *r, const d12_code *vs, 
    };
    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
    D3D12_INPUT_ELEMENT_DESC e[VKR_CLIENT_ATTRS];
-   ID3D12PipelineState *pso = NULL;
    d12_state s;
-   WCHAR name[65];
-   uint64_t shape = 0;
+   uint64_t shape = 0, named;
    unsigned n = 0, i;
 
    if (!vs || !fs || !vs->data || !fs->data)
@@ -1959,33 +2007,17 @@ static ID3D12PipelineState *build_pipeline(vkr_renderer *r, const d12_code *vs, 
    d.DSVFormat = s.has_depth ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
    d.SampleDesc.Count = s.multisampled ? (UINT)r->cfg.msaa : 1;
 
-   if (r->library)
-   {
-      /* What the key does not say of the description names it too: a
-       * bias in the key is a place in this session's list, so its
-       * values; the samples; whether the bias is dynamic. */
-      uint64_t named = key;
-      if (s.bias)
-         named = hash_bytes(key, &r->bias[s.bias], sizeof(r->bias[0]));
-      if (s.multisampled)
-         named = hash_bytes(named, &r->cfg.msaa, sizeof(r->cfg.msaa));
-      if (d.Flags)
-         named = hash_bytes(named, &d.Flags, sizeof(d.Flags));
-      hex16(name, vs->tag);
-      hex16(name + 16, fs->tag);
-      hex16(name + 32, named);
-      hex16(name + 48, shape);
-      name[64] = 0;
-      if (SUCCEEDED(((d12_lib_load_fn)D12_METHOD(r->library, D12_SLOT_LIBRARY_LOAD_GRAPHICS))(r->library, name, &d,
-                  &d12_iid_pipeline_state, (void**)&pso)) && pso)
-         return pso;
-      pso = NULL;
-   }
-   if (FAILED(ID3D12Device_CreateGraphicsPipelineState(r->dev, &d, &d12_iid_pipeline_state, (void**)&pso)))
-      return NULL;
-   if (r->library && SUCCEEDED(((d12_lib_store_fn)D12_METHOD(r->library, D12_SLOT_LIBRARY_STORE))(r->library, name, pso)))
-      r->library_changed = 1;
-   return pso;
+   /* What the key does not say of the description names it too: a bias
+    * in the key is a place in this session's list, so its values; the
+    * samples; whether the bias is dynamic. */
+   named = key;
+   if (s.bias)
+      named = hash_bytes(key, &r->bias[s.bias], sizeof(r->bias[0]));
+   if (s.multisampled)
+      named = hash_bytes(named, &r->cfg.msaa, sizeof(r->cfg.msaa));
+   if (d.Flags)
+      named = hash_bytes(named, &d.Flags, sizeof(d.Flags));
+   return described_pipeline(r, &d, vs, fs, named, shape);
 }
 
 /* SPIR-V as DXIL, kept: what a pipeline state is built from */
@@ -3347,13 +3379,279 @@ void vkr_set_window(vkr_renderer *r, unsigned w, unsigned h)
    }
 }
 
-/* D3D has no temporal upscaler interface */
-int vkr_upscaler_init(vkr_renderer *r) { (void)r; return 0; }
+/* ---- a frontend's temporal upscaler ---- */
 
+/* At load: the motion pass's shaders and its four pipeline states, with
+ * the rest. Zero when the device makes none of them: the frames then go
+ * as without an upscaler. */
+int vkr_upscaler_init(vkr_renderer *r)
+{
+   static const DXGI_FORMAT plane = DXGI_FORMAT_R32G32B32_FLOAT;
+   D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
+   D3D12_INPUT_ELEMENT_DESC e[8];
+   const uint32_t *w;
+   unsigned count = 0, i, k;
+   uint64_t shape;
+
+   if (r->upscaler_ready)
+      return 1;
+   w = dxq_write_motion(&r->spv, 0, &count);
+   if (!code_make(r, r->scratch, &r->blob, w, count, &r->upscaler_vs))
+      return 0;
+   w = dxq_write_motion(&r->spv, 1, &count);
+   if (!code_make(r, r->scratch, &r->blob, w, count, &r->upscaler_fs))
+      return 0;
+
+   input_element(&e[0], 0, plane, offsetof(rdp_upscaler_vertex_t, x));
+   input_element(&e[1], 1, DXGI_FORMAT_R32G32_FLOAT, offsetof(rdp_upscaler_vertex_t, motion_x));
+   for (k = 0; k < 6; k++)
+      input_element(&e[2 + k], 2 + k, plane, (unsigned)(offsetof(rdp_upscaler_vertex_t, plane) + k * 3 * sizeof(float)));
+   shape = hash_bytes(0, e, sizeof(e));
+
+   for (i = 0; i < 4; i++)
+   {
+      memset(&d, 0, sizeof(d));
+      d.pRootSignature = r->root;
+      d.VS.pShaderBytecode = r->upscaler_vs.data;
+      d.VS.BytecodeLength = r->upscaler_vs.size;
+      d.PS.pShaderBytecode = r->upscaler_fs.data;
+      d.PS.BytecodeLength = r->upscaler_fs.size;
+      d.BlendState.IndependentBlendEnable = TRUE;
+      d.BlendState.RenderTarget[0].RenderTargetWriteMask = 0xf;
+      d.BlendState.RenderTarget[1].RenderTargetWriteMask = 0xf;
+      d.BlendState.RenderTarget[0].LogicOp = D3D12_LOGIC_OP_NOOP;
+      d.BlendState.RenderTarget[1].LogicOp = D3D12_LOGIC_OP_NOOP;
+      d.SampleMask = 0xffffffffu;
+      d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+      d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+      d.RasterizerState.FrontCounterClockwise = TRUE;
+      d.RasterizerState.DepthClipEnable = TRUE;
+      /* written without being tested: a test that always passes */
+      d.DepthStencilState.DepthEnable = i ? TRUE : FALSE;
+      d.DepthStencilState.DepthWriteMask = (i & 2) ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+      d.DepthStencilState.DepthFunc = (i & 1) ? D3D12_COMPARISON_FUNC_LESS_EQUAL : D3D12_COMPARISON_FUNC_ALWAYS;
+      d.InputLayout.pInputElementDescs = e;
+      d.InputLayout.NumElements = 8;
+      d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      d.NumRenderTargets = 2;
+      d.RTVFormats[0] = dxgi_format(D12_FMT_MOTION, 2);
+      d.RTVFormats[1] = dxgi_format(VKR_FMT_R8, 2);
+      d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+      d.SampleDesc.Count = 1;
+      /* (no client's key names one: a state's top bits are its program's) */
+      r->upscaler_pso[i] = described_pipeline(r, &d, &r->upscaler_vs, &r->upscaler_fs, ~(uint64_t)i, shape);
+      if (!r->upscaler_pso[i])
+         return 0;
+   }
+   r->upscaler_ready = 1;
+   return 1;
+}
+
+/* The frame's three images, of the window's size: made the first time a
+ * frame of that size is handed over, as the window's own is. */
+static int upscaler_images(vkr_renderer *r, d12_tex *t, unsigned w, unsigned h)
+{
+   static const int formats[D12_UP_COUNT] = { D12_FMT_MOTION, VKR_FMT_R8, VKR_FMT_DEPTH };
+   d12_tex made[D12_UP_COUNT];
+   unsigned i;
+   if (t[D12_UP_DEPTH].res && t[D12_UP_DEPTH].w == w && t[D12_UP_DEPTH].h == h)
+      return 1;
+   for (i = 0; i < D12_UP_COUNT; i++)
+   {
+      D3D12_CLEAR_VALUE clear;
+      memset(&clear, 0, sizeof(clear));
+      clear.Format = dxgi_format(formats[i], 2);
+      if (formats[i] == VKR_FMT_DEPTH)
+         clear.DepthStencil.Depth = 1.f;
+      if (!tex_make_cleared(r, &made[i], formats[i], 1, w, h, 1, &clear))
+      {
+         while (i--)
+            tex_free(r, &made[i]);
+         return 0;
+      }
+   }
+   for (i = 0; i < D12_UP_COUNT; i++)
+   {
+      tex_free(r, &t[i]);
+      t[i] = made[i];
+   }
+   return 1;
+}
+
+/* Draws what the frame's triangles were to the frame's motion vectors,
+ * translucency mask and depth: one pass, each image cleared in it and
+ * left in the state it was drawn in, which is the state the frontend is
+ * told. False when there is nothing to hand over. */
+static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *u)
+{
+   static const float none[4] = { 0.f, 0.f, 0.f, 0.f };
+   D3D12_CPU_DESCRIPTOR_HANDLE targets[2], depth;
+   D3D12_VIEWPORT v;
+   D3D12_RECT sc;
+   dxq_motion_push *push;
+   uint32_t push_at = 0;
+   uint64_t vertices_at = 0;
+   int bound = -1, sent = -1;
+   const unsigned w = r->f->w, h = r->f->h;
+   unsigned i;
+
+   if (!r->upscaler_ready || !upscaler_images(r, t, w, h))
+      return 0;
+   /* the block the shaders read, as the opaque draws have it and as the
+    * translucent ones do: written once a frame */
+   push = (dxq_motion_push*)cb_reserve(r, 2 * D12_PUSH_BYTES, &push_at);
+   if (!push)
+      return 0;
+   for (i = 0; i < 2; i++)
+   {
+      dxq_motion_push *p = (dxq_motion_push*)((uint8_t*)push + i * D12_PUSH_BYTES);
+      p->inv_resolution[0] = 1.f / (float)w;
+      p->inv_resolution[1] = 1.f / (float)h;
+      p->translucent = (float)i;
+      p->unused = 0.f;
+      p->origin[0] = u->origin[0];
+      p->origin[1] = u->origin[1];
+      p->farthest = u->farthest;
+   }
+   r->push_valid = 0;
+
+   if (u->num_vertices)
+   {
+      rdp_upscaler_vertex_t *dst = (rdp_upscaler_vertex_t*)geo_reserve(r,
+            u->num_vertices * sizeof(rdp_upscaler_vertex_t), sizeof(float), &vertices_at);
+      if (!dst)
+         return 0;
+      /* written once, where the GPU reads them, moved to where the window shows them */
+      for (i = 0; i < u->num_vertices; i++)
+      {
+         const rdp_upscaler_vertex_t *src = &u->vertices[i];
+         dst[i].x = src->x * u->scale[0] + u->offset[0];
+         dst[i].y = src->y * u->scale[1] + u->offset[1];
+         dst[i].z = src->z;
+         dst[i].motion_x = src->motion_x * u->scale[0];
+         dst[i].motion_y = src->motion_y * u->scale[1];
+         /* (its planes are over the framebuffer's pixels: the window's,
+          * where it shows them one for one) */
+         if (u->scale[0] == 1.f && u->scale[1] == 1.f)
+            memcpy(dst[i].plane, src->plane, sizeof(dst[i].plane));
+         else
+            memset(dst[i].plane, 0, sizeof(dst[i].plane));
+      }
+   }
+
+   want_state(r, &t[D12_UP_MOTION], D3D12_RESOURCE_STATE_RENDER_TARGET);
+   want_state(r, &t[D12_UP_MASK], D3D12_RESOURCE_STATE_RENDER_TARGET);
+   want_state(r, &t[D12_UP_DEPTH], D3D12_RESOURCE_STATE_DEPTH_WRITE);
+   targets[0] = RTV_CPU(r, t[D12_UP_MOTION].slot);
+   targets[1] = RTV_CPU(r, t[D12_UP_MASK].slot);
+   depth = DSV_CPU(r, t[D12_UP_DEPTH].slot, 0);
+   ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 2, targets, FALSE, &depth);
+   ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, targets[0], none, 0, NULL);
+   ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, targets[1], none, 0, NULL);
+   ID3D12GraphicsCommandList_ClearDepthStencilView(r->list, depth, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, NULL);
+
+   v.TopLeftX = v.TopLeftY = 0.f;
+   v.Width = (float)w;
+   v.Height = (float)h;
+   v.MinDepth = 0.f;
+   v.MaxDepth = 1.f;
+   ID3D12GraphicsCommandList_RSSetViewports(r->list, 1, &v);
+   sc.left = sc.top = 0;
+   sc.right = (LONG)w;
+   sc.bottom = (LONG)h;
+   ID3D12GraphicsCommandList_RSSetScissorRects(r->list, 1, &sc);
+
+   if (u->num_vertices && u->num_draws)
+   {
+      /* its positions are rows from the top, as the images' are */
+      set_flip(r, 0);
+      set_topology(r, VKR_TOPO_TRIANGLES);
+      set_vertices(r, vertices_at, sizeof(rdp_upscaler_vertex_t), 0);
+      for (i = 0; i < u->num_draws; i++)
+      {
+         const rdp_upscaler_draw_t *d = &u->draws[i];
+         const int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0) | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
+         const int translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) ? 1 : 0;
+         if (which != bound)
+         {
+            ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[which]);
+            bound = which;
+         }
+         if (translucent != sent)
+         {
+            ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(r->list, D12_ROOT_PUSH,
+                  r->cb.va + push_at + (uint32_t)translucent * D12_PUSH_BYTES);
+            sent = translucent;
+         }
+         ID3D12GraphicsCommandList_DrawInstanced(r->list, d->count, 1, d->first, 0);
+      }
+   }
+   r->geo.hold = D12_NO_HOLD;
+   /* the list's state is the pass's now */
+   forget_bindings(r);
+   return 1;
+}
+
+static void upscaler_image(struct retro_hw_upscaler_image *out, const d12_tex *t, DXGI_FORMAT format)
+{
+   out->image = (uint64_t)(uintptr_t)t->res;
+   out->view = 0;
+   out->format = (unsigned)format;
+   out->state = (unsigned)t->state;
+   out->width = t->w;
+   out->height = t->h;
+}
+
+/* vkr_present, the frame's motion vectors, translucency mask and depth
+ * handed over first: drawn in the frame's own list, so with its fence. */
 void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
 {
-   (void)u;
-   vkr_present(r);
+   d12_tex *f, *t;
+   UINT64 value;
+   int inputs = 0;
+
+   frame_begin(r);
+   f = r->f;
+   if (!window_image(r, f))
+   {
+      /* no memory for this frame's: nothing new is handed over */
+      submit(r);
+      r->up.hold = D12_NO_HOLD;
+      return;
+   }
+   t = r->upscaler_tex[f - r->frames];
+   if (u && u->iface)
+      inputs = upscaler_pass(r, t, u);
+   want_state(r, f, (uint32_t)r->d3d->required_state);
+   r->dirty_targets = 1;
+   value = submit(r);
+
+   if (inputs)
+   {
+      /* (valid until the frame is: the frontend reads it in video_refresh) */
+      struct retro_hw_upscaler_inputs *in = &r->upscaler_inputs;
+      memset(in, 0, sizeof(*in));
+      in->flags = u->reset ? RETRO_HW_UPSCALER_RESET : 0;
+      upscaler_image(&in->motion_vectors, &t[D12_UP_MOTION], dxgi_format(D12_FMT_MOTION, 2));
+      upscaler_image(&in->depth, &t[D12_UP_DEPTH], DXGI_FORMAT_D32_FLOAT);
+      upscaler_image(&in->transparency_mask, &t[D12_UP_MASK], dxgi_format(VKR_FMT_R8, 2));
+      in->jitter_x = u->jitter[0];
+      in->jitter_y = u->jitter[1];
+      in->mv_scale_x = 1.f;
+      in->mv_scale_y = 1.f;
+      in->pre_exposure = 1.f;
+      in->exposure_scale = 1.f;
+      u->iface->set_inputs(u->iface->handle, in);
+   }
+
+   if (r->v2)
+      r->d3d->set_texture_fenced(r->d3d->handle, f->res, DXGI_FORMAT_R8G8B8A8_UNORM, r->fence, value);
+   else
+      r->d3d->set_texture(r->d3d->handle, f->res, DXGI_FORMAT_R8G8B8A8_UNORM);
+   r->presented_w = f->w;
+   r->presented_h = f->h;
+   r->window_wait = 1;
+   r->up.hold = D12_NO_HOLD;
 }
 
 /* The frame handed over: its texture in the state the frontend reads it
@@ -3361,26 +3659,7 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
  * Nothing waits here. */
 void vkr_present(vkr_renderer *r)
 {
-   d12_tex *f;
-   frame_begin(r);
-   f = r->f;
-   if (window_image(r, f))
-   {
-      UINT64 value;
-      want_state(r, f, (uint32_t)r->d3d->required_state);
-      r->dirty_targets = 1;
-      value = submit(r);
-      if (r->v2)
-         r->d3d->set_texture_fenced(r->d3d->handle, f->res, DXGI_FORMAT_R8G8B8A8_UNORM, r->fence, value);
-      else
-         r->d3d->set_texture(r->d3d->handle, f->res, DXGI_FORMAT_R8G8B8A8_UNORM);
-      r->presented_w = f->w;
-      r->presented_h = f->h;
-      r->window_wait = 1;
-   }
-   else
-      submit(r);
-   r->up.hold = D12_NO_HOLD;
+   vkr_present_upscaled(r, NULL);
 }
 
 void vkr_presented_size(const vkr_renderer *r, unsigned *w, unsigned *h)
@@ -4062,7 +4341,15 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       for (i = 0; i < r->n_stock; i++)
          release(r->stock[i].res);
    for (i = 0; i < D12_MAX_FRAMES; i++)
+   {
       release(r->frames[i].res);
+      for (k = 0; k < D12_UP_COUNT; k++)
+         release(r->upscaler_tex[i][k].res);
+   }
+   for (i = 0; i < 4; i++)
+      release(r->upscaler_pso[i]);
+   code_free(&r->upscaler_vs);
+   code_free(&r->upscaler_fs);
    for (i = 0; i < r->n_blocks; i++)
       release(r->blocks[i].heap);
    for (k = 0; k < VKR_VS_COUNT; k++)

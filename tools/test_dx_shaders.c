@@ -303,6 +303,13 @@ int main(int argc, char **argv)
       }
    }
 
+   /* and the motion pass for a frontend's temporal upscaler */
+   for (k = 0; k < 2; k++)
+   {
+      words = dxq_write_motion(&module_, k, &count);
+      check(words, count, k ? "d3d motion fragment shader" : "d3d motion vertex shader");
+   }
+
    spv_free(&module_);
    dx_blob_free(&blob_);
    free(scratch_);

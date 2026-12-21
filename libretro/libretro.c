@@ -1858,7 +1858,9 @@ static void context_reset(void)
             && d3d->interface_type == RETRO_HW_RENDER_INTERFACE_D3D12)
          gliden64_d3d12_set_interface(d3d);
       if (gliden64_on_vulkan)
-         gliden64_upscaler_set_interface(NULL);
+         /* before the renderer comes up: it makes the upscaler's
+          * pipeline states with its own */
+         gliden64_upscaler_set_interface(frontend_upscaler());
       reinit_gfx_plugin();
       return;
    }

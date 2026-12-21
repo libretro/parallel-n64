@@ -25,6 +25,23 @@ enum
 /* @samples: DXQ_FS_COLOR_RESOLVE's count. NULL if it did not fit. */
 const uint32_t *dxq_write(spv_module *m, int kind, unsigned samples, unsigned *count);
 
+/* What the motion pass's shaders are given at the push block's register:
+ * parallel-RDP's upscaler_motion.vert and .frag's registers. */
+typedef struct dxq_motion_push
+{
+   float inv_resolution[2];
+   float translucent;
+   float unused;
+   float origin[2];
+   float farthest;
+} dxq_motion_push;
+
+/* The motion pass for a frontend's temporal upscaler, as parallel-RDP's
+ * upscaler_motion.vert and .frag have it: rdp_upscaler_vertex_t in, the
+ * motion (location 0, two floats) and the translucency (location 1) out.
+ * @fragment: which of the two. */
+const uint32_t *dxq_write_motion(spv_module *m, int fragment, unsigned *count);
+
 #ifdef __cplusplus
 }
 #endif

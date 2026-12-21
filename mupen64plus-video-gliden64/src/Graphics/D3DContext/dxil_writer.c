@@ -959,8 +959,22 @@ static void part_end(uint8_t **at, uint8_t *size)
    put32(&p, (uint32_t)(*at - size - 4));
 }
 
-/* A signature part: the elements in register order, then each one's name
- * (not shared, and not padded: as validator version 1.0 has them). */
+/* The element before @i with its name, where validator version 1.0 has
+ * the two share it: a system value's, as two render targets'. An
+ * arbitrary semantic's name is written once an element. */
+static int signature_name_of(const dxil_module *m, int output, unsigned i)
+{
+   const dxil_sig_element *e = &m->elements[output][i];
+   unsigned k;
+   if (e->semantic != DXIL_SEM_ARBITRARY)
+      for (k = 0; k < i; k++)
+         if (!strcmp(m->elements[output][k].name, e->name))
+            return (int)k;
+   return -1;
+}
+
+/* A signature part: the elements in register order, then the names (not
+ * padded: as validator version 1.0 has them). */
 static void write_signature(const dxil_module *m, uint8_t **at, int output)
 {
    const dxil_sig_element *sorted[DXIL_MAX_ELEMENTS];
@@ -971,8 +985,14 @@ static void write_signature(const dxil_module *m, uint8_t **at, int output)
    for (i = 0; i < n; i++)
    {
       const dxil_sig_element *e = &m->elements[output][i];
-      name_at[i] = names;
-      names += (uint32_t)strlen(e->name) + 1;
+      int shared = signature_name_of(m, output, i);
+      if (shared >= 0)
+         name_at[i] = name_at[shared];
+      else
+      {
+         name_at[i] = names;
+         names += (uint32_t)strlen(e->name) + 1;
+      }
       for (k = i; k > 0 && sorted[k - 1]->row > e->row; k--)
          sorted[k] = sorted[k - 1];
       sorted[k] = e;
@@ -1000,6 +1020,8 @@ static void write_signature(const dxil_module *m, uint8_t **at, int output)
    for (i = 0; i < n; i++)
    {
       size_t len = strlen(m->elements[output][i].name) + 1;
+      if (signature_name_of(m, output, i) >= 0)
+         continue;
       memcpy(*at, m->elements[output][i].name, len);
       *at += len;
    }
@@ -1010,7 +1032,7 @@ static size_t signature_bytes(const dxil_module *m, int output)
    size_t bytes = 8;
    unsigned i;
    for (i = 0; i < m->n_elements[output]; i++)
-      bytes += 32 + strlen(m->elements[output][i].name) + 1;
+      bytes += 32 + (signature_name_of(m, output, i) >= 0 ? 0 : strlen(m->elements[output][i].name) + 1);
    return bytes;
 }
 
