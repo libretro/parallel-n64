@@ -1269,7 +1269,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2650,6 +2650,7 @@ GLIDEN64_C89 := N64.c TxFilterStub.c GLideNHQ/TextureFilters.c GLideNHQ/TextureF
 	uCodes/F3DEX2.c uCodes/F3DEX2ACCLAIM.c uCodes/F3DFLX2.c uCodes/L3D.c uCodes/L3DEX.c uCodes/L3DEX2.c uCodes/F3DEX3.c \
 	uCodes/F3DEX095.c uCodes/F3DZEX2.c uCodes/F3DPD.c uCodes/F3DTEXA.c uCodes/F3DGOLDEN.c uCodes/S2DEX2.c uCodes/F3DBETA.c uCodes/F3DAM.c uCodes/F3DEX.c uCodes/F3DSETA.c uCodes/F3DDKR.c uCodes/F3DEX2CBFD.c uCodes/F3D.c \
 	Graphics/VulkanContext/vk_spirv.c Graphics/VulkanContext/vk_shaders.c \
+	Graphics/D3DContext/spv_parse.c Graphics/D3DContext/spv_dxbc.c Graphics/D3DContext/dx_container.c \
 	Graphics/VulkanContext/vk_renderer.c Graphics/VulkanContext/vk_device.c Graphics/VulkanContext/vk_upscaler.c
 check_gliden64_c89:
 	@if grep -rn "pragma GCC diagnostic" $(VIDEODIR_GLIDEN64)/src --include=*.h --include=*.c --exclude-dir=inc; then echo "no diagnostic pragmas: they turn this check off"; exit 1; fi
@@ -2664,6 +2665,11 @@ GLIDEN64_SPIRV_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_spirv.c
 	$(VIDEODIR_GLIDE)/Glitch64/glitch64_vk_shaders.c $(VIDEODIR_RICE)/RiceVkShaders.c $(VIDEODIR_GLN64)/gln64VkShaders.c
 test_gliden64_spirv$(EXE_EXT): tools/test_gliden64_spirv.c $(GLIDEN64_SPIRV_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
+DX_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxbc.c \
+	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c
+test_dx_shaders$(EXE_EXT): tools/test_dx_shaders.c $(GLIDEN64_SPIRV_SRC) $(DX_SHADER_SRC)
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(DX_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_texture_objects$(EXE_EXT): tools/test_gliden64_texture_objects.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.h

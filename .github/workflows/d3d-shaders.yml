@@ -1,0 +1,54 @@
+# The D3D renderers' shaders: every shader GLideN64, Glide64, Rice and
+# glN64 write as SPIR-V, translated to D3D11 DXBC by spv_dxbc.c
+# (tools/test_dx_shaders.c), each container read back by dxbc-spirv,
+# DXVK's DXBC front end, and its SPIR-V passed through spirv-val. The
+# container digest is held to DirectXShaderCompiler's. dxbc-spirv's tools
+# are built once per pinned commit and cached.
+name: D3D shaders
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DXBC_SPIRV_COMMIT: 2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f
+
+jobs:
+  dxbc:
+    name: SPIR-V to DXBC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q spirv-tools meson ninja-build
+
+      - name: dxbc-spirv tools (cached)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: dxbc-spirv-tools
+          key: dxbc-spirv-tools-${{ env.DXBC_SPIRV_COMMIT }}
+
+      - name: Build dxbc-spirv tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git init -q dxbc-spirv
+          cd dxbc-spirv
+          git fetch -q --depth 1 https://github.com/doitsujin/dxbc-spirv.git "$DXBC_SPIRV_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1
+          meson setup -Denable_tools=true --buildtype=release build
+          ninja -C build -j"$(nproc)" tools/dxbc_compiler tools/dxbc_disasm
+          mkdir -p ../dxbc-spirv-tools
+          cp build/tools/dxbc_compiler build/tools/dxbc_disasm ../dxbc-spirv-tools/
+
+      - name: Translate and read back
+        run: |
+          make platform=unix -j"$(nproc)" test_dx_shaders
+          DXBC_SPIRV_TOOLS="$PWD/dxbc-spirv-tools" DX_CHECK_DXBC=tools/ci/dxbc_check.sh ./test_dx_shaders
