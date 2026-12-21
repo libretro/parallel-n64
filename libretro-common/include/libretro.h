@@ -78,6 +78,10 @@ extern "C" {
 #  else
 #      if defined(__GNUC__) && __GNUC__ >= 4
 #        define RETRO_API RETRO_CALLCONV __attribute__((__visibility__("default")))
+#      elif defined(__GNUC__) && __GNUC__ == 2 && __GNUC_MINOR__ < 8 && defined(__i386__)
+         /* GCC 2.7 cannot parse a leading attribute before the return
+          * type. The default i386 calling convention is already cdecl. */
+#        define RETRO_API
 #      else
 #        define RETRO_API RETRO_CALLCONV
 #      endif
@@ -2480,6 +2484,30 @@ enum retro_mod
 #define RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT (72 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 
 /**
+ * Registers same-instance savestate lifetime callbacks.
+ * Called from retro_set_environment or retro_init, on the core thread.
+ *
+ * @param[in] data <tt>const struct retro_savestate_lifetime *</tt>.
+ * The frontend copies the callbacks and keeps them until core deinitialization.
+ * @returns true if the frontend accepts the registration.
+ * @see retro_savestate_lifetime
+ * @see RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED
+ */
+#define RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME (105 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+/**
+ * Queries what the frontend will do with the state the current
+ * retro_run() produces. Independent of lifetime registration.
+ *
+ * @param[out] data <tt>enum retro_execution_phase *</tt>,
+ * or \c NULL to probe support.
+ * @returns true if the query is supported. A frontend that never runs a
+ * frame twice reports RETRO_EXECUTION_PHASE_RETAINED.
+ * @see retro_execution_phase
+ */
+#define RETRO_ENVIRONMENT_GET_EXECUTION_PHASE (106 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+/**
  * Before calling \c SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE, will query which interface is supported.
  *
  * Frontend looks at \c retro_hw_render_interface_type and returns the maximum supported
@@ -2923,11 +2951,27 @@ enum retro_vr_reference_space {
  * views lays them out, shades and composes them itself. Any other frontend
  * shows the packed frame as it is, so the core needs no second code path.
  *
- * Rules:
+ * Rules. The frontend refuses a map that breaks one, except those marked
+ * "Left out": a screen that breaks only those is left out and the rest of
+ * the map is accepted.
  *  - Call from \c retro_load_game() or \c retro_run(). The map applies from
  *    the next \c retro_video_refresh_t call and the frontend copies it.
  *    Cores should send it every \c retro_run(): an unchanged map costs a
- *    comparison, and resending covers state loads and run-ahead.
+ *    comparison, and resending covers state loads and run-ahead. A map
+ *    sent from \c retro_load_game() is checked against the status at that
+ *    time, which may read 0 there, so the core sends it again from
+ *    \c retro_run().
+ *  - \c RETRO_ENVIRONMENT_SET_ROTATION applies at once. A core that
+ *    changes rotation while a map is in effect calls it and sends the
+ *    matching map in the same \c retro_run(), before the frame it
+ *    describes. Where the frontend draws on a thread of its own, one frame
+ *    already queued may be drawn at the new rotation with the old
+ *    rectangles; only a core that changes rotation while it uses UPRIGHT
+ *    screens or rectangles that depend on rotation meets this.
+ *  - Everything the map points at (views, screens, names, image structs,
+ *    and pixels that are not a lent buffer) is read during the call and
+ *    may be freed or changed once it returns. A name may change between
+ *    maps, and a frontend may shorten a long one.
  *  - Rectangles are pixels in the frame of each refresh call (for a
  *    hardware frame, the \c width and \c height passed to the refresh
  *    call), measured from the top-left of the image as displayed. A GL core
@@ -2935,30 +2979,200 @@ enum retro_vr_reference_space {
  *    are non-zero. Rectangles may overlap. A frame that some rectangle does
  *    not fit inside is shown as the packed frame; the map applies again to
  *    the next frame they all fit.
+ *  - A refresh call with NULL data repeats the last frame, and its views
+ *    keep the rectangles that frame was shown with. Everything else in a
+ *    newer map applies from that call: names, \c show, \c state, flags
+ *    and images. A core that changes rectangles sends a frame with data.
+ *    A screen with views not drawn in the last frame is drawn black until
+ *    the next frame with data.
  *  - \c num_views is 1 to \c RETRO_VIDEO_VIEWS_MAX, or 0 to clear the map,
  *    in which case \c views may be NULL.
  *    Screens number from 0 with no gaps; screen 0 is the primary. Each
  *    screen has one \c RETRO_VIDEO_VIEW_EYE_NONE view, or one
  *    \c RETRO_VIDEO_VIEW_EYE_LEFT and one \c RETRO_VIDEO_VIEW_EYE_RIGHT view
  *    of equal width and height.
- *  - \c aspect_ratio is the view's display aspect ratio. At or below zero
- *    means \c width / \c height. Above zero it must be from 0.01 to 100,
- *    or the map is invalid.
+ *  - \c aspect_ratio is the view's display aspect ratio in the frame's
+ *    orientation, before \c RETRO_ENVIRONMENT_SET_ROTATION: for a view the
+ *    rotation turns, the aspect of its pixels as drawn, which the frontend
+ *    inverts for an odd rotation. At or below zero means \c width /
+ *    \c height. Above zero it must be from 0.01 to 100, or the map is
+ *    invalid. An image's \c aspect_ratio reads the same way; an image
+ *    screen that is not a LAYER is never turned, so its aspect is as
+ *    displayed.
  *  - \c retro_game_geometry keeps describing the whole packed frame.
- *    \c RETRO_ENVIRONMENT_SET_ROTATION rotates each view on its own.
+ *    \c RETRO_ENVIRONMENT_SET_ROTATION rotates each view on its own,
+ *    except on a \c RETRO_VIDEO_SCREEN_FLAG_UPRIGHT screen.
  *  - Touch and light gun coordinates stay in packed-frame terms. A touch
  *    on any copy of a screen is reported inside that screen's
  *    \c RETRO_VIDEO_VIEW_EYE_NONE or \c RETRO_VIDEO_VIEW_EYE_LEFT view, at
  *    the same fraction of its width and height as the touch is across the
  *    screen as displayed. Rotation is not undone: x follows the display's
  *    horizontal axis, as it does for a frame without views, so a core that
- *    sets a rotation turns the point itself.
+ *    sets a rotation turns the point itself on a screen the rotation turns.
+ *  - Without \c RETRO_VIDEO_VIEWS_FLAG_SCREENS, or with \c num_screens 0,
+ *    the map has no screen information: \c screens may be NULL and the
+ *    rules above apply unchanged.
+ *  - With \c num_screens from 1 to \c RETRO_VIDEO_SCREENS_MAX, it is the
+ *    screen count and \c screens[n] describes screen n. Every view's
+ *    \c screen is below it. The rule above on each screen's views holds
+ *    only for screens with views: an ABSENT screen may have none.
+ *  - A screen number names the same display for as long as content is
+ *    loaded, and the same display each time the core runs wherever it
+ *    can (a VMU in port A is screen 1 whether or not one is plugged in),
+ *    because a frontend remembers the user's choices by screen number. A
+ *    core never renumbers screens to move them; it uses \c order,
+ *    \c swap_with and \c RETRO_VIDEO_SCREEN_STATE_ABSENT. \c num_screens
+ *    may change between maps; a display that can return stays in the
+ *    count as ABSENT.
+ *  - A screen with an \c image has no views and is
+ *    \c RETRO_VIDEO_VIEW_EYE_NONE and \c RETRO_VIDEO_SCREEN_FLAG_NO_INPUT
+ *    in effect (its pixels are not in the frame input is measured in).
+ *    Left out: an image screen while \c RETRO_VIDEO_VIEWS_STATUS_IMAGES
+ *    is not set.
+ *  - A screen without an image that is ACTIVE or BLANK has views, by the
+ *    rule above. A BLANK screen's rectangle gives its size; its pixels are
+ *    not read. An ABSENT screen may have no views and no image.
+ *  - \c show and \c state hold one of their \c RETRO_VIDEO_SCREEN_SHOW_
+ *    and \c RETRO_VIDEO_SCREEN_STATE_ values. Any other value makes the
+ *    map invalid, as an unknown eye does.
+ *  - \c state is the core's and the user cannot override it; \c show is
+ *    a default the user can. An ABSENT screen is not drawn whatever the
+ *    user chose, and a HIDDEN screen stays hidden while ACTIVE.
+ *  - A frontend ignores bits of \c retro_video_views::flags and of
+ *    \c retro_video_screen::flags that it does not know.
+ *  - \c base is below \c num_screens. With \c RETRO_VIDEO_SCREEN_SHOW_OVER,
+ *    \c base is not the screen itself and names a screen whose own show is
+ *    not OVER.
+ *  - \c anchor is 0 to 8. \c size is finite and not negative, and at most
+ *    1 with \c RETRO_VIDEO_SCREEN_SHOW_OVER; it is ignored when \c base is
+ *    the screen itself. \c opacity is from 0 to 1.
+ *  - \c RETRO_VIDEO_SCREEN_FLAG_PRIVATE needs a non-zero \c owners.
+ *  - \c swap_with is 0, or from 1 to \c num_screens and not the screen
+ *    itself. A screen belongs to at most one pair; one side declaring the
+ *    pair is enough, and two sides that disagree make the map invalid.
+ *  - \c order is 0 on every screen or non-zero on every screen, counting
+ *    only screens whose \c show is not LAYER. Equal values are placed in
+ *    screen-number order.
+ *  - \c RETRO_ENVIRONMENT_SET_ROTATION does not turn a screen with
+ *    \c RETRO_VIDEO_SCREEN_FLAG_UPRIGHT, nor an image screen that is not
+ *    a LAYER. \c anchor and \c size are measured on the display, after
+ *    rotation.
+ *  - Left out: a screen with \c RETRO_VIDEO_SCREEN_FLAG_UPRIGHT that the
+ *    frontend cannot draw upright, while the core's rotation (set with
+ *    \c RETRO_ENVIRONMENT_SET_ROTATION, not the user's setting) is not 0.
+ *    The screen is left out on every frame the core is turned; its bit
+ *    follows the rotation set when the map arrives, so a core calls
+ *    \c RETRO_ENVIRONMENT_SET_ROTATION first. An image screen that is not
+ *    a LAYER is never turned and is not affected.
+ *  - An image's \c width and \c height are non-zero and \c pitch is at
+ *    least \c width times the pixel size. When \c data is a lent buffer,
+ *    it is the one lent for that screen, \c width, \c height and
+ *    \c format equal those passed to
+ *    \c RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER and \c pitch is the one
+ *    it returned; \c data points nowhere else into a buffer of the
+ *    frontend's. Left out: a \c format the frontend does not take (it
+ *    takes \c RETRO_PIXEL_FORMAT_XRGB8888 and
+ *    \c RETRO_PIXEL_FORMAT_RGB565; formats are an open list, as blends
+ *    are), an image larger than it supports, and pixels it cannot take
+ *    for want of memory.
+ *  - The frontend keeps a screen's last image until an accepted map that
+ *    does not leave the screen out has no image for it (a map with
+ *    \c num_views 0 has none), or content unloads. Nothing else drops
+ *    it: not BLANK, not ABSENT with the image still set, not a refused
+ *    map, not a map that leaves the screen out, not a restart of the
+ *    video driver.
+ *  - NULL \c data needs the image the frontend holds. Left out: NULL
+ *    \c data for a screen whose image it does not hold, or with a
+ *    \c serial other than the last one it took. With an unchanged
+ *    \c serial, \c data is not read. A change of size or format comes
+ *    with a new \c serial.
+ *  - \c serial is the core's own counter, not emulated state: it is not
+ *    saved in a savestate. After a state load the core changes it if the
+ *    pixels differ from the ones it last sent. Changing it on every load
+ *    is correct too, at an upload per frame under run-ahead and rewind.
+ *  - \c show may be \c RETRO_VIDEO_SCREEN_SHOW_LAYER. A LAYER's \c base
+ *    is not the screen itself and names a screen whose own show is SHOWN
+ *    or HIDDEN: the stack's root. The root and every LAYER whose \c base
+ *    it is form one stack. There are no stacks within stacks.
+ *  - A stack starts as opaque black. The root is drawn first, as
+ *    \c RETRO_VIDEO_SCREEN_BLEND_NONE, then each drawn layer in \c z
+ *    order, equal values in screen-number order.
+ *  - Left out: a LAYER whose \c blend the frontend does not draw,
+ *    including a value it does not know. \c blend and an image's
+ *    \c format are the screen fields where an unknown value does not
+ *    refuse the map, which keeps their lists open.
+ *  - On a LAYER, \c x, \c y, \c width and \c height are finite and from
+ *    -64 to 64. \c width and \c height are both 0 (the rectangle is
+ *    \c base's extent, and \c x and \c y are ignored) or both above 0,
+ *    except on a LAYER with an image, where one may be 0 and the other
+ *    above 0.
+ *  - That zero side is derived from the image's aspect (its
+ *    \c aspect_ratio above 0, else the image's \c width / \c height)
+ *    and the root's aspect, both in the rectangle's frame, so the image
+ *    keeps its shape whatever the root's aspect. The coordinate on that
+ *    axis, \c x for a derived width and \c y for a derived height, is
+ *    then the rectangle's centre, not its edge. A derived side is held
+ *    at 64.
+ *  - On a LAYER, \c swap_with and \c group are 0, and \c opacity 0 is
+ *    full. \c size, \c anchor, \c order, EMPHASIS, GROUP_VERTICAL and
+ *    INTEGER are ignored; UPRIGHT is honoured. LAYER_OFF is ignored on a
+ *    screen that is not a LAYER.
+ *  - A core sends LAYER screens only while some
+ *    \c RETRO_VIDEO_VIEWS_STATUS_BLEND_ flag is set. A frontend that knows
+ *    LAYER accepts them at any time and leaves out those it does not draw.
+ *  - A layer the core cannot draw (no art file for this game, a lamp it
+ *    does not emulate) keeps its screen number as an ABSENT LAYER with no
+ *    image and a zero rectangle. An ABSENT layer keeps its place in the
+ *    stack's bounds, and a zero rectangle is the root's own extent, so
+ *    the placeholder adds nothing to them.
+ *  - \c RETRO_VIDEO_SCREEN_FORMAT_ARGB8888 is taken only on a LAYER's
+ *    image, and only while the status flag of that layer's own \c blend
+ *    is set; under ADD and MULTIPLY the alpha weights the colour. Left
+ *    out: a screen with it elsewhere, as an image screen is while
+ *    \c RETRO_VIDEO_VIEWS_STATUS_IMAGES is not set.
+ *  - A stack turns as one, except its UPRIGHT layers.
+ *    \c RETRO_ENVIRONMENT_SET_ROTATION turns the root and every layer
+ *    without UPRIGHT together, about the stack, image layers included;
+ *    their rectangles are in the root's frame before rotation. It does
+ *    not turn a layer with UPRIGHT, whose rectangle is in the root's
+ *    displayed frame, after rotation. Each layer has its own flags.
+ *  - Under an UPRIGHT root, or an image root, nothing in the stack turns.
+ *    The root's frame is then also its displayed frame, so UPRIGHT on its
+ *    layers changes nothing.
+ *  - The user's rotation setting turns the whole stack, UPRIGHT layers
+ *    included.
+ *  - Art at another orientation (a quarter turn off both frames, or
+ *    mirrored) has no flag; the core turns it into one of the two frames
+ *    itself.
+ *  - \c x, \c y, \c width, \c height, \c blend, \c z and UPRIGHT may
+ *    change between maps. A rectangle change moves the stack's bounds and
+ *    re-flows its place; it is not for animation. A core that changes
+ *    rotation sends its UPRIGHT layers' rectangles again, for the new
+ *    displayed frame, in the same \c retro_run(), by the
+ *    \c RETRO_ENVIRONMENT_SET_ROTATION rule above. A stack without
+ *    UPRIGHT layers does not depend on rotation.
+ *  - A screen that is left out is not drawn and, if it is a LAYER, is not
+ *    in its stack's bounds; its number and the user's settings for it
+ *    stay. Nothing is taken from it: not its pixels, not its \c serial,
+ *    not a lent buffer handed in on it, whose lend stays open. An image
+ *    the frontend holds for it is kept, so NULL \c data with the held
+ *    \c serial draws it again once the screen is no longer left out.
+ *    When \c screens_left_out is not NULL, the frontend sets that
+ *    unsigned, on accepting the map, to the screens it left out, bit n
+ *    for screen n; a refused map leaves it as it was. It names only
+ *    screens this map's rules left out at the call: not the user's
+ *    choices, not \c state, not an output that cannot draw a screen, not
+ *    a status or rotation change after the call. A screen drawn OVER a
+ *    left-out screen, and the layers of a left-out root, are not drawn
+ *    either and have no bit of their own.
  *  - The frontend clears the map when content unloads.
  *
  * @param[in] data <tt>const struct retro_video_views *</tt>.
- * @return \c true if the map was accepted. \c false for an invalid map,
- * which leaves the previous map in effect, or from a frontend that does
- * not know this call. Either way the core keeps sending the packed frame.
+ * @return \c true if the map was accepted. A screen the frontend cannot
+ * take is left out, not refused, and \c screens_left_out names it.
+ * \c false for an invalid map, which leaves the previous map in effect,
+ * or from a frontend that does not know this call. Either way the core
+ * keeps sending the packed frame.
  * @see retro_video_views
  * @see RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS
  */
@@ -2969,6 +3183,11 @@ enum retro_vr_reference_space {
  *
  * The answer can change at any time (the user's stereo mode, HDR output,
  * the video driver), so a core asks every \c retro_run(), before it draws.
+ * It is reliable from the first \c retro_run(): during
+ * \c retro_load_game() it may read 0 where views are presented later, and
+ * \c RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER may return false there, so
+ * a core asks for its lends from \c retro_run() and sends its map there
+ * again.
  *  - With \c RETRO_VIDEO_VIEWS_STATUS_PRESENTS, the core may pack its frame
  *    for views and send the map with \c RETRO_ENVIRONMENT_SET_VIDEO_VIEWS
  *    before the \c retro_video_refresh_t call of the frame it describes.
@@ -2981,6 +3200,21 @@ enum retro_vr_reference_space {
  *    screen and can skip rendering the second eye. A left/right pair sent
  *    anyway is shown as its left eye where views are presented, and within
  *    the packed frame elsewhere.
+ *  - With \c RETRO_VIDEO_VIEWS_STATUS_SCREENS, the frontend honours each
+ *    screen's name, show, state, \c RETRO_VIDEO_SCREEN_FLAG_NO_INPUT and
+ *    \c RETRO_VIDEO_SCREEN_FLAG_UPRIGHT (a screen it cannot draw upright
+ *    is left out while the core's rotation is not 0); the other fields of
+ *    \c retro_video_screen are hints. A core that relies on HIDDEN or
+ *    OVER sends its side screens only while this flag is set, and keeps
+ *    its own overlay otherwise. A core that only adds names may send them
+ *    always.
+ *  - With \c RETRO_VIDEO_VIEWS_STATUS_IMAGES, the frontend draws image
+ *    screens and lends buffers for them. Without it, image screens are
+ *    left out of a map, not refused.
+ *  - Neither SCREENS nor IMAGES depends on the core's rotation.
+ *  - With a \c RETRO_VIDEO_VIEWS_STATUS_BLEND_ flag, the frontend draws
+ *    LAYER screens with that blend. A core sends LAYER screens only while
+ *    one is set.
  *
  * @param[out] data <tt>unsigned *</tt>. Set to a combination of the
  * \c RETRO_VIDEO_VIEWS_STATUS_ flags.
@@ -3002,6 +3236,24 @@ enum retro_vr_reference_space {
  * headset from this bit only: SET_VIDEO_VIEWS returning true means the
  * map was accepted, headset or not. */
 #define RETRO_VIDEO_VIEWS_STATUS_HMD      (1 << 2)
+/* The frontend honours retro_video_views::screens: names, show, state,
+ * RETRO_VIDEO_SCREEN_FLAG_NO_INPUT and RETRO_VIDEO_SCREEN_FLAG_UPRIGHT
+ * (a screen it cannot draw upright is left out while the core's
+ * rotation is not 0). Only set together with PRESENTS. */
+#define RETRO_VIDEO_VIEWS_STATUS_SCREENS  (1 << 3)
+/* The frontend draws image screens and lends buffers for them. Only set
+ * together with SCREENS. An image screen is SDR sRGB whatever the frame's
+ * pixel format: beside an HDR10_2101010 or SCRGB_RGBA16F frame the
+ * frontend shows it at its SDR white (GET_HDR_METADATA's
+ * paper_white_nits), or does not set this flag. */
+#define RETRO_VIDEO_VIEWS_STATUS_IMAGES   (1 << 4)
+/* The frontend draws LAYER screens with this blend in its main window.
+ * Only set together with SCREENS. A layer whose blend has no flag set
+ * is left out. A core sends LAYER screens only while one is set. */
+#define RETRO_VIDEO_VIEWS_STATUS_BLEND_ALPHA    (1 << 5)
+#define RETRO_VIDEO_VIEWS_STATUS_BLEND_ADD      (1 << 6)
+#define RETRO_VIDEO_VIEWS_STATUS_BLEND_MULTIPLY (1 << 7)
+#define RETRO_VIDEO_VIEWS_STATUS_BLEND_NONE     (1 << 8)
 
 /* The eye a view shows; see RETRO_ENVIRONMENT_SET_VIDEO_VIEWS. */
 #define RETRO_VIDEO_VIEW_EYE_NONE  0
@@ -3010,6 +3262,8 @@ enum retro_vr_reference_space {
 
 /* The most views one map may hold. */
 #define RETRO_VIDEO_VIEWS_MAX      8
+/* The most screens one map may describe. */
+#define RETRO_VIDEO_SCREENS_MAX    8
 /** The map's one LEFT and one RIGHT view were drawn from this frame's
  * RETRO_ENVIRONMENT_GET_VR_FRAME_STATE eye poses and fields of view.
  * While RETRO_VIDEO_VIEWS_STATUS_HMD is set, the frontend shows those two
@@ -3018,6 +3272,9 @@ enum retro_vr_reference_space {
  * flag and any views must hold exactly one LEFT and one RIGHT view, or it
  * is refused; an empty map clears the views whatever its flags. */
 #define RETRO_VIDEO_VIEWS_FLAG_TRACKED (1 << 0)
+/* screens, num_screens and screens_left_out are filled in. Without this
+ * flag the frontend reads nothing past recommended_view_height. */
+#define RETRO_VIDEO_VIEWS_FLAG_SCREENS (1 << 1)
 
 /**
  * One view of the frame.
@@ -3036,6 +3293,128 @@ struct retro_video_view
    unsigned eye;
    /** Display aspect ratio; at or below zero means \c width / \c height. */
    float aspect_ratio;
+};
+
+/* retro_video_screen::show, a default the user's choice overrides. HIDDEN:
+ * drawn nowhere. OVER: drawn over screen base, at anchor, only where and
+ * while base is drawn; an output that cannot draw one screen over another
+ * treats it as HIDDEN. LAYER: drawn in screen base's stack, at x, y, width
+ * and height in base's extent, with blend, in z order. */
+#define RETRO_VIDEO_SCREEN_SHOW_SHOWN  0
+#define RETRO_VIDEO_SCREEN_SHOW_HIDDEN 1
+#define RETRO_VIDEO_SCREEN_SHOW_OVER   2
+#define RETRO_VIDEO_SCREEN_SHOW_LAYER  3
+
+/* retro_video_screen::state, live. BLANK keeps the screen's place and draws
+ * it black; ABSENT takes it out of the layout. */
+#define RETRO_VIDEO_SCREEN_STATE_ACTIVE 0
+#define RETRO_VIDEO_SCREEN_STATE_BLANK  1
+#define RETRO_VIDEO_SCREEN_STATE_ABSENT 2
+
+/* retro_video_screen::anchor: where an OVER screen sits on screen base. */
+#define RETRO_VIDEO_SCREEN_ANCHOR_DEFAULT      0
+#define RETRO_VIDEO_SCREEN_ANCHOR_TOP_LEFT     1
+#define RETRO_VIDEO_SCREEN_ANCHOR_TOP          2
+#define RETRO_VIDEO_SCREEN_ANCHOR_TOP_RIGHT    3
+#define RETRO_VIDEO_SCREEN_ANCHOR_LEFT         4
+#define RETRO_VIDEO_SCREEN_ANCHOR_RIGHT        5
+#define RETRO_VIDEO_SCREEN_ANCHOR_BOTTOM_LEFT  6
+#define RETRO_VIDEO_SCREEN_ANCHOR_BOTTOM       7
+#define RETRO_VIDEO_SCREEN_ANCHOR_BOTTOM_RIGHT 8
+
+/* retro_video_screen::flags. NO_INPUT: pointer, touch and light gun input
+ * pass through it; for a screen drawn over or beside the one that takes
+ * the input. EMPHASIS: the lowest-numbered emphasised screen gets a
+ * layout's large slot under Auto. PRIVATE: in netplay, shown only where an
+ * owner plays locally. SHARP, INTEGER: nearest filtering and integer scale
+ * by default. GROUP_VERTICAL: on a group's lowest-numbered screen, the
+ * group stacks top to bottom. UPRIGHT: RETRO_ENVIRONMENT_SET_ROTATION does
+ * not turn the screen; a frontend that cannot draw it upright leaves it
+ * out while the core's rotation is not 0. LAYER_OFF: on a LAYER, off until
+ * the user turns it on; ignored on other screens. NO_SHADER: drawn without
+ * the frontend's shader for the game until the user picks one for the
+ * screen. */
+#define RETRO_VIDEO_SCREEN_FLAG_NO_INPUT       (1 << 0)
+#define RETRO_VIDEO_SCREEN_FLAG_EMPHASIS       (1 << 1)
+#define RETRO_VIDEO_SCREEN_FLAG_PRIVATE        (1 << 2)
+#define RETRO_VIDEO_SCREEN_FLAG_SHARP          (1 << 3)
+#define RETRO_VIDEO_SCREEN_FLAG_INTEGER        (1 << 4)
+#define RETRO_VIDEO_SCREEN_FLAG_GROUP_VERTICAL (1 << 5)
+#define RETRO_VIDEO_SCREEN_FLAG_UPRIGHT        (1 << 6)
+#define RETRO_VIDEO_SCREEN_FLAG_LAYER_OFF      (1 << 7)
+#define RETRO_VIDEO_SCREEN_FLAG_NO_SHADER      (1 << 8)
+
+/* retro_video_screen::blend, read on a LAYER screen. An open list: a
+ * frontend leaves out a layer whose blend it does not draw and says
+ * which it draws with the RETRO_VIDEO_VIEWS_STATUS_BLEND_ flags.
+ * Each channel is a stored 8-bit value read as 0 to 1 (v / 255), not
+ * linear light. s is the layer's colour after the frontend's shading, d
+ * the stack's colour under it. a is the pixel's alpha times the layer's
+ * opacity (1 when opacity is 0); the pixel's alpha is 1 for a layer from
+ * the frame and for XRGB8888 and RGB565 images.
+ *   ALPHA:    d' = s * a + d * (1 - a)
+ *   ADD:      d' = min(1, d + s * a)
+ *   MULTIPLY: d' = d * (1 - a + s * a)
+ *   NONE:     d' = s; alpha and opacity are not read. */
+#define RETRO_VIDEO_SCREEN_BLEND_ALPHA    0
+#define RETRO_VIDEO_SCREEN_BLEND_ADD      1
+#define RETRO_VIDEO_SCREEN_BLEND_MULTIPLY 2
+#define RETRO_VIDEO_SCREEN_BLEND_NONE     3
+
+/* For image screens only: 32 bits per pixel in native byte order,
+ * alpha in the top 8 bits and red, green, blue below, as in
+ * RETRO_PIXEL_FORMAT_XRGB8888. Straight alpha, not premultiplied.
+ * Outside enum retro_pixel_format's values. */
+#define RETRO_VIDEO_SCREEN_FORMAT_ARGB8888 0x100
+
+/**
+ * The pixels of a screen that is not in the frame, as the player sees
+ * the screen: the first row is its top. RGB565 is in native byte order,
+ * as for retro_video_refresh_t.
+ * @see RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER
+ */
+struct retro_video_screen_image
+{
+   const void *data;      /* NULL allowed when serial is unchanged */
+   unsigned width;
+   unsigned height;
+   size_t pitch;          /* bytes per row */
+   unsigned format;       /* RETRO_PIXEL_FORMAT_XRGB8888 or _RGB565;
+                             RETRO_VIDEO_SCREEN_FORMAT_ARGB8888 on a LAYER */
+   float aspect_ratio;    /* as retro_video_view::aspect_ratio */
+   unsigned serial;       /* changes exactly when the pixels change */
+};
+
+/**
+ * One screen of a map. A field left zero keeps the frontend's usual
+ * behaviour.
+ * @see RETRO_VIDEO_VIEWS_FLAG_SCREENS
+ */
+struct retro_video_screen
+{
+   const char *name;      /* UTF-8; NULL: the frontend names it */
+   unsigned flags;        /* RETRO_VIDEO_SCREEN_FLAG_ */
+   unsigned state;        /* RETRO_VIDEO_SCREEN_STATE_, live */
+   unsigned show;         /* RETRO_VIDEO_SCREEN_SHOW_, a default */
+   unsigned base;         /* screen it is sized against; OVER: drawn over;
+                             LAYER: the stack's root */
+   float size;            /* share of base's shown height; 0 = default */
+   unsigned anchor;       /* SHOW_OVER: RETRO_VIDEO_SCREEN_ANCHOR_ */
+   float opacity;         /* SHOW_OVER: 0 = the frontend's default;
+                             LAYER: 0 = full */
+   unsigned order;        /* layout position, 1 and up; 0 on every screen =
+                             screen number */
+   unsigned owners;       /* bit n: on input port n (a VMU: its
+                             controller's port); 0 = none */
+   unsigned swap_with;    /* screen + 1; 0 = none */
+   unsigned group;        /* panorama group, 1 and up; 0 = none */
+   const struct retro_video_screen_image *image; /* NULL: from views */
+   unsigned blend;        /* LAYER: RETRO_VIDEO_SCREEN_BLEND_ */
+   unsigned z;            /* LAYER: order in base's stack, lowest first */
+   float x;               /* LAYER: rectangle in base's extent, where */
+   float y;               /*   base spans 0 to 1 both ways; width and */
+   float width;           /*   height 0: base's extent; one of them 0 */
+   float height;          /*   on an image: from the image's aspect */
 };
 
 /**
@@ -3064,6 +3443,64 @@ struct retro_video_views
     */
    unsigned recommended_view_width;
    unsigned recommended_view_height;
+
+   /** Read only with RETRO_VIDEO_VIEWS_FLAG_SCREENS. */
+   unsigned num_screens;
+   const struct retro_video_screen *screens;
+   unsigned *screens_left_out; /* NULL, or set when the map is accepted:
+                                  bit n: screen n was left out */
+};
+
+/**
+ * Lends a buffer for an image screen's pixels, which the core then hands
+ * to the frontend without a copy.
+ *
+ *  - The buffer has the asked size and format and undefined contents, so
+ *    the core writes every pixel. \c RETRO_VIDEO_SCREEN_FORMAT_ARGB8888
+ *    is lent while any \c RETRO_VIDEO_VIEWS_STATUS_BLEND_ flag is set,
+ *    since this call does not know the screen's blend.
+ *  - \c screen is below \c RETRO_VIDEO_SCREENS_MAX and need not be in a
+ *    map yet. The buffer is handed in on that screen only.
+ *  - The lend stays open until a \c RETRO_ENVIRONMENT_SET_VIDEO_VIEWS
+ *    call takes the buffer on that screen (it returns true, the image's
+ *    \c data points at the buffer with a new \c serial, and the screen is
+ *    not left out), until a second call for the same screen takes it
+ *    back, or until content unloads. After that the core must not touch
+ *    it.
+ *  - Nothing else ends the lend: not the return of the \c retro_run() or
+ *    \c retro_load_game() call it was lent in, not a refused map or a map
+ *    that leaves the screen out, not a restart or switch of the video
+ *    driver, not the status losing \c RETRO_VIDEO_VIEWS_STATUS_IMAGES.
+ *  - The core may write the buffer from a thread of its own. It still
+ *    makes this call and \c RETRO_ENVIRONMENT_SET_VIDEO_VIEWS from
+ *    \c retro_load_game() or \c retro_run(), and finishes writing before
+ *    it hands the buffer in, asks again for that screen, or returns from
+ *    \c retro_unload_game().
+ *  - At most one lend is open per screen, for each instance of the core.
+ *    A frontend lends only memory it keeps valid that long.
+ *  - The frontend never waits for a buffer: when none is free it returns
+ *    false. All buffers are freed when content unloads.
+ *
+ * @param[in,out] data <tt>struct retro_video_screen_buffer *</tt>.
+ * @return \c true with \c data and \c pitch set. \c false when the
+ * frontend cannot lend one now (during \c retro_load_game() it may not),
+ * or does not know this call; the core then passes its own pixels, which
+ * the frontend copies.
+ * @see retro_video_screen_image
+ */
+#define RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER (108 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+/**
+ * The argument of \c RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER.
+ */
+struct retro_video_screen_buffer
+{
+   unsigned screen;                /* in */
+   unsigned width;                 /* in */
+   unsigned height;                /* in */
+   unsigned format;                /* in, as retro_video_screen_image's */
+   void *data;                     /* out */
+   size_t pitch;                   /* out */
 };
 
 /* RETRO_VR_FRAME_RECENTERED: the user or the runtime recentered, the
@@ -3475,6 +3912,11 @@ struct retro_vr_controller_poses
  * core then renders as it always has. A core that never calls this is
  * unaffected: the frontend shows its frames as they are.
  *
+ * View rectangles (RETRO_ENVIRONMENT_SET_VIDEO_VIEWS) stay in the
+ * coordinates of the frame the core hands over, at its render size; the
+ * frontend scales them to the upscaler's output. Image screens do not go
+ * through the upscaler.
+ *
  * @see retro_hw_render_upscaler_interface
  */
 #define RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE (103 | RETRO_ENVIRONMENT_EXPERIMENTAL)
@@ -3677,6 +4119,148 @@ struct retro_hw_shared_context_interface
    void (RETRO_CALLCONV *destroy)(struct retro_hw_shared_context *ctx);
 };
 
+/**
+ * Gets an interface for reading calendar time and the time zone.
+ *
+ * Unlike the monotonic timers of \c RETRO_ENVIRONMENT_GET_PERF_INTERFACE,
+ * this clock follows the calendar. It need not match the host's: a frontend
+ * may offset it or hold it fixed.
+ *
+ * A core that emulates a clock reads the start time once, advances it by
+ * emulated time and keeps the result in its savestates. If the game sets the
+ * clock, the core stores the difference from this clock in its own save data;
+ * the frontend's clock cannot be set.
+ *
+ * May be called from \c retro_init onwards. The function pointers stay valid
+ * until \c retro_deinit, may be called from any thread from the start of
+ * \c retro_load_game until \c retro_unload_game, and never block.
+ *
+ * @param[in,out] data <tt>struct retro_calendar_time_interface *</tt>.
+ * The core sets \c interface_version to the highest version it supports.
+ * The frontend sets it to the version it provides, which is never higher,
+ * and fills only the fields of that version.
+ * @return \c true if the frontend provided the interface.
+ * @see retro_calendar_time_interface
+ */
+#define RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE (107 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+#define RETRO_CALENDAR_TIME_INTERFACE_VERSION 1
+
+/**
+ * A point in calendar time.
+ */
+struct retro_calendar_time
+{
+   /** UTC seconds since 1970-01-01 00:00:00, without leap seconds. */
+   int64_t sec;
+
+   /**
+    * Nanoseconds past \c sec, 0 to 999999999. Precision depends on the
+    * host; a host that has whole seconds only sets 0.
+    */
+   int32_t nsec;
+
+   /**
+    * Seconds east of UTC for the emulated local clock, DST included.
+    * Local time is \c sec + \c utc_offset read as UTC.
+    * Does not change while content is loaded.
+    */
+   int32_t utc_offset;
+};
+
+/**
+ * Gets the time at which the content was loaded.
+ *
+ * The value does not change while the content stays loaded. The core advances
+ * it by emulated time, keeps it running across \c retro_reset as a battery
+ * clock would, and keeps the result in its savestates, so netplay peers and
+ * input replays, which start from a savestate, see the same clock. After
+ * loading a savestate the core uses the clock stored in that state and does
+ * not read this again.
+ *
+ * @param[out] time Filled on success.
+ * @return \c false if no calendar time is available.
+ */
+typedef bool (RETRO_CALLCONV *retro_calendar_get_start_time_t)(
+      struct retro_calendar_time *time);
+
+/**
+ * Gets the current time on the same clock as \c get_start_time.
+ *
+ * Fails while the frontend holds the clock fixed, such as during netplay or
+ * while recording or playing an input replay.
+ * The core then advances the start time by emulated time. If this fails at
+ * load, the core does not add the time that passed between sessions.
+ *
+ * Read it at load, at reset, when writing save data, or between frames to
+ * correct drift from pausing and fast-forward. Reading it on every access to
+ * an emulated clock register breaks run-ahead.
+ *
+ * Run-ahead, preemptive frames and rewind re-run frames from a savestate
+ * without holding this clock, so a re-run frame can read a later time than
+ * the original; emulation must not depend on differences within a frame.
+ *
+ * @param[out] time Filled on success.
+ * @return \c false if the clock is held fixed or no calendar time is
+ * available.
+ */
+typedef bool (RETRO_CALLCONV *retro_calendar_get_current_time_t)(
+      struct retro_calendar_time *time);
+
+/**
+ * The time zone of the clock.
+ */
+struct retro_calendar_zone
+{
+   /**
+    * Seconds east of UTC in standard time, DST excluded. DST is in effect
+    * at a given time when that time's \c utc_offset differs from this.
+    */
+   int32_t standard_offset;
+
+   /**
+    * IANA time zone name such as "Europe/London", NUL-terminated.
+    * Empty if the frontend does not know it.
+    */
+   char name[64];
+};
+
+/**
+ * Gets the time zone of the clock.
+ *
+ * Like the start time, it does not change while the content stays loaded.
+ * Cores that emulate
+ * a time zone setting use it and keep what they use in their savestates;
+ * cores that only need local time use \c utc_offset.
+ *
+ * @param[out] zone Filled on success.
+ * @return \c false if the zone is unknown; \c true with an empty \c name
+ * when only \c standard_offset is known.
+ */
+typedef bool (RETRO_CALLCONV *retro_calendar_get_zone_t)(
+      struct retro_calendar_zone *zone);
+
+/**
+ * @see RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE
+ */
+struct retro_calendar_time_interface
+{
+   /**
+    * Set by the core to the highest version it supports, and by the
+    * frontend to the version it provides. Zero is invalid.
+    */
+   unsigned interface_version;
+
+   /** @copydoc retro_calendar_get_start_time_t */
+   retro_calendar_get_start_time_t get_start_time;
+
+   /** @copydoc retro_calendar_get_current_time_t */
+   retro_calendar_get_current_time_t get_current_time;
+
+   /** @copydoc retro_calendar_get_zone_t */
+   retro_calendar_get_zone_t get_zone;
+};
+
 /* Speaker positions, as bits of a layout mask; a frame's channels are
  * interleaved in ascending bit order. The bits are those of the
  * WAVEFORMATEXTENSIBLE channel mask. */
@@ -3712,6 +4296,925 @@ struct retro_memory_status
 {
    uint64_t free;   /**< Physical memory currently available to allocate. */
    uint64_t total;  /**< Total physical memory installed. */
+};
+
+/**
+ * Gives a core access to a link bus hosted by the frontend, so that core
+ * instances can emulate consoles joined by a cable, an infrared link or a
+ * radio.
+ *
+ * Each core instance emulates one \em console, and the consoles a frontend
+ * runs together are a \em session. A \em port is one link socket of one
+ * console; a console may have several. A \em bus is a set of ports the
+ * frontend has joined: the two ends of a cable, a chain of four consoles,
+ * every radio in a session. The other ports on a port's bus are its \em peers.
+ * A port the frontend has joined to nothing is <em>cabled to nothing</em>.
+ *
+ * The frontend arbitrates emulated time and moves payloads without
+ * interpreting them. The wire protocol stays in the cores.
+ *
+ * Each port has a clock of its own, counted in \em ticks at the rate the core
+ * gave when it attached the port. In each advance call
+ * (\c retro_link_advance_t or \c retro_link_advance_multi_t) the core
+ * publishes the port's <em>local tick</em>, which is where the core is now on
+ * that clock, and its \em promise, the tick before which the core will send
+ * nothing on that port. The call returns the port's \em grant: how far the
+ * frontend lets the core run on that clock.
+ *
+ * Should be called in \c retro_init or \c retro_load_game. The returned
+ * function pointers remain valid until \c retro_deinit, whether or not
+ * anything attaches. A core whose port list (\c retro_link_port_info) changes
+ * makes the call again with the new list. The call may be made again in any
+ * entry point; a new list governs later attaches only, and a port attached
+ * under the old list stays attached.
+ *
+ * \c data points to a <tt>struct retro_link_interface</tt> that the core
+ * prepares before the call: it sets the whole struct to zero, then sets
+ * \c interface_version to #RETRO_LINK_INTERFACE_VERSION, \c ports to its port
+ * list or leaves it \c NULL, and \c flags to its core flags or leaves it 0.
+ * The call returns \c false if \c data is \c NULL or \c interface_version is
+ * 0. When it returns \c true the frontend has set \c interface_version to the
+ * lower of the core's version and the highest version the frontend provides,
+ * and has set every function pointer that version defines; none of them is
+ * \c NULL. The frontend has written to no other member: a member that only a
+ * later version defines is as the core left it, and the core must not use it.
+ * When the call returns \c false the core uses no member of the struct.
+ *
+ * Every function of the interface is called on the thread that is running the
+ * core's entry points, the \c retro_* functions the frontend calls.
+ * \c send_msg, \c recv_msg, \c peek, \c advance and \c advance_multi are called
+ * only inside \c retro_run. \c attach, \c detach and \c peers may also be
+ * called inside \c retro_load_game, \c retro_reset, \c retro_unserialize and
+ * \c retro_unload_game. Ports still attached when \c retro_unload_game returns
+ * are detached by the frontend then, so a console that is gone bounds no peer.
+ * A core that emulates on a thread of its own hands its link calls over to the
+ * thread that is running \c retro_run.
+ *
+ * A <em>frame edge</em> is the moment between two \c retro_run calls of a
+ * console, and the \em span of a \c retro_run is the emulated time it covers.
+ * While a core has a port attached, every \c retro_run of that core covers the
+ * same fixed span. That span is a whole number of ticks on the clock of every
+ * port the core attaches; a core picks clock rates that make it so. Where the
+ * emulated hardware's video frames vary in length or restart (a Game Boy
+ * turning its LCD off and on), the core ends \c retro_run by emulated time,
+ * not on a video frame, and shows the video frame that finished within it, if
+ * any. The frontend places the frame edges of every console in a session on
+ * one timeline of emulated time. Consoles started together whose spans are
+ * equal reach every frame edge together. Consoles of different spans have
+ * their edges at different instants, and one may start a \c retro_run while
+ * another is inside one. A core needs to know no span but its own.
+ *
+ * A port's <em>frame-end tick</em> is the tick on its clock at which the span
+ * of the current \c retro_run ends. From a core, each \c retro_run holds these
+ * advances, in this order:
+ * - The frame-start advance. At the start of every \c retro_run a core
+ *   advances every port it has attached, passing as \c local_tick the tick the
+ *   port stands at. It does so before it emulates anything and before any
+ *   other call on those ports. This gives the frontend each port's tick at a
+ *   frame edge. A \c retro_run that finishes a frame saved inside an advance
+ *   makes that advance instead (see #RETRO_LINK_SAVE_IN_ADVANCE).
+ * - The advances it makes as it runs, as often as it needs to keep running
+ *   (see \c retro_link_advance_t).
+ * - The frame-end publish. Before \c retro_run returns, a core advances every
+ *   port it has attached, passing the port's frame-end tick as both
+ *   \c local_tick and \c request_tick, even when it finished an instruction
+ *   past that tick (see \c retro_link_advance_t). This advance asks for
+ *   nothing, and so returns without waiting.
+ *
+ * In none of these advances does \c request_tick pass the port's promise or
+ * the port's frame-end tick; \c retro_link_advance_t says how the frontend
+ * grants a request that does.
+ *
+ * A core with one attached port may make each of these advances with
+ * \c advance. A core with several makes each with one \c advance_multi call
+ * that lists them all, never with an \c advance call for each port.
+ *
+ * After the frame-end publish a port stands at its frame-end tick. The
+ * frame-start advance of the next \c retro_run therefore passes the same
+ * \c local_tick, unless \c retro_unserialize or \c retro_reset came between.
+ *
+ * Link behaviour is deterministic: the same inputs give the same result on any
+ * frontend. Nothing a core does on a link may depend on host time, such as the
+ * wall clock or how long a call took to return. A \em message is one payload
+ * sent with \c retro_link_send_t, and its \em stamp is the tick on the sending
+ * port's clock that it is sent at, which that call may raise. Its <em>landing
+ * tick</em> is the instant of its stamp, after any raise, expressed on the
+ * receiving port's clock; a message for a held console lands as the rule on
+ * holds below says. A core applies a message at its landing tick, never at the
+ * moment it receives it. A message that lands inside an instruction the core
+ * finishes past a grant or a frame-end tick (see \c retro_link_advance_t) is
+ * applied right after that instruction.
+ *
+ * A core's save state holds everything its link driver needs: registers, a
+ * pending transfer, data latched from a peer, messages received and not yet
+ * applied, and whatever makes its tick counters agree with that state. On
+ * \c retro_unserialize a core does not reset its link driver, and does not
+ * detach and re-attach a port that is attached both before and after. Where
+ * the loaded state differs in whether a port exists (a radio that was off is
+ * now on), the core attaches or detaches that port inside
+ * \c retro_unserialize. Handles stay valid across \c retro_unserialize and
+ * \c retro_reset.
+ *
+ * After \c retro_unserialize or \c retro_reset a port's ticks may be any
+ * values, except that a frame saved inside an advance resumes at the ticks it
+ * was saved at (see #RETRO_LINK_SAVE_IN_ADVANCE); at any other time they never
+ * go backwards. The frontend \em re-joins a port whose numbering has changed
+ * in this way, or whose console has been held (below): it pairs the port's
+ * tick with an instant of the timeline, the one its own console's frame edge
+ * stands at or, after a hold, the one at which the hold ends. The tick it
+ * pairs is the \c local_tick of the port's next advance, the one that starts
+ * the next \c retro_run, or, for a frame saved inside an advance and loaded,
+ * the tick that frame started at, which the session state holds. After a
+ * change of numbering, messages in flight land at the same instant as before,
+ * expressed in the port's new ticks, and promises, stamps and grants from
+ * before the change no longer bind the port's numbering. The port keeps the
+ * span it showed before the change (see \c retro_link_advance_t).
+ *
+ * \c retro_reset is the console's reset button: messages the console had sent
+ * stay on the bus, and messages for it are delivered to the console after its
+ * reset.
+ *
+ * The frontend, for its part, keeps these rules:
+ * - It saves the state of a session only when every console in it is at a
+ *   frame edge or, if its core set #RETRO_LINK_SAVE_IN_ADVANCE, inside an
+ *   advance. Beside the cores' states it saves the contents of the bus, which
+ *   are the messages in flight, each port's published ticks, the span each
+ *   port showed (see \c retro_link_advance_t), the reports pending for each
+ *   port and the messages each port that sets #RETRO_LINK_PORT_REPLY_ONLY has
+ *   not answered, and, for a console inside an advance, that advance and the
+ *   start of its frame. It restores them together, matching ports to the
+ *   restored bus by console and port number. A \c retro_run that finishes a
+ *   frame saved inside an advance gets that frame's input.
+ * - It loads the state of a session only when every console in it is at a
+ *   frame edge. To get there it may abandon the frames in progress: it
+ *   releases the session (below), each core finishes its frame, and the
+ *   frontend discards what those frames produced and loads the state before
+ *   any other \c retro_run.
+ * - A session state holds which ports are cabled and which consoles are held.
+ *   A load restores them with the bus, so each core sees the membership its
+ *   state was saved with, no change is reported for the load, and pending
+ *   reports come back as saved. A frontend that keeps the current cabling
+ *   cables it again after the load, a change like any other.
+ * - It may join ports at any moment, wherever the consoles stand: a cable
+ *   plugged in, a port joining a shared medium, an attach taking effect, a
+ *   port let in when a place under \c max_ports frees. Two ports that did not
+ *   hear each other before start to at the later of their two consoles' first
+ *   frame edges at or after the change. Before that instant nothing passes
+ *   between them and neither bounds the other's grant; from it each bounds the
+ *   other as any peer does. A console with no place on the timeline (one never
+ *   placed, one held, or one at a frame edge that has made no frame-end
+ *   publish since it was placed) is placed at the latest of its placed new
+ *   peers' first frame edges at or after the change, so it joins every peer
+ *   there; with none, at the latest first frame edge of every placed console
+ *   (its current edge, for one whose first frame edge is not known yet), and
+ *   with none of those, at the start of the session. A place is rounded up to
+ *   the next instant that is a whole tick of the clock of every port in the
+ *   console's port list, or of every port it has attached if it gave none. A
+ *   port attached later whose clock does not see its console's frame edge as
+ *   a whole tick places that console again, as the end of a hold does. While
+ *   a console on the bus a join would make is inside a frame and has made no
+ *   frame-end publish since it was placed, its first frame edge is not known:
+ *   the join, or the end of a hold, waits for a later moment, which the
+ *   frontend records for replay.
+ * - It takes a port off a bus (a cable pulled, a port left out under
+ *   \c max_ports) only when that port's console is at a frame edge, at an
+ *   instant t, and while no peer's console has passed its first frame edge at
+ *   or after t. The port leaves at once. To each other port of the bus it is a
+ *   silent member (see \c retro_link_detach_t) from t until that port's
+ *   console reaches its first frame edge at or after t. A message sent to it
+ *   after the pull which would land at or after t is dropped; the messages sent
+ *   before, and those it sent, stay. A held console's port may be taken off
+ *   at any moment: each other port sees it go at its own console's first
+ *   frame edge at or after both that moment and the edge where the hold
+ *   began, and the held console when its hold ends.
+ * - Each port sees a change of its bus's membership at its own console's
+ *   first frame edge at or after the change. The frontend records each change
+ *   for replay with the frame index, for every console concerned, at which it
+ *   applies.
+ * - It may \em hold a console, which is to leave it standing at a frame edge
+ *   for a time while other consoles run; \c idle_ticks of
+ *   \c retro_link_port_info says when it may. A console that is not held is
+ *   \em running. A hold begins at a frame edge of the held console, with its
+ *   buses idle, wherever the other consoles stand. It ends at once: the
+ *   console is placed on the timeline and its ports join as above, and the
+ *   time it was held is lost to the link. A hold and its end are recorded for
+ *   replay as changes of membership are. A message sent to a held console
+ *   waits, and one that would land earlier lands at the frame edge where the
+ *   hold ends.
+ * - It may \em release every port of the session, to shut the session's link
+ *   down or to bring every console to a frame edge for a load: each advance
+ *   that has not returned, and each advance made afterwards, returns
+ *   #RETRO_LINK_UNBOUNDED, with #RETRO_LINK_WAKE_DETACHED if the core asked
+ *   for wake flags (the \c wake_flags of \c retro_link_advance_t). Every core
+ *   then finishes its frame and returns from \c retro_run before it is
+ *   unloaded or a state is loaded. A release ends only with the load of a
+ *   session state, and a core keeps nothing of a release outside its state.
+ *   A release is not a pulled cable, which is a change of membership (see
+ *   \c retro_link_peers_t).
+ *
+ * This interface is independent of the netpacket interface
+ * (#RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE), and a core may offer both. The
+ * frontend starts no netpacket session for consoles it runs in one process on
+ * a bus.
+ *
+ * @param[in,out] data <tt>struct retro_link_interface *</tt>. Prepared by the
+ * core and completed by the frontend as described above.
+ * @return \c true if the frontend hosts a link bus for this core instance.
+ * \c false otherwise, which a core must treat as nothing plugged in. The
+ * frontend may return \c false to an instance that is on no bus, such as the
+ * hidden copy it runs for run-ahead.
+ * @see retro_link_interface
+ */
+#define RETRO_ENVIRONMENT_GET_LINK_INTERFACE (109 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+/**
+ * The version of the link interface that this header describes. A core sets
+ * the \c interface_version member of \c retro_link_interface to it. A later
+ * version only appends members to \c retro_link_interface,
+ * \c retro_link_port_info and \c retro_link_wait, and the frontend reads and
+ * writes only the members of the version it set in \c interface_version.
+ */
+#define RETRO_LINK_INTERFACE_VERSION 1
+
+/**
+ * The most bytes the payload of one message may hold. \c retro_link_send_t
+ * returns \c false for a longer payload.
+ */
+#define RETRO_LINK_MAX_PAYLOAD 4096
+
+/**
+ * Returned by \c retro_link_advance_t, and written to \c grant by
+ * \c retro_link_advance_multi_t, when nothing bounds this core on the port:
+ * the port is not attached, the port is cabled to nothing, or the frontend has
+ * released it. The core then runs freely as far as that port is concerned. It
+ * is never returned because the port's peers are held or are silent members
+ * (see \c retro_link_detach_t).
+ */
+#define RETRO_LINK_UNBOUNDED ((uint64_t)-1)
+
+/**
+ * Value of the \c to argument of \c retro_link_send_t meaning "every other
+ * port on this port's bus".
+ */
+#define RETRO_LINK_BROADCAST 0xFF
+
+/**
+ * Reports made through the \c wake_flags argument of \c retro_link_advance_t
+ * and the \c wake_flags member of \c retro_link_wait, to a core that asks for
+ * them. More than one may be set. The frontend reports only the flags of the
+ * version it set in \c interface_version.
+ *
+ * A flag is a report attached to a return the advance makes anyway: asking for
+ * flags changes neither when an advance returns nor what it grants. An advance
+ * never returns early for a message. The one return that comes before a
+ * request is granted is the release (see
+ * #RETRO_ENVIRONMENT_GET_LINK_INTERFACE); #RETRO_LINK_WAKE_DETACHED reports
+ * it, and that return comes whether or not the core asked for flags.
+ *
+ * A report is not lost when a core does not ask for it: it stays pending, and
+ * is given on the port's next advance that asks for reports. The last report
+ * is the return of the port's previous advance that asked for them. A core
+ * that asks on only some advances is thus told, on each that asks, what has
+ * happened since the last report. Pending reports are kept across
+ * \c retro_reset and holds. A detach or a release discards them: a return that
+ * reports #RETRO_LINK_WAKE_DETACHED reports nothing else. For the first advance
+ * that asks for reports after a port's attach, the attach counts as the last
+ * report: if the port is on a bus by then, its joining is a membership change,
+ * reported as #RETRO_LINK_WAKE_TOPOLOGY.
+ *
+ * A core should refresh \c retro_link_peers_t on #RETRO_LINK_WAKE_TOPOLOGY
+ * before asking to advance again. It does not wait for
+ * #RETRO_LINK_WAKE_MESSAGE before it receives: a core receives after every
+ * advance, whether or not a flag was reported (see \c retro_link_advance_t).
+ *
+ * #RETRO_LINK_WAKE_NONE is no report. Set by the core in \c retro_link_wait
+ * before a call, it also means that the entry asks for no reports.
+ */
+#define RETRO_LINK_WAKE_NONE     0u
+/**
+ * Since the last report, a grant has made receivable on this port a message
+ * that was not receivable before (see \c retro_link_recv_t). For a core that
+ * asks on every advance, that grant is this return's; for one that asks only
+ * on some, it may be the grant of an earlier advance that did not ask.
+ */
+#define RETRO_LINK_WAKE_MESSAGE  (1u << 0)
+/**
+ * This port's bus membership has changed since the last report. A cable pulled
+ * from the port or plugged into it is such a change. A port sees a change only
+ * at a frame edge of its own console, when none of its advances is waiting, so
+ * a change makes no advance return early: it is reported on the port's next
+ * advance that asks for reports.
+ */
+#define RETRO_LINK_WAKE_TOPOLOGY (1u << 1)
+/**
+ * The port is not attached, or the frontend has released it. The grant is
+ * #RETRO_LINK_UNBOUNDED.
+ */
+#define RETRO_LINK_WAKE_DETACHED (1u << 2)
+
+/**
+ * Flag of \c retro_link_port_info for a port on a shared medium: every port in
+ * the session that sets this flag with the same protocol id is on one bus as
+ * far as \c max_ports allows, and hears every other there with no cabling
+ * step. A port with no peer is cabled to nothing. A radio, or a wired network
+ * every console shares, such as an Ethernet hub, sets it. A cable or an
+ * infrared port does not, and the user joins those.
+ *
+ * A radio port sends with #RETRO_LINK_BROADCAST or to one peer's index on the
+ * bus (see \c retro_link_peers_t), and keeps channels, beacons and addressing
+ * in the payload. Its promise is one air-time ahead of its local tick, an
+ * air-time being one transmission's duration on the medium. A radio that is
+ * switched off detaches its port (see \c retro_link_detach_t).
+ */
+#define RETRO_LINK_PORT_SHARED_MEDIUM (1u << 0)
+
+/**
+ * Flag of \c retro_link_port_info for a port that sends only to answer.
+ * Each message it sends answers one message the port received, and goes to
+ * that message's sender alone: \c to names the sender, or is
+ * #RETRO_LINK_BROADCAST on a bus where the sender is the only other port.
+ * It answers the earliest message from that sender the port has received
+ * and not answered, and its stamp, after any raise to the promise, is at or
+ * after that message's landing tick. A message is answered once at most,
+ * and may be left unanswered. The port keeps its promise as any port does.
+ *
+ * Such a port holds a peer back only while it has a message from that peer
+ * it has not answered, and then to the later of the bound any port sets (see
+ * \c retro_link_advance_t) and the instant the earliest such message was
+ * stamped at. A message the port leaves unanswered keeps holding that peer
+ * back, as a port without the flag would, until the peer leaves the port's
+ * bus. The frontend refuses a send from the port that would reach a port
+ * other than the sender, or that answers no message the core has been
+ * handed (see \c retro_link_recv_t and \c retro_link_peek_t):
+ * \c retro_link_send_t returns \c false. The messages a port has not
+ * answered are part of the bus contents a session state holds. A port
+ * forgets those from a peer when it sees that peer leave its bus, including
+ * one that left and joined again since the port's last frame edge (it
+ * forgets those sent before the peer left), and all of them when it leaves;
+ * a send that would answer only forgotten messages is refused as one that
+ * answers none.
+ *
+ * A frontend may decline the flag for a port, but only as it attaches the
+ * port: it then holds peers back by the port's promise and refuses none of
+ * its sends, as for a port without the flag. Once it honours the flag for a
+ * port it does so until the port is detached, however many messages the
+ * port leaves unanswered, and a session state holds whether it does. The
+ * flag changes when consoles run, never what they compute, so ports that set
+ * it and ports that do not join under the same protocol id. A frontend that
+ * does not know the flag holds peers back by the port's promise.
+ */
+#define RETRO_LINK_PORT_REPLY_ONLY (1u << 1)
+
+/**
+ * Flag of the \c flags member of \c retro_link_interface, set by a core whose
+ * \c retro_serialize_size and \c retro_serialize may be called while one of
+ * its advances has not returned (see \c retro_link_advance_t). Its state then
+ * holds that advance. After the state is loaded, the core's next
+ * \c retro_run starts by making that advance again in place of the
+ * frame-start advance, with the same entries, \c local_tick, \c safe_tick and
+ * \c request_tick, asking for reports as before. It then runs to the
+ * frame-end tick of the frame it was saved in and makes the frame-end publish
+ * there: that \c retro_run covers the rest of that frame only. The advance
+ * made again returns with the grant and the reports the one saved would have
+ * had.
+ */
+#define RETRO_LINK_SAVE_IN_ADVANCE (1u << 0)
+
+/**
+ * The protocol ids in use, named as \c retro_link_attach_t says. The first
+ * core to ship an id defines its payloads, and every later core matches them.
+ */
+#define RETRO_LINK_PROTOCOL_ETHERNET       "ethernet"
+#define RETRO_LINK_PROTOCOL_GB_SIO         "gb-sio"
+#define RETRO_LINK_PROTOCOL_GBA_JOY        "gba-joy"
+#define RETRO_LINK_PROTOCOL_GBA_SIO        "gba-sio"
+#define RETRO_LINK_PROTOCOL_GBC_IR         "gbc-ir"
+#define RETRO_LINK_PROTOCOL_GG_EXT         "gg-ext"
+#define RETRO_LINK_PROTOCOL_JAG_UART       "jag-uart"
+#define RETRO_LINK_PROTOCOL_LYNX_COMLYNX   "lynx-comlynx"
+#define RETRO_LINK_PROTOCOL_NGP_SIO        "ngp-sio"
+#define RETRO_LINK_PROTOCOL_PS2_ILINK_1394 "ps2-ilink-1394"
+#define RETRO_LINK_PROTOCOL_PSX_SIO        "psx-sio"
+#define RETRO_LINK_PROTOCOL_SATURN_SCI     "saturn-sci"
+#define RETRO_LINK_PROTOCOL_VB_COMM        "vb-comm"
+#define RETRO_LINK_PROTOCOL_VMU_SIO        "vmu-sio"
+#define RETRO_LINK_PROTOCOL_WS_SIO         "ws-sio"
+
+/**
+ * An attached port. Returned by \c retro_link_attach_t and passed to every
+ * other call. Opaque to the core. There is one handle for each port number of a
+ * core instance, from the port's first attach until \c retro_deinit returns, so
+ * a re-attach returns the same handle. A handle stays valid across
+ * \c retro_unserialize and \c retro_reset, and stays live while its port is
+ * cabled to nothing. \c NULL is never a handle, and a call passed \c NULL
+ * answers as for a port that is not attached.
+ */
+typedef struct retro_link_port retro_link_port_t;
+
+/**
+ * Attaches one of the core's ports, which lets the frontend join it to a bus.
+ *
+ * An attach made inside \c retro_run takes effect at a later frame edge of its
+ * console, which the frontend chooses and records as an input for replay;
+ * until then the port is cabled to nothing. An attach made inside
+ * \c retro_load_game, \c retro_reset, \c retro_unserialize or
+ * \c retro_unload_game is at a frame edge already.
+ *
+ * If the core has given a port list, the three arguments must match one entry
+ * of it.
+ *
+ * @param port The core's port number. A console with more than one socket
+ * distinguishes them here.
+ * @param protocol_id Names the emulated wire protocol. Ports whose ids differ
+ * are never joined to each other. An id is lowercase, the system, a hyphen and
+ * the port, such as "gb-sio", "gbc-ir" or "gba-sio" (see the
+ * \c RETRO_LINK_PROTOCOL_* macros). A cable is named after the system whose
+ * port defines it. A standard medium that several systems share is named
+ * after the standard alone, such as "ethernet", and its ports set
+ * #RETRO_LINK_PORT_SHARED_MEDIUM where they share one hub. A change to a
+ * payload format takes a new id, so builds that disagree on the format never
+ * join. RetroArch's libretro-common/link/PROTOCOLS.md gives the payloads.
+ * @param clock_rate Ticks of this port's clock per second of emulated time,
+ * e.g. 16777216 for a Game Boy Advance. Must not be zero.
+ * @return A handle for every other call on this port, or \c NULL if the port
+ * could not be attached. \c NULL when the core has given a port list and the
+ * arguments match no entry of it. Attaching an attached port returns its handle
+ * if \c protocol_id and \c clock_rate are those it was attached with, and
+ * \c NULL otherwise, without consulting the port list, so a new list does not
+ * change an attach already made.
+ */
+typedef retro_link_port_t *(RETRO_CALLCONV *retro_link_attach_t)(unsigned port,
+      const char *protocol_id, uint64_t clock_rate);
+
+/**
+ * Detaches a port, which leaves its bus.
+ *
+ * A detach made inside \c retro_run takes effect at a later frame edge of its
+ * console, which the frontend chooses and records as an input for replay.
+ * Until then the port stays on its bus as a silent member: from the moment
+ * of the call it bounds no peer's grant, and at that edge the messages sent
+ * to it are dropped. A port whose peers are all held or silent members is
+ * granted its request, bounded as \c retro_link_advance_t says. The detached
+ * port leaves its bus at that edge, a membership change each peer sees at the
+ * first frame edge of its own console at or after it and is told of through
+ * #RETRO_LINK_WAKE_TOPOLOGY on its next advance that asks for reports. A
+ * detach made inside \c retro_load_game, \c retro_reset, \c retro_unserialize
+ * or \c retro_unload_game is at a frame edge already.
+ *
+ * After a detach the core's own calls on the handle answer at once, even inside
+ * \c retro_run, as for a port that is not attached, while each peer keeps it as
+ * a silent member until that peer sees the change.
+ *
+ * @param handle The handle returned by \c retro_link_attach_t.
+ */
+typedef void (RETRO_CALLCONV *retro_link_detach_t)(retro_link_port_t *handle);
+
+/**
+ * Current membership of this port's bus.
+ *
+ * The membership a port sees changes only at a frame edge of its own console.
+ * A core learns of a change on the port's next advance that asks for wake
+ * flags, through #RETRO_LINK_WAKE_TOPOLOGY, and reads the new membership with
+ * this call. A port's index on its bus is fixed while the membership it sees
+ * is unchanged; indexes are assigned in the order of the session's consoles,
+ * then of port numbers. The indexes of the other calls on a port are in the
+ * membership that port sees.
+ *
+ * A pulled cable is a membership change, not a detach. The handle stays live,
+ * the port is cabled to nothing, and this call returns -1. The ports left on
+ * the bus stay bound by each other. Plugging the cable back is another change.
+ *
+ * @param handle The handle returned by \c retro_link_attach_t.
+ * @param[out] count If non-\c NULL, receives the number of ports on the bus,
+ * including this one, or 0 when the call returns -1.
+ * @return This port's index on the bus, or -1 when the port is not attached or
+ * is cabled to nothing.
+ */
+typedef int (RETRO_CALLCONV *retro_link_peers_t)(retro_link_port_t *handle, unsigned *count);
+
+/**
+ * Queues \c buf for delivery to a peer, stamped at \c tick on this port's
+ * clock. The frontend copies the payload before the call returns. A payload
+ * longer than #RETRO_LINK_MAX_PAYLOAD is refused.
+ *
+ * The message reaches the ports on the bus as this port sees it when it is
+ * sent: the port that \c to names, or every other port with
+ * #RETRO_LINK_BROADCAST. A port on the bus that has not yet advanced is among
+ * them. A port that joins the bus later does not get the message.
+ *
+ * @param handle The handle returned by \c retro_link_attach_t.
+ * @param tick When the event happens, on this port's clock. The core stamps at
+ * or after the promise the port has published; the frontend raises a lower
+ * stamp to that promise and still sends the message. The stamp must not be
+ * below the \c local_tick of the port's latest advance.
+ * @param to The receiving port's index on the bus, in the membership this
+ * port sees, or #RETRO_LINK_BROADCAST.
+ * @param buf The payload. May be \c NULL only when \c len is 0.
+ * @param len The payload's length in bytes. 0 sends a message whose payload is
+ * empty.
+ * @return In this order: \c false if the port is not attached, \c len exceeds
+ * #RETRO_LINK_MAX_PAYLOAD or \c buf is \c NULL with \c len above 0, whatever
+ * the port's cabling; otherwise \c true on a port that is cabled to nothing or
+ * has been released, whatever index \c to names, and the message is dropped, as
+ * on a cable with nothing at its other end; otherwise \c false if \c to is an
+ * index that names no other port on the bus, or if the port sets
+ * #RETRO_LINK_PORT_REPLY_ONLY and the message answers none as that flag says.
+ * The call may also return \c false when the frontend is out of memory. Nothing
+ * is queued when the call returns \c false.
+ */
+typedef bool (RETRO_CALLCONV *retro_link_send_t)(retro_link_port_t *handle, uint64_t tick,
+      unsigned to, const void *buf, size_t len);
+
+/**
+ * Takes the next message off this port's queue: copies its payload to \c buf
+ * and removes it from the queue.
+ *
+ * Messages come out ordered by landing tick, then by the sender's index on the
+ * bus, then in the order they were sent.
+ *
+ * A message is \em receivable once its landing tick is below the port's grant,
+ * the value the port's latest advance gave, and it is handed out only then. By
+ * then nothing sent later can land before it, so the order above is final.
+ * Until then it stays queued. Messages become receivable as grants pass their
+ * landing ticks, so a core calls this after every advance, until no message
+ * can be handed out, whether or not a flag was reported (see
+ * \c retro_link_advance_t).
+ *
+ * When no message can be handed out the call returns \c false and writes 0 to
+ * \c *len. When \c *len on entry is less than the length of the next message
+ * the call returns \c false, writes that length to \c *len and leaves the
+ * message queued. So after \c false, \c *len is 0 for nothing to take and
+ * otherwise the capacity to call again with. A message whose payload is empty
+ * is taken with \c true and \c *len 0.
+ *
+ * When \c buf is \c NULL and a message can be handed out, the call removes
+ * that message without copying it, whatever \c *len was, and returns \c true;
+ * \c *len is then not meaningful. This discards the message
+ * \c retro_link_peek_t returned.
+ *
+ * @param handle The handle returned by \c retro_link_attach_t.
+ * @param[out] tick The landing tick: when the event lands, on this port's
+ * clock. Not written when \c NULL.
+ * @param[out] from The sender's index on the bus, in the membership this port
+ * saw at the instant the sender stood at when it sent or, if this port did
+ * not see the sender then, in the membership it saw when the message
+ * landed. Not written when \c NULL.
+ * @param[out] buf Receives the payload. \c NULL to discard the message.
+ * @param[in,out] len Buffer capacity on entry, bytes written on return. After
+ * \c false, 0 or the length needed, as above. \c NULL only with a \c NULL
+ * \c buf, to discard; with a buffer and a \c NULL \c len the call takes
+ * nothing and returns \c false.
+ * @return \c true when a message was taken. \c false when no message can be
+ * handed out or the buffer is too small; \c *len tells which.
+ */
+typedef bool (RETRO_CALLCONV *retro_link_recv_t)(retro_link_port_t *handle, uint64_t *tick,
+      unsigned *from, void *buf, size_t *len);
+
+/**
+ * Publishes a port's local tick and promise, then asks how far the core may
+ * run on that port's clock. The value returned is the port's grant.
+ *
+ * A core never emulates past the grant of any port it has attached, except to
+ * finish the instruction in progress (below). So a core with an attached port
+ * calls this as often as it needs to keep running. A core that advances only
+ * when the emulated program polls the port breaks this rule.
+ *
+ * Since many emulators stop only between instructions, a core may finish the
+ * instruction in progress past a port's grant or past its frame-end tick (see
+ * #RETRO_ENVIRONMENT_GET_LINK_INTERFACE). On that port the core counts as
+ * having stopped at that tick: it passes the grant as the \c local_tick of its
+ * next advance, or the frame-end tick in the frame-end publish, and carries
+ * the time it ran beyond that tick over into what it runs next, toward the
+ * next grant or in the next \c retro_run.
+ *
+ * This call is \c retro_link_advance_multi_t with one entry. A core with more
+ * than one attached port does not use it: it advances all its ports together
+ * with \c retro_link_advance_multi_t, at the start of \c retro_run and every
+ * time after.
+ *
+ * \c request_tick never passes the port's promise. The frontend grants a
+ * request that passes the promise as if it were the promise. So a port whose
+ * promise equals its local tick is granted nothing beyond where it stands: a
+ * core that wants to run promises ahead. With every request within its port's
+ * promise, the port that holds the lowest promise on a bus asks for no more
+ * than every peer has promised, so some port can always be granted.
+ *
+ * \c request_tick never passes the port's frame-end tick either (see
+ * #RETRO_ENVIRONMENT_GET_LINK_INTERFACE). The frontend grants a request that
+ * passes the frame-end tick as if it were that tick. For this the frontend
+ * takes the frame-end tick to be the port's tick at the frame edge plus the
+ * span the port showed in its previous \c retro_run: from the \c local_tick
+ * of that run's frame-start advance or, in a run that finished a frame saved
+ * inside an advance, from the tick that frame started at, to its frame-end
+ * publish. The port's tick at the frame edge is the one its frame-end publish
+ * gave; in a \c retro_run that finishes a frame saved inside an advance, the
+ * tick that frame started at, which the session state holds; and otherwise,
+ * in the first \c retro_run after a change of numbering (\c retro_unserialize
+ * or \c retro_reset), the \c local_tick of its frame-start advance. A change
+ * of numbering keeps the span; a hold does not. There is no such span, and
+ * no request is bounded by the frame end, in the first \c retro_run after
+ * the port is attached, after a hold of its console ends or after a
+ * \c retro_run with no frame-end publish, unless a session state loaded
+ * since then restored the span.
+ *
+ * The call returns when the request, bounded in these two ways, can be
+ * granted. It never returns early for a message, and its grant is never short
+ * of the request so bounded. The frame-end publish, whose \c request_tick is
+ * its \c local_tick, asks for nothing and returns without waiting. The call
+ * returns #RETRO_LINK_UNBOUNDED when the port is not attached, is cabled to
+ * nothing or has been released. A release (see
+ * #RETRO_ENVIRONMENT_GET_LINK_INTERFACE) is the one case in which the call
+ * returns before its request is granted.
+ *
+ * After every return of this call, and before it emulates further, a core
+ * takes the messages off the port's queue until none can be handed out (see
+ * \c retro_link_recv_t and \c retro_link_peek_t), whether or not a wake flag
+ * was reported. Messages become receivable as grants pass their landing ticks,
+ * so any return may have made some receivable.
+ *
+ * The call may take arbitrarily long to return, measured in host time or in
+ * frames the user sees. Until it returns the frontend may run other consoles
+ * on the same thread, and it calls no entry point of this core, except
+ * \c retro_serialize_size and \c retro_serialize of a core that set
+ * #RETRO_LINK_SAVE_IN_ADVANCE, on the thread that runs its entry points while
+ * the advance waits; those make no link call.
+ *
+ * The grant depends only on the ticks the running consoles have published, on
+ * which consoles are held and on the messages that ports setting
+ * #RETRO_LINK_PORT_REPLY_ONLY have not answered, with no wall-clock input and
+ * no timeout. Consoles that are running are always in step: whether or not the
+ * bus is idle (see \c idle_ticks of \c retro_link_port_info), a port's grant
+ * never passes the promise of a peer whose console is running, except a peer
+ * whose core has detached it or that sets #RETRO_LINK_PORT_REPLY_ONLY, which
+ * holds it back only as that flag says. A held console counts as silent, so a
+ * running console's advance waits only for the other running consoles (see
+ * \c retro_link_detach_t for a port whose peers are all silent). Ticks of
+ * different clock rates compare as instants on the session's timeline (see
+ * #RETRO_ENVIRONMENT_GET_LINK_INTERFACE); a bound taken onto another clock
+ * rounds down, so no grant passes it, and a landing tick rounds up, so no
+ * message lands before its instant. A port whose tick at its console's current
+ * frame edge the frontend does not know (in the first \c retro_run after an
+ * attach, after \c retro_unserialize, \c retro_reset or a hold, or after a
+ * \c retro_run with no frame-end publish) bounds every peer's grant at that
+ * edge's instant until its frame-start advance gives the tick; one that sets
+ * #RETRO_LINK_PORT_REPLY_ONLY does so only as that flag says. The tick is known
+ * in a \c retro_run that finishes a frame saved inside an advance: the session
+ * state holds it.
+ *
+ * @param handle The handle returned by \c retro_link_attach_t.
+ * @param local_tick Where the core is now on this port's clock, counted as
+ * above for an instruction in progress.
+ * @param safe_tick The port's promise: the core will send nothing on this port
+ * stamped before this tick. Must be at least \c local_tick. A promise is never
+ * lowered: the frontend keeps the highest value published and ignores a lower
+ * one. Peers cannot advance past \c local_tick unless \c safe_tick is ahead of
+ * it.
+ * @param request_tick How far the core is asking to advance. Never past the
+ * port's promise, which is \c safe_tick or a higher value published earlier,
+ * and never past the port's frame-end tick, as above.
+ * @param[out] wake_flags If non-\c NULL, receives the \c RETRO_LINK_WAKE_*
+ * reports for this return and those left pending by earlier advances that did
+ * not ask. Each membership change is reported once; a release is reported on
+ * every call that asks. \c NULL asks for no reports and changes nothing else:
+ * the call returns at the same point with the same grant, and the reports
+ * stay pending.
+ * @return The tick this core may advance to, or #RETRO_LINK_UNBOUNDED. It
+ * never exceeds \c request_tick unless \c local_tick or a previous grant
+ * already stood further on, and is never less than either. It is short of
+ * \c request_tick only where the request passed the port's promise, the port's
+ * frame-end tick or, in \c retro_link_advance_multi_t, the earliest promise
+ * among the entries, and was granted as if it were the lowest of the bounds it
+ * passed. A previous grant of #RETRO_LINK_UNBOUNDED is not a tick and does not
+ * count as one here.
+ */
+typedef uint64_t (RETRO_CALLCONV *retro_link_advance_t)(retro_link_port_t *handle,
+      uint64_t local_tick, uint64_t safe_tick, uint64_t request_tick,
+      uint32_t *wake_flags);
+
+/**
+ * One entry of a core's port list, which tells the frontend about the core's
+ * ports before they attach. The list is an array of pointers to entries,
+ * ended by a \c NULL pointer.
+ *
+ * A core gives the list in the \c ports member of \c retro_link_interface when
+ * it calls #RETRO_ENVIRONMENT_GET_LINK_INTERFACE, and gives it again, by
+ * making that call again, when it changes. The frontend keeps its own copy of
+ * the list, strings included. What the core passes to \c retro_link_attach_t
+ * must match the list. A core that gives no list still works: the frontend
+ * learns its ports as they attach, each with \c max_ports, \c flags and
+ * \c idle_ticks 0, so none of them is on a shared medium. A port attached
+ * that a list does not name is learned the same way.
+ */
+struct retro_link_port_info
+{
+   /** The core's port number, as passed to \c retro_link_attach_t. */
+   unsigned    port;
+   /**
+    * Names the emulated wire protocol, as passed to \c retro_link_attach_t,
+    * which says how ids are named. Must not be \c NULL.
+    */
+   const char *protocol_id;
+   /** A name for the port, for the frontend's menus. */
+   const char *desc;
+   /**
+    * Ticks of this port's clock per second of emulated time, as passed to
+    * \c retro_link_attach_t.
+    */
+   uint64_t    clock_rate;
+   /**
+    * The most ports a bus of this kind joins, this one included: 2 for a Game
+    * Boy cable, 4 for a Game Boy Advance cable. 0 for no limit below 255, the
+    * most ports any bus joins (their indexes run from 0 to 254, and
+    * #RETRO_LINK_BROADCAST is 0xFF); a larger value counts as 255. A port
+    * whose \c max_ports is 1 joins no bus.
+    *
+    * This bounds every bus the port joins, cabled or on a shared medium. When
+    * more ports would form one bus than the \c max_ports of one of them allows,
+    * the frontend takes them in the order of the session's consoles, then of
+    * port numbers, and lets each join only if the bus with it stays within the
+    * \c max_ports of every port on it. A port that leaves the bus keeps its
+    * place there for each port that still sees it as a silent member, until
+    * that port sees it go. A port that would take the place of a port whose
+    * console is inside a frame waits for a later frame edge of that console,
+    * chosen and recorded as for an attach made inside \c retro_run. A port
+    * left out is cabled to nothing
+    * (\c retro_link_peers_t returns -1 and its grant is #RETRO_LINK_UNBOUNDED)
+    * until a place frees at a later frame edge; its joining then is a
+    * membership change, reported as #RETRO_LINK_WAKE_TOPOLOGY.
+    */
+   unsigned    max_ports;
+   /**
+    * \c RETRO_LINK_PORT_* bits. The frontend ignores the bits that the version
+    * it set in \c interface_version does not define.
+    */
+   unsigned    flags;
+   /**
+    * A hint: the quiet span, in ticks of this port's clock, after which the
+    * frontend may treat the port's bus as idle. 0 for the frontend's default.
+    *
+    * The frontend decides when a bus is \em idle: nothing on it is
+    * undelivered, and nothing has been sent on it for the quiet span. Idle
+    * changes no grant. It only permits the frontend to hold a console at a
+    * frame edge (see #RETRO_ENVIRONMENT_GET_LINK_INTERFACE), or to run one
+    * while its neighbours are held. A core must cope with a peer that is
+    * silent for any span of emulated time.
+    */
+   uint64_t    idle_ticks;
+};
+
+/**
+ * One port's entry in a \c retro_link_advance_multi_t call, which the core
+ * passes a pointer to. The core sets \c handle, \c local_tick, \c safe_tick,
+ * \c request_tick and \c wake_flags before every call; the call writes
+ * \c grant and \c wake_flags.
+ */
+struct retro_link_wait
+{
+   /** The port this entry is for. */
+   retro_link_port_t *handle;
+   /**
+    * Where the core is now on this port's clock, counted as
+    * \c retro_link_advance_t says for an instruction in progress.
+    */
+   uint64_t local_tick;
+   /** This port's promise, as \c safe_tick of \c retro_link_advance_t. */
+   uint64_t safe_tick;
+   /**
+    * How far the core is asking to advance on this port's clock. Bounded as
+    * \c request_tick of \c retro_link_advance_t is, and by the earliest
+    * promise among the call's entries (see \c retro_link_advance_multi_t).
+    */
+   uint64_t request_tick;
+   /**
+    * Written by the call: this port's grant, as \c retro_link_advance_t
+    * returns it. #RETRO_LINK_UNBOUNDED when the port is not attached, is
+    * cabled to nothing or has been released.
+    */
+   uint64_t grant;
+   /**
+    * On entry, #RETRO_LINK_WAKE_NONE asks for no reports, as a \c NULL
+    * \c wake_flags does in \c retro_link_advance_t; any other value asks for
+    * wake flags. On return, if the entry asked, the \c RETRO_LINK_WAKE_*
+    * reports for this port as that argument receives them, pending ones
+    * included; if it did not, #RETRO_LINK_WAKE_NONE, and they stay pending.
+    */
+   uint32_t wake_flags;
+};
+
+/**
+ * Advances every attached port of a core in one call. Each entry publishes its
+ * port's own local tick and promise and carries its own request, and receives
+ * its own grant and wake flags. What \c retro_link_advance_t says of how a
+ * request is bounded and granted, of the instruction in progress, of the
+ * release, of how long the call may take, of what a grant depends on and of
+ * the wake flags holds here for each entry.
+ *
+ * One more bound applies here. No entry's \c request_tick passes the earliest
+ * promise among the call's entries, the promises and the request being
+ * compared as instants of emulated time. The earliest promise counts only the
+ * entries not granted #RETRO_LINK_UNBOUNDED. The frontend grants a request
+ * beyond that instant as if it were at it. Otherwise the core whose port holds
+ * the lowest promise on one bus could be waiting on another of its ports.
+ *
+ * The call returns when every entry's request, so bounded, can be granted. It
+ * never returns early for a message, and no entry's grant is short of its
+ * request so bounded. The core then runs as far as the smallest headroom among
+ * the entries, the headroom of an entry being the emulated time from its
+ * \c local_tick to its \c grant. An entry granted #RETRO_LINK_UNBOUNDED sets
+ * no limit.
+ *
+ * After every return of this call, and before it emulates further, the core
+ * takes the messages off the queue of every port listed until none can be
+ * handed out, whether or not a wake flag was reported for that port (see
+ * \c retro_link_advance_t).
+ *
+ * A core with more than one attached port advances them only with this call,
+ * never one at a time: a core waiting on one bus could not answer the consoles
+ * waiting for it on another.
+ *
+ * @param[in,out] waits An array of \c count pointers, one to an entry for
+ * each port the core has attached, each port exactly once. A port listed twice
+ * is the core's error, and the result is unspecified.
+ * @param count The number of pointers in \c waits. With 0 the call returns at
+ * once.
+ */
+typedef void (RETRO_CALLCONV *retro_link_advance_multi_t)(
+      struct retro_link_wait *const *waits, unsigned count);
+
+/**
+ * Returns the next message on this port's queue without removing it.
+ *
+ * The message is the one \c retro_link_recv_t would take next: the same order
+ * applies, and a message is returned only once its landing tick is below the
+ * port's grant.
+ *
+ * The pointer returned points into memory the frontend owns. The core reads
+ * the payload there and neither writes to it nor frees it. The pointer stays
+ * valid until the next \c recv_msg, \c peek, \c advance or \c advance_multi
+ * call on this port, or until \c retro_run returns, whichever comes first.
+ *
+ * A \c retro_link_recv_t call with a \c NULL \c buf discards the message this
+ * call returned.
+ *
+ * @param handle The handle returned by \c retro_link_attach_t.
+ * @param[out] tick The landing tick: when the event lands, on this port's
+ * clock. Not written when \c NULL.
+ * @param[out] from The sender's index on the bus, in the membership this port
+ * saw at the instant the sender stood at when it sent or, if this port did
+ * not see the sender then, in the membership it saw when the message
+ * landed. Not written when \c NULL.
+ * @param[out] len The payload's length in bytes. 0 when there is no message to
+ * return. Not written when \c NULL.
+ * @return The payload, or \c NULL when there is no message to return. A
+ * message whose payload is empty gives a pointer that is not \c NULL, with
+ * nothing to read there, so the return alone says whether there is a message.
+ */
+typedef const void *(RETRO_CALLCONV *retro_link_peek_t)(
+      retro_link_port_t *handle, uint64_t *tick, unsigned *from, size_t *len);
+
+/**
+ * The link interface, exchanged through #RETRO_ENVIRONMENT_GET_LINK_INTERFACE.
+ * The core sets \c interface_version, \c ports and \c flags. The frontend sets
+ * \c interface_version again and fills in the function pointers. Every member
+ * below belongs to version 1. A later version only appends members to this
+ * struct, to \c retro_link_port_info and to \c retro_link_wait, and the
+ * frontend reads and writes only the members of the version it set.
+ */
+struct retro_link_interface
+{
+   /**
+    * Set by the core to #RETRO_LINK_INTERFACE_VERSION before the call. Set by
+    * the frontend to the version it provides, which is never higher.
+    */
+   unsigned interface_version;
+   /**
+    * Set by the core: its port list, an array of pointers to entries ended by
+    * a \c NULL pointer, or \c NULL for none. See \c retro_link_port_info.
+    */
+   const struct retro_link_port_info *const *ports;
+   /**
+    * Set by the core: its core flags, #RETRO_LINK_SAVE_IN_ADVANCE or 0. The
+    * frontend ignores the bits that the version it set in
+    * \c interface_version does not define, so that version tells the core
+    * which of its bits count.
+    */
+   unsigned flags;
+   /** Attach a port. */
+   retro_link_attach_t  attach;
+   /** Detach a port. */
+   retro_link_detach_t  detach;
+   /** Who else is on this port's bus. */
+   retro_link_peers_t   peers;
+   /** Queue a payload for a peer. */
+   retro_link_send_t    send_msg;
+   /** Take the next payload off the queue. */
+   retro_link_recv_t    recv_msg;
+   /** Publish a position, ask how far to run. */
+   retro_link_advance_t advance;
+   /** The same for every attached port in one call. */
+   retro_link_advance_multi_t advance_multi;
+   /** Look at the next payload without taking it. */
+   retro_link_peek_t          peek;
 };
 
 /**@}*/
@@ -4822,6 +6325,12 @@ enum retro_hw_render_interface_type
     */
    RETRO_HW_RENDER_INTERFACE_RSX        = 6,
 
+   /**
+    * Indicates a \c retro_hw_render_interface for deko3d (Nintendo Switch).
+    * @see retro_hw_render_interface_deko3d in libretro_deko3d.h
+    */
+   RETRO_HW_RENDER_INTERFACE_DEKO3D     = 7,
+
    /** @private Defined to ensure <tt>sizeof(retro_hw_render_interface_type) == sizeof(int)</tt>.
     * Do not use. */
    RETRO_HW_RENDER_INTERFACE_DUMMY      = INT_MAX
@@ -5236,9 +6745,31 @@ struct retro_hw_render_context_negotiation_interface
  * to the host's address space, like so:
  *
  * @code
- * void* emu_to_host(void* addr, struct retro_memory_descriptor* descriptor)
+ * // Assumes select claims addr
+ * void* emu_to_host(size_t addr, struct retro_memory_descriptor* descriptor)
  * {
- *     return descriptor->ptr + (addr & ~descriptor->disconnect) - descriptor->start;
+ *     size_t mask = descriptor->disconnect;
+ *
+ *     addr -= descriptor->start;
+ *
+ *     // Remove each disconnected bit; the bits above it move down
+ *     while (mask)
+ *     {
+ *         size_t below = (mask - 1) & ~mask;
+ *         addr = (addr & below) | ((addr >> 1) & ~below);
+ *         mask = (mask & (mask - 1)) >> 1;
+ *     }
+ *
+ *     // Past len, clear the highest set bit until it fits
+ *     while (descriptor->len && addr >= descriptor->len)
+ *     {
+ *         size_t top = addr;
+ *         while (top & (top - 1))
+ *             top &= top - 1;
+ *         addr &= ~top;
+ *     }
+ *
+ *     return (uint8_t*)descriptor->ptr + descriptor->offset + addr;
  * }
  * @endcode
  *
@@ -6969,6 +8500,9 @@ enum retro_hw_context_type
    /* PlayStation 3 RSX, see libretro_rsx.h */
    RETRO_HW_CONTEXT_RSX              = 11,
 
+   /* Nintendo Switch deko3d, see libretro_deko3d.h */
+   RETRO_HW_CONTEXT_DEKO3D           = 12,
+
    /** Dummy value to ensure sizeof(enum retro_hw_context_type) == sizeof(int). Do not use. */
    RETRO_HW_CONTEXT_DUMMY = INT_MAX
 };
@@ -7652,10 +9186,97 @@ enum retro_savestate_context
    RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY       = 3,
 
    /**
+    * Returned only during managed size, save and load calls, and only to a
+    * core whose RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME was accepted.
+    * States stay in the same core instance and may reference its resources.
+    * They are never written to disk or sent over a network.
+    */
+   RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED  = 4,
+
+   /**
     * @private Defined to ensure <tt>sizeof(retro_savestate_context) == sizeof(int)</tt>.
     * Do not use.
     */
    RETRO_SAVESTATE_CONTEXT_UNKNOWN                = INT_MAX
+};
+
+/**
+ * What the frontend does with the state a retro_run() produces.
+ * Output is controlled separately, by RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE.
+ * @see RETRO_ENVIRONMENT_GET_EXECUTION_PHASE
+ */
+enum retro_execution_phase
+{
+   /**
+    * The frame is kept, and this is the first time this frame is run.
+    * The frontend may still run it again later as a replay (Preemptive
+    * Frames, netplay); nothing here says a frame is final.
+    */
+   RETRO_EXECUTION_PHASE_RETAINED    = 0,
+
+   /**
+    * A frame already run as RETRO_EXECUTION_PHASE_RETAINED, run again with
+    * corrected input. Its state is kept in place of the earlier run's.
+    * Effects already emitted for this frame should not be emitted again.
+    */
+   RETRO_EXECUTION_PHASE_REPLAY      = 1,
+
+   /** The state this run produces is always discarded. */
+   RETRO_EXECUTION_PHASE_SPECULATIVE = 2,
+
+   /**
+    * @private Defined to ensure <tt>sizeof(retro_execution_phase) == sizeof(int)</tt>.
+    * Do not use.
+    */
+   RETRO_EXECUTION_PHASE_UNKNOWN     = INT_MAX
+};
+
+/**
+ * The newest version of struct retro_savestate_lifetime. A frontend accepts
+ * every version from 1 to the newest it knows; later versions only append
+ * members.
+ */
+#define RETRO_SAVESTATE_LIFETIME_VERSION 1
+
+/**
+ * Releases a managed state.
+ * @param data The state's bytes, as the core saved them.
+ * @param size The size the core was asked to save.
+ */
+typedef void (RETRO_CALLCONV *retro_savestate_release_t)(const void *data, size_t size);
+
+/**
+ * Lifetime callbacks for states saved and loaded in
+ * RETRO_SAVESTATE_CONTEXT_SAME_INSTANCE_MANAGED.
+ *
+ * - The callbacks run on the core thread. Release has the core's hardware
+ *   context when there is one.
+ * - The frontend keeps at most 16 managed states at a time.
+ * - A state may be loaded any number of times, in any order, until its
+ *   release. A buffer's state is released before another is saved into it.
+ * - Every managed state is released before the frontend calls the core's
+ *   hardware context_destroy, before retro_unload_game, and before
+ *   retro_deinit. A lost device is recovered that way too: the managed
+ *   states go, then context_destroy and context_reset; the emulated
+ *   machine carries on.
+ * - The core initializes every byte that load or release reads; unused
+ *   bytes are unspecified.
+ * - A refused save or load leaves the live state unchanged. The frontend
+ *   may try a refused load again; otherwise it turns prediction off, and
+ *   left with no kept state to go on from, it resets the core. A core that
+ *   cannot continue at all calls RETRO_ENVIRONMENT_SHUTDOWN.
+ */
+struct retro_savestate_lifetime
+{
+   /** The version the core was built against: RETRO_SAVESTATE_LIFETIME_VERSION. */
+   unsigned version;
+
+   /**
+    * Called once for each successful managed save, after its last use, with
+    * its bytes intact. Loads do not consume a state. A failed save is never
+    * released. A state the core can no longer load is still released.
+    */
+   retro_savestate_release_t release;
 };
 
 /** @} */
