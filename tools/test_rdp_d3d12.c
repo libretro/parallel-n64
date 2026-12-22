@@ -70,7 +70,9 @@ typedef struct t12_buffer
 } t12_buffer;
 
 static int t12_failed;
-#define T12_CHECK(what) do { if (!(what)) { printf("FAIL line %d: %s\n", __LINE__, #what); t12_failed = 1; return 0; } } while (0)
+static int t12_expected;  /* a check is meant to fail: not printed */
+#define T12_CHECK(what) do { if (!(what)) { if (!t12_expected) printf("FAIL line %d: %s\n", __LINE__, #what); \
+   t12_failed = 1; return 0; } } while (0)
 
 static uint32_t t12_seed;
 static uint32_t t12_random(void)
@@ -79,6 +81,56 @@ static uint32_t t12_random(void)
    t12_seed ^= t12_seed >> 17;
    t12_seed ^= t12_seed << 5;
    return t12_seed;
+}
+
+/* The host's own memory as the sequence's RDRAM (D3D12 only): where it
+ * is, or NULL for a buffer of the device's. */
+static void *t12_import;
+static PFN_vkGetMemoryHostPointerPropertiesEXT t12_host_pointer_properties;
+
+static int t12_import_buffer(const t12_api *a, VkDeviceSize size, VkBufferUsageFlags usage, t12_buffer *out)
+{
+   VkExternalMemoryBufferCreateInfo external;
+   VkBufferCreateInfo info;
+   VkMemoryHostPointerPropertiesEXT host;
+   VkPhysicalDeviceMemoryProperties props;
+   VkImportMemoryHostPointerInfoEXT import;
+   VkMemoryAllocateInfo alloc;
+   void *at = NULL;
+   uint32_t type;
+
+   memset(&external, 0, sizeof(external));
+   external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
+   external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+   memset(&info, 0, sizeof(info));
+   info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+   info.pNext = &external;
+   info.size = size;
+   info.usage = usage;
+   T12_CHECK(a->CreateBuffer(a->device, &info, NULL, &out->buffer) == VK_SUCCESS);
+   memset(&host, 0, sizeof(host));
+   host.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
+   T12_CHECK(t12_host_pointer_properties(a->device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, t12_import,
+            &host) == VK_SUCCESS);
+   a->GetPhysicalDeviceMemoryProperties(a->gpu, &props);
+   for (type = 0; type < props.memoryTypeCount; type++)
+      if ((host.memoryTypeBits & (1u << type)) && (props.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+         break;
+   T12_CHECK(type < props.memoryTypeCount);
+   memset(&import, 0, sizeof(import));
+   import.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
+   import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+   import.pHostPointer = t12_import;
+   memset(&alloc, 0, sizeof(alloc));
+   alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+   alloc.pNext = &import;
+   alloc.allocationSize = size;
+   alloc.memoryTypeIndex = type;
+   T12_CHECK(a->AllocateMemory(a->device, &alloc, NULL, &out->memory) == VK_SUCCESS);
+   T12_CHECK(a->BindBufferMemory(a->device, out->buffer, out->memory, 0) == VK_SUCCESS);
+   T12_CHECK(a->MapMemory(a->device, out->memory, 0, size, 0, &at) == VK_SUCCESS && at == t12_import);
+   out->mapped = (uint8_t*)at;
+   return 1;
 }
 
 static int t12_make_buffer(const t12_api *a, VkDeviceSize size, VkBufferUsageFlags usage, int host, t12_buffer *out)
@@ -284,7 +336,10 @@ static int t12_run(const t12_api *a, uint8_t *out)
    VkSubmitInfo submit;
    uint32_t offset, *words, i;
 
-   T12_CHECK(t12_make_buffer(a, 2 * T12_RDRAM, storage, 0, &rdram));
+   if (t12_import)
+      T12_CHECK(t12_import_buffer(a, 2 * T12_RDRAM, storage, &rdram));
+   else
+      T12_CHECK(t12_make_buffer(a, 2 * T12_RDRAM, storage, 0, &rdram));
    T12_CHECK(t12_make_buffer(a, T12_RDRAM, storage, 1, &staging));
    T12_CHECK(t12_make_buffer(a, 2 * T12_RDRAM, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1, &upload));
    T12_CHECK(t12_make_buffer(a, 2 * T12_RDRAM, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, &readback));
@@ -566,6 +621,9 @@ static int t12_on_d3d12(uint8_t *out, unsigned *refused, const void *given, size
    T12_FUNCTIONS(T12_LOAD)
 #undef T12_LOAD
    destroy_device = (PFN_vkDestroyDevice)vkd12_get_instance_proc_addr(h.instance, "vkDestroyDevice");
+   t12_host_pointer_properties = (PFN_vkGetMemoryHostPointerPropertiesEXT)vkd12_get_instance_proc_addr(h.instance,
+         "vkGetMemoryHostPointerPropertiesEXT");
+   T12_CHECK(t12_host_pointer_properties != NULL);
    memset(&ci, 0, sizeof(ci));
    ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
    ci.pInitialData = given;
@@ -600,7 +658,7 @@ int main(void)
    const size_t bytes = 4 * T12_RDRAM;
    uint8_t *vulkan = (uint8_t*)calloc(1, bytes), *d3d12 = (uint8_t*)calloc(1, bytes);
    uint8_t *again = (uint8_t*)calloc(1, bytes);
-   unsigned refused = 0, different = 0, changed = 0, cleared = 0, cached = 0;
+   unsigned refused = 0, different = 0, changed = 0, cleared = 0, cached = 0, imported = 0, unimportable = 0;
    void *cache = NULL, *stale = NULL;
    size_t cache_size = 0;
    size_t i;
@@ -627,6 +685,37 @@ int main(void)
    }
    for (i = 0; i < bytes; i++)
       cached += again[i] != d3d12[i];
+   /* with the host's own memory as RDRAM, a VirtualAlloc allocation
+    * imported: the same bytes read back, and the same bytes there */
+   {
+      uint8_t *host = (uint8_t*)VirtualAlloc(NULL, 2 * T12_RDRAM, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+      if (!host)
+         return 1;
+      memset(again, 0, bytes);
+      t12_import = host;
+      if (!t12_on_d3d12(again, &refused, cache, cache_size, 0, NULL, NULL))
+      {
+         printf("FAIL the sequence did not run on the host's memory\n");
+         return 1;
+      }
+      t12_import = NULL;
+      for (i = 0; i < bytes; i++)
+         imported += again[i] != d3d12[i];
+      for (i = 0; i < 2 * T12_RDRAM; i++)
+         imported += host[i] != d3d12[i];
+      /* (memory that is no allocation's beginning is refused, not read) */
+      t12_import = host + 65536;
+      t12_failed = 0;
+      t12_expected = 1;
+      if (t12_on_d3d12(again, &unimportable, cache, cache_size, 0, NULL, NULL) || !t12_failed)
+      {
+         printf("FAIL memory inside an allocation was imported\n");
+         return 1;
+      }
+      t12_import = NULL;
+      t12_failed = t12_expected = 0;
+      VirtualFree(host, 0, MEM_RELEASE);
+   }
    /* and with one another translator wrote: none out of it */
    stale = malloc(cache_size);
    if (!stale)
@@ -652,8 +741,9 @@ int main(void)
          different, 2 * T12_RDRAM, changed, cleared, refused);
    printf("rdp d3d12: a pipeline cache of %u bytes; %u bytes differ when the pipelines come from it\n",
          (unsigned)cache_size, cached);
+   printf("rdp d3d12: %u bytes differ with the host's memory imported as RDRAM\n", imported);
    /* (the two shaders, the fill and the copies must each have done something) */
-   if (different || cached || refused || !changed || !cleared || t12_failed)
+   if (different || cached || imported || refused || !changed || !cleared || t12_failed)
    {
       printf("FAIL\n");
       return 1;

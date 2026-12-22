@@ -299,7 +299,8 @@ jobs:
       # parallel-RDP's Vulkan calls answered by a D3D12 device
       # (parallel-rdp/d3d12/vk_on_d3d12.c): the renderer's RDRAM upload,
       # with its own shaders, on Vulkan and on D3D12; the same bytes. Then
-      # again with its pipelines out of the pipeline cache the run left.
+      # again with its pipelines out of the pipeline cache the run left,
+      # and with the host's own memory imported as RDRAM.
       - name: parallel-RDP's Vulkan calls on D3D12
         run: |
           pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)

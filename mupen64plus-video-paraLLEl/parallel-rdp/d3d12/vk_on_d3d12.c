@@ -47,6 +47,11 @@ typedef void (*vkd12_method)(void);
 #define VKD12_METHOD(obj, slot) ((vkd12_method)(*(FARPROC**)(obj))[slot])
 typedef D3D12_CPU_DESCRIPTOR_HANDLE *(STDMETHODCALLTYPE *vkd12_cpu_start_fn)(ID3D12DescriptorHeap*, D3D12_CPU_DESCRIPTOR_HANDLE*);
 typedef D3D12_GPU_DESCRIPTOR_HANDLE *(STDMETHODCALLTYPE *vkd12_gpu_start_fn)(ID3D12DescriptorHeap*, D3D12_GPU_DESCRIPTOR_HANDLE*);
+typedef D3D12_HEAP_DESC *(STDMETHODCALLTYPE *vkd12_heap_desc_fn)(ID3D12Heap*, D3D12_HEAP_DESC*);
+#define VKD12_SLOT_HEAP_DESC          8  /* ID3D12Heap::GetDesc */
+/* ID3D12Device3, which not every header has */
+typedef HRESULT (STDMETHODCALLTYPE *vkd12_open_heap_fn)(IUnknown*, const void*, REFIID, void**);
+#define VKD12_SLOT_DEVICE3_OPEN_HEAP  48 /* ID3D12Device3::OpenExistingHeapFromAddress */
 
 static const GUID vkd12_iid_resource = { 0x696442be, 0xa72e, 0x4059, { 0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad } };
 static const GUID vkd12_iid_heap = { 0x6b3b2502, 0x6e51, 0x45b3, { 0x90, 0xee, 0x98, 0x84, 0x26, 0x5e, 0x8d, 0xf3 } };
@@ -57,6 +62,7 @@ static const GUID vkd12_iid_pipeline_state = { 0x765a30f3, 0xf624, 0x4c6f, { 0xa
 static const GUID vkd12_iid_fence = { 0x0a753dcf, 0xc4d8, 0x4b91, { 0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76 } };
 static const GUID vkd12_iid_allocator = { 0x6102dee4, 0xaf59, 0x4b09, { 0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24 } };
 static const GUID vkd12_iid_device1 = { 0x77acce80, 0x638e, 0x4e65, { 0x88, 0x95, 0xc1, 0xf2, 0x33, 0x86, 0x86, 0x3e } };
+static const GUID vkd12_iid_device3 = { 0x81dadc15, 0x2bad, 0x4392, { 0x93, 0xc5, 0x10, 0x13, 0x45, 0xc4, 0xaa, 0x98 } };
 static const GUID vkd12_iid_pipeline_library = { 0xc64226a8, 0x9201, 0x46af, { 0xb4, 0xcc, 0x53, 0xfb, 0x9f, 0xf7, 0x41, 0x4f } };
 static const GUID vkd12_iid_signature = { 0xc36a797c, 0xec80, 0x4f0a, { 0x89, 0x85, 0xa7, 0xb2, 0x47, 0x50, 0x82, 0xd1 } };
 
@@ -71,6 +77,7 @@ typedef struct vkd12_memory
    uint8_t *mapped;
    UINT64 size;
    unsigned type;
+   int imported;           /* the host's own, opened as a heap: mapped is where it is */
 } vkd12_memory;
 
 typedef struct vkd12_buffer
@@ -258,6 +265,7 @@ typedef struct vkd12_fence
 struct vkd12_device
 {
    ID3D12Device *dev;
+   IUnknown *dev3;         /* ID3D12Device3; NULL: no memory of the host's is imported */
    ID3D12CommandQueue *queue;
    ID3D12Fence *fence;
    UINT64 submitted;
@@ -391,15 +399,45 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_AllocateMemory(VkDevice device, cons
       const VkAllocationCallbacks *alloc, VkDeviceMemory *memory)
 {
    vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   const VkBaseInStructure *next;
+   const VkImportMemoryHostPointerInfoEXT *import = NULL;
    vkd12_memory *m;
    D3D12_HEAP_DESC heap;
    (void)alloc;
    if (info->memoryTypeIndex >= VKD12_MEMORY_TYPES)
       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   for (next = (const VkBaseInStructure*)info->pNext; next; next = next->pNext)
+      if (next->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT)
+         import = (const VkImportMemoryHostPointerInfoEXT*)next;
    m = (vkd12_memory*)calloc(1, sizeof(*m));
    if (!m)
       return VK_ERROR_OUT_OF_HOST_MEMORY;
    m->type = info->memoryTypeIndex;
+   if (import)
+   {
+      /* The host's own memory as a heap, nothing copied: the GPU reads
+       * and writes where the CPU does. D3D12 takes a whole VirtualAlloc
+       * allocation, by where it begins, and nothing else; the heap is as
+       * large as the allocation. */
+      if (m->type != VKD12_MEMORY_HOST || !d->dev3
+            || FAILED(((vkd12_open_heap_fn)VKD12_METHOD(d->dev3, VKD12_SLOT_DEVICE3_OPEN_HEAP))(d->dev3,
+                  import->pHostPointer, &vkd12_iid_heap, (void**)&m->heap)))
+      {
+         free(m);
+         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+      }
+      ((vkd12_heap_desc_fn)VKD12_METHOD(m->heap, VKD12_SLOT_HEAP_DESC))(m->heap, &heap);
+      if (heap.SizeInBytes < info->allocationSize)
+      {
+         vkd12_FreeMemory(device, VKD12_HANDLE(VkDeviceMemory, m), NULL);
+         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+      }
+      m->size = heap.SizeInBytes;
+      m->mapped = (uint8_t*)import->pHostPointer;
+      m->imported = 1;
+      *memory = VKD12_HANDLE(VkDeviceMemory, m);
+      return VK_SUCCESS;
+   }
    m->size = (info->allocationSize + VKD12_PLACEMENT - 1) & ~(UINT64)(VKD12_PLACEMENT - 1);
    if (m->type == VKD12_MEMORY_IMAGES)
    {
@@ -471,6 +509,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_FlushMappedMemoryRanges(VkDevice dev
    return VK_SUCCESS;
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_GetMemoryHostPointerPropertiesEXT(VkDevice device,
+      VkExternalMemoryHandleTypeFlagBits type, const void *pointer, VkMemoryHostPointerPropertiesEXT *props)
+{
+   (void)device;
+   (void)pointer;
+   if (type != VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT)
+      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+   props->memoryTypeBits = 1u << VKD12_MEMORY_HOST;
+   return VK_SUCCESS;
+}
+
 /* ---- buffers ---- */
 
 static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateBuffer(VkDevice device, const VkBufferCreateInfo *info,
@@ -526,6 +575,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_BindBufferMemory(VkDevice device, Vk
    D3D12_RESOURCE_DESC desc;
    vkd12_buffer_desc(&desc, b->width, (b->usage & (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT)) != 0);
+   /* (a heap opened over the host's memory is a cross-adapter one, and
+    * so is what is placed in it) */
+   if (m->imported)
+      desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
    if ((offset & (VKD12_PLACEMENT - 1)) || offset + b->width > m->size
          || FAILED(ID3D12Device_CreatePlacedResource(d->dev, m->heap, offset, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
                &vkd12_iid_resource, (void**)&b->res)))
@@ -3307,6 +3360,7 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyDevice(VkDevice device, const VkA
    if (d->idle_event)
       CloseHandle(d->idle_event);
    vkd12_release(d->queue);
+   vkd12_release(d->dev3);
    vkd12_release(d->dev);
    free(d);
 }
@@ -3337,6 +3391,8 @@ int vkd12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue, vk
    d->queue = (ID3D12CommandQueue*)queue;
    ID3D12Device_AddRef(d->dev);
    ID3D12CommandQueue_AddRef(d->queue);
+   if (FAILED(ID3D12Device_QueryInterface(d->dev, &vkd12_iid_device3, (void**)&d->dev3)))
+      d->dev3 = NULL;
    d->d3d12 = GetModuleHandleA("d3d12.dll");
    d->idle_event = CreateEventA(NULL, FALSE, FALSE, NULL);
    memset(&heap, 0, sizeof(heap));
@@ -3482,6 +3538,9 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceProperties2(VkPhysicalD
          s->supportedOperations = 0;
          s->quadOperationsInAllStages = VK_FALSE;
       }
+      else if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT)
+         /* (where VirtualAlloc's allocations begin) */
+         ((VkPhysicalDeviceExternalMemoryHostPropertiesEXT*)next)->minImportedHostPointerAlignment = VKD12_PLACEMENT;
 }
 
 static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceFeatures2(VkPhysicalDevice gpu, VkPhysicalDeviceFeatures2 *features)
@@ -3560,19 +3619,30 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceFormatProperties2(VkPhy
 static VKAPI_ATTR VkResult VKAPI_CALL vkd12_EnumerateDeviceExtensionProperties(VkPhysicalDevice gpu, const char *layer,
       uint32_t *count, VkExtensionProperties *props)
 {
-   /* One: a pipeline asked for only if the pipeline cache has it. What
-    * the renderer does without each of the others is what D3D12 gets. */
-   (void)gpu;
+   /* A pipeline asked for only if the pipeline cache has it and, with
+    * ID3D12Device3, the host's memory as a buffer. What the renderer does
+    * without each of the others is what D3D12 gets. */
+   const vkd12_device *d = (const vkd12_device*)gpu;
+   const uint32_t have = d->dev3 ? 2 : 1;
    (void)layer;
    if (props)
    {
-      if (!*count)
+      const uint32_t room = *count;
+      memset(props, 0, (room < have ? room : have) * sizeof(props[0]));
+      if (room > 0)
+      {
+         strcpy(props[0].extensionName, VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME);
+         props[0].specVersion = VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_SPEC_VERSION;
+      }
+      if (room > 1 && have > 1)
+      {
+         strcpy(props[1].extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+         props[1].specVersion = VK_EXT_EXTERNAL_MEMORY_HOST_SPEC_VERSION;
+      }
+      if (room < have)
          return VK_INCOMPLETE;
-      memset(&props[0], 0, sizeof(props[0]));
-      strcpy(props[0].extensionName, VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME);
-      props[0].specVersion = VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_SPEC_VERSION;
    }
-   *count = 1;
+   *count = have;
    return VK_SUCCESS;
 }
 
@@ -3647,6 +3717,7 @@ PFN_vkVoidFunction VKAPI_CALL vkd12_get_instance_proc_addr(VkInstance instance, 
 #define VKD12_FN(n) { "vk" #n, (PFN_vkVoidFunction)vkd12_##n }
       VKD12_FN(GetPhysicalDeviceMemoryProperties),
       VKD12_FN(AllocateMemory), VKD12_FN(FreeMemory), VKD12_FN(MapMemory), VKD12_FN(UnmapMemory),
+      VKD12_FN(GetMemoryHostPointerPropertiesEXT),
       VKD12_FN(FlushMappedMemoryRanges),
       { "vkInvalidateMappedMemoryRanges", (PFN_vkVoidFunction)vkd12_FlushMappedMemoryRanges },
       VKD12_FN(CreateBuffer), VKD12_FN(DestroyBuffer), VKD12_FN(GetBufferMemoryRequirements2), VKD12_FN(BindBufferMemory),

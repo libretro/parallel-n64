@@ -45,6 +45,9 @@
 #if defined(_WIN32) || defined(HAVE_LIBNX)
 #include <malloc.h>
 #endif
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 
 #ifdef DBG
@@ -238,13 +241,48 @@ enum {
 #define MEM_BASE_PTR(mem_base)  ((void*)((uintptr_t)(mem_base) & ~0x1))
 #define SET_MEM_BASE_MODE(mem_base) (mem_base = (void*)((uintptr_t)(mem_base) | 0x1))
 
+#ifdef _WIN32
+/* The full mem base as two VirtualAlloc allocations side by side: RDRAM,
+ * then the rest. A D3D12 device takes the host's memory as a buffer only
+ * as one whole VirtualAlloc allocation (paraLLEl-RDP on a D3D12 frontend:
+ * the GPU then works on RDRAM itself, nothing copied), and the mem base
+ * as one allocation would be half a gigabyte of it. The two are put
+ * where one reservation of the whole size was: another thread can take
+ * the place in between, and then it is tried again. NULL: not had. */
+static int mem_base_is_virtual;
+
+static void* virtual_mem_base(void)
+{
+    unsigned attempt;
+
+    for (attempt = 0; attempt < 16; ++attempt) {
+        uint8_t* at = (uint8_t*)VirtualAlloc(NULL, MB_MAX_SIZE_FULL, MEM_RESERVE, PAGE_NOACCESS);
+        void* rdram;
+        if (at == NULL)
+            return NULL;
+        VirtualFree(at, 0, MEM_RELEASE);
+        rdram = VirtualAlloc(at, RDRAM_MAX_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (rdram == NULL)
+            continue;
+        if (VirtualAlloc(at + RDRAM_MAX_SIZE, MB_MAX_SIZE_FULL - RDRAM_MAX_SIZE, MEM_RESERVE | MEM_COMMIT,
+                    PAGE_READWRITE) != NULL)
+            return rdram;
+        VirtualFree(rdram, 0, MEM_RELEASE);
+    }
+    return NULL;
+}
+#endif
+
 void* init_mem_base(void)
 {
     void* mem_base;
 
     /* First try the full mem base alloc */
 #ifdef _WIN32
-    mem_base = _aligned_malloc(MB_MAX_SIZE_FULL, MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT);
+    mem_base = virtual_mem_base();
+    mem_base_is_virtual = mem_base != NULL;
+    if (mem_base == NULL)
+        mem_base = _aligned_malloc(MB_MAX_SIZE_FULL, MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT);
 #else
 #ifdef HAVE_LIBNX
     if (!(mem_base = memalign(MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT, MB_MAX_SIZE_FULL)))
@@ -276,7 +314,12 @@ void* init_mem_base(void)
 void release_mem_base(void* mem_base)
 {
 #ifdef _WIN32
-    if (MEM_BASE_MODE(mem_base) == 0)
+    if (MEM_BASE_MODE(mem_base) == 0 && mem_base_is_virtual) {
+        VirtualFree(mem_base, 0, MEM_RELEASE);
+        VirtualFree((uint8_t*)mem_base + RDRAM_MAX_SIZE, 0, MEM_RELEASE);
+        mem_base_is_virtual = 0;
+    }
+    else if (MEM_BASE_MODE(mem_base) == 0)
         _aligned_free(MEM_BASE_PTR(mem_base));
     else
 #endif

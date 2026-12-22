@@ -8,9 +8,13 @@ translated to DXIL where a pipeline is made (spvg_dxil.c). This runs
 krom's RDP tests through the Windows core under lrhost_d3d12.exe and
 under lrhost_vk.exe, and every frame dumped must be the same bytes.
 
-Each ROM runs as a device that shares the CPU's memory keeps RDRAM (mapped)
-and as one that does not (copied, read back through a ring), whichever the
-device is (PARALLEL_RDP_D3D12_UMA). Some also run under a frontend that
+RDRAM is the core's own memory, imported as a buffer (a VirtualAlloc
+allocation opened as a heap: nothing copied). Each ROM runs that way as a
+device that shares the CPU's memory and as one that does not, whichever the
+device is (PARALLEL_RDP_D3D12_UMA). Some also run with RDRAM not imported
+(PARALLEL_RDP_ALLOW_EXTERNAL_HOST=0: a buffer of the device's, mapped on
+the one kind of device and copied and read back through a ring on the
+other, as where the import is refused), under a frontend that
 names its driver and refuses to switch (RetroArch with driver switching
 off), under interface version 1 (the frame handed over with no fence),
 upscaled 2x with and without the super-sampled read-back, and downscaled.
@@ -39,7 +43,11 @@ EVERY = 20
 ROMS = ("cube32", "zbuf16", "tlut16", "pal8", "alphacov", "rottri32")
 MORE = ("zbuf16", "alphacov")
 UMA = (("shared memory", {"PARALLEL_RDP_D3D12_UMA": "1"}, []), ("own memory", {"PARALLEL_RDP_D3D12_UMA": "0"}, []))
-MORE_LANES = (("driver not switched", {"LRHOST_DRIVER_SWITCH": "0"}, []),
+MORE_LANES = (("RDRAM not imported, shared memory",
+               {"PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0", "PARALLEL_RDP_D3D12_UMA": "1"}, []),
+              ("RDRAM not imported, own memory",
+               {"PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0", "PARALLEL_RDP_D3D12_UMA": "0"}, []),
+              ("driver not switched", {"LRHOST_DRIVER_SWITCH": "0"}, []),
               ("interface version 1", {"LRHOST_D3D12_VERSION": "1"}, []),
               ("upscaled", {}, ["parallel-n64-upscaling=2x"]),
               ("upscaled, super-sampled read-back", {},

@@ -13,9 +13,18 @@
  *
  * Not here: a scaled copy between images (vkCmdBlitImage: D3D12 has
  * none), a depth image cleared outside a render pass, timeline
- * semaphores, push descriptors and imported host memory. The device
- * reports one extension, VK_EXT_pipeline_creation_cache_control, so the
- * renderer takes the paths that need none of the others.
+ * semaphores and push descriptors. The device reports two extensions,
+ * VK_EXT_pipeline_creation_cache_control and, with ID3D12Device3,
+ * VK_EXT_external_memory_host, so the renderer takes the paths that need
+ * none of the others.
+ *
+ * Imported host memory is a heap opened where the memory is
+ * (OpenExistingHeapFromAddress), and the buffer bound to it a
+ * cross-adapter buffer placed at its start: the GPU reads and writes the
+ * host's memory itself. D3D12 opens a whole VirtualAlloc allocation, by
+ * its first byte, and nothing else: memory that is not one is refused
+ * (VK_ERROR_INVALID_EXTERNAL_HANDLE), which the renderer answers with a
+ * buffer of its own and copies.
  *
  * The pipeline cache is kept between sessions: its data holds the
  * shaders as DXIL and an ID3D12PipelineLibrary of the pipelines, and a
