@@ -1272,7 +1272,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2675,7 +2675,7 @@ GLIDEN64_C89 := N64.c TxFilterStub.c GLideNHQ/TextureFilters.c GLideNHQ/TextureF
 	uCodes/F3DEX095.c uCodes/F3DZEX2.c uCodes/F3DPD.c uCodes/F3DTEXA.c uCodes/F3DGOLDEN.c uCodes/S2DEX2.c uCodes/F3DBETA.c uCodes/F3DAM.c uCodes/F3DEX.c uCodes/F3DSETA.c uCodes/F3DDKR.c uCodes/F3DEX2CBFD.c uCodes/F3D.c \
 	Graphics/VulkanContext/vk_spirv.c Graphics/VulkanContext/vk_shaders.c \
 	Graphics/D3DContext/spv_parse.c Graphics/D3DContext/spv_dxbc.c Graphics/D3DContext/dx_container.c Graphics/D3DContext/dx_quads.c \
-	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c \
+	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c Graphics/D3DContext/spv_sm3.c \
 	Graphics/VulkanContext/vk_renderer.c Graphics/VulkanContext/vk_device.c Graphics/VulkanContext/vk_upscaler.c
 check_gliden64_c89:
 	@if grep -rn "pragma GCC diagnostic" $(VIDEODIR_GLIDEN64)/src --include=*.h --include=*.c --exclude-dir=inc; then echo "no diagnostic pragmas: they turn this check off"; exit 1; fi
@@ -2696,6 +2696,12 @@ DX_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VIDE
 	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxil.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dxil_writer.c
 test_dx_shaders$(EXE_EXT): tools/test_dx_shaders.c $(GLIDEN64_SPIRV_SRC) $(DX_SHADER_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(DX_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
+# And as Direct3D 9 shader model 3 (spv_sm3.c), each run against its SPIR-V
+SM3_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_sm3.c \
+	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
+test_sm3_shaders$(EXE_EXT): tools/test_sm3_shaders.c $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC)
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(filter .exe,$(EXE_EXT)),-ld3d9) -lm
 
 # parallel-RDP's compute shaders as D3D12 DXIL (spvg_dxil.c), each through
 # the checker DX_CHECK_DXIL names

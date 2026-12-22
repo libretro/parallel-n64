@@ -108,6 +108,13 @@ jobs:
             DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_dx_shaders
           make platform=unix check_gliden64_c89
 
+      # The same SPIR-V as Direct3D 9 shader model 3 (spv_sm3.c): each run
+      # by an interpreter beside its SPIR-V on the same random inputs
+      - name: Shader model 3 does what the SPIR-V does
+        run: |
+          make platform=unix test_sm3_shaders CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          ./test_sm3_shaders 1500
+
       # parallel-RDP's shaders (compute, and the VI's vertex and pixel
       # shaders), as SPIR-V a compiler wrote, to DXIL (spvg_dxil.c): each
       # through the validator and dxil-spirv. The DXIL is kept on disk
@@ -204,7 +211,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: dxvk-dlls
-          key: dxvk-dlls-${{ env.DXVK_TAG }}
+          key: dxvk-dlls-d3d9-${{ env.DXVK_TAG }}
 
       - name: Build DXVK
         if: steps.dxvk.outputs.cache-hit != 'true'
@@ -213,9 +220,9 @@ jobs:
           cd dxvk
           git submodule update -q --init --depth 1
           meson setup --cross-file build-win64.txt --buildtype release build
-          ninja -C build -j"$(nproc)" src/d3d11/d3d11.dll src/dxgi/dxgi.dll
+          ninja -C build -j"$(nproc)" src/d3d11/d3d11.dll src/dxgi/dxgi.dll src/d3d9/d3d9.dll
           mkdir -p ../dxvk-dlls
-          cp build/src/d3d11/d3d11.dll build/src/dxgi/dxgi.dll ../dxvk-dlls/
+          cp build/src/d3d11/d3d11.dll build/src/dxgi/dxgi.dll build/src/d3d9/d3d9.dll ../dxvk-dlls/
 
       - name: krom ROMs cache
         uses: actions/cache@v4
@@ -238,6 +245,21 @@ jobs:
           /usr/lib/wine/wine64 wineboot -i
           python3 tools/ci/d3d_renderers.py --api 11 --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
             --d3d ./d3d/lrhost_d3d11.exe --wine /usr/lib/wine/wine64
+
+      # Shader model 3 given to two Direct3D 9s, DXVK's and Wine's own: each
+      # must make a shader of every one
+      - name: Direct3D 9 takes the shaders
+        run: |
+          pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
+          export DISPLAY=:99 WINEDEBUG=-all VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+          make $WIN_FLAGS EXE_EXT=.exe test_sm3_shaders.exe
+          mkdir -p d3d9
+          cp test_sm3_shaders.exe dxvk-dlls/d3d9.dll d3d9/
+          for of in n b; do
+            # (into a file, not a pipe: Wine's services keep a pipe open)
+            (cd d3d9 && WINEDLLOVERRIDES="d3d9=$of" /usr/lib/wine/wine64 ./test_sm3_shaders.exe > log 2>&1) || { cat d3d9/log; exit 1; }
+            grep -a "sm3 shaders" d3d9/log
+          done
 
   # And on D3D12: the same core under lrhost_d3d12.exe, D3D12 through
   # vkd3d-proton. 2.13, which Ubuntu's Wine 9 runs; built once and cached.

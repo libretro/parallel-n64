@@ -63,6 +63,54 @@ int dxil_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
 /* as dxbc_refused_at, of spv_dxil.c */
 int dxil_refused_at(const void *scratch);
 
+/* The same SPIR-V as Direct3D 9 shader model 3 tokens (spv_sm3.c), which
+ * has no integers, no block of uniforms, no fetch by texel, no way to
+ * interpolate without the perspective and a pixel's centre half a pixel
+ * away. What the renderer must do for the shaders is in these. */
+
+/* what becomes of the position's z: the device clips by it, always */
+enum
+{
+   SM3_DEPTH_AS_IS = 0,
+   SM3_DEPTH_CLAMP,     /* brought into the range at each vertex */
+   SM3_DEPTH_MIDDLE     /* inside the range: the pixel shader writes the depth */
+};
+
+typedef struct sm3_options
+{
+   /* the locations interpolated without the perspective, a bit each: the
+    * vertex shader multiplies them by w, the pixel shader divides. Both
+    * shaders of a draw are given the same. */
+   uint16_t linear;
+   uint8_t  clip;       /* the clip distance is handed over and killed by */
+   uint8_t  depth;      /* SM3_DEPTH_*, of a vertex shader */
+   uint8_t  thrifty;    /* fewer registers for more instructions; tried by itself where they do not suffice */
+   /* float constant registers: the uniform block's and the push block's
+    * first; one a sampler, (w, h, 1/w, 1/h) of its texture; the position's:
+    * (x, y) in clip space added to it, z what its y is multiplied by (-1
+    * for a picture that is upright as Vulkan has it); the first free. */
+   uint16_t c_values, c_push, c_texture, c_position, c_free;
+   uint8_t  sampler[DX_MAX_BINDINGS];
+} sm3_options;
+
+typedef struct sm3_info
+{
+   /* the components of each constant register the shader reads, and those
+    * of them that are integers in the block: given as floats */
+   uint8_t  reads[256];
+   uint8_t  ints[256];
+   uint16_t samplers;      /* s registers sampled */
+   uint16_t sizes;         /* and those whose size is read */
+   unsigned slots;         /* instruction slots, as the device counts them */
+   unsigned temps;
+} sm3_info;
+
+size_t sm3_scratch_size(void);
+int sm3_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
+      const sm3_options *o, dx_blob *out, sm3_info *info);
+/* as dxbc_refused_at, of spv_sm3.c */
+int sm3_refused_at(const void *scratch);
+
 #ifdef __cplusplus
 }
 #endif
