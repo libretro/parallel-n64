@@ -190,6 +190,35 @@ static void remove_before(const rdp_pipeline_files_t *f)
 		filestream_delete(path);
 }
 
+static int record_pointer_cmp(const void *a, const void *b)
+{
+	return memcmp(*(const pipeline_record_t *const *)a, *(const pipeline_record_t *const *)b,
+			sizeof(pipeline_record_t));
+}
+
+/* Whether @a and @b are the same @count records, in whatever order
+ * (false without the memory to tell) */
+static bool same_records(const pipeline_record_t *a, const pipeline_record_t *b, size_t count)
+{
+	const pipeline_record_t **order = (const pipeline_record_t **)malloc(2 * count * sizeof(*order));
+	bool same = true;
+	size_t i;
+
+	if (!order)
+		return false;
+	for (i = 0; i < count; i++)
+	{
+		order[i] = &a[i];
+		order[count + i] = &b[i];
+	}
+	qsort(order, count, sizeof(*order), record_pointer_cmp);
+	qsort(order + count, count, sizeof(*order), record_pointer_cmp);
+	for (i = 0; i < count && same; i++)
+		same = !memcmp(order[i], order[count + i], sizeof(pipeline_record_t));
+	free(order);
+	return same;
+}
+
 void rdp_pipeline_files_save(rdp_pipeline_files_t *f, const pipeline_record_t *built, size_t num_built,
 		const void *cache, size_t cache_size)
 {
@@ -211,7 +240,11 @@ void rdp_pipeline_files_save(rdp_pipeline_files_t *f, const pipeline_record_t *b
 	if (f->list_count)
 		memcpy(merged + num_built, f->list, f->list_count * sizeof(*merged));
 	count = pipeline_record_list_unique(merged, num_built + f->list_count, PIPELINE_RECORD_LIST_MAX);
-	changed = f->before || count != f->list_count || (count && memcmp(merged, f->list, count * sizeof(*merged)));
+	/* The order says which records go once the list is full, and nothing
+	 * until then: a session that built what the file lists, in the order
+	 * its threads got to it, leaves the file alone. */
+	changed = f->before || count != f->list_count || (count && memcmp(merged, f->list, count * sizeof(*merged))
+			&& (count >= PIPELINE_RECORD_LIST_MAX || !same_records(merged, f->list, count)));
 	if (!cache || !cache_size)
 	{
 		/* none this time: the one loaded kept */

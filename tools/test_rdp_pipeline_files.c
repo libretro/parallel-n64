@@ -10,9 +10,11 @@
  * - saved, then loaded, mapped where the VFS maps it and read once where
  *   not: the header, the list (this session's first, each pipeline once)
  *   and the cache's bytes, lent from the file;
- * - the same again is not written (the file is left alone), another
- *   cache or list is; no cache this time keeps the one loaded, read out
- *   of the file before it is written over;
+ * - the same again is not written (the file is left alone), nor are the
+ *   same records in another order while the list is not full; another
+ *   cache or list is, and a full list in another order; no cache this
+ *   time keeps the one loaded, read out of the file before it is written
+ *   over;
  * - a file not whole, of another magic, version or record size, or of
  *   too many records, is none; a list whose CRC or records are wrong is
  *   none, the cache kept;
@@ -222,7 +224,7 @@ static void test_round_trip(int nomap)
 
 	/* the same pipelines in another order; a cache of the same size */
 	{
-		pipeline_record_t again[4];
+		pipeline_record_t again[4], newer[2];
 		static const char same_size[] = "Another driver's cache";
 		record(&again[0], 3);
 		record(&again[1], 1);
@@ -230,9 +232,20 @@ static void test_round_trip(int nomap)
 		record(&again[3], 7);
 		filestream_delete(file_path);
 		rdp_pipeline_files_save(&f, again, 4, other, sizeof(other));
-		CHECK(filestream_exists(file_path), "a list of as many in another order is written");
+		CHECK(!filestream_exists(file_path), "the same pipelines in another order are not written");
+		/* (the file is gone: written again as it was) */
+		rdp_pipeline_files_save(&f, built, 4, cache, sizeof(cache));
 		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
-		CHECK(f.list_count == 4 && f.list[0].pipeline_hash == 3 && f.list[3].pipeline_hash == 7, "in its order");
+		rdp_pipeline_files_save(&f, more, 2, other, sizeof(other));
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
+		/* one of them another pipeline of the same hash */
+		again[1].program_hash ^= 1;
+		filestream_delete(file_path);
+		rdp_pipeline_files_save(&f, again, 4, other, sizeof(other));
+		CHECK(filestream_exists(file_path), "as many, one of them another record: written");
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
+		CHECK(f.list_count == 4 && f.list[0].pipeline_hash == 3 && f.list[3].pipeline_hash == 7
+				&& f.list[1].program_hash == again[1].program_hash, "in its order, this session's record");
 		filestream_delete(file_path);
 		rdp_pipeline_files_save(&f, again, 4, same_size, sizeof(same_size));
 		CHECK(filestream_exists(file_path), "a cache of the same size, other bytes, is written");
@@ -240,14 +253,16 @@ static void test_round_trip(int nomap)
 		CHECK(f.cache_size == sizeof(same_size) && !memcmp(f.cache, same_size, sizeof(same_size)), "its bytes");
 
 		/* no cache this time: the one loaded kept, with a new list */
-		rdp_pipeline_files_save(&f, more, 2, NULL, 0);
+		record(&newer[0], 9);
+		record(&newer[1], 2);
+		rdp_pipeline_files_save(&f, newer, 2, NULL, 0);
 		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
-		CHECK(f.list_count == 4 && f.list[0].pipeline_hash == 7 && f.list[1].pipeline_hash == 2
+		CHECK(f.list_count == 5 && f.list[0].pipeline_hash == 9 && f.list[1].pipeline_hash == 2
 				&& f.list[2].pipeline_hash == 3, "the new list written");
 		CHECK(f.cache_size == sizeof(same_size) && !memcmp(f.cache, same_size, sizeof(same_size)),
 				"without a cache the one loaded stays");
 		filestream_delete(file_path);
-		rdp_pipeline_files_save(&f, more, 2, f.cache, 0);
+		rdp_pipeline_files_save(&f, newer, 2, f.cache, 0);
 		CHECK(!filestream_exists(file_path), "nor anything new: not written");
 
 		/* no memory to keep the one loaded: not written over */
@@ -307,6 +322,39 @@ static void loaded(rdp_pipeline_files_t *f, const uint8_t *file, int64_t len, in
 	filestream_write_file(file_path, b, cut >= 0 ? cut : len);
 	free(b);
 	rdp_pipeline_files_load(f, dir, RDP_PIPELINE_FILE);
+}
+
+/* A full list: its order is what says which records go next */
+static void test_full(void)
+{
+	rdp_pipeline_files_t f;
+	pipeline_record_t *all = (pipeline_record_t *)malloc(PIPELINE_RECORD_LIST_MAX * sizeof(*all));
+	pipeline_record_t last;
+	static const char cache[] = "the driver's cache";
+	size_t i;
+
+	CHECK(all != NULL, "memory for a full list");
+	if (!all)
+		return;
+	for (i = 0; i < PIPELINE_RECORD_LIST_MAX; i++)
+		record(&all[i], i + 1);
+	memset(&f, 0, sizeof(f));
+	filestream_delete(file_path);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
+	rdp_pipeline_files_save(&f, all, PIPELINE_RECORD_LIST_MAX, cache, sizeof(cache));
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
+	CHECK(f.list_count == PIPELINE_RECORD_LIST_MAX && f.list[0].pipeline_hash == 1, "a full list");
+	/* a session that built the last of them */
+	record(&last, PIPELINE_RECORD_LIST_MAX);
+	filestream_delete(file_path);
+	rdp_pipeline_files_save(&f, &last, 1, cache, sizeof(cache));
+	CHECK(filestream_exists(file_path), "a full list in another order is written");
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
+	CHECK(f.list_count == PIPELINE_RECORD_LIST_MAX && f.list[0].pipeline_hash == PIPELINE_RECORD_LIST_MAX
+			&& f.list[1].pipeline_hash == 1, "this session's first");
+	rdp_pipeline_files_free(&f);
+	filestream_delete(file_path);
+	free(all);
 }
 
 static void test_damaged(void)
@@ -484,6 +532,7 @@ int main(void)
 	test_no_folder();
 	test_round_trip(0);
 	test_round_trip(1);
+	test_full();
 	test_damaged();
 	test_before();
 	if (system(cmd) != 0)

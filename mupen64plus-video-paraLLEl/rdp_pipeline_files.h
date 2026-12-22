@@ -92,7 +92,9 @@ void rdp_pipeline_files_load(rdp_pipeline_files_t *f, const char *system_dir, co
 /* The file written where the list, @built (this session's, first) merged
  * with the one loaded, or the cache, @cache (NULL or 0 bytes: the one
  * loaded kept), is not the one loaded, or where the files of before were
- * read; they removed once it is. Frees what was loaded. */
+ * read; they removed once it is. The same records in another order are
+ * the list loaded until it is full (PIPELINE_RECORD_LIST_MAX), the order
+ * being what then says which go. Frees what was loaded. */
 void rdp_pipeline_files_save(rdp_pipeline_files_t *f, const pipeline_record_t *built, size_t num_built,
 		const void *cache, size_t cache_size);
 
