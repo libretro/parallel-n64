@@ -11,12 +11,11 @@
  * to DXIL when it is created (spvg_dxil.c), its specialization constants
  * folded. No HLSL, no shader compiler.
  *
- * So far: memory, buffers and their views, shader modules, descriptor
- * set and pipeline layouts, descriptor pools, sets and update templates,
- * compute pipelines, command buffers (dispatches, copies, fills,
- * barriers), fences and the queue. Images, render passes, graphics
- * pipelines and what the instance and the physical device answer are to
- * come; their functions are not found by name yet.
+ * Not here: a scaled copy between images (vkCmdBlitImage: D3D12 has
+ * none), a depth image cleared outside a render pass, timeline
+ * semaphores, push descriptors, imported host memory and a pipeline cache
+ * kept between sessions. The device reports no extension, so the
+ * renderer takes the paths that need none of them.
  *
  * How Vulkan's objects are D3D12's:
  *  - VkDeviceMemory is a heap. Memory type 0 is the device's (a default
@@ -36,7 +35,15 @@
  *    an ExecuteCommandLists call of its own: a buffer is then in the
  *    common state where each list begins, and its states within a list
  *    are tracked in the list.
- *  - A fence is a value of the device's one ID3D12Fence. */
+ *  - A fence is a value of the device's one ID3D12Fence.
+ *  - A VkImage is a committed resource (its "memory" is a place in a
+ *    block that holds nothing), made typeless where its views differ. Its
+ *    layout is a resource state, moved from the state it is in by image
+ *    barriers and by a render pass where it begins and ends; the state is
+ *    kept with the image, images being recorded on one thread in the
+ *    order their lists run.
+ *  - A graphics pipeline is a pipeline state for its render pass's
+ *    formats; a vertex attribute at location L is TEXCOORD L. */
 
 #if defined(_WIN32) && defined(HAVE_RDP_D3D12)
 
@@ -69,6 +76,17 @@ int vkd12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue, vk
 /* What granite_vk_init_loader takes: every function by its Vulkan name,
  * NULL for one that is not here. */
 PFN_vkVoidFunction VKAPI_CALL vkd12_get_instance_proc_addr(VkInstance instance, const char *name);
+
+/* An image's resource, for the frontend to read the frame from. */
+struct ID3D12Resource;
+struct ID3D12Fence;
+struct ID3D12Resource *vkd12_image_resource(VkImage image);
+
+/* Leaves @image in @state (a D3D12_RESOURCE_STATES) once everything
+ * submitted so far has run, and, with @fence, signals the device's fence
+ * after that: the value it will have reached then in @value. For the
+ * frame as it is handed to the frontend, after the last submit. */
+int vkd12_hand_over(VkDevice device, VkImage image, unsigned state, struct ID3D12Fence **fence, uint64_t *value);
 
 /* For the tests: how many times a shader was refused or a call was given
  * what it does not do, since the device was opened. */
