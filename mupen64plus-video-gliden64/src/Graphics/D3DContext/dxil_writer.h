@@ -43,6 +43,11 @@ enum
    DXIL_FN_STORE_OUTPUT_I, DXIL_FN_CBUFFER_F, DXIL_FN_CBUFFER_I, DXIL_FN_SAMPLE, DXIL_FN_SAMPLE_LEVEL,
    DXIL_FN_TEXTURE_LOAD_F, DXIL_FN_TEXTURE_LOAD_I, DXIL_FN_GET_DIMENSIONS, DXIL_FN_TEXTURE_STORE_F,
    DXIL_FN_UNARY_F, DXIL_FN_BINARY_F, DXIL_FN_DOT2, DXIL_FN_DOT3, DXIL_FN_DOT4, DXIL_FN_DISCARD,
+   /* what a compute shader adds */
+   DXIL_FN_THREAD_ID, DXIL_FN_GROUP_ID, DXIL_FN_THREAD_ID_IN_GROUP, DXIL_FN_FLAT_THREAD_ID_IN_GROUP,
+   DXIL_FN_BUFFER_LOAD_I, DXIL_FN_BUFFER_STORE_I, DXIL_FN_TEXTURE_STORE_I, DXIL_FN_ATOMIC_BINOP,
+   DXIL_FN_ATOMIC_CMPXCHG, DXIL_FN_BARRIER, DXIL_FN_UNARY_I, DXIL_FN_UNARY_BITS, DXIL_FN_BINARY_I,
+   DXIL_FN_TERTIARY_I,
    DXIL_FN_COUNT
 };
 
@@ -55,24 +60,43 @@ enum
    DXIL_OP_CREATE_HANDLE = 57, DXIL_OP_CBUFFER_LOAD_LEGACY = 59, DXIL_OP_SAMPLE = 60,
    DXIL_OP_SAMPLE_LEVEL = 62, DXIL_OP_TEXTURE_LOAD = 66, DXIL_OP_TEXTURE_STORE = 67,
    DXIL_OP_GET_DIMENSIONS = 72, DXIL_OP_DISCARD = 82, DXIL_OP_DERIV_COARSE_X = 83,
-   DXIL_OP_DERIV_COARSE_Y = 84
+   DXIL_OP_DERIV_COARSE_Y = 84,
+   DXIL_OP_BFREV = 30, DXIL_OP_COUNT_BITS = 31, DXIL_OP_FIRST_BIT_LO = 32, DXIL_OP_FIRST_BIT_HI = 33,
+   DXIL_OP_FIRST_BIT_SHI = 34, DXIL_OP_IMAX = 37, DXIL_OP_IMIN = 38, DXIL_OP_UMAX = 39, DXIL_OP_UMIN = 40,
+   DXIL_OP_IMAD = 48, DXIL_OP_UMAD = 49, DXIL_OP_IBFE = 51, DXIL_OP_UBFE = 52, DXIL_OP_BFI = 53,
+   DXIL_OP_BUFFER_LOAD = 68, DXIL_OP_BUFFER_STORE = 69, DXIL_OP_ATOMIC_BINOP = 78,
+   DXIL_OP_ATOMIC_CMPXCHG = 79, DXIL_OP_BARRIER = 80, DXIL_OP_THREAD_ID = 93, DXIL_OP_GROUP_ID = 94,
+   DXIL_OP_THREAD_ID_IN_GROUP = 95, DXIL_OP_FLAT_THREAD_ID_IN_GROUP = 96
 };
+
+/* dx.op.atomicBinOp's operations, and dx.op.barrier's modes (or'd) */
+enum
+{
+   DXIL_ATOMIC_ADD = 0, DXIL_ATOMIC_AND, DXIL_ATOMIC_OR, DXIL_ATOMIC_XOR, DXIL_ATOMIC_IMIN,
+   DXIL_ATOMIC_IMAX, DXIL_ATOMIC_UMIN, DXIL_ATOMIC_UMAX, DXIL_ATOMIC_EXCHANGE
+};
+enum { DXIL_BARRIER_SYNC_GROUP = 1, DXIL_BARRIER_UAV_GLOBAL = 2, DXIL_BARRIER_UAV_GROUP = 4, DXIL_BARRIER_SHARED = 8 };
 
 /* LLVM's binary operators, casts and predicates, as bitcode numbers them */
 enum
 {
-   DXIL_ADD = 0, DXIL_SUB = 1, DXIL_MUL = 2, DXIL_SDIV = 4, DXIL_SREM = 6, DXIL_ASHR = 9,
-   DXIL_AND = 10, DXIL_OR = 11, DXIL_XOR = 12
+   DXIL_ADD = 0, DXIL_SUB = 1, DXIL_MUL = 2, DXIL_UDIV = 3, DXIL_SDIV = 4, DXIL_UREM = 5, DXIL_SREM = 6,
+   DXIL_SHL = 7, DXIL_LSHR = 8, DXIL_ASHR = 9, DXIL_AND = 10, DXIL_OR = 11, DXIL_XOR = 12
 };
 /* Or'd into a float binary operator: not precise, as SPIR-V arithmetic
  * with no NoContraction is not (LLVM's unsafe-algebra flag, which readers
  * take for "fast"; none of the flags that assume no NaN or infinity) */
 #define DXIL_FAST 0x100u
-enum { DXIL_ZEXT = 1, DXIL_FPTOSI = 4, DXIL_SITOFP = 6, DXIL_BITCAST = 11 };
+enum
+{
+   DXIL_TRUNC = 0, DXIL_ZEXT = 1, DXIL_SEXT = 2, DXIL_FPTOUI = 3, DXIL_FPTOSI = 4, DXIL_UITOFP = 5,
+   DXIL_SITOFP = 6, DXIL_BITCAST = 11
+};
 enum
 {
    DXIL_FCMP_OEQ = 1, DXIL_FCMP_OGT = 2, DXIL_FCMP_OGE = 3, DXIL_FCMP_OLT = 4, DXIL_FCMP_OLE = 5,
-   DXIL_FCMP_UNE = 14, DXIL_ICMP_EQ = 32, DXIL_ICMP_NE = 33, DXIL_ICMP_SGT = 38, DXIL_ICMP_SGE = 39,
+   DXIL_FCMP_UNE = 14, DXIL_ICMP_EQ = 32, DXIL_ICMP_NE = 33, DXIL_ICMP_UGT = 34, DXIL_ICMP_UGE = 35,
+   DXIL_ICMP_ULT = 36, DXIL_ICMP_ULE = 37, DXIL_ICMP_SGT = 38, DXIL_ICMP_SGE = 39,
    DXIL_ICMP_SLT = 40, DXIL_ICMP_SLE = 41
 };
 
@@ -85,14 +109,21 @@ enum { DXIL_INTERP_NONE = 0, DXIL_INTERP_CONSTANT = 1, DXIL_INTERP_LINEAR = 2, D
 enum { DXIL_CLASS_SRV = 0, DXIL_CLASS_UAV = 1, DXIL_CLASS_CBV = 2, DXIL_CLASS_SAMPLER = 3 };
 
 size_t dxil_module_size(void);
-/* stage: 0 a vertex shader, 4 a pixel shader (SPIR-V's numbers) */
+/* stage: 0 a vertex shader, 4 a pixel shader, 5 a compute shader
+ * (SPIR-V's numbers) */
 void dxil_begin(dxil_module *m, int stage);
+/* a compute shader's thread group: required of one */
+void dxil_thread_group(dxil_module *m, unsigned x, unsigned y, unsigned z);
 
 /* Each returns the id dx.op.createHandle takes as its range. */
 unsigned dxil_srv(dxil_module *m, unsigned reg, int multisampled, int is_uint);
 unsigned dxil_uav(dxil_module *m, unsigned reg);
 unsigned dxil_cbv(dxil_module *m, unsigned reg, unsigned bytes);
 unsigned dxil_sampler(dxil_module *m, unsigned reg);
+/* A buffer of bytes read (and, a UAV, written) by offset: what a storage
+ * buffer is here. dx.op.bufferLoad and bufferStore take its handle. */
+unsigned dxil_srv_raw(dxil_module *m, unsigned reg);
+unsigned dxil_uav_raw(dxil_module *m, unsigned reg);
 /* the module reads a typed UAV */
 void dxil_uses_uav_load(dxil_module *m);
 
@@ -124,6 +155,18 @@ void     dxil_store(dxil_module *m, dxil_ref pointer, dxil_ref value);
 dxil_ref dxil_element(dxil_module *m, unsigned array_type, dxil_ref pointer, dxil_ref index);
 /* a call's value; 0 for a function returning nothing */
 dxil_ref dxil_call(dxil_module *m, unsigned fn, const dxil_ref *args, unsigned count);
+/* A value that is one of @count others by the block control came from.
+ * Its place among the block's instructions is first, before any that is
+ * no phi. Each incoming value is named after, with dxil_phi_from, once it
+ * exists: it may be a later instruction's (a loop's). @at: what
+ * dxil_phi_from takes. */
+dxil_ref dxil_phi(dxil_module *m, unsigned type, unsigned count, uint32_t *at);
+void     dxil_phi_from(dxil_module *m, uint32_t at, unsigned index, dxil_ref value, unsigned block);
+/* To one of @count blocks by @value (i32), else to @block_default. Each
+ * case is named after, with dxil_switch_case. */
+void     dxil_switch(dxil_module *m, dxil_ref value, unsigned block_default, unsigned count, uint32_t *at);
+void     dxil_switch_case(dxil_module *m, uint32_t at, unsigned index, int32_t value, unsigned block);
+void     dxil_unreachable(dxil_module *m);
 void     dxil_br(dxil_module *m, unsigned block);
 void     dxil_br_if(dxil_module *m, dxil_ref cond, unsigned block_true, unsigned block_false);
 void     dxil_ret(dxil_module *m);

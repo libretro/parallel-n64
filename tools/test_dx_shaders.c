@@ -17,6 +17,7 @@
 #include "../mupen64plus-video-gln64/src/gln64VkShaders.h"
 #include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/dx_shader.h"
 #include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/dx_quads.h"
+#include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/dxil_writer.h"
 
 static spv_module  module_;
 static void       *scratch_, *dxil_scratch_;
@@ -88,6 +89,153 @@ static void check(const uint32_t *words, unsigned count, const char *what)
       }
       failures++;
    }
+}
+
+/* A compute shader written with the DXIL writer alone, of what
+ * parallel-RDP's need of it and no vertex or pixel shader does: a thread
+ * group, raw buffers read and written by offset, a loop (values that
+ * depend on the block control came from, one of them an instruction after
+ * its use), a switch, an atomic, a barrier and the integer dx.ops. The
+ * validator and dxil-spirv must both take it. */
+static void compute_module(void)
+{
+   dxil_module *m = (dxil_module*)malloc(dxil_module_size());
+   dxil_ref args[10], h_in, h_out, x, y, i, i_next, sum, sum_next, v, c;
+   uint32_t phi_i, phi_sum, sw;
+   const uint32_t none = 0; /* (it has no SPIR-V to keep beside a failure) */
+   unsigned in, out;
+   enum { B_ENTRY = 0, B_LOOP, B_BODY, B_DONE, B_CASE0, B_CASE1, B_OTHER, B_END };
+
+   checked++;
+   if (!m)
+   {
+      failures++;
+      return;
+   }
+   dxil_begin(m, 5);
+   dxil_thread_group(m, 8, 8, 1);
+   in = dxil_srv_raw(m, 0);
+   out = dxil_uav_raw(m, 0);
+
+   /* entry */
+   args[0] = dxil_i32(m, DXIL_OP_CREATE_HANDLE);
+   args[1] = dxil_i8(m, DXIL_CLASS_SRV);
+   args[2] = dxil_i32(m, (int32_t)in);
+   args[3] = dxil_i32(m, 0);
+   args[4] = dxil_i1(m, 0);
+   h_in = dxil_call(m, DXIL_FN_CREATE_HANDLE, args, 5);
+   args[1] = dxil_i8(m, DXIL_CLASS_UAV);
+   args[2] = dxil_i32(m, (int32_t)out);
+   h_out = dxil_call(m, DXIL_FN_CREATE_HANDLE, args, 5);
+   args[0] = dxil_i32(m, DXIL_OP_THREAD_ID);
+   args[1] = dxil_i32(m, 0);
+   x = dxil_call(m, DXIL_FN_THREAD_ID, args, 2);
+   args[1] = dxil_i32(m, 1);
+   y = dxil_call(m, DXIL_FN_THREAD_ID, args, 2);
+   dxil_br(m, B_LOOP);
+
+   /* loop: the sum of four words read at x * 4 + i * 4 */
+   i = dxil_phi(m, DXIL_T_I32, 2, &phi_i);
+   sum = dxil_phi(m, DXIL_T_I32, 2, &phi_sum);
+   dxil_br_if(m, dxil_cmp(m, DXIL_ICMP_ULT, i, dxil_i32(m, 4)), B_BODY, B_DONE);
+
+   /* body */
+   args[0] = dxil_i32(m, DXIL_OP_BUFFER_LOAD);
+   args[1] = h_in;
+   args[2] = dxil_binop(m, DXIL_SHL, dxil_binop(m, DXIL_ADD, x, i), dxil_i32(m, 2));
+   args[3] = dxil_undef(m, DXIL_T_I32);
+   v = dxil_extract(m, dxil_call(m, DXIL_FN_BUFFER_LOAD_I, args, 4), 0);
+   sum_next = dxil_binop(m, DXIL_ADD, sum, v);
+   i_next = dxil_binop(m, DXIL_ADD, i, dxil_i32(m, 1));
+   dxil_br(m, B_LOOP);
+   dxil_phi_from(m, phi_i, 0, dxil_i32(m, 0), B_ENTRY);
+   dxil_phi_from(m, phi_i, 1, i_next, B_BODY);
+   dxil_phi_from(m, phi_sum, 0, y, B_ENTRY);
+   dxil_phi_from(m, phi_sum, 1, sum_next, B_BODY);
+
+   /* done: three ways by the sum's low bits */
+   dxil_switch(m, dxil_binop(m, DXIL_AND, sum, dxil_i32(m, 3)), B_OTHER, 2, &sw);
+   dxil_switch_case(m, sw, 0, 0, B_CASE0);
+   dxil_switch_case(m, sw, 1, 1, B_CASE1);
+
+   /* case 0: the integer dx.ops, stored */
+   args[0] = dxil_i32(m, DXIL_OP_UMIN);
+   args[1] = sum;
+   args[2] = x;
+   v = dxil_call(m, DXIL_FN_BINARY_I, args, 3);
+   args[0] = dxil_i32(m, DXIL_OP_COUNT_BITS);
+   args[1] = v;
+   v = dxil_call(m, DXIL_FN_UNARY_BITS, args, 2);
+   /* (a field of the sum put into it: dx.op.tertiary) */
+   args[0] = dxil_i32(m, DXIL_OP_UMAD);
+   args[1] = v;
+   args[2] = sum;
+   args[3] = y;
+   v = dxil_call(m, DXIL_FN_TERTIARY_I, args, 4);
+   args[0] = dxil_i32(m, DXIL_OP_FIRST_BIT_HI);
+   args[1] = v;
+   c = dxil_call(m, DXIL_FN_UNARY_BITS, args, 2);
+   v = dxil_binop(m, DXIL_UREM, dxil_binop(m, DXIL_UDIV, v, dxil_binop(m, DXIL_OR, c, dxil_i32(m, 1))), dxil_i32(m, 7));
+   args[0] = dxil_i32(m, DXIL_OP_BFREV);
+   args[1] = v;
+   v = dxil_call(m, DXIL_FN_UNARY_I, args, 2);
+   args[0] = dxil_i32(m, DXIL_OP_BUFFER_STORE);
+   args[1] = h_out;
+   args[2] = dxil_binop(m, DXIL_SHL, x, dxil_i32(m, 2));
+   args[3] = dxil_undef(m, DXIL_T_I32);
+   args[4] = v;
+   args[5] = dxil_undef(m, DXIL_T_I32);
+   args[6] = dxil_undef(m, DXIL_T_I32);
+   args[7] = dxil_undef(m, DXIL_T_I32);
+   args[8] = dxil_i8(m, 1);
+   dxil_call(m, DXIL_FN_BUFFER_STORE_I, args, 9);
+   dxil_br(m, B_END);
+
+   /* case 1: an atomic or into the word */
+   args[0] = dxil_i32(m, DXIL_OP_ATOMIC_BINOP);
+   args[1] = h_out;
+   args[2] = dxil_i32(m, DXIL_ATOMIC_OR);
+   args[3] = dxil_binop(m, DXIL_SHL, y, dxil_i32(m, 2));
+   args[4] = dxil_undef(m, DXIL_T_I32);
+   args[5] = dxil_undef(m, DXIL_T_I32);
+   args[6] = dxil_binop(m, DXIL_LSHR, sum, dxil_i32(m, 1));
+   dxil_call(m, DXIL_FN_ATOMIC_BINOP, args, 7);
+   dxil_br(m, B_END);
+
+   /* any other: where the thread is in its group, exchanged for what
+    * the word held if that was the group's number */
+   args[0] = dxil_i32(m, DXIL_OP_GROUP_ID);
+   args[1] = dxil_i32(m, 0);
+   v = dxil_call(m, DXIL_FN_GROUP_ID, args, 2);
+   args[0] = dxil_i32(m, DXIL_OP_THREAD_ID_IN_GROUP);
+   args[1] = dxil_i32(m, 1);
+   c = dxil_call(m, DXIL_FN_THREAD_ID_IN_GROUP, args, 2);
+   args[0] = dxil_i32(m, DXIL_OP_FLAT_THREAD_ID_IN_GROUP);
+   c = dxil_binop(m, DXIL_XOR, c, dxil_call(m, DXIL_FN_FLAT_THREAD_ID_IN_GROUP, args, 1));
+   args[0] = dxil_i32(m, DXIL_OP_ATOMIC_CMPXCHG);
+   args[1] = h_out;
+   args[2] = dxil_binop(m, DXIL_SHL, y, dxil_i32(m, 2));
+   args[3] = dxil_undef(m, DXIL_T_I32);
+   args[4] = dxil_undef(m, DXIL_T_I32);
+   args[5] = v;
+   args[6] = c;
+   dxil_call(m, DXIL_FN_ATOMIC_CMPXCHG, args, 7);
+   dxil_br(m, B_END);
+
+   /* end */
+   args[0] = dxil_i32(m, DXIL_OP_BARRIER);
+   args[1] = dxil_i32(m, DXIL_BARRIER_UAV_GROUP);
+   dxil_call(m, DXIL_FN_BARRIER, args, 2);
+   dxil_ret(m);
+
+   if (dxil_finish(m, &blob_))
+   {
+      printf("FAIL compute module: not written\n");
+      failures++;
+   }
+   else if (check_dxil_cmd && read_back(check_dxil_cmd, "dx_check.dxil", &blob_, "compute module", &none, 0))
+      failures++;
+   free(m);
 }
 
 /* The digest against DirectXShaderCompiler's ComputeHashRetail, over
@@ -302,6 +450,8 @@ int main(int argc, char **argv)
          check(words, count, what);
       }
    }
+
+   compute_module();
 
    /* and the motion pass for a frontend's temporal upscaler */
    for (k = 0; k < 2; k++)

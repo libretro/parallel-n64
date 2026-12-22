@@ -33,8 +33,13 @@ enum { DXIL_K_INT = 0, DXIL_K_FLOAT, DXIL_K_UNDEF };
 enum
 {
    DXIL_I_BINOP = 1, DXIL_I_CAST, DXIL_I_CMP, DXIL_I_SELECT, DXIL_I_EXTRACT, DXIL_I_ALLOCA,
-   DXIL_I_LOAD, DXIL_I_STORE, DXIL_I_ELEMENT, DXIL_I_CALL, DXIL_I_BR, DXIL_I_BR_IF, DXIL_I_RET
+   DXIL_I_LOAD, DXIL_I_STORE, DXIL_I_ELEMENT, DXIL_I_CALL, DXIL_I_BR, DXIL_I_BR_IF, DXIL_I_RET,
+   DXIL_I_PHI, DXIL_I_SWITCH, DXIL_I_UNREACHABLE
 };
+
+/* an instruction's code and how many operands follow, in its first word */
+#define DXIL_I_CODE(w)     ((w) & 0xffu)
+#define DXIL_I_OPERANDS(w) ((w) >> 8)
 
 typedef struct dxil_fn_desc
 {
@@ -64,7 +69,21 @@ static const dxil_fn_desc dxil_fns[DXIL_FN_COUNT] = {
    { "dx.op.dot2.f32", "fiffff" },
    { "dx.op.dot3.f32", "fiffffff" },
    { "dx.op.dot4.f32", "fiffffffff" },
-   { "dx.op.discard", "vib" }
+   { "dx.op.discard", "vib" },
+   { "dx.op.threadId.i32", "iii" },
+   { "dx.op.groupId.i32", "iii" },
+   { "dx.op.threadIdInGroup.i32", "iii" },
+   { "dx.op.flattenedThreadIdInGroup.i32", "ii" },
+   { "dx.op.bufferLoad.i32", "SiHii" },
+   { "dx.op.bufferStore.i32", "viHiiiiiic" },
+   { "dx.op.textureStore.i32", "viHiiiiiiic" },
+   { "dx.op.atomicBinOp.i32", "iiHiiiii" },
+   { "dx.op.atomicCompareExchange.i32", "iiHiiiii" },
+   { "dx.op.barrier", "vii" },
+   { "dx.op.unary.i32", "iii" },
+   { "dx.op.unaryBits.i32", "iii" },
+   { "dx.op.binary.i32", "iiii" },
+   { "dx.op.tertiary.i32", "iiiii" }
 };
 
 typedef struct dxil_constant
@@ -106,7 +125,8 @@ struct dxil_module
    uint32_t  n_words;
    uint32_t  n_values;   /* results so far */
    uint32_t  n_blocks;   /* terminators so far */
-   uint32_t  fn_used;    /* bit per function called */
+   uint64_t  fn_used;    /* bit per function called */
+   uint32_t  threads[3]; /* a compute shader's thread group */
    /* constants */
    dxil_constant constants[DXIL_MAX_CONSTANTS];
    uint16_t  const_slot[DXIL_CONST_SLOTS];
@@ -168,6 +188,27 @@ unsigned dxil_uav(dxil_module *m, unsigned reg)
 unsigned dxil_cbv(dxil_module *m, unsigned reg, unsigned bytes)
 {
    return add_resource(m, DXIL_CLASS_CBV, reg, 0, 0, bytes);
+}
+
+/* shape 11: a raw buffer, which has no element type; DXIL's shader flag
+ * for one (EnableRawAndStructuredBuffers) */
+unsigned dxil_srv_raw(dxil_module *m, unsigned reg)
+{
+   m->flags |= (uint64_t)1 << 4;
+   return add_resource(m, DXIL_CLASS_SRV, reg, 11, 0, 0);
+}
+
+unsigned dxil_uav_raw(dxil_module *m, unsigned reg)
+{
+   m->flags |= (uint64_t)1 << 4;
+   return add_resource(m, DXIL_CLASS_UAV, reg, 11, 0, 0);
+}
+
+void dxil_thread_group(dxil_module *m, unsigned x, unsigned y, unsigned z)
+{
+   m->threads[0] = x;
+   m->threads[1] = y;
+   m->threads[2] = z;
 }
 
 unsigned dxil_sampler(dxil_module *m, unsigned reg)
@@ -351,10 +392,57 @@ dxil_ref dxil_call(dxil_module *m, unsigned fn, const dxil_ref *args, unsigned c
    uint32_t *w = instruction(m, DXIL_I_CALL, 1 + count);
    w[0] = fn;
    memcpy(w + 1, args, count * sizeof(*args));
-   m->fn_used |= 1u << fn;
+   m->fn_used |= (uint64_t)1 << fn;
    if (dxil_fns[fn].sig[0] == 'v')
       return 0;
    return value(m);
+}
+
+dxil_ref dxil_phi(dxil_module *m, unsigned type, unsigned count, uint32_t *at)
+{
+   uint32_t *w = instruction(m, DXIL_I_PHI, 1 + 2 * count);
+   unsigned i;
+   *at = (uint32_t)(w - m->words);
+   w[0] = type;
+   for (i = 0; i < count; i++)
+   {
+      w[1 + 2 * i] = dxil_undef(m, type);
+      w[2 + 2 * i] = 0;
+   }
+   return value(m);
+}
+
+void dxil_phi_from(dxil_module *m, uint32_t at, unsigned index, dxil_ref v, unsigned block)
+{
+   m->words[at + 1 + 2 * index] = v;
+   m->words[at + 2 + 2 * index] = block;
+}
+
+void dxil_switch(dxil_module *m, dxil_ref v, unsigned block_default, unsigned count, uint32_t *at)
+{
+   uint32_t *w = instruction(m, DXIL_I_SWITCH, 2 + 2 * count);
+   unsigned i;
+   *at = (uint32_t)(w - m->words);
+   w[0] = v;
+   w[1] = block_default;
+   for (i = 0; i < count; i++)
+   {
+      w[2 + 2 * i] = dxil_i32(m, 0);
+      w[3 + 2 * i] = block_default;
+   }
+   m->n_blocks++;
+}
+
+void dxil_switch_case(dxil_module *m, uint32_t at, unsigned index, int32_t v, unsigned block)
+{
+   m->words[at + 2 + 2 * index] = dxil_i32(m, v);
+   m->words[at + 3 + 2 * index] = block;
+}
+
+void dxil_unreachable(dxil_module *m)
+{
+   instruction(m, DXIL_I_UNREACHABLE, 0);
+   m->n_blocks++;
 }
 
 void dxil_br(dxil_module *m, unsigned block)
@@ -491,6 +579,7 @@ enum
    MD_STRING = 1, MD_VALUE = 2, MD_NODE = 3, MD_NAME = 4, MD_NAMED_NODE = 10,
    VST_ENTRY = 1,
    FUNC_DECLAREBLOCKS = 1, FUNC_BINOP = 2, FUNC_CAST = 3, FUNC_RET = 10, FUNC_BR = 11,
+   FUNC_SWITCH = 12, FUNC_UNREACHABLE = 15, FUNC_PHI = 16,
    FUNC_ALLOCA = 19, FUNC_LOAD = 20, FUNC_EXTRACTVAL = 26, FUNC_CMP2 = 28, FUNC_VSELECT = 29,
    FUNC_CALL = 34, FUNC_GEP = 43, FUNC_STORE = 44
 };
@@ -573,7 +662,7 @@ static unsigned fn_value(const dxil_module *m, unsigned fn)
 {
    unsigned i, n = 0;
    for (i = 0; i < fn; i++)
-      if (i == DXIL_FN_MAIN || ((m->fn_used >> i) & 1u))
+      if (i == DXIL_FN_MAIN || ((m->fn_used >> i) & 1u) != 0)
          n++;
    return n;
 }
@@ -589,7 +678,7 @@ static void write_functions(dxil_module *m)
    unsigned fn, i;
    for (fn = 0; fn < DXIL_FN_COUNT; fn++)
    {
-      if (fn != DXIL_FN_MAIN && !((m->fn_used >> fn) & 1u))
+      if (fn != DXIL_FN_MAIN && !((m->fn_used >> fn) & 1u) != 0)
          continue;
       /* type, calling convention, a declaration, then linkage and the
        * rest, all default */
@@ -712,9 +801,14 @@ static unsigned md_resources(dxil_module *m)
                f[n++] = md_i1(m, 0);          /* counter */
                f[n++] = md_i1(m, 0);          /* rasterizer ordered */
             }
-            tag[0] = md_i32(m, 0);            /* the element type */
-            tag[1] = md_i32(m, r->comp_type);
-            f[n++] = md_node(m, tag, 2);
+            if (r->shape == 11)
+               f[n++] = MD_NULL;              /* a raw buffer has no element type */
+            else
+            {
+               tag[0] = md_i32(m, 0);         /* the element type */
+               tag[1] = md_i32(m, r->comp_type);
+               f[n++] = md_node(m, tag, 2);
+            }
          }
          else
          {
@@ -771,7 +865,7 @@ static void write_metadata(dxil_module *m, int dry)
    f[1] = md_i32(m, 0);
    version = md_node(m, f, 2);
 
-   f[0] = md_string(m, m->stage == 4 ? "ps" : "vs");
+   f[0] = md_string(m, m->stage == 5 ? "cs" : m->stage == 4 ? "ps" : "vs");
    f[1] = md_i32(m, 6);
    f[2] = md_i32(m, 0);
    model = md_node(m, f, 3);
@@ -783,16 +877,30 @@ static void write_metadata(dxil_module *m, int dry)
    sigs[2] = MD_NULL;
    f[0] = md_value(m, DXIL_T_MAINP, fn_value(m, DXIL_FN_MAIN));
    f[1] = md_string(m, "main");
-   f[2] = md_node(m, sigs, 3);
+   /* (a compute shader has no signatures) */
+   f[2] = m->stage == 5 ? MD_NULL : md_node(m, sigs, 3);
    f[3] = resources;
    f[4] = MD_NULL;
-   if (m->flags)
+   if (m->flags || m->stage == 5)
    {
-      /* its shader flags: tag 0, 64 bits (those set fit 32) */
-      unsigned p[2];
-      p[0] = md_i32(m, 0);
-      p[1] = md_constant(m, DXIL_T_I64, constant(m, DXIL_T_I64, DXIL_K_INT, (uint32_t)m->flags));
-      f[4] = md_node(m, p, 2);
+      /* its shader flags: tag 0, 64 bits (those set fit 32); a compute
+       * shader's thread group: tag 4 */
+      unsigned p[4], n_p = 0;
+      if (m->flags)
+      {
+         p[n_p++] = md_i32(m, 0);
+         p[n_p++] = md_constant(m, DXIL_T_I64, constant(m, DXIL_T_I64, DXIL_K_INT, (uint32_t)m->flags));
+      }
+      if (m->stage == 5)
+      {
+         unsigned t[3];
+         t[0] = md_i32(m, (int32_t)m->threads[0]);
+         t[1] = md_i32(m, (int32_t)m->threads[1]);
+         t[2] = md_i32(m, (int32_t)m->threads[2]);
+         p[n_p++] = md_i32(m, 4);
+         p[n_p++] = md_node(m, t, 3);
+      }
+      f[4] = md_node(m, p, n_p);
    }
    entry = md_node(m, f, 5);
 
@@ -819,7 +927,7 @@ static void write_symbols(dxil_module *m)
    {
       const char *name = dxil_fns[fn].name;
       size_t i, n = strlen(name);
-      if (fn != DXIL_FN_MAIN && !((m->fn_used >> fn) & 1u))
+      if (fn != DXIL_FN_MAIN && !((m->fn_used >> fn) & 1u) != 0)
          continue;
       record(s, VST_ENTRY, (unsigned)(1 + n));
       put_op(s, fn_value(m, fn));
@@ -918,6 +1026,33 @@ static void write_function(dxil_module *m)
                put_op(s, REL(w[i]));
             if (dxil_fns[w[0]].sig[0] != 'v')
                next++;
+            break;
+         case DXIL_I_PHI:
+            /* each value relative and signed (the sign lowest): one of a
+             * later instruction is a negative distance */
+            record(s, FUNC_PHI, n);
+            put_op(s, w[0]);
+            for (i = 1; i < n; i += 2)
+            {
+               const int64_t d = (int64_t)next - (int64_t)number_of(m, w[i]);
+               put_op(s, d >= 0 ? (uint64_t)d << 1 : ((uint64_t)-d << 1) | 1);
+               put_op(s, w[i + 1]);
+            }
+            next++;
+            break;
+         case DXIL_I_SWITCH:
+            /* the value's type, the value, the default; each case's
+             * constant by its absolute number */
+            record(s, FUNC_SWITCH, 1 + n);
+            put_op(s, DXIL_T_I32); put_op(s, REL(w[0])); put_op(s, w[1]);
+            for (i = 2; i < n; i += 2)
+            {
+               put_op(s, number_of(m, w[i]));
+               put_op(s, w[i + 1]);
+            }
+            break;
+         case DXIL_I_UNREACHABLE:
+            record(s, FUNC_UNREACHABLE, 0);
             break;
          case DXIL_I_BR:
             record1(s, FUNC_BR, w[0]);
@@ -1078,7 +1213,8 @@ int dxil_finish(dxil_module *m, dx_blob *out)
 #define PART(n) do { uint8_t *o = offsets + 4 * (n); put32(&o, (uint32_t)(at - out->data)); } while (0)
    PART(0);
    {
-      /* the features the flags ask of the device: typed UAV loads */
+      /* the features the flags ask of the device: typed UAV loads (raw
+       * buffers ask for none in shader model 6) */
       uint8_t *p = part_begin(&at, "SFI0");
       put32(&at, m->flags & ((uint64_t)1 << 13) ? 0x800u : 0u);
       put32(&at, 0);
@@ -1124,7 +1260,8 @@ int dxil_finish(dxil_module *m, dx_blob *out)
          unsigned cls = psv_order[k];
          for (i = 0; i < m->n_resources[cls]; i++)
          {
-            put32(&at, psv_type[cls]);
+            /* (a raw buffer's type follows its class's typed one) */
+            put32(&at, psv_type[cls] + (m->resources[cls][i].shape == 11 ? 1u : 0u));
             put32(&at, 0);
             put32(&at, m->resources[cls][i].reg);
             put32(&at, m->resources[cls][i].reg);
@@ -1139,7 +1276,8 @@ int dxil_finish(dxil_module *m, dx_blob *out)
       uint8_t *bitcode;
       uint32_t bytes;
       program = at;
-      put32(&at, (m->stage == 4 ? 0u : 1u) << 16 | 6u << 4);
+      /* the kind of shader: 0 pixel, 1 vertex, 5 compute */
+      put32(&at, (m->stage == 5 ? 5u : m->stage == 4 ? 0u : 1u) << 16 | 6u << 4);
       put32(&at, 0);              /* its size in words, below */
       put32(&at, 0x4c495844u);    /* DXIL */
       put32(&at, 0x100);          /* 1.0 */
