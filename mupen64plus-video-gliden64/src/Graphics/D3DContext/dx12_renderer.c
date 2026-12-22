@@ -1111,7 +1111,9 @@ static void tex_zero(vkr_renderer *r, d12_tex *t)
 
 /* @cleared_to: what a target is cleared to before each use, so the
  * device can clear it the fast way; NULL for one whose first content is
- * zero and that is cleared to anything after. */
+ * zero and that is cleared to anything after: such a target names the
+ * values the plugins clear to most, depth 1 and colour 0, and a clear to
+ * another is the ordinary one it was. */
 static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsigned w, unsigned h,
       unsigned levels, const D3D12_CLEAR_VALUE *cleared_to)
 {
@@ -1120,6 +1122,8 @@ static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned sampl
    D3D12_SHADER_RESOURCE_VIEW_DESC sv;
    const int depth = fmt == VKR_FMT_DEPTH;
    const int ms = samples > 1;
+   const int zeroed = cleared_to == NULL;
+   D3D12_CLEAR_VALUE usual;
    int kind;
    uint32_t state;
 
@@ -1144,6 +1148,15 @@ static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned sampl
    if (ms && !depth)
       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
    kind = (desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) ? 1 : 0;
+   if (!cleared_to && (depth || ((desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+               && (color_attachable(fmt) || fmt == VKR_FMT_R32F))))
+   {
+      memset(&usual, 0, sizeof(usual));
+      usual.Format = dxgi_format(fmt, 2);
+      if (depth)
+         usual.DepthStencil.Depth = 1.f;
+      cleared_to = &usual;
+   }
 
    /* a small texture takes a small place where the device has those */
    memset(&info, 0, sizeof(info));
@@ -1210,7 +1223,7 @@ static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned sampl
       t->has_uav = 1;
    }
    /* a target is never garbage until written */
-   if (!cleared_to)
+   if (zeroed)
       tex_zero(r, t);
    return 1;
 }
