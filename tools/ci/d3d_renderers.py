@@ -19,7 +19,13 @@ with their own shaders, the krom ROMs through Glide64, Rice and glN64 too,
 and the D3D renderer also with its rings shrunk to go round many times
 (GLIDEN64_RING_BYTES), and under interface version 1: on D3D11 the frame
 left at pixel shader slot 0 with no lock or sync index, on D3D12 the frame
-handed over with no fence. lrhost_d3d11 reports a renderer that holds the
+handed over with no fence. Each plugin also runs once ("noswitch") under a
+frontend that answers RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER as
+RetroArch does with driver switching off: it names its driver and returns
+false, and the core must still ask for that driver's context (it asked for
+OpenGL and Vulkan only, and no content loaded). And once ("parallel") with
+ParaLLEl as the RDP plugin, the default, which has no D3D: GLideN64 must
+draw in its place, the frames GLideN64 draws. lrhost_d3d11 reports a renderer that holds the
 context's lock across video_refresh or a return from retro_run, or waits
 for a sync index with it: any such line fails.
 
@@ -96,7 +102,8 @@ def worst(a, b):
     return m
 
 
-def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True, prewarm=False):
+def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True, prewarm=False,
+            noswitch=False):
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -109,12 +116,18 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
             runs.append(("rings", {"GLIDEN64_RING_BYTES": SMALL_RING}))
         if v1:
             runs.append(("v1", {"LRHOST_D3D%d_VERSION" % a.api: "1"}))
+        if noswitch:
+            runs.append(("noswitch", {"LRHOST_DRIVER_SWITCH": "0"}))
+            # ParaLLEl, the default plugin, has no D3D: GLideN64 draws for it
+            if plugin == "gliden64":
+                runs.append(("parallel", {"LRHOST_DRIVER_SWITCH": "0"}))
         if v1 and a.api == 12:
             runs.append(("base", {"GLIDEN64_D3D12_BASE": "1"}))
         if prewarm and a.api == 12:
             runs.append(("prewarm", {"GLIDEN64_D3D12_NO_PREWARM": None}))
         for label, env in runs:
-            d3d = run(a, a.d3d, rom, tmp, label, frames, opts, env)
+            d3d = run(a, a.d3d, rom, tmp, label, frames,
+                      ["parallel-n64-gfxplugin=parallel"] + list(options) if label == "parallel" else opts, env)
             if d3d is None:
                 print("%-12s %-8s %-8s FAILED" % (name, plugin, label))
                 failures += 1
@@ -148,7 +161,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         rom = os.path.join(tmp, "combiners0.z64")
         cart.cartridge(rom, 0)
-        failures += compare(a, "cart0", rom, 8, "gliden64", prewarm=True)
+        failures += compare(a, "cart0", rom, 8, "gliden64", prewarm=True, noswitch=True)
         rom = os.path.join(tmp, "culling.z64")
         culling_cartridge(rom)
         failures += compare(a, "culling", rom, 8, "gliden64")
@@ -175,7 +188,8 @@ def main():
         failures += compare(a, name, rom, 20 if a.quick else 40, "gliden64", small=not a.quick, v1=not a.quick)
         failures += compare(a, name + " fb", rom, 20, "gliden64", FB, (("own", {}),), small=False, v1=False)
         for plugin in ("glide64", "rice", "gln64"):
-            failures += compare(a, name, rom, 20, plugin, (), (("own", {}),), small=False, v1=False)
+            failures += compare(a, name, rom, 20, plugin, (), (("own", {}),), small=False, v1=False,
+                                noswitch=name == cart.KROM[0])
     print("%d failed" % failures)
     return 1 if failures else 0
 

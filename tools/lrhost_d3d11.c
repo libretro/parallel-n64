@@ -110,7 +110,9 @@ static bool env_cb(unsigned cmd, void *data)
          return true;
       case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
          *(unsigned*)data = RETRO_HW_CONTEXT_D3D11;
-         return true;
+         /* RetroArch with driver switching off (LRHOST_DRIVER_SWITCH=0)
+          * names its driver and returns false */
+         return !(getenv("LRHOST_DRIVER_SWITCH") && !strcmp(getenv("LRHOST_DRIVER_SWITCH"), "0"));
       case RETRO_ENVIRONMENT_SET_HW_RENDER:
       {
          struct retro_hw_render_callback *cb = (struct retro_hw_render_callback*)data;

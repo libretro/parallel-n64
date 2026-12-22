@@ -23,7 +23,7 @@ env:
   DXBC_SPIRV_COMMIT: 2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f
   DXC_COMMIT: 9c9779de3d7a60f9ff6bf7e3fdc566dd32de8956
   DXIL_SPIRV_COMMIT: 41dae24cdba6771ceede9d45dae1c8580c147ce4
-  WIN_FLAGS: platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ AR=x86_64-w64-mingw32-ar WITH_DYNAREC=x86_64
+  WIN_FLAGS: platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ AR=x86_64-w64-mingw32-ar WITH_DYNAREC=x86_64 HAVE_PARALLEL=1 HAVE_PARALLEL_RSP=1
 
 jobs:
   shaders:

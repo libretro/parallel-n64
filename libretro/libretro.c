@@ -1962,6 +1962,18 @@ static void context_destroy(void)
 #endif
 
 #ifdef HAVE_GLIDEN64
+/* The context type of the frontend's video driver, RETRO_HW_CONTEXT_NONE
+ * where it does not say. What the call returns is not gone by: RetroArch
+ * with driver switching off names its driver and returns false, meaning
+ * only that it will not change driver for the core, and its driver is the
+ * one context it then gives. */
+static unsigned frontend_video_context(void)
+{
+   unsigned preferred = RETRO_HW_CONTEXT_NONE;
+   environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred);
+   return preferred;
+}
+
 /* A frontend whose driver is D3D11 or D3D12 gets the Vulkan renderer on
  * its device */
 #ifdef HAVE_VKR_D3D
@@ -1983,8 +1995,7 @@ static bool gliden64_wants_vulkan(void)
       return false;
    if (var.value && !strcmp(var.value, "vulkan"))
       return true;
-   if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred))
-      return false;
+   preferred = frontend_video_context();
    return preferred == RETRO_HW_CONTEXT_VULKAN || VKR_D3D_PREFERRED(preferred);
 }
 
@@ -2004,8 +2015,7 @@ static bool glide64_wants_vulkan(void)
       var.value = "auto";
    if (!strcmp(var.value, "vulkan"))
       return true;
-   if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred))
-      return false;
+   preferred = frontend_video_context();
    return preferred == RETRO_HW_CONTEXT_VULKAN || VKR_D3D_PREFERRED(preferred);
 }
 
@@ -2024,8 +2034,7 @@ static bool plugin_wants_vulkan(const char *key)
       return false;
    if (var.value && !strcmp(var.value, "vulkan"))
       return true;
-   if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred))
-      return false;
+   preferred = frontend_video_context();
    return preferred == RETRO_HW_CONTEXT_VULKAN || VKR_D3D_PREFERRED(preferred);
 }
 #endif
@@ -2039,8 +2048,8 @@ static bool retro_init_vkr_d3d11(void)
    struct retro_hw_render_context_negotiation_interface probe;
    unsigned preferred = RETRO_HW_CONTEXT_NONE;
 
-   if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred)
-         || preferred != RETRO_HW_CONTEXT_D3D11)
+   preferred = frontend_video_context();
+   if (preferred != RETRO_HW_CONTEXT_D3D11)
       return false;
    hw_render.context_type    = RETRO_HW_CONTEXT_D3D11;
    hw_render.version_major   = 11;
@@ -2070,8 +2079,8 @@ static bool retro_init_vkr_d3d12(void)
    struct retro_hw_render_context_negotiation_interface probe;
    unsigned preferred = RETRO_HW_CONTEXT_NONE;
 
-   if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred)
-         || preferred != RETRO_HW_CONTEXT_D3D12)
+   preferred = frontend_video_context();
+   if (preferred != RETRO_HW_CONTEXT_D3D12)
       return false;
    hw_render.context_type    = RETRO_HW_CONTEXT_D3D12;
    hw_render.version_major   = 12;
@@ -4132,6 +4141,9 @@ bool retro_load_game(const struct retro_game_info *game)
 #ifdef HAVE_GLN64
    bool gln64_tried_vulkan = false;
 #endif
+   /* ParaLLEl was asked for and the video driver has no Vulkan: GLideN64
+    * draws in its place */
+   bool parallel_replaced = false;
    format_saved_memory();
 
    if (!transfer_pak_from_subsystem)
@@ -4220,6 +4232,20 @@ bool retro_load_game(const struct retro_game_info *game)
             gliden64_on_vulkan = true;
             gliden64_vulkan_enable(1);
          }
+#ifdef HAVE_VKR_D3D
+         /* ParaLLEl, which is the default, on a frontend whose driver is
+          * D3D11 or D3D12: it has neither Vulkan nor OpenGL to give, and
+          * GLideN64 draws on its device instead, as it does in ParaLLEl's
+          * place on an OpenGL driver. (Vulkan was refused just above: this
+          * asks for the D3D context alone.) */
+         else if (gfx_plugin == GFX_PARALLEL
+               && ((vkr_on_d3d11 = retro_init_vkr_d3d11()) || (vkr_on_d3d12 = retro_init_vkr_d3d12())))
+         {
+            parallel_replaced  = true;
+            gliden64_on_vulkan = true;
+            gliden64_vulkan_enable(1);
+         }
+#endif
 #ifdef HAVE_GLIDE64
          /* a frontend refusing OpenGL (its driver Vulkan): Glide64 on Vulkan */
          else if (gfx_plugin == GFX_GLIDE64 && !glide64_tried_vulkan && retro_init_gliden64_vulkan())
@@ -4250,7 +4276,7 @@ bool retro_load_game(const struct retro_game_info *game)
             /* The frontend gave no context: running on would call into a
              * frontend callback nobody filled in. */
             struct retro_message msg;
-            msg.msg    = "parallel-n64: the video driver refused both OpenGL and Vulkan for this renderer.";
+            msg.msg    = "parallel-n64: the video driver gave this renderer no context (OpenGL, Vulkan, Direct3D 11 or 12).";
             msg.frames = 360;
             environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
             if (log_cb)
@@ -4270,7 +4296,7 @@ bool retro_load_game(const struct retro_game_info *game)
    }
 #endif
 
-   if (gl_inited)
+   if (gl_inited || parallel_replaced)
    {
       // we are not vulkan, defer to opengl - it is assumed it always exists, otherwise fail
       switch (gfx_plugin)
