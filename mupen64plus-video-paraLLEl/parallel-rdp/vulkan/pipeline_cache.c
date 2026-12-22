@@ -98,6 +98,9 @@ size_t granite_pipeline_cache_blob_size(VkDevice device, const struct granite_vk
 		LOGE("Failed to get pipeline cache data.\n");
 		return 0;
 	}
+	/* (none: what the cache was made from is still all of it) */
+	if (!size)
+		return 0;
 	return size + GRANITE_PIPELINE_CACHE_HEADER_SIZE;
 }
 

@@ -52,6 +52,9 @@
 RETRO_BEGIN_DECLS
 
 #define RDP_PIPELINE_FILE "parallel_rdp.cache"
+/* on a D3D12 frontend: its pipeline cache is not one a Vulkan driver
+ * takes, nor the other way, and each keeps its own */
+#define RDP_PIPELINE_FILE_D3D12 "parallel_rdp_d3d12.cache"
 #define RDP_PIPELINE_MAGIC 0x43445250u /* "PRDC" */
 #define RDP_PIPELINE_VERSION 1u
 #define RDP_PIPELINE_HEAD 24
@@ -82,8 +85,9 @@ typedef struct rdp_pipeline_files
  * so that what it holds is not built again. False without a folder. */
 bool rdp_pipeline_file_path(const char *system_dir, char *s, size_t len, const char *name);
 
-/* The file in @system_dir (NULL or empty: none), its list and cache lent */
-void rdp_pipeline_files_load(rdp_pipeline_files_t *f, const char *system_dir);
+/* The file @name in @system_dir (NULL or empty: none), its list and cache
+ * lent. The files of before are RDP_PIPELINE_FILE's only. */
+void rdp_pipeline_files_load(rdp_pipeline_files_t *f, const char *system_dir, const char *name);
 
 /* The file written where the list, @built (this session's, first) merged
  * with the one loaded, or the cache, @cache (NULL or 0 bytes: the one

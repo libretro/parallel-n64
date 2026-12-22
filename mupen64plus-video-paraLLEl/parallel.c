@@ -62,6 +62,7 @@ static const struct retro_hw_render_interface_vulkan *vulkan;
 /* called once a frame's image has been handed over and everything that
  * draws it submitted (parallel_d3d12.c) */
 static void (*after_frame)(void);
+static const char *pipeline_file_name = RDP_PIPELINE_FILE;
 
 /* The Vulkan device: the frontend's, made through it */
 static granite_context_t context;
@@ -358,7 +359,7 @@ static void pipeline_files_load(void)
 	const char *dir = NULL;
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir))
 		dir = NULL;
-	rdp_pipeline_files_load(&pipeline_files, dir);
+	rdp_pipeline_files_load(&pipeline_files, dir, pipeline_file_name);
 	/* lent from the file (one the device does not take is replaced by an
 	 * empty one) */
 	granite_pipeline_cache_init(device.device, device.table, device.gpu_props.pipelineCacheUUID,
@@ -378,6 +379,11 @@ static void pipeline_files_save(void)
 		free(blob);
 		blob = NULL;
 	}
+	/* the cache goes before the file it was lent from does (a D3D12
+	 * pipeline library keeps what it was made from: vk_on_d3d12.c) */
+	if (device.pipeline_cache != VK_NULL_HANDLE)
+		device.table->vkDestroyPipelineCache(device.device, device.pipeline_cache, NULL);
+	device.pipeline_cache = VK_NULL_HANDLE;
 	rdp_pipeline_files_save(&pipeline_files, built, num_built, blob, blob ? size : 0);
 	free(blob);
 }
@@ -609,6 +615,11 @@ bool parallel_init(const struct retro_hw_render_interface_vulkan *iface)
 void parallel_set_after_frame(void (*callback)(void))
 {
 	after_frame = callback;
+}
+
+void parallel_set_pipeline_file(const char *name)
+{
+	pipeline_file_name = name ? name : RDP_PIPELINE_FILE;
 }
 
 void parallel_deinit(void)

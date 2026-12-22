@@ -1322,7 +1322,7 @@ RDP_DXIL_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_dxil.c $(VIDEO
 # parallel-RDP's Vulkan calls on a D3D12 device against Vulkan itself
 # (CI: under Wine, D3D12 through vkd3d-proton)
 test_rdp_d3d12$(EXE_EXT): tools/test_rdp_d3d12.c $(VIDEODIR_PARALLEL)/parallel-rdp/d3d12/vk_on_d3d12.c $(RDP_DXIL_SRC)
-	$(CC) -std=gnu89 -Wall -Wdeclaration-after-statement -O1 -DHAVE_RDP_D3D12 -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext \
+	$(CC) -std=gnu89 -Wall -Wdeclaration-after-statement -O1 -DHAVE_RDP_D3D12 -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(LIBRETRO_COMM_DIR)/include \
 		-I$(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include $^ -o $@ -ld3d12 -static
 
 # The same host with an OpenGL HW context (headless EGL; Mesa's llvmpipe

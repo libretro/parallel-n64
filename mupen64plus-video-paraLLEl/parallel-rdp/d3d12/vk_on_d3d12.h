@@ -13,9 +13,16 @@
  *
  * Not here: a scaled copy between images (vkCmdBlitImage: D3D12 has
  * none), a depth image cleared outside a render pass, timeline
- * semaphores, push descriptors, imported host memory and a pipeline cache
- * kept between sessions. The device reports no extension, so the
- * renderer takes the paths that need none of them.
+ * semaphores, push descriptors and imported host memory. The device
+ * reports one extension, VK_EXT_pipeline_creation_cache_control, so the
+ * renderer takes the paths that need none of the others.
+ *
+ * The pipeline cache is kept between sessions: its data holds the
+ * shaders as DXIL and an ID3D12PipelineLibrary of the pipelines, and a
+ * session given it translates and compiles only what is new. The data
+ * given to vkCreatePipelineCache is lent until vkDestroyPipelineCache,
+ * which Vulkan does not ask; vkGetPipelineCacheData gives 0 bytes when
+ * there is nothing to add to it.
  *
  * How Vulkan's objects are D3D12's:
  *  - VkDeviceMemory is a heap. Memory type 0 is the device's (a default
@@ -91,6 +98,10 @@ int vkd12_hand_over(VkDevice device, VkImage image, unsigned state, struct ID3D1
 /* For the tests: how many times a shader was refused or a call was given
  * what it does not do, since the device was opened. */
 unsigned vkd12_refusals(VkDevice device);
+
+/* For the tests: the shaders translated, the pipelines compiled and the
+ * pipelines that came out of the pipeline cache, since then. */
+void vkd12_pipeline_counts(VkDevice device, unsigned counts[3]);
 
 #ifdef __cplusplus
 }

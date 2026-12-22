@@ -236,9 +236,10 @@ size_t granite_pipeline_record_table_get(granite_pipeline_record_table_t *table,
 }
 
 static unsigned files_loaded, files_saved;
-void rdp_pipeline_files_load(rdp_pipeline_files_t *f, const char *dir)
+void rdp_pipeline_files_load(rdp_pipeline_files_t *f, const char *dir, const char *name)
 {
 	(void)dir;
+	(void)name;
 	memset(f, 0, sizeof(*f));
 	files_loaded++;
 }

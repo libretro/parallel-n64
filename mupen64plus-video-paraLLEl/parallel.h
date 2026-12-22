@@ -14,6 +14,9 @@ void parallel_deinit(void);
 /* Called on the frame's thread once a frame's image has been handed to
  * the interface and everything that draws it submitted; NULL for none. */
 void parallel_set_after_frame(void (*callback)(void));
+/* The file the pipelines and the pipeline cache are kept in, for the
+ * next parallel_init; NULL: the one a Vulkan frontend's device has. */
+void parallel_set_pipeline_file(const char *name);
 bool parallel_frame_is_valid(void);
 unsigned parallel_frame_width(void);
 unsigned parallel_frame_height(void);

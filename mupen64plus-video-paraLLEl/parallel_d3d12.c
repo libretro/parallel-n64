@@ -10,6 +10,8 @@
 #define CINTERFACE
 #include <d3d12.h>
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <boolean.h>
@@ -18,6 +20,7 @@
 
 #include "parallel.h"
 #include "parallel_d3d12.h"
+#include "rdp_pipeline_files.h"
 #include "parallel-rdp/d3d12/vk_on_d3d12.h"
 
 static const struct retro_hw_render_interface_d3d12 *pd12_frontend;
@@ -143,12 +146,14 @@ bool parallel_d3d12_init(const struct retro_hw_render_interface_d3d12 *d3d12)
    pd12_interface.unlock_queue = pd12_queue_nothing;
    pd12_interface.set_signal_semaphore = pd12_set_signal_semaphore;
    parallel_set_after_frame(pd12_after_frame);
+   parallel_set_pipeline_file(RDP_PIPELINE_FILE_D3D12);
    return parallel_init(&pd12_interface);
 }
 
 void parallel_d3d12_deinit(void)
 {
    parallel_set_after_frame(NULL);
+   parallel_set_pipeline_file(NULL);
    /* the frontend lets go of the frame before its image is destroyed */
    if (pd12_frontend && pd12_open)
    {
@@ -160,6 +165,15 @@ void parallel_d3d12_deinit(void)
    if (pd12_open)
    {
       PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vkd12_get_instance_proc_addr(pd12_handles.instance, "vkDestroyDevice");
+      /* tools/ci: what the session's pipelines were made from */
+      if (getenv("PARALLEL_RDP_TEST_PIPELINE_COUNTS"))
+      {
+         unsigned counts[3];
+         vkd12_pipeline_counts(pd12_handles.device, counts);
+         printf("pipelines on D3D12: %u shaders translated, %u pipelines compiled, %u out of the pipeline cache\n",
+               counts[0], counts[1], counts[2]);
+         fflush(stdout);
+      }
       destroy(pd12_handles.device, NULL);
       pd12_open = false;
    }

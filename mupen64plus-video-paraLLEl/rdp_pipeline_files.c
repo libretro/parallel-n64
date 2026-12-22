@@ -131,17 +131,18 @@ static void open_before(rdp_pipeline_files_t *f, const char *system_dir)
 	}
 }
 
-void rdp_pipeline_files_load(rdp_pipeline_files_t *f, const char *system_dir)
+void rdp_pipeline_files_load(rdp_pipeline_files_t *f, const char *system_dir, const char *name)
 {
 	rdp_pipeline_files_free(f);
 	f->path[0] = '\0';
-	if (!rdp_pipeline_file_path(system_dir, f->path, sizeof(f->path), RDP_PIPELINE_FILE))
+	if (!rdp_pipeline_file_path(system_dir, f->path, sizeof(f->path), name))
 		return;
 	if (open_file(f))
 		return;
 	/* not there, or not whole */
 	rdp_pipeline_files_free(f);
-	open_before(f, system_dir);
+	if (!strcmp(name, RDP_PIPELINE_FILE))
+		open_before(f, system_dir);
 }
 
 /* the header, @count records, @size bytes of cache, each from where it

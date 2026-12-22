@@ -17,12 +17,19 @@ upscaled 2x with and without the super-sampled read-back, and downscaled.
 A line of "[parallel-RDP on D3D12]" in a run's output is a call or a
 shader the D3D12 side refused: it fails the run.
 
+"from its pipeline cache" runs D3D12 again in the system folder of the
+first run, which translated its shaders, compiled its pipelines and left
+them in ParallelN64/parallel_rdp_d3d12.cache. Every session after draws the
+same frames with pipelines out of that file, and one of the next few must
+do so with no shader translated and no pipeline compiled (the core counts
+them under PARALLEL_RDP_TEST_PIPELINE_COUNTS).
+
 CI: under Wine, D3D12 through vkd3d-proton, both hosts on lavapipe.
 
   parallel_rdp_d3d12.py --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d12.exe \\
       --wine /usr/lib/wine/wine64 [--roms krom-roms] [--rom FILE[:FRAMES]]
 """
-import argparse, concurrent.futures, os, shlex, subprocess, sys, tempfile
+import argparse, concurrent.futures, os, re, shlex, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import parallel_rdp_regress as regress
@@ -37,23 +44,32 @@ MORE_LANES = (("driver not switched", {"LRHOST_DRIVER_SWITCH": "0"}, []),
               ("upscaled", {}, ["parallel-n64-upscaling=2x"]),
               ("upscaled, super-sampled read-back", {},
                ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-super-sampled-read-back=enabled"]),
-              ("downscaled", {}, ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-downscaling=1/2"]))
+              ("downscaled", {}, ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-downscaling=1/2"]),
+              ("from its pipeline cache", {"PARALLEL_RDP_TEST_PIPELINE_COUNTS": "1"}, []))
+CACHED = "from its pipeline cache"
+SESSIONS = 8
+COUNTS = re.compile(r"pipelines on D3D12: (\d+) shaders translated, (\d+) pipelines compiled, (\d+) out of the pipeline cache")
+CACHE_FILE = os.path.join("ParallelN64", "parallel_rdp_d3d12.cache")
 
 
-def run(a, host, rom, frames, out, env_extra, options):
+def run(a, host, rom, frames, out, env_extra, options, system=None):
     os.makedirs(os.path.join(out, "frames"))
-    env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(out, "system"), LRHOST_DUMPDIR=os.path.join(out, "frames"),
+    env = dict(os.environ, LRHOST_SYSTEM_DIR=system or os.path.join(out, "system"),
+               LRHOST_DUMPDIR=os.path.join(out, "frames"),
                LRHOST_DUMP_FROM=str(EVERY), LRHOST_DUMP_TO=str(frames), LRHOST_DUMP_EVERY=str(EVERY),
                PARALLEL_RDP_TEST_WAIT_PIPELINES="1")
     env.update(env_extra)
+    # (into a file, not a pipe: the first Wine process of a prefix starts
+    # services that keep its output open for minutes after it has exited,
+    # and the run would wait for them)
     try:
-        p = subprocess.run(shlex.split(a.wine) + [host, a.core, rom, str(frames)] + regress.OPTIONS + options, env=env,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=a.timeout)
+        with open(os.path.join(out, "log.txt"), "wb") as f:
+            p = subprocess.run(shlex.split(a.wine) + [host, a.core, rom, str(frames)] + regress.OPTIONS + options,
+                               env=env, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=a.timeout)
     except subprocess.TimeoutExpired:
         return None, "did not finish (a hang)"
-    log = p.stdout.decode("utf-8", "replace")
-    with open(os.path.join(out, "log.txt"), "w") as f:
-        f.write(log)
+    with open(os.path.join(out, "log.txt"), "rb") as f:
+        log = f.read().decode("utf-8", "replace")
     if p.returncode != 0:
         return None, "exit %d" % p.returncode
     refused = [l for l in log.splitlines() if "[parallel-RDP on D3D12]" in l]
@@ -66,7 +82,36 @@ def run(a, host, rom, frames, out, env_extra, options):
                 found[name] = f.read()
     if len(found) < frames // EVERY:
         return None, "%d frames presented of %d" % (len(found), frames // EVERY)
+    counts = COUNTS.search(log)
+    if counts:
+        found["counts"] = tuple(int(n) for n in counts.groups())
     return found, None
+
+
+def cached(a, rom, frames, base, lane_env, options, first):
+    """the run again where @first left its pipeline cache; what is wrong, or None"""
+    system = os.path.join(base, "d3d12", "system")
+    if not first.get("counts") or not first["counts"][0] or not first["counts"][1]:
+        return "the first run did not count shaders and pipelines made"
+    if not os.path.exists(os.path.join(system, CACHE_FILE)):
+        return "the first run left no %s" % CACHE_FILE
+    # (a session draws with pipelines the one before it had no use for:
+    # variants it drew the general pipeline for meanwhile, built when
+    # there was time. Those are new to the file, and the session after
+    # has them; alphacov takes four sessions to have them all.)
+    for attempt in range(1, SESSIONS + 1):
+        again, err = run(a, a.d3d, rom, frames, os.path.join(base, "again%d" % attempt), lane_env, options, system)
+        if err:
+            return "from the cache: %s" % err
+        counts = again.get("counts")
+        if not counts or not counts[2]:
+            return "from the cache: %s translated, compiled, out of the cache" % (counts,)
+        bad = [n for n in sorted(first) if n != "counts" and first[n] != again.get(n)]
+        if bad:
+            return "from the cache: %s differ" % ", ".join(bad[:8])
+        if not counts[0] and not counts[1]:
+            return None
+    return "from the cache: still %d shaders translated and %d pipelines compiled %d sessions on" % (counts[:2] + (SESSIONS,))
 
 
 def main():
@@ -99,9 +144,14 @@ def main():
             d3d12, err = run(a, a.d3d, rom, frames, os.path.join(base, "d3d12"), lane_env, options)
             if err:
                 return "FAIL %s: on D3D12: %s" % (tag, err)
+            counts = d3d12.pop("counts", None)
             bad = [n for n in sorted(set(vulkan) | set(d3d12)) if vulkan.get(n) != d3d12.get(n)]
             if bad:
                 return "FAIL %s: %s differ" % (tag, ", ".join(bad[:8]))
+            if lane == CACHED:
+                err = cached(a, rom, frames, base, lane_env, options, dict(d3d12, counts=counts))
+                if err:
+                    return "FAIL %s: %s" % (tag, err)
             return "ok   %s: %d frames the same" % (tag, len(vulkan))
 
         failed = 0

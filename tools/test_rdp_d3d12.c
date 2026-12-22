@@ -48,7 +48,8 @@
    X(CreateDescriptorUpdateTemplate) X(DestroyDescriptorUpdateTemplate) X(UpdateDescriptorSetWithTemplate) \
    X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) \
    X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdDispatch) X(CmdDispatchIndirect) X(CmdCopyBuffer) \
-   X(CmdFillBuffer) X(CmdPipelineBarrier) X(CreateFence) X(DestroyFence) X(WaitForFences) X(QueueSubmit)
+   X(CmdFillBuffer) X(CmdPipelineBarrier) X(CreateFence) X(DestroyFence) X(WaitForFences) X(QueueSubmit) \
+   X(CreatePipelineCache) X(DestroyPipelineCache) X(GetPipelineCacheData)
 
 typedef struct t12_api
 {
@@ -158,6 +159,11 @@ static int t12_layout(const t12_api *a, unsigned count, VkDescriptorType type, V
    return 1;
 }
 
+/* The pipeline cache the pipelines are made with, and how: only if the
+ * cache has them (which, with t12_cache_stale, it must not). */
+static VkPipelineCache t12_cache;
+static int t12_cache_only, t12_cache_stale;
+
 static int t12_pipeline(const t12_api *a, unsigned at, unsigned bytes, VkPipelineLayout layout, VkShaderModule *module,
       VkPipeline *out)
 {
@@ -190,7 +196,20 @@ static int t12_pipeline(const t12_api *a, unsigned at, unsigned bytes, VkPipelin
    info.stage.pName = "main";
    info.stage.pSpecializationInfo = &spec;
    info.layout = layout;
-   T12_CHECK(a->CreateComputePipelines(a->device, VK_NULL_HANDLE, 1, &info, NULL, out) == VK_SUCCESS);
+   if (t12_cache_only)
+   {
+      VkResult vr;
+      info.flags = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+      vr = a->CreateComputePipelines(a->device, t12_cache, 1, &info, NULL, out);
+      if (!t12_cache_stale)
+      {
+         T12_CHECK(vr == VK_SUCCESS && *out != VK_NULL_HANDLE);
+         return 1;
+      }
+      T12_CHECK(vr == VK_PIPELINE_COMPILE_REQUIRED && *out == VK_NULL_HANDLE);
+      info.flags = 0;
+   }
+   T12_CHECK(a->CreateComputePipelines(a->device, t12_cache, 1, &info, NULL, out) == VK_SUCCESS);
    return 1;
 }
 
@@ -517,8 +536,14 @@ static int t12_on_vulkan(uint8_t *out)
 static const GUID t12_iid_device = { 0x189819f1, 0x1db6, 0x4b57, { 0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7 } };
 static const GUID t12_iid_queue = { 0x0ec870a6, 0x5d7e, 0x4c22, { 0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed } };
 
-static int t12_on_d3d12(uint8_t *out, unsigned *refused)
+/* @given: an earlier run's pipeline cache, from which the pipelines must
+ * then come, or with @stale must not. @taken: this run's, to free; NULL
+ * with @given: it must have nothing to add. */
+static int t12_on_d3d12(uint8_t *out, unsigned *refused, const void *given, size_t given_size, int stale,
+      void **taken, size_t *taken_size)
 {
+   VkPipelineCacheCreateInfo ci;
+   size_t size = 0;
    ID3D12Device *dev = NULL;
    ID3D12CommandQueue *queue = NULL;
    D3D12_COMMAND_QUEUE_DESC qd;
@@ -541,8 +566,29 @@ static int t12_on_d3d12(uint8_t *out, unsigned *refused)
    T12_FUNCTIONS(T12_LOAD)
 #undef T12_LOAD
    destroy_device = (PFN_vkDestroyDevice)vkd12_get_instance_proc_addr(h.instance, "vkDestroyDevice");
+   memset(&ci, 0, sizeof(ci));
+   ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+   ci.pInitialData = given;
+   ci.initialDataSize = given_size;
+   T12_CHECK(a.CreatePipelineCache(a.device, &ci, NULL, &t12_cache) == VK_SUCCESS);
+   t12_cache_only = given != NULL;
+   t12_cache_stale = stale;
    ok = t12_run(&a, out);
-   *refused = vkd12_refusals(h.device);
+   T12_CHECK(a.GetPipelineCacheData(a.device, t12_cache, &size, NULL) == VK_SUCCESS);
+   if (taken)
+   {
+      T12_CHECK(size > 32);
+      *taken = malloc(size);
+      *taken_size = size;
+      T12_CHECK(*taken && a.GetPipelineCacheData(a.device, t12_cache, taken_size, *taken) == VK_SUCCESS);
+      T12_CHECK(*taken_size == size);
+   }
+   else if (!stale)
+      T12_CHECK(size == 0);
+   a.DestroyPipelineCache(a.device, t12_cache, NULL);
+   t12_cache = VK_NULL_HANDLE;
+   t12_cache_only = t12_cache_stale = 0;
+   *refused += vkd12_refusals(h.device);
    destroy_device(h.device, NULL);
    ID3D12CommandQueue_Release(queue);
    ID3D12Device_Release(dev);
@@ -553,10 +599,13 @@ int main(void)
 {
    const size_t bytes = 4 * T12_RDRAM;
    uint8_t *vulkan = (uint8_t*)calloc(1, bytes), *d3d12 = (uint8_t*)calloc(1, bytes);
-   unsigned refused = 0, different = 0, changed = 0, cleared = 0;
+   uint8_t *again = (uint8_t*)calloc(1, bytes);
+   unsigned refused = 0, different = 0, changed = 0, cleared = 0, cached = 0;
+   void *cache = NULL, *stale = NULL;
+   size_t cache_size = 0;
    size_t i;
 
-   if (!vulkan || !d3d12)
+   if (!vulkan || !d3d12 || !again)
       return 1;
    (void)reflection_bank;
    if (!t12_on_vulkan(vulkan))
@@ -564,11 +613,34 @@ int main(void)
       printf("FAIL the sequence did not run on Vulkan\n");
       return 1;
    }
-   if (!t12_on_d3d12(d3d12, &refused))
+   if (!t12_on_d3d12(d3d12, &refused, NULL, 0, 0, &cache, &cache_size))
    {
       printf("FAIL the sequence did not run on D3D12\n");
       return 1;
    }
+   /* again with the pipeline cache that run left: every pipeline out of
+    * it, nothing to add to it, and the same bytes */
+   if (!t12_on_d3d12(again, &refused, cache, cache_size, 0, NULL, NULL))
+   {
+      printf("FAIL the sequence did not run from its pipeline cache\n");
+      return 1;
+   }
+   for (i = 0; i < bytes; i++)
+      cached += again[i] != d3d12[i];
+   /* and with one another translator wrote: none out of it */
+   stale = malloc(cache_size);
+   if (!stale)
+      return 1;
+   memcpy(stale, cache, cache_size);
+   ((uint8_t*)stale)[8] ^= 1;
+   memset(again, 0, bytes);
+   if (!t12_on_d3d12(again, &refused, stale, cache_size, 1, NULL, NULL))
+   {
+      printf("FAIL the sequence did not run with a stale pipeline cache\n");
+      return 1;
+   }
+   for (i = 0; i < bytes; i++)
+      cached += again[i] != d3d12[i];
    for (i = 0; i < 2 * T12_RDRAM; i++)
    {
       different += vulkan[i] != d3d12[i];
@@ -578,8 +650,10 @@ int main(void)
       cleared += vulkan[i] == 0 && vulkan[2 * T12_RDRAM + i] != 0;
    printf("rdp d3d12: %u of %u bytes differ from Vulkan's; the sequence changed %u bytes, %u of the mask's to zero; %u refused\n",
          different, 2 * T12_RDRAM, changed, cleared, refused);
+   printf("rdp d3d12: a pipeline cache of %u bytes; %u bytes differ when the pipelines come from it\n",
+         (unsigned)cache_size, cached);
    /* (the two shaders, the fill and the copies must each have done something) */
-   if (different || refused || !changed || !cleared || t12_failed)
+   if (different || cached || refused || !changed || !cleared || t12_failed)
    {
       printf("FAIL\n");
       return 1;
@@ -587,5 +661,8 @@ int main(void)
    printf("ok\n");
    free(vulkan);
    free(d3d12);
+   free(again);
+   free(cache);
+   free(stale);
    return 0;
 }

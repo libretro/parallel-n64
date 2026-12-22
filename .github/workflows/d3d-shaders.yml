@@ -110,9 +110,12 @@ jobs:
 
       # parallel-RDP's shaders (compute, and the VI's vertex and pixel
       # shaders), as SPIR-V a compiler wrote, to DXIL (spvg_dxil.c): each
-      # through the validator and dxil-spirv.
+      # through the validator and dxil-spirv. The DXIL is kept on disk
+      # (the pipeline cache on D3D12) under a stamp of the translator's
+      # sources, which must be theirs.
       - name: parallel-RDP's shaders as DXIL
         run: |
+          python3 tools/ci/spvg_dxil_stamp.py
           make platform=unix test_rdp_dxil
           DXC_TOOLS="$PWD/dxc-tools" DXIL_SPIRV_TOOLS="$PWD/dxil-spirv-tools" \
             DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_rdp_dxil
@@ -295,7 +298,8 @@ jobs:
 
       # parallel-RDP's Vulkan calls answered by a D3D12 device
       # (parallel-rdp/d3d12/vk_on_d3d12.c): the renderer's RDRAM upload,
-      # with its own shaders, on Vulkan and on D3D12; the same bytes.
+      # with its own shaders, on Vulkan and on D3D12; the same bytes. Then
+      # again with its pipelines out of the pipeline cache the run left.
       - name: parallel-RDP's Vulkan calls on D3D12
         run: |
           pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
@@ -304,7 +308,8 @@ jobs:
           cd d3d && /usr/lib/wine/wine64 ./test_rdp_d3d12.exe
 
       # ParaLLEl itself on the D3D12 host: parallel-RDP unchanged, on the
-      # D3D12 device. Every frame the same bytes as on Vulkan.
+      # D3D12 device. Every frame the same bytes as on Vulkan, also in a
+      # session that has every pipeline out of the file an earlier one left.
       - name: ParaLLEl on D3D12 against Vulkan
         run: |
           pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)

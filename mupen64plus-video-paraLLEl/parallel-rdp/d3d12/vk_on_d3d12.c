@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <retro_atomic.h>
+
 #include "vk_on_d3d12.h"
 #include "spvg_dxil.h"
 
@@ -31,6 +33,9 @@
 #define VKD12_MAX_SET_SAMPLERS   8
 #define VKD12_MAX_ATTACHMENTS    9          /* a render pass's: eight colours and a depth */
 #define VKD12_MAX_VERTEX_BUFFERS 4
+#define VKD12_CACHE_NEW          8192       /* pipelines a session adds to the pipeline cache */
+#define VKD12_CACHE_MAX_BYTES    (128u << 20) /* past this the cache starts over */
+#define VKD12_CACHE_LIBRARIES    2          /* threads that load one pipeline of the cache's at once */
 
 /* (an image is a committed resource: its memory type has no heap, and a
  * block of it costs nothing) */
@@ -51,6 +56,8 @@ static const GUID vkd12_iid_root_signature = { 0xc54a6b66, 0x72df, 0x4ee8, { 0x8
 static const GUID vkd12_iid_pipeline_state = { 0x765a30f3, 0xf624, 0x4c6f, { 0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45 } };
 static const GUID vkd12_iid_fence = { 0x0a753dcf, 0xc4d8, 0x4b91, { 0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76 } };
 static const GUID vkd12_iid_allocator = { 0x6102dee4, 0xaf59, 0x4b09, { 0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24 } };
+static const GUID vkd12_iid_device1 = { 0x77acce80, 0x638e, 0x4e65, { 0x88, 0x95, 0xc1, 0xf2, 0x33, 0x86, 0x86, 0x3e } };
+static const GUID vkd12_iid_pipeline_library = { 0xc64226a8, 0x9201, 0x46af, { 0xb4, 0xcc, 0x53, 0xfb, 0x9f, 0xf7, 0x41, 0x4f } };
 static const GUID vkd12_iid_signature = { 0xc36a797c, 0xec80, 0x4f0a, { 0x89, 0x85, 0xa7, 0xb2, 0x47, 0x50, 0x82, 0xd1 } };
 
 /* ---- the objects ---- */
@@ -155,12 +162,14 @@ typedef struct vkd12_pipeline_layout
    int8_t param_table[VKD12_MAX_SETS];
    int8_t param_samplers[VKD12_MAX_SETS];
    int8_t param_dynamic[VKD12_MAX_SETS][VKD12_MAX_DYNAMIC];
+   uint64_t key;           /* of the root signature, for the pipeline cache */
 } vkd12_pipeline_layout;
 
 typedef struct vkd12_shader_module
 {
    uint32_t *words;
    unsigned count;
+   uint64_t key;           /* of the words */
 } vkd12_shader_module;
 
 typedef struct vkd12_pipeline
@@ -288,6 +297,9 @@ struct vkd12_device
    char name[64];
    HMODULE d3d12;
    unsigned refusals;
+   /* for the tests: shaders translated, pipelines compiled, pipelines
+    * out of the pipeline cache */
+   retro_atomic_int_t counts[3];
 };
 
 #define VKD12_PTR(type, handle) ((type*)(uintptr_t)(handle))
@@ -303,6 +315,14 @@ static void vkd12_refuse(vkd12_device *d, const char *what)
 unsigned vkd12_refusals(VkDevice device)
 {
    return VKD12_PTR(vkd12_device, device)->refusals;
+}
+
+void vkd12_pipeline_counts(VkDevice device, unsigned counts[3])
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   unsigned i;
+   for (i = 0; i < 3; i++)
+      counts[i] = (unsigned)retro_atomic_load_acquire_int(&d->counts[i]);
 }
 
 static void vkd12_release(void *object)
@@ -883,6 +903,47 @@ static void vkd12_image_to(ID3D12GraphicsCommandList *list, vkd12_image *image, 
    ID3D12GraphicsCommandList_ResourceBarrier(list, 1, &barrier);
 }
 
+/* ---- keys: what names a shader and a pipeline in the pipeline cache ---- */
+
+static uint64_t vkd12_key_seed(void)
+{
+   return ((uint64_t)0xcbf29ce4u << 32) | 0x84222325u;
+}
+
+static uint64_t vkd12_key_word(uint64_t key, uint32_t word)
+{
+   key = (key ^ word) * (((uint64_t)0x9e3779b9u << 32) | 0x7f4a7c15u);
+   return key ^ (key >> 29);
+}
+
+static uint64_t vkd12_key_words(uint64_t key, const uint32_t *words, size_t count)
+{
+   size_t i;
+   for (i = 0; i < count; i++)
+      key = vkd12_key_word(key, words[i]);
+   return key;
+}
+
+static uint64_t vkd12_key_bytes(uint64_t key, const void *data, size_t size)
+{
+   const unsigned char *bytes = (const unsigned char*)data;
+   size_t i;
+   for (i = 0; i + 4 <= size; i += 4)
+   {
+      uint32_t word;
+      memcpy(&word, bytes + i, 4);
+      key = vkd12_key_word(key, word);
+   }
+   for (; i < size; i++)
+      key = vkd12_key_word(key, bytes[i]);
+   return vkd12_key_word(key, (uint32_t)size);
+}
+
+static uint64_t vkd12_key_join(uint64_t key, uint64_t other)
+{
+   return vkd12_key_word(vkd12_key_word(key, (uint32_t)other), (uint32_t)(other >> 32));
+}
+
 /* ---- shader modules ---- */
 
 static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *info,
@@ -896,6 +957,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateShaderModule(VkDevice device, 
    s->words = (uint32_t*)(s + 1);
    s->count = (unsigned)(info->codeSize / 4);
    memcpy(s->words, info->pCode, info->codeSize);
+   s->key = vkd12_key_words(vkd12_key_seed(), s->words, s->count);
    *module = VKD12_HANDLE(VkShaderModule, s);
    return VK_SUCCESS;
 }
@@ -1147,8 +1209,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineLayout(VkDevice device
    serialize = (serialize_fn)(vkd12_method)GetProcAddress(d->d3d12, "D3D12SerializeRootSignature");
    hr = serialize ? serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors) : E_FAIL;
    if (SUCCEEDED(hr))
+   {
+      l->key = vkd12_key_bytes(vkd12_key_seed(), ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob));
       hr = ID3D12Device_CreateRootSignature(d->dev, 0, ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob),
             &vkd12_iid_root_signature, (void**)&l->root);
+   }
    vkd12_release(blob);
    vkd12_release(errors);
    free(ranges);
@@ -1164,40 +1229,294 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineLayout(VkDevice device
 
 /* ---- pipelines ---- */
 
-static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineCache(VkDevice device, const VkPipelineCacheCreateInfo *info,
-      const VkAllocationCallbacks *alloc, VkPipelineCache *cache)
+/* The pipeline cache: what a session's pipelines are made from without
+ * a shader translated or compiled again. Its data, which the caller keeps
+ * in a file, is
+ *
+ *    the header (32 bytes: magic, version, the translator's stamp, the
+ *       number of names, the number of shaders, 0, the library's size)
+ *    the pipelines' names, sorted
+ *    the shaders' index, sorted by key (key, where, size)
+ *    an ID3D12PipelineLibrary, serialized
+ *    the shaders as DXIL
+ *
+ * A shader's key is its SPIR-V and specialization constants, a
+ * pipeline's name its state, shaders and root signature. D3D12 wants the
+ * bytecode even of a pipeline it has in a library, hence the DXIL kept
+ * beside the library; the stamp names the translator that wrote it.
+ *
+ * The data is lent: the caller keeps it until vkDestroyPipelineCache, as
+ * a pipeline library keeps what it was made from (Vulkan would let it go
+ * after vkCreatePipelineCache).
+ *
+ * Threads: pipelines are made on several at once and nothing here waits.
+ * What a session adds goes in arrays filled by index (an atomic counter
+ * hands the index out, a flag publishes a shader). A library takes
+ * calls from any thread but for two loads of one name at a time, and the
+ * frame's thread does ask for a pipeline the worker is at: the data is
+ * opened as VKD12_CACHE_LIBRARIES libraries, a flag for each name in
+ * each, and a thread loads from one whose flag it got. With every flag
+ * of a name taken the pipeline is made anew instead.
+ * vkGetPipelineCacheData is for when no thread makes pipelines any more. */
+#define VKD12_CACHE_MAGIC   0x32314456u /* "VD12" */
+#define VKD12_CACHE_VERSION 1u
+#define VKD12_CACHE_HEADER  32u
+#define VKD12_SLOT_LIBRARY_STORE         8  /* ID3D12PipelineLibrary */
+#define VKD12_SLOT_LIBRARY_LOAD_GRAPHICS 9
+#define VKD12_SLOT_LIBRARY_LOAD_COMPUTE  10
+#define VKD12_SLOT_LIBRARY_SIZE          11
+#define VKD12_SLOT_LIBRARY_SERIALIZE     12
+typedef HRESULT (STDMETHODCALLTYPE *vkd12_library_store_fn)(IUnknown*, LPCWSTR, ID3D12PipelineState*);
+typedef HRESULT (STDMETHODCALLTYPE *vkd12_library_load_fn)(IUnknown*, LPCWSTR, const void*, REFIID, void**);
+typedef SIZE_T (STDMETHODCALLTYPE *vkd12_library_size_fn)(IUnknown*);
+typedef HRESULT (STDMETHODCALLTYPE *vkd12_library_serialize_fn)(IUnknown*, void*, SIZE_T);
+
+/* a shader this session translated */
+typedef struct vkd12_cache_fresh
 {
-   /* (nothing is kept between sessions yet) */
-   (void)device;
-   (void)info;
-   (void)alloc;
-   *cache = VKD12_HANDLE(VkPipelineCache, 1);
-   return VK_SUCCESS;
+   uint64_t key;
+   void *data;
+   size_t size;
+   retro_atomic_int_t ready;
+} vkd12_cache_fresh;
+
+typedef struct vkd12_pipeline_cache
+{
+   /* [0] is the one pipelines are stored in and the data is written
+    * from; the others are the same data opened again, NULL without it */
+   IUnknown *library[VKD12_CACHE_LIBRARIES];
+   /* lent: the names, and the shaders' index and DXIL */
+   const unsigned char *data;
+   const unsigned char *names;
+   const unsigned char *index;
+   uint32_t n_names, n_index;
+   retro_atomic_int_t *name_taken;   /* one a name and library: a thread is loading it there */
+   /* this session's */
+   vkd12_cache_fresh *fresh;
+   uint64_t *stored;
+   retro_atomic_int_t n_fresh, n_stored;
+} vkd12_pipeline_cache;
+
+static uint32_t vkd12_cache_u32(const unsigned char *at)
+{
+   uint32_t v;
+   memcpy(&v, at, 4);
+   return v;
+}
+
+static uint64_t vkd12_cache_u64(const unsigned char *at)
+{
+   uint64_t v;
+   memcpy(&v, at, 8);
+   return v;
+}
+
+/* Where @key is among @count sorted keys, each the first 8 of @stride
+ * bytes; -1: nowhere. */
+static int vkd12_cache_find(const unsigned char *keys, uint32_t count, unsigned stride, uint64_t key)
+{
+   uint32_t low = 0, high = count;
+   while (low < high)
+   {
+      const uint32_t mid = low + (high - low) / 2;
+      const uint64_t at = vkd12_cache_u64(keys + (size_t)mid * stride);
+      if (at == key)
+         return (int)mid;
+      if (at < key)
+         low = mid + 1;
+      else
+         high = mid;
+   }
+   return -1;
+}
+
+static void vkd12_cache_name(uint64_t name, WCHAR text[17])
+{
+   unsigned i;
+   for (i = 0; i < 16; i++)
+      text[i] = (WCHAR)"0123456789abcdef"[(unsigned)(name >> (60 - 4 * i)) & 15u];
+   text[16] = 0;
 }
 
 static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyPipelineCache(VkDevice device, VkPipelineCache cache, const VkAllocationCallbacks *alloc)
 {
+   vkd12_pipeline_cache *c = VKD12_PTR(vkd12_pipeline_cache, cache);
+   int i;
    (void)device;
-   (void)cache;
    (void)alloc;
+   if (!c)
+      return;
+   if (c->fresh)
+   {
+      int n = retro_atomic_load_acquire_int(&c->n_fresh);
+      if (n > VKD12_CACHE_NEW)
+         n = VKD12_CACHE_NEW;
+      for (i = 0; i < n; i++)
+         if (retro_atomic_load_acquire_int(&c->fresh[i].ready))
+            free(c->fresh[i].data);
+   }
+   for (i = 0; i < VKD12_CACHE_LIBRARIES; i++)
+      vkd12_release(c->library[i]);
+   free(c->name_taken);
+   free(c->fresh);
+   free(c->stored);
+   free(c);
 }
 
-static VKAPI_ATTR VkResult VKAPI_CALL vkd12_GetPipelineCacheData(VkDevice device, VkPipelineCache cache, size_t *size, void *data)
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineCache(VkDevice device, const VkPipelineCacheCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkPipelineCache *cache)
 {
-   (void)device;
-   (void)cache;
-   (void)data;
-   *size = 0;
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_pipeline_cache *c = (vkd12_pipeline_cache*)calloc(1, sizeof(*c));
+   const unsigned char *data = (const unsigned char*)info->pInitialData;
+   const unsigned char *library = NULL;
+   size_t library_bytes = 0;
+   ID3D12Device1 *dev1 = NULL;
+   int i;
+   (void)alloc;
+   *cache = VK_NULL_HANDLE;
+   if (!c)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   c->fresh = (vkd12_cache_fresh*)calloc(VKD12_CACHE_NEW, sizeof(*c->fresh));
+   c->stored = (uint64_t*)calloc(VKD12_CACHE_NEW, sizeof(*c->stored));
+   if (!c->fresh || !c->stored)
+   {
+      vkd12_DestroyPipelineCache(device, VKD12_HANDLE(VkPipelineCache, c), NULL);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+   retro_atomic_int_init(&c->n_fresh, 0);
+   retro_atomic_int_init(&c->n_stored, 0);
+   for (i = 0; i < VKD12_CACHE_NEW; i++)
+      retro_atomic_int_init(&c->fresh[i].ready, 0);
+
+   /* another version's, or another translator's: none of it */
+   if (data && info->initialDataSize >= VKD12_CACHE_HEADER
+         && vkd12_cache_u32(data) == VKD12_CACHE_MAGIC && vkd12_cache_u32(data + 4) == VKD12_CACHE_VERSION
+         && vkd12_cache_u32(data + 8) == (uint32_t)SPVG_DXIL_SOURCES)
+   {
+      const uint64_t n_names = vkd12_cache_u32(data + 12);
+      const uint64_t n_index = vkd12_cache_u32(data + 16);
+      const uint64_t lib = vkd12_cache_u64(data + 24);
+      const uint64_t tables = VKD12_CACHE_HEADER + n_names * 8 + n_index * 16;
+      if (tables <= info->initialDataSize && lib <= info->initialDataSize - tables)
+      {
+         c->data = data;
+         c->names = data + VKD12_CACHE_HEADER;
+         c->index = c->names + (size_t)n_names * 8;
+         c->n_names = (uint32_t)n_names;
+         c->n_index = (uint32_t)n_index;
+         library = data + (size_t)tables;
+         library_bytes = (size_t)lib;
+         /* (a shader that would end past the data is no shader) */
+         for (i = 0; i < (int)c->n_index; i++)
+         {
+            const unsigned char *e = c->index + (size_t)i * 16;
+            if ((uint64_t)vkd12_cache_u32(e + 8) + vkd12_cache_u32(e + 12) > info->initialDataSize)
+               c->n_index = 0;
+         }
+      }
+   }
+
+   if (SUCCEEDED(ID3D12Device_QueryInterface(d->dev, &vkd12_iid_device1, (void**)&dev1)))
+   {
+      /* (one another driver or another adapter wrote is refused: the
+       * shaders are still good, the pipelines are made again) */
+      if (!library_bytes || FAILED(ID3D12Device1_CreatePipelineLibrary(dev1, library, library_bytes,
+                  &vkd12_iid_pipeline_library, (void**)&c->library[0])))
+      {
+         c->library[0] = NULL;
+         c->n_names = 0;
+         if (FAILED(ID3D12Device1_CreatePipelineLibrary(dev1, NULL, 0, &vkd12_iid_pipeline_library, (void**)&c->library[0])))
+            c->library[0] = NULL;
+      }
+      for (i = 1; i < VKD12_CACHE_LIBRARIES && c->n_names; i++)
+         if (FAILED(ID3D12Device1_CreatePipelineLibrary(dev1, library, library_bytes, &vkd12_iid_pipeline_library,
+                     (void**)&c->library[i])))
+            c->library[i] = NULL;
+      ID3D12Device1_Release(dev1);
+   }
+   else
+      c->n_names = 0;
+   if (c->n_names)
+   {
+      c->name_taken = (retro_atomic_int_t*)calloc((size_t)c->n_names * VKD12_CACHE_LIBRARIES, sizeof(*c->name_taken));
+      if (!c->name_taken)
+         c->n_names = 0;
+      for (i = 0; i < (int)c->n_names * VKD12_CACHE_LIBRARIES; i++)
+         retro_atomic_int_init(&c->name_taken[i], 0);
+   }
+   *cache = VKD12_HANDLE(VkPipelineCache, c);
    return VK_SUCCESS;
 }
 
-/* A stage's shader as DXIL, in @out. */
-static int vkd12_translate(vkd12_device *d, const VkPipelineShaderStageCreateInfo *stage, dx_blob *out)
+/* The pipeline @name out of what an earlier session wrote; NULL: not
+ * there, or as many threads as there are libraries are at it. */
+static ID3D12PipelineState *vkd12_cache_load(vkd12_pipeline_cache *c, uint64_t name, const void *desc, int compute)
+{
+   ID3D12PipelineState *state = NULL;
+   WCHAR text[17];
+   int at, i;
+   if (!c || !c->n_names)
+      return NULL;
+   at = vkd12_cache_find(c->names, c->n_names, 8, name);
+   if (at < 0)
+      return NULL;
+   for (i = 0; i < VKD12_CACHE_LIBRARIES; i++)
+   {
+      retro_atomic_int_t *taken = &c->name_taken[(size_t)at * VKD12_CACHE_LIBRARIES + i];
+      IUnknown *library = c->library[i];
+      if (!library || (retro_atomic_fetch_or_int(taken, 1) & 1))
+         continue;
+      vkd12_cache_name(name, text);
+      if (FAILED(((vkd12_library_load_fn)VKD12_METHOD(library, compute ? VKD12_SLOT_LIBRARY_LOAD_COMPUTE
+                     : VKD12_SLOT_LIBRARY_LOAD_GRAPHICS))(library, text, desc, &vkd12_iid_pipeline_state, (void**)&state)))
+         state = NULL;
+      retro_atomic_fetch_and_int(taken, ~1);
+      break;
+   }
+   return state;
+}
+
+/* A pipeline made anew, for the sessions after this one. */
+static void vkd12_cache_store(vkd12_pipeline_cache *c, uint64_t name, ID3D12PipelineState *state)
+{
+   WCHAR text[17];
+   if (!c || !c->library[0])
+      return;
+   vkd12_cache_name(name, text);
+   /* (refused for a name it has: one other threads were loading) */
+   if (SUCCEEDED(((vkd12_library_store_fn)VKD12_METHOD(c->library[0], VKD12_SLOT_LIBRARY_STORE))(c->library[0], text, state)))
+   {
+      const int at = retro_atomic_fetch_add_int(&c->n_stored, 1);
+      if (at < VKD12_CACHE_NEW)
+         c->stored[at] = name;
+   }
+}
+
+/* A stage's shader as DXIL: the cache's, or its own to free. */
+typedef struct vkd12_code
+{
+   const void *data;
+   size_t size;
+   uint64_t key;
+   dx_blob own;
+} vkd12_code;
+
+static void vkd12_code_done(vkd12_code *code)
+{
+   dx_blob_free(&code->own);
+}
+
+/* 0: @code has it. 1: with @cached_only, the cache has not. -1: it was
+ * not translated. */
+static int vkd12_code_get(vkd12_device *d, vkd12_pipeline_cache *c, const VkPipelineShaderStageCreateInfo *stage,
+      int cached_only, vkd12_code *code)
 {
    const vkd12_shader_module *s = VKD12_PTR(vkd12_shader_module, stage->module);
    const VkSpecializationInfo *spec = stage->pSpecializationInfo;
    spvg_spec specs[32];
    unsigned n_specs = 0, i;
+   uint64_t key = vkd12_key_word(s->key, (uint32_t)stage->stage);
    void *scratch;
    int failed;
    if (spec)
@@ -1212,13 +1531,39 @@ static int vkd12_translate(vkd12_device *d, const VkPipelineShaderStageCreateInf
          memcpy(&v, (const char*)spec->pData + spec->pMapEntries[i].offset, spec->pMapEntries[i].size);
          specs[n_specs].id = spec->pMapEntries[i].constantID;
          specs[n_specs++].value = v;
+         key = vkd12_key_word(vkd12_key_word(key, spec->pMapEntries[i].constantID), v);
       }
+   code->key = key;
+   if (c)
+   {
+      int n;
+      const int at = c->n_index ? vkd12_cache_find(c->index, c->n_index, 16, key) : -1;
+      if (at >= 0)
+      {
+         const unsigned char *e = c->index + (size_t)at * 16;
+         code->data = c->data + vkd12_cache_u32(e + 8);
+         code->size = vkd12_cache_u32(e + 12);
+         return 0;
+      }
+      n = retro_atomic_load_acquire_int(&c->n_fresh);
+      if (n > VKD12_CACHE_NEW)
+         n = VKD12_CACHE_NEW;
+      for (i = 0; i < (unsigned)n; i++)
+         if (retro_atomic_load_acquire_int(&c->fresh[i].ready) && c->fresh[i].key == key)
+         {
+            code->data = c->fresh[i].data;
+            code->size = c->fresh[i].size;
+            return 0;
+         }
+   }
+   if (cached_only)
+      return 1;
    /* (pipelines are made at load and on the pipeline workers, off the
     * frame's threads: each translation has its own scratch) */
    scratch = malloc(spvg_scratch_size());
    if (!scratch)
       return -1;
-   failed = spvg_dxil_from_spirv(scratch, s->words, s->count, specs, n_specs, 0, out);
+   failed = spvg_dxil_from_spirv(scratch, s->words, s->count, specs, n_specs, 0, &code->own);
    if (failed)
    {
       unsigned opcode = 0;
@@ -1228,7 +1573,195 @@ static int vkd12_translate(vkd12_device *d, const VkPipelineShaderStageCreateInf
       vkd12_refuse(d, text);
    }
    free(scratch);
-   return failed;
+   if (failed)
+      return -1;
+   retro_atomic_fetch_add_int(&d->counts[0], 1);
+   code->data = code->own.data;
+   code->size = code->own.size;
+   if (c)
+   {
+      /* the cache's from here on */
+      const int at = retro_atomic_fetch_add_int(&c->n_fresh, 1);
+      if (at < VKD12_CACHE_NEW)
+      {
+         c->fresh[at].key = key;
+         c->fresh[at].data = code->own.data;
+         c->fresh[at].size = code->own.size;
+         memset(&code->own, 0, sizeof(code->own));
+         retro_atomic_store_release_int(&c->fresh[at].ready, 1);
+      }
+   }
+   return 0;
+}
+
+static int vkd12_cache_compare_fresh(const void *a, const void *b)
+{
+   const uint64_t x = ((const vkd12_cache_fresh*)a)->key, y = ((const vkd12_cache_fresh*)b)->key;
+   return x < y ? -1 : x > y;
+}
+
+static int vkd12_cache_compare_name(const void *a, const void *b)
+{
+   const uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
+   return x < y ? -1 : x > y;
+}
+
+static void vkd12_cache_put32(unsigned char *at, uint32_t v)
+{
+   memcpy(at, &v, 4);
+}
+
+static void vkd12_cache_put64(unsigned char *at, uint64_t v)
+{
+   memcpy(at, &v, 8);
+}
+
+/* The cache's data, as vkCreatePipelineCache takes it back. A size of 0:
+ * the session added nothing, and what it was given is still all there is.
+ * Called once no thread makes pipelines any more. */
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_GetPipelineCacheData(VkDevice device, VkPipelineCache cache, size_t *size, void *data)
+{
+   vkd12_pipeline_cache *c = VKD12_PTR(vkd12_pipeline_cache, cache);
+   unsigned char *out = (unsigned char*)data;
+   int n_fresh, n_stored, i, kept = 0;
+   uint32_t n_names, n_index, old, at;
+   uint64_t total, where;
+   size_t library_bytes;
+   (void)device;
+   if (!c)
+   {
+      *size = 0;
+      return VK_SUCCESS;
+   }
+   n_fresh = retro_atomic_load_acquire_int(&c->n_fresh);
+   n_stored = retro_atomic_load_acquire_int(&c->n_stored);
+   if (n_fresh > VKD12_CACHE_NEW)
+      n_fresh = VKD12_CACHE_NEW;
+   if (n_stored > VKD12_CACHE_NEW)
+      n_stored = VKD12_CACHE_NEW;
+   if (!n_fresh && !n_stored)
+   {
+      *size = 0;
+      return VK_SUCCESS;
+   }
+   /* sorted, and a shader two threads translated at once kept once: the
+    * others, their keys the same, are put after the last */
+   qsort(c->fresh, (size_t)n_fresh, sizeof(*c->fresh), vkd12_cache_compare_fresh);
+   qsort(c->stored, (size_t)n_stored, sizeof(*c->stored), vkd12_cache_compare_name);
+   for (i = 0; i < n_fresh; i++)
+      if (!i || c->fresh[i].key != c->fresh[i - 1].key)
+         kept++;
+   library_bytes = c->library[0] ? ((vkd12_library_size_fn)VKD12_METHOD(c->library[0], VKD12_SLOT_LIBRARY_SIZE))(c->library[0]) : 0;
+   n_names = library_bytes ? c->n_names + (uint32_t)n_stored : 0;
+   n_index = c->n_index + (uint32_t)kept;
+   where = VKD12_CACHE_HEADER + (uint64_t)n_names * 8 + (uint64_t)n_index * 16 + ((library_bytes + 7) & ~(size_t)7);
+   total = where;
+   for (at = 0; at < c->n_index; at++)
+      total += (vkd12_cache_u32(c->index + (size_t)at * 16 + 12) + 3u) & ~3u;
+   for (i = 0; i < n_fresh; i++)
+      if (!i || c->fresh[i].key != c->fresh[i - 1].key)
+         total += (c->fresh[i].size + 3) & ~(size_t)3;
+   /* grown past what is worth keeping: the next session starts it over */
+   if (total > VKD12_CACHE_MAX_BYTES)
+   {
+      n_names = n_index = 0;
+      library_bytes = 0;
+      total = where = VKD12_CACHE_HEADER;
+   }
+   if (!out)
+   {
+      *size = (size_t)total;
+      return VK_SUCCESS;
+   }
+   if (*size < total)
+      return VK_INCOMPLETE;
+   *size = (size_t)total;
+   memset(out, 0, VKD12_CACHE_HEADER);
+   vkd12_cache_put32(out, VKD12_CACHE_MAGIC);
+   vkd12_cache_put32(out + 4, VKD12_CACHE_VERSION);
+   vkd12_cache_put32(out + 8, (uint32_t)SPVG_DXIL_SOURCES);
+   vkd12_cache_put32(out + 12, n_names);
+   vkd12_cache_put32(out + 16, n_index);
+   vkd12_cache_put64(out + 24, library_bytes);
+   if (!n_names && !n_index)
+      return VK_SUCCESS;
+
+   /* the names: the ones it was given and this session's, merged */
+   out += VKD12_CACHE_HEADER;
+   if (n_names)
+   {
+      old = 0;
+      i = 0;
+      while (old < c->n_names || i < n_stored)
+      {
+         const uint64_t a = old < c->n_names ? vkd12_cache_u64(c->names + (size_t)old * 8) : 0;
+         if (i >= n_stored || (old < c->n_names && a < c->stored[i]))
+         {
+            vkd12_cache_put64(out, a);
+            old++;
+         }
+         else
+            vkd12_cache_put64(out, c->stored[i++]);
+         out += 8;
+      }
+   }
+
+   /* the shaders, merged the same way, each where the index says */
+   {
+      unsigned char *index = out;
+      unsigned char *base = (unsigned char*)data;
+      old = 0;
+      i = 0;
+      out += (size_t)n_index * 16;
+      if (library_bytes)
+      {
+         memset(out, 0, (library_bytes + 7) & ~(size_t)7);
+         if (FAILED(((vkd12_library_serialize_fn)VKD12_METHOD(c->library[0], VKD12_SLOT_LIBRARY_SERIALIZE))(c->library[0],
+                     out, library_bytes)))
+         {
+            /* (none after all: the header alone says so) */
+            memset(base + 12, 0, 8);
+            memset(base + 24, 0, 8);
+            *size = VKD12_CACHE_HEADER;
+            return VK_SUCCESS;
+         }
+      }
+      while (old < c->n_index || i < n_fresh)
+      {
+         const unsigned char *e = c->index + (size_t)old * 16;
+         const uint64_t a = old < c->n_index ? vkd12_cache_u64(e) : 0;
+         const void *from;
+         uint32_t bytes;
+         uint64_t key;
+         if (i < n_fresh && i && c->fresh[i].key == c->fresh[i - 1].key)
+         {
+            i++;
+            continue;
+         }
+         if (i >= n_fresh || (old < c->n_index && a < c->fresh[i].key))
+         {
+            key = a;
+            from = c->data + vkd12_cache_u32(e + 8);
+            bytes = vkd12_cache_u32(e + 12);
+            old++;
+         }
+         else
+         {
+            key = c->fresh[i].key;
+            from = c->fresh[i].data;
+            bytes = (uint32_t)c->fresh[i].size;
+            i++;
+         }
+         vkd12_cache_put64(index, key);
+         vkd12_cache_put32(index + 8, (uint32_t)where);
+         vkd12_cache_put32(index + 12, bytes);
+         index += 16;
+         memcpy(base + where, from, bytes);
+         memset(base + where + bytes, 0, ((bytes + 3u) & ~3u) - bytes);
+         where += (bytes + 3u) & ~3u;
+      }
+   }
+   return VK_SUCCESS;
 }
 
 static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *alloc)
@@ -1246,28 +1779,33 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateComputePipelines(VkDevice devi
       const VkComputePipelineCreateInfo *infos, const VkAllocationCallbacks *alloc, VkPipeline *pipelines)
 {
    vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_pipeline_cache *c = VKD12_PTR(vkd12_pipeline_cache, cache);
    VkResult worst = VK_SUCCESS;
    uint32_t k;
-   (void)cache;
    (void)alloc;
    for (k = 0; k < count; k++)
    {
+      /* with VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT
+       * nothing is translated and nothing compiled: the pipeline is the
+       * cache's or there is none */
+      const int cached_only = (infos[k].flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
       D3D12_COMPUTE_PIPELINE_STATE_DESC desc;
       vkd12_pipeline *p;
-      dx_blob blob;
+      vkd12_code code;
+      uint64_t name;
+      int got;
       pipelines[k] = VK_NULL_HANDLE;
-      /* (there is no cache to have it from) */
-      if (infos[k].flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)
+      memset(&code, 0, sizeof(code));
+      got = vkd12_code_get(d, c, &infos[k].stage, cached_only, &code);
+      if (got > 0)
       {
          worst = VK_PIPELINE_COMPILE_REQUIRED;
          continue;
       }
-      memset(&blob, 0, sizeof(blob));
-      p = (vkd12_pipeline*)calloc(1, sizeof(*p));
-      if (!p || vkd12_translate(d, &infos[k].stage, &blob))
+      p = got ? NULL : (vkd12_pipeline*)calloc(1, sizeof(*p));
+      if (!p)
       {
-         free(p);
-         dx_blob_free(&blob);
+         vkd12_code_done(&code);
          worst = VK_ERROR_OUT_OF_HOST_MEMORY;
          continue;
       }
@@ -1275,17 +1813,33 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateComputePipelines(VkDevice devi
       p->bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
       memset(&desc, 0, sizeof(desc));
       desc.pRootSignature = p->layout->root;
-      desc.CS.pShaderBytecode = blob.data;
-      desc.CS.BytecodeLength = blob.size;
-      if (FAILED(ID3D12Device_CreateComputePipelineState(d->dev, &desc, &vkd12_iid_pipeline_state, (void**)&p->state)))
+      desc.CS.pShaderBytecode = code.data;
+      desc.CS.BytecodeLength = code.size;
+      name = vkd12_key_join(code.key, p->layout->key);
+      p->state = vkd12_cache_load(c, name, &desc, 1);
+      if (p->state)
+      {
+         retro_atomic_fetch_add_int(&d->counts[2], 1);
+         pipelines[k] = VKD12_HANDLE(VkPipeline, p);
+      }
+      else if (cached_only)
+      {
+         free(p);
+         worst = VK_PIPELINE_COMPILE_REQUIRED;
+      }
+      else if (FAILED(ID3D12Device_CreateComputePipelineState(d->dev, &desc, &vkd12_iid_pipeline_state, (void**)&p->state)))
       {
          vkd12_refuse(d, "the device refused a compute pipeline");
          free(p);
          worst = VK_ERROR_OUT_OF_DEVICE_MEMORY;
       }
       else
+      {
+         retro_atomic_fetch_add_int(&d->counts[1], 1);
+         vkd12_cache_store(c, name, p->state);
          pipelines[k] = VKD12_HANDLE(VkPipeline, p);
-      dx_blob_free(&blob);
+      }
+      vkd12_code_done(&code);
    }
    return worst;
 }
@@ -2195,27 +2749,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateGraphicsPipelines(VkDevice dev
       const VkGraphicsPipelineCreateInfo *infos, const VkAllocationCallbacks *alloc, VkPipeline *pipelines)
 {
    vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_pipeline_cache *c = VKD12_PTR(vkd12_pipeline_cache, cache);
    VkResult worst = VK_SUCCESS;
    uint32_t k;
-   (void)cache;
    (void)alloc;
    for (k = 0; k < count; k++)
    {
       const VkGraphicsPipelineCreateInfo *info = &infos[k];
+      const int cached_only = (info->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
       const vkd12_render_pass *pass = VKD12_PTR(vkd12_render_pass, info->renderPass);
       D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
       D3D12_INPUT_ELEMENT_DESC elements[16];
       vkd12_pipeline *p;
-      dx_blob vertex, pixel;
+      vkd12_code vertex, pixel;
+      uint64_t name;
       uint32_t i;
-      int failed = 0;
+      int failed = 0, missing = 0;
 
       pipelines[k] = VK_NULL_HANDLE;
-      if (info->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)
-      {
-         worst = VK_PIPELINE_COMPILE_REQUIRED;
-         continue;
-      }
       memset(&vertex, 0, sizeof(vertex));
       memset(&pixel, 0, sizeof(pixel));
       memset(&desc, 0, sizeof(desc));
@@ -2224,20 +2775,25 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateGraphicsPipelines(VkDevice dev
          return VK_ERROR_OUT_OF_HOST_MEMORY;
       p->layout = VKD12_PTR(vkd12_pipeline_layout, info->layout);
       p->bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
-      for (i = 0; i < info->stageCount && !failed; i++)
+      for (i = 0; i < info->stageCount && !failed && !missing; i++)
       {
-         if (info->pStages[i].stage == VK_SHADER_STAGE_VERTEX_BIT)
-            failed = vkd12_translate(d, &info->pStages[i], &vertex);
-         else if (info->pStages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
-            failed = vkd12_translate(d, &info->pStages[i], &pixel);
-         else
+         vkd12_code *code = info->pStages[i].stage == VK_SHADER_STAGE_VERTEX_BIT ? &vertex
+            : info->pStages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT ? &pixel : NULL;
+         const int got = code ? vkd12_code_get(d, c, &info->pStages[i], cached_only, code) : -1;
+         if (got > 0)
+            missing = 1;
+         else if (got < 0)
             failed = 1;
       }
-      desc.pRootSignature = p->layout->root;
-      desc.VS.pShaderBytecode = vertex.data;
-      desc.VS.BytecodeLength = vertex.size;
-      desc.PS.pShaderBytecode = pixel.data;
-      desc.PS.BytecodeLength = pixel.size;
+      if (missing)
+      {
+         /* (the cache has no such shader: nothing is compiled here) */
+         vkd12_code_done(&vertex);
+         vkd12_code_done(&pixel);
+         free(p);
+         worst = VK_PIPELINE_COMPILE_REQUIRED;
+         continue;
+      }
       desc.SampleMask = 0xffffffffu;
       desc.SampleDesc.Count = 1;
 
@@ -2258,7 +2814,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateGraphicsPipelines(VkDevice dev
             if (!elements[i].Format)
                failed = 1;
          }
-         desc.InputLayout.pInputElementDescs = elements;
          desc.InputLayout.NumElements = i;
          for (i = 0; i < vi->vertexBindingDescriptionCount; i++)
             if (vi->pVertexBindingDescriptions[i].binding < VKD12_MAX_VERTEX_BUFFERS)
@@ -2347,16 +2902,55 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateGraphicsPipelines(VkDevice dev
             }
          }
       }
+      /* its name: the state before anything in it points anywhere, the
+       * vertex layout, the shaders and the root signature */
+      name = vkd12_key_bytes(vkd12_key_seed(), &desc, sizeof(desc));
+      for (i = 0; i < desc.InputLayout.NumElements; i++)
+      {
+         name = vkd12_key_word(name, elements[i].SemanticIndex);
+         name = vkd12_key_word(name, (uint32_t)elements[i].Format);
+         name = vkd12_key_word(name, elements[i].InputSlot);
+         name = vkd12_key_word(name, elements[i].AlignedByteOffset);
+      }
+      name = vkd12_key_join(vkd12_key_join(vkd12_key_join(name, vertex.key), pixel.key), p->layout->key);
+      if (desc.InputLayout.NumElements)
+         desc.InputLayout.pInputElementDescs = elements;
+      desc.pRootSignature = p->layout->root;
+      desc.VS.pShaderBytecode = vertex.data;
+      desc.VS.BytecodeLength = vertex.size;
+      desc.PS.pShaderBytecode = pixel.data;
+      desc.PS.BytecodeLength = pixel.size;
       if (failed)
          vkd12_refuse(d, "a graphics pipeline of a kind not known here");
-      else if (FAILED(ID3D12Device_CreateGraphicsPipelineState(d->dev, &desc, &vkd12_iid_pipeline_state, (void**)&p->state)))
+      else
       {
-         vkd12_refuse(d, "the device refused a graphics pipeline");
-         failed = 1;
+         p->state = vkd12_cache_load(c, name, &desc, 0);
+         if (p->state)
+            retro_atomic_fetch_add_int(&d->counts[2], 1);
+         else if (cached_only)
+            missing = 1;
+         else
+         {
+            if (FAILED(ID3D12Device_CreateGraphicsPipelineState(d->dev, &desc, &vkd12_iid_pipeline_state, (void**)&p->state)))
+            {
+               vkd12_refuse(d, "the device refused a graphics pipeline");
+               failed = 1;
+            }
+            else
+            {
+               retro_atomic_fetch_add_int(&d->counts[1], 1);
+               vkd12_cache_store(c, name, p->state);
+            }
+         }
       }
-      dx_blob_free(&vertex);
-      dx_blob_free(&pixel);
-      if (failed)
+      vkd12_code_done(&vertex);
+      vkd12_code_done(&pixel);
+      if (missing)
+      {
+         free(p);
+         worst = VK_PIPELINE_COMPILE_REQUIRED;
+      }
+      else if (failed)
       {
          free(p);
          worst = VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -2737,6 +3331,8 @@ int vkd12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue, vk
    unsigned i;
    if (!d)
       return 0;
+   for (i = 0; i < 3; i++)
+      retro_atomic_int_init(&d->counts[i], 0);
    d->dev = (ID3D12Device*)device;
    d->queue = (ID3D12CommandQueue*)queue;
    ID3D12Device_AddRef(d->dev);
@@ -2890,10 +3486,14 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceProperties2(VkPhysicalD
 
 static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceFeatures2(VkPhysicalDevice gpu, VkPhysicalDeviceFeatures2 *features)
 {
-   /* (what follows in the chain stays as the caller cleared it: none of
-    * 8- and 16-bit storage, small integer types, timeline semaphores,
-    * subgroup size control or pipeline cache control) */
+   /* (what else follows in the chain stays as the caller cleared it:
+    * none of 8- and 16-bit storage, small integer types, timeline
+    * semaphores or subgroup size control) */
+   VkBaseOutStructure *next;
    (void)gpu;
+   for (next = (VkBaseOutStructure*)features->pNext; next; next = next->pNext)
+      if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES)
+         ((VkPhysicalDevicePipelineCreationCacheControlFeatures*)next)->pipelineCreationCacheControl = VK_TRUE;
    memset(&features->features, 0, sizeof(features->features));
    features->features.independentBlend = VK_TRUE;
    features->features.fragmentStoresAndAtomics = VK_TRUE;
@@ -2960,11 +3560,19 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceFormatProperties2(VkPhy
 static VKAPI_ATTR VkResult VKAPI_CALL vkd12_EnumerateDeviceExtensionProperties(VkPhysicalDevice gpu, const char *layer,
       uint32_t *count, VkExtensionProperties *props)
 {
-   /* none: what the renderer does without each is what D3D12 gets */
+   /* One: a pipeline asked for only if the pipeline cache has it. What
+    * the renderer does without each of the others is what D3D12 gets. */
    (void)gpu;
    (void)layer;
-   (void)props;
-   *count = 0;
+   if (props)
+   {
+      if (!*count)
+         return VK_INCOMPLETE;
+      memset(&props[0], 0, sizeof(props[0]));
+      strcpy(props[0].extensionName, VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME);
+      props[0].specVersion = VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_SPEC_VERSION;
+   }
+   *count = 1;
    return VK_SUCCESS;
 }
 

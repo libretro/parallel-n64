@@ -139,9 +139,9 @@ static void test_no_folder(void)
 	rdp_pipeline_files_t f;
 	pipeline_record_t r;
 	memset(&f, 0, sizeof(f));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	rdp_pipeline_files_free(&f);
-	rdp_pipeline_files_load(&f, NULL);
+	rdp_pipeline_files_load(&f, NULL, RDP_PIPELINE_FILE);
 	CHECK(none(&f) && !f.path[0], "no system folder: nothing, not the last one's");
 	record(&r, 1);
 	rdp_pipeline_files_save(&f, &r, 1, "x", 1);
@@ -161,7 +161,7 @@ static void test_round_trip(int nomap)
 	memset(&f, 0, sizeof(f));
 	filestream_delete(file_path);
 
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(none(&f) && !strcmp(f.path, file_path), "nothing saved, nothing loaded");
 	rdp_pipeline_files_save(&f, NULL, 0, NULL, 0);
 	CHECK(!filestream_exists(file_path), "nothing to save: not written");
@@ -170,7 +170,7 @@ static void test_round_trip(int nomap)
 	record(&built[1], 2);
 	record(&built[2], 1);
 	record(&built[3], 3);
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	rdp_pipeline_files_save(&f, built, 4, cache, sizeof(cache));
 	CHECK(filestream_exists(file_path), "saved");
 	CHECK(none(&f), "what was loaded let go");
@@ -191,7 +191,7 @@ static void test_round_trip(int nomap)
 		free(buf);
 	}
 
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.cache && f.cache_size == sizeof(cache) && !memcmp(f.cache, cache, sizeof(cache)), "the cache's bytes");
 	CHECK(f.list_count == 3 && f.list[0].pipeline_hash == 1 && f.list[1].pipeline_hash == 2
 			&& f.list[2].pipeline_hash == 3, "the list, each pipeline once");
@@ -210,11 +210,11 @@ static void test_round_trip(int nomap)
 
 	/* saved again, then another session's */
 	rdp_pipeline_files_save(&f, built, 4, cache, sizeof(cache));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	record(&more[0], 7);
 	record(&more[1], 2);
 	rdp_pipeline_files_save(&f, more, 2, other, sizeof(other));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.cache && f.cache_size == sizeof(other) && !memcmp(f.cache, other, sizeof(other)), "another cache is written");
 	CHECK(f.list_count == 4 && f.list[0].pipeline_hash == 7 && f.list[1].pipeline_hash == 2
 			&& f.list[2].pipeline_hash == 1 && f.list[3].pipeline_hash == 3,
@@ -231,17 +231,17 @@ static void test_round_trip(int nomap)
 		filestream_delete(file_path);
 		rdp_pipeline_files_save(&f, again, 4, other, sizeof(other));
 		CHECK(filestream_exists(file_path), "a list of as many in another order is written");
-		rdp_pipeline_files_load(&f, dir);
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 		CHECK(f.list_count == 4 && f.list[0].pipeline_hash == 3 && f.list[3].pipeline_hash == 7, "in its order");
 		filestream_delete(file_path);
 		rdp_pipeline_files_save(&f, again, 4, same_size, sizeof(same_size));
 		CHECK(filestream_exists(file_path), "a cache of the same size, other bytes, is written");
-		rdp_pipeline_files_load(&f, dir);
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 		CHECK(f.cache_size == sizeof(same_size) && !memcmp(f.cache, same_size, sizeof(same_size)), "its bytes");
 
 		/* no cache this time: the one loaded kept, with a new list */
 		rdp_pipeline_files_save(&f, more, 2, NULL, 0);
-		rdp_pipeline_files_load(&f, dir);
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 		CHECK(f.list_count == 4 && f.list[0].pipeline_hash == 7 && f.list[1].pipeline_hash == 2
 				&& f.list[2].pipeline_hash == 3, "the new list written");
 		CHECK(f.cache_size == sizeof(same_size) && !memcmp(f.cache, same_size, sizeof(same_size)),
@@ -252,7 +252,7 @@ static void test_round_trip(int nomap)
 
 		/* no memory to keep the one loaded: not written over */
 		rdp_pipeline_files_save(&f, again, 4, same_size, sizeof(same_size));
-		rdp_pipeline_files_load(&f, dir);
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 		s_failmalloc = 1;
 		filestream_delete(file_path);
 		rdp_pipeline_files_save(&f, more, 2, NULL, 0);
@@ -260,9 +260,9 @@ static void test_round_trip(int nomap)
 		CHECK(!filestream_exists(file_path), "no memory: not written");
 	}
 	/* no memory to merge into: nothing written, what was loaded let go */
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	rdp_pipeline_files_save(&f, more, 2, other, sizeof(other));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.file != NULL, "open");
 	s_failmalloc = 1;
 	filestream_delete(file_path);
@@ -271,14 +271,14 @@ static void test_round_trip(int nomap)
 	CHECK(!filestream_exists(file_path) && none(&f), "no memory: not written, let go");
 
 	/* a list alone; a cache alone */
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	rdp_pipeline_files_save(&f, more, 2, NULL, 0);
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.list_count == 2 && !f.cache && !f.cache_size, "a list alone");
 	filestream_delete(file_path);
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	rdp_pipeline_files_save(&f, NULL, 0, cache, sizeof(cache));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(!f.list && !f.list_count && f.cache_size == sizeof(cache), "a cache alone");
 	rdp_pipeline_files_free(&f);
 	CHECK(none(&f), "let go");
@@ -286,7 +286,7 @@ static void test_round_trip(int nomap)
 	/* not mapped, and no memory to read it into: none */
 	s_nomap = 1;
 	s_failmalloc = 1;
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	s_failmalloc = 0;
 	CHECK(none(&f), "no memory: none");
 	rdp_pipeline_files_free(&f);
@@ -306,7 +306,7 @@ static void loaded(rdp_pipeline_files_t *f, const uint8_t *file, int64_t len, in
 		b[flip] ^= 0x10;
 	filestream_write_file(file_path, b, cut >= 0 ? cut : len);
 	free(b);
-	rdp_pipeline_files_load(f, dir);
+	rdp_pipeline_files_load(f, dir, RDP_PIPELINE_FILE);
 }
 
 static void test_damaged(void)
@@ -322,7 +322,7 @@ static void test_damaged(void)
 	record(&built[1], 2);
 	record(&built[2], 3);
 	filestream_delete(file_path);
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	rdp_pipeline_files_save(&f, built, 3, cache, sizeof(cache));
 	file = (uint8_t *)read_all(file_path, &len);
 	CHECK(file != NULL, "a file to damage");
@@ -353,9 +353,9 @@ static void test_damaged(void)
 		for (i = 0; i < PIPELINE_RECORD_LIST_MAX; i++)
 			record(&most[i], 100 + i);
 		filestream_delete(file_path);
-		rdp_pipeline_files_load(&f, dir);
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 		rdp_pipeline_files_save(&f, most, PIPELINE_RECORD_LIST_MAX, NULL, 0);
-		rdp_pipeline_files_load(&f, dir);
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 		CHECK(f.list_count == PIPELINE_RECORD_LIST_MAX && f.list[PIPELINE_RECORD_LIST_MAX - 1].pipeline_hash
 				== 100 + PIPELINE_RECORD_LIST_MAX - 1, "the most a list holds");
 		rdp_pipeline_files_free(&f);
@@ -381,12 +381,12 @@ static void test_damaged(void)
 		memcpy(b + 16, &crc, 4);
 		filestream_write_file(file_path, b, len);
 		free(b);
-		rdp_pipeline_files_load(&f, dir);
+		rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 		CHECK(!f.list && f.cache_size == sizeof(cache), "a record out of range: no list");
 	}
 	/* written whole again by the next session */
 	rdp_pipeline_files_save(&f, built, 3, NULL, 0);
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.list_count == 3 && f.cache_size == sizeof(cache), "written whole again, the cache in it");
 	rdp_pipeline_files_free(&f);
 	free(file);
@@ -408,14 +408,14 @@ static void test_before(void)
 	filestream_delete(file_path);
 	CHECK(pipeline_record_list_save(list_path, old, 2), "a list of before");
 	filestream_write_file(cache_path, cache, sizeof(cache));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.before && f.list_count == 2 && f.list[0].pipeline_hash == 11 && f.cache_size == sizeof(cache)
 			&& !memcmp(f.cache, cache, sizeof(cache)), "the files of before read");
 	CHECK(!f.file && f.before_list && f.before_cache, "copies of them");
 	rdp_pipeline_files_save(&f, old, 2, f.cache, f.cache_size);
 	CHECK(filestream_exists(file_path) && !filestream_exists(list_path) && !filestream_exists(cache_path),
 			"nothing new: written all the same, they removed");
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(!f.before && f.list_count == 2 && f.list[1].pipeline_hash == 12 && f.cache_size == sizeof(cache),
 			"what they held in the file");
 	rdp_pipeline_files_free(&f);
@@ -424,17 +424,17 @@ static void test_before(void)
 	filestream_delete(file_path);
 	in_dir(root_list, sizeof(root_list), RDP_PIPELINE_LIST_FILE, NULL);
 	CHECK(pipeline_record_list_save(root_list, old, 2), "a list an earlier build left in <system>");
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.before && f.list_count == 2 && !f.cache && !filestream_exists(root_list), "moved over and read");
 	rdp_pipeline_files_save(&f, built, 1, NULL, 0);
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.list_count == 3 && f.list[0].pipeline_hash == 13 && !filestream_exists(list_path), "merged, it removed");
 	rdp_pipeline_files_free(&f);
 
 	/* a cache of before alone */
 	filestream_delete(file_path);
 	filestream_write_file(cache_path, cache, sizeof(cache));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.before && !f.list && f.cache_size == sizeof(cache), "a cache of before alone");
 	rdp_pipeline_files_save(&f, NULL, 0, f.cache, f.cache_size);
 	CHECK(filestream_exists(file_path) && !filestream_exists(cache_path), "written, it removed");
@@ -444,7 +444,7 @@ static void test_before(void)
 	filestream_delete(file_path);
 	filestream_write_file(list_path, "junk", 4);
 	filestream_write_file(cache_path, cache, sizeof(cache));
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.before && !f.list && f.cache_size == sizeof(cache), "the cache, no list");
 	rdp_pipeline_files_save(&f, NULL, 0, NULL, 0);
 	CHECK(filestream_exists(file_path) && !filestream_exists(list_path) && !filestream_exists(cache_path),
@@ -455,7 +455,7 @@ static void test_before(void)
 	filestream_delete(file_path);
 	CHECK(pipeline_record_list_save(list_path, old, 2), "a list of before again");
 	CHECK(path_mkdir(file_path), "a folder where the file goes");
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	CHECK(f.before && f.list_count == 2, "read");
 	rdp_pipeline_files_save(&f, built, 1, cache, sizeof(cache));
 	snprintf(tmp, sizeof(tmp), "%s.tmp", file_path);
@@ -463,7 +463,7 @@ static void test_before(void)
 	rmdir(file_path);
 	/* nor where the temporary file cannot be made */
 	CHECK(path_mkdir(tmp), "a folder where the temporary file goes");
-	rdp_pipeline_files_load(&f, dir);
+	rdp_pipeline_files_load(&f, dir, RDP_PIPELINE_FILE);
 	rdp_pipeline_files_save(&f, built, 1, cache, sizeof(cache));
 	CHECK(filestream_exists(list_path) && !filestream_exists(file_path), "not made: they stay");
 	rmdir(tmp);
