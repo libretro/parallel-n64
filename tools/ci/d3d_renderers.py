@@ -34,6 +34,11 @@ On D3D12 a pipeline state not built yet is waited for
 pipeline built, and the ones built at creation are left to one run
 ("prewarm"): lavapipe keeps megabytes for each. One more run ("base") is
 as a device without dynamic depth bias or copies of any row pitch draws.
+And one ("garbage") has the queue of images waiting to be released a
+single place long (GLIDEN64_D3D12_GARBAGE) and none kept for reuse: the
+queue once waited for ever when it filled while no command list was open,
+which with its 4096 places took a game's worth of textures deleted at
+once, so closing content hung.
 The runs of one host share a system folder, so each but the first starts
 from the cache the one before handed back.
 
@@ -74,7 +79,11 @@ def run(a, host, rom, tmp, name, frames, options, env_extra):
         else:
             env[k] = v
     args = shlex.split(a.wine) + [host, a.core, rom, str(frames)] + BASE + list(options)
-    p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    try:
+        p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    except subprocess.TimeoutExpired:
+        print("%s: did not finish (a hang)" % name)
+        return None
     out = p.stdout.decode("utf-8", "replace")
     broken = [l for l in out.splitlines()
               if "with the lock" in l or "without the lock" in l]
@@ -103,7 +112,7 @@ def worst(a, b):
 
 
 def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True, prewarm=False,
-            noswitch=False):
+            noswitch=False, garbage=False):
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -116,6 +125,8 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
             runs.append(("rings", {"GLIDEN64_RING_BYTES": SMALL_RING}))
         if v1:
             runs.append(("v1", {"LRHOST_D3D%d_VERSION" % a.api: "1"}))
+        if garbage and a.api == 12:
+            runs.append(("garbage", {"GLIDEN64_D3D12_GARBAGE": "1"}))
         if noswitch:
             runs.append(("noswitch", {"LRHOST_DRIVER_SWITCH": "0"}))
             # ParaLLEl, the default plugin, has no D3D: GLideN64 draws for it
@@ -186,7 +197,8 @@ def main():
     for name in (cart.KROM[:1] if a.quick else cart.KROM):
         rom = cart.fetch(a.roms, name)
         failures += compare(a, name, rom, 20 if a.quick else 40, "gliden64", small=not a.quick, v1=not a.quick)
-        failures += compare(a, name + " fb", rom, 20, "gliden64", FB, (("own", {}),), small=False, v1=False)
+        failures += compare(a, name + " fb", rom, 20, "gliden64", FB, (("own", {}),), small=False, v1=False,
+                            garbage=name == cart.KROM[0])
         for plugin in ("glide64", "rice", "gln64"):
             failures += compare(a, name, rom, 20, plugin, (), (("own", {}),), small=False, v1=False,
                                 noswitch=name == cart.KROM[0])

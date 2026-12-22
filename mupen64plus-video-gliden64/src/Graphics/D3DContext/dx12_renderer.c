@@ -329,7 +329,8 @@ struct vkr_renderer
    d12_submit submits[D12_MAX_SUBMITS];
    unsigned submit_head, submit_tail;
    d12_garbage *garbage;
-   unsigned garbage_head, garbage_tail;
+   unsigned garbage_head, garbage_tail, garbage_cap;
+   unsigned stock_cap;       /* images let go of that are kept for the next of their shape */
 
    /* descriptors */
    ID3D12RootSignature *root;
@@ -640,6 +641,9 @@ static void forget_bindings(vkr_renderer *r)
 
 static void wait_value(vkr_renderer *r, UINT64 value)
 {
+   /* (the fence is only ever signalled up to what was submitted) */
+   if (value > r->submitted)
+      value = r->submitted;
    if (ID3D12Fence_GetCompletedValue(r->fence) >= value)
       return;
    if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(r->fence, value, r->fence_event)))
@@ -669,9 +673,9 @@ static void reclaim(vkr_renderer *r)
       ring_tail(&r->up, s->up);
       r->submit_tail++;
    }
-   while (r->garbage_tail != r->garbage_head && r->garbage[r->garbage_tail % D12_MAX_GARBAGE].value <= done)
+   while (r->garbage_tail != r->garbage_head && r->garbage[r->garbage_tail % r->garbage_cap].value <= done)
    {
-      d12_garbage *g = &r->garbage[r->garbage_tail % D12_MAX_GARBAGE];
+      d12_garbage *g = &r->garbage[r->garbage_tail % r->garbage_cap];
       release(g->obj);
       if (g->mem_block >= 0)
          block_give(&r->blocks[g->mem_block], g->mem_offset, g->mem_size);
@@ -789,22 +793,27 @@ static void frame_begin(vkr_renderer *r)
 static void trash(vkr_renderer *r, void *obj, int mem_block, UINT64 mem_offset, UINT64 mem_size, uint32_t slot)
 {
    d12_garbage *g;
-   if (r->garbage_head - r->garbage_tail >= D12_MAX_GARBAGE)
+   if (r->garbage_head - r->garbage_tail >= r->garbage_cap)
    {
       reclaim(r);
-      while (r->garbage_head - r->garbage_tail >= D12_MAX_GARBAGE)
+      while (r->garbage_head - r->garbage_tail >= r->garbage_cap)
       {
          const int was = r->recording;
          submit(r);
-         wait_value(r, r->garbage[r->garbage_tail % D12_MAX_GARBAGE].value);
+         wait_value(r, r->garbage[r->garbage_tail % r->garbage_cap].value);
          reclaim(r);
          if (was)
             begin_cmds(r);
       }
    }
-   g = &r->garbage[r->garbage_head++ % D12_MAX_GARBAGE];
+   g = &r->garbage[r->garbage_head++ % r->garbage_cap];
    g->obj = (IUnknown*)obj;
-   g->value = r->submitted + 1;
+   /* The list being recorded may use it, and has the next value. With no
+    * list open nothing later can, and the last one submitted is the last
+    * that did: the next value is then one no submit may ever signal, and
+    * a queue that filled up with such (a game's textures deleted as the
+    * content closes) waited for it for ever. */
+   g->value = r->recording ? r->submitted + 1 : r->submitted;
    g->mem_block = mem_block;
    g->mem_offset = mem_offset;
    g->mem_size = mem_size;
@@ -1252,7 +1261,7 @@ static void image_let_go(vkr_renderer *r, d12_image *i)
 {
    if (!i->t.res)
       return;
-   if (i->t.levels == 1 && r->n_stock < D12_MAX_STOCK)
+   if (i->t.levels == 1 && r->n_stock < r->stock_cap)
    {
       r->stock[r->n_stock++] = i->t;
       memset(&i->t, 0, sizeof(i->t));
@@ -4094,6 +4103,20 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
    r->pipes = (d12_pipe*)calloc(D12_MAX_PIPELINES, sizeof(d12_pipe));
    r->programs = (vkr_program*)calloc(D12_MAX_PROGRAMS, sizeof(vkr_program));
    r->garbage = (d12_garbage*)calloc(D12_MAX_GARBAGE, sizeof(d12_garbage));
+   r->garbage_cap = D12_MAX_GARBAGE;
+   r->stock_cap = D12_MAX_STOCK;
+   /* tools/ci: a queue of what waits to be released short enough to fill,
+    * and no more images than that kept back from it */
+   if (getenv("GLIDEN64_D3D12_GARBAGE"))
+   {
+      const unsigned long cap = strtoul(getenv("GLIDEN64_D3D12_GARBAGE"), NULL, 0);
+      /* (a power of two: the queue's places are its counters' low bits) */
+      if (cap >= 1 && cap < D12_MAX_GARBAGE && !(cap & (cap - 1)))
+      {
+         r->garbage_cap = (unsigned)cap;
+         r->stock_cap = (unsigned)cap;
+      }
+   }
    r->slot_free = (uint32_t*)malloc(D12_MAX_SLOTS * sizeof(uint32_t));
    r->spans = (d12_span*)calloc((size_t)D12_MAX_BLOCKS * D12_MAX_SPANS, sizeof(d12_span));
    r->scratch = malloc(dxil_scratch_size());
@@ -4346,7 +4369,7 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
          }
    if (r->garbage)
       for (; r->garbage_tail != r->garbage_head; r->garbage_tail++)
-         release(r->garbage[r->garbage_tail % D12_MAX_GARBAGE].obj);
+         release(r->garbage[r->garbage_tail % r->garbage_cap].obj);
    if (r->images)
       for (i = 0; i < D12_MAX_IMAGES; i++)
          release(r->images[i].t.res);
