@@ -1,5 +1,6 @@
-/* A Vulkan layer for the tests: every compute shader a pipeline is made
- * of goes to D3D12 DXIL and back before the driver sees it.
+/* A Vulkan layer for the tests: every shader a pipeline is made of
+ * (compute, vertex, fragment) goes to D3D12 DXIL and back before the
+ * driver sees it.
  *
  *   SPIR-V --spvg_dxil.c--> DXIL --dxil-spirv--> SPIR-V
  *
@@ -13,6 +14,9 @@
  * A resource at set S, binding B is register B of space S in the DXIL,
  * which dxil-spirv turns back into set S, binding B; the push constants
  * are cbuffer b0 of space 15 there and a push constant block again here.
+ * A vertex shader's position keeps Vulkan's clip space (SPVG_KEEP_CLIP_Y),
+ * and a location between a vertex and a fragment shader is one higher in
+ * both (TEXCOORD L is row 1 + L).
  *
  * DXIL_ROUNDTRIP_TOOL: the dxil-spirv binary (required).
  * DXIL_ROUNDTRIP_LOG: a file that gets a line per shader translated.
@@ -42,6 +46,7 @@ static PFN_vkCreateShaderModule rt_create_module;
 static PFN_vkDestroyShaderModule rt_destroy_module;
 static PFN_vkCreatePipelineLayout rt_create_layout;
 static PFN_vkCreateComputePipelines rt_create_compute;
+static PFN_vkCreateGraphicsPipelines rt_create_graphics;
 
 static struct { VkShaderModule handle; uint32_t *words; unsigned count; } rt_modules[RT_MAX_MODULES];
 static struct { VkPipelineLayout handle; unsigned push_bytes; } rt_layouts[RT_MAX_LAYOUTS];
@@ -142,7 +147,7 @@ static uint32_t *rt_round_trip(const uint32_t *words, unsigned count, const VkSp
          specs[n_specs].id = spec->pMapEntries[i].constantID;
          specs[n_specs++].value = v;
       }
-   if (spvg_dxil_from_spirv(rt_scratch, words, count, specs, n_specs, &rt_blob))
+   if (spvg_dxil_from_spirv(rt_scratch, words, count, specs, n_specs, SPVG_KEEP_CLIP_Y, &rt_blob))
    {
       const int line = spvg_refused_at(rt_scratch, &opcode);
       rt_die("the translator refused a shader: line, opcode", (unsigned)line, opcode);
@@ -186,6 +191,38 @@ static uint32_t *rt_round_trip(const uint32_t *words, unsigned count, const VkSp
    return back;
 }
 
+/* The module @stage names, round-tripped with the stage's specialization
+ * constants: a new module, the caller's to destroy. */
+static VkShaderModule rt_swapped(VkDevice device, const VkPipelineShaderStageCreateInfo *stage, VkPipelineLayout layout)
+{
+   VkShaderModuleCreateInfo mi;
+   VkShaderModule swapped = VK_NULL_HANDLE;
+   uint32_t *back;
+   size_t bytes = 0;
+   unsigned i, push;
+
+   pthread_mutex_lock(&rt_lock);
+   for (i = 0; i < rt_n_modules; i++)
+      if (rt_modules[i].words && rt_modules[i].handle == stage->module)
+         break;
+   if (i == rt_n_modules)
+      rt_die("a pipeline of a shader module the layer never saw", 0, 0);
+   for (push = 0; push < rt_n_layouts; push++)
+      if (rt_layouts[push].handle == layout)
+         break;
+   back = rt_round_trip(rt_modules[i].words, rt_modules[i].count, stage->pSpecializationInfo,
+         push < rt_n_layouts ? rt_layouts[push].push_bytes : 0, &bytes);
+   pthread_mutex_unlock(&rt_lock);
+   memset(&mi, 0, sizeof(mi));
+   mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+   mi.codeSize = bytes;
+   mi.pCode = back;
+   if (rt_create_module(device, &mi, NULL, &swapped) != VK_SUCCESS)
+      rt_die("the driver refused the SPIR-V that came back", 0, (unsigned)bytes);
+   free(back);
+   return swapped;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL rt_CreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
       const VkComputePipelineCreateInfo *infos, const VkAllocationCallbacks *alloc, VkPipeline *pipelines)
 {
@@ -194,38 +231,43 @@ static VKAPI_ATTR VkResult VKAPI_CALL rt_CreateComputePipelines(VkDevice device,
    for (k = 0; k < count; k++)
    {
       VkComputePipelineCreateInfo info = infos[k];
-      VkShaderModuleCreateInfo mi;
-      VkShaderModule swapped = VK_NULL_HANDLE;
-      uint32_t *back;
-      size_t bytes = 0;
-      unsigned i, push = 0;
       VkResult r;
-
-      pthread_mutex_lock(&rt_lock);
-      for (i = 0; i < rt_n_modules; i++)
-         if (rt_modules[i].words && rt_modules[i].handle == info.stage.module)
-            break;
-      if (i == rt_n_modules)
-         rt_die("a pipeline of a shader module the layer never saw", k, 0);
-      for (push = 0; push < rt_n_layouts; push++)
-         if (rt_layouts[push].handle == info.layout)
-            break;
-      back = rt_round_trip(rt_modules[i].words, rt_modules[i].count, info.stage.pSpecializationInfo,
-            push < rt_n_layouts ? rt_layouts[push].push_bytes : 0, &bytes);
-      pthread_mutex_unlock(&rt_lock);
-      memset(&mi, 0, sizeof(mi));
-      mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-      mi.codeSize = bytes;
-      mi.pCode = back;
-      if (rt_create_module(device, &mi, NULL, &swapped) != VK_SUCCESS)
-         rt_die("the driver refused the SPIR-V that came back", k, (unsigned)bytes);
-      free(back);
-      info.stage.module = swapped;
+      info.stage.module = rt_swapped(device, &infos[k].stage, info.layout);
       info.stage.pSpecializationInfo = NULL;
       /* (a pipeline the cache alone must supply would not be there) */
       info.flags &= ~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
       r = rt_create_compute(device, cache, 1, &info, alloc, &pipelines[k]);
-      rt_destroy_module(device, swapped, NULL);
+      rt_destroy_module(device, info.stage.module, NULL);
+      if (r != VK_SUCCESS)
+         worst = r;
+   }
+   return worst;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL rt_CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
+      const VkGraphicsPipelineCreateInfo *infos, const VkAllocationCallbacks *alloc, VkPipeline *pipelines)
+{
+   VkResult worst = VK_SUCCESS;
+   uint32_t k;
+   for (k = 0; k < count; k++)
+   {
+      VkGraphicsPipelineCreateInfo info = infos[k];
+      VkPipelineShaderStageCreateInfo stages[2];
+      VkResult r;
+      uint32_t i;
+      if (info.stageCount > 2)
+         rt_die("a graphics pipeline of more than a vertex and a fragment shader", info.stageCount, 0);
+      for (i = 0; i < info.stageCount; i++)
+      {
+         stages[i] = infos[k].pStages[i];
+         stages[i].module = rt_swapped(device, &infos[k].pStages[i], info.layout);
+         stages[i].pSpecializationInfo = NULL;
+      }
+      info.pStages = stages;
+      info.flags &= ~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+      r = rt_create_graphics(device, cache, 1, &info, alloc, &pipelines[k]);
+      for (i = 0; i < info.stageCount; i++)
+         rt_destroy_module(device, stages[i].module, NULL);
       if (r != VK_SUCCESS)
          worst = r;
    }
@@ -244,6 +286,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL rt_GetDeviceProcAddr(VkDevice de
       return (PFN_vkVoidFunction)rt_CreatePipelineLayout;
    if (!strcmp(name, "vkCreateComputePipelines"))
       return (PFN_vkVoidFunction)rt_CreateComputePipelines;
+   if (!strcmp(name, "vkCreateGraphicsPipelines"))
+      return (PFN_vkVoidFunction)rt_CreateGraphicsPipelines;
    return rt_next_gdpa ? rt_next_gdpa(device, name) : NULL;
 }
 
@@ -271,6 +315,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL rt_CreateDevice(VkPhysicalDevice gpu, cons
    rt_destroy_module = (PFN_vkDestroyShaderModule)rt_next_gdpa(*device, "vkDestroyShaderModule");
    rt_create_layout = (PFN_vkCreatePipelineLayout)rt_next_gdpa(*device, "vkCreatePipelineLayout");
    rt_create_compute = (PFN_vkCreateComputePipelines)rt_next_gdpa(*device, "vkCreateComputePipelines");
+   rt_create_graphics = (PFN_vkCreateGraphicsPipelines)rt_next_gdpa(*device, "vkCreateGraphicsPipelines");
    return VK_SUCCESS;
 }
 
@@ -299,7 +344,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL rt_GetInstanceProcAddr(VkInstanc
       return (PFN_vkVoidFunction)rt_CreateDevice;
    if (!strcmp(name, "vkGetDeviceProcAddr") || !strcmp(name, "vkCreateShaderModule")
          || !strcmp(name, "vkDestroyShaderModule") || !strcmp(name, "vkCreatePipelineLayout")
-         || !strcmp(name, "vkCreateComputePipelines"))
+         || !strcmp(name, "vkCreateComputePipelines") || !strcmp(name, "vkCreateGraphicsPipelines"))
       return rt_GetDeviceProcAddr(NULL, name);
    return rt_next_gipa ? rt_next_gipa(instance, name) : NULL;
 }

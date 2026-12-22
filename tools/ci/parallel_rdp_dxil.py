@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""parallel-RDP's compute shaders, translated to D3D12 DXIL, compute what
-the originals compute.
+"""parallel-RDP's shaders, translated to D3D12 DXIL, compute what the
+originals compute.
 
 A D3D12 renderer for parallel-RDP gives the device DXIL that spvg_dxil.c
 writes from the SPIR-V in the shader bank. tools/test_rdp_dxil.c shows the
 DXIL is well formed; this shows it means the same. Each ROM runs twice on
 Vulkan: as it is, and under tools/vk_dxil_roundtrip_layer.c, which sends
-every compute shader of every pipeline through spvg_dxil.c (specialization
+every shader of every pipeline (compute, and the video interface's vertex
+and fragment shaders) through spvg_dxil.c (specialization
 constants folded) and back to SPIR-V through dxil-spirv, the reader
 vkd3d-proton uses, before the driver sees it. The frames must be the same
 bytes.
@@ -16,9 +17,14 @@ subgroup operations, no small integer types): with the ubershader and
 with the pipelines specialized per draw state, and, on the ROMS in MORE,
 upscaled 2x with and without the super-sampled read-back (the upscaled
 domain's shaders) and with RDRAM copied to the device instead of shared
-with it (the write masks' shaders; D3D12 shares no host memory). The VI's
-vertex and fragment shaders are not translated and run as they are in
-both.
+with it (the write masks' shaders; D3D12 shares no host memory). Two
+ROMs made here from cube16 turn on what the others leave off in the VI.
+
+Not run: clear_write_mask (only where the device's copy of RDRAM cannot be
+mapped, which lavapipe's always can) and the VI's deinterlace shaders
+(the core never asks for them). The shaders outside the bank (the VI's
+folded scale pass, which downscaling uses, and a frontend upscaler's) are
+not translated yet: the layer stops at one.
 
 A run under the layer that translated nothing fails, as does a shader the
 translator refuses (the layer aborts). --modules N fails unless N modules
@@ -45,6 +51,13 @@ MORE_LANES = (("upscaled", {"PARALLEL_RDP_UBERSHADER": "1"}, ["parallel-n64-upsc
                ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-super-sampled-read-back=enabled"]),
               ("copied RDRAM", {"PARALLEL_RDP_UBERSHADER": "0", "PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0"}, []))
 MORE = ("zbuf16", "tlut16", "pal8", "alphacov")
+# cube16 with the divot filter, gamma and its dither on (VI_STATUS 0x1e for
+# 0x02): the VI's divot shader. And with each line shown twice as well
+# (VI_Y_SCALE 0x200 for 0x400): its other fetch and divot shaders, which
+# emulate what the VI fetches then.
+regress.DERIVED["cube16divot"] = ("cube16", (("3c08000035080002ac880000", "3c0800003508001eac880000"),))
+regress.DERIVED["cube16lines"] = ("cube16", (("3c08000035080002ac880000", "3c0800003508001eac880000"),
+                                             ("34080400ac880034", "34080200ac880034")))
 
 
 def run(args, rom, frames, out, env_extra, options):
@@ -96,7 +109,7 @@ def main():
                              "description": "compute shaders to DXIL and back"}}, f)
 
     cases = [(name, regress.fetch(args.roms, name), FRAMES, LANES + (MORE_LANES if name in MORE else ()))
-             for name in regress.ROMS]
+             for name in list(regress.ROMS) + ["cube16divot", "cube16lines"]]
     for spec in args.rom:
         path, _, frames = spec.partition(":")
         cases.append((os.path.splitext(os.path.basename(path))[0], path, int(frames or 300), LANES + MORE_LANES))

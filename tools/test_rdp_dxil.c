@@ -1,7 +1,8 @@
-/* parallel-RDP's compute shaders as D3D12 DXIL: every module of the
- * shader bank that a D3D12 renderer would use (compute, and written
- * without 8- and 16-bit storage or subgroup operations, which DXIL of
- * shader model 6.0 has none of) is translated by spvg_dxil.c and, where
+/* parallel-RDP's shaders as D3D12 DXIL: every module of the shader bank
+ * that a D3D12 renderer would use (the video interface's vertex and pixel
+ * shaders, and the compute shaders written without 8- and 16-bit storage
+ * or subgroup operations, which DXIL of shader model 6.0 has none of) is
+ * translated by spvg_dxil.c and, where
  * DX_CHECK_DXIL names a checker (tools/ci/dxil_check.sh: Microsoft's
  * validator, then dxil-spirv and spirv-val), checked by it.
  *
@@ -17,18 +18,15 @@
 #include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/spvg_dxil.h"
 
 /* A module's end: the next module's magic at an instruction's start. */
-static unsigned module_words(const uint32_t *w, unsigned left, int *compute, int *usable)
+static unsigned module_words(const uint32_t *w, unsigned left, int *usable)
 {
    unsigned at = 5;
-   *compute = 0;
    *usable = 1;
    while (at < left && w[at] != 0x07230203u)
    {
       const unsigned op = w[at] & 0xffffu, count = w[at] >> 16;
       if (!count)
          break;
-      if (op == 15 && w[at + 1] == 5)
-         *compute = 1;
       /* Capability: Shader and SampledBuffer are all DXIL can do here */
       if (op == 17 && w[at + 1] != 1 && w[at + 1] != 46)
          *usable = 0;
@@ -51,13 +49,13 @@ int main(void)
    (void)reflection_bank;
    while (at < total)
    {
-      int compute, usable;
-      const unsigned words = module_words(spirv_bank + at, total - at, &compute, &usable);
+      int usable;
+      const unsigned words = module_words(spirv_bank + at, total - at, &usable);
       modules++;
-      if (compute && usable)
+      if (usable)
       {
          unsigned opcode = 0;
-         if (spvg_dxil_from_spirv(scratch, spirv_bank + at, words, NULL, 0, &blob))
+         if (spvg_dxil_from_spirv(scratch, spirv_bank + at, words, NULL, 0, 0, &blob))
          {
             const int line = spvg_refused_at(scratch, &opcode);
             printf("FAIL module at %u (%u words): refused at line %d, opcode %u\n", at, words, line, opcode);

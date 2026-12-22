@@ -41,15 +41,18 @@ enum { SPVG_C_FLOAT = 0, SPVG_C_SINT, SPVG_C_UINT, SPVG_C_BOOL };
 /* storage classes, as SPIR-V numbers them */
 enum
 {
-   SPVG_SC_UNIFORM_CONSTANT = 0, SPVG_SC_INPUT = 1, SPVG_SC_UNIFORM = 2, SPVG_SC_WORKGROUP = 4,
+   SPVG_SC_UNIFORM_CONSTANT = 0, SPVG_SC_INPUT = 1, SPVG_SC_UNIFORM = 2, SPVG_SC_OUTPUT = 3, SPVG_SC_WORKGROUP = 4,
    SPVG_SC_FUNCTION = 7, SPVG_SC_PUSH_CONSTANT = 9, SPVG_SC_STORAGE_BUFFER = 12
 };
 /* what a variable is here */
 enum
 {
    SPVG_V_NONE = 0, SPVG_V_RAW_BUFFER, SPVG_V_CBUFFER, SPVG_V_LOCAL, SPVG_V_BUILTIN, SPVG_V_IMAGE,
-   SPVG_V_SHARED /* a word the thread group shares */
+   SPVG_V_SHARED, /* a word the thread group shares */
+   SPVG_V_INPUT   /* an element of a vertex or pixel shader's input signature */
 };
+/* what an output variable (a local until the function returns) is stored to */
+enum { SPVG_OUT_NONE = 0, SPVG_OUT_ELEMENT, SPVG_OUT_POSITION };
 
 typedef struct spvg_id
 {
@@ -63,15 +66,18 @@ typedef struct spvg_id
                         * pointer: its place in the pointer table */
    uint32_t n;         /* type: components, length or members */
    uint32_t scalars;   /* type: how many scalars it flattens to */
-   uint32_t b;         /* array: its stride; struct: its first member; image: dimension, and
-                        * sampled << 8 */
+   uint32_t b;         /* array: its stride; struct: its first member; image: dimension,
+                        * sampled << 8 and arrayed << 16; an id not yet defined: the
+                        * variable it is loaded from, plus one (read_head) */
 } spvg_id;
 
 typedef struct spvg_deco
 {
    uint16_t set, binding, builtin, spec;
    uint32_t stride;
-   uint8_t  flags;     /* 1 set, 2 binding, 4 builtin, 8 spec id, 16 buffer block */
+   uint8_t  flags;     /* 1 set, 2 binding, 4 builtin, 8 spec id, 16 buffer block, 32 a struct
+                        * whose first member is the position, 64 location */
+   uint8_t  location;
 } spvg_deco;
 
 typedef struct spvg_member
@@ -83,8 +89,12 @@ typedef struct spvg_var
 {
    uint32_t id, type;  /* the type it points to */
    uint8_t  what, shape, is_float;
+   uint8_t  output;    /* SPVG_OUT_* */
+   uint8_t  sampled;   /* a sampler reads it */
+   uint8_t  element;   /* its signature element */
    uint16_t builtin;
    dxil_ref handle;    /* a resource's handle; a local's array */
+   dxil_ref sampler;   /* a sampled image's sampler, where one reads it */
    unsigned array_type;
 } spvg_var;
 
@@ -100,6 +110,8 @@ typedef struct spvg_ctx
 {
    const uint32_t *w;
    unsigned n;
+   unsigned stage;               /* 0 vertex, 4 pixel, 5 compute */
+   unsigned flags;
    uint32_t bound;
    int      refused_at;
    unsigned refused_op;
@@ -452,6 +464,11 @@ static void read_head(spvg_ctx *c)
             e->kind = SPVG_K_LABEL;
             e->a = c->n_blocks++;
          }
+         /* which images a sampler reads: those get one declared */
+         else if (op == 61 && count >= 4 && id_of(c, w[3])->kind == SPVG_K_VAR)
+            id_of(c, w[2])->b = id_of(c, w[3])->a + 1;
+         else if ((op == 87 || op == 88) && count >= 5 && id_of(c, w[3])->b && id_of(c, w[3])->kind == SPVG_K_NONE)
+            c->vars[id_of(c, w[3])->b - 1].sampled = 1;
       }
       else switch (op)
       {
@@ -463,9 +480,10 @@ static void read_head(spvg_ctx *c)
             id_of(c, w[1])->kind = SPVG_K_IMPORT;
             c->glsl = w[1];
             break;
-         case 15: /* EntryPoint: a compute shader */
-            if (w[1] != 5)
+         case 15: /* EntryPoint: a vertex, pixel or compute shader */
+            if (w[1] != 0 && w[1] != 4 && w[1] != 5)
                SPVG_REFUSE(c);
+            c->stage = w[1];
             break;
          case 16:
             if (w[2] == 17 && count >= 6)
@@ -492,11 +510,18 @@ static void read_head(spvg_ctx *c)
                   case 1: d->spec = (uint16_t)w[3]; d->flags |= 8; break;
                   case 6: d->stride = w[3]; break;
                   case 3: d->flags |= 16; break;
+                  case 30: d->location = (uint8_t)w[3]; d->flags |= 64; break;
                   default: break;
                }
             }
             break;
-         case 72: /* MemberDecorate: Offset */
+         case 72: /* MemberDecorate: Offset; the position's place in gl_PerVertex */
+            if (w[3] == 11 && w[4] == 0 && w[1] < SPVG_MAX_IDS)
+            {
+               if (w[2] != 0)
+                  SPVG_REFUSE(c);
+               c->deco[w[1]].flags |= 32;
+            }
             if (w[3] == 35)
             {
                if (c->n_offsets >= SPVG_MAX_OFFSETS)
@@ -525,10 +550,10 @@ static void read_head(spvg_ctx *c)
             define_type(c, w[1], SPVG_T_VECTOR, type_of(c, w[2])->scalar, w[2], w[3], w[3]);
             break;
          case 25: /* Image: its sampled type, dimension, and whether it is sampled or stored to */
-            if (w[4] || w[5] || w[6]) /* depth, arrayed, multisampled */
+            if (w[4] || w[5] > 1 || w[6] || w[7] > 2) /* depth, multisampled */
                SPVG_REFUSE(c);
             define_type(c, w[1], SPVG_T_IMAGE, type_of(c, w[2])->scalar, w[2], 0, 0);
-            id_of(c, w[1])->b = w[3] | w[7] << 8;
+            id_of(c, w[1])->b = w[3] | w[7] << 8 | w[5] << 16;
             break;
          case 26: define_type(c, w[1], SPVG_T_SAMPLER, 0, 0, 0, 0); break;
          case 27:
@@ -711,26 +736,96 @@ static void declare_resources(spvg_ctx *c)
             break;
          case SPVG_SC_UNIFORM_CONSTANT:
          {
-            /* a texel buffer or a 2D image, of integers; sampled or stored to */
-            const unsigned dim = t->b & 0xffu, sampled = t->b >> 8;
+            /* a texel buffer, a 2D image or an array of them; sampled or
+             * stored to. Only an image a sampler reads has a sampler: at
+             * the image's register, of its own class. */
+            const unsigned dim = t->b & 0xffu, sampled = (t->b >> 8) & 0xffu, arrayed = t->b >> 16;
             if ((t->tkind != SPVG_T_IMAGE && t->tkind != SPVG_T_SAMPLED_IMAGE) || (dim != 1 && dim != 5)
-                  || (sampled != 1 && sampled != 2) || t->scalar == SPVG_C_FLOAT)
+                  || (sampled != 1 && sampled != 2) || (arrayed && (dim != 1 || sampled != 1))
+                  || (v->sampled && (t->tkind != SPVG_T_SAMPLED_IMAGE || dim != 1 || arrayed
+                        || t->scalar != SPVG_C_FLOAT)))
             {
                SPVG_REFUSE(c);
                break;
             }
             v->what = SPVG_V_IMAGE;
-            v->shape = (uint8_t)(dim == 5 ? 10 : 2);
+            v->shape = (uint8_t)(dim == 5 ? 10 : arrayed ? 7 : 2);
+            v->is_float = t->scalar == SPVG_C_FLOAT;
             cls = sampled == 1 ? DXIL_CLASS_SRV : DXIL_CLASS_UAV;
             range = dxil_resource_add(m, cls, d->set, d->binding, v->shape,
-                  t->scalar == SPVG_C_SINT ? DXIL_COMP_I32 : DXIL_COMP_U32, 0);
+                  t->scalar == SPVG_C_FLOAT ? DXIL_COMP_F32 : t->scalar == SPVG_C_SINT ? DXIL_COMP_I32 : DXIL_COMP_U32, 0);
+            if (v->sampled)
+            {
+               dxil_ref args[5];
+               args[0] = dxil_i32(m, DXIL_OP_CREATE_HANDLE);
+               args[1] = dxil_i8(m, DXIL_CLASS_SAMPLER);
+               args[2] = dxil_i32(m, (int32_t)dxil_resource_add(m, DXIL_CLASS_SAMPLER, d->set, d->binding, 0, 0, 0));
+               args[3] = dxil_i32(m, (int32_t)d->binding);
+               args[4] = dxil_i1(m, 0);
+               v->sampler = dxil_call(m, DXIL_FN_CREATE_HANDLE, args, 5);
+            }
             break;
          }
          case SPVG_SC_INPUT:
+            if (c->stage != 5)
+            {
+               /* An element of the input signature. The position is row
+                * 0 and location L row 1 + L in a vertex shader's outputs
+                * and a pixel shader's inputs alike, so any two link. */
+               v->what = SPVG_V_INPUT;
+               v->is_float = t->scalar == SPVG_C_FLOAT;
+               if ((d->flags & 4) && d->builtin == 42 && c->stage == 0 && t->scalars == 1) /* VertexIndex */
+                  v->element = (uint8_t)dxil_signature(m, 0, "SV_VertexID", 0, DXIL_SEM_VERTEX_ID, DXIL_COMP_U32,
+                        DXIL_INTERP_NONE, 1, 0);
+               else if ((d->flags & 4) && d->builtin == 15 && c->stage == 4 && t->scalars == 4) /* FragCoord */
+                  v->element = (uint8_t)dxil_signature(m, 0, "SV_Position", 0, DXIL_SEM_POSITION, DXIL_COMP_F32,
+                        DXIL_INTERP_NOPERSPECTIVE, 4, 0);
+               else if ((d->flags & 64) && c->stage == 4 && t->scalar == SPVG_C_FLOAT && t->scalars <= 4
+                     && (t->tkind == SPVG_T_FLOAT || t->tkind == SPVG_T_VECTOR))
+                  v->element = (uint8_t)dxil_signature(m, 0, "TEXCOORD", d->location, DXIL_SEM_ARBITRARY, DXIL_COMP_F32,
+                        DXIL_INTERP_LINEAR, t->scalars, 1 + (int)d->location);
+               else
+                  SPVG_REFUSE(c);
+               continue;
+            }
             if (!(d->flags & 4))
                SPVG_REFUSE(c);
             v->what = SPVG_V_BUILTIN;
             v->builtin = d->builtin;
+            continue;
+         case SPVG_SC_OUTPUT:
+            /* a local, as it is read as well as written; its scalars go
+             * to the output signature where the function returns */
+            if (c->stage == 5)
+            {
+               SPVG_REFUSE(c);
+               continue;
+            }
+            v->what = SPVG_V_LOCAL;
+            v->array_type = dxil_array_type(m, DXIL_T_I32, t->scalars);
+            v->handle = dxil_alloca(m, v->array_type);
+            v->is_float = t->scalar == SPVG_C_FLOAT;
+            if (c->stage == 0 && t->tkind == SPVG_T_STRUCT && v->type < SPVG_MAX_IDS && (c->deco[v->type].flags & 32)
+                  && t->scalars >= 4)
+            {
+               v->output = SPVG_OUT_POSITION;
+               v->element = (uint8_t)dxil_signature(m, 1, "SV_Position", 0, DXIL_SEM_POSITION, DXIL_COMP_F32,
+                     DXIL_INTERP_NOPERSPECTIVE, 4, 0);
+            }
+            else if ((d->flags & 64) && t->scalars <= 4 && (t->tkind == SPVG_T_VECTOR || t->scalars == 1)
+                  && t->tkind != SPVG_T_STRUCT && t->tkind != SPVG_T_ARRAY && (c->stage == 4 || v->is_float))
+            {
+               v->output = SPVG_OUT_ELEMENT;
+               if (c->stage == 4)
+                  v->element = (uint8_t)dxil_signature(m, 1, "SV_Target", d->location, DXIL_SEM_TARGET,
+                        v->is_float ? DXIL_COMP_F32 : t->scalar == SPVG_C_SINT ? DXIL_COMP_I32 : DXIL_COMP_U32,
+                        DXIL_INTERP_NONE, t->scalars, (int)d->location);
+               else
+                  v->element = (uint8_t)dxil_signature(m, 1, "TEXCOORD", d->location, DXIL_SEM_ARBITRARY, DXIL_COMP_F32,
+                        DXIL_INTERP_LINEAR, t->scalars, 1 + (int)d->location);
+            }
+            else
+               SPVG_REFUSE(c);
             continue;
          case SPVG_SC_WORKGROUP:
             /* memory the thread group shares: a word of it */
@@ -922,11 +1017,57 @@ static void load(spvg_ctx *c, const spvg_ptr *p, unsigned count, uint32_t out)
          case SPVG_V_SHARED:
             c->pool[out + k] = from_bits(c, dxil_load(m, v->handle, DXIL_T_I32), scalar_at(c, p->type, k, NULL));
             break;
+         case SPVG_V_INPUT:
+         {
+            dxil_ref in[5];
+            if (p->has_dynamic)
+            {
+               SPVG_REFUSE(c);
+               return;
+            }
+            in[0] = dxil_i32(m, DXIL_OP_LOAD_INPUT);
+            in[1] = dxil_i32(m, v->element);
+            in[2] = dxil_i32(m, 0);
+            in[3] = dxil_i8(m, (int)(p->offset + k));
+            in[4] = dxil_undef(m, DXIL_T_I32);
+            c->pool[out + k] = dxil_call(m, v->is_float ? DXIL_FN_LOAD_INPUT_F : DXIL_FN_LOAD_INPUT_I, in, 5);
+            break;
+         }
          default:
             SPVG_REFUSE(c);
             return;
       }
       k += run;
+   }
+}
+
+/* Where the function returns: what the output variables hold, to the
+ * output signature. */
+static void store_outputs(spvg_ctx *c)
+{
+   dxil_module *m = SPVG_MODULE(c);
+   unsigned i, k;
+   for (i = 0; i < c->n_vars && SPVG_OK(c); i++)
+   {
+      const spvg_var *v = &c->vars[i];
+      const unsigned n = v->output == SPVG_OUT_POSITION ? 4 : v->output ? type_of(c, v->type)->scalars : 0;
+      for (k = 0; k < n; k++)
+      {
+         dxil_ref args[5];
+         dxil_ref x = dxil_load(m, dxil_element(m, v->array_type, v->handle, dxil_i32(m, (int32_t)k)), DXIL_T_I32);
+         if (v->is_float || v->output == SPVG_OUT_POSITION)
+            x = dxil_cast(m, DXIL_BITCAST, x, DXIL_T_FLOAT);
+         /* D3D's clip space has y up */
+         if (v->output == SPVG_OUT_POSITION && k == 1 && !(c->flags & SPVG_KEEP_CLIP_Y))
+            x = dxil_binop(m, DXIL_SUB, dxil_f32(m, 0x80000000u), x);
+         args[0] = dxil_i32(m, DXIL_OP_STORE_OUTPUT);
+         args[1] = dxil_i32(m, v->element);
+         args[2] = dxil_i32(m, 0);
+         args[3] = dxil_i8(m, (int)k);
+         args[4] = x;
+         dxil_call(m, v->is_float || v->output == SPVG_OUT_POSITION ? DXIL_FN_STORE_OUTPUT_F : DXIL_FN_STORE_OUTPUT_I,
+               args, 5);
+      }
    }
 }
 
@@ -1115,6 +1256,10 @@ static void ext_inst(spvg_ctx *c, const uint32_t *w, unsigned count)
       dxil_ref r;
       switch (w[4])
       {
+         case 50: /* Fma: not fused, as "a * b + c" is not required to be */
+            r = dxil_binop(m, DXIL_ADD | DXIL_FAST, dxil_binop(m, DXIL_MUL | DXIL_FAST, a, operand(c, w[6], k)),
+                  operand(c, w[7], k));
+            break;
          case 5: /* SAbs */
             r = dxil_select(m, dxil_cmp(m, DXIL_ICMP_SLT, a, dxil_i32(m, 0)), dxil_binop(m, DXIL_SUB, dxil_i32(m, 0), a), a);
             break;
@@ -1259,14 +1404,54 @@ static void instruction(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned co
          }
          else
          {
+            /* image operands: a level, then a constant offset */
+            const unsigned mask = count >= 6 ? w[5] : 0;
+            const uint32_t offset = (mask & 8) ? w[(mask & 2) ? 7 : 6] : 0;
+            if ((mask & ~10u) || count < ((mask & 2) ? 7u : 6u) + ((mask & 8) ? 1u : 0u) - (mask ? 0u : 1u))
+            {
+               SPVG_REFUSE(c);
+               return;
+            }
             args[0] = dxil_i32(m, DXIL_OP_TEXTURE_LOAD);
             args[1] = handle;
-            args[2] = count >= 7 && (w[5] & 2) ? val(c, w[6], 0) : dxil_i32(m, 0);
+            args[2] = (mask & 2) ? val(c, w[6], 0) : dxil_i32(m, 0);
             args[3] = val(c, w[4], 0);
             args[4] = val(c, w[4], 1);
-            args[5] = args[6] = args[7] = args[8] = dxil_undef(m, DXIL_T_I32);
-            got = dxil_call(m, DXIL_FN_TEXTURE_LOAD_I, args, 9);
+            if (offset)
+            {
+               args[3] = dxil_binop(m, DXIL_ADD, args[3], val(c, offset, 0));
+               args[4] = dxil_binop(m, DXIL_ADD, args[4], val(c, offset, 1));
+            }
+            args[5] = v->shape == 7 ? val(c, w[4], 2) : dxil_undef(m, DXIL_T_I32);
+            args[6] = args[7] = args[8] = dxil_undef(m, DXIL_T_I32);
+            got = dxil_call(m, v->is_float ? DXIL_FN_TEXTURE_LOAD_F : DXIL_FN_TEXTURE_LOAD_I, args, 9);
          }
+         n = type_of(c, w[1])->scalars;
+         for (k = 0; k < n; k++)
+            c->pool[out + k] = dxil_extract(m, got, k);
+         return;
+      }
+      case 88: /* ImageSampleExplicitLod: a level */
+      {
+         const spvg_var *v;
+         dxil_ref args[11], got;
+         const dxil_ref handle = image_handle(c, w[3], &v);
+         out = result(c, w[1], w[2]);
+         if (!SPVG_OK(c) || !v->sampled || count != 7 || w[5] != 2)
+         {
+            SPVG_REFUSE(c);
+            return;
+         }
+         args[0] = dxil_i32(m, DXIL_OP_SAMPLE_LEVEL);
+         args[1] = handle;
+         args[2] = v->sampler;
+         args[3] = val(c, w[4], 0);
+         args[4] = val(c, w[4], 1);
+         args[5] = args[6] = dxil_undef(m, DXIL_T_FLOAT);
+         args[7] = args[8] = dxil_i32(m, 0);
+         args[9] = dxil_undef(m, DXIL_T_I32);
+         args[10] = val(c, w[6], 0);
+         got = dxil_call(m, DXIL_FN_SAMPLE_LEVEL, args, 11);
          n = type_of(c, w[1])->scalars;
          for (k = 0; k < n; k++)
             c->pool[out + k] = dxil_extract(m, got, k);
@@ -1366,8 +1551,23 @@ static void instruction(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned co
          return;
       }
       case 253:
+         store_outputs(c);
          dxil_ret(m);
          return;
+      case 252: /* Kill */
+      {
+         dxil_ref args[2];
+         if (c->stage != 4)
+         {
+            SPVG_REFUSE(c);
+            return;
+         }
+         args[0] = dxil_i32(m, DXIL_OP_DISCARD);
+         args[1] = dxil_i1(m, 1);
+         dxil_call(m, DXIL_FN_DISCARD, args, 2);
+         dxil_ret(m);
+         return;
+      }
       case 255:
          dxil_unreachable(m);
          return;
@@ -1585,7 +1785,7 @@ static void instruction(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned co
 }
 
 int spvg_dxil_from_spirv(void *scratch, const uint32_t *words, unsigned count,
-      const spvg_spec *specs, unsigned n_specs, dx_blob *out)
+      const spvg_spec *specs, unsigned n_specs, unsigned flags, dx_blob *out)
 {
    spvg_ctx *c = (spvg_ctx*)scratch;
    dxil_module *m = SPVG_MODULE(c);
@@ -1596,6 +1796,8 @@ int spvg_dxil_from_spirv(void *scratch, const uint32_t *words, unsigned count,
    c->n = count;
    c->specs = specs;
    c->n_specs = n_specs;
+   c->flags = flags;
+   c->stage = 5;
    if (count < 6 || words[0] != 0x07230203u || words[3] > SPVG_MAX_IDS)
    {
       SPVG_REFUSE(c);
@@ -1609,7 +1811,7 @@ int spvg_dxil_from_spirv(void *scratch, const uint32_t *words, unsigned count,
    read_head(c);
    if (!SPVG_OK(c))
       return -1;
-   dxil_begin(m, 5);
+   dxil_begin(m, (int)c->stage);
    if (c->group_size_id)
    {
       const spvg_id *e = id_of(c, c->group_size_id);
@@ -1618,7 +1820,8 @@ int spvg_dxil_from_spirv(void *scratch, const uint32_t *words, unsigned count,
       else
          memcpy(c->local_size, &c->pool[e->a], sizeof(c->local_size));
    }
-   dxil_thread_group(m, c->local_size[0], c->local_size[1], c->local_size[2]);
+   if (c->stage == 5)
+      dxil_thread_group(m, c->local_size[0], c->local_size[1], c->local_size[2]);
    declare_resources(c);
 
    for (at = c->code_begin; at < c->code_end && SPVG_OK(c); at += c->w[at] >> 16)

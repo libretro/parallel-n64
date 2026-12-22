@@ -2,8 +2,9 @@
 #define SPVG_DXIL_H
 
 /* SPIR-V as a compiler writes it (glslang, through spirv-opt), translated
- * to a D3D12 DXIL container: what parallel-RDP's compute shaders are. No
- * HLSL and no compiler: dxil_writer.c writes the container. C89.
+ * to a D3D12 DXIL container: what parallel-RDP's shaders are, the compute
+ * ones and the video interface's vertex and pixel shaders. No HLSL and no
+ * compiler: dxil_writer.c writes the container. C89.
  *
  * spv_dxil.c translates the little that vk_spirv.c writes; this takes a
  * module of one function in SSA form with any structured control flow
@@ -18,8 +19,15 @@
  * Bindings: a resource at descriptor set S, binding B is register B of
  * its class in register space S: a storage buffer a raw buffer UAV (u), a
  * uniform buffer a cbuffer (b), a sampled image or texel buffer an SRV
- * (t), a storage image a UAV (u). The push constant block is cbuffer b0
- * of space SPVG_PUSH_SPACE. */
+ * (t), a storage image a UAV (u). An image a sampler reads also has a
+ * sampler (s) at its register. The push constant block is cbuffer b0 of
+ * space SPVG_PUSH_SPACE.
+ *
+ * Signatures: the position (gl_Position out of a vertex shader,
+ * gl_FragCoord into a pixel shader) is SV_Position in row 0, and location
+ * L between the two is TEXCOORD L in row 1 + L, so any vertex shader links
+ * with any pixel shader that reads no more than it writes. gl_VertexIndex
+ * is SV_VertexID; a pixel shader's location L is SV_Target L. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -42,10 +50,15 @@ typedef struct spvg_spec
 /* Bytes of scratch a translation needs: allocated once by the caller. */
 size_t spvg_scratch_size(void);
 
+/* A vertex shader's position keeps Vulkan's clip space (y down), where
+ * D3D's has y up: for what goes back to Vulkan (the tests). */
+#define SPVG_KEEP_CLIP_Y 1u
+
 /* 0 on success, the container in @out (grown as needed, kept for reuse).
- * @specs: the specialization constants that do not keep their defaults. */
+ * @specs: the specialization constants that do not keep their defaults.
+ * @flags: SPVG_*. */
 int spvg_dxil_from_spirv(void *scratch, const uint32_t *words, unsigned count,
-      const spvg_spec *specs, unsigned n_specs, dx_blob *out);
+      const spvg_spec *specs, unsigned n_specs, unsigned flags, dx_blob *out);
 
 /* For the tests: the line of spvg_dxil.c that refused the last module
  * given @scratch, and the SPIR-V opcode it was at (0: none). */

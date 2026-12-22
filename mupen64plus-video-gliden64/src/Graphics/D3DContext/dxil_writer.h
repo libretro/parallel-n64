@@ -102,7 +102,7 @@ enum
 };
 
 /* signature elements: semantic kinds, component types, interpolation */
-enum { DXIL_SEM_ARBITRARY = 0, DXIL_SEM_POSITION = 3, DXIL_SEM_CLIP_DISTANCE = 6, DXIL_SEM_TARGET = 16, DXIL_SEM_DEPTH = 17 };
+enum { DXIL_SEM_ARBITRARY = 0, DXIL_SEM_VERTEX_ID = 1, DXIL_SEM_POSITION = 3, DXIL_SEM_CLIP_DISTANCE = 6, DXIL_SEM_TARGET = 16, DXIL_SEM_DEPTH = 17 };
 enum { DXIL_COMP_I32 = 4, DXIL_COMP_U32 = 5, DXIL_COMP_F32 = 9 };
 enum { DXIL_INTERP_NONE = 0, DXIL_INTERP_CONSTANT = 1, DXIL_INTERP_LINEAR = 2, DXIL_INTERP_NOPERSPECTIVE = 4 };
 
@@ -126,7 +126,8 @@ unsigned dxil_sampler(dxil_module *m, unsigned reg);
 unsigned dxil_srv_raw(dxil_module *m, unsigned reg);
 unsigned dxil_uav_raw(dxil_module *m, unsigned reg);
 /* Any resource, in a register space: @shape 2 a 2D texture, 3 a
- * multisampled one, 10 a typed buffer, 11 a raw one (no @comp_type);
+ * multisampled one, 7 an array of 2D ones, 10 a typed buffer, 11 a raw
+ * one (no @comp_type);
  * @bytes a cbuffer's size. */
 unsigned dxil_resource_add(dxil_module *m, unsigned resource_class, unsigned space, unsigned reg,
       unsigned shape, unsigned comp_type, unsigned bytes);
