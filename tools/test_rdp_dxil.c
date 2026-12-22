@@ -17,6 +17,7 @@
 
 #include "../mupen64plus-video-paraLLEl/parallel-rdp/parallel-rdp/shaders/slangmosh.h"
 #include "../mupen64plus-video-paraLLEl/parallel-rdp/parallel-rdp/upscaler_shaders.h"
+#include "../mupen64plus-video-paraLLEl/parallel-rdp/d3d12/vk_on_d3d12_shaders.h"
 #include "../mupen64plus-video-gliden64/src/Graphics/D3DContext/spvg_dxil.h"
 
 /* A module's end: the next module's magic at an instruction's start. */
@@ -100,10 +101,13 @@ int main(void)
    one(upscaler_motion_vert, (unsigned)(sizeof(upscaler_motion_vert) / 4), "upscaler_motion.vert", 0);
    one(upscaler_motion_frag, (unsigned)(sizeof(upscaler_motion_frag) / 4), "upscaler_motion.frag", 0);
    one(vi_scale_fold_frag, (unsigned)(sizeof(vi_scale_fold_frag) / 4), "vi_scale_fold.frag", 0);
+   /* what vk_on_d3d12.c draws vkCmdBlitImage with */
+   one(vkd12_blit_vert, (unsigned)(sizeof(vkd12_blit_vert) / 4), "blit.vert", 0);
+   one(vkd12_blit_frag, (unsigned)(sizeof(vkd12_blit_frag) / 4), "blit.frag", 0);
    remove("rdp_check.dxil");
    dx_blob_free(&blob);
    free(scratch);
-   printf("rdp dxil: %u modules in the bank and 4 outside it, %u translated (%s), %u failed\n", modules, translated,
+   printf("rdp dxil: %u modules in the bank and 6 outside it, %u translated (%s), %u failed\n", modules, translated,
          getenv("DX_CHECK_DXIL") ? "checked" : "not checked", failures);
    return failures != 0;
 }

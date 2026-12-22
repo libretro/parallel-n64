@@ -22,6 +22,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include "video_interface.h"
 #include "pipeline_record.h"
@@ -330,6 +331,9 @@ void rdp_vi_set_shader_bank(rdp_vi_t *vi, const rdp_shader_bank_t *bank)
 	layout.spec_constant_mask = (1u << 1) | (1u << 2);
 	vi->vi_scale_fold = granite_program_cache_shader(&vi->device->program_cache, vi_scale_fold_frag,
 			sizeof(vi_scale_fold_frag), &layout);
+	/* tools/ci: the downscale and the deinterlace as passes of their own,
+	 * which is what a frame the fold does not take still gets */
+	vi->fold_disabled = getenv("PARALLEL_RDP_TEST_NO_FOLD") != NULL;
 
 	target_info(&info, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT);
 	info.initial_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

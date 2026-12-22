@@ -11,9 +11,8 @@
  * to DXIL when it is created (spvg_dxil.c), its specialization constants
  * folded. No HLSL, no shader compiler.
  *
- * Not here: a scaled copy between images (vkCmdBlitImage: D3D12 has
- * none), a depth image cleared outside a render pass, timeline
- * semaphores and push descriptors. The device reports two extensions,
+ * Not here: a depth image cleared outside a render pass (the renderer
+ * clears none), timeline semaphores and push descriptors. The device reports two extensions,
  * VK_EXT_pipeline_creation_cache_control and, with ID3D12Device3,
  * VK_EXT_external_memory_host, so the renderer takes the paths that need
  * none of the others.
@@ -32,6 +31,12 @@
  * given to vkCreatePipelineCache is lent until vkDestroyPipelineCache,
  * which Vulkan does not ask; vkGetPipelineCacheData gives 0 bytes when
  * there is nothing to add to it.
+ *
+ * vkCmdBlitImage, which D3D12 has no call for, is drawn: a triangle over
+ * the destination's rectangle that samples the source's, with shaders
+ * of its own (blit.vert, blit.frag, as SPIR-V in vk_on_d3d12_shaders.h
+ * and translated like any other). An image that can be copied to can
+ * therefore be drawn to. Colour images of one layer as the source.
  *
  * How Vulkan's objects are D3D12's:
  *  - VkDeviceMemory is a heap. Memory type 0 is the device's (a default

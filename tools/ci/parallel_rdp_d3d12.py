@@ -17,7 +17,10 @@ the one kind of device and copied and read back through a ring on the
 other, as where the import is refused), under a frontend that
 names its driver and refuses to switch (RetroArch with driver switching
 off), under interface version 1 (the frame handed over with no fence),
-upscaled 2x with and without the super-sampled read-back, and downscaled.
+upscaled 2x with and without the super-sampled read-back, and downscaled:
+by the scale pass itself, and by passes of their own as a frame the scale
+pass does not take is (PARALLEL_RDP_TEST_NO_FOLD), which are scaled copies
+between images, drawn on D3D12, which has no such copy.
 A line of "[parallel-RDP on D3D12]" in a run's output is a call or a
 shader the D3D12 side refused: it fails the run.
 
@@ -53,8 +56,12 @@ MORE_LANES = (("RDRAM not imported, shared memory",
               ("upscaled, super-sampled read-back", {},
                ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-super-sampled-read-back=enabled"]),
               ("downscaled", {}, ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-downscaling=1/2"]),
+              ("downscaled by passes of their own", {"PARALLEL_RDP_TEST_NO_FOLD": "1"},
+               ["parallel-n64-upscaling=4x", "parallel-n64-parallel-rdp-downscaling=1/4"]),
               ("from its pipeline cache", {"PARALLEL_RDP_TEST_PIPELINE_COUNTS": "1"}, []))
 CACHED = "from its pipeline cache"
+# what a lane sets for the renderer itself, on Vulkan as on D3D12
+BOTH = ("PARALLEL_RDP_TEST_NO_FOLD",)
 SESSIONS = 8
 COUNTS = re.compile(r"pipelines on D3D12: (\d+) shaders translated, (\d+) pipelines compiled, (\d+) out of the pipeline cache")
 CACHE_FILE = os.path.join("ParallelN64", "parallel_rdp_d3d12.cache")
@@ -146,7 +153,8 @@ def main():
             name, rom, frames, lane, lane_env, options = case
             tag = "%s, %s" % (name, lane)
             base = os.path.join(tmp, name, lane.replace(" ", "_").replace(",", ""))
-            vulkan, err = run(a, a.vk, rom, frames, os.path.join(base, "vk"), {}, options)
+            vulkan, err = run(a, a.vk, rom, frames, os.path.join(base, "vk"),
+                              {k: v for k, v in lane_env.items() if k in BOTH}, options)
             if err:
                 return "FAIL %s: on Vulkan: %s" % (tag, err)
             d3d12, err = run(a, a.d3d, rom, frames, os.path.join(base, "d3d12"), lane_env, options)

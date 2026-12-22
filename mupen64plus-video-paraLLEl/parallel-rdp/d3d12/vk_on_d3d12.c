@@ -14,6 +14,7 @@
 #include <retro_atomic.h>
 
 #include "vk_on_d3d12.h"
+#include "vk_on_d3d12_shaders.h"
 #include "spvg_dxil.h"
 
 /* ---- capacity: fixed when the device is opened ---- */
@@ -35,6 +36,8 @@
 #define VKD12_MAX_VERTEX_BUFFERS 4
 #define VKD12_CACHE_NEW          8192       /* pipelines a session adds to the pipeline cache */
 #define VKD12_CACHE_MAX_BYTES    (128u << 20) /* past this the cache starts over */
+#define VKD12_BLIT_PIPELINES      8          /* target formats and filters blits are drawn with */
+#define VKD12_BLIT_VIEWS         64         /* blits whose lists have not run yet */
 #define VKD12_CACHE_LIBRARIES    2          /* threads that load one pipeline of the cache's at once */
 
 /* (an image is a committed resource: its memory type has no heap, and a
@@ -308,6 +311,16 @@ struct vkd12_device
    /* for the tests: shaders translated, pipelines compiled, pipelines
     * out of the pipeline cache */
    retro_atomic_int_t counts[3];
+   /* what vkCmdBlitImage is drawn with */
+   struct
+   {
+      vkd12_shader_module vertex, pixel;
+      ID3D12RootSignature *root[2];   /* nearest, linear */
+      struct { DXGI_FORMAT format; int linear; ID3D12PipelineState *state; } pipelines[VKD12_BLIT_PIPELINES];
+      unsigned n_pipelines;
+      uint32_t views, next_view;      /* a ring of the heap's descriptors */
+      struct vkd12_pipeline_cache *cache; /* the pipeline cache there is, or NULL */
+   } blit;
 };
 
 #define VKD12_PTR(type, handle) ((type*)(uintptr_t)(handle))
@@ -751,7 +764,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_BindImageMemory(VkDevice device, VkI
    desc.MipLevels = (UINT16)i->levels;
    desc.Format = i->made_as;
    desc.SampleDesc.Count = 1;
-   if (i->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+   /* (what a blit copies to is drawn to) */
+   if ((i->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || ((i->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) && !i->is_depth))
       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
    if (i->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
@@ -1282,6 +1296,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineLayout(VkDevice device
 
 /* ---- pipelines ---- */
 
+static ID3D12PipelineState *vkd12_blit_pipeline(vkd12_device *d, DXGI_FORMAT format, int linear);
+
 /* The pipeline cache: what a session's pipelines are made from without
  * a shader translated or compiled again. Its data, which the caller keeps
  * in a file, is
@@ -1394,11 +1410,13 @@ static void vkd12_cache_name(uint64_t name, WCHAR text[17])
 static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyPipelineCache(VkDevice device, VkPipelineCache cache, const VkAllocationCallbacks *alloc)
 {
    vkd12_pipeline_cache *c = VKD12_PTR(vkd12_pipeline_cache, cache);
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
    int i;
-   (void)device;
    (void)alloc;
    if (!c)
       return;
+   if (d->blit.cache == c)
+      d->blit.cache = NULL;
    if (c->fresh)
    {
       int n = retro_atomic_load_acquire_int(&c->n_fresh);
@@ -1499,6 +1517,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineCache(VkDevice device,
          retro_atomic_int_init(&c->name_taken[i], 0);
    }
    *cache = VKD12_HANDLE(VkPipelineCache, c);
+   /* the blit the renderer makes (the video interface's downscale), now
+    * and not when a frame first needs it */
+   d->blit.cache = c;
+   vkd12_blit_pipeline(d, DXGI_FORMAT_R8G8B8A8_UNORM, 1);
    return VK_SUCCESS;
 }
 
@@ -3191,22 +3213,232 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_CmdClearDepthStencilImage(VkCommandBuffe
    (void)value;
    (void)count;
    (void)ranges;
-   vkd12_refuse(VKD12_PTR(vkd12_command_buffer, buffer)->dev, "a depth image cleared outside a render pass: not here yet");
+   vkd12_refuse(VKD12_PTR(vkd12_command_buffer, buffer)->dev, "a depth image cleared outside a render pass, which the renderer has no use for");
+}
+
+/* ---- vkCmdBlitImage: D3D12 has no scaled copy, so one is drawn ---- */
+
+/* The root signature a blit draws with: the source's rectangle (blit.vert's
+ * push constants, as spvg_dxil.c declares them), the source, and the
+ * sampler of its filter. */
+static ID3D12RootSignature *vkd12_blit_root(vkd12_device *d, int linear)
+{
+   typedef HRESULT (WINAPI *serialize_fn)(const D3D12_ROOT_SIGNATURE_DESC*, D3D_ROOT_SIGNATURE_VERSION, ID3D10Blob**, ID3D10Blob**);
+   D3D12_ROOT_PARAMETER params[2];
+   D3D12_DESCRIPTOR_RANGE range;
+   D3D12_STATIC_SAMPLER_DESC sampler;
+   D3D12_ROOT_SIGNATURE_DESC desc;
+   ID3D10Blob *blob = NULL, *errors = NULL;
+   serialize_fn serialize;
+   if (d->blit.root[linear])
+      return d->blit.root[linear];
+   memset(params, 0, sizeof(params));
+   params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+   params[0].Constants.ShaderRegister = 0;
+   params[0].Constants.RegisterSpace = SPVG_PUSH_SPACE;
+   params[0].Constants.Num32BitValues = 4;
+   params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   memset(&range, 0, sizeof(range));
+   range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+   range.NumDescriptors = 1;
+   params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+   params[1].DescriptorTable.NumDescriptorRanges = 1;
+   params[1].DescriptorTable.pDescriptorRanges = &range;
+   params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+   memset(&sampler, 0, sizeof(sampler));
+   sampler.Filter = linear ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_POINT;
+   sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+   sampler.MaxAnisotropy = 1;
+   sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+   sampler.MaxLOD = D3D12_FLOAT32_MAX;
+   sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+   memset(&desc, 0, sizeof(desc));
+   desc.NumParameters = 2;
+   desc.pParameters = params;
+   desc.NumStaticSamplers = 1;
+   desc.pStaticSamplers = &sampler;
+   serialize = (serialize_fn)(vkd12_method)GetProcAddress(d->d3d12, "D3D12SerializeRootSignature");
+   if (!serialize || FAILED(serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors))
+         || FAILED(ID3D12Device_CreateRootSignature(d->dev, 0, ID3D10Blob_GetBufferPointer(blob),
+               ID3D10Blob_GetBufferSize(blob), &vkd12_iid_root_signature, (void**)&d->blit.root[linear])))
+      d->blit.root[linear] = NULL;
+   vkd12_release(blob);
+   vkd12_release(errors);
+   return d->blit.root[linear];
+}
+
+/* The pipeline that draws a blit to a target of @format: out of the
+ * pipeline cache where an earlier session left it. The one the renderer
+ * uses is made when the pipeline cache is, not at the first blit. */
+static ID3D12PipelineState *vkd12_blit_pipeline(vkd12_device *d, DXGI_FORMAT format, int linear)
+{
+   vkd12_pipeline_cache *c = d->blit.cache;
+   D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
+   VkPipelineShaderStageCreateInfo stage;
+   vkd12_code vertex, pixel;
+   ID3D12PipelineState *state = NULL;
+   uint64_t name;
+   unsigned i;
+   for (i = 0; i < d->blit.n_pipelines; i++)
+      if (d->blit.pipelines[i].format == format && d->blit.pipelines[i].linear == linear)
+         return d->blit.pipelines[i].state;
+   if (d->blit.n_pipelines == VKD12_BLIT_PIPELINES || !vkd12_blit_root(d, linear))
+      return NULL;
+   memset(&vertex, 0, sizeof(vertex));
+   memset(&pixel, 0, sizeof(pixel));
+   memset(&stage, 0, sizeof(stage));
+   stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+   stage.module = VKD12_HANDLE(VkShaderModule, &d->blit.vertex);
+   if (vkd12_code_get(d, c, &stage, 0, &vertex))
+      return NULL;
+   stage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+   stage.module = VKD12_HANDLE(VkShaderModule, &d->blit.pixel);
+   if (vkd12_code_get(d, c, &stage, 0, &pixel))
+   {
+      vkd12_code_done(&vertex);
+      return NULL;
+   }
+   memset(&desc, 0, sizeof(desc));
+   desc.SampleMask = 0xffffffffu;
+   desc.SampleDesc.Count = 1;
+   desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+   desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+   desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+   desc.RasterizerState.DepthClipEnable = TRUE;
+   desc.NumRenderTargets = 1;
+   desc.RTVFormats[0] = format;
+   desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+   name = vkd12_key_bytes(vkd12_key_seed(), &desc, sizeof(desc));
+   name = vkd12_key_word(vkd12_key_join(vkd12_key_join(name, vertex.key), pixel.key), 0x626c6974u + (uint32_t)linear);
+   desc.pRootSignature = d->blit.root[linear];
+   desc.VS.pShaderBytecode = vertex.data;
+   desc.VS.BytecodeLength = vertex.size;
+   desc.PS.pShaderBytecode = pixel.data;
+   desc.PS.BytecodeLength = pixel.size;
+   state = vkd12_cache_load(c, name, &desc, 0);
+   if (!state)
+   {
+      if (FAILED(ID3D12Device_CreateGraphicsPipelineState(d->dev, &desc, &vkd12_iid_pipeline_state, (void**)&state)))
+         state = NULL;
+      else
+         vkd12_cache_store(c, name, state);
+   }
+   vkd12_code_done(&vertex);
+   vkd12_code_done(&pixel);
+   if (state)
+   {
+      d->blit.pipelines[d->blit.n_pipelines].format = format;
+      d->blit.pipelines[d->blit.n_pipelines].linear = linear;
+      d->blit.pipelines[d->blit.n_pipelines++].state = state;
+   }
+   return state;
 }
 
 static VKAPI_ATTR void VKAPI_CALL vkd12_CmdBlitImage(VkCommandBuffer buffer, VkImage source, VkImageLayout source_layout,
       VkImage destination, VkImageLayout destination_layout, uint32_t count, const VkImageBlit *regions, VkFilter filter)
 {
-   (void)source;
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   vkd12_device *d = cb->dev;
+   vkd12_image *src = VKD12_PTR(vkd12_image, source);
+   vkd12_image *dst = VKD12_PTR(vkd12_image, destination);
+   const int linear = filter == VK_FILTER_LINEAR;
+   const D3D12_RESOURCE_STATES src_state = src->state, dst_state = dst->state;
+   DXGI_FORMAT read_as, drawn_as = DXGI_FORMAT_UNKNOWN;
+   ID3D12PipelineState *state;
+   int target;
+   uint32_t k;
    (void)source_layout;
-   (void)destination;
    (void)destination_layout;
-   (void)count;
-   (void)regions;
-   (void)filter;
-   /* (D3D12 has none: the video interface's own downscale needs a pass
-    * drawn for it, which is to come; the folded scale pass needs none) */
-   vkd12_refuse(VKD12_PTR(vkd12_command_buffer, buffer)->dev, "a scaled copy between images: not here yet");
+   read_as = vkd12_format(src->format, NULL, NULL, NULL);
+   vkd12_format(dst->format, &drawn_as, NULL, NULL);
+   state = src != dst && !src->is_depth && !dst->is_depth && src->layers == 1 && read_as && drawn_as
+      && (dst->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ? vkd12_blit_pipeline(d, drawn_as, linear) : NULL;
+   if (d->targets[0].n_free)
+      target = d->targets[0].free_slots[--d->targets[0].n_free];
+   else if (d->targets[0].used < VKD12_TARGET_VIEWS)
+      target = (int)d->targets[0].used++;
+   else
+      target = -1;
+   if (!state || target < 0)
+   {
+      if (target >= 0)
+         d->targets[0].free_slots[d->targets[0].n_free++] = (uint16_t)target;
+      vkd12_refuse(d, "a scaled copy between images of a kind not known here");
+      return;
+   }
+   vkd12_image_to(cb->list, src, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+   vkd12_image_to(cb->list, dst, D3D12_RESOURCE_STATE_RENDER_TARGET);
+   ID3D12GraphicsCommandList_SetGraphicsRootSignature(cb->list, d->blit.root[linear]);
+   ID3D12GraphicsCommandList_SetPipelineState(cb->list, state);
+   ID3D12GraphicsCommandList_IASetPrimitiveTopology(cb->list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+   for (k = 0; k < count; k++)
+   {
+      const VkImageBlit *r = &regions[k];
+      const uint32_t level = r->srcSubresource.mipLevel;
+      const float width = (float)((src->width >> level) ? (src->width >> level) : 1u);
+      const float height = (float)((src->height >> level) ? (src->height >> level) : 1u);
+      /* the source's view: one of a ring, the list reading it when it runs */
+      const uint32_t view = d->blit.views + (d->blit.next_view++ % VKD12_BLIT_VIEWS);
+      D3D12_SHADER_RESOURCE_VIEW_DESC srv;
+      D3D12_RENDER_TARGET_VIEW_DESC rtv;
+      D3D12_CPU_DESCRIPTOR_HANDLE to = vkd12_target_at(d, 0, target);
+      D3D12_GPU_DESCRIPTOR_HANDLE from;
+      D3D12_VIEWPORT viewport;
+      D3D12_RECT scissor;
+      float rect[4];
+      if (r->dstOffsets[1].x <= r->dstOffsets[0].x || r->dstOffsets[1].y <= r->dstOffsets[0].y)
+         continue;
+      memset(&srv, 0, sizeof(srv));
+      srv.Format = read_as;
+      srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+      srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      srv.Texture2D.MostDetailedMip = level;
+      srv.Texture2D.MipLevels = 1;
+      ID3D12Device_CreateShaderResourceView(d->dev, src->res, &srv, vkd12_cpu_at(d, view));
+      memset(&rtv, 0, sizeof(rtv));
+      rtv.Format = drawn_as;
+      if (dst->layers > 1)
+      {
+         rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+         rtv.Texture2DArray.MipSlice = r->dstSubresource.mipLevel;
+         rtv.Texture2DArray.FirstArraySlice = r->dstSubresource.baseArrayLayer;
+         rtv.Texture2DArray.ArraySize = 1;
+      }
+      else
+      {
+         rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+         rtv.Texture2D.MipSlice = r->dstSubresource.mipLevel;
+      }
+      /* (a target's view is read where it is set, not when the list runs) */
+      ID3D12Device_CreateRenderTargetView(d->dev, dst->res, &rtv, to);
+      ID3D12GraphicsCommandList_OMSetRenderTargets(cb->list, 1, &to, FALSE, NULL);
+      viewport.TopLeftX = (float)r->dstOffsets[0].x;
+      viewport.TopLeftY = (float)r->dstOffsets[0].y;
+      viewport.Width = (float)(r->dstOffsets[1].x - r->dstOffsets[0].x);
+      viewport.Height = (float)(r->dstOffsets[1].y - r->dstOffsets[0].y);
+      viewport.MinDepth = 0.0f;
+      viewport.MaxDepth = 1.0f;
+      scissor.left = r->dstOffsets[0].x;
+      scissor.top = r->dstOffsets[0].y;
+      scissor.right = r->dstOffsets[1].x;
+      scissor.bottom = r->dstOffsets[1].y;
+      ID3D12GraphicsCommandList_RSSetViewports(cb->list, 1, &viewport);
+      ID3D12GraphicsCommandList_RSSetScissorRects(cb->list, 1, &scissor);
+      rect[0] = (float)(r->srcOffsets[1].x - r->srcOffsets[0].x) / width;
+      rect[1] = (float)(r->srcOffsets[1].y - r->srcOffsets[0].y) / height;
+      rect[2] = (float)r->srcOffsets[0].x / width;
+      rect[3] = (float)r->srcOffsets[0].y / height;
+      ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(cb->list, 0, 4, rect, 0);
+      from.ptr = d->heap_gpu + (UINT64)view * d->heap_step;
+      ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(cb->list, 1, from);
+      ID3D12GraphicsCommandList_DrawInstanced(cb->list, 3, 1, 0, 0);
+   }
+   d->targets[0].free_slots[d->targets[0].n_free++] = (uint16_t)target;
+   vkd12_image_to(cb->list, src, src_state);
+   vkd12_image_to(cb->list, dst, dst_state);
+   /* what the list had bound for drawing is no longer what it has */
+   cb->bound[0].root_set = NULL;
+   cb->bound[0].pipeline_dirty = 1;
 }
 
 /* ---- semaphores: one queue runs its lists in the order it is given them ---- */
@@ -3359,6 +3591,10 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyDevice(VkDevice device, const VkA
    vkd12_release(d->fence);
    if (d->idle_event)
       CloseHandle(d->idle_event);
+   for (i = 0; i < d->blit.n_pipelines; i++)
+      vkd12_release(d->blit.pipelines[i].state);
+   vkd12_release(d->blit.root[0]);
+   vkd12_release(d->blit.root[1]);
    vkd12_release(d->queue);
    vkd12_release(d->dev3);
    vkd12_release(d->dev);
@@ -3387,6 +3623,15 @@ int vkd12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue, vk
       return 0;
    for (i = 0; i < 3; i++)
       retro_atomic_int_init(&d->counts[i], 0);
+   d->blit.vertex.words = (uint32_t*)vkd12_blit_vert;
+   d->blit.vertex.count = sizeof(vkd12_blit_vert) / 4;
+   d->blit.vertex.key = vkd12_key_words(vkd12_key_seed(), vkd12_blit_vert, sizeof(vkd12_blit_vert) / 4);
+   d->blit.pixel.words = (uint32_t*)vkd12_blit_frag;
+   d->blit.pixel.count = sizeof(vkd12_blit_frag) / 4;
+   d->blit.pixel.key = vkd12_key_words(vkd12_key_seed(), vkd12_blit_frag, sizeof(vkd12_blit_frag) / 4);
+   /* (the heap's first descriptors: nothing has taken any yet) */
+   d->blit.views = 0;
+   d->heap_used = VKD12_BLIT_VIEWS;
    d->dev = (ID3D12Device*)device;
    d->queue = (ID3D12CommandQueue*)queue;
    ID3D12Device_AddRef(d->dev);
