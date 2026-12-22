@@ -116,6 +116,63 @@ jobs:
           DXC_TOOLS="$PWD/dxc-tools" DXIL_SPIRV_TOOLS="$PWD/dxil-spirv-tools" \
             DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_rdp_dxil
 
+  # The DXIL means what the SPIR-V means: parallel-RDP on lavapipe, plainly
+  # and with every compute shader sent to DXIL (spvg_dxil.c) and back
+  # through dxil-spirv by a Vulkan layer (tools/vk_dxil_roundtrip_layer.c);
+  # the frames must be the same (tools/ci/parallel_rdp_dxil.py). 14 of the
+  # 15 modules run: clear_write_mask only does where the device's copy of
+  # RDRAM cannot be mapped, which lavapipe's always can.
+  rdp-dxil:
+    name: parallel-RDP's DXIL shaders, run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MAKEFLAGS: --no-print-directory
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential nasm python3 curl cmake ninja-build mesa-vulkan-drivers libvulkan1
+
+      - name: dxil-spirv (cached)
+        id: dxilspv
+        uses: actions/cache@v4
+        with:
+          path: dxil-spirv-tools
+          key: dxil-spirv-tools-${{ env.DXIL_SPIRV_COMMIT }}
+
+      - name: Build dxil-spirv
+        if: steps.dxilspv.outputs.cache-hit != 'true'
+        run: |
+          git init -q dxil-spirv
+          cd dxil-spirv
+          git fetch -q --depth 1 https://github.com/HansKristian-Work/dxil-spirv.git "$DXIL_SPIRV_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          ninja -C build -j"$(nproc)" dxil-spirv
+          mkdir -p ../dxil-spirv-tools
+          cp -L build/dxil-spirv build/libdxil-spirv-c-shared.so* ../dxil-spirv-tools/
+
+      - name: Build
+        run: |
+          make -j"$(nproc)" platform=unix WITH_DYNAREC=x86_64 HAVE_THR_AL=1 HAVE_PARALLEL=1 HAVE_PARALLEL_RSP=1 HAVE_OPENGL=0
+          make platform=unix HAVE_PARALLEL=1 lrhost_vk vk_dxil_roundtrip_layer.so
+
+      - name: Frames with and without the round trip
+        run: |
+          python3 tools/ci/parallel_rdp_dxil.py --core ./parallel_n64_libretro.so --host ./lrhost_vk \
+            --layer ./vk_dxil_roundtrip_layer.so --tool dxil-spirv-tools/dxil-spirv --modules 14
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: parallel-rdp-dxil
+          path: parallel_rdp_dxil
+
   # The renderer on D3D11 draws what it draws on Vulkan: the Windows core
   # under lrhost_d3d11.exe (D3D11 through DXVK) and lrhost_vk.exe, both
   # under Wine on lavapipe (tools/ci/d3d_renderers.py). DXVK 2.5, as

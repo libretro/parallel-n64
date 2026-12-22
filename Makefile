@@ -1272,7 +1272,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2693,6 +2693,12 @@ RDP_DXIL_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_dxil.c $(VIDEO
 	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c
 test_rdp_dxil$(EXE_EXT): tools/test_rdp_dxil.c $(RDP_DXIL_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext $< $(RDP_DXIL_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
+# A Vulkan layer for tools/ci/parallel_rdp_dxil.py: compute shaders go to
+# DXIL (spvg_dxil.c) and back (dxil-spirv) before the driver sees them.
+vk_dxil_roundtrip_layer.so: tools/vk_dxil_roundtrip_layer.c $(RDP_DXIL_SRC)
+	$(CC) -O2 -Wall -shared -fPIC -fvisibility=hidden -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext \
+		-I$(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include $< $(RDP_DXIL_SRC) -o $@ -lpthread
 
 test_gliden64_texture_objects$(EXE_EXT): tools/test_gliden64_texture_objects.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_TextureManipulationObjectFactory.h
