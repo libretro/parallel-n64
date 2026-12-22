@@ -672,6 +672,7 @@ static void random_inputs(int pixel, const sm3_options *o, const sm3_info *info)
    consts_[o->c_position][0] = 0.01f;
    consts_[o->c_position][1] = -0.02f;
    consts_[o->c_position][2] = -1.0f;
+   consts_[o->c_position][3] = 0.75f;
    for (i = 0; i < 16; i++)
       for (k = 0; k < 4; k++)
          inputs_[i][k] = pixel && ((o->linear >> i) & 1) ? in_[i][k] * scale_ : in_[i][k];
@@ -804,14 +805,16 @@ static void check(const uint32_t *words, unsigned count, const char *what, unsig
          else if (bi == SPVP_BI_POSITION)
          {
             memcpy(got, out_o_[0], sizeof(got));
-            want[0] += 0.01f * want[3];
+            want[0] = 0.75f * want[0] + 0.01f * want[3];
             want[1]  = -want[1] - 0.02f * want[3];
             if (depth == SM3_DEPTH_CLAMP)
                want[2] = want[2] < 0.0f ? 0.0f : (want[2] > want[3] ? want[3] : want[2]);
+            else if (depth == SM3_DEPTH_NEAR)
+               want[2] = want[2] < 0.0f ? 0.0f : want[2];
             else if (depth == SM3_DEPTH_MIDDLE)
                want[2] = 0.5f * want[3];
          }
-         else if (!pixel && ((linear >> loc) & 1))
+         else if (!pixel && ((info.linear >> loc) & 1))
          {
             w = out_o_[10][0];
             for (k = 0; k < n; k++)
@@ -869,7 +872,7 @@ int main(int argc, char **argv)
       bind_.srv[k] = (uint8_t)(k ? k - 1 : 15);
 
    words = glitch64_vk_vertex(&module_, &count);
-   check(words, count, "glitch64 vertex", 1, SM3_DEPTH_AS_IS, 1);
+   check(words, count, "glitch64 vertex", 0, SM3_DEPTH_AS_IS, 1);
    check(words, count, "glitch64 vertex, clamped", 1, SM3_DEPTH_CLAMP, 1);
    /* (the ones that draw any combiner index a file of registers) */
    words = glitch64_vk_fragment(&module_, 0, NULL, &count);
@@ -935,7 +938,7 @@ int main(int argc, char **argv)
       check(words, count, what, 1, 0, 1);
    }
    for (k = 0; k < VKR_VS_COUNT; k++)
-      for (i = 0; i < 3; i++)
+      for (i = 0; i < SM3_DEPTH_COUNT; i++)
       {
          sprintf(what, "vertex %d, depth %d", k, i);
          words = vkr_write_vertex(&module_, &cfg, k, &count);

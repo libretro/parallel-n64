@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The renderer on D3D11 and on D3D12 draws what it draws on Vulkan.
+"""The renderer on D3D9, on D3D11 and on D3D12 draws what it draws on Vulkan.
 
 GLideN64, Glide64, Rice and glN64 all draw through the vkr_* renderer; on a
-frontend whose driver is D3D11 or D3D12 it runs on that device, its SPIR-V
-shaders translated to DXBC or DXIL. The Windows core runs the same content
+frontend whose driver is D3D9, D3D11 or D3D12 it runs on that device, its
+SPIR-V shaders translated to shader model 3, DXBC or DXIL. The Windows core runs the same content
 under tools/lrhost_d3d11.exe or lrhost_d3d12.exe and under lrhost_vk.exe
 (tools/lrhost.c built for Windows), and each presented frame must match
 the Vulkan one to within one step per channel, the first frame presented
@@ -43,6 +43,17 @@ once, so closing content hung.
 The runs of one host share a system folder, so each but the first starts
 from the cache the one before handed back.
 
+On D3D9 there is no generic shader, no multisampling and no N64 depth
+compare, so none of their runs, and one interface version. Its pixels'
+centres are half a pixel off, which the vertex shader makes good in floats:
+an edge that passes a centre by less than they hold may fall on its other
+side, so a frame may have EDGE pixels that differ. The host leaves the
+device in another state after every frame ("tidy": as the core left it),
+and one run ("reset") loses the device and resets it every third frame,
+which fails where the core kept anything of it; the plugin starts over
+then, and a game's frame may come a few later.
+
+  d3d_renderers.py --api 9 --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d9.exe
   d3d_renderers.py --api 11 --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d11.exe
   d3d_renderers.py --api 12 --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d12.exe
                    [--wine wine] [--roms krom-roms] [--quick]
@@ -55,6 +66,7 @@ from gliden64_vulkan import culling_cartridge  # noqa: E402
 
 BASE = ["parallel-n64-rspplugin=hle", "parallel-n64-cpucore=cached_interpreter"]
 TOLERANCE = 1
+EDGE = 16
 SMALL_RING = "65536"
 FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
 # glN64 presents nothing for display lists sent straight to the RDP (gl_renderers.py)
@@ -87,9 +99,11 @@ def run(a, host, rom, tmp, name, frames, options, env_extra):
         return None
     out = p.stdout.decode("utf-8", "replace")
     broken = [l for l in out.splitlines()
-              if "with the lock" in l or "without the lock" in l]
+              if "with the lock" in l or "without the lock" in l or "inside a scene" in l
+              or "cannot be reset" in l or "left a frame handed over" in l]
     if p.returncode != 0 or broken:
         sys.stdout.write(out[-2000:])
+        print("%s: exit code %d" % (name, p.returncode))
         return None
     frames_out = {}
     for f in sorted(os.listdir(dump)):
@@ -112,6 +126,17 @@ def worst(a, b):
     return m
 
 
+def edges(a, b):
+    """how many pixels are further apart than the tolerance"""
+    return sum(1 for i in range(0, len(a), 4) if worst(a[i:i + 3], b[i:i + 3]) > TOLERANCE)
+
+
+def same(a, vk, d3d):
+    """the worst channel, and whether the frame passes"""
+    w = worst(vk, d3d)
+    return w, w <= TOLERANCE or (a.api == 9 and len(vk) == len(d3d) and edges(vk, d3d) <= EDGE)
+
+
 def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True, prewarm=False,
             noswitch=False, garbage=False):
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
@@ -121,10 +146,13 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
         if vk is None or (not vk and plugin not in PRESENTS_NOTHING):
             print("FAILED: %s on Vulkan presented nothing" % name)
             return 1
-        runs = list(modes)
+        runs = [m for m in modes if a.api != 9 or m[0] != "generic"]
+        if a.api == 9 and v1:
+            runs.append(("tidy", {"LRHOST_D3D9_TIDY": "1"}))
+            runs.append(("reset", {"LRHOST_D3D9_RESET_EVERY": "3"}))
         if small:
             runs.append(("rings", {"GLIDEN64_RING_BYTES": SMALL_RING}))
-        if v1:
+        if v1 and a.api != 9:
             runs.append(("v1", {"LRHOST_D3D%d_VERSION" % a.api: "1"}))
         if garbage and a.api == 12:
             runs.append(("garbage", {"GLIDEN64_D3D12_GARBAGE": "1"}))
@@ -146,14 +174,21 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
                 print("%-12s %-8s %-8s FAILED" % (name, plugin, label))
                 failures += 1
                 continue
-            bad = abs(len(vk) - len(d3d))
+            # (a plugin that starts over presents a little later)
+            late = frames // 3 if label == "reset" else 0
+            bad = max(0, abs(len(vk) - len(d3d)) - late)
             top = 0
             # (the first frame presented: what of the window nothing drew
             # is cleared on D3D and left as it was on Vulkan)
             for f in sorted(set(vk) & set(d3d))[1:]:
-                w = worst(vk[f], d3d[f])
+                w, ok = same(a, vk[f], d3d[f])
+                order = sorted(vk)
+                for later in order[order.index(f) + 1:order.index(f) + 1 + late]:
+                    if ok:
+                        break
+                    w, ok = same(a, vk[later], d3d[f])
                 top = max(top, w)
-                if w > TOLERANCE:
+                if not ok:
                     bad += 1
             print("%-12s %-8s %-8s %s (%d frames, worst channel %d)" % (name, plugin, label,
                   "ok" if not bad else "DIFFERENT", len(vk), top))
@@ -166,7 +201,7 @@ def main():
     ap.add_argument("--core", required=True)
     ap.add_argument("--vk", required=True)
     ap.add_argument("--d3d", required=True)
-    ap.add_argument("--api", type=int, choices=(11, 12), default=11)
+    ap.add_argument("--api", type=int, choices=(9, 11, 12), default=11)
     ap.add_argument("--wine", default="wine")
     ap.add_argument("--roms", default="krom-roms")
     ap.add_argument("--quick", action="store_true")
@@ -190,9 +225,10 @@ def main():
             failures += compare(a, "fxaa gamma", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-FXAA=1"])
         culling_cartridge(rom, shadow=True)
         failures += compare(a, "shadow", rom, 8, "gliden64", FB)
-        failures += compare(a, "shadow ms", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-MultiSampling=4"],
-                            (("own", {}),), small=False, v1=False)
-        for fb in ("True", "False"):
+        if a.api != 9:
+            failures += compare(a, "shadow ms", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-MultiSampling=4"],
+                                (("own", {}),), small=False, v1=False)
+        for fb in ("True", "False") if a.api != 9 else ():
             failures += compare(a, "shadow z", rom, 8, "gliden64",
                                 ["parallel-n64-gliden64-EnableFBEmulation=" + fb,
                                  "parallel-n64-gliden64-EnableN64DepthCompare=True"], (("own", {}),),

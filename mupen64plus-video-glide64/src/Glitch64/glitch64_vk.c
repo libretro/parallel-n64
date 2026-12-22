@@ -276,10 +276,11 @@ static vkr_program *own_program(int flags)
 static void draw_bound(unsigned n, int flags)
 {
    static const float none[4] = { 0.f, 0.f, 0.f, 0.f };
+   static const int no_ops[16] = { 0 };
    vkr_program *p = own_program(flags);
    vkr_use(vk.r, p);
    vkr_values_raw(vk.r, p, &vk.values, sizeof(vk.values));
-   vkr_client_push(vk.r, p, vk.ops, flags, none);
+   vkr_client_push(vk.r, p, flags & G64VK_COPY ? no_ops : vk.ops, flags, none);
    vkr_draw_tris(vk.r, VKR_TOPO_TRIANGLES, n, 0);
 }
 
@@ -771,6 +772,7 @@ static vkr_program *make_program(int depth)
    d.vs = vs;
    d.vs_words = n;
    d.fs = glitch64_vk_fragment(&vk.spv, depth, NULL, &d.fs_words);
+   d.write_fs = depth ? NULL : glitch64_vk_write_own;
    d.layout.stride = G64VK_VERTEX_STRIDE;
    d.layout.count = 4;
    for (i = 0; i < 4; i++)

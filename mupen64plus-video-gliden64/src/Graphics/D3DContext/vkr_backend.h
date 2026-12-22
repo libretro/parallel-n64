@@ -11,10 +11,11 @@
 extern "C" {
 #endif
 
-enum { VKR_BACKEND_VULKAN = 0, VKR_BACKEND_D3D11 = 1, VKR_BACKEND_D3D12 = 2 };
+enum { VKR_BACKEND_VULKAN = 0, VKR_BACKEND_D3D11 = 1, VKR_BACKEND_D3D12 = 2, VKR_BACKEND_D3D9 = 3 };
 
 struct retro_hw_render_interface_d3d11;
 struct retro_hw_render_interface_d3d12;
+struct retro_hw_render_interface_d3d9;
 
 /* The frontend's D3D11 device (interface version 1 or 2); NULL where it
  * cannot draw the renderer's shaders. Interlock is not used. */
@@ -34,6 +35,15 @@ void vkr_d3d11_end_turn(void);
  * vkr_destroy_taking_cache hands it back. */
 vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d,
       const vkr_shader_config *cfg, const void *cache, size_t cache_size);
+
+/* The frontend's Direct3D 9 device; NULL where it has no shader model 3
+ * or no depth texture that can be read (INTZ). Multisampling, the N64's
+ * depth compare and interlock are not used. */
+vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d,
+      const vkr_shader_config *cfg);
+
+/* As vkr_d3d11_end_turn, which libretro_d3d9.h asks too. */
+void vkr_d3d9_end_turn(void);
 
 #ifdef __cplusplus
 }

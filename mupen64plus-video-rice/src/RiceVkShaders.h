@@ -67,7 +67,9 @@ enum
 #define RICE_VK_OFF_TC1    40
 #define RICE_VK_OFF_FOG    48
 
-/* a combiner's own program: its ops, then its flags (no FILL or COPY) */
+/* a combiner's own program: its ops, then its flags. FILL and COPY, whose
+ * ops are zeros, get one only where no program can take its combiner from
+ * what is pushed (Direct3D 9) */
 #define RICE_VK_KEY 17
 
 /* NULL if it did not fit. Valid until the next call on @m. */

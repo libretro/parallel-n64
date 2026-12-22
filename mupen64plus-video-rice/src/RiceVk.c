@@ -516,6 +516,7 @@ static vk_own *own_find(const int *key)
 void rice_vk_cycle_fill(void)
 {
     vk.cur = NULL;
+    memset(vk.ops, 0, sizeof(vk.ops));
     vk.flags = RICE_VK_FILL;
     vk.values.fill[0] = ((gRDP.fillColor>>16)&0xFF)/255.0f;
     vk.values.fill[1] = ((gRDP.fillColor>>8)&0xFF)/255.0f;
@@ -526,6 +527,7 @@ void rice_vk_cycle_fill(void)
 void rice_vk_cycle_copy(float alpha_ref, int fog_off)
 {
     vk.cur = NULL;
+    memset(vk.ops, 0, sizeof(vk.ops));
     vk.flags = RICE_VK_COPY;
     vk.values.fog[2] = alpha_ref;
     if (fog_off)
@@ -787,6 +789,7 @@ static vkr_program *make_program(void)
     d.vs = vs;
     d.vs_words = n;
     d.fs = rice_vk_fragment(&vk.spv, &d.fs_words);
+    d.write_fs = rice_vk_fragment_own;
     d.layout.stride = RICE_VK_VERTEX_STRIDE;
     d.layout.count = 5;
     for (i = 0; i < 5; i++)

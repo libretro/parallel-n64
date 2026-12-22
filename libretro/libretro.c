@@ -128,6 +128,9 @@ static struct retro_hw_render_context_negotiation_interface_d3d11 d3d11_negotiat
 /* or on its D3D12 device and queue */
 static bool vkr_on_d3d12 = false;
 static struct retro_hw_render_context_negotiation_interface_d3d12 d3d12_negotiation;
+#include <libretro_d3d9.h>
+/* or on its Direct3D 9 device */
+static bool vkr_on_d3d9 = false;
 #endif
 
 #if defined(HAVE_PARALLEL)
@@ -1348,8 +1351,9 @@ static void present_frame(void)
 void emu_step_render(void)
 {
 #if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
-   /* the frontend's D3D11 context is not held across video_refresh */
-   if (vkr_on_d3d11)
+   /* the frontend's D3D11 context, or its D3D9 device, is not held across
+    * video_refresh */
+   if (vkr_on_d3d11 || vkr_on_d3d9)
       gliden64_renderer_end_turn();
 #endif
    /* Hidden run-ahead / rewind frame: the frontend has video disabled and
@@ -1886,6 +1890,17 @@ static void context_reset(void)
       reinit_gfx_plugin();
       return;
    }
+   if (vkr_on_d3d9 && (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan))
+   {
+      const struct retro_hw_render_interface_d3d9 *d3d = NULL;
+      if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &d3d) && d3d
+            && d3d->interface_type == RETRO_HW_RENDER_INTERFACE_D3D9)
+         gliden64_d3d9_set_interface(d3d);
+      if (gliden64_on_vulkan)
+         gliden64_upscaler_set_interface(NULL);
+      reinit_gfx_plugin();
+      return;
+   }
    if (vkr_on_d3d12 && (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan))
    {
       const struct retro_hw_render_interface_d3d12 *d3d = NULL;
@@ -2009,10 +2024,11 @@ static unsigned frontend_video_context(void)
    return preferred;
 }
 
-/* A frontend whose driver is D3D11 or D3D12 gets the Vulkan renderer on
+/* A frontend whose driver is D3D9, D3D11 or D3D12 gets the Vulkan renderer on
  * its device */
 #ifdef HAVE_VKR_D3D
-#define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_D3D11 || (preferred) == RETRO_HW_CONTEXT_D3D12)
+#define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_D3D11 || (preferred) == RETRO_HW_CONTEXT_D3D12 \
+      || (preferred) == RETRO_HW_CONTEXT_D3D9)
 #else
 #define VKR_D3D_PREFERRED(preferred) 0
 #endif
@@ -2136,14 +2152,28 @@ static bool retro_init_vkr_d3d12(void)
    }
    return true;
 }
+
+/* And on Direct3D 9, whose interface has one version, nothing to ask for */
+static bool retro_init_vkr_d3d9(void)
+{
+   if (frontend_video_context() != RETRO_HW_CONTEXT_D3D9)
+      return false;
+   hw_render.context_type    = RETRO_HW_CONTEXT_D3D9;
+   hw_render.version_major   = 9;
+   hw_render.version_minor   = 0;
+   hw_render.context_reset   = context_reset;
+   hw_render.context_destroy = context_destroy;
+   return environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render);
+}
 #endif
 
 /* The context GLideN64's renderer draws with, which Glide64, Rice and glN64
- * share: Vulkan, or D3D11 or D3D12 where the frontend's driver is that */
+ * share: Vulkan, or D3D9, D3D11 or D3D12 where the frontend's driver is that */
 static bool retro_init_gliden64_vulkan(void)
 {
    struct retro_hw_render_context_negotiation_interface support;
 #ifdef HAVE_VKR_D3D
+   vkr_on_d3d12 = vkr_on_d3d9 = false;
    vkr_on_d3d11 = retro_init_vkr_d3d11();
    if (vkr_on_d3d11)
       return true;
@@ -2152,6 +2182,10 @@ static bool retro_init_gliden64_vulkan(void)
    if (vkr_on_d3d12)
       return true;
    gliden64_d3d12_set_interface(NULL);
+   vkr_on_d3d9 = retro_init_vkr_d3d9();
+   if (vkr_on_d3d9)
+      return true;
+   gliden64_d3d9_set_interface(NULL);
 #endif
    hw_render.context_type    = RETRO_HW_CONTEXT_VULKAN;
    hw_render.version_major   = VK_API_VERSION_1_1;
@@ -4283,12 +4317,13 @@ bool retro_load_game(const struct retro_game_info *game)
          }
 #ifdef HAVE_VKR_D3D
          /* ParaLLEl, which is the default, on a frontend whose driver is
-          * D3D11 or D3D12: it has neither Vulkan nor OpenGL to give, and
+          * D3D9, D3D11 or D3D12: it has neither Vulkan nor OpenGL to give, and
           * GLideN64 draws on its device instead, as it does in ParaLLEl's
           * place on an OpenGL driver. (Vulkan was refused just above: this
           * asks for the D3D context alone.) */
          else if (gfx_plugin == GFX_PARALLEL
-               && ((vkr_on_d3d11 = retro_init_vkr_d3d11()) || (vkr_on_d3d12 = retro_init_vkr_d3d12())))
+               && ((vkr_on_d3d11 = retro_init_vkr_d3d11()) || (vkr_on_d3d12 = retro_init_vkr_d3d12())
+                  || (vkr_on_d3d9 = retro_init_vkr_d3d9())))
          {
             parallel_replaced  = true;
             gliden64_on_vulkan = true;
@@ -4325,7 +4360,7 @@ bool retro_load_game(const struct retro_game_info *game)
             /* The frontend gave no context: running on would call into a
              * frontend callback nobody filled in. */
             struct retro_message msg;
-            msg.msg    = "parallel-n64: the video driver gave this renderer no context (OpenGL, Vulkan, Direct3D 11 or 12).";
+            msg.msg    = "parallel-n64: the video driver gave this renderer no context (OpenGL, Vulkan, Direct3D 9, 11 or 12).";
             msg.frames = 360;
             environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
             if (log_cb)
@@ -4813,7 +4848,7 @@ void retro_run (void)
    flush_audio_libretro();
 #if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
    /* nor across the return */
-   if (vkr_on_d3d11)
+   if (vkr_on_d3d11 || vkr_on_d3d9)
       gliden64_renderer_end_turn();
 #endif
 }

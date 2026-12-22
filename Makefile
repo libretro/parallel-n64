@@ -1272,7 +1272,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -1308,6 +1308,8 @@ lrhost_vk$(EXE_EXT): tools/lrhost.c tools/lrhost_vulkan.h $(LIBRETRO_COMM_DIR)/f
 # A Windows host with a D3D11 device, for the renderer's D3D11 backend
 # (tools/ci/d3d_renderers.py, beside lrhost_vk built for Windows):
 # make platform=win CC=x86_64-w64-mingw32-gcc lrhost_d3d11
+lrhost_d3d9$(EXE_EXT): tools/lrhost_d3d9.c
+	$(CC) -std=c89 -O1 -I$(LIBRETRO_COMM_DIR)/include $< -o $@ -ld3d9 -static
 lrhost_d3d11$(EXE_EXT): tools/lrhost_d3d11.c
 	$(CC) -std=c89 -O1 -I$(LIBRETRO_COMM_DIR)/include $< -o $@ -ld3d11 -static
 

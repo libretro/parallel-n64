@@ -106,7 +106,9 @@ typedef struct vkr_client_desc
    /* Or, with no fs: the fragment shader @write_fs writes from @key on the
     * worker, the pipelines built behind the draws while @fallback (a
     * prewarmed program of the same layout and values) draws in its place.
-    * No vs: the fallback's. */
+    * No vs: the fallback's.
+    * With an fs that draws any combiner: what writes it for one of them,
+    * from the ops and flags pushed, where a device cannot run it (D3D9). */
    vkr_program *fallback;
    vkr_client_writer write_fs;
    int key[VKR_CLIENT_KEY];

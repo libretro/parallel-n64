@@ -640,7 +640,7 @@ static int builtin(const sm3_ctx *c, uint32_t var)
    return (c->p.ids[var].flags & SPVP_F_HAS_BUILTIN) ? (int)c->p.deco[var].builtin : -1;
 }
 
-static int is_linear(const sm3_ctx *c, unsigned location) { return (c->o->linear >> location) & 1; }
+static int is_linear(const sm3_ctx *c, unsigned location) { return (c->info->linear >> location) & 1; }
 
 /* w, as the pixel has it: one over what the device made of the vertices' */
 static sm3_src pixel_scale(sm3_ctx *c)
@@ -1233,12 +1233,14 @@ static void vertex_outputs(sm3_ctx *c)
          clip = c->now[c->slot[v] - 1];
    }
    w  = lane(&pos, 3);
-   at = in_register(K_CONST, c->o->c_position, 3);
-   parts[0] = add(c, 1, mul(c, 1, w, lane(&at, 0)), lane(&pos, 0));
+   at = in_register(K_CONST, c->o->c_position, 4);
+   parts[0] = add(c, 1, mul(c, 1, w, lane(&at, 0)), mul(c, 1, lane(&pos, 0), lane(&at, 3)));
    parts[1] = add(c, 1, mul(c, 1, w, lane(&at, 1)), mul(c, 1, lane(&pos, 1), lane(&at, 2)));
    parts[2] = lane(&pos, 2);
    if (c->o->depth == SM3_DEPTH_CLAMP)
       parts[2] = op2(c, S_MIN, 1, op2(c, S_MAX, 1, parts[2], immediate(0.0f, 1)), w);
+   else if (c->o->depth == SM3_DEPTH_NEAR)
+      parts[2] = op2(c, S_MAX, 1, parts[2], immediate(0.0f, 1));
    else if (c->o->depth == SM3_DEPTH_MIDDLE)
       parts[2] = mul(c, 1, w, immediate(0.5f, 1));
    parts[3] = w;
@@ -1285,7 +1287,10 @@ static void pixel_outputs(sm3_ctx *c)
       if (!x.kind)
          x = immediate(0.0f, c->p.ids[v].comps);
       if (builtin(c, v) == SPVP_BI_FRAG_DEPTH)
+      {
          write_out(c, T_DEPTHOUT, 0, 0xf, spread(&x, 4));
+         c->info->writes_depth = 1;
+      }
       else
       {
          if (x.n < 4 && x.n > 1)
@@ -2151,6 +2156,14 @@ int sm3_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
    if (spvp_parse(&c->p, spv, words) || (c->p.stage != 0 && c->p.stage != 4))
       SM3_REFUSE;
    c->pixel = c->p.stage == 4;
+   info->linear = o->linear;
+   for (id = 0; !c->pixel && id < c->p.n_vars; id++)
+   {
+      uint32_t v = c->p.vars[id];
+      if (c->p.ids[v].a == SPVP_SC_OUTPUT && (c->p.ids[v].flags & SPVP_F_NOPERSPECTIVE)
+          && (c->p.ids[v].flags & SPVP_F_HAS_LOCATION) && c->p.deco[v].location < SM3_AUX)
+         info->linear |= (uint16_t)(1u << c->p.deco[v].location);
+   }
 
    for (id = 1; id < c->p.bound; id++)
    {

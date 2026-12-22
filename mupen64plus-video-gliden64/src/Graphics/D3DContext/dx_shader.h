@@ -73,22 +73,26 @@ enum
 {
    SM3_DEPTH_AS_IS = 0,
    SM3_DEPTH_CLAMP,     /* brought into the range at each vertex */
-   SM3_DEPTH_MIDDLE     /* inside the range: the pixel shader writes the depth */
+   SM3_DEPTH_NEAR,      /* and at its near end alone: the far one still clips */
+   SM3_DEPTH_MIDDLE,    /* inside the range: the pixel shader writes the depth */
+   SM3_DEPTH_COUNT
 };
 
 typedef struct sm3_options
 {
    /* the locations interpolated without the perspective, a bit each: the
     * vertex shader multiplies them by w, the pixel shader divides. Both
-    * shaders of a draw are given the same. */
+    * shaders of a draw are given the same: those the vertex shader says so
+    * of itself are added to it, and are in its sm3_info. */
    uint16_t linear;
    uint8_t  clip;       /* the clip distance is handed over and killed by */
    uint8_t  depth;      /* SM3_DEPTH_*, of a vertex shader */
    uint8_t  thrifty;    /* fewer registers for more instructions; tried by itself where they do not suffice */
    /* float constant registers: the uniform block's and the push block's
     * first; one a sampler, (w, h, 1/w, 1/h) of its texture; the position's:
-    * (x, y) in clip space added to it, z what its y is multiplied by (-1
-    * for a picture that is upright as Vulkan has it); the first free. */
+    * its x is multiplied by w and its y by z (below zero for a picture
+    * that is upright as Vulkan has it), then x and y are added, all in
+    * clip space; the first free. */
    uint16_t c_values, c_push, c_texture, c_position, c_free;
    uint8_t  sampler[DX_MAX_BINDINGS];
 } sm3_options;
@@ -101,6 +105,8 @@ typedef struct sm3_info
    uint8_t  ints[256];
    uint16_t samplers;      /* s registers sampled */
    uint16_t sizes;         /* and those whose size is read */
+   uint16_t linear;        /* sm3_options', with the vertex shader's own */
+   uint8_t  writes_depth;
    unsigned slots;         /* instruction slots, as the device counts them */
    unsigned temps;
 } sm3_info;

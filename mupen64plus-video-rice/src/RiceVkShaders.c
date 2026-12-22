@@ -130,6 +130,8 @@ static int reads(const int *key, int a, int b)
     int i;
     if (!key)
         return 1;
+    if (key[RICE_VK_KEY - 1] & RICE_VK_COPY)
+        return a == MUX_TEXEL0;
     for (i = 0; i < 16; i++)
         if (key[RICE_VK_KEY - 1] & (RICE_VK_USED0 << (i >> 2)))
         {

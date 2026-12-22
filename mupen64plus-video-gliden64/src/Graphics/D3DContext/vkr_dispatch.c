@@ -19,16 +19,16 @@
 /* each backend's own functions */
 #ifdef HAVE_VKR_D3D12
 #define VKR_DECLARE_FN(name, ret, params, args, first) \
-   ret vkr_vk_##name params; ret vkr_d3d11_##name params; ret vkr_d3d12_##name params;
+   ret vkr_vk_##name params; ret vkr_d3d9_##name params; ret vkr_d3d11_##name params; ret vkr_d3d12_##name params;
 #define VKR_DECLARE_PROC(name, params, args, first) \
-   void vkr_vk_##name params; void vkr_d3d11_##name params; void vkr_d3d12_##name params;
+   void vkr_vk_##name params; void vkr_d3d9_##name params; void vkr_d3d11_##name params; void vkr_d3d12_##name params;
 #define VKR_CASE_D3D12_FN(name, args) case VKR_BACKEND_D3D12: return vkr_d3d12_##name args;
 #define VKR_CASE_D3D12_PROC(name, args) case VKR_BACKEND_D3D12: vkr_d3d12_##name args; return;
 #else
 #define VKR_DECLARE_FN(name, ret, params, args, first) \
-   ret vkr_vk_##name params; ret vkr_d3d11_##name params;
+   ret vkr_vk_##name params; ret vkr_d3d9_##name params; ret vkr_d3d11_##name params;
 #define VKR_DECLARE_PROC(name, params, args, first) \
-   void vkr_vk_##name params; void vkr_d3d11_##name params;
+   void vkr_vk_##name params; void vkr_d3d9_##name params; void vkr_d3d11_##name params;
 #define VKR_CASE_D3D12_FN(name, args)
 #define VKR_CASE_D3D12_PROC(name, args)
 #endif
@@ -40,6 +40,7 @@ VKR_API(VKR_DECLARE_FN, VKR_DECLARE_PROC)
       switch (VKR_BACKEND_OF(first)) \
       { \
          case VKR_BACKEND_D3D11: return vkr_d3d11_##name args; \
+         case VKR_BACKEND_D3D9: return vkr_d3d9_##name args; \
          VKR_CASE_D3D12_FN(name, args) \
          default: break; \
       } \
@@ -51,6 +52,7 @@ VKR_API(VKR_DECLARE_FN, VKR_DECLARE_PROC)
       switch (VKR_BACKEND_OF(first)) \
       { \
          case VKR_BACKEND_D3D11: vkr_d3d11_##name args; return; \
+         case VKR_BACKEND_D3D9: vkr_d3d9_##name args; return; \
          VKR_CASE_D3D12_PROC(name, args) \
          default: break; \
       } \

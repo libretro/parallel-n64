@@ -886,6 +886,7 @@ static vkr_program *make_program(void)
    d.vs = vs;
    d.vs_words = n;
    d.fs = gln64_vk_fragment(&vk.spv, &d.fs_words);
+   d.write_fs = gln64_vk_fragment_own;
    d.layout.stride = GLN64_VK_VERTEX_STRIDE;
    d.layout.count = 4;
    for (i = 0; i < 4; i++)

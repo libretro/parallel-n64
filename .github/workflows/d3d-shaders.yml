@@ -7,8 +7,8 @@
 # container parts, and is read back by dxil-spirv, vkd3d-proton's DXIL
 # front end, in the same way. The container digest is held to
 # DirectXShaderCompiler's. The tools are built once per pinned commit and
-# cached. And the D3D11 and D3D12 renderers drawing what the Vulkan one
-# draws (the d3d11 and d3d12 jobs, tools/ci/d3d_renderers.py).
+# cached. And the D3D9, D3D11 and D3D12 renderers drawing what the Vulkan one
+# draws (the d3d11 job, D3D9's in it, and the d3d12 one, tools/ci/d3d_renderers.py).
 name: D3D
 
 on:
@@ -192,7 +192,7 @@ jobs:
   # Ubuntu's Wine 9 lacks an extension later ones require; built once and
   # cached.
   d3d11:
-    name: D3D11 renderer
+    name: D3D11 and D3D9 renderers
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -233,7 +233,7 @@ jobs:
       - name: Build the Windows core and hosts
         run: |
           make -j"$(nproc)" $WIN_FLAGS
-          make $WIN_FLAGS EXE_EXT=.exe lrhost_vk.exe lrhost_d3d11.exe
+          make $WIN_FLAGS EXE_EXT=.exe lrhost_vk.exe lrhost_d3d9.exe lrhost_d3d11.exe
           mkdir -p d3d
           cp lrhost_d3d11.exe dxvk-dlls/d3d11.dll dxvk-dlls/dxgi.dll d3d/
 
@@ -260,6 +260,18 @@ jobs:
             (cd d3d9 && WINEDLLOVERRIDES="d3d9=$of" /usr/lib/wine/wine64 ./test_sm3_shaders.exe > log 2>&1) || { cat d3d9/log; exit 1; }
             grep -a "sm3 shaders" d3d9/log
           done
+
+      # And the renderer on it, against Vulkan: all of it through DXVK, and
+      # a little on Wine's own, which is another driver altogether
+      - name: D3D9 against Vulkan
+        run: |
+          pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
+          export DISPLAY=:99 WINEDEBUG=-all VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+          cp lrhost_d3d9.exe d3d9/
+          WINEDLLOVERRIDES="d3d9=n" python3 tools/ci/d3d_renderers.py --api 9 --core ./parallel_n64_libretro.dll \
+            --vk ./lrhost_vk.exe --d3d ./d3d9/lrhost_d3d9.exe --wine /usr/lib/wine/wine64
+          WINEDLLOVERRIDES="d3d9=b" python3 tools/ci/d3d_renderers.py --api 9 --quick --core ./parallel_n64_libretro.dll \
+            --vk ./lrhost_vk.exe --d3d ./d3d9/lrhost_d3d9.exe --wine /usr/lib/wine/wine64
 
   # And on D3D12: the same core under lrhost_d3d12.exe, D3D12 through
   # vkd3d-proton. 2.13, which Ubuntu's Wine 9 runs; built once and cached.

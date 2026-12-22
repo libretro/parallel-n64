@@ -38,17 +38,20 @@ void gliden64_d3d11_set_interface(const struct retro_hw_render_interface_d3d11 *
 /* Or its D3D12 device and queue */
 struct retro_hw_render_interface_d3d12;
 void gliden64_d3d12_set_interface(const struct retro_hw_render_interface_d3d12 *d3d);
+/* Or its Direct3D 9 device */
+struct retro_hw_render_interface_d3d9;
+void gliden64_d3d9_set_interface(const struct retro_hw_render_interface_d3d9 *d3d);
 
 /* The vkr_* renderer on the frontend's device, whichever API it is: its
  * pipeline cache of an earlier session lent, as vkr_create_lent takes it
- * (D3D12's is a pipeline library; D3D11 drivers keep their own). One made
+ * (D3D12's is a pipeline library; D3D11 and D3D9 drivers keep their own). One made
  * by another API is a miss. */
 struct vkr_renderer;
 struct vkr_shader_config;
 struct vkr_renderer *gliden64_renderer_create(const struct vkr_shader_config *cfg,
       const void *cache, size_t cache_size);
 
-/* The frontend has given a device, of either API */
+/* The frontend has given a device, of any of these APIs */
 int gliden64_renderer_has_device(void);
 
 /* Before video_refresh and before retro_run returns: a D3D renderer gives

@@ -495,8 +495,8 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_renderer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_device.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_upscaler.c
-# The same renderer on the frontend's D3D11 device: its SPIR-V as DXBC, and
-# the dispatch to whichever backend made the renderer
+# The same renderer on the frontend's D3D11, D3D12 or D3D9 device: its SPIR-V
+# as DXBC, DXIL or shader model 3, and the dispatch to whichever backend made the renderer
 ifeq ($(HAVE_VKR_D3D),1)
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxbc.c
@@ -506,6 +506,8 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx11_renderer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxil.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dxil_writer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx12_renderer.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_sm3.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx9_renderer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/vkr_dispatch.c
 CFLAGS        += -DHAVE_VKR_D3D -DHAVE_VKR_D3D12
 CXXFLAGS      += -DHAVE_VKR_D3D -DHAVE_VKR_D3D12
