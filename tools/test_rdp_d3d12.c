@@ -49,7 +49,8 @@
    X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) \
    X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdDispatch) X(CmdDispatchIndirect) X(CmdCopyBuffer) \
    X(CmdFillBuffer) X(CmdPipelineBarrier) X(CreateFence) X(DestroyFence) X(WaitForFences) X(QueueSubmit) \
-   X(CreatePipelineCache) X(DestroyPipelineCache) X(GetPipelineCacheData)
+   X(CreatePipelineCache) X(DestroyPipelineCache) X(GetPipelineCacheData) \
+   X(CreateImage) X(DestroyImage) X(BindImageMemory)
 
 typedef struct t12_api
 {
@@ -512,6 +513,87 @@ static int t12_run(const t12_api *a, uint8_t *out)
    return 1;
 }
 
+/* Lists begun again while the queue still has them: a command buffer
+ * submitted and begun at once, and the image handed over from one state to
+ * another every time round, as a frontend that does not wait takes its
+ * frames. D3D12 lets an allocator be reset only once what was recorded
+ * from it has executed, and a reset before that fails; neither may. */
+#define T12_ROUNDS 512
+static int t12_begin_again(const t12_api *a)
+{
+   VkCommandPoolCreateInfo cp_info;
+   VkCommandPool command_pool;
+   VkCommandBufferAllocateInfo cb_alloc;
+   VkCommandBuffer cb;
+   VkCommandBufferBeginInfo begin;
+   VkSubmitInfo submit;
+   VkImageCreateInfo image_info;
+   VkImage image;
+   VkFenceCreateInfo fence_info;
+   VkFence fence;
+   unsigned round, refused_begin = 0, refused_hand_over = 0;
+
+   memset(&cp_info, 0, sizeof(cp_info));
+   cp_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+   cp_info.queueFamilyIndex = a->family;
+   T12_CHECK(a->CreateCommandPool(a->device, &cp_info, NULL, &command_pool) == VK_SUCCESS);
+   memset(&cb_alloc, 0, sizeof(cb_alloc));
+   cb_alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+   cb_alloc.commandPool = command_pool;
+   cb_alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+   cb_alloc.commandBufferCount = 1;
+   T12_CHECK(a->AllocateCommandBuffers(a->device, &cb_alloc, &cb) == VK_SUCCESS);
+   memset(&image_info, 0, sizeof(image_info));
+   image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+   image_info.imageType = VK_IMAGE_TYPE_2D;
+   image_info.format = VK_FORMAT_R8G8B8A8_UNORM;
+   image_info.extent.width = 64;
+   image_info.extent.height = 64;
+   image_info.extent.depth = 1;
+   image_info.mipLevels = 1;
+   image_info.arrayLayers = 1;
+   image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+   image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+   T12_CHECK(a->CreateImage(a->device, &image_info, NULL, &image) == VK_SUCCESS);
+   T12_CHECK(a->BindImageMemory(a->device, image, VK_NULL_HANDLE, 0) == VK_SUCCESS);
+   memset(&begin, 0, sizeof(begin));
+   begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+   memset(&submit, 0, sizeof(submit));
+   submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+   submit.commandBufferCount = 1;
+   submit.pCommandBuffers = &cb;
+   for (round = 0; round < T12_ROUNDS; round++)
+   {
+      if (a->BeginCommandBuffer(cb, &begin) != VK_SUCCESS)
+      {
+         refused_begin++;
+         continue;
+      }
+      T12_CHECK(a->EndCommandBuffer(cb) == VK_SUCCESS);
+      T12_CHECK(a->QueueSubmit(a->queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS);
+      if (!vkd12_hand_over(a->device, image, (round & 1) ? D3D12_RESOURCE_STATE_RENDER_TARGET
+               : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL, NULL))
+         refused_hand_over++;
+   }
+   memset(&fence_info, 0, sizeof(fence_info));
+   fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+   T12_CHECK(a->CreateFence(a->device, &fence_info, NULL, &fence) == VK_SUCCESS);
+   T12_CHECK(a->QueueSubmit(a->queue, 0, NULL, fence) == VK_SUCCESS);
+   T12_CHECK(a->WaitForFences(a->device, 1, &fence, VK_TRUE, ~(uint64_t)0) == VK_SUCCESS);
+   a->DestroyFence(a->device, fence, NULL);
+   a->DestroyImage(a->device, image, NULL);
+   a->DestroyCommandPool(a->device, command_pool, NULL);
+   if (refused_begin || refused_hand_over)
+   {
+      if (!t12_expected)
+         printf("FAIL of %d lists begun again while the queue had them, %u were refused and %u hand-overs\n",
+               T12_ROUNDS, refused_begin, refused_hand_over);
+      t12_failed = 1;
+      return 0;
+   }
+   return 1;
+}
+
 /* ---- Vulkan itself ---- */
 
 static int t12_on_vulkan(uint8_t *out)
@@ -632,6 +714,8 @@ static int t12_on_d3d12(uint8_t *out, unsigned *refused, const void *given, size
    t12_cache_only = given != NULL;
    t12_cache_stale = stale;
    ok = t12_run(&a, out);
+   if (ok && !given)
+      ok = t12_begin_again(&a);
    T12_CHECK(a.GetPipelineCacheData(a.device, t12_cache, &size, NULL) == VK_SUCCESS);
    if (taken)
    {

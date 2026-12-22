@@ -300,13 +300,24 @@ jobs:
       # (parallel-rdp/d3d12/vk_on_d3d12.c): the renderer's RDRAM upload,
       # with its own shaders, on Vulkan and on D3D12; the same bytes. Then
       # again with its pipelines out of the pipeline cache the run left,
-      # and with the host's own memory imported as RDRAM.
+      # and with the host's own memory imported as RDRAM. Last, lists begun
+      # again while the queue still has them: vkd3d-proton says so where an
+      # allocator is reset before its lists have executed (D3D12 itself
+      # refuses the reset under the debug layer, and without it the GPU is
+      # given memory that is being written again), and it may not say it.
       - name: parallel-RDP's Vulkan calls on D3D12
         run: |
           pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
           export DISPLAY=:99 WINEDEBUG=-all WINEDLLOVERRIDES="d3d12,d3d12core=n" \
-                 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json VKD3D_DEBUG=none VKD3D_SHADER_CACHE_PATH=0
-          cd d3d && /usr/lib/wine/wine64 ./test_rdp_d3d12.exe
+                 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json VKD3D_DEBUG=err VKD3D_SHADER_CACHE_PATH=0
+          cd d3d
+          # (into a file, not a pipe: Wine's services keep a pipe open)
+          /usr/lib/wine/wine64 ./test_rdp_d3d12.exe > test_rdp_d3d12.log 2>&1 || { cat test_rdp_d3d12.log; exit 1; }
+          grep -a -v "vkd3d-proton" test_rdp_d3d12.log
+          if grep -a -q "d3d12_command_allocator_Reset" test_rdp_d3d12.log; then
+            echo "FAIL $(grep -a -c d3d12_command_allocator_Reset test_rdp_d3d12.log) command allocators reset before their lists had executed"
+            exit 1
+          fi
 
       # ParaLLEl itself on the D3D12 host: parallel-RDP unchanged, on the
       # D3D12 device. Every frame the same bytes as on Vulkan, also in a

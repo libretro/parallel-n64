@@ -79,6 +79,8 @@ def run(a, host, rom, frames, out, env_extra, options, system=None):
                LRHOST_DUMP_FROM=str(EVERY), LRHOST_DUMP_TO=str(frames), LRHOST_DUMP_EVERY=str(EVERY),
                PARALLEL_RDP_TEST_WAIT_PIPELINES="1")
     env.update(env_extra)
+    # (vkd3d-proton's errors, for the one looked for below)
+    env["VKD3D_DEBUG"] = "err"
     # (into a file, not a pipe: the first Wine process of a prefix starts
     # services that keep its output open for minutes after it has exited,
     # and the run would wait for them)
@@ -92,6 +94,10 @@ def run(a, host, rom, frames, out, env_extra, options, system=None):
         log = f.read().decode("utf-8", "replace")
     if p.returncode != 0:
         return None, "exit %d" % p.returncode
+    # an allocator reset before its lists had executed, which D3D12 itself
+    # refuses or, without the debug layer, lets go wrong on the GPU
+    if "d3d12_command_allocator_Reset" in log:
+        return None, "%d command allocators reset before their lists had executed" % log.count("d3d12_command_allocator_Reset")
     refused = [l for l in log.splitlines() if "[parallel-RDP on D3D12]" in l]
     if refused:
         return None, refused[0].strip()

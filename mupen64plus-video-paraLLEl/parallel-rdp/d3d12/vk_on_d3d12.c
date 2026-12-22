@@ -236,6 +236,7 @@ typedef struct vkd12_command_buffer
    struct vkd12_command_buffer *next;
    ID3D12CommandAllocator *allocator;
    ID3D12GraphicsCommandList *list;
+   UINT64 executed_value;  /* of the device's fence, once the list as last submitted has executed */
    int free;               /* freed: the pool's to hand out again */
    int open;
    /* what is bound, for graphics [0] and for compute [1] */
@@ -303,6 +304,7 @@ struct vkd12_device
    unsigned n_sampler_runs;
    /* a list of the device's own, for what is done outside a command buffer */
    ID3D12CommandAllocator *own_allocator;
+   UINT64 own_executed_value; /* as a command buffer's */
    ID3D12GraphicsCommandList *own_list;
    int uma;
    char name[64];
@@ -325,6 +327,24 @@ struct vkd12_device
 
 #define VKD12_PTR(type, handle) ((type*)(uintptr_t)(handle))
 #define VKD12_HANDLE(type, pointer) ((type)(uintptr_t)(pointer))
+
+/* A list begins again. Its allocator may be reset only once the GPU has
+ * executed what was recorded from it, which is not when the list was
+ * submitted: a reset before that fails under the debug layer and, without
+ * it, hands the GPU memory that is being written again. Until the fence
+ * says so the list goes on in the allocator's memory after what is there,
+ * which D3D12 allows, and nothing is waited for. */
+static HRESULT vkd12_list_begin(vkd12_device *d, ID3D12CommandAllocator *allocator, ID3D12GraphicsCommandList *list,
+      UINT64 executed_value)
+{
+   if (ID3D12Fence_GetCompletedValue(d->fence) >= executed_value)
+   {
+      const HRESULT hr = ID3D12CommandAllocator_Reset(allocator);
+      if (FAILED(hr))
+         return hr;
+   }
+   return ID3D12GraphicsCommandList_Reset(list, allocator, NULL);
+}
 
 static void vkd12_refuse(vkd12_device *d, const char *what)
 {
@@ -2372,8 +2392,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_BeginCommandBuffer(VkCommandBuffer b
    vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
    ID3D12DescriptorHeap *heaps[2];
    (void)info;
-   if (FAILED(ID3D12CommandAllocator_Reset(cb->allocator))
-         || FAILED(ID3D12GraphicsCommandList_Reset(cb->list, cb->allocator, NULL)))
+   if (FAILED(vkd12_list_begin(cb->dev, cb->allocator, cb->list, cb->executed_value)))
       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
    heaps[0] = cb->dev->heap;
    heaps[1] = cb->dev->sampler_heap;
@@ -3541,7 +3560,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_QueueSubmit(VkQueue queue, uint32_t 
       {
          /* one call a list: a buffer is back in the common state where
           * the next begins */
-         ID3D12CommandList *list = (ID3D12CommandList*)VKD12_PTR(vkd12_command_buffer, submits[i].pCommandBuffers[k])->list;
+         vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, submits[i].pCommandBuffers[k]);
+         ID3D12CommandList *list = (ID3D12CommandList*)cb->list;
+         /* (the fence's next value, whichever call signals it) */
+         cb->executed_value = d->submitted + 1;
          ID3D12CommandQueue_ExecuteCommandLists(d->queue, 1, &list);
       }
    if (fence)
@@ -3944,22 +3966,30 @@ int vkd12_hand_over(VkDevice device, VkImage image, unsigned state, struct ID3D1
 {
    vkd12_device *d = VKD12_PTR(vkd12_device, device);
    vkd12_image *i = VKD12_PTR(vkd12_image, image);
+   int moved = 0;
    if (i->state != (D3D12_RESOURCE_STATES)state)
    {
       ID3D12CommandList *list = (ID3D12CommandList*)d->own_list;
-      if (FAILED(ID3D12CommandAllocator_Reset(d->own_allocator))
-            || FAILED(ID3D12GraphicsCommandList_Reset(d->own_list, d->own_allocator, NULL)))
+      if (FAILED(vkd12_list_begin(d, d->own_allocator, d->own_list, d->own_executed_value)))
          return 0;
       vkd12_image_to(d->own_list, i, (D3D12_RESOURCE_STATES)state);
       ID3D12GraphicsCommandList_Close(d->own_list);
+      d->own_executed_value = d->submitted + 1;
       ID3D12CommandQueue_ExecuteCommandLists(d->queue, 1, &list);
+      moved = 1;
    }
-   if (fence)
+   /* (signalled for the list's own sake too: its allocator is reset once
+    * the fence has passed this) */
+   if (fence || moved)
    {
-      *value = ++d->submitted;
-      if (FAILED(ID3D12CommandQueue_Signal(d->queue, d->fence, *value)))
+      const UINT64 at = ++d->submitted;
+      if (FAILED(ID3D12CommandQueue_Signal(d->queue, d->fence, at)))
          return 0;
-      *fence = (struct ID3D12Fence*)d->fence;
+      if (fence)
+      {
+         *value = at;
+         *fence = (struct ID3D12Fence*)d->fence;
+      }
    }
    return 1;
 }
