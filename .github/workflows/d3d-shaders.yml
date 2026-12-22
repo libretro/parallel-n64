@@ -108,6 +108,14 @@ jobs:
             DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_dx_shaders
           make platform=unix check_gliden64_c89
 
+      # parallel-RDP's compute shaders, as SPIR-V a compiler wrote, to DXIL
+      # (spvg_dxil.c): each through the validator and dxil-spirv.
+      - name: parallel-RDP's shaders as DXIL
+        run: |
+          make platform=unix test_rdp_dxil
+          DXC_TOOLS="$PWD/dxc-tools" DXIL_SPIRV_TOOLS="$PWD/dxil-spirv-tools" \
+            DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_rdp_dxil
+
   # The renderer on D3D11 draws what it draws on Vulkan: the Windows core
   # under lrhost_d3d11.exe (D3D11 through DXVK) and lrhost_vk.exe, both
   # under Wine on lavapipe (tools/ci/d3d_renderers.py). DXVK 2.5, as

@@ -32,6 +32,7 @@ enum
    DXIL_T_VOID = 0, DXIL_T_FLOAT, DXIL_T_I32, DXIL_T_I1, DXIL_T_I8, DXIL_T_I64, DXIL_T_I8P,
    DXIL_T_HANDLE, DXIL_T_RESRET_F, DXIL_T_RESRET_I, DXIL_T_CBRET_F, DXIL_T_CBRET_I, DXIL_T_DIMS,
    DXIL_T_FLOATP, DXIL_T_I32P, DXIL_T_HANDLEP, DXIL_T_MAIN, DXIL_T_MAINP,
+   DXIL_T_I32_SHARED, /* a pointer to an i32 the thread group shares (address space 3) */
    DXIL_T_FIXED
 };
 
@@ -124,6 +125,11 @@ unsigned dxil_sampler(dxil_module *m, unsigned reg);
  * buffer is here. dx.op.bufferLoad and bufferStore take its handle. */
 unsigned dxil_srv_raw(dxil_module *m, unsigned reg);
 unsigned dxil_uav_raw(dxil_module *m, unsigned reg);
+/* Any resource, in a register space: @shape 2 a 2D texture, 3 a
+ * multisampled one, 10 a typed buffer, 11 a raw one (no @comp_type);
+ * @bytes a cbuffer's size. */
+unsigned dxil_resource_add(dxil_module *m, unsigned resource_class, unsigned space, unsigned reg,
+      unsigned shape, unsigned comp_type, unsigned bytes);
 /* the module reads a typed UAV */
 void dxil_uses_uav_load(dxil_module *m);
 
@@ -155,6 +161,15 @@ void     dxil_store(dxil_module *m, dxil_ref pointer, dxil_ref value);
 dxil_ref dxil_element(dxil_module *m, unsigned array_type, dxil_ref pointer, dxil_ref index);
 /* a call's value; 0 for a function returning nothing */
 dxil_ref dxil_call(dxil_module *m, unsigned fn, const dxil_ref *args, unsigned count);
+/* An i32 the threads of a compute shader's group share, zero at first:
+ * what dxil_load, dxil_store and dxil_atomic take as their pointer. At
+ * most DXIL_MAX_SHARED of them. */
+#define DXIL_MAX_SHARED 8
+dxil_ref dxil_shared_i32(dxil_module *m);
+/* *pointer = *pointer @operation value, at once; what it held. The
+ * operations as LLVM numbers them. */
+enum { DXIL_RMW_XCHG = 0, DXIL_RMW_ADD = 1, DXIL_RMW_AND = 3, DXIL_RMW_OR = 5, DXIL_RMW_XOR = 6 };
+dxil_ref dxil_atomic(dxil_module *m, unsigned operation, dxil_ref pointer, dxil_ref value);
 /* A value that is one of @count others by the block control came from.
  * Its place among the block's instructions is first, before any that is
  * no phi. Each incoming value is named after, with dxil_phi_from, once it
