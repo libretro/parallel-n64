@@ -11,6 +11,9 @@ extern "C" {
 
 bool parallel_init(const struct retro_hw_render_interface_vulkan *vulkan);
 void parallel_deinit(void);
+/* Called on the frame's thread once a frame's image has been handed to
+ * the interface and everything that draws it submitted; NULL for none. */
+void parallel_set_after_frame(void (*callback)(void));
 bool parallel_frame_is_valid(void);
 unsigned parallel_frame_width(void);
 unsigned parallel_frame_height(void);

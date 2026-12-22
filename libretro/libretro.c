@@ -1435,6 +1435,12 @@ static void update_gliden64_upscaler_options(bool hide)
 
 #ifdef HAVE_PARALLEL
 static bool parallel_initialized = false;
+#ifdef HAVE_RDP_D3D12
+#include "../mupen64plus-video-paraLLEl/parallel_d3d12.h"
+/* ParaLLEl on the frontend's D3D12 device, where its driver is that and
+ * gives no Vulkan */
+static bool parallel_on_d3d12 = false;
+#endif
 
 /* Brings parallel-RDP up once per Vulkan context. It has to be running
  * before the guest executes a single instruction: an RDP list submitted
@@ -1444,6 +1450,28 @@ static void init_parallel_plugin(void)
 {
    if (parallel_initialized)
       return;
+#ifdef HAVE_RDP_D3D12
+   if (parallel_on_d3d12)
+   {
+      const struct retro_hw_render_interface_d3d12 *d3d = NULL;
+      /* (a frontend's temporal upscaler takes Vulkan images: none here) */
+      parallel_offer_upscaler_interface(NULL);
+      if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &d3d) || !d3d
+            || d3d->interface_type != RETRO_HW_RENDER_INTERFACE_D3D12)
+      {
+         if (log_cb)
+            log_cb(RETRO_LOG_ERROR, "Failed to obtain the D3D12 interface.\n");
+      }
+      else if (!parallel_d3d12_init(d3d))
+      {
+         if (log_cb)
+            log_cb(RETRO_LOG_ERROR, "parallel-RDP init failed on D3D12; nothing will be rendered.\n");
+      }
+      else
+         parallel_initialized = true;
+      return;
+   }
+#endif
    parallel_offer_upscaler_interface(frontend_upscaler());
    if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &vulkan) || !vulkan)
    {
@@ -1624,6 +1652,11 @@ void deinit_gfx_plugin(void)
     {
        case GFX_PARALLEL:
 #if defined(HAVE_PARALLEL)
+#ifdef HAVE_RDP_D3D12
+          if (parallel_on_d3d12)
+             parallel_d3d12_deinit();
+          else
+#endif
           parallel_deinit();
           parallel_initialized = false;
 #endif
@@ -4162,6 +4195,20 @@ bool retro_load_game(const struct retro_game_info *game)
       if (gfx_plugin == GFX_PARALLEL)
       {
          vulkan_inited = retro_init_vulkan();
+#if defined(HAVE_RDP_D3D12) && defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
+         /* A frontend whose driver is D3D12 and gives no Vulkan: ParaLLEl
+          * on its device, parallel-RDP's Vulkan calls answered by D3D12.
+          * PARALLEL_N64_NO_RDP_D3D12 leaves it to GLideN64 as before. */
+         parallel_on_d3d12 = false;
+         if (!vulkan_inited && !getenv("PARALLEL_N64_NO_RDP_D3D12")
+               && frontend_video_context() == RETRO_HW_CONTEXT_D3D12 && retro_init_vkr_d3d12())
+         {
+            vkr_on_d3d12      = false;
+            parallel_on_d3d12 = true;
+            vulkan_inited     = true;
+         }
+         else
+#endif
 #if defined(HAVE_PARALLEL)
          /* tells the frontend to ready its temporal upscaler for the
           * context; the interface comes after context_reset */

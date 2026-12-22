@@ -59,6 +59,9 @@ extern int retro_return(bool just_flipping);
 #define MAX_SYNC_FRAMES 32
 
 static const struct retro_hw_render_interface_vulkan *vulkan;
+/* called once a frame's image has been handed over and everything that
+ * draws it submitted (parallel_d3d12.c) */
+static void (*after_frame)(void);
 
 /* The Vulkan device: the frontend's, made through it */
 static granite_context_t context;
@@ -603,6 +606,11 @@ bool parallel_init(const struct retro_hw_render_interface_vulkan *iface)
 	return true;
 }
 
+void parallel_set_after_frame(void (*callback)(void))
+{
+	after_frame = callback;
+}
+
 void parallel_deinit(void)
 {
 	pi_dma_rdram_write_hook = NULL;
@@ -705,6 +713,8 @@ static void complete_frame_error(void)
 	hold(&retro_image_handles[index], image);
 
 	granite_device_flush_frame(&device);
+	if (after_frame)
+		after_frame();
 }
 
 /* A cleared 1x1 image for when there is nothing to scan out: made on the
@@ -847,6 +857,8 @@ static void complete_frame(void)
 
 	rdp_processor_set_quirks(&processor, quirks());
 	rdp_processor_begin_frame_context(&processor);
+	if (after_frame)
+		after_frame();
 }
 
 static void parallel_complete_frame(void)

@@ -714,6 +714,14 @@ ifeq ($(HAVE_PARALLEL),1)
 		$(VIDEODIR_PARALLEL)/rdp_pipeline_files.c $(VIDEODIR_PARALLEL)/rdp_upscaler_policy.c
 	LDFLAGS += $(PARALLEL_RDP_LDFLAGS)
 	HAVE_RDP_EMIT := 1
+	# parallel-RDP on the frontend's D3D12 device: its Vulkan calls answered
+	# by D3D12, its SPIR-V as DXIL (with the D3D renderers' container writer)
+	ifeq ($(HAVE_VKR_D3D),1)
+		SOURCES_C += $(VIDEODIR_PARALLEL)/parallel-rdp/d3d12/vk_on_d3d12.c $(VIDEODIR_PARALLEL)/parallel_d3d12.c \
+			$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_dxil.c
+		CFLAGS   += -DHAVE_RDP_D3D12
+		CXXFLAGS += -DHAVE_RDP_D3D12
+	endif
 endif
 
 # rthreads and its eventcount: angrylion's worker pool, parallel-rdp's

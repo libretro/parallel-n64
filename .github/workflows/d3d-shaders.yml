@@ -303,6 +303,16 @@ jobs:
                  VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json VKD3D_DEBUG=none VKD3D_SHADER_CACHE_PATH=0
           cd d3d && /usr/lib/wine/wine64 ./test_rdp_d3d12.exe
 
+      # ParaLLEl itself on the D3D12 host: parallel-RDP unchanged, on the
+      # D3D12 device. Every frame the same bytes as on Vulkan.
+      - name: ParaLLEl on D3D12 against Vulkan
+        run: |
+          pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
+          export DISPLAY=:99 WINEDEBUG=-all WINEDLLOVERRIDES="d3d12,d3d12core=n" \
+                 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json VKD3D_DEBUG=none VKD3D_SHADER_CACHE_PATH=0
+          python3 tools/ci/parallel_rdp_d3d12.py --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
+            --d3d ./d3d/lrhost_d3d12.exe --wine /usr/lib/wine/wine64 --roms krom-roms
+
       # The inputs a frontend's temporal upscaler is given (motion vectors,
       # depth, translucency mask, jitter), drawn by the D3D12 renderer.
       - name: D3D12 for the frontend's temporal upscaler

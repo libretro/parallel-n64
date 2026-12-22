@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""ParaLLEl on a D3D12 frontend draws what it draws on Vulkan.
+
+On a frontend whose video driver is D3D12 and gives no Vulkan, the core
+runs parallel-RDP as it is, its Vulkan calls answered by the frontend's
+D3D12 device (parallel-rdp/d3d12/vk_on_d3d12.c) and its shaders
+translated to DXIL where a pipeline is made (spvg_dxil.c). This runs
+krom's RDP tests through the Windows core under lrhost_d3d12.exe and
+under lrhost_vk.exe, and every frame dumped must be the same bytes.
+
+Each ROM runs as a device that shares the CPU's memory keeps RDRAM (mapped)
+and as one that does not (copied, read back through a ring), whichever the
+device is (PARALLEL_RDP_D3D12_UMA). Some also run under a frontend that
+names its driver and refuses to switch (RetroArch with driver switching
+off), under interface version 1 (the frame handed over with no fence),
+upscaled 2x with and without the super-sampled read-back, and downscaled.
+A line of "[parallel-RDP on D3D12]" in a run's output is a call or a
+shader the D3D12 side refused: it fails the run.
+
+CI: under Wine, D3D12 through vkd3d-proton, both hosts on lavapipe.
+
+  parallel_rdp_d3d12.py --core parallel_n64_libretro.dll --vk lrhost_vk.exe --d3d lrhost_d3d12.exe \\
+      --wine /usr/lib/wine/wine64 [--roms krom-roms] [--rom FILE[:FRAMES]]
+"""
+import argparse, concurrent.futures, os, shlex, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import parallel_rdp_regress as regress
+
+FRAMES = 40
+EVERY = 20
+ROMS = ("cube32", "zbuf16", "tlut16", "pal8", "alphacov", "rottri32")
+MORE = ("zbuf16", "alphacov")
+UMA = (("shared memory", {"PARALLEL_RDP_D3D12_UMA": "1"}, []), ("own memory", {"PARALLEL_RDP_D3D12_UMA": "0"}, []))
+MORE_LANES = (("driver not switched", {"LRHOST_DRIVER_SWITCH": "0"}, []),
+              ("interface version 1", {"LRHOST_D3D12_VERSION": "1"}, []),
+              ("upscaled", {}, ["parallel-n64-upscaling=2x"]),
+              ("upscaled, super-sampled read-back", {},
+               ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-super-sampled-read-back=enabled"]),
+              ("downscaled", {}, ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-downscaling=1/2"]))
+
+
+def run(a, host, rom, frames, out, env_extra, options):
+    os.makedirs(os.path.join(out, "frames"))
+    env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(out, "system"), LRHOST_DUMPDIR=os.path.join(out, "frames"),
+               LRHOST_DUMP_FROM=str(EVERY), LRHOST_DUMP_TO=str(frames), LRHOST_DUMP_EVERY=str(EVERY),
+               PARALLEL_RDP_TEST_WAIT_PIPELINES="1")
+    env.update(env_extra)
+    try:
+        p = subprocess.run(shlex.split(a.wine) + [host, a.core, rom, str(frames)] + regress.OPTIONS + options, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=a.timeout)
+    except subprocess.TimeoutExpired:
+        return None, "did not finish (a hang)"
+    log = p.stdout.decode("utf-8", "replace")
+    with open(os.path.join(out, "log.txt"), "w") as f:
+        f.write(log)
+    if p.returncode != 0:
+        return None, "exit %d" % p.returncode
+    refused = [l for l in log.splitlines() if "[parallel-RDP on D3D12]" in l]
+    if refused:
+        return None, refused[0].strip()
+    found = {}
+    for name in sorted(os.listdir(os.path.join(out, "frames"))):
+        if name.endswith(".raw"):
+            with open(os.path.join(out, "frames", name), "rb") as f:
+                found[name] = f.read()
+    if len(found) < frames // EVERY:
+        return None, "%d frames presented of %d" % (len(found), frames // EVERY)
+    return found, None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--core", required=True)
+    ap.add_argument("--vk", required=True)
+    ap.add_argument("--d3d", required=True)
+    ap.add_argument("--wine", default="wine")
+    ap.add_argument("--roms", default="krom-roms")
+    ap.add_argument("--rom", action="append", default=[])
+    ap.add_argument("--only-roms", action="store_true", help="the --rom ones alone")
+    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    a = ap.parse_args()
+
+    cases = [] if a.only_roms else [(n, regress.fetch(a.roms, n), FRAMES, UMA + (MORE_LANES if n in MORE else ()))
+                                    for n in ROMS]
+    for spec in a.rom:
+        path, _, frames = spec.partition(":")
+        cases.append((os.path.splitext(os.path.basename(path))[0], path, int(frames or 300), UMA + MORE_LANES))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        def one(case):
+            name, rom, frames, lane, lane_env, options = case
+            tag = "%s, %s" % (name, lane)
+            base = os.path.join(tmp, name, lane.replace(" ", "_").replace(",", ""))
+            vulkan, err = run(a, a.vk, rom, frames, os.path.join(base, "vk"), {}, options)
+            if err:
+                return "FAIL %s: on Vulkan: %s" % (tag, err)
+            d3d12, err = run(a, a.d3d, rom, frames, os.path.join(base, "d3d12"), lane_env, options)
+            if err:
+                return "FAIL %s: on D3D12: %s" % (tag, err)
+            bad = [n for n in sorted(set(vulkan) | set(d3d12)) if vulkan.get(n) != d3d12.get(n)]
+            if bad:
+                return "FAIL %s: %s differ" % (tag, ", ".join(bad[:8]))
+            return "ok   %s: %d frames the same" % (tag, len(vulkan))
+
+        failed = 0
+        work = [(n, rom, frames) + lane for n, rom, frames, lanes in cases for lane in lanes]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
+            for line in pool.map(one, work):
+                print(line, flush=True)
+                failed += line.startswith("FAIL")
+    print("%d failed" % failed)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

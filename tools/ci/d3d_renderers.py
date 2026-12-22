@@ -24,8 +24,9 @@ frontend that answers RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER as
 RetroArch does with driver switching off: it names its driver and returns
 false, and the core must still ask for that driver's context (it asked for
 OpenGL and Vulkan only, and no content loaded). And once ("parallel") with
-ParaLLEl as the RDP plugin, the default, which has no D3D: GLideN64 must
-draw in its place, the frames GLideN64 draws. lrhost_d3d11 reports a renderer that holds the
+ParaLLEl as the RDP plugin, the default, which has no D3D11, and on D3D12
+is told to keep off it (PARALLEL_N64_NO_RDP_D3D12): GLideN64 must draw in
+its place, the frames GLideN64 draws. lrhost_d3d11 reports a renderer that holds the
 context's lock across video_refresh or a return from retro_run, or waits
 for a sync index with it: any such line fails.
 
@@ -130,8 +131,10 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
         if noswitch:
             runs.append(("noswitch", {"LRHOST_DRIVER_SWITCH": "0"}))
             # ParaLLEl, the default plugin, has no D3D: GLideN64 draws for it
+            # (on D3D12 where it is told not to run there itself, as it
+            # does now: tools/ci/parallel_rdp_d3d12.py)
             if plugin == "gliden64":
-                runs.append(("parallel", {"LRHOST_DRIVER_SWITCH": "0"}))
+                runs.append(("parallel", {"LRHOST_DRIVER_SWITCH": "0", "PARALLEL_N64_NO_RDP_D3D12": "1"}))
         if v1 and a.api == 12:
             runs.append(("base", {"GLIDEN64_D3D12_BASE": "1"}))
         if prewarm and a.api == 12:
