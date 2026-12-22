@@ -66,6 +66,26 @@ void rdp_upscaler_motion_pass(granite_device_t *device, granite_command_buffer_t
 		const rdp_upscaler_geometry_t *geometry, unsigned width, unsigned height,
 		rdp_upscaler_targets_t *targets);
 
+/* The plane of writers of the image a frame was drawn into: a word for
+ * each of its render pixels in @buffer, from @offset words in, @stride
+ * to a line, naming the primitive that last wrote the pixel's colour
+ * (rdp_upscaler_vertex_t's writer) */
+typedef struct rdp_upscaler_writers
+{
+	const granite_buffer_t *buffer;
+	uint32_t offset;
+	uint32_t stride;
+} rdp_upscaler_writers_t;
+
+/* The same, and then each primitive drawn again on the pixels @writers
+ * has it as the writer of, over what the first drawing left there: a
+ * pixel a primitive covers and did not write (a texel its alpha cut
+ * out) gets the motion and depth of the one that did. @writers NULL:
+ * rdp_upscaler_motion_pass. */
+void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_buffer_t *cb,
+		const rdp_upscaler_geometry_t *geometry, unsigned width, unsigned height,
+		const rdp_upscaler_writers_t *writers, rdp_upscaler_targets_t *targets);
+
 RETRO_END_DECLS
 
 #endif

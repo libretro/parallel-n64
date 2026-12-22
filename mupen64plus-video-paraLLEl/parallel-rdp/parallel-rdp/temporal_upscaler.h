@@ -100,6 +100,12 @@ typedef struct rdp_upscaler_vertex
     * the primitive it was differ: a pixel was where those give its
     * attributes over w. All zero when its primitive has none to go by. */
    float plane[18];
+   /* What the renderer names its primitive where it keeps, for each
+    * pixel, the primitive that last wrote it (rdp_upscaler_set_writer):
+    * the name's low and high 16 bits, each a whole number a float holds
+    * exactly, as the motion pass's shaders take them. Both 0: it has no
+    * such name. */
+   float writer_low, writer_high;
 } rdp_upscaler_vertex_t;
 
 /* A run of triangles under one depth state (RDP_UPSCALER_DEPTH_*) and
@@ -125,6 +131,12 @@ typedef struct rdp_upscaler_geometry
    float jitter_y;
    /* Nothing of the frames before applies */
    bool reset;
+   /* The colour image the frame was drawn into and, in render pixels of
+    * that image, where the frame's first pixel is: for a renderer that
+    * keeps each pixel's writer by the image. */
+   uint32_t image_addr;
+   unsigned image_x;
+   unsigned image_y;
 } rdp_upscaler_geometry_t;
 
 rdp_upscaler_t *rdp_upscaler_new(void);
@@ -151,6 +163,12 @@ void rdp_upscaler_set_color_image(rdp_upscaler_t *u, uint32_t addr,
  * (rdp_upscaler_hash); @prim_z is in the attributes' z units. */
 void rdp_upscaler_triangle(rdp_upscaler_t *u, rdp_upscaler_triangle_t *tri,
       uint64_t signature, unsigned flags, int32_t prim_z, unsigned scale);
+/* After the triangle or rectangle just given was drawn: what the
+ * renderer names it where it keeps each pixel's last writer, or 0. A
+ * primitive that covers a pixel it did not write (a texel cut out by its
+ * alpha, a pixel that failed a test) then leaves that pixel's motion and
+ * depth to the one that did. */
+void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer);
 /* Corners in 10.2 fixed point, as the command has them */
 void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,
       uint32_t xl, uint32_t yl);

@@ -111,6 +111,10 @@ typedef struct rdp_renderer_buffers
 	granite_buffer_t *upscaling_reference_rdram;
 	granite_buffer_t *upscaling_multisampled_rdram;
 	granite_buffer_t *upscaling_multisampled_hidden_rdram;
+	/* in upscaling_multisampled_rdram, in words: where the first plane
+	 * of writers begins (0: there are none) and how long each is */
+	uint32_t writer_offset;
+	uint32_t writer_plane_words;
 } rdp_renderer_buffers_t;
 
 /* The fixed buffers for @caps (any made before go first): TMEM

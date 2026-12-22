@@ -19,8 +19,8 @@
 #include "shader_bank.h"
 
 /* the hash of everything the bank picks, over the 16 answers */
-#define EXPECTED_HASH_HI 0x7bc39aecu
-#define EXPECTED_HASH_LO 0x0604958du
+#define EXPECTED_HASH_HI 0xf827ae11u
+#define EXPECTED_HASH_LO 0x2e187dafu
 
 static unsigned failures;
 

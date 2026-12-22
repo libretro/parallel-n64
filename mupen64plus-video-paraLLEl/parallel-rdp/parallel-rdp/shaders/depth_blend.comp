@@ -136,6 +136,7 @@ void main()
             int coverage = int(coverage.elems[index]);
 #endif
 
+            drawing_primitive = primitive_index + 1u;
             if (coverage >= 0)
             {
                 if ((coverage & COVERAGE_FILL_BIT) != 0)

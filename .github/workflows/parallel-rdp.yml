@@ -57,12 +57,18 @@ jobs:
       - name: Source checks
         run: |
           python3 tools/rdp_no_storage_8bit_bank.py --check
+          python3 tools/rdp_rebuild_bank_shaders.py --check
           python3 tools/ci/check_cxx_runtime.py
           python3 tools/ci/check_stale_deps.py
           python3 tools/gen_upscaler_shaders.py --check
 
       - name: krom frames
         run: python3 tools/ci/parallel_rdp_regress.py --core ./parallel_n64_libretro.so --host ./lrhost_vk --out parallel-rdp-artifacts
+
+      # For a frontend's temporal upscaler: a primitive that covers pixels
+      # it does not write leaves their motion to the one that wrote them.
+      - name: Motion vectors go by each pixel's writer
+        run: python3 tools/ci/parallel_rdp_upscaler_writers.py --core ./parallel_n64_libretro.so --host ./lrhost_vk
 
       - name: Edges from x < 0
         run: python3 tools/ci/parallel_rdp_negative_x.py --core ./parallel_n64_libretro.so --host ./lrhost_vk

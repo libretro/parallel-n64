@@ -76,6 +76,13 @@ void vram_set_u8(uint byte_index)
 u8x4 current_color;
 bool current_color_dirty;
 
+// The primitive being drawn and the one that last wrote the pixel's colour,
+// each its index + 1; 0 is none. One blended over what is behind it without
+// writing depth (a particle, a glow) is not a writer: the pixel stays the
+// surface's it is drawn over, as a temporal upscaler wants its motion and depth.
+uint drawing_primitive;
+uint current_writer;
+
 u16 current_depth;
 u8 current_dz;
 bool current_depth_dirty;
@@ -314,6 +321,8 @@ void init_tile(uvec2 coord, uint fb_width, uint fb_height, uint fb_addr_index, u
 {
 	current_color_dirty = false;
 	current_depth_dirty = false;
+	drawing_primitive = 0u;
+	current_writer = 0u;
 	if (all(lessThan(coord, uvec2(fb_width, fb_height))))
 	{
 		uvec2 slice2d = coord & (SCALING_FACTOR - 1);
@@ -370,6 +379,14 @@ void finish_tile(uvec2 coord, uint fb_width, uint fb_height, uint fb_addr_index,
 	{
 		current_color_dirty = false;
 		current_depth_dirty = false;
+		current_writer = 0u;
+	}
+
+	// The plane of writers is of the upscaled pixels, one word each.
+	if (global_constants.fb_info.writer_offset != 0u && current_writer != 0u)
+	{
+		vram32.data[global_constants.fb_info.writer_offset + coord.y * global_constants.fb_info.writer_stride + coord.x] =
+			global_constants.fb_info.base_primitive_index + current_writer;
 	}
 
 	uint unscaled_fb_width = fb_width >> SCALING_LOG2;
@@ -427,6 +444,8 @@ void write_color(u8x4 col)
 	else
 		current_color = col;
 	current_color_dirty = true;
+	if (drawing_primitive != 0u)
+		current_writer = drawing_primitive;
 }
 
 void copy_pipeline(uint word, uint primitive_index)
@@ -437,6 +456,8 @@ void copy_pipeline(uint word, uint primitive_index)
 	{
 		current_color = u8x4(0);
 		current_color_dirty = true;
+		if (drawing_primitive != 0u)
+			current_writer = drawing_primitive;
 		break;
 	}
 
@@ -532,6 +553,9 @@ void depth_blend(int x, int y, uint primitive_index, ShadedData shaded)
 	bool blend_multicycle = (depth_blend.flags & DEPTH_BLEND_MULTI_CYCLE_BIT) != 0;
 	bool aa_enable = (depth_blend.flags & DEPTH_BLEND_AA_BIT) != 0;
 	bool dither_en = (depth_blend.flags & DEPTH_BLEND_DITHER_ENABLE_BIT) != 0;
+
+	if (!z_update && force_blend && int(depth_blend.z_mode) != Z_MODE_DECAL)
+		drawing_primitive = 0u;
 
 	bool blend_en;
 	bool coverage_wrap;

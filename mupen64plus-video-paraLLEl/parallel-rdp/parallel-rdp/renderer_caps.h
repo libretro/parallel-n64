@@ -40,6 +40,11 @@ RETRO_BEGIN_DECLS
  * (from parallel-RDP's Limits and ImplementationConstants) */
 #define RDP_CAPS_MAX_WIDTH 1024u
 #define RDP_CAPS_MAX_HEIGHT 1024u
+/* Planes of writers: as many framebuffers as a game draws and shows at
+ * once, each of as many native pixels as one has */
+#define RDP_CAPS_WRITER_PLANES 3u
+#define RDP_CAPS_WRITER_WIDTH 640u
+#define RDP_CAPS_WRITER_HEIGHT 576u
 #define RDP_CAPS_TILE_WIDTH 8u
 #define RDP_CAPS_TILE_HEIGHT 8u
 #define RDP_CAPS_MAX_PRIMITIVES 256u
@@ -61,6 +66,11 @@ typedef struct rdp_renderer_caps
 	bool subgroup_depth_blend;
 	bool super_sample_readback;
 	bool super_sample_readback_dither;
+	/* For a frontend's temporal upscaler: the upscaled passes keep, for
+	 * each pixel of the framebuffers last drawn to, the primitive that
+	 * last wrote its colour (planes of writers after the upscaled
+	 * RDRAM) */
+	bool upscaler_writers;
 	unsigned upscaling;
 	unsigned max_num_tile_instances;
 	/* static raster states per flush: as many as the work list's

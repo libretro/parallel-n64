@@ -65,6 +65,26 @@ static granite_program_t *motion_program(granite_device_t *device)
 				sizeof(upscaler_motion_frag), &frag));
 }
 
+static granite_program_t *writer_program(granite_device_t *device)
+{
+	granite_resource_layout_t vert;
+	granite_resource_layout_t frag;
+
+	memset(&vert, 0, sizeof(vert));
+	memset(&frag, 0, sizeof(frag));
+	vert.input_mask = 0x1ff;
+	vert.push_constant_size = 8;
+	frag.output_mask = 3;
+	frag.sets[0].storage_buffer_mask = 1u << 0;
+	frag.sets[0].array_size[0] = 1;
+	frag.push_constant_size = 48;
+	return granite_program_cache_graphics(&device->program_cache,
+			granite_program_cache_shader(&device->program_cache, upscaler_writer_vert,
+				sizeof(upscaler_writer_vert), &vert),
+			granite_program_cache_shader(&device->program_cache, upscaler_writer_frag,
+				sizeof(upscaler_writer_frag), &frag));
+}
+
 static VkFormat depth_format(granite_device_t *device)
 {
 	VkFormatFeatureFlags2KHR need = VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT_KHR
@@ -128,6 +148,30 @@ static void set_motion_pipeline(granite_device_t *device, granite_command_buffer
 				offsetof(rdp_upscaler_vertex_t, plane) + i * 3 * sizeof(float));
 }
 
+/* The pass again for the pixels each primitive wrote: whatever is there,
+ * the writer's fragment replaces it */
+static void set_writer_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
+{
+	set_motion_pipeline(device, cb);
+	cb->pipeline_state.static_state.state.depth_compare = VK_COMPARE_OP_ALWAYS;
+	/* (the motion vectors alone: a translucent primitive is no pixel's
+	 * writer, and the mask is what the first drawing left) */
+	cb->pipeline_state.static_state.state.write_mask = 0xf;
+	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
+	granite_cb_set_program(cb, writer_program(device));
+	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
+}
+
+/* And for the translucent primitives, drawn where they came after the
+ * pixel's writer: tested against the depth the writers left, as they
+ * were against the first drawing's */
+static void set_after_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
+{
+	set_motion_pipeline(device, cb);
+	granite_cb_set_program(cb, writer_program(device));
+	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
+}
+
 /* The three new targets go from no layout to being drawn to */
 static void begin_targets(granite_command_buffer_t *cb, const granite_image_t *motion,
 		const granite_image_t *translucent, const granite_image_t *depth)
@@ -180,6 +224,20 @@ void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_comman
 					set_depth_test(cb, test != 0, write != 0);
 					add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 				}
+			/* (a writer's depth is written whatever is there, or not at all) */
+			set_writer_pipeline(device, cb);
+			for (write = 0; write < 2; write++)
+			{
+				set_depth_test(cb, write != 0, write != 0);
+				add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
+			}
+			/* (a translucent primitive writes no depth) */
+			set_after_pipeline(device, cb);
+			for (test = 0; test < 2; test++)
+			{
+				set_depth_test(cb, test != 0, false);
+				add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
+			}
 			granite_cb_end_render_pass(cb);
 		}
 	}
@@ -208,6 +266,13 @@ static void end_target(granite_command_buffer_t *cb, const granite_image_t *imag
 void rdp_upscaler_motion_pass(granite_device_t *device, granite_command_buffer_t *cb,
 		const rdp_upscaler_geometry_t *geometry, unsigned width, unsigned height,
 		rdp_upscaler_targets_t *targets)
+{
+	rdp_upscaler_motion_pass_writers(device, cb, geometry, width, height, NULL, targets);
+}
+
+void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_buffer_t *cb,
+		const rdp_upscaler_geometry_t *geometry, unsigned width, unsigned height,
+		const rdp_upscaler_writers_t *writers, rdp_upscaler_targets_t *targets)
 {
 	granite_image_t *motion = create_target(device, width, height, VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT);
 	granite_image_t *depth = create_target(device, width, height, depth_format(device), VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -260,6 +325,54 @@ void rdp_upscaler_motion_pass(granite_device_t *device, granite_command_buffer_t
 					(draw->flags & RDP_UPSCALER_DEPTH_WRITE) != 0);
 			granite_cb_push_constants(cb, &translucency, 8, sizeof(translucency));
 			granite_cb_draw(cb, draw->count, 1, draw->first, 0);
+		}
+
+		if (writers)
+		{
+			struct
+			{
+				int32_t image_x, image_y;
+				uint32_t offset, stride;
+			} plane;
+			float translucency = 0.0f;
+			set_writer_pipeline(device, cb);
+			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
+			granite_cb_push_constants(cb, inv_resolution, 0, sizeof(inv_resolution));
+			granite_cb_push_constants(cb, planes, 16, sizeof(planes));
+			plane.image_x = (int32_t)geometry->image_x;
+			plane.image_y = (int32_t)geometry->image_y;
+			plane.offset = writers->offset;
+			plane.stride = writers->stride;
+			granite_cb_push_constants(cb, &plane, 32, sizeof(plane));
+			granite_cb_push_constants(cb, &translucency, 8, sizeof(translucency));
+			for (i = 0; i < geometry->num_draws; i++)
+			{
+				const rdp_upscaler_draw_t *draw = &geometry->draws[i];
+				const bool write = (draw->flags & RDP_UPSCALER_DEPTH_WRITE) != 0;
+				if (draw->flags & RDP_UPSCALER_TRANSLUCENT)
+					continue;
+				set_depth_test(cb, write, write);
+				granite_cb_draw(cb, draw->count, 1, draw->first, 0);
+			}
+
+			/* The translucent ones, no pixel's writer, over that again where
+			 * they came after the writer: their own motion and the mask,
+			 * against the depth the writers left. Not where the writer came
+			 * after them: a translucent backdrop is under what covers it. */
+			set_after_pipeline(device, cb);
+			granite_cb_push_constants(cb, inv_resolution, 0, sizeof(inv_resolution));
+			granite_cb_push_constants(cb, planes, 16, sizeof(planes));
+			granite_cb_push_constants(cb, &plane, 32, sizeof(plane));
+			translucency = 1.0f;
+			granite_cb_push_constants(cb, &translucency, 8, sizeof(translucency));
+			for (i = 0; i < geometry->num_draws; i++)
+			{
+				const rdp_upscaler_draw_t *draw = &geometry->draws[i];
+				if (!(draw->flags & RDP_UPSCALER_TRANSLUCENT))
+					continue;
+				set_depth_test(cb, (draw->flags & RDP_UPSCALER_DEPTH_TEST) != 0, false);
+				granite_cb_draw(cb, draw->count, 1, draw->first, 0);
+			}
 		}
 	}
 

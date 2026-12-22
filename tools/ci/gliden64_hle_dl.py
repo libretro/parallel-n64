@@ -251,7 +251,7 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
               ia=False, shape=None, tlut=False, vi=None, own=None):
     """@areas: what to put in RDRAM in place of this file's own, by address.
     @step: (address, value), the value added to the word there before each
-    frame's task. @shape: (w, h), a texture of that size, its texels each
+    frame's task, or a list of them. @shape: (w, h), a texture of that size, its texels each
     their own colour, spread over each quad. @vi: [(frame, [(offset,
     value), ...]), ...], VI registers written before that frame's task, as
     a game changing its video mode. @own: a list for the RDP (at OWN) the
@@ -327,11 +327,11 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
         for off, v in registers:
             body += li(t1, v) + [sw(t1, off, t5)]
         prog += [ori(t3, 0, at), bne(t4, t3, len(body) + 1), 0] + body
-    if step:
-        # (t0 and t2 are the loop's: the word through t3)
-        prog += li(t3, 0xA0000000 | step[0]) + [lw(t1, 0, t3)]
-        prog += li(t3, step[1]) + [(t1 << 21) | (t3 << 16) | (t1 << 11) | 0x21]      # addu t1, t1, t3
-        prog += li(t3, 0xA0000000 | step[0]) + [sw(t1, 0, t3)]
+    # (t0 and t2 are the loop's: the word through t3)
+    for address, value in ([step] if isinstance(step, tuple) else step or []):
+        prog += li(t3, 0xA0000000 | address) + [lw(t1, 0, t3)]
+        prog += li(t3, value) + [(t1 << 21) | (t3 << 16) | (t1 << 11) | 0x21]        # addu t1, t1, t3
+        prog += li(t3, 0xA0000000 | address) + [sw(t1, 0, t3)]
     # clear halt and broke: the RSP runs the task
     prog += [ori(t1, 0, 0x5), sw(t1, 0, t0)]
     if own:

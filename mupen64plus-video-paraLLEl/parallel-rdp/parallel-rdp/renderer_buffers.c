@@ -270,6 +270,17 @@ bool rdp_renderer_buffers_init_upscaled(rdp_renderer_buffers_t *b, granite_devic
 	size = rdram_size * samples;
 	if (caps->super_sample_readback)
 		size += 2 * RDP_CAPS_MAX_WIDTH * RDP_CAPS_MAX_HEIGHT / 8;
+	/* and, for a frontend's temporal upscaler, a word per upscaled pixel
+	 * of the framebuffers last drawn to: the primitive that wrote it */
+	b->writer_offset = 0;
+	b->writer_plane_words = 0;
+	if (caps->upscaler_writers)
+	{
+		size = (size + 3) & ~(VkDeviceSize)3;
+		b->writer_offset = (uint32_t)(size / 4);
+		b->writer_plane_words = (uint32_t)(RDP_CAPS_WRITER_WIDTH * RDP_CAPS_WRITER_HEIGHT * samples);
+		size += (VkDeviceSize)b->writer_plane_words * 4 * RDP_CAPS_WRITER_PLANES;
+	}
 	b->upscaling_multisampled_rdram = storage(device, size);
 	b->upscaling_multisampled_hidden_rdram = storage(device, hidden_rdram_size * samples);
 	if (!b->upscaling_reference_rdram || !b->upscaling_multisampled_rdram || !b->upscaling_multisampled_hidden_rdram)

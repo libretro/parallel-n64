@@ -71,6 +71,9 @@ enum rdp_processor_op
 #define RDP_PROCESSOR_UPSCALING_8X (1u << 4)
 #define RDP_PROCESSOR_SUPER_SAMPLED_READ_BACK (1u << 5)
 #define RDP_PROCESSOR_SUPER_SAMPLED_DITHER (1u << 6)
+/* Frames are drawn for a frontend's temporal upscaler: the renderer
+ * keeps each upscaled pixel's writer, for the motion vector pass */
+#define RDP_PROCESSOR_UPSCALER_WRITERS (1u << 7)
 
 typedef struct rdp_processor
 {

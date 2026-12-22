@@ -477,6 +477,12 @@ struct GlobalFBInfo
 	int dx_mask;
 	int fb_size;
 	uint base_primitive_index;
+	// For a frontend's temporal upscaler: where in the upscaled RDRAM buffer, in words,
+	// the framebuffer's plane of writers begins (0: none is kept), and how many pixels
+	// a line of it has. A pixel's writer is the primitive that last wrote its colour,
+	// base_primitive_index + its index + 1.
+	uint writer_offset;
+	uint writer_stride;
 };
 
 #endif

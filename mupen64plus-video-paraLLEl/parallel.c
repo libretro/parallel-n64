@@ -424,6 +424,10 @@ static bool create_processor(unsigned factor)
 	 * dither the result), which some framebuffer effects benefit from.
 	 * They change guest-visible RDRAM, so both default to off. The
 	 * temporal upscaler takes the frame as drawn, without them. */
+	/* (with a frontend that has a temporal upscaler, whether or not it is
+	 * on yet: turning it on at this factor makes no new processor) */
+	if (factor > 1 && upscaler_iface)
+		flags |= RDP_PROCESSOR_UPSCALER_WRITERS;
 	if (factor > 1 && super_sampled_read_back && !upscaler_policy.on)
 	{
 		flags |= RDP_PROCESSOR_SUPER_SAMPLED_READ_BACK;

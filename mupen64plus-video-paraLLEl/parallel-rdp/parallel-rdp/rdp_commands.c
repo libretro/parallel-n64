@@ -61,6 +61,7 @@ static void op_triangle(rdp_commands_t *c, const uint32_t *words)
 	rdp_upscaler_view_triangle(c->upscaler, &c->upscaler_view, (words[0] >> 24) & 63, &c->static_state,
 			&c->depth_blend, rdp_renderer_scaling_factor(c->renderer), &setup, &attr);
 	rdp_renderer_draw(c->renderer, &setup, &attr);
+	rdp_upscaler_set_writer(c->upscaler, rdp_renderer_last_writer(c->renderer));
 }
 
 static void rectangle(rdp_commands_t *c, const rdp_triangle_setup_t *setup)
@@ -76,6 +77,7 @@ static void texture_rectangle(rdp_commands_t *c, const uint32_t *words, bool fli
 	rdp_decode_texture_rectangle(words, flip, decode_flags(c), &setup, &attr);
 	rectangle(c, &setup);
 	rdp_renderer_draw(c->renderer, &setup, &attr);
+	rdp_upscaler_set_writer(c->upscaler, rdp_renderer_last_writer(c->renderer));
 }
 
 static void op_texture_rectangle(rdp_commands_t *c, const uint32_t *words)
@@ -94,6 +96,7 @@ static void op_fill_rectangle(rdp_commands_t *c, const uint32_t *words)
 	rdp_decode_fill_rectangle(words, decode_flags(c), &setup);
 	rectangle(c, &setup);
 	rdp_renderer_draw(c->renderer, &setup, NULL);
+	rdp_upscaler_set_writer(c->upscaler, rdp_renderer_last_writer(c->renderer));
 }
 
 static void op_sync_full(rdp_commands_t *c, const uint32_t *words)

@@ -84,10 +84,13 @@ enum rdp_upscaler_frame
  * or NULL) and, in @frame, what became of the targets. For a new frame
  * its triangles are resolved and its motion vectors and depth drawn, in
  * one submission, into @targets, which holds nothing before; a repeated
- * frame or none submits nothing. */
+ * frame or none submits nothing. @writers_of, or NULL: gives the plane
+ * of writers the renderer keeps for the colour image at an address,
+ * false when it keeps none; the motion pass then goes by it. */
+typedef bool (*rdp_upscaler_writers_fn)(void *ctx, uint32_t image_addr, rdp_upscaler_writers_t *writers);
 granite_image_t *rdp_upscaler_view_scanout(rdp_upscaler_t *u, rdp_vi_t *vi, granite_device_t *device,
-		unsigned scale, unsigned jitter_phase, bool reset, rdp_upscaler_targets_t *targets,
-		enum rdp_upscaler_frame *frame);
+		unsigned scale, unsigned jitter_phase, bool reset, rdp_upscaler_writers_fn writers_of, void *writers_ctx,
+		rdp_upscaler_targets_t *targets, enum rdp_upscaler_frame *frame);
 
 RETRO_END_DECLS
 

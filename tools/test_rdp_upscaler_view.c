@@ -63,11 +63,12 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 	return vi_image;
 }
 
-void rdp_upscaler_motion_pass(granite_device_t *device, granite_command_buffer_t *cb,
+void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_buffer_t *cb,
 		const rdp_upscaler_geometry_t *geometry, unsigned width, unsigned height,
-		rdp_upscaler_targets_t *targets)
+		const rdp_upscaler_writers_t *writers, rdp_upscaler_targets_t *targets)
 {
 	(void)device;
+	(void)writers;
 	passes++;
 	passed = cb;
 	pass_width = width;
@@ -380,7 +381,7 @@ static granite_image_t *view_scanout(rdp_upscaler_t *u, bool reset, rdp_upscaler
 	submitted = passed = NULL;
 	memset(targets, 0, sizeof(*targets));
 	return rdp_upscaler_view_scanout(u, (rdp_vi_t *)(void *)&vi_image_storage,
-			(granite_device_t *)(void *)&cb_storage, SCALE, 8, reset, targets, frame);
+			(granite_device_t *)(void *)&cb_storage, SCALE, 8, reset, NULL, NULL, targets, frame);
 }
 
 static void test_scanout(void)

@@ -49,6 +49,15 @@ typedef struct rdp_global_fb_info
 	uint32_t dx_mask;
 	uint32_t fb_size;
 	uint32_t base_primitive_index;
+	/* For a frontend's temporal upscaler: where, in words of the upscaled
+	 * RDRAM buffer, the framebuffer's plane of writers begins (0: none
+	 * is kept) and the pixels a line of it has. A pixel's writer is the
+	 * primitive that last wrote its colour, base_primitive_index + its
+	 * index in the pass + 1. */
+	uint32_t writer_offset;
+	uint32_t writer_stride;
+	/* (the block's size in the shaders: a multiple of 16 bytes) */
+	uint32_t reserved[2];
 } rdp_global_fb_info_t;
 
 /* For a framebuffer of format @fmt (FBFormat): I4 to RGBA8888 */
@@ -79,6 +88,10 @@ typedef struct rdp_pass_target
 	uint32_t addr;
 	uint32_t depth_addr;
 	uint32_t width;
+	/* the framebuffer's plane of writers in the upscaled RDRAM buffer
+	 * (rdp_global_fb_info_t); offset 0: none */
+	uint32_t writer_offset;
+	uint32_t writer_stride;
 	/* as far down as the primitives reach */
 	uint32_t height;
 	uint32_t fmt; /* FBFormat */

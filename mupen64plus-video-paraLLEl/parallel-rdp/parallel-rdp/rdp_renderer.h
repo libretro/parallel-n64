@@ -84,6 +84,8 @@ typedef void (*rdp_report_crash_fn)(void *user, enum rdp_validation_error err, c
 typedef struct rdp_renderer_options
 {
 	unsigned upscaling_factor;
+	/* keeps each upscaled pixel's writer (renderer_caps.h) */
+	bool upscaler_writers;
 	bool super_sampled_readback;
 	bool super_sampled_readback_dither;
 	/* the device has no storageBuffer8BitAccess: the NO_STORAGE_8BIT
@@ -142,6 +144,17 @@ typedef struct rdp_renderer
 	rdp_sync_ring_t sync_ring;
 	/* the flush's first primitive among those since the last scanout */
 	uint32_t base_primitive_index;
+	/* what the shaders name the primitive last drawn as its pixels'
+	 * writer (its place among all drawn, + 1), or 0 */
+	uint32_t last_writer;
+	/* the planes of writers: the colour image each is of (0: none yet)
+	 * and when it was last drawn to */
+	struct
+	{
+		uint32_t addr;
+		uint32_t used;
+	} writer_planes[RDP_CAPS_WRITER_PLANES];
+	uint32_t writer_clock;
 
 	/* what is recorded and not submitted yet, on the async compute queue */
 	granite_command_buffer_t *cmd;
@@ -223,6 +236,14 @@ void rdp_renderer_resolve_coherency_external(rdp_renderer_t *r, unsigned offset,
 void rdp_renderer_update_upscaled_domain(rdp_renderer_t *r, granite_command_buffer_t *cb, unsigned addr,
 		unsigned pixels, unsigned pixel_size_log2);
 const granite_buffer_t *rdp_renderer_upscaled_rdram(const rdp_renderer_t *r);
+/* The name of the primitive last given to rdp_renderer_draw as a
+ * writer of pixels, or 0 where writers are not kept or it was not
+ * queued. */
+uint32_t rdp_renderer_last_writer(const rdp_renderer_t *r);
+/* The plane of writers of the colour image at @addr: where it begins in
+ * rdp_renderer_upscaled_rdram, in words, and the pixels a line of it
+ * has. False when none is kept for it. */
+bool rdp_renderer_writer_plane(const rdp_renderer_t *r, uint32_t addr, uint32_t *offset, uint32_t *stride);
 const granite_buffer_t *rdp_renderer_upscaled_hidden_rdram(const rdp_renderer_t *r);
 
 RETRO_END_DECLS

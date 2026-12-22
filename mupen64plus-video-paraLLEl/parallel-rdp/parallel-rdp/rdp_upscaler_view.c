@@ -128,9 +128,11 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 }
 
 granite_image_t *rdp_upscaler_view_scanout(rdp_upscaler_t *u, rdp_vi_t *vi, granite_device_t *device,
-		unsigned scale, unsigned jitter_phase, bool reset, rdp_upscaler_targets_t *targets,
-		enum rdp_upscaler_frame *frame)
+		unsigned scale, unsigned jitter_phase, bool reset, rdp_upscaler_writers_fn writers_of, void *writers_ctx,
+		rdp_upscaler_targets_t *targets, enum rdp_upscaler_frame *frame)
 {
+	rdp_upscaler_writers_t writers;
+	bool have_writers = false;
 	rdp_upscaler_framebuffer_t fb;
 	rdp_upscaler_geometry_t geometry;
 	granite_command_buffer_t *cb;
@@ -157,7 +159,11 @@ granite_image_t *rdp_upscaler_view_scanout(rdp_upscaler_t *u, rdp_vi_t *vi, gran
 	/* (out of memory: a frame without targets) */
 	if (cb)
 	{
-		rdp_upscaler_motion_pass(device, cb, &geometry, fb.width * scale, fb.height * scale, targets);
+		/* (the plane the renderer keeps for the image the frame is in) */
+		if (writers_of && geometry.num_vertices)
+			have_writers = writers_of(writers_ctx, geometry.image_addr, &writers);
+		rdp_upscaler_motion_pass_writers(device, cb, &geometry, fb.width * scale, fb.height * scale,
+				have_writers ? &writers : NULL, targets);
 		granite_device_submit(device, cb, NULL, 0, NULL);
 	}
 	return image;

@@ -138,6 +138,7 @@ bool rdp_renderer_init_renderer(rdp_renderer_t *r, const rdp_renderer_options_t 
 
 	/* The buffers below are sized for the caps, and those only the split
 	 * rasterizer uses are not made for the ubershader */
+	r->caps.upscaler_writers = options->upscaler_writers && options->upscaling_factor > 1;
 	r->caps.super_sample_readback = options->super_sampled_readback;
 	r->caps.super_sample_readback_dither = options->super_sampled_readback_dither;
 	if (!rdp_caps_init_limits(&r->caps, options->upscaling_factor, options->no_storage_8bit,
@@ -233,12 +234,62 @@ static rdp_pass_resources_t pass_resources(rdp_renderer_t *r, const rdp_pipeline
 	return res;
 }
 
+uint32_t rdp_renderer_last_writer(const rdp_renderer_t *r)
+{
+	return r->last_writer;
+}
+
+bool rdp_renderer_writer_plane(const rdp_renderer_t *r, uint32_t addr, uint32_t *offset, uint32_t *stride)
+{
+	unsigned i;
+	if (!r->buffers.writer_offset)
+		return false;
+	for (i = 0; i < RDP_CAPS_WRITER_PLANES; i++)
+		if (r->writer_planes[i].used && r->writer_planes[i].addr == addr)
+		{
+			*offset = r->buffers.writer_offset + i * r->buffers.writer_plane_words;
+			*stride = RDP_CAPS_WRITER_WIDTH * r->caps.upscaling;
+			return true;
+		}
+	return false;
+}
+
+/* The flush about to be recorded draws into a plane of writers: its
+ * image's, or the one longest not drawn to. None for a depth image
+ * drawn to as colour (a clear), or an image larger than a plane. */
+static void writer_plane_use(rdp_renderer_t *r)
+{
+	unsigned i, oldest = 0;
+	if (!r->buffers.writer_offset || r->fb.addr == r->fb.depth_addr
+			|| r->fb.width > RDP_CAPS_WRITER_WIDTH || r->queue.height > RDP_CAPS_WRITER_HEIGHT)
+		return;
+	if (!++r->writer_clock)
+		r->writer_clock = 1;
+	for (i = 0; i < RDP_CAPS_WRITER_PLANES; i++)
+	{
+		if (r->writer_planes[i].used && r->writer_planes[i].addr == r->fb.addr)
+		{
+			r->writer_planes[i].used = r->writer_clock;
+			return;
+		}
+		/* (unsigned: how long ago, whatever the clock has wrapped to) */
+		if (!r->writer_planes[i].used || (r->writer_planes[oldest].used
+					&& r->writer_clock - r->writer_planes[i].used > r->writer_clock - r->writer_planes[oldest].used))
+			oldest = i;
+	}
+	r->writer_planes[oldest].addr = r->fb.addr;
+	r->writer_planes[oldest].used = r->writer_clock;
+}
+
 static rdp_pass_flush_t pass_flush(const rdp_renderer_t *r)
 {
 	rdp_pass_flush_t f;
 	f.target.addr = r->fb.addr;
 	f.target.depth_addr = r->fb.depth_addr;
 	f.target.width = r->fb.width;
+	f.target.writer_stride = RDP_CAPS_WRITER_WIDTH * r->caps.upscaling;
+	if (!rdp_renderer_writer_plane(r, r->fb.addr, &f.target.writer_offset, &f.target.writer_stride))
+		f.target.writer_offset = 0;
 	f.target.height = r->queue.height;
 	f.target.fmt = r->fb.fmt;
 	f.target.base_primitive_index = r->base_primitive_index;
@@ -458,6 +509,7 @@ static void flush_queues(rdp_renderer_t *r)
 	}
 
 	setup = pipeline_setup(r);
+	writer_plane_use(r);
 	flush = pass_flush(r);
 
 	/* With the super-sampled read-back only the upscaled passes run */
@@ -569,7 +621,11 @@ void rdp_renderer_draw(rdp_renderer_t *r, const rdp_triangle_setup_t *setup, con
 {
 	if (r->report_crash)
 		validate_draw_state(r);
+	const uint32_t queued = r->queue.num_primitives;
 	rdp_queue_add_primitive(&r->queue, &r->caps, &r->constants, r->tiles, setup, attr);
+	/* (as depth_blend.comp and ubershader.comp name it) */
+	r->last_writer = r->queue.num_primitives != queued && r->buffers.writer_offset
+		? r->base_primitive_index + queued + 1 : 0;
 	r->submits.primitives++;
 	if (rdp_queue_full(&r->queue, &r->caps))
 		flush_queues(r);

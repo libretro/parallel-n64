@@ -107,11 +107,19 @@ unsigned rdp_pass_pixel_size_log2(uint32_t fmt)
 }
 
 /* The framebuffer's info, in the frame's constant data at set 2 */
-static void global_fb_info(granite_command_buffer_t *cb, const rdp_pass_target_t *t)
+/* @writers: the pass keeps the framebuffer's plane of writers, which is
+ * of the upscaled pixels */
+static void global_fb_info(granite_command_buffer_t *cb, const rdp_pass_target_t *t, bool writers)
 {
 	rdp_global_fb_info_t info;
+	memset(&info, 0, sizeof(info));
 	rdp_pass_fb_info(t->fmt, &info);
 	info.base_primitive_index = t->base_primitive_index;
+	if (writers)
+	{
+		info.writer_offset = t->writer_offset;
+		info.writer_stride = t->writer_stride;
+	}
 	memcpy(granite_cb_allocate_constant_data(cb, 2, 0, sizeof(info)), &info, sizeof(info));
 }
 
@@ -219,7 +227,7 @@ void rdp_pass_rasterize(const rdp_pass_resources_t *r, granite_command_buffer_t 
 	storage(cb, 0, 11, b->per_tile_shaded_alpha);
 	storage(cb, 0, 12, b->per_tile_shaded_coverage);
 
-	global_fb_info(cb, t);
+	global_fb_info(cb, t, false);
 
 	granite_cb_set_program(cb, r->setup->bank->rasterizer);
 	granite_cb_set_spec_constant(cb, 0, RDP_CAPS_TILE_WIDTH);
@@ -305,7 +313,7 @@ void rdp_pass_depth_blend(const rdp_pass_resources_t *r, granite_command_buffer_
 	storage(cb, 1, 11, b->tile_binning);
 	storage(cb, 1, 12, b->tile_binning_coarse);
 
-	global_fb_info(cb, t);
+	global_fb_info(cb, t, upscaled);
 
 	push.fb_width = t->width * scale;
 	push.fb_height = t->height * scale;

@@ -1,0 +1,40 @@
+/* How far the pixel a motion pass fragment is at moved, in render pixels,
+ * from where it is to where it was: what upscaler_motion.frag and
+ * upscaler_writer.frag both write. The including shader declares the
+ * varyings and the registers (origin, farthest). */
+#ifndef UPSCALER_MOTION_H_
+#define UPSCALER_MOTION_H_
+
+vec2 upscaler_motion()
+{
+	vec2 motion = vMotion;
+	if (vPlaneAW != vec3(0.0))
+	{
+		/* The pixel was where the primitive before, planes A + D, gave
+		 * the attributes over w it has here, u and v: on the two lines
+		 * (A + D - u AW - u DW) . x' = 0. With x' = x + d and
+		 * (A - u AW) . x = 0 that is a 2x2 system in d, exact in it,
+		 * and only the differences D carry the motion. */
+		vec3 x = vec3(gl_FragCoord.xy - registers.origin, 1.0);
+		float w = dot(vPlaneAW, x);
+		if (w != 0.0)
+		{
+			float u = dot(vPlaneA0, x) / w;
+			float v = dot(vPlaneA1, x) / w;
+			vec3 l0 = vPlaneA0 + vPlaneD0 - u * (vPlaneAW + vPlaneDW);
+			vec3 l1 = vPlaneA1 + vPlaneD1 - v * (vPlaneAW + vPlaneDW);
+			float r0 = dot(vPlaneD0 - u * vPlaneDW, x);
+			float r1 = dot(vPlaneD1 - v * vPlaneDW, x);
+			float det = l0.x * l1.y - l0.y * l1.x;
+			if (det != 0.0)
+			{
+				vec2 d = vec2(r1 * l0.y - r0 * l1.y, r0 * l1.x - r1 * l0.x) / det;
+				if (abs(d.x) <= registers.farthest && abs(d.y) <= registers.farthest)
+					motion = d;
+			}
+		}
+	}
+	return motion;
+}
+
+#endif

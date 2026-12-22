@@ -531,7 +531,9 @@ static void add_known(void *ctx, granite_command_buffer_t *cb, uint32_t kind)
 {
 	const granite_pipeline_state_t *state = &cb->pipeline_state.static_state;
 	if (ctx != (void *)&known || kind != PIPELINE_RECORD_GRAPHICS || !cb->pipeline_state.program
-			|| state->state.depth_compare != VK_COMPARE_OP_LESS_OR_EQUAL || state->state.cull_mode != VK_CULL_MODE_NONE
+			|| (state->state.depth_compare != VK_COMPARE_OP_LESS_OR_EQUAL
+				&& state->state.depth_compare != VK_COMPARE_OP_ALWAYS)
+			|| state->state.cull_mode != VK_CULL_MODE_NONE
 			|| !cb->actual_render_pass)
 		known_bad++;
 	known++;
@@ -544,8 +546,10 @@ static void test_known_pipelines(void)
 	unsigned before = num_images;
 
 	rdp_upscaler_queue_known_pipelines(&dev, cb, add_known, &known);
-	CHECK(known == 4 && known_states == 0xf && known_bad == 0,
-			"at load the pass's four depth states are handed over, each ready to build");
+	/* (and the two of the pass for the pixels each primitive wrote, and
+	 * the two for the translucent primitives drawn after a pixel's writer) */
+	CHECK(known == 8 && known_states == 0xf && known_bad == 0,
+			"at load the pass's four depth states, the writers' two and the two after them are handed over, each ready to build");
 	CHECK(num_images == before + 3 && image_infos[before].extent.width == 1 && image_infos[before].extent.height == 1
 			&& passes_begun == 1 && passes_ended == 1 && num_pipelines == 0 && num_draws == 0,
 			"on 1x1 targets, without building or drawing anything");

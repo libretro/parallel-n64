@@ -1,0 +1,64 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+/* The motion vector pass again, for the pixels each primitive wrote:
+ * a primitive covers pixels it did not write (texels its alpha cut out,
+ * pixels that failed a test), and those keep the motion and depth of
+ * the primitive that did write them. A fragment is drawn only where the
+ * renderer has its primitive as the pixel's writer.
+ *
+ * A translucent primitive is no pixel's writer. Its fragment is drawn
+ * where it came after the pixel's writer: over what it was blended over,
+ * and not over what was drawn over it. */
+layout(location = 0) in vec2 vMotion;
+layout(location = 1) flat in vec3 vPlaneA0;
+layout(location = 2) flat in vec3 vPlaneA1;
+layout(location = 3) flat in vec3 vPlaneAW;
+layout(location = 4) flat in vec3 vPlaneD0;
+layout(location = 5) flat in vec3 vPlaneD1;
+layout(location = 6) flat in vec3 vPlaneDW;
+/* the low and the high 16 bits of the primitive's name as a writer */
+layout(location = 7) flat in vec2 vWriter;
+layout(location = 0) out vec2 FragMotion;
+/* 1 where a translucent primitive is the last drawn */
+layout(location = 1) out float FragTranslucent;
+
+layout(push_constant, std430) uniform Registers
+{
+	layout(offset = 8) float translucent;
+	/* the pixel the planes are from: the centre, jittered */
+	layout(offset = 16) vec2 origin;
+	/* farther than this, in pixels, nothing is the same thing */
+	layout(offset = 24) float farthest;
+	/* where the frame's first pixel is in its colour image, in render
+	 * pixels, and the image's plane of writers: where it begins in the
+	 * buffer, in words, and the pixels of a line */
+	layout(offset = 32) ivec2 image;
+	layout(offset = 40) uint writer_offset;
+	layout(offset = 44) uint writer_stride;
+} registers;
+
+/* The renderer's upscaled RDRAM buffer, which has, after RDRAM, a word
+ * for each pixel of the image: the primitive that last wrote its colour */
+layout(set = 0, binding = 0, std430) readonly buffer Writers
+{
+	uint data[];
+} writers;
+
+#include "upscaler_motion.h"
+
+void main()
+{
+	ivec2 at = ivec2(gl_FragCoord.xy) + registers.image;
+	uint writer = writers.data[registers.writer_offset + uint(at.y) * registers.writer_stride + uint(at.x)];
+	uint mine = uint(vWriter.x) | (uint(vWriter.y) << 16u);
+	if (registers.translucent > 0.5)
+	{
+		/* (names count up and wrap: later is ahead by less than half) */
+		if (int(mine - writer) <= 0)
+			discard;
+	}
+	else if (mine != writer)
+		discard;
+	FragMotion = upscaler_motion();
+	FragTranslucent = registers.translucent;
+}

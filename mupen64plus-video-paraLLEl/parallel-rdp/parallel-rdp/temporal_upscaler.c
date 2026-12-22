@@ -61,6 +61,8 @@ typedef struct upscaler_prim
    float grow_x[UPSCALER_OUTLINE], grow_y[UPSCALER_OUTLINE];
    /* r g b a s t w over native pixels: c + cx x + cy y */
    double plane[7][3];
+   /* the renderer's name for it, or 0 */
+   uint32_t writer;
 } upscaler_prim_t;
 
 /* Open addressing; a value of 0 is an empty slot */
@@ -77,6 +79,8 @@ typedef struct upscaler_record
    upscaler_prim_t *prims;
    unsigned num_prims;
    unsigned cap_prims;
+   /* as many of them have their writer, or none */
+   unsigned num_named;
    /* signature -> triangles drawn under it so far */
    upscaler_table_t ordinals;
    uint64_t serial;
@@ -521,6 +525,7 @@ static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
    p->signature = signature;
    p->flags     = flags;
    p->ordinal   = 0;
+   p->writer    = 0;
    if (!(flags & RDP_UPSCALER_RECT))
    {
       if (!(count = upscaler_table_get(&rec->ordinals, signature)))
@@ -730,6 +735,20 @@ void rdp_upscaler_triangle(rdp_upscaler_t *u, rdp_upscaler_triangle_t *tri,
    }
 
    upscaler_jitter_triangle(tri, rec->jitter_x, rec->jitter_y, scale);
+}
+
+void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer)
+{
+   upscaler_record_t *rec = u ? u->drawing : NULL;
+   unsigned i;
+   if (!rec)
+      return;
+   /* (a record begun again since) */
+   if (rec->num_named > rec->num_prims)
+      rec->num_named = 0;
+   for (i = rec->num_named; i < rec->num_prims; i++)
+      rec->prims[i].writer = writer;
+   rec->num_named = rec->num_prims;
 }
 
 void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,
@@ -1201,6 +1220,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             v[j].z        = 0.0f;
             v[j].motion_x = 0.0f;
             v[j].motion_y = 0.0f;
+            v[j].writer_low  = (float)(p->writer & 0xffffu);
+            v[j].writer_high = (float)(p->writer >> 16);
             memset(v[j].plane, 0, sizeof(v[j].plane));
          }
          count = 6;
@@ -1279,6 +1300,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             v[j].z        = p->z[k];
             v[j].motion_x = 0.0f;
             v[j].motion_y = 0.0f;
+            v[j].writer_low  = (float)(p->writer & 0xffffu);
+            v[j].writer_high = (float)(p->writer >> 16);
             memcpy(v[j].plane, pl, sizeof(pl));
             if (moved)
             {
@@ -1301,6 +1324,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    }
 
    out->farthest     = UPSCALER_FARTHEST * s;
+   out->image_addr   = rec->addr;
+   out->image_x      = (unsigned)(offset % rec->stride) * scale;
+   out->image_y      = (unsigned)(offset / rec->stride) * scale;
    out->vertices     = u->vertices;
    out->draws        = u->draws;
    out->num_vertices = num_vertices;

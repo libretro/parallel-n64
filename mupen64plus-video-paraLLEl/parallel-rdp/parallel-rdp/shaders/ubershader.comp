@@ -84,6 +84,7 @@ void main()
             binned &= ~uint(1 << i);
             uint primitive_index = uint(i + 32 * mask_index);
 
+            drawing_primitive = primitive_index + 1u;
             ShadedData shaded;
             if (shade_pixel(x, y, primitive_index, shaded))
             {
