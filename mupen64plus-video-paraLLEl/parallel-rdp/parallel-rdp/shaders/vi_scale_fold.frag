@@ -206,26 +206,34 @@ uvec4 mean2(uvec4 a, uvec4 b)
     return (a + b + 1u) >> 1u;
 }
 
-/* a 2:1 linear blit's pixel: the means of each row's pair, then their
- * mean (columns before rows, as the filter does) */
-#define BOX(level, p) mean2(mean2(level(2 * (p)), level(2 * (p) + ivec2(1, 0))), \
-                            mean2(level(2 * (p) + ivec2(0, 1)), level(2 * (p) + ivec2(1, 1))))
-
-uvec4 down1(ivec2 p) { return BOX(scale_pixel, p); }
-uvec4 down2(ivec2 p) { return BOX(down1, p); }
-uvec4 down3(ivec2 p) { return BOX(down2, p); }
-
-/* the downscaled image's pixel */
+/* The downscaled image's pixel. A 2:1 linear blit's pixel is the means
+ * of each row's pair, then their mean (columns before rows, as the filter
+ * does), and each further step is that of the step before: a tree of
+ * means over the 4^steps scale pixels under p, whose leaves, taken in the
+ * order that interleaves their x and y bits (x lowest), pair up as the
+ * tree does. The scale pixels are walked in that order, one loop for
+ * every count of steps, each mean taken as soon as both its halves are
+ * there: the scale pass is here once, not once a pixel. */
 uvec4 downscaled(ivec2 p)
 {
-    if (registers.downscale_steps == 0)
-        return scale_pixel(p);
-    else if (registers.downscale_steps == 1)
-        return down1(p);
-    else if (registers.downscale_steps == 2)
-        return down2(p);
-    else
-        return down3(p);
+    uvec4 pending[6];
+    uvec4 c = uvec4(0u);
+    int steps = min(registers.downscale_steps, 3);
+    int count = 1 << (2 * steps);
+    ivec2 base = p << steps;
+
+    for (int i = 0; i < count; i++)
+    {
+        ivec2 at = ivec2((i & 1) | ((i >> 1) & 2) | ((i >> 2) & 4),
+                         ((i >> 1) & 1) | ((i >> 2) & 2) | ((i >> 3) & 4));
+        int level = 0;
+        c = scale_pixel(base + at);
+        for (int k = i; (k & 1) != 0; k >>= 1)
+            c = mean2(pending[level++], c);
+        if (level < 6)
+            pending[level] = c;
+    }
+    return c;
 }
 
 void main()
@@ -239,12 +247,11 @@ void main()
          * to the image as a linear clamped sample is */
         int q = registers.deinterlace_mul * p.y + registers.deinterlace_add;
         int last = registers.deinterlace_rows - 1;
-        int r0 = clamp(q >> 2, 0, last);
-        c = downscaled(ivec2(p.x, r0));
-        if ((q & 3) != 0)
+        int rows = (q & 3) != 0 ? 2 : 1;
+        for (int r = 0; r < rows; r++)
         {
-            int r1 = clamp((q >> 2) + 1, 0, last);
-            c = mean2(c, downscaled(ivec2(p.x, r1)));
+            uvec4 row = downscaled(ivec2(p.x, clamp((q >> 2) + r, 0, last)));
+            c = r == 0 ? row : mean2(c, row);
         }
     }
     else

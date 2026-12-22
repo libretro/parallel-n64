@@ -8,6 +8,10 @@ parallel-rdp/parallel-rdp/upscaler_shaders.h, which is committed so a
 build needs no shader compiler. A shader's recorded hash covers the
 headers it includes.
 
+spirv-opt then makes each module one function with its values in SSA
+form, as the bank's are: what spvg_dxil.c translates for D3D12. The
+passes are those of spirv-opt -Os without the loop unroller.
+
   gen_upscaler_shaders.py            regenerate the header
   gen_upscaler_shaders.py --check    the header is current: every source's
                                      hash matches the one recorded beside
@@ -43,9 +47,21 @@ def source_hash(path):
     return hashlib.sha256(walk(path)).hexdigest()
 
 
+OPTIMIZE = """--wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive
+--eliminate-dead-functions --private-to-local --scalar-replacement=0 --ssa-rewrite --ccp
+--eliminate-dead-branches --simplify-instructions --scalar-replacement=0 --eliminate-local-single-store
+--if-conversion --simplify-instructions --eliminate-dead-code-aggressive --eliminate-dead-branches
+--merge-blocks --convert-local-access-chains --eliminate-local-single-block
+--eliminate-dead-code-aggressive --copy-propagate-arrays --vector-dce --eliminate-dead-inserts
+--eliminate-dead-members --eliminate-local-single-store --merge-blocks --ssa-rewrite
+--redundancy-elimination --simplify-instructions --eliminate-dead-code-aggressive --cfg-cleanup
+--strip-debug""".split()
+
+
 def compile_spirv(path, out):
     subprocess.check_call(["glslangValidator", "-V", "--target-env", "vulkan1.1",
-                           "-o", out, path], stdout=subprocess.DEVNULL)
+                           "-o", out + ".in", path], stdout=subprocess.DEVNULL)
+    subprocess.check_call(["spirv-opt"] + OPTIMIZE + [out + ".in", "-o", out])
     with open(out, "rb") as f:
         data = f.read()
     return [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
