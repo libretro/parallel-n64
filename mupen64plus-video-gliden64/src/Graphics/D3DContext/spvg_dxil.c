@@ -76,7 +76,7 @@ typedef struct spvg_deco
    uint16_t set, binding, builtin, spec;
    uint32_t stride;
    uint8_t  flags;     /* 1 set, 2 binding, 4 builtin, 8 spec id, 16 buffer block, 32 a struct
-                        * whose first member is the position, 64 location */
+                        * whose first member is the position, 64 location, 128 flat */
    uint8_t  location;
 } spvg_deco;
 
@@ -511,6 +511,7 @@ static void read_head(spvg_ctx *c)
                   case 6: d->stride = w[3]; break;
                   case 3: d->flags |= 16; break;
                   case 30: d->location = (uint8_t)w[3]; d->flags |= 64; break;
+                  case 14: d->flags |= 128; break;
                   default: break;
                }
             }
@@ -780,10 +781,12 @@ static void declare_resources(spvg_ctx *c)
                else if ((d->flags & 4) && d->builtin == 15 && c->stage == 4 && t->scalars == 4) /* FragCoord */
                   v->element = (uint8_t)dxil_signature(m, 0, "SV_Position", 0, DXIL_SEM_POSITION, DXIL_COMP_F32,
                         DXIL_INTERP_NOPERSPECTIVE, 4, 0);
-               else if ((d->flags & 64) && c->stage == 4 && t->scalar == SPVG_C_FLOAT && t->scalars <= 4
+               else if ((d->flags & 64) && t->scalar == SPVG_C_FLOAT && t->scalars <= 4
                      && (t->tkind == SPVG_T_FLOAT || t->tkind == SPVG_T_VECTOR))
+                  /* (a vertex attribute at location L: TEXCOORD L, row L) */
                   v->element = (uint8_t)dxil_signature(m, 0, "TEXCOORD", d->location, DXIL_SEM_ARBITRARY, DXIL_COMP_F32,
-                        DXIL_INTERP_LINEAR, t->scalars, 1 + (int)d->location);
+                        c->stage == 0 ? DXIL_INTERP_NONE : (d->flags & 128) ? DXIL_INTERP_CONSTANT : DXIL_INTERP_LINEAR,
+                        t->scalars, (c->stage == 0 ? 0 : 1) + (int)d->location);
                else
                   SPVG_REFUSE(c);
                continue;
@@ -822,7 +825,7 @@ static void declare_resources(spvg_ctx *c)
                         DXIL_INTERP_NONE, t->scalars, (int)d->location);
                else
                   v->element = (uint8_t)dxil_signature(m, 1, "TEXCOORD", d->location, DXIL_SEM_ARBITRARY, DXIL_COMP_F32,
-                        DXIL_INTERP_LINEAR, t->scalars, 1 + (int)d->location);
+                        (d->flags & 128) ? DXIL_INTERP_CONSTANT : DXIL_INTERP_LINEAR, t->scalars, 1 + (int)d->location);
             }
             else
                SPVG_REFUSE(c);
@@ -1256,6 +1259,14 @@ static void ext_inst(spvg_ctx *c, const uint32_t *w, unsigned count)
       dxil_ref r;
       switch (w[4])
       {
+         case 4: /* FAbs */
+         {
+            dxil_ref args[2];
+            args[0] = dxil_i32(m, DXIL_OP_FABS);
+            args[1] = a;
+            r = dxil_call(m, DXIL_FN_UNARY_F, args, 2);
+            break;
+         }
          case 50: /* Fma: not fused, as "a * b + c" is not required to be */
             r = dxil_binop(m, DXIL_ADD | DXIL_FAST, dxil_binop(m, DXIL_MUL | DXIL_FAST, a, operand(c, w[6], k)),
                   operand(c, w[7], k));
@@ -1474,7 +1485,7 @@ static void instruction(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned co
          for (k = 0; k < 4; k++)
             args[5 + k] = val(c, w[3], k);
          args[9] = dxil_i8(m, 15);
-         dxil_call(m, DXIL_FN_TEXTURE_STORE_I, args, 10);
+         dxil_call(m, v->is_float ? DXIL_FN_TEXTURE_STORE_F : DXIL_FN_TEXTURE_STORE_I, args, 10);
          return;
       }
       case 234: case 240: case 241: case 242: case 229: /* atomics on a buffer's word */
@@ -1688,6 +1699,25 @@ static void instruction(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned co
             c->pool[out + n + k] = high;
          }
          return;
+      case 148: /* Dot */
+      {
+         const unsigned from = type_of(c, id_of(c, w[3])->type)->scalars;
+         dxil_ref args[9];
+         out = result(c, w[1], w[2]);
+         if (from < 2 || from > 4)
+         {
+            SPVG_REFUSE(c);
+            return;
+         }
+         args[0] = dxil_i32(m, from == 2 ? DXIL_OP_DOT2 : from == 3 ? DXIL_OP_DOT3 : DXIL_OP_DOT4);
+         for (k = 0; k < from; k++)
+         {
+            args[1 + k] = val(c, w[3], k);
+            args[1 + from + k] = val(c, w[4], k);
+         }
+         c->pool[out] = dxil_call(m, from == 2 ? DXIL_FN_DOT2 : from == 3 ? DXIL_FN_DOT3 : DXIL_FN_DOT4, args, 1 + 2 * from);
+         return;
+      }
       case 154: case 155: /* Any, All */
       {
          const unsigned from = type_of(c, id_of(c, w[3])->type)->scalars;
@@ -1735,6 +1765,16 @@ static void instruction(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned co
          case 129: r = dxil_binop(m, DXIL_ADD | DXIL_FAST, a, b); break;
          case 131: r = dxil_binop(m, DXIL_SUB | DXIL_FAST, a, b); break;
          case 133: case 142: r = dxil_binop(m, DXIL_MUL | DXIL_FAST, a, b); break;
+         case 136: r = dxil_binop(m, DXIL_SDIV | DXIL_FAST, a, b); break; /* (fdiv, as LLVM numbers it) */
+         case 127: r = dxil_binop(m, DXIL_SUB | DXIL_FAST, dxil_f32(m, 0x80000000u), a); break;
+         case 180: case 181: case 182: case 183: case 184: case 185: case 186: case 187: case 188: case 189:
+         case 190: case 191:
+         {
+            /* FOrdEqual to FUnordGreaterThanEqual, as LLVM's fcmp numbers them */
+            static const uint8_t predicate[12] = { 1, 9, 6, 14, 4, 12, 2, 10, 5, 13, 3, 11 };
+            r = dxil_cmp(m, predicate[op - 180], a, b);
+            break;
+         }
          case 166: r = dxil_binop(m, DXIL_OR, a, b); break;
          case 167: r = dxil_binop(m, DXIL_AND, a, b); break;
          case 168: r = dxil_binop(m, DXIL_XOR, a, dxil_i1(m, 1)); break;

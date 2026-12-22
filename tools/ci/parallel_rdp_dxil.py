@@ -16,23 +16,25 @@ Both runs use the shader variants D3D12 gets (no 8- or 16-bit storage, no
 subgroup operations, no small integer types): with the ubershader and
 with the pipelines specialized per draw state, and, on the ROMS in MORE,
 upscaled 2x with and without the super-sampled read-back (the upscaled
-domain's shaders) and with RDRAM copied to the device instead of shared
-with it (the write masks' shaders; D3D12 shares no host memory). Two
-ROMs made here from cube16 turn on what the others leave off in the VI.
+domain's shaders), with RDRAM copied to the device instead of shared
+with it (the write masks' shaders; D3D12 shares no host memory),
+downscaled (the VI's folded scale pass) and for a frontend's temporal
+upscaler (its colour and motion passes; the motion vectors, depth and
+masks the host dumps must be the same too). Two ROMs made here from
+cube16 turn on what the others leave off in the VI.
 
 Not run: clear_write_mask (only where the device's copy of RDRAM cannot be
 mapped, which lavapipe's always can) and the VI's deinterlace shaders
-(the core never asks for them). The shaders outside the bank (the VI's
-folded scale pass, which downscaling uses, and a frontend upscaler's) are
-not translated yet: the layer stops at one.
+(the core never asks for them).
 
 A run under the layer that translated nothing fails, as does a shader the
 translator refuses (the layer aborts). --modules N fails unless N modules
-of the bank went through: all of the ones a D3D12 device would be given.
+went through.
 
   parallel_rdp_dxil.py --core ./parallel_n64_libretro.so --host ./lrhost_vk \\
       --layer ./vk_dxil_roundtrip_layer.so --tool dxil-spirv-tools/dxil-spirv
-  --rom FILE[:FRAMES] adds a ROM of your own (repeatable).
+  --rom FILE[:FRAMES] adds a ROM of your own (repeatable); --only-roms
+  leaves the others out.
 """
 import argparse, concurrent.futures, json, os, shutil, subprocess, sys
 
@@ -49,8 +51,11 @@ LANES = (("ubershader", {"PARALLEL_RDP_UBERSHADER": "1"}, []),
 MORE_LANES = (("upscaled", {"PARALLEL_RDP_UBERSHADER": "1"}, ["parallel-n64-upscaling=2x"]),
               ("upscaled, super-sampled read-back", {"PARALLEL_RDP_UBERSHADER": "0"},
                ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-super-sampled-read-back=enabled"]),
-              ("copied RDRAM", {"PARALLEL_RDP_UBERSHADER": "0", "PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0"}, []))
-MORE = ("zbuf16", "tlut16", "pal8", "alphacov")
+              ("copied RDRAM", {"PARALLEL_RDP_UBERSHADER": "0", "PARALLEL_RDP_ALLOW_EXTERNAL_HOST": "0"}, []),
+              ("downscaled", {"PARALLEL_RDP_UBERSHADER": "1"},
+               ["parallel-n64-upscaling=2x", "parallel-n64-parallel-rdp-downscaling=1/2"]),
+              ("frontend upscaler", {"PARALLEL_RDP_UBERSHADER": "0", "LRHOST_UPSCALER": "640,480"}, []))
+MORE = ("rottri32", "zbuf16", "tlut16", "pal8", "alphacov")
 # cube16 with the divot filter, gamma and its dither on (VI_STATUS 0x1e for
 # 0x02): the VI's divot shader. And with each line shown twice as well
 # (VI_Y_SCALE 0x200 for 0x400): its other fetch and divot shaders, which
@@ -77,13 +82,15 @@ def run(args, rom, frames, out, env_extra, options):
     if p.returncode != 0:
         tail = p.stdout.decode("utf-8", "replace").strip().splitlines()[-1:]
         return None, "exit %d (%s)" % (p.returncode, tail[0] if tail else "")
-    found = {}
     for n in range(EVERY, frames + 1, EVERY):
-        raw = os.path.join(out, "frames", "%04d.raw" % n)
-        if not os.path.exists(raw):
+        if not os.path.exists(os.path.join(out, "frames", "%04d.raw" % n)):
             return None, "frame %d was not presented" % n
-        with open(raw, "rb") as f:
-            found[n] = f.read()
+    # every file the host dumped: the frames, and for a frontend upscaler
+    # their motion vectors, depth and masks
+    found = {}
+    for name in sorted(os.listdir(os.path.join(out, "frames"))):
+        with open(os.path.join(out, "frames", name), "rb") as f:
+            found[name] = f.read()
     return found, None
 
 
@@ -96,6 +103,7 @@ def main():
     ap.add_argument("--roms", default="krom-roms")
     ap.add_argument("--out", default="parallel_rdp_dxil")
     ap.add_argument("--rom", action="append", default=[])
+    ap.add_argument("--only-roms", action="store_true", help="the --rom ones alone")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--modules", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
@@ -109,7 +117,7 @@ def main():
                              "description": "compute shaders to DXIL and back"}}, f)
 
     cases = [(name, regress.fetch(args.roms, name), FRAMES, LANES + (MORE_LANES if name in MORE else ()))
-             for name in list(regress.ROMS) + ["cube16divot", "cube16lines"]]
+             for name in ([] if args.only_roms else list(regress.ROMS) + ["cube16divot", "cube16lines"])]
     for spec in args.rom:
         path, _, frames = spec.partition(":")
         cases.append((os.path.splitext(os.path.basename(path))[0], path, int(frames or 300), LANES + MORE_LANES))
@@ -133,11 +141,11 @@ def main():
         lines = open(log).read().splitlines() if os.path.exists(log) else []
         if not lines:
             return "FAIL %s: the layer translated nothing" % tag, []
-        bad = [n for n in sorted(plain) if plain[n] != there[n]]
+        bad = [n for n in sorted(set(plain) | set(there)) if plain.get(n) != there.get(n)]
         if bad:
-            return "FAIL %s: frames %s differ (%d shaders translated)" % (tag, bad, len(lines)), lines
+            return "FAIL %s: %s differ (%d shaders translated)" % (tag, ", ".join(bad[:8]), len(lines)), lines
         shutil.rmtree(base)
-        return "ok   %s: %d frames the same, %d shaders translated" % (tag, len(plain), len(lines)), lines
+        return "ok   %s: %d files the same, %d shaders translated" % (tag, len(plain), len(lines)), lines
 
     failed = 0
     shaders = set()
@@ -149,9 +157,9 @@ def main():
             shaders.update(lines)
     modules = len(set(line.split()[0] for line in shaders))
     if args.modules and modules != args.modules:
-        print("FAIL %d modules of the bank ran, not %d" % (modules, args.modules))
+        print("FAIL %d modules ran, not %d" % (modules, args.modules))
         failed += 1
-    print("%d modules of the bank went through DXIL, as %d different shaders; %d failed"
+    print("%d modules went through DXIL, as %d different shaders; %d failed"
           % (modules, len(shaders), failed))
     return 1 if failed else 0
 

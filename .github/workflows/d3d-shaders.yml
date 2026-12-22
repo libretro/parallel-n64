@@ -118,13 +118,13 @@ jobs:
             DX_CHECK_DXIL=tools/ci/dxil_check.sh ./test_rdp_dxil
 
   # The DXIL means what the SPIR-V means: parallel-RDP on lavapipe, plainly
-  # and with every shader (compute, and the VI's vertex and fragment ones)
-  # sent to DXIL (spvg_dxil.c) and back through dxil-spirv by a Vulkan
-  # layer (tools/vk_dxil_roundtrip_layer.c); the frames must be the same
-  # (tools/ci/parallel_rdp_dxil.py). 21 of the 24 modules run:
-  # clear_write_mask only does where the device's copy of RDRAM cannot be
-  # mapped, which lavapipe's always can, and the core never asks for the
-  # VI's two deinterlace shaders.
+  # and with every shader (compute, the VI's vertex and fragment ones, the
+  # temporal upscaler's) sent to DXIL (spvg_dxil.c) and back through
+  # dxil-spirv by a Vulkan layer (tools/vk_dxil_roundtrip_layer.c); the
+  # frames must be the same (tools/ci/parallel_rdp_dxil.py). 25 of the 28
+  # modules run: clear_write_mask only does where the device's copy of
+  # RDRAM cannot be mapped, which lavapipe's always can, and the core
+  # never asks for the VI's two deinterlace shaders.
   rdp-dxil:
     name: parallel-RDP's DXIL shaders, run
     runs-on: ubuntu-24.04
@@ -168,7 +168,7 @@ jobs:
       - name: Frames with and without the round trip
         run: |
           python3 tools/ci/parallel_rdp_dxil.py --core ./parallel_n64_libretro.so --host ./lrhost_vk \
-            --layer ./vk_dxil_roundtrip_layer.so --tool dxil-spirv-tools/dxil-spirv --modules 21
+            --layer ./vk_dxil_roundtrip_layer.so --tool dxil-spirv-tools/dxil-spirv --modules 25
 
       - uses: actions/upload-artifact@v4
         if: failure()
