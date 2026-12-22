@@ -1454,8 +1454,7 @@ static void init_parallel_plugin(void)
    if (parallel_on_d3d12)
    {
       const struct retro_hw_render_interface_d3d12 *d3d = NULL;
-      /* (a frontend's temporal upscaler takes Vulkan images: none here) */
-      parallel_offer_upscaler_interface(NULL);
+      parallel_offer_upscaler_interface(frontend_upscaler());
       if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &d3d) || !d3d
             || d3d->interface_type != RETRO_HW_RENDER_INTERFACE_D3D12)
       {
@@ -1468,7 +1467,10 @@ static void init_parallel_plugin(void)
             log_cb(RETRO_LOG_ERROR, "parallel-RDP init failed on D3D12; nothing will be rendered.\n");
       }
       else
+      {
+         parallel_set_upscaler_interface(frontend_upscaler());
          parallel_initialized = true;
+      }
       return;
    }
 #endif

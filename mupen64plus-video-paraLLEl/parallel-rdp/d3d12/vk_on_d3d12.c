@@ -3930,6 +3930,16 @@ struct ID3D12Resource *vkd12_image_resource(VkImage image)
    return (struct ID3D12Resource*)VKD12_PTR(vkd12_image, image)->res;
 }
 
+void vkd12_image_describe(VkImage image, struct ID3D12Resource **resource, unsigned *format, unsigned *state)
+{
+   const vkd12_image *i = VKD12_PTR(vkd12_image, image);
+   DXGI_FORMAT drawn = DXGI_FORMAT_UNKNOWN;
+   vkd12_format(i->format, &drawn, NULL, NULL);
+   *resource = (struct ID3D12Resource*)i->res;
+   *format = (unsigned)drawn;
+   *state = (unsigned)i->state;
+}
+
 int vkd12_hand_over(VkDevice device, VkImage image, unsigned state, struct ID3D12Fence **fence, uint64_t *value)
 {
    vkd12_device *d = VKD12_PTR(vkd12_device, device);

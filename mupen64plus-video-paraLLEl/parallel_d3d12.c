@@ -107,6 +107,18 @@ static void pd12_after_frame(void)
             DXGI_FORMAT_R8G8B8A8_UNORM);
 }
 
+/* An image the frontend's temporal upscaler is handed, as D3D12 has it:
+ * the resource, no view, the DXGI_FORMAT, the state it is in. */
+static void pd12_upscaler_image(struct retro_hw_upscaler_image *image)
+{
+   struct ID3D12Resource *resource = NULL;
+   VkImage handle;
+   memcpy(&handle, &image->image, sizeof(handle));
+   vkd12_image_describe(handle, &resource, &image->format, &image->state);
+   image->image = (uint64_t)(uintptr_t)resource;
+   image->view = 0;
+}
+
 bool parallel_d3d12_init(const struct retro_hw_render_interface_d3d12 *d3d12)
 {
    static const VkPhysicalDeviceFeatures no_features;
@@ -147,6 +159,7 @@ bool parallel_d3d12_init(const struct retro_hw_render_interface_d3d12 *d3d12)
    pd12_interface.set_signal_semaphore = pd12_set_signal_semaphore;
    parallel_set_after_frame(pd12_after_frame);
    parallel_set_pipeline_file(RDP_PIPELINE_FILE_D3D12);
+   parallel_set_upscaler_image_names(pd12_upscaler_image);
    return parallel_init(&pd12_interface);
 }
 
@@ -154,6 +167,7 @@ void parallel_d3d12_deinit(void)
 {
    parallel_set_after_frame(NULL);
    parallel_set_pipeline_file(NULL);
+   parallel_set_upscaler_image_names(NULL);
    /* the frontend lets go of the frame before its image is destroyed */
    if (pd12_frontend && pd12_open)
    {

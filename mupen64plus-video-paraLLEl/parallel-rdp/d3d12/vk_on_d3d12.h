@@ -103,6 +103,12 @@ struct ID3D12Resource;
 struct ID3D12Fence;
 struct ID3D12Resource *vkd12_image_resource(VkImage image);
 
+/* An image as D3D12 names it, for what else the frontend is handed (a
+ * temporal upscaler's inputs): its resource, the DXGI_FORMAT it is drawn
+ * to as (a depth image's is its depth format) and the
+ * D3D12_RESOURCE_STATES everything recorded so far leaves it in. */
+void vkd12_image_describe(VkImage image, struct ID3D12Resource **resource, unsigned *format, unsigned *state);
+
 /* Leaves @image in @state (a D3D12_RESOURCE_STATES) once everything
  * submitted so far has run, and, with @fence, signals the device's fence
  * after that: the value it will have reached then in @value. For the

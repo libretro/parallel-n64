@@ -63,6 +63,7 @@ static const struct retro_hw_render_interface_vulkan *vulkan;
  * draws it submitted (parallel_d3d12.c) */
 static void (*after_frame)(void);
 static const char *pipeline_file_name = RDP_PIPELINE_FILE;
+static void (*upscaler_image_names)(struct retro_hw_upscaler_image *image);
 
 /* The Vulkan device: the frontend's, made through it */
 static granite_context_t context;
@@ -548,6 +549,9 @@ static void upscaler_image(struct retro_hw_upscaler_image *out, const granite_im
 	out->state = (unsigned)VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	out->width = image->info.width;
 	out->height = image->info.height;
+	/* (a frontend of another API: the image as that API names it) */
+	if (upscaler_image_names)
+		upscaler_image_names(out);
 }
 
 /* ---- load and close ---- */
@@ -615,6 +619,11 @@ bool parallel_init(const struct retro_hw_render_interface_vulkan *iface)
 void parallel_set_after_frame(void (*callback)(void))
 {
 	after_frame = callback;
+}
+
+void parallel_set_upscaler_image_names(void (*callback)(struct retro_hw_upscaler_image *image))
+{
+	upscaler_image_names = callback;
 }
 
 void parallel_set_pipeline_file(const char *name)
