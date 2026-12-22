@@ -280,9 +280,9 @@ jobs:
       - name: Build the Windows core and hosts
         run: |
           make -j"$(nproc)" $WIN_FLAGS
-          make $WIN_FLAGS EXE_EXT=.exe lrhost_vk.exe lrhost_d3d12.exe
+          make $WIN_FLAGS EXE_EXT=.exe lrhost_vk.exe lrhost_d3d12.exe test_rdp_d3d12.exe
           mkdir -p d3d
-          cp lrhost_d3d12.exe vkd3d-dlls/d3d12.dll vkd3d-dlls/d3d12core.dll d3d/
+          cp lrhost_d3d12.exe test_rdp_d3d12.exe vkd3d-dlls/d3d12.dll vkd3d-dlls/d3d12core.dll d3d/
 
       - name: D3D12 against Vulkan
         run: |
@@ -292,6 +292,16 @@ jobs:
           /usr/lib/wine/wine64 wineboot -i
           python3 tools/ci/d3d_renderers.py --api 12 --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
             --d3d ./d3d/lrhost_d3d12.exe --wine /usr/lib/wine/wine64
+
+      # parallel-RDP's Vulkan calls answered by a D3D12 device
+      # (parallel-rdp/d3d12/vk_on_d3d12.c): the renderer's RDRAM upload,
+      # with its own shaders, on Vulkan and on D3D12; the same bytes.
+      - name: parallel-RDP's Vulkan calls on D3D12
+        run: |
+          pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
+          export DISPLAY=:99 WINEDEBUG=-all WINEDLLOVERRIDES="d3d12,d3d12core=n" \
+                 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json VKD3D_DEBUG=none VKD3D_SHADER_CACHE_PATH=0
+          cd d3d && /usr/lib/wine/wine64 ./test_rdp_d3d12.exe
 
       # The inputs a frontend's temporal upscaler is given (motion vectors,
       # depth, translucency mask, jitter), drawn by the D3D12 renderer.

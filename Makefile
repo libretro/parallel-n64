@@ -1272,7 +1272,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -1314,6 +1314,16 @@ lrhost_d3d11$(EXE_EXT): tools/lrhost_d3d11.c
 # and with a D3D12 device and queue (CI: vkd3d-proton under Wine)
 lrhost_d3d12$(EXE_EXT): tools/lrhost_d3d12.c
 	$(CC) -std=c89 -O1 -I$(LIBRETRO_COMM_DIR)/include $< -o $@ -ld3d12 -static
+
+# SPIR-V to DXIL for parallel-RDP's shaders, and what writes the container
+RDP_DXIL_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_dxil.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dxil_writer.c \
+	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c
+
+# parallel-RDP's Vulkan calls on a D3D12 device against Vulkan itself
+# (CI: under Wine, D3D12 through vkd3d-proton)
+test_rdp_d3d12$(EXE_EXT): tools/test_rdp_d3d12.c $(VIDEODIR_PARALLEL)/parallel-rdp/d3d12/vk_on_d3d12.c $(RDP_DXIL_SRC)
+	$(CC) -std=gnu89 -Wall -Wdeclaration-after-statement -O1 -DHAVE_RDP_D3D12 -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext \
+		-I$(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include $^ -o $@ -ld3d12 -static
 
 # The same host with an OpenGL HW context (headless EGL; Mesa's llvmpipe
 # with EGL_PLATFORM=surfaceless works), for the GL renderers: make lrhost_gl
@@ -2689,8 +2699,6 @@ test_dx_shaders$(EXE_EXT): tools/test_dx_shaders.c $(GLIDEN64_SPIRV_SRC) $(DX_SH
 
 # parallel-RDP's compute shaders as D3D12 DXIL (spvg_dxil.c), each through
 # the checker DX_CHECK_DXIL names
-RDP_DXIL_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_dxil.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dxil_writer.c \
-	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c
 test_rdp_dxil$(EXE_EXT): tools/test_rdp_dxil.c $(RDP_DXIL_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext $< $(RDP_DXIL_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 

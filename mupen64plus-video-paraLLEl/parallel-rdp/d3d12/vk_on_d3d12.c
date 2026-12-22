@@ -1,0 +1,1722 @@
+/* The Vulkan calls parallel-RDP makes, on a D3D12 device (vk_on_d3d12.h).
+ * C89. */
+
+#if defined(_WIN32) && defined(HAVE_RDP_D3D12)
+
+#define COBJMACROS
+#define CINTERFACE
+#include <d3d12.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "vk_on_d3d12.h"
+#include "spvg_dxil.h"
+
+/* ---- capacity: fixed when the device is opened ---- */
+#define VKD12_HEAP_DESCRIPTORS   (1u << 18) /* the shader-visible heap: every set's descriptors */
+#define VKD12_MAX_FREE_RUNS      256
+#define VKD12_MAX_BINDINGS       32         /* a set's (GRANITE_NUM_BINDINGS) */
+#define VKD12_MAX_SETS           4
+#define VKD12_MAX_DYNAMIC        8          /* a set's dynamic uniform buffers */
+#define VKD12_MAX_PUSH_BYTES     128
+#define VKD12_TRACKED_BUFFERS    1024       /* a command list's, a power of two */
+#define VKD12_FILL_PATTERNS      4
+#define VKD12_FILL_BYTES         (1u << 20)
+#define VKD12_PLACEMENT          65536u     /* where D3D12 places a buffer in a heap */
+
+enum { VKD12_MEMORY_DEVICE = 0, VKD12_MEMORY_HOST = 1, VKD12_MEMORY_TYPES = 2 };
+
+/* Methods that return a structure, which C callers of some headers get
+ * wrong, called by their place in the interface. */
+typedef void (*vkd12_method)(void);
+#define VKD12_METHOD(obj, slot) ((vkd12_method)(*(FARPROC**)(obj))[slot])
+typedef D3D12_CPU_DESCRIPTOR_HANDLE *(STDMETHODCALLTYPE *vkd12_cpu_start_fn)(ID3D12DescriptorHeap*, D3D12_CPU_DESCRIPTOR_HANDLE*);
+typedef D3D12_GPU_DESCRIPTOR_HANDLE *(STDMETHODCALLTYPE *vkd12_gpu_start_fn)(ID3D12DescriptorHeap*, D3D12_GPU_DESCRIPTOR_HANDLE*);
+
+static const GUID vkd12_iid_resource = { 0x696442be, 0xa72e, 0x4059, { 0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad } };
+static const GUID vkd12_iid_heap = { 0x6b3b2502, 0x6e51, 0x45b3, { 0x90, 0xee, 0x98, 0x84, 0x26, 0x5e, 0x8d, 0xf3 } };
+static const GUID vkd12_iid_descriptor_heap = { 0x8efb471d, 0x616c, 0x4f49, { 0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51 } };
+static const GUID vkd12_iid_list = { 0x5b160d0f, 0xac1b, 0x4185, { 0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55 } };
+static const GUID vkd12_iid_root_signature = { 0xc54a6b66, 0x72df, 0x4ee8, { 0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14 } };
+static const GUID vkd12_iid_pipeline_state = { 0x765a30f3, 0xf624, 0x4c6f, { 0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45 } };
+static const GUID vkd12_iid_fence = { 0x0a753dcf, 0xc4d8, 0x4b91, { 0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76 } };
+static const GUID vkd12_iid_allocator = { 0x6102dee4, 0xaf59, 0x4b09, { 0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24 } };
+static const GUID vkd12_iid_signature = { 0xc36a797c, 0xec80, 0x4f0a, { 0x89, 0x85, 0xa7, 0xb2, 0x47, 0x50, 0x82, 0xd1 } };
+
+/* ---- the objects ---- */
+
+typedef struct vkd12_device vkd12_device;
+
+typedef struct vkd12_memory
+{
+   ID3D12Heap *heap;
+   ID3D12Resource *whole;  /* host memory: a buffer over all of it, to map it through */
+   uint8_t *mapped;
+   UINT64 size;
+   unsigned type;
+} vkd12_memory;
+
+typedef struct vkd12_buffer
+{
+   ID3D12Resource *res;
+   UINT64 va;
+   UINT64 size;            /* as Vulkan was told */
+   UINT64 width;           /* the D3D12 buffer's: whole 256 bytes */
+   VkBufferUsageFlags usage;
+} vkd12_buffer;
+
+typedef struct vkd12_buffer_view
+{
+   vkd12_buffer *buffer;
+   DXGI_FORMAT format;
+   unsigned texel_bytes;
+   UINT64 offset, range;
+} vkd12_buffer_view;
+
+/* where a binding's descriptors are */
+enum { VKD12_AT_NONE = 0, VKD12_AT_TABLE, VKD12_AT_DYNAMIC, VKD12_AT_SAMPLERS };
+
+typedef struct vkd12_set_binding
+{
+   uint8_t  type;          /* VkDescriptorType */
+   uint8_t  count;
+   uint8_t  at;
+   uint8_t  in_sampler_table; /* a combined image sampler's sampler as well */
+   uint16_t slot;          /* its first descriptor in the table, or which dynamic buffer */
+   uint16_t sampler_slot;
+} vkd12_set_binding;
+
+typedef struct vkd12_set_layout
+{
+   vkd12_set_binding bindings[VKD12_MAX_BINDINGS];
+   uint16_t table_count, dynamic_count, sampler_count;
+} vkd12_set_layout;
+
+typedef struct vkd12_pipeline_layout
+{
+   ID3D12RootSignature *root;
+   vkd12_set_layout sets[VKD12_MAX_SETS];
+   unsigned set_count;
+   unsigned push_words;
+   int8_t param_push;
+   int8_t param_table[VKD12_MAX_SETS];
+   int8_t param_samplers[VKD12_MAX_SETS];
+   int8_t param_dynamic[VKD12_MAX_SETS][VKD12_MAX_DYNAMIC];
+} vkd12_pipeline_layout;
+
+typedef struct vkd12_shader_module
+{
+   uint32_t *words;
+   unsigned count;
+} vkd12_shader_module;
+
+typedef struct vkd12_pipeline
+{
+   ID3D12PipelineState *state;
+   vkd12_pipeline_layout *layout;
+   VkPipelineBindPoint bind_point;
+} vkd12_pipeline;
+
+/* a buffer a set needs in a state before what reads the set runs */
+typedef struct vkd12_set_need
+{
+   vkd12_buffer *buffer;
+   D3D12_RESOURCE_STATES state;
+} vkd12_set_need;
+
+typedef struct vkd12_set
+{
+   const vkd12_set_layout *layout;
+   uint32_t base;          /* its first descriptor in the heap */
+   struct { vkd12_buffer *buffer; UINT64 offset; } dynamic[VKD12_MAX_DYNAMIC];
+   vkd12_set_need needs[VKD12_MAX_BINDINGS];
+   vkd12_set_layout own;   /* (the layout outlives no promise: a copy) */
+} vkd12_set;
+
+typedef struct vkd12_pool
+{
+   vkd12_device *dev;
+   uint32_t base, capacity, used;
+   vkd12_set *sets;
+   unsigned max_sets, n_sets;
+} vkd12_pool;
+
+typedef struct vkd12_template
+{
+   VkDescriptorUpdateTemplateEntry entries[VKD12_MAX_BINDINGS];
+   unsigned count;
+} vkd12_template;
+
+typedef struct vkd12_command_pool
+{
+   vkd12_device *dev;
+   struct vkd12_command_buffer *buffers; /* all it made */
+} vkd12_command_pool;
+
+typedef struct vkd12_command_buffer
+{
+   vkd12_device *dev;
+   vkd12_command_pool *pool;
+   struct vkd12_command_buffer *next;
+   ID3D12CommandAllocator *allocator;
+   ID3D12GraphicsCommandList *list;
+   int free;               /* freed: the pool's to hand out again */
+   int open;
+   /* what is bound for compute */
+   vkd12_pipeline *pipeline;
+   const vkd12_pipeline_layout *root_set; /* the root signature the list has */
+   vkd12_set *sets[VKD12_MAX_SETS];
+   uint32_t offsets[VKD12_MAX_SETS][VKD12_MAX_DYNAMIC];
+   uint32_t dirty_sets;
+   int push_dirty, pipeline_dirty;
+   uint32_t push[VKD12_MAX_PUSH_BYTES / 4];
+   /* the state each buffer the list has used is in: common before */
+   uint32_t generation;
+   struct { vkd12_buffer *buffer; uint32_t generation; D3D12_RESOURCE_STATES state; } tracked[VKD12_TRACKED_BUFFERS];
+} vkd12_command_buffer;
+
+typedef struct vkd12_fence
+{
+   UINT64 value;           /* of the device's fence; 0: not submitted */
+   int signaled;           /* created signaled, or seen to have passed */
+   HANDLE event;
+} vkd12_fence;
+
+struct vkd12_device
+{
+   ID3D12Device *dev;
+   ID3D12CommandQueue *queue;
+   ID3D12Fence *fence;
+   UINT64 submitted;
+   HANDLE idle_event;
+   ID3D12DescriptorHeap *heap;
+   SIZE_T heap_cpu;
+   UINT64 heap_gpu;
+   UINT heap_step;
+   uint32_t heap_used;
+   struct { uint32_t base, count; } free_runs[VKD12_MAX_FREE_RUNS];
+   unsigned n_free_runs;
+   ID3D12CommandSignature *dispatch_signature;
+   struct { ID3D12Resource *res; uint32_t value; } fills[VKD12_FILL_PATTERNS];
+   unsigned n_fills;
+   HMODULE d3d12;
+   unsigned refusals;
+};
+
+#define VKD12_PTR(type, handle) ((type*)(uintptr_t)(handle))
+#define VKD12_HANDLE(type, pointer) ((type)(uintptr_t)(pointer))
+
+static void vkd12_refuse(vkd12_device *d, const char *what)
+{
+   if (d)
+      d->refusals++;
+   fprintf(stderr, "[parallel-RDP on D3D12] %s\n", what);
+}
+
+unsigned vkd12_refusals(VkDevice device)
+{
+   return VKD12_PTR(vkd12_device, device)->refusals;
+}
+
+static void vkd12_release(void *object)
+{
+   if (object)
+      IUnknown_Release((IUnknown*)object);
+}
+
+static D3D12_CPU_DESCRIPTOR_HANDLE vkd12_cpu_at(const vkd12_device *d, uint32_t index)
+{
+   D3D12_CPU_DESCRIPTOR_HANDLE h;
+   h.ptr = d->heap_cpu + (SIZE_T)index * d->heap_step;
+   return h;
+}
+
+/* ---- memory ---- */
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceMemoryProperties(VkPhysicalDevice gpu,
+      VkPhysicalDeviceMemoryProperties *props)
+{
+   (void)gpu;
+   memset(props, 0, sizeof(*props));
+   props->memoryTypeCount = VKD12_MEMORY_TYPES;
+   props->memoryTypes[VKD12_MEMORY_DEVICE].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+   props->memoryTypes[VKD12_MEMORY_HOST].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+      | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+   props->memoryTypes[VKD12_MEMORY_HOST].heapIndex = 1;
+   props->memoryHeapCount = 2;
+   props->memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+   props->memoryHeaps[0].size = (VkDeviceSize)1 << 31;
+   props->memoryHeaps[1].size = (VkDeviceSize)1 << 31;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_FreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *alloc)
+{
+   vkd12_memory *m = VKD12_PTR(vkd12_memory, memory);
+   (void)device;
+   (void)alloc;
+   if (!m)
+      return;
+   if (m->whole)
+   {
+      if (m->mapped)
+         ID3D12Resource_Unmap(m->whole, 0, NULL);
+      ID3D12Resource_Release(m->whole);
+   }
+   vkd12_release(m->heap);
+   free(m);
+}
+
+static void vkd12_buffer_desc(D3D12_RESOURCE_DESC *desc, UINT64 width, int unordered)
+{
+   memset(desc, 0, sizeof(*desc));
+   desc->Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   desc->Width = width;
+   desc->Height = 1;
+   desc->DepthOrArraySize = 1;
+   desc->MipLevels = 1;
+   desc->SampleDesc.Count = 1;
+   desc->Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   desc->Flags = unordered ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_AllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
+      const VkAllocationCallbacks *alloc, VkDeviceMemory *memory)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_memory *m;
+   D3D12_HEAP_DESC heap;
+   (void)alloc;
+   if (info->memoryTypeIndex >= VKD12_MEMORY_TYPES)
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   m = (vkd12_memory*)calloc(1, sizeof(*m));
+   if (!m)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   m->type = info->memoryTypeIndex;
+   m->size = (info->allocationSize + VKD12_PLACEMENT - 1) & ~(UINT64)(VKD12_PLACEMENT - 1);
+   memset(&heap, 0, sizeof(heap));
+   heap.SizeInBytes = m->size;
+   heap.Alignment = VKD12_PLACEMENT;
+   heap.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+   if (m->type == VKD12_MEMORY_HOST)
+   {
+      /* memory the CPU reads and writes, and the GPU does too */
+      heap.Properties.Type = D3D12_HEAP_TYPE_CUSTOM;
+      heap.Properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK;
+      heap.Properties.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+   }
+   else
+      heap.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+   if (FAILED(ID3D12Device_CreateHeap(d->dev, &heap, &vkd12_iid_heap, (void**)&m->heap)))
+   {
+      free(m);
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+   if (m->type == VKD12_MEMORY_HOST)
+   {
+      D3D12_RESOURCE_DESC desc;
+      void *at = NULL;
+      vkd12_buffer_desc(&desc, m->size, 0);
+      if (FAILED(ID3D12Device_CreatePlacedResource(d->dev, m->heap, 0, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+                  &vkd12_iid_resource, (void**)&m->whole))
+            || FAILED(ID3D12Resource_Map(m->whole, 0, NULL, &at)))
+      {
+         vkd12_FreeMemory(device, VKD12_HANDLE(VkDeviceMemory, m), NULL);
+         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+      }
+      m->mapped = (uint8_t*)at;
+   }
+   *memory = VKD12_HANDLE(VkDeviceMemory, m);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_MapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
+      VkDeviceSize size, VkMemoryMapFlags flags, void **data)
+{
+   vkd12_memory *m = VKD12_PTR(vkd12_memory, memory);
+   (void)device;
+   (void)size;
+   (void)flags;
+   if (!m->mapped)
+      return VK_ERROR_MEMORY_MAP_FAILED;
+   *data = m->mapped + offset;
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_UnmapMemory(VkDevice device, VkDeviceMemory memory)
+{
+   /* (mapped for as long as it lives) */
+   (void)device;
+   (void)memory;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_FlushMappedMemoryRanges(VkDevice device, uint32_t count,
+      const VkMappedMemoryRange *ranges)
+{
+   (void)device;
+   (void)count;
+   (void)ranges;
+   return VK_SUCCESS;
+}
+
+/* ---- buffers ---- */
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateBuffer(VkDevice device, const VkBufferCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkBuffer *buffer)
+{
+   vkd12_buffer *b = (vkd12_buffer*)calloc(1, sizeof(*b));
+   (void)device;
+   (void)alloc;
+   if (!b)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   b->size = info->size;
+   /* (a constant buffer view is of whole 256 bytes) */
+   b->width = (info->size + 255) & ~(UINT64)255;
+   b->usage = info->usage;
+   *buffer = VKD12_HANDLE(VkBuffer, b);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *alloc)
+{
+   vkd12_buffer *b = VKD12_PTR(vkd12_buffer, buffer);
+   (void)device;
+   (void)alloc;
+   if (!b)
+      return;
+   vkd12_release(b->res);
+   free(b);
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_GetBufferMemoryRequirements2(VkDevice device,
+      const VkBufferMemoryRequirementsInfo2 *info, VkMemoryRequirements2 *req)
+{
+   const vkd12_buffer *b = VKD12_PTR(vkd12_buffer, info->buffer);
+   VkBaseOutStructure *next;
+   (void)device;
+   req->memoryRequirements.size = b->width;
+   req->memoryRequirements.alignment = VKD12_PLACEMENT;
+   req->memoryRequirements.memoryTypeBits = (1u << VKD12_MEMORY_DEVICE) | (1u << VKD12_MEMORY_HOST);
+   for (next = (VkBaseOutStructure*)req->pNext; next; next = next->pNext)
+      if (next->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS)
+      {
+         ((VkMemoryDedicatedRequirements*)next)->prefersDedicatedAllocation = VK_FALSE;
+         ((VkMemoryDedicatedRequirements*)next)->requiresDedicatedAllocation = VK_FALSE;
+      }
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_BindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
+      VkDeviceSize offset)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_buffer *b = VKD12_PTR(vkd12_buffer, buffer);
+   vkd12_memory *m = VKD12_PTR(vkd12_memory, memory);
+   D3D12_RESOURCE_DESC desc;
+   vkd12_buffer_desc(&desc, b->width, (b->usage & (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+               | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT)) != 0);
+   if ((offset & (VKD12_PLACEMENT - 1)) || offset + b->width > m->size
+         || FAILED(ID3D12Device_CreatePlacedResource(d->dev, m->heap, offset, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+               &vkd12_iid_resource, (void**)&b->res)))
+   {
+      vkd12_refuse(d, "a buffer could not be placed in its memory");
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+   b->va = ID3D12Resource_GetGPUVirtualAddress(b->res);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateBufferView(VkDevice device, const VkBufferViewCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkBufferView *view)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_buffer_view *v;
+   DXGI_FORMAT format;
+   unsigned bytes;
+   (void)alloc;
+   switch (info->format)
+   {
+      case VK_FORMAT_R8_UINT:        format = DXGI_FORMAT_R8_UINT; bytes = 1; break;
+      case VK_FORMAT_R8_SINT:        format = DXGI_FORMAT_R8_SINT; bytes = 1; break;
+      case VK_FORMAT_R16_UINT:       format = DXGI_FORMAT_R16_UINT; bytes = 2; break;
+      case VK_FORMAT_R16_SINT:       format = DXGI_FORMAT_R16_SINT; bytes = 2; break;
+      case VK_FORMAT_R32_UINT:       format = DXGI_FORMAT_R32_UINT; bytes = 4; break;
+      case VK_FORMAT_R32_SINT:       format = DXGI_FORMAT_R32_SINT; bytes = 4; break;
+      case VK_FORMAT_R8G8B8A8_UINT:  format = DXGI_FORMAT_R8G8B8A8_UINT; bytes = 4; break;
+      case VK_FORMAT_R16G16B16A16_UINT: format = DXGI_FORMAT_R16G16B16A16_UINT; bytes = 8; break;
+      case VK_FORMAT_R16G16B16A16_SINT: format = DXGI_FORMAT_R16G16B16A16_SINT; bytes = 8; break;
+      default:
+         vkd12_refuse(d, "a buffer view of a format not known here");
+         return VK_ERROR_FORMAT_NOT_SUPPORTED;
+   }
+   v = (vkd12_buffer_view*)calloc(1, sizeof(*v));
+   if (!v)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   v->buffer = VKD12_PTR(vkd12_buffer, info->buffer);
+   v->format = format;
+   v->texel_bytes = bytes;
+   v->offset = info->offset;
+   v->range = info->range == VK_WHOLE_SIZE ? v->buffer->size - info->offset : info->range;
+   *view = VKD12_HANDLE(VkBufferView, v);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyBufferView(VkDevice device, VkBufferView view, const VkAllocationCallbacks *alloc)
+{
+   (void)device;
+   (void)alloc;
+   free(VKD12_PTR(vkd12_buffer_view, view));
+}
+
+/* ---- shader modules ---- */
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkShaderModule *module)
+{
+   vkd12_shader_module *s = (vkd12_shader_module*)malloc(sizeof(*s) + info->codeSize);
+   (void)device;
+   (void)alloc;
+   if (!s)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   s->words = (uint32_t*)(s + 1);
+   s->count = (unsigned)(info->codeSize / 4);
+   memcpy(s->words, info->pCode, info->codeSize);
+   *module = VKD12_HANDLE(VkShaderModule, s);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyShaderModule(VkDevice device, VkShaderModule module, const VkAllocationCallbacks *alloc)
+{
+   (void)device;
+   (void)alloc;
+   free(VKD12_PTR(vkd12_shader_module, module));
+}
+
+/* ---- layouts ---- */
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateDescriptorSetLayout(VkDevice device,
+      const VkDescriptorSetLayoutCreateInfo *info, const VkAllocationCallbacks *alloc, VkDescriptorSetLayout *layout)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_set_layout *l = (vkd12_set_layout*)calloc(1, sizeof(*l));
+   uint32_t i;
+   (void)alloc;
+   if (!l)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   for (i = 0; i < info->bindingCount; i++)
+   {
+      const VkDescriptorSetLayoutBinding *from = &info->pBindings[i];
+      vkd12_set_binding *b;
+      if (from->binding >= VKD12_MAX_BINDINGS || from->descriptorCount > 255)
+      {
+         vkd12_refuse(d, "a descriptor set layout with a binding past what a set has here");
+         free(l);
+         return VK_ERROR_OUT_OF_HOST_MEMORY;
+      }
+      b = &l->bindings[from->binding];
+      b->type = (uint8_t)from->descriptorType;
+      b->count = (uint8_t)from->descriptorCount;
+      switch (from->descriptorType)
+      {
+         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+            if (l->dynamic_count + b->count > VKD12_MAX_DYNAMIC)
+            {
+               vkd12_refuse(d, "a descriptor set layout with more dynamic uniform buffers than a set has here");
+               free(l);
+               return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            b->at = VKD12_AT_DYNAMIC;
+            b->slot = l->dynamic_count;
+            l->dynamic_count = (uint16_t)(l->dynamic_count + b->count);
+            break;
+         case VK_DESCRIPTOR_TYPE_SAMPLER:
+            b->at = VKD12_AT_SAMPLERS;
+            b->sampler_slot = l->sampler_count;
+            l->sampler_count = (uint16_t)(l->sampler_count + b->count);
+            break;
+         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+            b->in_sampler_table = 1;
+            b->sampler_slot = l->sampler_count;
+            l->sampler_count = (uint16_t)(l->sampler_count + b->count);
+            /* fall through */
+         default:
+            b->at = VKD12_AT_TABLE;
+            b->slot = l->table_count;
+            l->table_count = (uint16_t)(l->table_count + b->count);
+            break;
+      }
+   }
+   *layout = VKD12_HANDLE(VkDescriptorSetLayout, l);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout,
+      const VkAllocationCallbacks *alloc)
+{
+   (void)device;
+   (void)alloc;
+   free(VKD12_PTR(vkd12_set_layout, layout));
+}
+
+static D3D12_DESCRIPTOR_RANGE_TYPE vkd12_range_type(unsigned type)
+{
+   switch (type)
+   {
+      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+         return D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+      case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+      case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+         return D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+      default:
+         return D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+   }
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyPipelineLayout(VkDevice device, VkPipelineLayout layout,
+      const VkAllocationCallbacks *alloc)
+{
+   vkd12_pipeline_layout *l = VKD12_PTR(vkd12_pipeline_layout, layout);
+   (void)device;
+   (void)alloc;
+   if (!l)
+      return;
+   vkd12_release(l->root);
+   free(l);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkPipelineLayout *layout)
+{
+   typedef HRESULT (WINAPI *serialize_fn)(const D3D12_ROOT_SIGNATURE_DESC*, D3D_ROOT_SIGNATURE_VERSION, ID3D10Blob**, ID3D10Blob**);
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_pipeline_layout *l;
+   D3D12_ROOT_PARAMETER params[1 + VKD12_MAX_SETS * (2 + VKD12_MAX_DYNAMIC)];
+   D3D12_DESCRIPTOR_RANGE *ranges;
+   D3D12_ROOT_SIGNATURE_DESC desc;
+   ID3D10Blob *blob = NULL, *errors = NULL;
+   serialize_fn serialize;
+   unsigned n_params = 0, n_ranges = 0, cost = 0, set, i;
+   uint32_t push_bytes = 0;
+   HRESULT hr;
+   (void)alloc;
+
+   if (info->setLayoutCount > VKD12_MAX_SETS)
+   {
+      vkd12_refuse(d, "a pipeline layout of more sets than there are here");
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+   l = (vkd12_pipeline_layout*)calloc(1, sizeof(*l));
+   ranges = (D3D12_DESCRIPTOR_RANGE*)calloc(VKD12_MAX_SETS * VKD12_MAX_BINDINGS * 2, sizeof(*ranges));
+   if (!l || !ranges)
+   {
+      free(l);
+      free(ranges);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+   memset(params, 0, sizeof(params));
+   memset(l->param_table, -1, sizeof(l->param_table));
+   memset(l->param_samplers, -1, sizeof(l->param_samplers));
+   memset(l->param_dynamic, -1, sizeof(l->param_dynamic));
+   l->param_push = -1;
+   l->set_count = info->setLayoutCount;
+
+   for (i = 0; i < info->pushConstantRangeCount; i++)
+      if (info->pPushConstantRanges[i].offset + info->pPushConstantRanges[i].size > push_bytes)
+         push_bytes = info->pPushConstantRanges[i].offset + info->pPushConstantRanges[i].size;
+   if (push_bytes > VKD12_MAX_PUSH_BYTES)
+   {
+      vkd12_refuse(d, "a pipeline layout with more push constants than there are here");
+      free(l);
+      free(ranges);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+   if (push_bytes)
+   {
+      l->push_words = (push_bytes + 3) / 4;
+      l->param_push = (int8_t)n_params;
+      params[n_params].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+      params[n_params].Constants.ShaderRegister = 0;
+      params[n_params].Constants.RegisterSpace = SPVG_PUSH_SPACE;
+      params[n_params].Constants.Num32BitValues = l->push_words;
+      n_params++;
+      cost += l->push_words;
+   }
+   for (set = 0; set < info->setLayoutCount; set++)
+   {
+      const vkd12_set_layout *from = VKD12_PTR(vkd12_set_layout, info->pSetLayouts[set]);
+      unsigned first = n_ranges, binding;
+      if (!from)
+         continue;
+      l->sets[set] = *from;
+      for (binding = 0; binding < VKD12_MAX_BINDINGS; binding++)
+      {
+         const vkd12_set_binding *b = &from->bindings[binding];
+         if (b->at != VKD12_AT_TABLE)
+            continue;
+         ranges[n_ranges].RangeType = vkd12_range_type(b->type);
+         ranges[n_ranges].NumDescriptors = b->count;
+         ranges[n_ranges].BaseShaderRegister = binding;
+         ranges[n_ranges].RegisterSpace = set;
+         ranges[n_ranges].OffsetInDescriptorsFromTableStart = b->slot;
+         n_ranges++;
+      }
+      if (n_ranges > first)
+      {
+         l->param_table[set] = (int8_t)n_params;
+         params[n_params].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+         params[n_params].DescriptorTable.NumDescriptorRanges = n_ranges - first;
+         params[n_params].DescriptorTable.pDescriptorRanges = &ranges[first];
+         n_params++;
+         cost++;
+      }
+      first = n_ranges;
+      for (binding = 0; binding < VKD12_MAX_BINDINGS; binding++)
+      {
+         const vkd12_set_binding *b = &from->bindings[binding];
+         if (b->at != VKD12_AT_SAMPLERS && !b->in_sampler_table)
+            continue;
+         ranges[n_ranges].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+         ranges[n_ranges].NumDescriptors = b->count;
+         ranges[n_ranges].BaseShaderRegister = binding;
+         ranges[n_ranges].RegisterSpace = set;
+         ranges[n_ranges].OffsetInDescriptorsFromTableStart = b->sampler_slot;
+         n_ranges++;
+      }
+      if (n_ranges > first)
+      {
+         l->param_samplers[set] = (int8_t)n_params;
+         params[n_params].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+         params[n_params].DescriptorTable.NumDescriptorRanges = n_ranges - first;
+         params[n_params].DescriptorTable.pDescriptorRanges = &ranges[first];
+         n_params++;
+         cost++;
+      }
+      for (binding = 0; binding < VKD12_MAX_BINDINGS; binding++)
+      {
+         const vkd12_set_binding *b = &from->bindings[binding];
+         unsigned k;
+         if (b->at != VKD12_AT_DYNAMIC)
+            continue;
+         for (k = 0; k < b->count; k++)
+         {
+            l->param_dynamic[set][b->slot + k] = (int8_t)n_params;
+            params[n_params].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            params[n_params].Descriptor.ShaderRegister = binding + k;
+            params[n_params].Descriptor.RegisterSpace = set;
+            n_params++;
+            cost += 2;
+         }
+      }
+   }
+   /* (a root signature is of 64 words at most) */
+   if (cost > 64)
+   {
+      vkd12_refuse(d, "a pipeline layout that does not fit a root signature");
+      free(l);
+      free(ranges);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+   memset(&desc, 0, sizeof(desc));
+   desc.NumParameters = n_params;
+   desc.pParameters = params;
+   desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+   serialize = (serialize_fn)(vkd12_method)GetProcAddress(d->d3d12, "D3D12SerializeRootSignature");
+   hr = serialize ? serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors) : E_FAIL;
+   if (SUCCEEDED(hr))
+      hr = ID3D12Device_CreateRootSignature(d->dev, 0, ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob),
+            &vkd12_iid_root_signature, (void**)&l->root);
+   vkd12_release(blob);
+   vkd12_release(errors);
+   free(ranges);
+   if (FAILED(hr))
+   {
+      vkd12_refuse(d, "a pipeline layout's root signature was not made");
+      free(l);
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+   *layout = VKD12_HANDLE(VkPipelineLayout, l);
+   return VK_SUCCESS;
+}
+
+/* ---- pipelines ---- */
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreatePipelineCache(VkDevice device, const VkPipelineCacheCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkPipelineCache *cache)
+{
+   /* (nothing is kept between sessions yet) */
+   (void)device;
+   (void)info;
+   (void)alloc;
+   *cache = VKD12_HANDLE(VkPipelineCache, 1);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyPipelineCache(VkDevice device, VkPipelineCache cache, const VkAllocationCallbacks *alloc)
+{
+   (void)device;
+   (void)cache;
+   (void)alloc;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_GetPipelineCacheData(VkDevice device, VkPipelineCache cache, size_t *size, void *data)
+{
+   (void)device;
+   (void)cache;
+   (void)data;
+   *size = 0;
+   return VK_SUCCESS;
+}
+
+/* A stage's shader as DXIL, in @out. */
+static int vkd12_translate(vkd12_device *d, const VkPipelineShaderStageCreateInfo *stage, dx_blob *out)
+{
+   const vkd12_shader_module *s = VKD12_PTR(vkd12_shader_module, stage->module);
+   const VkSpecializationInfo *spec = stage->pSpecializationInfo;
+   spvg_spec specs[32];
+   unsigned n_specs = 0, i;
+   void *scratch;
+   int failed;
+   if (spec)
+      for (i = 0; i < spec->mapEntryCount && n_specs < 32; i++)
+      {
+         uint32_t v = 0;
+         if (spec->pMapEntries[i].size > 4)
+         {
+            vkd12_refuse(d, "a specialization constant wider than a word");
+            return -1;
+         }
+         memcpy(&v, (const char*)spec->pData + spec->pMapEntries[i].offset, spec->pMapEntries[i].size);
+         specs[n_specs].id = spec->pMapEntries[i].constantID;
+         specs[n_specs++].value = v;
+      }
+   /* (pipelines are made at load and on the pipeline workers, off the
+    * frame's threads: each translation has its own scratch) */
+   scratch = malloc(spvg_scratch_size());
+   if (!scratch)
+      return -1;
+   failed = spvg_dxil_from_spirv(scratch, s->words, s->count, specs, n_specs, 0, out);
+   if (failed)
+   {
+      unsigned opcode = 0;
+      char text[96];
+      const int line = spvg_refused_at(scratch, &opcode);
+      sprintf(text, "a shader was not translated (spvg_dxil.c line %d, opcode %u)", line, opcode);
+      vkd12_refuse(d, text);
+   }
+   free(scratch);
+   return failed;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *alloc)
+{
+   vkd12_pipeline *p = VKD12_PTR(vkd12_pipeline, pipeline);
+   (void)device;
+   (void)alloc;
+   if (!p)
+      return;
+   vkd12_release(p->state);
+   free(p);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
+      const VkComputePipelineCreateInfo *infos, const VkAllocationCallbacks *alloc, VkPipeline *pipelines)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   VkResult worst = VK_SUCCESS;
+   uint32_t k;
+   (void)cache;
+   (void)alloc;
+   for (k = 0; k < count; k++)
+   {
+      D3D12_COMPUTE_PIPELINE_STATE_DESC desc;
+      vkd12_pipeline *p;
+      dx_blob blob;
+      pipelines[k] = VK_NULL_HANDLE;
+      /* (there is no cache to have it from) */
+      if (infos[k].flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)
+      {
+         worst = VK_PIPELINE_COMPILE_REQUIRED;
+         continue;
+      }
+      memset(&blob, 0, sizeof(blob));
+      p = (vkd12_pipeline*)calloc(1, sizeof(*p));
+      if (!p || vkd12_translate(d, &infos[k].stage, &blob))
+      {
+         free(p);
+         dx_blob_free(&blob);
+         worst = VK_ERROR_OUT_OF_HOST_MEMORY;
+         continue;
+      }
+      p->layout = VKD12_PTR(vkd12_pipeline_layout, infos[k].layout);
+      p->bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
+      memset(&desc, 0, sizeof(desc));
+      desc.pRootSignature = p->layout->root;
+      desc.CS.pShaderBytecode = blob.data;
+      desc.CS.BytecodeLength = blob.size;
+      if (FAILED(ID3D12Device_CreateComputePipelineState(d->dev, &desc, &vkd12_iid_pipeline_state, (void**)&p->state)))
+      {
+         vkd12_refuse(d, "the device refused a compute pipeline");
+         free(p);
+         worst = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+      }
+      else
+         pipelines[k] = VKD12_HANDLE(VkPipeline, p);
+      dx_blob_free(&blob);
+   }
+   return worst;
+}
+
+/* ---- descriptor pools, sets, update templates ---- */
+
+static int vkd12_heap_take(vkd12_device *d, uint32_t count, uint32_t *base)
+{
+   unsigned i;
+   for (i = 0; i < d->n_free_runs; i++)
+      if (d->free_runs[i].count >= count)
+      {
+         *base = d->free_runs[i].base;
+         d->free_runs[i].base += count;
+         d->free_runs[i].count -= count;
+         if (!d->free_runs[i].count)
+            d->free_runs[i] = d->free_runs[--d->n_free_runs];
+         return 1;
+      }
+   if (d->heap_used + count > VKD12_HEAP_DESCRIPTORS)
+      return 0;
+   *base = d->heap_used;
+   d->heap_used += count;
+   return 1;
+}
+
+static void vkd12_heap_give(vkd12_device *d, uint32_t base, uint32_t count)
+{
+   if (!count)
+      return;
+   if (base + count == d->heap_used)
+      d->heap_used = base;
+   else if (d->n_free_runs < VKD12_MAX_FREE_RUNS)
+   {
+      d->free_runs[d->n_free_runs].base = base;
+      d->free_runs[d->n_free_runs++].count = count;
+   }
+   /* (else lost until the device closes: pools go when it does) */
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkDescriptorPool *pool)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_pool *p = (vkd12_pool*)calloc(1, sizeof(*p));
+   uint32_t i;
+   (void)alloc;
+   if (!p)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   p->dev = d;
+   p->max_sets = info->maxSets;
+   for (i = 0; i < info->poolSizeCount; i++)
+      if (info->pPoolSizes[i].type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
+            && info->pPoolSizes[i].type != VK_DESCRIPTOR_TYPE_SAMPLER)
+         p->capacity += info->pPoolSizes[i].descriptorCount;
+   p->sets = (vkd12_set*)calloc(p->max_sets ? p->max_sets : 1, sizeof(*p->sets));
+   if (!p->sets || !vkd12_heap_take(d, p->capacity, &p->base))
+   {
+      vkd12_refuse(d, "no room for a descriptor pool");
+      free(p->sets);
+      free(p);
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+   *pool = VKD12_HANDLE(VkDescriptorPool, p);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyDescriptorPool(VkDevice device, VkDescriptorPool pool, const VkAllocationCallbacks *alloc)
+{
+   vkd12_pool *p = VKD12_PTR(vkd12_pool, pool);
+   (void)device;
+   (void)alloc;
+   if (!p)
+      return;
+   vkd12_heap_give(p->dev, p->base, p->capacity);
+   free(p->sets);
+   free(p);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_ResetDescriptorPool(VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags)
+{
+   vkd12_pool *p = VKD12_PTR(vkd12_pool, pool);
+   (void)device;
+   (void)flags;
+   p->used = 0;
+   p->n_sets = 0;
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_AllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *info,
+      VkDescriptorSet *sets)
+{
+   vkd12_pool *p = VKD12_PTR(vkd12_pool, info->descriptorPool);
+   uint32_t i;
+   (void)device;
+   for (i = 0; i < info->descriptorSetCount; i++)
+   {
+      const vkd12_set_layout *layout = VKD12_PTR(vkd12_set_layout, info->pSetLayouts[i]);
+      vkd12_set *s;
+      if (p->n_sets >= p->max_sets || p->used + layout->table_count > p->capacity)
+         return VK_ERROR_OUT_OF_POOL_MEMORY;
+      s = &p->sets[p->n_sets++];
+      memset(s, 0, sizeof(*s));
+      s->own = *layout;
+      s->layout = &s->own;
+      s->base = p->base + p->used;
+      p->used += layout->table_count;
+      sets[i] = VKD12_HANDLE(VkDescriptorSet, s);
+   }
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateDescriptorUpdateTemplate(VkDevice device,
+      const VkDescriptorUpdateTemplateCreateInfo *info, const VkAllocationCallbacks *alloc,
+      VkDescriptorUpdateTemplate *update_template)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_template *t;
+   (void)alloc;
+   if (info->descriptorUpdateEntryCount > VKD12_MAX_BINDINGS
+         || info->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET)
+   {
+      vkd12_refuse(d, "a descriptor update template of a kind not known here");
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+   t = (vkd12_template*)calloc(1, sizeof(*t));
+   if (!t)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   t->count = info->descriptorUpdateEntryCount;
+   memcpy(t->entries, info->pDescriptorUpdateEntries, t->count * sizeof(t->entries[0]));
+   *update_template = VKD12_HANDLE(VkDescriptorUpdateTemplate, t);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate update_template,
+      const VkAllocationCallbacks *alloc)
+{
+   (void)device;
+   (void)alloc;
+   free(VKD12_PTR(vkd12_template, update_template));
+}
+
+/* One buffer descriptor of @set, written into the heap. */
+static void vkd12_write_buffer(vkd12_device *d, vkd12_set *set, unsigned binding, unsigned element,
+      const VkDescriptorBufferInfo *info)
+{
+   const vkd12_set_binding *b = &set->layout->bindings[binding];
+   vkd12_buffer *buffer = VKD12_PTR(vkd12_buffer, info->buffer);
+   const UINT64 range = !buffer ? 0 : info->range == VK_WHOLE_SIZE ? buffer->size - info->offset : info->range;
+
+   if (b->at == VKD12_AT_DYNAMIC)
+   {
+      set->dynamic[b->slot + element].buffer = buffer;
+      set->dynamic[b->slot + element].offset = info->offset;
+      return;
+   }
+   if (b->at != VKD12_AT_TABLE)
+      return;
+   if (b->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+   {
+      /* All of the buffer from there, to a constant buffer's most: the
+       * shader's block may be declared longer than what was written. */
+      D3D12_CONSTANT_BUFFER_VIEW_DESC view;
+      UINT64 size = buffer ? buffer->width - info->offset : 0;
+      if (size > 65536)
+         size = 65536;
+      view.BufferLocation = buffer ? buffer->va + info->offset : 0;
+      view.SizeInBytes = (UINT)(size & ~(UINT64)255);
+      ID3D12Device_CreateConstantBufferView(d->dev, buffer ? &view : NULL, vkd12_cpu_at(d, set->base + b->slot + element));
+      set->needs[binding].state = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+   }
+   else
+   {
+      /* a storage buffer: its bytes, by offset */
+      D3D12_UNORDERED_ACCESS_VIEW_DESC view;
+      memset(&view, 0, sizeof(view));
+      view.Format = DXGI_FORMAT_R32_TYPELESS;
+      view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+      view.Buffer.FirstElement = info->offset / 4;
+      view.Buffer.NumElements = (UINT)(range / 4);
+      view.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+      ID3D12Device_CreateUnorderedAccessView(d->dev, buffer ? buffer->res : NULL, NULL, &view,
+            vkd12_cpu_at(d, set->base + b->slot + element));
+      set->needs[binding].state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+   }
+   set->needs[binding].buffer = buffer;
+}
+
+static void vkd12_write_view(vkd12_device *d, vkd12_set *set, unsigned binding, unsigned element, VkBufferView handle)
+{
+   const vkd12_set_binding *b = &set->layout->bindings[binding];
+   const vkd12_buffer_view *v = VKD12_PTR(vkd12_buffer_view, handle);
+   const D3D12_CPU_DESCRIPTOR_HANDLE at = vkd12_cpu_at(d, set->base + b->slot + element);
+   if (b->at != VKD12_AT_TABLE || !v)
+      return;
+   if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER)
+   {
+      D3D12_UNORDERED_ACCESS_VIEW_DESC view;
+      memset(&view, 0, sizeof(view));
+      view.Format = v->format;
+      view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+      view.Buffer.FirstElement = v->offset / v->texel_bytes;
+      view.Buffer.NumElements = (UINT)(v->range / v->texel_bytes);
+      ID3D12Device_CreateUnorderedAccessView(d->dev, v->buffer->res, NULL, &view, at);
+      set->needs[binding].state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+   }
+   else
+   {
+      D3D12_SHADER_RESOURCE_VIEW_DESC view;
+      memset(&view, 0, sizeof(view));
+      view.Format = v->format;
+      view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+      view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      view.Buffer.FirstElement = v->offset / v->texel_bytes;
+      view.Buffer.NumElements = (UINT)(v->range / v->texel_bytes);
+      ID3D12Device_CreateShaderResourceView(d->dev, v->buffer->res, &view, at);
+      set->needs[binding].state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+   }
+   set->needs[binding].buffer = v->buffer;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_UpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet descriptor_set,
+      VkDescriptorUpdateTemplate update_template, const void *data)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_set *set = VKD12_PTR(vkd12_set, descriptor_set);
+   const vkd12_template *t = VKD12_PTR(vkd12_template, update_template);
+   unsigned i, k;
+   for (i = 0; i < t->count; i++)
+   {
+      const VkDescriptorUpdateTemplateEntry *e = &t->entries[i];
+      for (k = 0; k < e->descriptorCount; k++)
+      {
+         const void *at = (const char*)data + e->offset + k * e->stride;
+         const unsigned binding = e->dstBinding, element = e->dstArrayElement + k;
+         if (binding >= VKD12_MAX_BINDINGS)
+            continue;
+         switch (e->descriptorType)
+         {
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+               vkd12_write_buffer(d, set, binding, element, (const VkDescriptorBufferInfo*)at);
+               break;
+            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+               vkd12_write_view(d, set, binding, element, *(const VkBufferView*)at);
+               break;
+            default:
+               vkd12_refuse(d, "a descriptor of a kind that is not written yet");
+               break;
+         }
+      }
+   }
+}
+
+/* ---- command buffers ---- */
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkCommandPool *pool)
+{
+   vkd12_command_pool *p = (vkd12_command_pool*)calloc(1, sizeof(*p));
+   (void)info;
+   (void)alloc;
+   if (!p)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   p->dev = VKD12_PTR(vkd12_device, device);
+   *pool = VKD12_HANDLE(VkCommandPool, p);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyCommandPool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *alloc)
+{
+   vkd12_command_pool *p = VKD12_PTR(vkd12_command_pool, pool);
+   vkd12_command_buffer *cb, *next;
+   (void)device;
+   (void)alloc;
+   if (!p)
+      return;
+   for (cb = p->buffers; cb; cb = next)
+   {
+      next = cb->next;
+      vkd12_release(cb->list);
+      vkd12_release(cb->allocator);
+      free(cb);
+   }
+   free(p);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_ResetCommandPool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags)
+{
+   /* (each list's allocator is reset where the list begins again) */
+   (void)device;
+   (void)pool;
+   (void)flags;
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_TrimCommandPool(VkDevice device, VkCommandPool pool, VkCommandPoolTrimFlags flags)
+{
+   (void)device;
+   (void)pool;
+   (void)flags;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_AllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *info,
+      VkCommandBuffer *buffers)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   vkd12_command_pool *p = VKD12_PTR(vkd12_command_pool, info->commandPool);
+   uint32_t i;
+   for (i = 0; i < info->commandBufferCount; i++)
+   {
+      vkd12_command_buffer *cb;
+      for (cb = p->buffers; cb; cb = cb->next)
+         if (cb->free)
+            break;
+      if (!cb)
+      {
+         cb = (vkd12_command_buffer*)calloc(1, sizeof(*cb));
+         if (!cb)
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+         if (FAILED(ID3D12Device_CreateCommandAllocator(d->dev, D3D12_COMMAND_LIST_TYPE_DIRECT, &vkd12_iid_allocator,
+                     (void**)&cb->allocator))
+               || FAILED(ID3D12Device_CreateCommandList(d->dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, cb->allocator, NULL,
+                     &vkd12_iid_list, (void**)&cb->list)))
+         {
+            vkd12_release(cb->allocator);
+            free(cb);
+            return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+         }
+         ID3D12GraphicsCommandList_Close(cb->list);
+         cb->dev = d;
+         cb->pool = p;
+         cb->next = p->buffers;
+         p->buffers = cb;
+      }
+      cb->free = 0;
+      buffers[i] = VKD12_HANDLE(VkCommandBuffer, cb);
+   }
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_FreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t count,
+      const VkCommandBuffer *buffers)
+{
+   uint32_t i;
+   (void)device;
+   (void)pool;
+   for (i = 0; i < count; i++)
+      if (buffers[i])
+         VKD12_PTR(vkd12_command_buffer, buffers[i])->free = 1;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_BeginCommandBuffer(VkCommandBuffer buffer, const VkCommandBufferBeginInfo *info)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   (void)info;
+   if (FAILED(ID3D12CommandAllocator_Reset(cb->allocator))
+         || FAILED(ID3D12GraphicsCommandList_Reset(cb->list, cb->allocator, NULL)))
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   ID3D12GraphicsCommandList_SetDescriptorHeaps(cb->list, 1, &cb->dev->heap);
+   cb->open = 1;
+   cb->pipeline = NULL;
+   cb->root_set = NULL;
+   memset(cb->sets, 0, sizeof(cb->sets));
+   cb->dirty_sets = 0;
+   cb->push_dirty = cb->pipeline_dirty = 0;
+   /* every buffer is in the common state again */
+   if (!++cb->generation)
+   {
+      memset(cb->tracked, 0, sizeof(cb->tracked));
+      cb->generation = 1;
+   }
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_EndCommandBuffer(VkCommandBuffer buffer)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   cb->open = 0;
+   return SUCCEEDED(ID3D12GraphicsCommandList_Close(cb->list)) ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+/* @buffer in @state for what the list does next. A buffer is in the
+ * common state where a list begins, and its first use there needs no
+ * transition: D3D12 promotes it. */
+static void vkd12_need(vkd12_command_buffer *cb, vkd12_buffer *buffer, D3D12_RESOURCE_STATES state)
+{
+   unsigned at = (unsigned)(((uintptr_t)buffer >> 4) * 2654435761u) & (VKD12_TRACKED_BUFFERS - 1), probes;
+   for (probes = 0; probes < VKD12_TRACKED_BUFFERS; probes++, at = (at + 1) & (VKD12_TRACKED_BUFFERS - 1))
+   {
+      if (cb->tracked[at].generation != cb->generation)
+      {
+         cb->tracked[at].buffer = buffer;
+         cb->tracked[at].generation = cb->generation;
+         cb->tracked[at].state = state;
+         return;
+      }
+      if (cb->tracked[at].buffer == buffer)
+      {
+         D3D12_RESOURCE_BARRIER barrier;
+         if (cb->tracked[at].state == state)
+            return;
+         memset(&barrier, 0, sizeof(barrier));
+         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+         barrier.Transition.pResource = buffer->res;
+         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+         barrier.Transition.StateBefore = cb->tracked[at].state;
+         barrier.Transition.StateAfter = state;
+         ID3D12GraphicsCommandList_ResourceBarrier(cb->list, 1, &barrier);
+         cb->tracked[at].state = state;
+         return;
+      }
+   }
+   vkd12_refuse(cb->dev, "a command buffer uses more buffers than a list tracks");
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdBindPipeline(VkCommandBuffer buffer, VkPipelineBindPoint bind_point, VkPipeline pipeline)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   if (bind_point != VK_PIPELINE_BIND_POINT_COMPUTE)
+   {
+      vkd12_refuse(cb->dev, "a graphics pipeline bound: not here yet");
+      return;
+   }
+   cb->pipeline = VKD12_PTR(vkd12_pipeline, pipeline);
+   cb->pipeline_dirty = 1;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdBindDescriptorSets(VkCommandBuffer buffer, VkPipelineBindPoint bind_point,
+      VkPipelineLayout layout, uint32_t first, uint32_t count, const VkDescriptorSet *sets, uint32_t offset_count,
+      const uint32_t *offsets)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   uint32_t i, used = 0;
+   (void)bind_point;
+   (void)layout;
+   for (i = 0; i < count && first + i < VKD12_MAX_SETS; i++)
+   {
+      vkd12_set *s = VKD12_PTR(vkd12_set, sets[i]);
+      unsigned k;
+      cb->sets[first + i] = s;
+      cb->dirty_sets |= 1u << (first + i);
+      /* the dynamic offsets come in the order of the bindings */
+      for (k = 0; s && k < s->layout->dynamic_count; k++)
+         cb->offsets[first + i][k] = used < offset_count ? offsets[used++] : 0;
+   }
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdPushConstants(VkCommandBuffer buffer, VkPipelineLayout layout, VkShaderStageFlags stages,
+      uint32_t offset, uint32_t size, const void *values)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   (void)layout;
+   (void)stages;
+   if (offset + size > VKD12_MAX_PUSH_BYTES)
+      return;
+   memcpy((char*)cb->push + offset, values, size);
+   cb->push_dirty = 1;
+}
+
+/* What a dispatch reads, set on the list: only what changed since the
+ * last one. */
+static int vkd12_flush_compute(vkd12_command_buffer *cb)
+{
+   const vkd12_pipeline *p = cb->pipeline;
+   const vkd12_pipeline_layout *l;
+   unsigned set, k;
+   if (!p)
+      return 0;
+   l = p->layout;
+   if (cb->root_set != l)
+   {
+      ID3D12GraphicsCommandList_SetComputeRootSignature(cb->list, l->root);
+      cb->root_set = l;
+      cb->dirty_sets = (1u << VKD12_MAX_SETS) - 1u;
+      cb->push_dirty = 1;
+   }
+   if (cb->pipeline_dirty)
+   {
+      ID3D12GraphicsCommandList_SetPipelineState(cb->list, p->state);
+      cb->pipeline_dirty = 0;
+   }
+   for (set = 0; set < l->set_count; set++)
+   {
+      const vkd12_set *s = cb->sets[set];
+      unsigned binding;
+      if (!s)
+         continue;
+      /* (a buffer may have been put to another use since) */
+      for (binding = 0; binding < VKD12_MAX_BINDINGS; binding++)
+         if (s->needs[binding].buffer)
+            vkd12_need(cb, s->needs[binding].buffer, s->needs[binding].state);
+      for (k = 0; k < s->layout->dynamic_count; k++)
+         if (s->dynamic[k].buffer)
+            vkd12_need(cb, s->dynamic[k].buffer, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+      if (!(cb->dirty_sets & (1u << set)))
+         continue;
+      if (l->param_table[set] >= 0)
+      {
+         D3D12_GPU_DESCRIPTOR_HANDLE h;
+         h.ptr = cb->dev->heap_gpu + (UINT64)s->base * cb->dev->heap_step;
+         ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(cb->list, (UINT)l->param_table[set], h);
+      }
+      for (k = 0; k < s->layout->dynamic_count; k++)
+         if (l->param_dynamic[set][k] >= 0 && s->dynamic[k].buffer)
+            ID3D12GraphicsCommandList_SetComputeRootConstantBufferView(cb->list, (UINT)l->param_dynamic[set][k],
+                  s->dynamic[k].buffer->va + s->dynamic[k].offset + cb->offsets[set][k]);
+   }
+   cb->dirty_sets = 0;
+   if (cb->push_dirty && l->param_push >= 0)
+      ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(cb->list, (UINT)l->param_push, l->push_words, cb->push, 0);
+   cb->push_dirty = 0;
+   return 1;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdDispatch(VkCommandBuffer buffer, uint32_t x, uint32_t y, uint32_t z)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   if (vkd12_flush_compute(cb))
+      ID3D12GraphicsCommandList_Dispatch(cb->list, x, y, z);
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdDispatchIndirect(VkCommandBuffer buffer, VkBuffer arguments, VkDeviceSize offset)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   vkd12_buffer *b = VKD12_PTR(vkd12_buffer, arguments);
+   if (!vkd12_flush_compute(cb))
+      return;
+   vkd12_need(cb, b, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+   ID3D12GraphicsCommandList_ExecuteIndirect(cb->list, cb->dev->dispatch_signature, 1, b->res, offset, NULL, 0);
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdCopyBuffer(VkCommandBuffer buffer, VkBuffer source, VkBuffer destination,
+      uint32_t count, const VkBufferCopy *regions)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   vkd12_buffer *src = VKD12_PTR(vkd12_buffer, source), *dst = VKD12_PTR(vkd12_buffer, destination);
+   uint32_t i;
+   vkd12_need(cb, src, D3D12_RESOURCE_STATE_COPY_SOURCE);
+   vkd12_need(cb, dst, D3D12_RESOURCE_STATE_COPY_DEST);
+   for (i = 0; i < count; i++)
+      ID3D12GraphicsCommandList_CopyBufferRegion(cb->list, dst->res, regions[i].dstOffset, src->res, regions[i].srcOffset,
+            regions[i].size);
+}
+
+/* A megabyte of @value, to copy from: D3D12 fills no buffer. One is made
+ * the first time a value is asked for (the renderer's are few, at load). */
+static ID3D12Resource *vkd12_fill_source(vkd12_device *d, uint32_t value)
+{
+   D3D12_HEAP_PROPERTIES heap;
+   D3D12_RESOURCE_DESC desc;
+   ID3D12Resource *res = NULL;
+   uint32_t *at = NULL;
+   unsigned i;
+   for (i = 0; i < d->n_fills; i++)
+      if (d->fills[i].value == value)
+         return d->fills[i].res;
+   if (d->n_fills == VKD12_FILL_PATTERNS)
+      return NULL;
+   memset(&heap, 0, sizeof(heap));
+   heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+   vkd12_buffer_desc(&desc, VKD12_FILL_BYTES, 0);
+   if (FAILED(ID3D12Device_CreateCommittedResource(d->dev, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+               D3D12_RESOURCE_STATE_GENERIC_READ, NULL, &vkd12_iid_resource, (void**)&res))
+         || FAILED(ID3D12Resource_Map(res, 0, NULL, (void**)&at)))
+   {
+      vkd12_release(res);
+      return NULL;
+   }
+   for (i = 0; i < VKD12_FILL_BYTES / 4; i++)
+      at[i] = value;
+   ID3D12Resource_Unmap(res, 0, NULL);
+   d->fills[d->n_fills].res = res;
+   d->fills[d->n_fills++].value = value;
+   return res;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdFillBuffer(VkCommandBuffer buffer, VkBuffer destination, VkDeviceSize offset,
+      VkDeviceSize size, uint32_t value)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   vkd12_buffer *dst = VKD12_PTR(vkd12_buffer, destination);
+   ID3D12Resource *from = vkd12_fill_source(cb->dev, value);
+   if (size == VK_WHOLE_SIZE)
+      size = (dst->size - offset) & ~(VkDeviceSize)3;
+   if (!from)
+   {
+      vkd12_refuse(cb->dev, "a buffer filled with one value too many");
+      return;
+   }
+   vkd12_need(cb, dst, D3D12_RESOURCE_STATE_COPY_DEST);
+   while (size)
+   {
+      const VkDeviceSize n = size < VKD12_FILL_BYTES ? size : VKD12_FILL_BYTES;
+      ID3D12GraphicsCommandList_CopyBufferRegion(cb->list, dst->res, offset, from, 0, n);
+      offset += n;
+      size -= n;
+   }
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_CmdPipelineBarrier(VkCommandBuffer buffer, VkPipelineStageFlags src_stages,
+      VkPipelineStageFlags dst_stages, VkDependencyFlags flags, uint32_t memory_count, const VkMemoryBarrier *memory,
+      uint32_t buffer_count, const VkBufferMemoryBarrier *buffers, uint32_t image_count, const VkImageMemoryBarrier *images)
+{
+   vkd12_command_buffer *cb = VKD12_PTR(vkd12_command_buffer, buffer);
+   (void)src_stages;
+   (void)dst_stages;
+   (void)flags;
+   (void)memory;
+   (void)buffers;
+   (void)images;
+   /* what a later dispatch reads of an earlier one's writes: D3D12 orders
+    * the two where it is told to */
+   if (memory_count || buffer_count)
+   {
+      D3D12_RESOURCE_BARRIER barrier;
+      memset(&barrier, 0, sizeof(barrier));
+      barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+      ID3D12GraphicsCommandList_ResourceBarrier(cb->list, 1, &barrier);
+   }
+   if (image_count)
+      vkd12_refuse(cb->dev, "an image barrier: not here yet");
+}
+
+/* ---- fences and the queue ---- */
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateFence(VkDevice device, const VkFenceCreateInfo *info,
+      const VkAllocationCallbacks *alloc, VkFence *fence)
+{
+   vkd12_fence *f = (vkd12_fence*)calloc(1, sizeof(*f));
+   (void)device;
+   (void)alloc;
+   if (!f)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   f->signaled = (info->flags & VK_FENCE_CREATE_SIGNALED_BIT) != 0;
+   f->event = CreateEventA(NULL, FALSE, FALSE, NULL);
+   if (!f->event)
+   {
+      free(f);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+   *fence = VKD12_HANDLE(VkFence, f);
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *alloc)
+{
+   vkd12_fence *f = VKD12_PTR(vkd12_fence, fence);
+   (void)device;
+   (void)alloc;
+   if (!f)
+      return;
+   CloseHandle(f->event);
+   free(f);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_ResetFences(VkDevice device, uint32_t count, const VkFence *fences)
+{
+   uint32_t i;
+   (void)device;
+   for (i = 0; i < count; i++)
+   {
+      VKD12_PTR(vkd12_fence, fences[i])->value = 0;
+      VKD12_PTR(vkd12_fence, fences[i])->signaled = 0;
+   }
+   return VK_SUCCESS;
+}
+
+/* Every fence (@all) or any one of them. A timeout of zero asks; any
+ * other waits on the queue's own event for the value, however long. */
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_WaitForFences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all,
+      uint64_t timeout)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   uint32_t i, passed = 0;
+   for (i = 0; i < count; i++)
+   {
+      vkd12_fence *f = VKD12_PTR(vkd12_fence, fences[i]);
+      if (!f->signaled && f->value)
+      {
+         if (ID3D12Fence_GetCompletedValue(d->fence) >= f->value)
+            f->signaled = 1;
+         else if (timeout && (all || (!passed && i + 1 == count)))
+         {
+            if (FAILED(ID3D12Fence_SetEventOnCompletion(d->fence, f->value, f->event)))
+               return VK_ERROR_DEVICE_LOST;
+            WaitForSingleObject(f->event, INFINITE);
+            f->signaled = 1;
+         }
+      }
+      if (f->signaled)
+         passed++;
+   }
+   return (all ? passed == count : passed > 0) ? VK_SUCCESS : VK_TIMEOUT;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_QueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *submits, VkFence fence)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, queue);
+   uint32_t i, k;
+   for (i = 0; i < count; i++)
+      for (k = 0; k < submits[i].commandBufferCount; k++)
+      {
+         /* one call a list: a buffer is back in the common state where
+          * the next begins */
+         ID3D12CommandList *list = (ID3D12CommandList*)VKD12_PTR(vkd12_command_buffer, submits[i].pCommandBuffers[k])->list;
+         ID3D12CommandQueue_ExecuteCommandLists(d->queue, 1, &list);
+      }
+   if (fence)
+   {
+      vkd12_fence *f = VKD12_PTR(vkd12_fence, fence);
+      f->value = ++d->submitted;
+      f->signaled = 0;
+      if (FAILED(ID3D12CommandQueue_Signal(d->queue, d->fence, f->value)))
+         return VK_ERROR_DEVICE_LOST;
+   }
+   return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vkd12_DeviceWaitIdle(VkDevice device)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   const UINT64 value = ++d->submitted;
+   if (FAILED(ID3D12CommandQueue_Signal(d->queue, d->fence, value)))
+      return VK_ERROR_DEVICE_LOST;
+   if (ID3D12Fence_GetCompletedValue(d->fence) < value)
+   {
+      if (FAILED(ID3D12Fence_SetEventOnCompletion(d->fence, value, d->idle_event)))
+         return VK_ERROR_DEVICE_LOST;
+      WaitForSingleObject(d->idle_event, INFINITE);
+   }
+   return VK_SUCCESS;
+}
+
+/* ---- the device ---- */
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_DestroyDevice(VkDevice device, const VkAllocationCallbacks *alloc)
+{
+   vkd12_device *d = VKD12_PTR(vkd12_device, device);
+   unsigned i;
+   (void)alloc;
+   if (!d)
+      return;
+   for (i = 0; i < d->n_fills; i++)
+      vkd12_release(d->fills[i].res);
+   vkd12_release(d->dispatch_signature);
+   vkd12_release(d->heap);
+   vkd12_release(d->fence);
+   if (d->idle_event)
+      CloseHandle(d->idle_event);
+   vkd12_release(d->queue);
+   vkd12_release(d->dev);
+   free(d);
+}
+
+static VKAPI_ATTR void VKAPI_CALL vkd12_GetDeviceQueue(VkDevice device, uint32_t family, uint32_t index, VkQueue *queue)
+{
+   (void)family;
+   (void)index;
+   /* (the one queue is the device: both are the frontend's) */
+   *queue = (VkQueue)device;
+}
+
+int vkd12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue, vkd12_handles *out)
+{
+   vkd12_device *d = (vkd12_device*)calloc(1, sizeof(*d));
+   D3D12_DESCRIPTOR_HEAP_DESC heap;
+   D3D12_INDIRECT_ARGUMENT_DESC argument;
+   D3D12_COMMAND_SIGNATURE_DESC signature;
+   D3D12_CPU_DESCRIPTOR_HANDLE cpu;
+   D3D12_GPU_DESCRIPTOR_HANDLE gpu;
+   if (!d)
+      return 0;
+   d->dev = (ID3D12Device*)device;
+   d->queue = (ID3D12CommandQueue*)queue;
+   ID3D12Device_AddRef(d->dev);
+   ID3D12CommandQueue_AddRef(d->queue);
+   d->d3d12 = GetModuleHandleA("d3d12.dll");
+   d->idle_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+   memset(&heap, 0, sizeof(heap));
+   heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+   heap.NumDescriptors = VKD12_HEAP_DESCRIPTORS;
+   heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+   memset(&argument, 0, sizeof(argument));
+   argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+   memset(&signature, 0, sizeof(signature));
+   signature.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS);
+   signature.NumArgumentDescs = 1;
+   signature.pArgumentDescs = &argument;
+   if (!d->d3d12 || !d->idle_event
+         || FAILED(ID3D12Device_CreateFence(d->dev, 0, D3D12_FENCE_FLAG_NONE, &vkd12_iid_fence, (void**)&d->fence))
+         || FAILED(ID3D12Device_CreateDescriptorHeap(d->dev, &heap, &vkd12_iid_descriptor_heap, (void**)&d->heap))
+         || FAILED(ID3D12Device_CreateCommandSignature(d->dev, &signature, NULL, &vkd12_iid_signature,
+               (void**)&d->dispatch_signature)))
+   {
+      vkd12_DestroyDevice(VKD12_HANDLE(VkDevice, d), NULL);
+      return 0;
+   }
+   ((vkd12_cpu_start_fn)VKD12_METHOD(d->heap, 9))(d->heap, &cpu);
+   ((vkd12_gpu_start_fn)VKD12_METHOD(d->heap, 10))(d->heap, &gpu);
+   d->heap_cpu = cpu.ptr;
+   d->heap_gpu = gpu.ptr;
+   d->heap_step = ID3D12Device_GetDescriptorHandleIncrementSize(d->dev, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+   out->instance = (VkInstance)d;
+   out->gpu = (VkPhysicalDevice)d;
+   out->device = (VkDevice)d;
+   out->queue = (VkQueue)d;
+   out->queue_family = 0;
+   return 1;
+}
+
+/* ---- by name ---- */
+
+PFN_vkVoidFunction VKAPI_CALL vkd12_get_instance_proc_addr(VkInstance instance, const char *name)
+{
+   static const struct { const char *name; PFN_vkVoidFunction fn; } known[] = {
+#define VKD12_FN(n) { "vk" #n, (PFN_vkVoidFunction)vkd12_##n }
+      VKD12_FN(GetPhysicalDeviceMemoryProperties),
+      VKD12_FN(AllocateMemory), VKD12_FN(FreeMemory), VKD12_FN(MapMemory), VKD12_FN(UnmapMemory),
+      VKD12_FN(FlushMappedMemoryRanges),
+      { "vkInvalidateMappedMemoryRanges", (PFN_vkVoidFunction)vkd12_FlushMappedMemoryRanges },
+      VKD12_FN(CreateBuffer), VKD12_FN(DestroyBuffer), VKD12_FN(GetBufferMemoryRequirements2), VKD12_FN(BindBufferMemory),
+      VKD12_FN(CreateBufferView), VKD12_FN(DestroyBufferView),
+      VKD12_FN(CreateShaderModule), VKD12_FN(DestroyShaderModule),
+      VKD12_FN(CreateDescriptorSetLayout), VKD12_FN(DestroyDescriptorSetLayout),
+      VKD12_FN(CreatePipelineLayout), VKD12_FN(DestroyPipelineLayout),
+      VKD12_FN(CreatePipelineCache), VKD12_FN(DestroyPipelineCache), VKD12_FN(GetPipelineCacheData),
+      VKD12_FN(CreateComputePipelines), VKD12_FN(DestroyPipeline),
+      VKD12_FN(CreateDescriptorPool), VKD12_FN(DestroyDescriptorPool), VKD12_FN(ResetDescriptorPool),
+      VKD12_FN(AllocateDescriptorSets),
+      VKD12_FN(CreateDescriptorUpdateTemplate), VKD12_FN(DestroyDescriptorUpdateTemplate),
+      VKD12_FN(UpdateDescriptorSetWithTemplate),
+      { "vkUpdateDescriptorSetWithTemplateKHR", (PFN_vkVoidFunction)vkd12_UpdateDescriptorSetWithTemplate },
+      VKD12_FN(CreateCommandPool), VKD12_FN(DestroyCommandPool), VKD12_FN(ResetCommandPool), VKD12_FN(TrimCommandPool),
+      VKD12_FN(AllocateCommandBuffers), VKD12_FN(FreeCommandBuffers),
+      VKD12_FN(BeginCommandBuffer), VKD12_FN(EndCommandBuffer),
+      VKD12_FN(CmdBindPipeline), VKD12_FN(CmdBindDescriptorSets), VKD12_FN(CmdPushConstants),
+      VKD12_FN(CmdDispatch), VKD12_FN(CmdDispatchIndirect), VKD12_FN(CmdCopyBuffer), VKD12_FN(CmdFillBuffer),
+      VKD12_FN(CmdPipelineBarrier),
+      VKD12_FN(CreateFence), VKD12_FN(DestroyFence), VKD12_FN(ResetFences), VKD12_FN(WaitForFences),
+      VKD12_FN(QueueSubmit), VKD12_FN(DeviceWaitIdle), VKD12_FN(DestroyDevice), VKD12_FN(GetDeviceQueue)
+#undef VKD12_FN
+   };
+   unsigned i;
+   (void)instance;
+   for (i = 0; i < sizeof(known) / sizeof(known[0]); i++)
+      if (!strcmp(known[i].name, name))
+         return known[i].fn;
+   return NULL;
+}
+
+#else
+/* (not an empty file where there is no D3D12) */
+typedef int vkd12_not_here;
+#endif
