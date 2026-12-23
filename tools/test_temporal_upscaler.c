@@ -1137,6 +1137,57 @@ static void test_rectangles(void)
    rdp_upscaler_free(u);
 }
 
+/* A score of 16"93 that comes to be 16"96: the new six is not the other,
+ * which is where it was. And what is seen has a depth: its own, where the
+ * game tested it and did not write it; the nearest, where it was drawn over
+ * the scene untested */
+static void test_overlay(void)
+{
+   const unsigned zbuf = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE;
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   rdp_upscaler_triangle_t t;
+   double mx, my, z;
+   int frame;
+
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      /* a backdrop, the scene, a glow, and a map that is triangles */
+      make_triangle(&t, 200, 50, 160, 100, 250, 150);
+      rdp_upscaler_triangle(u, &t, sig(4), 0, 0, SCALE);
+      rdp_upscaler_set_writer(u, 1);
+      make_triangle(&t, 100, 50, 60, 100, 150, 150);
+      rdp_upscaler_triangle(u, &t, sig(1), zbuf | RDP_UPSCALER_DEPTH_CONSTANT, 0x60000000, SCALE);
+      rdp_upscaler_set_writer(u, 2);
+      make_triangle(&t, 100, 150, 60, 170, 150, 220);
+      rdp_upscaler_triangle(u, &t, sig(2), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_TRANSLUCENT
+            | RDP_UPSCALER_DEPTH_CONSTANT, 0x40000000, SCALE);
+      rdp_upscaler_set_writer(u, 3);
+      make_triangle(&t, 300, 150, 260, 170, 310, 220);
+      rdp_upscaler_triangle(u, &t, sig(3), RDP_UPSCALER_DEPTH_CONSTANT, 0x40000000, SCALE);
+      rdp_upscaler_set_writer(u, 4);
+      rdp_upscaler_rectangle_corners(u, 20.0f, 10.0f, 28.0f, 26.0f, sig(66));
+      rdp_upscaler_rectangle_corners(u, 50.0f, 10.0f, 58.0f, 26.0f, sig(frame ? 66 : 63));
+      rdp_upscaler_set_writer(u, 5);
+      scanout(u, FB, &g);
+   }
+   CHECK(motion_at(&g, 54.0 * SCALE, 18.0 * SCALE, &mx, &my, &z) && mx == 0.0 && my == 0.0,
+         "a digit is not one that is still elsewhere");
+   CHECK(g.num_draws == 4 && g.draws[0].flags == 0, "the backdrop is not in front");
+   CHECK(g.num_draws == 4 && g.draws[1].flags == zbuf, "the scene has its depth");
+   CHECK(g.num_draws == 4 && g.draws[2].flags == (zbuf | RDP_UPSCALER_TRANSLUCENT | RDP_UPSCALER_CUT_OUT),
+         "a glow has its own where it is what is seen");
+   CHECK(motion_at(&g, 100.0 * SCALE, 175.0 * SCALE, &mx, &my, &z) && near(z, 0.5, 0.01), "as it was given");
+   CHECK(motion_at(&g, 290.0 * SCALE, 175.0 * SCALE, &mx, &my, &z) && z == 0.0,
+         "a map drawn over the scene is in front of it");
+   CHECK(g.num_draws == 4 && g.draws[3].flags == (RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT)
+         && g.draws[3].count == 24, "with the score");
+   rdp_upscaler_free(u);
+}
+
 /* A strip of triangles, uneven as a mesh's are, further on than they are
  * large. @kind 0: by their vertices, all told of; 1: as the RDP gets them,
  * and those that came to face away are not among them */
@@ -1221,6 +1272,7 @@ static void test_slow(void)
 int main(void)
 {
    test_rectangles();
+   test_overlay();
    test_mesh();
    test_slow();
    test_cut_tiles();

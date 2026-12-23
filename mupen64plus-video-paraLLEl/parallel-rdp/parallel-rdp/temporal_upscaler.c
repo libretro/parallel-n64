@@ -100,6 +100,8 @@ typedef struct upscaler_prim
    uint32_t texels;
    /* of the frame before: the next with its signature and texels, from 1 */
    uint32_t alike;
+   /* of the frame before: a rectangle that is where it was */
+   bool stayed;
 } upscaler_prim_t;
 
 /* Open addressing; a value of 0 is an empty slot */
@@ -574,6 +576,7 @@ static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
    p->ordinal   = 0;
    p->writer    = 0;
    p->texels    = 0;
+   p->stayed    = false;
    if (!(flags & RDP_UPSCALER_RECT) || signature)
    {
       if (!(count = upscaler_table_get(&rec->ordinals, signature)))
@@ -1030,7 +1033,7 @@ static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
          continue;
       q = &u->prev[index - 1];
       if (     q->signature != p->signature || q->ordinal != (uint32_t)ordinal
-            || (q->flags & RDP_UPSCALER_NEAR_CUT))
+            || (q->flags & RDP_UPSCALER_NEAR_CUT) || q->stayed)
          continue;
       for (i = 0; i < 6; i++)
       {
@@ -1517,6 +1520,16 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       if (rec->prims[i].flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE))
          overlay = i + 1;
 
+   /* A digit still in a score is not the one that came to stand beside it */
+   for (i = 0; i < rec->num_prims && !still; i++)
+   {
+      const upscaler_prim_t *p = &rec->prims[i];
+      uint32_t index;
+      if (     (p->flags & RDP_UPSCALER_RECT) && p->signature
+            && (index = upscaler_table_find(&u->prev_exact, upscaler_exact_key(p))))
+         u->prev[index - 1].stayed = true;
+   }
+
    for (i = 0; i < rec->num_prims; i++)
    {
       const upscaler_prim_t *p = &rec->prims[i];
@@ -1580,6 +1593,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool moved  = false;
          bool told   = false;
          bool texels = false;
+         bool front  = false;
 
          if (!still)
          {
@@ -1689,6 +1703,18 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          else
             memset(pl, 0, sizeof(pl));
          count = (p->flags & UPSCALER_VERTICES) ? 3 : 12;
+         /* Where it is the pixel's writer it is what is seen there, whether
+          * or not the game had it write its depth: a star, a shadow. Its own
+          * then, where it was tested against the scene's; in front of the
+          * scene where it was not, and was drawn over all of it, as a map or
+          * a place in a race is. Without, an upscaler had it the farthest
+          * thing there is, and moved its edges with the scenery. */
+         if (p->writer && !(flags & RDP_UPSCALER_DEPTH_WRITE)
+               && ((flags & RDP_UPSCALER_DEPTH_TEST) || i >= overlay))
+         {
+            front  = !(flags & RDP_UPSCALER_DEPTH_TEST);
+            flags |= RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT;
+         }
          for (j = 0; j < count; j++)
          {
             unsigned k    = fan[j];
@@ -1696,7 +1722,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             float y       = p->y[k] + p->grow_y[k] / s;
             v[j].x        = (x - ox) * s + out->jitter_x;
             v[j].y        = (y - oy) * s + out->jitter_y;
-            v[j].z        = p->z[k];
+            v[j].z        = front ? 0.0f : p->z[k];
             v[j].motion_x = 0.0f;
             v[j].motion_y = 0.0f;
             v[j].writer_low  = (float)(p->writer & 0xffffu);

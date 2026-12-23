@@ -4305,7 +4305,9 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
    for (i = 0; i < u->num_draws; i++)
    {
       const rdp_upscaler_draw_t *d = &u->draws[i];
-      const int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0) | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
+      /* (over what no draw wrote, a translucent one leaves the depth be) */
+      const int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
+            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->only_translucent ? 2 : 0);
       const int is_translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) != 0;
       const float translucent = is_translucent && how->tell_translucent ? 1.f : 0.f;
       if (is_translucent ? how->skip_translucent : how->only_translucent)
