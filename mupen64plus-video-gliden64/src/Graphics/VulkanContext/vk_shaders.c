@@ -61,6 +61,7 @@ typedef struct emit_t
    uint32_t tex[2], ms[2], noise, depth;
    uint32_t zimg, dzimg;
    uint32_t zimg_v, dzimg_v;
+   spv_var zimg_out, dzimg_out;    /* depth_targets */
 
    spv_v frag_coord;
    spv_v shade, tc[2], lod_tc, num_lights;
@@ -991,7 +992,38 @@ static void blender(E *e, spv_var pm, spv_var a, spv_var bv, spv_var clamped, in
    spv_endif(m, &f);
 }
 
-/* ---- N64 depth compare, on storage images ---- */
+/* ---- N64 depth compare, on storage images or targets ---- */
+
+/* what the depth buffer is cleared to is farther than all that is drawn */
+#define DEPTH_TARGET_FAR 0.99999976f
+
+static spv_v depth_image_load(E *e, uint32_t image, spv_v coord)
+{
+   spv_module *m = e->m;
+   if (e->cfg->depth_targets)
+      return spv_x(m, spv_fetch(m, load_tex(e, image, 0, 0), coord), 0);
+   return spv_x(m, spv_image_load(m, spv_load_sampler(m, image, e->zimg), coord), 0);
+}
+
+static void depth_image_store(E *e, uint32_t image, spv_var out, spv_v coord, spv_v v)
+{
+   spv_module *m = e->m;
+   /* (as a colour's its alpha is one, which blends to it alone) */
+   const spv_v texel = spv_vec4(m, v, spv_f(m, 1.f), spv_f(m, 1.f), spv_f(m, 1.f));
+   if (e->cfg->depth_targets)
+      spv_store(m, out, texel);
+   else
+      spv_image_store(m, spv_load_sampler(m, image, e->zimg), coord, texel);
+}
+
+static void depth_images_store(E *e, spv_v coord, spv_v z, spv_v dz)
+{
+   spv_module *m = e->m;
+   depth_image_store(e, e->zimg_v, e->zimg_out, coord, z);
+   depth_image_store(e, e->dzimg_v, e->dzimg_out, coord, dz);
+   if (e->cfg->depth_targets)
+      spv_store(m, e->frag_depth_out, spv_min(m, z, spv_f(m, DEPTH_TARGET_FAR)));
+}
 
 static spv_v depth_compare(E *e, spv_v cur)
 {
@@ -1003,9 +1035,7 @@ static spv_v depth_compare(E *e, spv_v cur)
    if (spv_if(m, &b, ne0(e, u(e, U_enableDepth))))
    {
       spv_v coord = spv_to_int(m, spv_xy(m, e->frag_coord));
-      uint32_t zi = spv_load_sampler(m, e->zimg_v, e->zimg);
-      uint32_t di = spv_load_sampler(m, e->dzimg_v, e->zimg);
-      spv_v buf   = spv_x(m, spv_image_load(m, zi, coord), 0);
+      spv_v buf   = depth_image_load(e, e->zimg_v, coord);
       spv_var dz  = spv_local(m, T_F1);
       spv_var dzm = spv_local(m, T_F1);
       spv_if_t s, up;
@@ -1021,7 +1051,7 @@ static spv_v depth_compare(E *e, spv_v cur)
       {
          spv_v d = spv_mul(m, spv_f(m, 4.f), spv_fwidth(m, cur));
          spv_store(m, dz, d);
-         spv_store(m, dzm, spv_min(m, d, spv_x(m, spv_image_load(m, di, coord), 0)));
+         spv_store(m, dzm, spv_min(m, d, depth_image_load(e, e->dzimg_v, coord)));
       }
       spv_endif(m, &s);
 
@@ -1052,12 +1082,14 @@ static spv_v depth_compare(E *e, spv_v cur)
          spv_store(m, rb, spv_i(m, 1));
       spv_endif(m, &s);
 
-      if (spv_if(m, &up, spv_and(m, ne0(e, u(e, U_enableDepthUpdate)), ne0(e, spv_load(m, rb)))))
+      if (e->cfg->depth_targets)
+         depth_images_store(e, coord, cur, spv_load(m, dz));
+      else
       {
-         spv_image_store(m, zi, coord, spv_vec4(m, cur, spv_f(m, 1.f), spv_f(m, 1.f), spv_f(m, 1.f)));
-         spv_image_store(m, di, coord, spv_vec4(m, spv_load(m, dz), spv_f(m, 1.f), spv_f(m, 1.f), spv_f(m, 1.f)));
+         if (spv_if(m, &up, spv_and(m, ne0(e, u(e, U_enableDepthUpdate)), ne0(e, spv_load(m, rb)))))
+            depth_images_store(e, coord, cur, spv_load(m, dz));
+         spv_endif(m, &up);
       }
-      spv_endif(m, &up);
       spv_store(m, res, spv_load(m, rb));
    }
    spv_endif(m, &b);
@@ -1068,24 +1100,19 @@ static spv_v depth_render(E *e, spv_v z, spv_v cur)
 {
    spv_module *m = e->m;
    spv_v coord   = spv_to_int(m, spv_xy(m, e->frag_coord));
-   uint32_t zi   = spv_load_sampler(m, e->zimg_v, e->zimg);
-   uint32_t di   = spv_load_sampler(m, e->dzimg_v, e->zimg);
    spv_var ok    = spv_local(m, T_I1);
    spv_if_t b, s;
 
    spv_store(m, ok, spv_i(m, 1));
    if (spv_if(m, &b, ne0(e, u(e, U_enableDepthCompare))))
    {
-      if (spv_if(m, &s, spv_cond(spv_ge(m, cur, spv_x(m, spv_image_load(m, zi, coord), 0)))))
+      if (spv_if(m, &s, spv_cond(spv_ge(m, cur, depth_image_load(e, e->zimg_v, coord)))))
          spv_store(m, ok, spv_i(m, 0));
       spv_endif(m, &s);
    }
    spv_endif(m, &b);
    if (spv_if(m, &b, ne0(e, spv_load(m, ok))))
-   {
-      spv_image_store(m, zi, coord, spv_vec4(m, z, spv_f(m, 1.f), spv_f(m, 1.f), spv_f(m, 1.f)));
-      spv_image_store(m, di, coord, spv_vec4(m, spv_f(m, 0.f), spv_f(m, 1.f), spv_f(m, 1.f), spv_f(m, 1.f)));
-   }
+      depth_images_store(e, coord, z, spv_f(m, 0.f));
    spv_endif(m, &b);
    return spv_load(m, ok);
 }
@@ -1131,7 +1158,12 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       e->ms[0] = declare_sampler(e, 0, 1, VKR_BIND_MS0);
       e->ms[1] = declare_sampler(e, 0, 1, VKR_BIND_MS1);
    }
-   if (cfg->n64_depth_compare)
+   if (cfg->n64_depth_compare && cfg->depth_targets)
+   {
+      e->zimg_v  = declare_sampler(e, 0, 0, VKR_BIND_DEPTH_Z);
+      e->dzimg_v = declare_sampler(e, 0, 0, VKR_BIND_DEPTH_DZ);
+   }
+   else if (cfg->n64_depth_compare)
    {
       e->zimg    = spv_storage_image(m);
       e->zimg_v  = declare_storage(e, VKR_BIND_DEPTH_Z);
@@ -1153,7 +1185,12 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
    e->lod_tc     = spv_input(m, T_F2, 3);
    e->num_lights = spv_input(m, T_F1, 4);
    e->frag_color = spv_output(m, T_F4, 0);
-   if (cfg->fragment_depth_write)
+   if (cfg->n64_depth_compare && cfg->depth_targets)
+   {
+      e->zimg_out  = spv_output(m, T_F4, 1);
+      e->dzimg_out = spv_output(m, T_F4, 2);
+   }
+   if (cfg->fragment_depth_write || (cfg->n64_depth_compare && cfg->depth_targets))
    {
       e->frag_depth_out = spv_builtin_out(m, T_F1, SPV_BUILTIN_FRAGDEPTH);
       spv_mode(m, SPV_MODE_DEPTH_REPLACING);
@@ -1398,6 +1435,13 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
    {
       spv_var keep = spv_local(m, T_I1);
       spv_if_t rt, k;
+      if (cfg->depth_targets)
+      {
+         /* of a draw without depth: neither is written then */
+         spv_store(m, e->zimg_out, spv_zero(m, T_F4));
+         spv_store(m, e->dzimg_out, spv_zero(m, T_F4));
+         spv_store(m, e->frag_depth_out, spv_f(m, 0.f));
+      }
       if (cfg->interlock)
          spv_begin_interlock(m);
       if (spv_if(m, &rt, ne0(e, u(e, U_renderTarget))))
@@ -1748,7 +1792,9 @@ const uint32_t *vkr_write_special(spv_module *m, const vkr_shader_config *cfg, i
       tlut  = declare_sampler(e, 1, 0, VKR_BIND_TLUT);
       /* read from texture unit 0, where GLideN64 binds it for this */
       depth = tex0;
-      if (cfg->n64_depth_compare)
+      if (cfg->n64_depth_compare && cfg->depth_targets)
+         depth = declare_sampler(e, 0, 0, VKR_BIND_DEPTH_Z);
+      else if (cfg->n64_depth_compare)
       {
          zimg     = spv_storage_image(m);
          zimg_var = declare_storage(e, VKR_BIND_DEPTH_Z);
@@ -1758,7 +1804,7 @@ const uint32_t *vkr_write_special(spv_module *m, const vkr_shader_config *cfg, i
          spv_v coord = spv_to_int(m, spv_xy(m, load_in(m, fc)));
          spv_var buf = spv_local(m, T_F1);
          spv_v iz, y0, x0, tex_coord, n64z, index, a, fog;
-         if (cfg->n64_depth_compare)
+         if (cfg->n64_depth_compare && !cfg->depth_targets)
             spv_store(m, buf, spv_x(m, spv_image_load(m, spv_load_sampler(m, zimg_var, zimg), coord), 0));
          else
             spv_store(m, buf, spv_x(m, spv_fetch(m, load_tex(e, depth, 0, 0), coord), 0));

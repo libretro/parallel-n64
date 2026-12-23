@@ -74,6 +74,7 @@ typedef struct vkr_caps
    int max_samples;
    float max_line_width;
    int storage_images;
+   int n64_depth_compare;  /* the config's asked for and there */
    int interlock;
    uint64_t memory_budget; /* device-local bytes free at create; 0 unknown */
 } vkr_caps;

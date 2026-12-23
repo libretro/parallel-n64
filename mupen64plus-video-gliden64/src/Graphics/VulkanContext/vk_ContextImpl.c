@@ -797,6 +797,12 @@ static void create(vk_context *_c, const void *_pipelines, size_t _size)
 	cfg.interlock = cfg.n64_depth_compare && gliden64_vulkan_has_interlock();
 	g_r = gliden64_renderer_create(&cfg, _pipelines, _size);
 	if (g_r != NULL) {
+		/* a device that cannot has the plain depth test, which GLideN64
+		 * leaves off for the shader's */
+		if (cfg.n64_depth_compare && !vkr_get_caps(g_r)->n64_depth_compare) {
+			config.frameBufferEmulation.N64DepthCompare = 0;
+			_c->optionsBits = gli_combiner_options_bits();
+		}
 		window_size();
 		/* its pipelines at load, with the rest; a device that cannot
 		 * make them draws as without one */
@@ -1351,7 +1357,8 @@ static bool is_supported(const void *_p, u32 _feature)
 	case GLI_FEATURE_CLIP_CONTROL:
 		return 1;
 	case GLI_FEATURE_IMAGE_TEXTURES:
-		return vkr_get_caps(g_r)->storage_images != 0;
+		/* (GLideN64 has them for its depth compare alone) */
+		return vkr_get_caps(g_r)->storage_images != 0 || vkr_get_caps(g_r)->n64_depth_compare != 0;
 	}
 	return 0;
 }

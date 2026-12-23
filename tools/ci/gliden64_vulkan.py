@@ -48,14 +48,19 @@ def run(host, core, rom, tmp, name, frames, api, env_extra, options=()):
     return out
 
 
-def culling_cartridge(path, resize=False, shadow=False, gamma=False):
+def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False):
     """An F3D task, run by the HLE RSP: triangles of both windings, under each
     cull mode, both faces culled among them. The other test content goes straight to the RDP and never culls.
     With resize the game's image changes width every few frames. With shadow
     the rows are depth tested at three depths and a texrect then reads the
     depth image, which a game named BEETLE draws as a shadow map through the
     z and palette lookup textures. With gamma the VI asks for gamma correction,
-    which GLideN64 does as a post-processing pass."""
+    which GLideN64 does as a post-processing pass. With modes, and shadow,
+    sloped triangles come over the rows in each of the N64's depth modes,
+    near enough to them for the slope to matter, writing depth or not and
+    blended or not; one is drawn into the depth image itself; and more go
+    through all of it, which show what depths it left; then rects of a depth
+    of their own. (The texrect is left out.)"""
     t0, t1, t2, t3, t4, t5, t6, t7 = 8, 9, 10, 11, 12, 13, 14, 15
     mips = cart.mips
     FB, ZB, DATA = 0x100000, 0x180000, 0x200000
@@ -68,7 +73,7 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False):
     beq = lambda rs, rt, off: mips(0x04, rs, rt, off)
     li = lambda rt, v: [lui(rt, (v >> 16) & 0xffff), ori(rt, rt, v & 0xffff)]
 
-    UCODE_TEXT, PROJ, VIEWPORT, MODEL, VERTS, PAL, DLIST = 0x0, 0x1000, 0x1040, 0x1060, 0x1100, 0x1800, 0x2000
+    UCODE_TEXT, PROJ, VIEWPORT, MODEL, VERTS, PAL, DLIST = 0x0, 0x1000, 0x1040, 0x1060, 0x1100, 0x2000, 0x2800
     text = b"RSP SW Version: 2.0D, 04-01-96\n".ljust(0x800, b"\0")
     proj = struct.pack(">32H", *([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 100] + [0] * 16))  # units of 1%
     model = struct.pack(">32H", *([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] + [0] * 16))
@@ -93,6 +98,28 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False):
             for p in ((a, b, d) if c == 0 else (a, d, b)):
                 verts += vtx(p[0], p[1], *colour, z=(40 * r - 40) if shadow else 0)
         tris.append(cull)
+    # over each row, a pair a layer: the planes of the row before, further or nearer by a little
+    layers = []
+    if modes:
+        DEC, INTER, XLU, CMP, UPD, FORCE = 0xC00, 0x400, 0x800, 0x10, 0x20, 0x4000
+        for layer, (dx, slope, away, blend) in enumerate((
+                (0, 0, (0, 0), (0x00552008 | CMP | UPD,) * 4),
+                (0, 0, (0, 0), (0x00552008 | DEC | CMP, 0x00552008 | DEC | CMP | UPD,
+                                0x00552008 | INTER | CMP | UPD, 0x00552008 | INTER | CMP)),
+                (9, 1, (1, -1), (0x00552008 | INTER | CMP | UPD, 0x00552008 | DEC | CMP,
+                                 0x00500048 | FORCE | XLU | CMP | UPD, 0x005A0048 | FORCE | XLU | CMP | UPD)),
+                (18, 1, (-2, 2), (0x005A0048 | FORCE | INTER | CMP | UPD, 0x00552008 | DEC | CMP | UPD,
+                                  0x00552008 | UPD, 0x00500048 | FORCE | DEC | CMP)),
+                (24, -1, (0, 1), (0x00552008 | CMP | UPD,) * 4))):
+            for r in range(4):
+                y0 = 70 - 60 * r
+                for c in range(2):
+                    x0 = -80 + 80 * c + dx
+                    shade = [(60 * (layer + 1) + 40 * r) % 256, (90 * layer + 70 * c) % 256, (200 - 45 * layer) % 256]
+                    for x, y in ((x0 - 30, y0 - 20), (x0 + 30, y0 - 20), (x0, y0 + 20)):
+                        z = 40 * r - 60 + away[c] + slope * (x - x0) // 6
+                        verts += vtx(x, y, *shade, z=z)[:-1] + bytes([255 if layer < 2 else 140])
+                layers.append(blend[r])
 
     cmds = []
     if shadow:  # clear the depth image the way games do
@@ -120,7 +147,26 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False):
                  0x04000000 | (5 << 20) | 96, DATA + VERTS + r * 96]
         cmds += [0xBF000000, (0 << 16) | (10 << 8) | 20]
         cmds += [0xBF000000, (30 << 16) | (40 << 8) | 50]
-    if shadow:
+    for k, low in enumerate(layers):
+        if k == 3 * 4:  # a triangle's colour as depth, in the depth image
+            cmds += [0xE7000000, 0, 0xFF100000 | (W - 1), ZB,
+                     0xEF000000 | (2 << 12), 0x00552008,
+                     0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x0205,
+                     0x04000000 | (5 << 20) | 96, DATA + VERTS + 96, 0xBF000000, (0 << 16) | (10 << 8) | 20,
+                     0xE7000000, 0, 0xFF100000 | (W - 1), FB]
+        cmds += [0xE7000000, 0, 0xEF000000 | (2 << 12), low,
+                 0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x0205,
+                 0x04000000 | (5 << 20) | 96, DATA + VERTS + (4 + k) * 96,
+                 0xBF000000, (0 << 16) | (10 << 8) | 20, 0xBF000000, (30 << 16) | (40 << 8) | 50]
+    # rects of one depth and slope, in the same modes, across the rows' left halves
+    for k, (low, z, dz) in enumerate((((0x0055200C | 0xC30), 0x3400, 0x200), (0x0055200C | 0x430, 0x3300, 0x400),
+                                      (0x0055200C | 0x030, 0x3200, 0x100), (0x005A004C | 0x4830, 0x3000, 0x100),
+                                      (0x0055200C | 0xC30, 0x3000, 0x080)) if modes else ()):
+        x, y = 20 + 26 * k, 24 + 9 * k
+        cmds += [0xE7000000, 0, 0xEF000000 | (2 << 12), low, 0xFCFFFFFF, 0xFFFDF6FB,
+                 0xFA000000, (0x30D02080 + 0x28006600 * k) & 0xffffffff, 0xEE000000, (z << 16) | dz,
+                 0xF6000000 | ((x + 40) * 4) << 12 | ((y + 150) * 4), (x * 4) << 12 | (y * 4)]
+    if shadow and not modes:
         cmds += [0xE7000000, 0,
                  0xFD100000, DATA + PAL,              # the TLUT, to TMEM's upper half
                  0xF5000100, 0x07000000,

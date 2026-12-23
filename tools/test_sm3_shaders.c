@@ -930,6 +930,7 @@ int main(int argc, char **argv)
       cfg.legacy_blending      = rnd(2);
       cfg.noise                = rnd(2);
       cfg.fragment_depth_write = rnd(2);
+      cfg.depth_targets        = cfg.n64_depth_compare = rnd(3) == 0;
       cfg.enable_lod           = rnd(2);
       cfg.filter_mode          = rnd(4);
       cfg.three_point          = (cfg.filter_mode & 1) == 0;
@@ -944,8 +945,9 @@ int main(int argc, char **argv)
          words = vkr_write_vertex(&module_, &cfg, k, &count);
          check(words, count, what, k <= VKR_VS_RECT, i, 1);
       }
-   for (bits = 0; bits < 4; bits++)
+   for (bits = 0; bits < 8; bits++)
    {
+      cfg.depth_targets        = cfg.n64_depth_compare = (bits & 4) != 0;
       cfg.fragment_depth_write = (bits & 1) != 0;
       cfg.three_point          = (bits & 2) != 0;
       for (k = 0; k < VKR_FS_COUNT; k++)

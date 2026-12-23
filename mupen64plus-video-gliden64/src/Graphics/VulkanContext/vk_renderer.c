@@ -4782,6 +4782,7 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
 
    if (cfg->n64_depth_compare && !r->caps.storage_images)
       r->cfg.n64_depth_compare = 0;
+   r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
 
    r->images = (vkr_image*)calloc(MAX_IMAGES, sizeof(vkr_image));
    r->image_free = (uint32_t*)malloc(MAX_IMAGES * sizeof(uint32_t));

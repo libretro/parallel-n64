@@ -2902,6 +2902,7 @@ vkr_renderer *vkr_create_d3d11(const struct retro_hw_render_interface_d3d11 *d3d
    }
    if (r->cfg.n64_depth_compare && !r->caps.storage_images)
       r->cfg.n64_depth_compare = 0;
+   r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
 
    memset(&r->bindings, DX_NONE, sizeof(r->bindings));
    for (k = VKR_BIND_TEX0; k < VKR_BIND_DEPTH_Z; k++)

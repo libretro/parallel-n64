@@ -4057,6 +4057,7 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
    r->caps.max_anisotropy = 16.f;
    r->caps.max_line_width = 1.f;
    r->caps.storage_images = 1;
+   r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
    r->caps.interlock = 0;
    r->caps.memory_budget = memory_budget(r);
    {

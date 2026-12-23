@@ -62,6 +62,11 @@ typedef struct vkr_shader_config
    int noise;
    int fragment_depth_write;
    int n64_depth_compare;
+   /* n64_depth_compare where no shader writes an image (Direct3D 9): the
+    * images are read as textures and written as colours 1 and 2, the depth
+    * as the depth buffer's too. The renderer says which draws write them,
+    * and compares by the depth buffer where it is told not to here. */
+   int depth_targets;
    int enable_lod;
    int filter_mode;     /* bilinear mode + halos removal * 2 */
    int three_point;     /* the bilinear mode alone is 3-point */

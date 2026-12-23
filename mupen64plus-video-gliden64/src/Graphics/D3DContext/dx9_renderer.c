@@ -18,7 +18,10 @@
  * - Texels go through surfaces in system memory, 565 to 8888 as the
  *   formats of Direct3D 9 are; the bytes of a pixel are B G R A.
  * - A pixel's centre is a whole number: everything is moved by half one.
- * - No multisampling and no storage images: neither is offered.
+ * - No multisampling: it is not offered.
+ * - No storage images: the N64's depth compare has its two images as
+ *   colour targets 1 and 2 and as textures, and a depth buffer beside
+ *   them (depth_plan).
  *
  * The device is taken (lock_context) from the first call of a frame until
  * the frame is handed over (vkr_present), and every state and binding is
@@ -61,6 +64,8 @@
 #define D9_IB_BYTES       (4u * 1024 * 1024)
 #define D9_LEND_BYTES     (32u * 1024 * 1024)
 #define D9_KEEP_BYTES     (4u * 1024 * 1024)
+/* the triangles of a draw looked through for ones that cover each other */
+#define D9_PART_TRIS      128
 /* the surfaces texels go through: this many of each format, in turn */
 #define D9_PAGE_SIZE      512
 #define D9_PAGES          4
@@ -68,7 +73,7 @@
 
 /* float constant registers: the push block, the values, a sampler's
  * texture's size each, the position's; the shaders' own after them */
-#define D9_UNITS          (VKR_BIND_DEPTH_Z - VKR_BIND_TEX0)
+#define D9_UNITS          (VKR_BIND_COUNT - VKR_BIND_TEX0)
 #define D9_C_PUSH         0u
 #define D9_PUSH_REGS      (((unsigned)sizeof(vkr_push) + 15u) / 16u)
 #define D9_C_VALUES       (D9_C_PUSH + D9_PUSH_REGS)
@@ -85,8 +90,10 @@ typedef struct d9_image
 {
    IDirect3DTexture9 *tex;
    IDirect3DSurface9 *surf;     /* level 0, of what is drawn into */
+   IDirect3DSurface9 *tested;   /* an N64 depth image's: the same depths, to test by */
    uint16_t w, h;
    uint8_t  levels, is_depth, live, attached;
+   uint8_t  untested;           /* @tested has not what the image has */
    int      fmt;
    int      mag, min, mip, wrap_s, wrap_t;
    float    max_lod, aniso;
@@ -96,7 +103,7 @@ typedef struct d9_image
 typedef struct d9_stock
 {
    IDirect3DTexture9 *tex;
-   IDirect3DSurface9 *surf;
+   IDirect3DSurface9 *surf, *tested;
    uint16_t w, h;
    int      fmt;
 } d9_stock;
@@ -144,6 +151,26 @@ typedef struct d9_ps
 } d9_ps;
 
 enum { D9_PS_EMPTY = 0, D9_PS_READY, D9_PS_FAILED, D9_PS_ANY };
+
+/* what a draw does with the N64's depth images (depth_plan) */
+typedef struct d9_depth
+{
+   d9_image *z, *dz;
+   uint8_t  on;         /* it has them at all */
+   uint8_t  by_buffer;  /* the depth buffer compares, not the shader */
+   uint8_t  test, cmp;  /* the depth buffer's state */
+   uint8_t  update;     /* the images are written */
+   uint8_t  reads;      /* the shader reads them, */
+   uint8_t  copy;       /* from copies: it writes them too */
+   uint8_t  again;      /* they are written by a second draw */
+} d9_depth;
+
+/* a triangle in pixels of the target */
+typedef struct d9_tri
+{
+   double x[3], y[3];
+   double x0, y0, x1, y1;
+} d9_tri;
 
 struct vkr_program
 {
@@ -196,6 +223,8 @@ typedef struct d9_ring
    IDirect3DVertexBuffer9 *vb;
    IDirect3DIndexBuffer9  *ib;
    uint8_t *map;
+   uint8_t *read;             /* what is written here first, where draws are looked into */
+   size_t   sent;             /* how far of it is in @map */
    size_t   at, bytes;
    size_t   pending;          /* the first reservation not drawn yet */
    int      discard;
@@ -245,6 +274,11 @@ struct vkr_renderer
    d9_null nulls[D9_MAX_NULLS];
    unsigned next_null;
    unsigned dummy_color, dummy_uint, dummy_depth;
+   unsigned depth_copy[2];    /* of the N64's depth images */
+   int      blends_depth;     /* targets of R32F blend */
+   d9_depth depth;            /* the draw's */
+   RECT     area;             /* what the draw is cut to */
+   d9_tri  *tris;
 
    /* memory */
    d9_ring  vring, iring;
@@ -283,7 +317,7 @@ struct vkr_renderer
    float jitter[2];
 
    /* what the device has: set again when it changed or was the frontend's */
-   IDirect3DSurface9 *set_rt, *set_ds;
+   IDirect3DSurface9 *set_rt, *set_ds, *set_images[2];
    int      targets_known;
    int      dirty_vp, nothing;   /* no pixel is inside viewport and scissor */
    IDirect3DBaseTexture9 *set_tex[D9_UNITS];
@@ -304,6 +338,7 @@ struct vkr_renderer
    const vkr_program *want_of;             /* whose values, */
    uint32_t want_version;                  /* which of them, */
    const d9_uses *want_uses[2];            /* read as what */
+   int      want_by_buffer;
    size_t   vb_offset, ib_offset;
    size_t   open_at, open_end;
    int      open_valid;
@@ -429,9 +464,10 @@ static void store_texels(const vkr_renderer *r, int fmt, const uint8_t *src, uin
    memcpy(dst, src, (size_t)n * given_bpp(fmt));
 }
 
+/* (the N64's depth images are of R32F) */
 static int color_attachable(int fmt)
 {
-   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8;
+   return fmt == VKR_FMT_R32F || fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8;
 }
 
 /* ---- the device ---- */
@@ -475,7 +511,7 @@ static void forget_bindings(vkr_renderer *r)
 {
    unsigned u;
    r->targets_known = 0;
-   r->set_rt = r->set_ds = NULL;
+   r->set_rt = r->set_ds = r->set_images[0] = r->set_images[1] = NULL;
    r->dirty_vp = 1;
    memset(r->rs_known, 0, sizeof(r->rs_known));
    memset(r->ss_known, 0, sizeof(r->ss_known));
@@ -527,6 +563,9 @@ static void unmap_ring(d9_ring *g)
 {
    if (!g->map)
       return;
+   if (g->read && g->at > g->sent)
+      memcpy(g->map + g->sent, g->read + g->sent, g->at - g->sent);
+   g->sent = g->at;
    if (g->vb)
       IDirect3DVertexBuffer9_Unlock(g->vb);
    else
@@ -615,7 +654,7 @@ static uint8_t *ring_reserve(vkr_renderer *r, d9_ring *g, size_t bytes, size_t a
          if (kept > D9_KEEP_BYTES)
             kept = 0;
          else
-            memcpy(r->keep, g->map + g->pending, kept);
+            memcpy(r->keep, (g->read ? g->read : g->map) + g->pending, kept);
       }
       unmap_ring(g);
       g->discard = 1;
@@ -634,7 +673,7 @@ static uint8_t *ring_reserve(vkr_renderer *r, d9_ring *g, size_t bytes, size_t a
       {
          if (kept)
          {
-            memcpy(g->map, r->keep, kept);
+            memcpy(g->read ? g->read : g->map, r->keep, kept);
             if (g->vb)
             {
                ring_moved(&r->vb_offset, g->pending);
@@ -648,6 +687,7 @@ static uint8_t *ring_reserve(vkr_renderer *r, d9_ring *g, size_t bytes, size_t a
          else
             g->pending = D9_NONE_PENDING;
          g->at = kept;
+         g->sent = 0;
          at = (kept + align - 1) / align * align;
       }
       g->discard = 0;
@@ -656,15 +696,27 @@ static uint8_t *ring_reserve(vkr_renderer *r, d9_ring *g, size_t bytes, size_t a
       g->pending = at;
    g->at = at + bytes;
    *offset = at;
-   return g->map + at;
+   return (g->read ? g->read : g->map) + at;
 }
 
 /* ---- targets ---- */
 
 /* The device's targets. The colour one is never none: Direct3D 9 has to
  * have one. Each call leaves the viewport and scissor the whole of it. */
-static void set_targets(vkr_renderer *r, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds)
+static void set_targets_images(vkr_renderer *r, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds,
+      IDirect3DSurface9 *z, IDirect3DSurface9 *dz)
 {
+   IDirect3DSurface9 *images[2];
+   unsigned k;
+   images[0] = z;
+   images[1] = dz;
+   /* (all are of one size: none of another's while colour 0 changes) */
+   for (k = 0; k < 2 && r->cfg.n64_depth_compare; k++)
+      if (!r->targets_known || (r->set_images[k] && (r->set_images[k] != images[k] || rt != r->set_rt)))
+      {
+         IDirect3DDevice9_SetRenderTarget(r->dev, k + 1, NULL);
+         r->set_images[k] = NULL;
+      }
    if (!r->targets_known || rt != r->set_rt)
    {
       /* (a depth surface smaller than the next colour one is in the way) */
@@ -682,7 +734,19 @@ static void set_targets(vkr_renderer *r, IDirect3DSurface9 *rt, IDirect3DSurface
       IDirect3DDevice9_SetDepthStencilSurface(r->dev, ds);
       r->set_ds = ds;
    }
+   for (k = 0; k < 2; k++)
+      if (images[k] && images[k] != r->set_images[k])
+      {
+         IDirect3DDevice9_SetRenderTarget(r->dev, k + 1, images[k]);
+         r->set_images[k] = images[k];
+         r->dirty_vp = 1;
+      }
    r->targets_known = 1;
+}
+
+static void set_targets(vkr_renderer *r, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds)
+{
+   set_targets_images(r, rt, ds, NULL, NULL);
 }
 
 /* A colour target of @w x @h that keeps nothing, for depth alone */
@@ -843,6 +907,7 @@ static void upload(vkr_renderer *r, d9_image *i, unsigned level, unsigned x, uns
 
 static void image_release(d9_image *i)
 {
+   RELEASE(i->tested);
    RELEASE(i->surf);
    RELEASE(i->tex);
 }
@@ -858,7 +923,8 @@ static void unbind_image(vkr_renderer *r, const d9_image *i)
             IDirect3DDevice9_SetTexture(r->dev, u, NULL);
          r->set_tex[u] = NULL;
       }
-   if (i->surf && (r->set_rt == i->surf || r->set_ds == i->surf))
+   if (i->surf && (r->set_rt == i->surf || r->set_ds == i->surf || r->set_images[0] == i->surf
+            || r->set_images[1] == i->surf || (i->tested && r->set_ds == i->tested)))
       r->targets_known = 0;
 }
 
@@ -870,6 +936,7 @@ static void image_clear(vkr_renderer *r, d9_image *i)
       clear_depth_surface(r, i, 0.f);
    else if (i->surf)
       IDirect3DDevice9_ColorFill(r->dev, i->surf, NULL, 0);
+   i->untested = 1;
 }
 
 static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned w, unsigned h, unsigned levels)
@@ -879,7 +946,7 @@ static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned w, unsigne
 
    frame_begin(r);
    i->tex = NULL;
-   i->surf = NULL;
+   i->surf = i->tested = NULL;
    if (FAILED(IDirect3DDevice9_CreateTexture(r->dev, w, h, levels,
                depth ? D3DUSAGE_DEPTHSTENCIL : target ? D3DUSAGE_RENDERTARGET : 0,
                d3d_format(r, fmt), D3DPOOL_DEFAULT, &i->tex, NULL)))
@@ -918,11 +985,12 @@ static void image_let_go(vkr_renderer *r, d9_image *i)
       d9_stock *s = &r->stock[r->n_stock++];
       s->tex = i->tex;
       s->surf = i->surf;
+      s->tested = i->tested;
       s->w = i->w;
       s->h = i->h;
       s->fmt = i->fmt;
       i->tex = NULL;
-      i->surf = NULL;
+      i->surf = i->tested = NULL;
       return;
    }
    image_release(i);
@@ -938,6 +1006,7 @@ static int image_create(vkr_renderer *r, d9_image *i, int fmt, unsigned w, unsig
          continue;
       i->tex = s->tex;
       i->surf = s->surf;
+      i->tested = s->tested;
       i->w = (uint16_t)w;
       i->h = (uint16_t)h;
       i->levels = 1;
@@ -1104,9 +1173,20 @@ void vkr_bind(vkr_renderer *r, unsigned unit, unsigned h)
       r->bound[unit] = h;
 }
 
+static int tested_surface(vkr_renderer *r, d9_image *i);
+static int size_depth_copies(vkr_renderer *r, const d9_image *z);
+
+/* An N64 depth image: what its draws need beside it is made here, with
+ * the frame buffer, and not at one of them */
 void vkr_bind_image(vkr_renderer *r, unsigned unit, unsigned h)
 {
    vkr_bind(r, unit, h);
+   if (unit == VKR_BIND_DEPTH_Z && r->cfg.n64_depth_compare && h && h < D9_MAX_IMAGES && r->images[h].surf)
+   {
+      size_depth_copies(r, &r->images[h]);
+      if (!r->images[h].tested)
+         tested_surface(r, &r->images[h]);
+   }
 }
 
 /* ---- framebuffers ---- */
@@ -1238,6 +1318,19 @@ static int bind_targets(vkr_renderer *r)
       set_targets(r, r->f->win_surf, NULL);
       return 1;
    }
+   if (r->depth.on)
+   {
+      /* the images are left set by a draw that does not read them: the
+       * next is likely to write them */
+      const d9_depth *p = &r->depth;
+      c = &r->images[o->color];
+      if (p->update || (!p->reads && r->targets_known && r->set_rt == c->surf && r->set_images[0] == p->z->surf
+               && r->set_images[1] == p->dz->surf))
+         set_targets_images(r, c->surf, p->z->tested, p->z->surf, p->dz->surf);
+      else
+         set_targets(r, c->surf, p->z->tested);
+      return 1;
+   }
    c = o->color && r->images[o->color].surf ? &r->images[o->color] : NULL;
    d = o->depth && r->images[o->depth].surf ? &r->images[o->depth] : NULL;
    if (!c && !d)
@@ -1320,6 +1413,7 @@ static void flush_viewport(vkr_renderer *r)
    }
    IDirect3DDevice9_SetViewport(r->dev, &v);
    IDirect3DDevice9_SetScissorRect(r->dev, &s);
+   r->area = s;
 }
 
 /* ---- state ---- */
@@ -1636,7 +1730,7 @@ static void set_texture(vkr_renderer *r, unsigned k, const d9_image *i, int line
 static void set_units(vkr_renderer *r)
 {
    unsigned u;
-   for (u = VKR_BIND_TEX0; u < VKR_BIND_DEPTH_Z; u++)
+   for (u = VKR_BIND_TEX0; u < VKR_BIND_COUNT; u++)
    {
       const unsigned k = u - VKR_BIND_TEX0;
       unsigned h = r->bound[u];
@@ -1645,9 +1739,18 @@ static void set_units(vkr_renderer *r)
       /* (nothing reads a multisampled one) */
       if (u == VKR_BIND_MS0 || u == VKR_BIND_MS1)
          continue;
+      if (u >= VKR_BIND_DEPTH_Z)
+      {
+         if (!r->cfg.n64_depth_compare)
+            break;
+         if (r->depth.on && r->depth.copy)
+            h = r->depth_copy[u - VKR_BIND_DEPTH_Z];
+      }
       /* a target is not read while it is drawn into */
-      if (!h || !r->images[h].tex || (r->images[h].surf && r->images[h].surf == r->set_rt))
-         h = u == VKR_BIND_ZLUT || u == VKR_BIND_TLUT ? r->dummy_uint : u == VKR_BIND_DEPTH ? r->dummy_depth
+      if (!h || !r->images[h].tex || (r->images[h].surf && (r->images[h].surf == r->set_rt
+                  || r->images[h].surf == r->set_images[0] || r->images[h].surf == r->set_images[1])))
+         h = u == VKR_BIND_ZLUT || u == VKR_BIND_TLUT ? r->dummy_uint
+            : u == VKR_BIND_DEPTH || u >= VKR_BIND_DEPTH_Z ? r->dummy_depth
             : r->dummy_color;
       im = &r->images[h];
       set_texture(r, k, im, -1);
@@ -1747,6 +1850,95 @@ static int depth_mode(const vkr_renderer *r, const d9_ps *ps)
    return ps->uses.writes_depth ? SM3_DEPTH_MIDDLE : SM3_DEPTH_CLAMP;
 }
 
+/* The N64's depth compare, a pixel's depth and slope against those of the
+ * image, which it then writes: what a pixel shader cannot do here, where
+ * it reads no target. But most of it is a depth test. The modes that ask
+ * whether a pixel is in front (opaque and translucent) are left to the
+ * depth buffer kept beside the image, in the order of the triangles as
+ * always, and the images are only written, as colours 1 and 2. The two
+ * that allow for the slope (interpenetrating and decal) are the shader's:
+ * it reads the images, or, where the draw writes them as well, copies of
+ * the part it covers. There a draw is given in parts, no triangle of one
+ * covering another of it: each sees what those before it left. */
+static void depth_plan(vkr_renderer *r, const vkr_program *p)
+{
+   d9_depth *d = &r->depth;
+   const CombinerValues *v = &p->last;
+   const d9_image *c;
+   int mode;
+
+   memset(d, 0, sizeof(*d));
+   if (!r->cfg.n64_depth_compare || p->is_special || p->is_client || !r->draw_fbo)
+      return;
+   if (!r->bound[VKR_BIND_DEPTH_Z] || !r->bound[VKR_BIND_DEPTH_DZ] || !r->fbos[r->draw_fbo].color)
+      return;
+   c     = &r->images[r->fbos[r->draw_fbo].color];
+   d->z  = &r->images[r->bound[VKR_BIND_DEPTH_Z]];
+   d->dz = &r->images[r->bound[VKR_BIND_DEPTH_DZ]];
+   /* (targets are all of one size here) */
+   if (!c->surf || !d->z->surf || !d->dz->surf || d->z == c || d->dz == c || d->z->w != c->w || d->z->h != c->h
+         || d->dz->w != c->w || d->dz->h != c->h || !tested_surface(r, d->z))
+      return;
+   d->on  = 1;
+   d->cmp = VKR_CMP_ALWAYS;
+   if (v->renderTarget)
+   {
+      /* the colour drawn is a depth, and the image's */
+      d->update = 1;
+      d->reads  = v->enableDepthCompare != 0;
+   }
+   else if (v->enableDepth)
+   {
+      mode      = v->depthMode;
+      d->update = v->enableDepthUpdate != 0;
+      if (v->enableDepthCompare && (mode == 0 || mode == 2))
+      {
+         d->by_buffer = 1;
+         d->cmp       = VKR_CMP_LESS;
+      }
+      else
+         d->reads = v->enableDepthCompare != 0;
+   }
+   d->test = d->update || d->by_buffer;
+   d->copy = d->reads && d->update;
+   /* the images blend as colour 0 does: to what is written where that is
+    * by its alpha, which theirs has as one, and by a draw of their own
+    * elsewhere */
+   d->again = d->update && r->enable[VKR_CAP_BLEND]
+      && !(r->blends_depth && r->blend_src == VKR_BLEND_SRC_ALPHA && r->blend_dst == VKR_BLEND_INV_SRC_ALPHA)
+      && !(r->blend_src == VKR_BLEND_ONE && r->blend_dst == VKR_BLEND_ZERO);
+}
+
+/* What the shader reads of images it writes: copies, of @part */
+static void copy_depth_images(vkr_renderer *r, const RECT *part)
+{
+   unsigned k;
+   for (k = 0; k < 2; k++)
+      IDirect3DDevice9_StretchRect(r->dev, (k ? r->depth.dz : r->depth.z)->surf, part,
+            r->images[r->depth_copy[k]].surf, part, D3DTEXF_NONE);
+}
+
+/* the copies as large as the images */
+static int size_depth_copies(vkr_renderer *r, const d9_image *z)
+{
+   unsigned k;
+   for (k = 0; k < 2; k++)
+   {
+      vkr_texture_init(r, r->depth_copy[k], VKR_FMT_R32F, 1, z->w, z->h, 0, 1, NULL, 0);
+      if (!r->images[r->depth_copy[k]].surf)
+         return 0;
+   }
+   return 1;
+}
+
+static void depth_state(vkr_renderer *r, int write)
+{
+   const DWORD mask = write ? 0xfu : 0u;
+   set_depth(r, r->depth.test, write, r->depth.cmp);
+   set_rs(r, D3DRS_COLORWRITEENABLE1, mask);
+   set_rs(r, D3DRS_COLORWRITEENABLE2, mask);
+}
+
 static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
 {
    vkr_program *p = r->current;
@@ -1782,7 +1974,10 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
       decl = rect ? r->decl_rect : r->decl_tri;
       stride = rect ? sizeof(vkr_rect_vertex) : sizeof(vkr_tri_vertex);
    }
-   if (!ps || !bind_targets(r))
+   if (!ps)
+      return 0;
+   depth_plan(r, p);
+   if (!bind_targets(r))
       return 0;
    if (r->dirty_vp)
       flush_viewport(r);
@@ -1792,8 +1987,12 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
       r->vring.pending = r->iring.pending = D9_NONE_PENDING;
       return 0;
    }
+   if (r->depth.copy && !size_depth_copies(r, r->depth.z))
+      return 0;
    scene(r);
    set_state(r);
+   if (r->depth.on)
+      depth_state(r, r->depth.update && !r->depth.again);
    set_shaders(r, vs->of[depth_mode(r, ps)], ps->ps, decl);
    set_units(r);
 
@@ -1814,9 +2013,15 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
    }
    block_registers(r, D9_C_PUSH, &push, sizeof(push), &vs->uses, &ps->uses);
    if (p->last_bytes && (r->want_of != p || r->want_version != p->version
-            || r->want_uses[0] != &vs->uses || r->want_uses[1] != &ps->uses))
+            || r->want_uses[0] != &vs->uses || r->want_uses[1] != &ps->uses
+            || r->want_by_buffer != r->depth.by_buffer))
    {
       block_registers(r, D9_C_VALUES, &p->last, p->last_bytes, &vs->uses, &ps->uses);
+      /* compared by the depth buffer: not by the shader */
+      if (r->depth.by_buffer)
+         r->want[D9_C_VALUES + offsetof(CombinerValues, enableDepthCompare) / 16]
+            [offsetof(CombinerValues, enableDepthCompare) / 4 % 4] = 0.f;
+      r->want_by_buffer = r->depth.by_buffer;
       r->want_of = p;
       r->want_version = p->version;
       r->want_uses[0] = &vs->uses;
@@ -1874,16 +2079,197 @@ static UINT primitives(int topology, unsigned n)
 
 static const D3DPRIMITIVETYPE topologies[3] = { D3DPT_TRIANGLELIST, D3DPT_TRIANGLESTRIP, D3DPT_LINELIST };
 
+/* Vertex @v's place in pixels of the target, as the vertex shader and
+ * the viewport have it: 0 where it is behind the eye. A triangle's shader
+ * (@turned) has y the other way up, a rect's as it is given. */
+static int pixel_of(const vkr_renderer *r, const float *v, int turned, int moved, double *x, double *y)
+{
+   const CombinerValues *c = &r->current->last;
+   double px = v[0], py = v[1];
+   if (moved)
+   {
+      px = px * c->screenCoordsScale[0] - 1.0;
+      py = py * c->screenCoordsScale[1] + 1.0;
+   }
+   else
+   {
+      if (!(v[3] > 0.f))
+         return 0;
+      px /= v[3];
+      py /= v[3];
+   }
+   *x = r->vp[0] + (px + 1.0) * 0.5 * r->vp[2];
+   *y = r->vp[1] + ((turned ? -py : py) + 1.0) * 0.5 * r->vp[3];
+   return 1;
+}
+
+/* whether an edge of @a has all of @b on its other side, or on it */
+static int apart(const d9_tri *a, const d9_tri *b)
+{
+   unsigned i, k;
+   for (i = 0; i < 3; i++)
+   {
+      const unsigned j = (i + 1) % 3, l = (i + 2) % 3;
+      const double nx = a->y[j] - a->y[i], ny = a->x[i] - a->x[j];
+      const double in = (a->x[l] - a->x[i]) * nx + (a->y[l] - a->y[i]) * ny;
+      /* (they share edges, whose ends are the same numbers) */
+      const double near_ = 1e-6 * (in < 0.0 ? -in : in);
+      for (k = 0; k < 3; k++)
+      {
+         const double d = (b->x[k] - a->x[i]) * nx + (b->y[k] - a->y[i]) * ny;
+         if (in > 0.0 ? d > near_ : d < -near_)
+            break;
+      }
+      if (k == 3)
+         return 1;
+   }
+   return 0;
+}
+
+/* The next part of a draw of @n primitives from @first on: up to the
+ * first triangle that covers one of it. Returns where it ends, and in
+ * @part the pixels it is within; none is drawn where that is empty. */
+static UINT draw_part(vkr_renderer *r, int topology, UINT stride, const uint16_t *indices, UINT first, UINT n, RECT *part)
+{
+   const uint8_t *verts = r->vring.read + r->vb_offset;
+   const int tris = topology == VKR_TOPO_TRIANGLES;
+   const int turned = stride == sizeof(vkr_tri_vertex);
+   const int cull = r->enable[VKR_CAP_CULL] && topology != VKR_TOPO_LINES ? r->cull_mode : 0;
+   const UINT each = topology == VKR_TOPO_LINES ? 2 : 3;
+   double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+   UINT p, count = 0;
+   int all = 0;
+
+   for (p = first; p < n; p++)
+   {
+      d9_tri *t = &r->tris[count];
+      double area;
+      UINT k, i;
+      int known = 1;
+      for (k = 0; k < each; k++)
+      {
+         const uint8_t *v;
+         UINT at = topology == VKR_TOPO_STRIP ? p + k : p * each + k;
+         if (indices)
+            at = indices[at];
+         v = verts + (size_t)at * stride;
+         if (!pixel_of(r, (const float*)v, turned, turned && (((const vkr_tri_vertex*)v)->modify & 0xffu) != 0,
+                  &t->x[k], &t->y[k]))
+            known = 0;
+      }
+      if (!known)
+      {
+         /* (cut by the eye's plane: it may be anywhere, and is by itself) */
+         if (tris && p != first)
+            break;
+         all = 1;
+         if (tris)
+         {
+            p++;
+            break;
+         }
+         continue;
+      }
+      if (each == 2)
+      {
+         t->x[2] = t->x[1];
+         t->y[2] = t->y[1];
+      }
+      area = (t->x[1] - t->x[0]) * (t->y[2] - t->y[0]) - (t->x[2] - t->x[0]) * (t->y[1] - t->y[0]);
+      /* (a front face is counter-clockwise on a screen whose rows go down) */
+      if (tris && (area == 0.0 || (cull == VKR_CULL_FRONT && area < 0.0) || (cull == VKR_CULL_BACK && area > 0.0)))
+         continue;
+      t->x0 = t->x1 = t->x[0];
+      t->y0 = t->y1 = t->y[0];
+      for (k = 1; k < 3; k++)
+      {
+         if (t->x[k] < t->x0) t->x0 = t->x[k];
+         if (t->x[k] > t->x1) t->x1 = t->x[k];
+         if (t->y[k] < t->y0) t->y0 = t->y[k];
+         if (t->y[k] > t->y1) t->y1 = t->y[k];
+      }
+      if (tris)
+      {
+         for (i = 0; i < count; i++)
+         {
+            const d9_tri *o = &r->tris[i];
+            if (o->x0 < t->x1 && t->x0 < o->x1 && o->y0 < t->y1 && t->y0 < o->y1 && !apart(o, t) && !apart(t, o))
+               break;
+         }
+         if (i < count || count == D9_PART_TRIS - 1)
+            break;
+         count++;
+      }
+      if (t->x0 < x0) x0 = t->x0;
+      if (t->y0 < y0) y0 = t->y0;
+      if (t->x1 > x1) x1 = t->x1;
+      if (t->y1 > y1) y1 = t->y1;
+   }
+   *part = r->area;
+   if (!all)
+   {
+      /* (a pixel more all round: for the jitter, and a line's width) */
+      if (x0 - 1.0 > part->left)   part->left   = x0 - 1.0 < part->right ? (LONG)(x0 - 1.0) : part->right;
+      if (y0 - 1.0 > part->top)    part->top    = y0 - 1.0 < part->bottom ? (LONG)(y0 - 1.0) : part->bottom;
+      if (x1 + 2.0 < part->right)  part->right  = x1 + 2.0 > part->left ? (LONG)(x1 + 2.0) : part->left;
+      if (y1 + 2.0 < part->bottom) part->bottom = y1 + 2.0 > part->top ? (LONG)(y1 + 2.0) : part->top;
+   }
+   return p;
+}
+
+static void primitive(vkr_renderer *r, int topology, UINT vertices, int indexed, UINT first, UINT n)
+{
+   const UINT each = topology == VKR_TOPO_TRIANGLES ? 3 : 1;
+   if (indexed)
+      IDirect3DDevice9_DrawIndexedPrimitive(r->dev, topologies[topology], 0, 0, vertices,
+            (UINT)(r->ib_offset / sizeof(uint16_t)) + first * each, n);
+   else
+      IDirect3DDevice9_DrawPrimitive(r->dev, topologies[topology], first * each, n);
+}
+
+/* What draw_begin set up. In parts where the shader reads what it writes,
+ * and where the images take a second draw: the colours of the triangles
+ * that cover each other are then in their order too. */
+static void draw_primitives(vkr_renderer *r, int topology, UINT stride, UINT vertices, int indexed, UINT n)
+{
+   const uint16_t *indices = indexed && r->iring.read ? (const uint16_t*)(r->iring.read + r->ib_offset) : NULL;
+   UINT at = 0;
+
+   if (!r->depth.copy && !r->depth.again)
+   {
+      primitive(r, topology, vertices, indexed, 0, n);
+      return;
+   }
+   while (at < n)
+   {
+      RECT part;
+      const UINT end = draw_part(r, topology, stride, indices, at, n, &part);
+      if (part.left < part.right && part.top < part.bottom)
+      {
+         if (r->depth.copy)
+            copy_depth_images(r, &part);
+         primitive(r, topology, vertices, indexed, at, end - at);
+         if (r->depth.again)
+         {
+            set_blend(r, 0, 0, 0);
+            depth_state(r, 1);
+            primitive(r, topology, vertices, indexed, at, end - at);
+            if (end < n)
+            {
+               set_blend(r, 1, !r->no_rgb, !r->no_alpha);
+               depth_state(r, 0);
+            }
+         }
+      }
+      at = end;
+   }
+}
+
 void vkr_draw_tris(vkr_renderer *r, int topology, unsigned vertices, unsigned indices)
 {
    const UINT n = primitives(topology, indices ? indices : vertices);
-   if (!n || !draw_begin(r, 0, topology, indices != 0))
-      return;
-   if (indices)
-      IDirect3DDevice9_DrawIndexedPrimitive(r->dev, topologies[topology], 0, 0, vertices,
-            (UINT)(r->ib_offset / sizeof(uint16_t)), n);
-   else
-      IDirect3DDevice9_DrawPrimitive(r->dev, topologies[topology], 0, n);
+   if (n && draw_begin(r, 0, topology, indices != 0))
+      draw_primitives(r, topology, sizeof(vkr_tri_vertex), vertices, indices != 0, n);
 }
 
 void vkr_draw_rects(vkr_renderer *r, int topology, unsigned vertices)
@@ -1891,7 +2277,7 @@ void vkr_draw_rects(vkr_renderer *r, int topology, unsigned vertices)
    const int t = topology == VKR_TOPO_STRIP ? VKR_TOPO_STRIP : VKR_TOPO_TRIANGLES;
    const UINT n = primitives(t, vertices);
    if (n && draw_begin(r, 1, t, 0))
-      IDirect3DDevice9_DrawPrimitive(r->dev, topologies[t], 0, n);
+      draw_primitives(r, t, sizeof(vkr_rect_vertex), vertices, 0, n);
 }
 
 /* Direct3D 9 lines are one pixel wide */
@@ -1899,7 +2285,7 @@ void vkr_draw_line(vkr_renderer *r, unsigned vertices, float width)
 {
    (void)width;
    if (vertices > 1 && draw_begin(r, 0, VKR_TOPO_LINES, 0))
-      IDirect3DDevice9_DrawPrimitive(r->dev, D3DPT_LINELIST, 0, vertices / 2);
+      draw_primitives(r, VKR_TOPO_LINES, sizeof(vkr_tri_vertex), vertices, 0, vertices / 2);
 }
 
 void vkr_jitter(vkr_renderer *r, float x, float y)
@@ -2063,6 +2449,47 @@ static void quad_state(vkr_renderer *r, int rgb, int alpha, int depth_write)
    set_rs(r, D3DRS_SLOPESCALEDEPTHBIAS, 0);
 }
 
+/* the depth image's own depth buffer, with the image */
+static void image_filled(vkr_renderer *r, d9_image *i, float z)
+{
+   IDirect3DSurface9 *rt;
+   i->untested = 1;
+   if (!i->tested || !(rt = null_target(r, i->w, i->h)))
+      return;
+   set_targets(r, rt, i->tested);
+   whole_target(r, i->w, i->h);
+   IDirect3DDevice9_Clear(r->dev, 0, NULL, D3DCLEAR_ZBUFFER, 0, z > 0.f ? (z < 1.f ? z : 1.f) : 0.f, 0);
+   i->untested = 0;
+}
+
+/* The depth buffer that has what N64 depth image @i has: made at its
+ * first use, and drawn from it where something else wrote the image */
+static int tested_surface(vkr_renderer *r, d9_image *i)
+{
+   static const float whole[5] = { 0.f, 0.f, 1.f, 1.f, 1.f };
+   IDirect3DSurface9 *rt;
+   if (!i->tested)
+   {
+      if (FAILED(IDirect3DDevice9_CreateDepthStencilSurface(r->dev, i->w, i->h, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0,
+                  FALSE, &i->tested, NULL)))
+      {
+         i->tested = NULL;
+         return 0;
+      }
+      i->untested = 1;
+   }
+   if (!i->untested)
+      return 1;
+   if (!(rt = null_target(r, i->w, i->h)))
+      return 0;
+   set_targets(r, rt, i->tested);
+   quad_state(r, 0, 0, 1);
+   set_texture(r, 0, i, 0);
+   quad(r, i->w, i->h, 0.f, 0.f, (float)i->w, (float)i->h, 0.f, whole, &r->quad_ps[DXQ_FS_DEPTH_COPY]);
+   i->untested = 0;
+   return 1;
+}
+
 void vkr_clear_color(vkr_renderer *r, float cr, float g, float b, float a)
 {
    IDirect3DSurface9 *s = NULL;
@@ -2075,6 +2502,8 @@ void vkr_clear_color(vkr_renderer *r, float cr, float g, float b, float a)
       s = r->images[r->fbos[r->draw_fbo].color].surf;
    if (s)
       IDirect3DDevice9_ColorFill(r->dev, s, NULL, color_dword(c));
+   if (r->draw_fbo && s)
+      image_filled(r, &r->images[r->fbos[r->draw_fbo].color], cr);
 }
 
 void vkr_clear_depth(vkr_renderer *r, float depth)
@@ -2118,7 +2547,10 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
    if (x0 == 0 && y0 == 0 && x1 == (int)w && y1 == (int)h && !(c && (r->no_rgb || r->no_alpha)))
    {
       if (c)
+      {
          IDirect3DDevice9_ColorFill(r->dev, c->surf, NULL, color_dword(rgba));
+         image_filled(r, c, rgba[0]);
+      }
       if (d)
          clear_depth_surface(r, d, z);
       return;
@@ -2134,6 +2566,8 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
       a[4] = 0.f;
       if (!rt)
          return;
+      if (c)
+         c->untested = 1;
       set_targets(r, rt, d ? d->surf : NULL);
       quad_state(r, c && !r->no_rgb, c && !r->no_alpha, d != NULL);
       quad(r, w, h, (float)x0, (float)y0, (float)x1, (float)y1, z, a, &r->quad_ps[DXQ_FS_CLEAR]);
@@ -2212,6 +2646,7 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
          dst = &r->images[r->fbos[draw].color];
          if (!(rt = dst->surf))
             return 0;
+         r->images[r->fbos[draw].color].untested = 1;
          tw = dst->w;
          th = dst->h;
       }
@@ -2296,7 +2731,7 @@ void vkr_readback_tex(vkr_renderer *r, vkr_readback *rb, unsigned tex, int x, in
    if (!i->surf || x < 0 || y < 0 || !w || !hgt || x + (int)w > i->w || y + (int)hgt > i->h)
       return;
    frame_begin(r);
-   format = i->is_depth ? D3DFMT_R32F : D3DFMT_A8R8G8B8;
+   format = i->is_depth || i->fmt == VKR_FMT_R32F ? D3DFMT_R32F : D3DFMT_A8R8G8B8;
    if (!rb->memory || rb->format != format || rb->room_w != w || rb->room_h != hgt)
    {
       if (rb->target && r->set_rt == rb->target)
@@ -2375,7 +2810,7 @@ int vkr_readback_ready(vkr_renderer *r, vkr_readback *rb, int wait)
    {
       const uint8_t *src = (const uint8_t*)l.pBits + (size_t)row * l.Pitch;
       uint8_t *dst = rb->data + row * tight;
-      if (rb->fmt == VKR_FMT_DEPTH)
+      if (rb->fmt == VKR_FMT_DEPTH || rb->fmt == VKR_FMT_R32F)
          memcpy(dst, src, tight);
       else if (rb->fmt == VKR_FMT_R8)
          for (i = 0; i < rb->w; i++)
@@ -2643,7 +3078,7 @@ static unsigned make_dummy(vkr_renderer *r, int fmt)
 
 /* The device's formats: 0 where one the renderer cannot do without is
  * not there */
-static int check_formats(vkr_renderer *r)
+static int check_formats(vkr_renderer *r, const D3DCAPS9 *caps)
 {
    static const struct { D3DFORMAT f; DWORD usage; } needed[] = {
       { D3DFMT_A8R8G8B8, D3DUSAGE_RENDERTARGET }, { D3DFMT_A4R4G4B4, 0 }, { D3DFMT_A1R5G5B5, 0 },
@@ -2666,6 +3101,9 @@ static int check_formats(vkr_renderer *r)
             ok = 0;
       r->fmt_uint = SUCCEEDED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal, cp.DeviceType, mode.Format,
                0, D3DRTYPE_TEXTURE, D3DFMT_L16)) ? D3DFMT_L16 : D3DFMT_G16R16;
+      r->blends_depth = SUCCEEDED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal, cp.DeviceType, mode.Format,
+               D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, D3DRTYPE_TEXTURE, D3DFMT_R32F))
+         && (caps->PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING);
    }
    release(d3d);
    return ok;
@@ -2695,14 +3133,18 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    frame_begin(r);
    if (FAILED(IDirect3DDevice9_GetDeviceCaps(r->dev, &caps))
          || caps.PixelShaderVersion < D3DPS_VERSION(3, 0) || caps.VertexShaderVersion < D3DVS_VERSION(3, 0)
-         || !(caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET) || !check_formats(r))
+         || !(caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET) || !check_formats(r, &caps))
       goto fail;
    r->max_slots = caps.MaxPixelShader30InstructionSlots < 512 ? 512 : caps.MaxPixelShader30InstructionSlots;
 
    r->cfg = *cfg;
    r->cfg.interlock = 0;
    r->cfg.msaa = 0;
-   r->cfg.n64_depth_compare = 0;
+   /* its two images as targets beside the colour's, and written or not */
+   r->cfg.depth_targets = 1;
+   if (caps.NumSimultaneousRTs < 3 || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS))
+      r->cfg.n64_depth_compare = 0;
+   r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
    r->caps.max_texture_size = (int)(caps.MaxTextureWidth < caps.MaxTextureHeight ? caps.MaxTextureWidth
          : caps.MaxTextureHeight);
    r->caps.max_anisotropy = caps.MaxAnisotropy ? (float)caps.MaxAnisotropy : 1.f;
@@ -2711,7 +3153,7 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    r->caps.memory_budget = IDirect3DDevice9_GetAvailableTextureMem(r->dev);
 
    memset(r->opts.sampler, DX_NONE, sizeof(r->opts.sampler));
-   for (k = VKR_BIND_TEX0; k < VKR_BIND_DEPTH_Z; k++)
+   for (k = VKR_BIND_TEX0; k < VKR_BIND_COUNT; k++)
       r->opts.sampler[k] = (uint8_t)(k - VKR_BIND_TEX0);
    r->opts.c_push     = D9_C_PUSH;
    r->opts.c_values   = D9_C_VALUES;
@@ -2752,6 +3194,15 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
          r->vring.bytes = r->iring.bytes = want;
    }
    r->vring.pending = r->iring.pending = D9_NONE_PENDING;
+   if (r->cfg.n64_depth_compare)
+   {
+      /* (the device's memory is slow to read) */
+      r->vring.read = (uint8_t*)malloc(r->vring.bytes);
+      r->iring.read = (uint8_t*)malloc(r->iring.bytes);
+      r->tris = (d9_tri*)malloc(D9_PART_TRIS * sizeof(d9_tri));
+      if (!r->vring.read || !r->iring.read || !r->tris)
+         goto fail;
+   }
    if (FAILED(IDirect3DDevice9_CreateVertexBuffer(r->dev, (UINT)r->vring.bytes, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0,
                D3DPOOL_DEFAULT, &r->vring.vb, NULL))
          || FAILED(IDirect3DDevice9_CreateIndexBuffer(r->dev, (UINT)r->iring.bytes, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY,
@@ -2769,6 +3220,11 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    r->dummy_color = make_dummy(r, VKR_FMT_RGBA8);
    r->dummy_uint  = make_dummy(r, VKR_FMT_R16UI);
    r->dummy_depth = make_dummy(r, VKR_FMT_R32F);
+   if (r->cfg.n64_depth_compare)
+   {
+      r->depth_copy[0] = make_dummy(r, VKR_FMT_R32F);
+      r->depth_copy[1] = make_dummy(r, VKR_FMT_R32F);
+   }
    end_turn(r);
    d9_current = r;
    return r;
@@ -2816,6 +3272,7 @@ void vkr_destroy(vkr_renderer *r)
    for (i = 0; i < r->n_stock; i++)
    {
       release(r->stock[i].surf);
+      release(r->stock[i].tested);
       release(r->stock[i].tex);
    }
    for (i = 0; i < D9_MAX_FRAMES; i++)
@@ -2852,6 +3309,9 @@ void vkr_destroy(vkr_renderer *r)
    free(r->variants);
    free(r->lend);
    free(r->keep);
+   free(r->vring.read);
+   free(r->iring.read);
+   free(r->tris);
    free(r);
 }
 
