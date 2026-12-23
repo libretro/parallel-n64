@@ -18,7 +18,9 @@
  * - a rectangle slides with what it shows, and is in front of the scene
  *   when it was drawn over it;
  * - the triangles of a mesh that went further than they are large are found
- *   again, not their neighbours, those that face away missing or not.
+ *   again, not their neighbours, those that face away missing or not;
+ * - a triangle the edge of the screen cuts, whose corners say nothing, is
+ *   found again by its texels, where they were in it.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
@@ -374,7 +376,7 @@ static void test_depth_and_draws(void)
    scanout(u, FB, &g);
    rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
 
-   rdp_upscaler_rectangle(u, 0, 0, 319 * 4, 239 * 4);
+   rdp_upscaler_rectangle(u, 0, 0, 319 * 4, 239 * 4, 0);
    make_triangle(&t, 100, 50, 60, 100, 150, 150);
    /* z 0.25 at the top, half more per line down */
    t.attr[7]    = 0x20000000;
@@ -936,6 +938,61 @@ static void test_vertices(void)
    }
 }
 
+/* The tiles of a wall, the first cut by the edge of the screen: it is found
+ * again by its texels where they were in it, though those of the next tile
+ * are nearer, and so is one that comes to be whole */
+static void test_cut_tiles(void)
+{
+   static const double cut[6]    = { 0, 60, 100, 70, 10, 160 };
+   static const double next[6]   = { 110, 60, 200, 70, 110, 160 };
+   static const double slid[6]   = { 0, 62, 75, 70, 0, 150 };
+   static const double whole[6]  = { 20, 55, 130, 70, 40, 160 };
+   static const double screen[6] = { 0, 0, 320, 0, 0, 240 };
+   const unsigned tex = RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE;
+   int k;
+   for (k = 0; k < 3; k++)
+   {
+      const double *first  = k == 2 ? screen : cut;
+      const double *second = k == 0 ? slid : k == 1 ? whole : screen;
+      double dx            = k == 1 ? 30.0 : -25.0;
+      rdp_upscaler_t *u    = rdp_upscaler_new();
+      rdp_upscaler_geometry_t g;
+      rdp_upscaler_triangle_t t;
+      const rdp_upscaler_vertex_t *v;
+      double mx = 0.0, my = 0.0, px, py;
+
+      rdp_upscaler_configure(u, true, 8, false);
+      scanout(u, FB, &g);
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, first[0], first[1], first[2], first[3], first[4], first[5]);
+      set_planes(&t, 0.0, 0.0, 0);
+      rdp_upscaler_triangle(u, &t, sig(80), tex, 0, SCALE);
+      if (k < 2)
+      {
+         make_triangle(&t, next[0], next[1], next[2], next[3], next[4], next[5]);
+         set_planes(&t, dx * 0.6, 0.0, 0);
+         rdp_upscaler_triangle(u, &t, sig(80), tex, 0, SCALE);
+      }
+      scanout(u, FB, &g);
+
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, second[0], second[1], second[2], second[3], second[4], second[5]);
+      set_planes(&t, dx, 0.0, 0);
+      rdp_upscaler_triangle(u, &t, sig(80), tex, 0, SCALE);
+      scanout(u, FB, &g);
+
+      px = 45.0 * SCALE + g.jitter_x;
+      py = 90.0 * SCALE + g.jitter_y;
+      v  = vertex_at(&g, px, py);
+      CHECK(v && plane_motion_at(v, px, py, &mx, &my)
+            && near(mx, -dx * SCALE, 0.1) && near(my, 0.0, 0.1),
+            k == 0 ? "a tile the screen cuts is found again, not the next one"
+            : k == 1 ? "and one the screen cut, whole"
+            : "a floor that fills the screen slides, its corners where they were");
+      rdp_upscaler_free(u);
+   }
+}
+
 /* A rectangle showing the same thing elsewhere slid there; its depth is the
  * nearest where it was laid over the scene, and it has a writer's name */
 static void test_rectangles(void)
@@ -1069,6 +1126,7 @@ int main(void)
    test_rectangles();
    test_mesh();
    test_slow();
+   test_cut_tiles();
    test_vertices();
    test_factor();
    test_inactive_and_offscreen();

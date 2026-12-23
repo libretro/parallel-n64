@@ -70,6 +70,10 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 		const rdp_static_state_t *static_state, const rdp_depth_blend_state_t *depth_blend, unsigned scale,
 		rdp_triangle_setup_t *setup, rdp_attribute_setup_t *attr);
 
+/* The same for a rectangle, which is not moved; @attr NULL for one filled */
+void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,
+		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr);
+
 enum rdp_upscaler_frame
 {
 	/* nothing to show: the targets go */

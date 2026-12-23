@@ -172,9 +172,10 @@ void rdp_upscaler_triangle(rdp_upscaler_t *u, rdp_upscaler_triangle_t *tri,
  * alpha, a pixel that failed a test) then leaves that pixel's motion and
  * depth to the one that did. */
 void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer);
-/* Corners in 10.2 fixed point, as the command has them */
+/* Corners in 10.2 fixed point, as the command has them; @signature as
+ * rdp_upscaler_rectangle_corners has it */
 void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,
-      uint32_t xl, uint32_t yl);
+      uint32_t xl, uint32_t yl, uint64_t signature);
 
 /* For a renderer that has a triangle's vertices rather than its edges
  * (a high-level one, which transforms them itself):

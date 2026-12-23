@@ -50,6 +50,9 @@
 #define UPSCALER_SHAPE_PART 0.15f
 #define UPSCALER_SHAPE_LEAST 2.0f
 
+/* This near the edge of the screen, in native pixels, is at it */
+#define UPSCALER_EDGE 1.0f
+
 /* upscaler_prim_t.flags, beside RDP_UPSCALER_*: given by its vertices,
  * the first three points of its outline */
 #define UPSCALER_VERTICES  (1u << 30)
@@ -789,10 +792,10 @@ void rdp_upscaler_rectangle_corners(rdp_upscaler_t *u, float x0, float y0,
 }
 
 void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,
-      uint32_t xl, uint32_t yl)
+      uint32_t xl, uint32_t yl, uint64_t signature)
 {
    rdp_upscaler_rectangle_corners(u, (float)xh / 4.0f, (float)yh / 4.0f,
-         (float)xl / 4.0f, (float)yl / 4.0f, 0);
+         (float)xl / 4.0f, (float)yl / 4.0f, signature);
 }
 
 void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature)
@@ -1237,6 +1240,106 @@ static bool upscaler_plane_motion(const upscaler_prim_t *p,
    return fabs(d[0]) <= UPSCALER_FARTHEST && fabs(d[1]) <= UPSCALER_FARTHEST;
 }
 
+/* How many corners of @p are at the edge of the screen or beyond it, where
+ * the RSP cut the triangle, and may have cut it elsewhere the frame before */
+static unsigned upscaler_cut(const upscaler_prim_t *p, float ox, float oy,
+      float w, float h)
+{
+   unsigned i, count = 0;
+   for (i = 0; i < 3; i++)
+      if (     p->cx[i] < ox + UPSCALER_EDGE || p->cx[i] > ox + w - UPSCALER_EDGE
+            || p->cy[i] < oy + UPSCALER_EDGE || p->cy[i] > oy + h - UPSCALER_EDGE)
+         count++;
+   return count;
+}
+
+/* Whether (@x, @y) is in the triangle, or within a pixel of it */
+static bool upscaler_inside(const upscaler_prim_t *p, double x, double y)
+{
+   double side = upscaler_area(p, upscaler_perms[0]) < 0.0f ? -1.0 : 1.0;
+   unsigned i;
+   for (i = 0; i < 3; i++)
+   {
+      double ex = p->cx[(i + 1) % 3] - p->cx[i];
+      double ey = p->cy[(i + 1) % 3] - p->cy[i];
+      double at = side * (ex * (y - p->cy[i]) - ey * (x - p->cx[i]));
+      if (at < 0.0 && at * at > ex * ex + ey * ey)
+         return false;
+   }
+   return true;
+}
+
+/* As upscaler_match, for a triangle the screen cut. Its corners say nothing
+ * then: its texels do, or its shade. Of those drawn under its signature
+ * near its place, the one whose attributes say that its pixel at
+ * (@rx, @ry) was in it, and went the way of the one before it: by @d. The
+ * planes of another give those texels too, somewhere it is not. (The next
+ * tile of a wall has them, a tile away; the pieces a triangle was cut in
+ * all have its planes.) NULL when none can tell, nor when it is not cut
+ * itself and none that was can. */
+static const upscaler_prim_t *upscaler_match_cut(const rdp_upscaler_t *u,
+      const upscaler_prim_t *p, const rdp_upscaler_framebuffer_t *fb,
+      float ox, float oy, double rx, double ry, upscaler_trail_t *trail, unsigned *pick, double *d)
+{
+   const upscaler_prim_t *best = NULL;
+   double best_cost            = 0.0;
+   int from                    = trail->order < 0 ? trail->order : 0;
+   int to                      = trail->order > 0 ? trail->order : 0;
+   int k, found                = 0;
+   const float w               = (float)fb->width;
+   const float h               = (float)fb->height;
+   const bool cut              = upscaler_cut(p, ox, oy, w, h) != 0;
+
+   for (k = from - UPSCALER_ORDINAL_WINDOW; k <= to + UPSCALER_ORDINAL_WINDOW; k++)
+   {
+      const upscaler_prim_t *q;
+      unsigned planes[3];
+      double at[2], dx, dy, cost;
+      uint32_t index;
+      long ordinal = (long)p->ordinal + k;
+      if (ordinal < 0)
+         continue;
+      index = upscaler_table_find(&u->prev_table,
+            upscaler_prim_key(p->signature, (uint32_t)ordinal));
+      if (!index)
+         continue;
+      q = &u->prev[index - 1];
+      if (     q->signature != p->signature || q->ordinal != (uint32_t)ordinal
+            || (!cut && !upscaler_cut(q, ox, oy, w, h))
+            || !upscaler_pick_planes(p, q, rx, ry, planes)
+            || !upscaler_plane_motion(p, q, planes, rx, ry, at))
+         continue;
+      dx   = at[0] - trail->move_x;
+      dy   = at[1] - trail->move_y;
+      cost = dx * dx + dy * dy;
+      /* what came from off the screen had been cut off there */
+      dx   = rx + at[0];
+      dy   = ry + at[1];
+      if (dx < ox || dx > ox + fb->width || dy < oy || dy > oy + fb->height)
+         cost += 1e6;
+      else if (!upscaler_inside(q, dx, dy))
+         continue;
+      /* (pieces of one triangle say the same: the same ordinal wins) */
+      if (!best || cost < best_cost - 0.01
+            || (cost < best_cost + 0.01 && abs(k - trail->order) < abs(found - trail->order)))
+      {
+         best      = q;
+         best_cost = cost;
+         found     = k;
+         memcpy(pick, planes, sizeof(planes));
+         memcpy(d, at, sizeof(at));
+      }
+   }
+   if (best)
+   {
+      trail->move_x = (float)d[0];
+      trail->move_y = (float)d[1];
+      if (found >= -UPSCALER_ORDER_FARTHEST && found <= UPSCALER_ORDER_FARTHEST)
+         trail->order = found;
+   }
+   return best;
+}
+
 /* The planes @pick of @p, and how far @q's differ from them, over the
  * pass's pixels from their centre; all scaled alike, to be of order one */
 static void upscaler_planes_out(const upscaler_prim_t *p,
@@ -1355,36 +1458,59 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 };
          float affine[6] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
          unsigned perm[3];
-         const upscaler_prim_t *q = still ? NULL : upscaler_match(u, p, fb, ox, oy, &trail, perm);
-         /* (drawn again where it was, it stood still, whatever its
-          * attributes did: the RSP's rounding of them drifts) */
-         bool moved = q && (memcmp(q->cx, p->cx, sizeof(p->cx)) || memcmp(q->cy, p->cy, sizeof(p->cy)))
-            && upscaler_affine(p, q, perm, affine);
          unsigned pick[3];
-         bool planes = false;
-         float pl[18];
+         double d[2];
          double rx = 0.0, ry = 0.0;
-         if (moved)
+         float pl[18];
+         const upscaler_prim_t *q = NULL;
+         bool planes = false;
+         bool moved  = false;
+         bool told   = false;
+
+         if (!still)
          {
-            double d[2], least;
-            upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
-            /* With a corner off screen, where the RSP cut the triangle
-             * and may have cut it elsewhere, the attributes say better
-             * where its pixels were; on screen, the corners are the
-             * vertices, which a change of texture or lighting does not
-             * move */
-            for (j = 0; j < 3; j++)
-               if (     p->cx[j] < ox || p->cx[j] > ox + fb->width
-                     || p->cy[j] < oy || p->cy[j] > oy + fb->height)
-                  break;
-            /* (one given by its vertices has exact planes, of those in
-             * their order: they say where every pixel of it was, which
-             * its corners, through perspective, only do at the corners) */
-            if (p->flags & UPSCALER_VERTICES)
-               j = (perm[0] == 0 && perm[1] == 1 && perm[2] == 2
-                     && (q->flags & UPSCALER_VERTICES)) ? 0 : 3;
-            if (j < 3)
+            const float w           = (float)fb->width;
+            const float h           = (float)fb->height;
+            upscaler_trail_t before = trail;
+            bool same;
+            unsigned cut;
+            q    = upscaler_match(u, p, fb, ox, oy, &trail, perm);
+            same = q && !memcmp(q->cx, p->cx, sizeof(p->cx)) && !memcmp(q->cy, p->cy, sizeof(p->cy));
+            cut  = upscaler_cut(p, ox, oy, w, h);
+            /* Where the screen cuts it now or did, its corners do not say
+             * where it went. (Drawn again where it was, it stood still,
+             * whatever its attributes did: the RSP's rounding of them
+             * drifts. With all its corners at the edge it is a floor that
+             * fills the screen, and slides.) */
+            if (     !(p->flags & UPSCALER_VERTICES) && !(same && cut < 3)
+                  && (cut || !q || upscaler_cut(q, ox, oy, w, h)))
             {
+               const upscaler_prim_t *r;
+               upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+               r = upscaler_match_cut(u, p, fb, ox, oy, rx, ry, &before, pick, d);
+               if (r)
+               {
+                  q         = r;
+                  trail     = before;
+                  /* (under a quarter of a pixel, the RSP's rounding as
+                   * much as a move: it stands still) */
+                  moved     = planes = fabs(d[0]) >= 0.25 || fabs(d[1]) >= 0.25;
+                  affine[2] = (float)d[0];
+                  affine[5] = (float)d[1];
+                  told      = true;
+               }
+            }
+            if (!told)
+               moved = q && !same && upscaler_affine(p, q, perm, affine);
+            /* One given by its vertices has exact planes, of those in
+             * their order: they say where every pixel of it was, which
+             * its corners, through perspective, only do at the corners.
+             * (Another's corners are its vertices, on screen, which a
+             * change of texture or lighting does not move.) */
+            if (     moved && !told && (p->flags & q->flags & UPSCALER_VERTICES)
+                  && perm[0] == 0 && perm[1] == 1 && perm[2] == 2)
+            {
+               upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
                planes = upscaler_pick_planes(p, q, rx, ry, pick);
                if (planes)
                   planes = upscaler_plane_motion(p, q, pick, rx, ry, d);
@@ -1393,12 +1519,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   d[0] = affine[0] * rx + affine[1] * ry + affine[2] - rx;
                   d[1] = affine[3] * rx + affine[4] * ry + affine[5] - ry;
                }
-               /* (under a quarter of a pixel, the RSP's rounding as
-                * much as a move: it stands still. Vertices given are
-                * exact: a pan so slow was a pixel out at 4 times the size,
-                * its history smeared by as much) */
-               least = (p->flags & UPSCALER_VERTICES) ? 1.0 / 256.0 : 0.25;
-               if (fabs(d[0]) < least && fabs(d[1]) < least)
+               /* (exact: a pan of a quarter of a pixel, as the RSP's
+                * rounding is, was a pixel at 4 times the size, its history
+                * smeared by as much) */
+               if (fabs(d[0]) < 1.0 / 256.0 && fabs(d[1]) < 1.0 / 256.0)
                {
                   moved  = false;
                   planes = false;

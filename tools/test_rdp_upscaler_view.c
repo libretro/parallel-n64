@@ -373,6 +373,48 @@ static void test_triangle(void)
 }
 
 
+/* A rectangle of 16 by 16 at x 40, then 6 pixels on; @other: from another
+ * texel. How far its pass has it move */
+static float rectangle_motion(bool filled, bool other)
+{
+	rdp_upscaler_t *u = shown();
+	rdp_upscaler_geometry_t g;
+	rdp_upscaler_view_t v;
+	unsigned frame;
+	float motion;
+	fill_view(&v);
+	for (frame = 0; frame < 2; frame++)
+	{
+		rdp_triangle_setup_t setup;
+		rdp_attribute_setup_t attr;
+		make_setup(&setup, &attr, 0);
+		setup.xh = (40 + (int32_t)frame * 6) << 15;
+		setup.xm = setup.xl = setup.xh + (16 << 15);
+		setup.yh = 100 * 4;
+		setup.ym = setup.yl = 116 * 4;
+		if (frame && other)
+			attr.s += 16 << 16;
+		rdp_upscaler_view_rectangle(u, &v, filled ? 0x36 : 0x24, &setup, filled ? NULL : &attr);
+		scanout(u, &g);
+	}
+	CHECK(g.num_vertices == 6, "a rectangle is in the pass");
+	motion = g.num_vertices == 6 ? g.vertices[0].motion_x : 0.0f;
+	rdp_upscaler_free(u);
+	return motion;
+}
+
+static void test_rectangle(void)
+{
+	rdp_upscaler_view_t v;
+	rdp_triangle_setup_t setup;
+	fill_view(&v);
+	memset(&setup, 0, sizeof(setup));
+	rdp_upscaler_view_rectangle(NULL, &v, 0x24, &setup, NULL);
+	CHECK(rectangle_motion(false, false) == -6.0f * SCALE, "a textured rectangle slides");
+	CHECK(rectangle_motion(true, false) == -6.0f * SCALE, "and a filled one");
+	CHECK(rectangle_motion(false, true) == 0.0f, "one that shows something else stands still");
+}
+
 /* ---- the scanout ---- */
 static granite_image_t *view_scanout(rdp_upscaler_t *u, bool reset, rdp_upscaler_targets_t *targets,
 		enum rdp_upscaler_frame *frame)
@@ -459,6 +501,7 @@ int main(void)
 	test_flags();
 	test_signature();
 	test_triangle();
+	test_rectangle();
 	test_scanout();
 	if (failures)
 	{

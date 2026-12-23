@@ -129,6 +129,32 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 	attr->z = tri.attr[7];
 }
 
+void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,
+		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr)
+{
+	const uint32_t xh = (uint32_t)setup->xh >> 13, xl = (uint32_t)setup->xl >> 13;
+	const uint32_t yh = (uint32_t)setup->yh, yl = (uint32_t)setup->yl;
+	uint64_t h;
+
+	if (!u || !rdp_upscaler_is_active(u))
+		return;
+
+	/* what it shows, from which texel on, and its size: not where */
+	h = rdp_upscaler_view_signature(view, op, setup->tile);
+	h = rdp_upscaler_hash(h, xl - xh);
+	h = rdp_upscaler_hash(h, yl - yh);
+	if (attr)
+	{
+		h = rdp_upscaler_hash(h, (uint32_t)attr->s);
+		h = rdp_upscaler_hash(h, (uint32_t)attr->t);
+		h = rdp_upscaler_hash(h, (uint32_t)attr->dsdx);
+		h = rdp_upscaler_hash(h, (uint32_t)attr->dtdx);
+		h = rdp_upscaler_hash(h, (uint32_t)attr->dsde);
+		h = rdp_upscaler_hash(h, (uint32_t)attr->dtde);
+	}
+	rdp_upscaler_rectangle(u, xh, yh, xl, yl, h ? h : 1);
+}
+
 granite_image_t *rdp_upscaler_view_scanout(rdp_upscaler_t *u, rdp_vi_t *vi, granite_device_t *device,
 		unsigned scale, unsigned jitter_phase, bool reset, rdp_upscaler_writers_fn writers_of, void *writers_ctx,
 		rdp_upscaler_targets_t *targets, enum rdp_upscaler_frame *frame)
