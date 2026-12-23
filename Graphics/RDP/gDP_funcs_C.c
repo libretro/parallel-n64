@@ -72,6 +72,7 @@ void GDPLoadBlockC(uint32_t tile, uint32_t ul_s, uint32_t ul_t,
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }

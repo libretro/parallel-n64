@@ -163,6 +163,7 @@ void recomp_dbg_block(int addr);
 #else
     #define assem_debug(...)
     // Cleanup debug copies
+    #undef strcpy /* a macro already with _FORTIFY_SOURCE */
     #define strcpy(...)
 #endif
 #if INV_DEBUG
@@ -393,7 +394,7 @@ static void clear_all_regs(signed char regmap[])
   for (hr=0;hr<HOST_REGS;hr++) regmap[hr]=-1;
 }
 
-static signed char get_reg(signed char regmap[],int r)
+static signed char get_reg(const signed char regmap[],int r)
 {
   int hr;
   for (hr=0;hr<HOST_REGS;hr++) if(!IS_REG_EXCLUDED(hr)&&regmap[hr]==r) return hr;

@@ -619,6 +619,8 @@ void n64video_init(struct n64video_config* _config)
             rdp_cmd_sync[CMD_ID_SET_COLOR_IMAGE] = true;
         case DP_COMPAT_LOW:
             rdp_cmd_sync[CMD_ID_SYNC_FULL] = true;
+        case DP_COMPAT_NUM:
+            break;
     }
     // init internals
     al_key_census = getenv("AL_KEY_CENSUS") != NULL;

@@ -138,7 +138,7 @@ enum { PAK_MAX_SIZE = 5 };
 static size_t l_paks_idx[GAME_CONTROLLERS_COUNT];
 static void* l_paks[GAME_CONTROLLERS_COUNT][PAK_MAX_SIZE];
 static const struct pak_interface* l_ipaks[PAK_MAX_SIZE];
-static size_t l_pak_type_idx[6];
+static size_t l_pak_type_idx[PLUGIN_BIO_PAK + 1];
 
 /* PRNG state - used for Mempaks ID generation */
 struct xoshiro256pp_state l_mpk_idgen;
@@ -908,6 +908,9 @@ m64p_error main_run(void)
     l_pak_type_idx[PLUGIN_NONE] = k;
     l_ipaks[k] = NULL;
 
+    if (!ROM_SETTINGS.biopak) {
+        l_pak_type_idx[PLUGIN_BIO_PAK] = k;
+    }
     if (!ROM_SETTINGS.mempak) {
         l_pak_type_idx[PLUGIN_MEMPAK] = k;
     }

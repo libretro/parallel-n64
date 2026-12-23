@@ -2090,7 +2090,7 @@ void F5Naboo_processVertices(const NabooGen * g, u32 _param, u32 _dmemSrcAddr, u
 	offset = _param >> 5;
 	vtxSrcAddr = _dmemSrcAddr + offset;
 	vtxDstAddr = _SHIFTR(*CAST_DMEM(const u32*, g->dmemSrcAddr + _dstOffset), 16, 16) + offset * 5;
-	if (!(g->X0 | g->Y0 | g->Z0) != 0) {
+	if ((g->X0 | g->Y0 | g->Z0) == 0) {
 		gli_gSPSWVertexAt(CAST_DMEM(const SWVertex*, vtxSrcAddr), (vtxDstAddr - 0x600) / 40, numVtx);
 		return;
 	}

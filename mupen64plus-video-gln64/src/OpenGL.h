@@ -12,6 +12,14 @@ extern "C" {
 
 #include "../../Graphics/RSP/gSP_state.h"
 
+/* An extension of GL that the headers of macOS need not have */
+#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#endif
+#ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
+#endif
+
 #define RS_NONE         0
 #define RS_TRIANGLE     1
 #define RS_RECT         2

@@ -918,7 +918,7 @@ bool _useOnePieceBgCode(u32 address, bool * fbImage)
 	*fbImage = gli_s2dex_use_fb_image(RSP_SegmentToPhysical(pObjScaleBg->imagePtr),
 			pObjScaleBg->imageSiz, pObjScaleBg->imageFmt) != 0;
 
-	if ((config.graphics2D.bgMode == bgOnePiece))
+	if (config.graphics2D.bgMode == bgOnePiece)
 		return true;
 
 	if ((config.generalEmulation.hacks & hack_RE2) != 0)

@@ -535,7 +535,7 @@ void write_dd_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
             track = (dd->regs[DD_ASIC_CUR_TK] & 0x0fff0000) >> 16;
             dd->bm_zone = (get_zone_from_head_track(head, track) - head) + 8*head;
             /* calculate track to track head movement timing */
-            cycles += 4825 * abs(track - old_track);
+            cycles += 4825 * abs((int)track - (int)old_track);
             /* if write seek command, check if the track is writable */
             dd->regs[DD_ASIC_CMD_STATUS] &= ~DD_STATUS_WR_PR_ERR;
             if (dd->bm_write) {
@@ -570,7 +570,7 @@ void write_dd_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
             track = (dd->regs[DD_ASIC_CUR_TK] & 0x0fff0000) >> 16;
             dd->bm_zone = (get_zone_from_head_track(head, track) - head) + 8 * head;
             /* calculate track to track head movement timing */
-            cycles += 4825 * abs(track - old_track);
+            cycles += 4825 * abs((int)track - (int)old_track);
             break;
 
         /* Sleep / Brake */

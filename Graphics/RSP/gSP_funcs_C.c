@@ -23,6 +23,7 @@ void GSPCombineMatricesC(void)
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }
@@ -49,6 +50,7 @@ void GSPClipVertexC(uint32_t v)
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }
@@ -80,6 +82,7 @@ void GSPLookAtC(uint32_t l, uint32_t n)
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }
@@ -111,6 +114,7 @@ void GSPLightC(uint32_t l, int32_t n)
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }
@@ -149,6 +153,7 @@ void GSPLightColorC(uint32_t lightNum, uint32_t packedColor )
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }
@@ -180,6 +185,7 @@ void GSPViewportC(uint32_t v)
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }
@@ -206,6 +212,7 @@ void GSPForceMatrixC(uint32_t mptr)
          break;
       case GFX_ANGRYLION:
       case GFX_PARALLEL:
+      case GFX_GLIDEN64:
          /* Stub, not HLE */
          break;
    }

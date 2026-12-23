@@ -350,7 +350,8 @@ else ifneq (,$(findstring osx,$(platform)))
    PLATFORM_EXT := unix
    PLATCFLAGS += -DHAVE_POSIX_MEMALIGN
 
-	COREFLAGS += -DOS_MAC_OS_X -stdlib=libc++
+	COREFLAGS += -DOS_MAC_OS_X
+	CXXFLAGS  += -stdlib=libc++
 
    # Target Dynarec
    ifeq ($(ARCH), $(filter $(ARCH), ppc))
@@ -371,7 +372,11 @@ else ifneq (,$(findstring osx,$(platform)))
    endif
 
    ifeq ($(CROSS_COMPILE),1)
+		LIBRETRO_APPLE_TARGET := $(LIBRETRO_APPLE_PLATFORM)
 		ifneq (,$(findstring arm,$(LIBRETRO_APPLE_PLATFORM)))
+			# (a version in the target wins over MINVERSION: arm64 objects
+			# were built for 10.15, which no such Mac runs)
+			LIBRETRO_APPLE_TARGET := $(firstword $(subst -apple-macos, ,$(LIBRETRO_APPLE_PLATFORM)))-apple-macos
 			CFLAGS +=   -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
 			CPPFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
 			CXXFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS -D__NEON_OPT
@@ -381,7 +386,7 @@ else ifneq (,$(findstring osx,$(platform)))
 			WITH_DYNAREC = aarch64
 		endif
 
-		TARGET_RULE   = -target $(LIBRETRO_APPLE_PLATFORM) -isysroot $(LIBRETRO_APPLE_ISYSROOT)
+		TARGET_RULE   = -target $(LIBRETRO_APPLE_TARGET) -isysroot $(LIBRETRO_APPLE_ISYSROOT)
 		CFLAGS   += $(TARGET_RULE)
 		CPPFLAGS += $(TARGET_RULE)
 		CXXFLAGS += $(TARGET_RULE)
