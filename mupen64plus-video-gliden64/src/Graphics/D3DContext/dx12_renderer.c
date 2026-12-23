@@ -188,6 +188,7 @@ typedef struct d12_image
    uint8_t  live, attached;
    int      filter_mag, filter_min, filter_mip, wrap_s, wrap_t;
    float    max_lod, aniso;
+   unsigned writer;      /* the image of who wrote its pixels, once drawn into so */
 } d12_image;
 
 typedef struct d12_fbo
@@ -302,8 +303,21 @@ typedef struct d12_state
    unsigned rect : 1, lines : 1;
    unsigned rt : 2, has_depth : 1, multisampled : 1;
    unsigned bias : 4;
-   unsigned padding : 28;
+   unsigned writer : 1;    /* with who wrote each pixel as the second colour */
+   unsigned padding : 27;
 } d12_state;
+
+/* the push block: the shaders' own, and what a draw says of its writer
+ * (VKR_PUSH_WRITER_BYTES) */
+typedef struct d12_push
+{
+   vkr_push draw;
+   float    writer[4];
+} d12_push;
+
+/* the motion pass's shaders and pipeline states: by the primitives'
+ * outlines; by those that are solid; and by who wrote each pixel */
+enum { D12_MOTION_OUTLINES = 0, D12_MOTION_SOLID, D12_MOTION_WRITER, D12_MOTION_COUNT };
 
 struct vkr_renderer
 {
@@ -362,9 +376,14 @@ struct vkr_renderer
    ID3D12PipelineState *quad_pso[DXQ_COUNT][D12_RT_COUNT][2][2][4];
    /* a frontend's temporal upscaler: the motion pass's shaders, and its
     * pipeline states by depth test (bit 0) and depth write (bit 1) */
-   d12_code upscaler_vs, upscaler_fs;
-   ID3D12PipelineState *upscaler_pso[4];
+   d12_code upscaler_vs[D12_MOTION_COUNT], upscaler_fs[D12_MOTION_COUNT];
+   ID3D12PipelineState *upscaler_pso[D12_MOTION_COUNT][4];
    int       upscaler_ready;
+   /* who wrote each pixel, kept while an upscaler takes the frames: the
+    * pass that goes by it can be drawn; it is kept; its pipelines are made;
+    * the draw's name */
+   int       writers_ready, writers, writers_made;
+   unsigned  writer_name;
    struct retro_hw_upscaler_inputs upscaler_inputs;
    IUnknown *library;        /* ID3D12PipelineLibrary; NULL: none */
    void     *library_blob;   /* what it was made from, kept for it */
@@ -436,9 +455,11 @@ struct vkr_renderer
    /* the draw's targets, for its pipeline's key */
    unsigned target_rt, target_depth, target_ms;
    const d12_tex *target_color_tex, *target_depth_tex;
+   d12_tex *target_writer;
 
    /* what the list has: set again when it changed or the list is new */
    int dirty_targets, dirty_vp;
+   uint32_t set_writer;
    uint32_t set_rtv, set_dsv;        /* slots; the read-only view is slot | 0x80000000 */
    uint32_t set_uav[2];
    uint32_t set_srv[D12_UNITS];
@@ -454,7 +475,7 @@ struct vkr_renderer
    int set_ib;
    int set_flip;
    uint32_t set_values, set_push;
-   vkr_push push;          /* what the push block has, as last written */
+   d12_push push;          /* what the push block has, as last written */
    int push_valid;
    uint32_t push_offset;
    uint64_t vb_at, ib_at;  /* positions in the vertex ring */
@@ -476,6 +497,7 @@ static DXGI_FORMAT dxgi_format(int fmt, int view)
       case VKR_FMT_L8:
       case VKR_FMT_I8:
       case VKR_FMT_R8:       return DXGI_FORMAT_R8_UNORM;
+      case VKR_FMT_RG8:
       case VKR_FMT_LA8:      return DXGI_FORMAT_R8G8_UNORM;
       case VKR_FMT_RGBA4:
       case VKR_FMT_ARGB4444: return DXGI_FORMAT_B4G4R4A4_UNORM;
@@ -521,7 +543,7 @@ static unsigned texel_bytes(int fmt)
    {
       case VKR_FMT_R8: case VKR_FMT_L8: case VKR_FMT_I8: return 1;
       case VKR_FMT_RGBA4: case VKR_FMT_RGB5A1: case VKR_FMT_R16F: case VKR_FMT_R16UI:
-      case VKR_FMT_LA8: case VKR_FMT_RGB565: case VKR_FMT_ARGB1555: case VKR_FMT_ARGB4444: return 2;
+      case VKR_FMT_RG8: case VKR_FMT_LA8: case VKR_FMT_RGB565: case VKR_FMT_ARGB1555: case VKR_FMT_ARGB4444: return 2;
       default: break;
    }
    return 4;
@@ -544,7 +566,7 @@ static void convert_rgb5a1(const uint8_t *src, uint8_t *dst, size_t n)
 
 static int color_attachable(int fmt)
 {
-   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8 || fmt == D12_FMT_MOTION;
+   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8 || fmt == VKR_FMT_RG8 || fmt == D12_FMT_MOTION;
 }
 
 static unsigned rt_kind(int fmt)
@@ -625,7 +647,7 @@ static ID3D12DescriptorHeap *make_descriptor_heap(vkr_renderer *r, D3D12_DESCRIP
 static void forget_bindings(vkr_renderer *r)
 {
    r->dirty_targets = r->dirty_vp = 1;
-   r->set_rtv = r->set_dsv = 0;
+   r->set_rtv = r->set_dsv = r->set_writer = 0;
    r->set_uav[0] = r->set_uav[1] = 0;
    memset(r->set_srv, 0, sizeof(r->set_srv));
    memset(r->set_smp, 0xff, sizeof(r->set_smp));
@@ -1336,6 +1358,12 @@ void vkr_texture_delete(vkr_renderer *r, unsigned h)
    }
    i->live = 0;
    r->image_free[r->n_image_free++] = h;
+   if (i->writer)
+   {
+      const unsigned writer = i->writer;
+      i->writer = 0;
+      vkr_texture_delete(r, writer);
+   }
    for (u = 0; u < VKR_BIND_COUNT; u++)
       if (r->bound[u] == h)
          r->bound[u] = 0;
@@ -1711,34 +1739,42 @@ static int samples_depth_attachment(const vkr_renderer *r)
 }
 
 /* @color and/or @depth as the list's targets, in the states to draw into
- * them; what the next pipeline is keyed by */
-static void set_targets(vkr_renderer *r, d12_tex *color, d12_tex *depth, int depth_ro)
+ * them, with @writer beside the colour where who writes its pixels is kept;
+ * what the next pipeline is keyed by */
+static void set_targets(vkr_renderer *r, d12_tex *color, d12_tex *writer, d12_tex *depth, int depth_ro)
 {
    const uint32_t rtv = color ? color->slot : 0;
+   const uint32_t wtv = writer ? writer->slot : 0;
    const uint32_t dsv = depth ? depth->slot | (depth_ro ? 0x80000000u : 0) : 0;
    if (color)
       want_state(r, color, D3D12_RESOURCE_STATE_RENDER_TARGET);
+   if (writer)
+      want_state(r, writer, D3D12_RESOURCE_STATE_RENDER_TARGET);
    if (depth)
       want_state(r, depth, depth_ro
             ? (D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
             : D3D12_RESOURCE_STATE_DEPTH_WRITE);
-   if (r->dirty_targets || rtv != r->set_rtv || dsv != r->set_dsv)
+   if (r->dirty_targets || rtv != r->set_rtv || wtv != r->set_writer || dsv != r->set_dsv)
    {
-      D3D12_CPU_DESCRIPTOR_HANDLE rh, dh;
-      rh.ptr = dh.ptr = 0;
+      D3D12_CPU_DESCRIPTOR_HANDLE rh[2], dh;
+      rh[0].ptr = rh[1].ptr = dh.ptr = 0;
       if (color)
-         rh = RTV_CPU(r, color->slot);
+         rh[0] = RTV_CPU(r, color->slot);
+      if (writer)
+         rh[1] = RTV_CPU(r, writer->slot);
       if (depth)
          dh = DSV_CPU(r, depth->slot, depth_ro);
-      ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, color ? 1 : 0, color ? &rh : NULL, FALSE,
+      ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, writer ? 2 : color ? 1 : 0, color ? rh : NULL, FALSE,
             depth ? &dh : NULL);
       r->set_rtv = rtv;
+      r->set_writer = wtv;
       r->set_dsv = dsv;
       r->dirty_targets = 0;
       r->dirty_vp = 1;
    }
    r->target_color_tex = color;
    r->target_depth_tex = depth_ro ? NULL : depth;
+   r->target_writer = writer;
    r->target_rt = color ? rt_kind(color->fmt) : D12_RT_NONE;
    r->target_depth = depth != NULL;
    r->target_ms = (color ? color->samples : depth ? depth->samples : 1) > 1;
@@ -1861,6 +1897,7 @@ static uint64_t state_key(vkr_renderer *r, int rect, int lines)
    s.has_depth = r->target_depth ? 1 : 0;
    s.multisampled = r->target_ms ? 1 : 0;
    s.bias = s.has_depth && !lines ? bias_index(r) : 0;
+   s.writer = r->target_writer ? 1 : 0;
    memcpy(&k, &s, sizeof(s) < sizeof(k) ? sizeof(s) : sizeof(k));
    return k;
 }
@@ -2025,6 +2062,22 @@ static ID3D12PipelineState *build_pipeline(vkr_renderer *r, const d12_code *vs, 
    {
       d.NumRenderTargets = 1;
       d.RTVFormats[0] = rt_format(s.rt);
+   }
+   if (s.writer)
+   {
+      /* the name, or by the shader's alpha of one or none the one there */
+      D3D12_RENDER_TARGET_BLEND_DESC *b = &d.BlendState.RenderTarget[1];
+      d.BlendState.IndependentBlendEnable = TRUE;
+      b->BlendEnable = TRUE;
+      b->SrcBlend = D3D12_BLEND_SRC_ALPHA;
+      b->DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+      b->BlendOp = b->BlendOpAlpha = D3D12_BLEND_OP_ADD;
+      b->SrcBlendAlpha = D3D12_BLEND_ONE;
+      b->DestBlendAlpha = D3D12_BLEND_ZERO;
+      b->LogicOp = D3D12_LOGIC_OP_NOOP;
+      b->RenderTargetWriteMask = 3;
+      d.NumRenderTargets = 2;
+      d.RTVFormats[1] = dxgi_format(VKR_FMT_RG8, 2);
    }
    d.DSVFormat = s.has_depth ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
    d.SampleDesc.Count = s.multisampled ? (UINT)r->cfg.msaa : 1;
@@ -2270,11 +2323,27 @@ static ID3D12PipelineState *pipeline_for_draw(vkr_renderer *r, int rect, int lin
 
 /* ---- drawing ---- */
 
+/* The image beside colour image @i that has who wrote its pixels, made with
+ * its first draw as the frame buffer itself is; NULL where none is kept */
+static d12_tex *writer_image(vkr_renderer *r, d12_image *i)
+{
+   d12_image *w;
+   if (!r->writers || i->t.samples != 1 || i->t.levels != 1 || !color_attachable(i->t.fmt))
+      return NULL;
+   if (!i->writer && !(i->writer = vkr_texture_new(r)))
+      return NULL;
+   w = &r->images[i->writer];
+   if (!w->t.res || w->t.w != i->t.w || w->t.h != i->t.h)
+      vkr_texture_init(r, i->writer, VKR_FMT_RG8, 1, i->t.w, i->t.h, 0, 1, NULL, 0);
+   return w->t.res ? &w->t : NULL;
+}
+
 /* The targets the draw framebuffer gives, and what a key takes of them.
  * 0 when there are none. */
 static int targets_pick(vkr_renderer *r, d12_tex **color, d12_tex **depth)
 {
    d12_tex *c = NULL, *d = NULL;
+   r->target_writer = NULL;
    if (!r->draw_fbo)
    {
       if (!window_image(r, r->f))
@@ -2292,6 +2361,8 @@ static int targets_pick(vkr_renderer *r, d12_tex **color, d12_tex **depth)
          d = NULL;
       if (!c && !d)
          return 0;
+      if (c)
+         r->target_writer = writer_image(r, &r->images[o->color]);
    }
    *color = c;
    *depth = d;
@@ -2419,7 +2490,7 @@ static void set_pipeline(vkr_renderer *r, ID3D12PipelineState *pso)
 }
 
 /* the push block, written to the ring when it changed */
-static void write_push(vkr_renderer *r, const vkr_push *p)
+static void write_push(vkr_renderer *r, const d12_push *p)
 {
    if (!r->push_valid || memcmp(p, &r->push, sizeof(*p)))
    {
@@ -2463,7 +2534,7 @@ static int draw_setup(vkr_renderer *r, int rect, int topology, int indexed)
    vkr_program *p = r->current;
    ID3D12PipelineState *pso;
    d12_tex *color = NULL, *depth = NULL, *z = NULL, *dz = NULL;
-   vkr_push push;
+   d12_push push;
    UINT stride;
    int generic = 0;
 
@@ -2486,17 +2557,28 @@ static int draw_setup(vkr_renderer *r, int rect, int topology, int indexed)
    memset(&push, 0, sizeof(push));
    if (generic)
    {
-      memcpy(push.ops, p->desc.ops, sizeof(push.ops));
-      push.flags = p->desc.flags;
+      memcpy(push.draw.ops, p->desc.ops, sizeof(push.draw.ops));
+      push.draw.flags = p->desc.flags;
    }
    if (p->is_special || p->is_client)
-      memcpy(push.special, p->special, sizeof(push.special));
-   push.clip_enable = r->clip;
+      memcpy(push.draw.special, p->special, sizeof(push.draw.special));
+   push.draw.clip_enable = r->clip;
    if (!rect && r->draw_fbo != 0)
    {
       /* in clip space: twice the pixels over the viewport's */
-      push.jitter[0] = r->vp[2] > 0.f ? 2.f * r->jitter[0] / r->vp[2] : 0.f;
-      push.jitter[1] = r->vp[3] > 0.f ? 2.f * r->jitter[1] / r->vp[3] : 0.f;
+      push.draw.jitter[0] = r->vp[2] > 0.f ? 2.f * r->jitter[0] / r->vp[2] : 0.f;
+      push.draw.jitter[1] = r->vp[3] > 0.f ? 2.f * r->jitter[1] / r->vp[3] : 0.f;
+   }
+   if (r->target_writer)
+   {
+      /* a translucent draw is a pixel's writer where it is most of what is
+       * seen there; one that adds to it or writes no colour, never */
+      const int blended = r->enable[VKR_CAP_BLEND] && !(r->blend_src == VKR_BLEND_ONE && r->blend_dst == VKR_BLEND_ZERO);
+      const int over = blended && r->blend_src == VKR_BLEND_SRC_ALPHA && r->blend_dst == VKR_BLEND_INV_SRC_ALPHA;
+      push.writer[0] = (float)(r->writer_name & 0xffu) / 255.f;
+      push.writer[1] = (float)((r->writer_name >> 8) & 0xffu) / 255.f;
+      push.writer[2] = blended || r->no_rgb ? 0.f : 1.f;
+      push.writer[3] = over && !r->no_rgb ? 1.f : 0.f;
    }
    {
       /* The uniforms first, as the ring may have to wait for the GPU, and
@@ -2513,7 +2595,7 @@ static int draw_setup(vkr_renderer *r, int rect, int topology, int indexed)
       } while (stamp != r->stamp);
    }
 
-   set_targets(r, color, depth, depth && r->depth_ro);
+   set_targets(r, color, r->target_writer, depth, depth && r->depth_ro);
    if (r->cfg.n64_depth_compare)
       set_storage(r, &z, &dz);
    if (r->dirty_vp)
@@ -2628,9 +2710,25 @@ void vkr_draw_line(vkr_renderer *r, unsigned vertices, float width)
    ID3D12GraphicsCommandList_DrawInstanced(r->list, vertices, 1, 0, 0);
 }
 
-/* (not kept here: the motion pass goes by the outlines) */
-int  vkr_writers(vkr_renderer *r, int on) { (void)r; (void)on; return 0; }
-void vkr_writer(vkr_renderer *r, unsigned name) { (void)r; (void)name; }
+void vkr_writer(vkr_renderer *r, unsigned name)
+{
+   r->writer_name = name;
+}
+
+static void prewarm_writers(vkr_renderer *r);
+
+int vkr_writers(vkr_renderer *r, int on)
+{
+   on = on && r->writers_ready;
+   if (r->writers == on)
+      return on;
+   if (on && !r->writers_made)
+      prewarm_writers(r);
+   r->writers = on;
+   r->writer_name = 0;
+   r->dirty_targets = 1;
+   return on;
+}
 
 void vkr_jitter(vkr_renderer *r, float x, float y)
 {
@@ -2814,6 +2912,17 @@ static void quad_source(vkr_renderer *r, d12_tex *t, int unit, uint16_t sampler)
    set_unit(r, (unsigned)unit - VKR_BIND_TEX0, t->slot, sampler);
 }
 
+/* Nobody wrote what is cleared of the colour image @h: all of it, or @rect */
+static void clear_writer(vkr_renderer *r, unsigned h, const D3D12_RECT *rect)
+{
+   static const float nobody[4] = { 0.f, 0.f, 0.f, 0.f };
+   d12_tex *w = r->writers && r->images[h].writer ? &r->images[r->images[h].writer].t : NULL;
+   if (!w || !w->res)
+      return;
+   want_state(r, w, D3D12_RESOURCE_STATE_RENDER_TARGET);
+   ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, RTV_CPU(r, w->slot), nobody, rect ? 1 : 0, rect);
+}
+
 void vkr_clear_color(vkr_renderer *r, float cr, float g, float b, float a)
 {
    float c[4];
@@ -2831,6 +2940,8 @@ void vkr_clear_color(vkr_renderer *r, float cr, float g, float b, float a)
    {
       want_state(r, t, D3D12_RESOURCE_STATE_RENDER_TARGET);
       ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, RTV_CPU(r, t->slot), c, 0, NULL);
+      if (r->draw_fbo)
+         clear_writer(r, r->fbos[r->draw_fbo].color, NULL);
    }
 }
 
@@ -2892,6 +3003,7 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
       {
          want_state(r, c, D3D12_RESOURCE_STATE_RENDER_TARGET);
          ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, RTV_CPU(r, c->slot), rgba, 1, &rect);
+         clear_writer(r, o->color, &rect);
       }
       if (d)
       {
@@ -2911,7 +3023,7 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
       a[2] = rgba[2];
       a[3] = rgba[3];
       a[4] = 0.f;
-      set_targets(r, c, d, 0);
+      set_targets(r, c, NULL, d, 0);
       quad(r, w, h, (float)x0, (float)y0, (float)x1, (float)y1, z, a, DXQ_FS_CLEAR,
             (unsigned)((r->no_rgb ? 1 : 0) | (r->no_alpha ? 2 : 0)));
       r->dirty_targets = 1;
@@ -2990,7 +3102,7 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
          return 0;
       tw = dst->w;
       th = dst->h;
-      set_targets(r, dst, NULL, 0);
+      set_targets(r, dst, NULL, NULL, 0);
       r->dirty_targets = 1;
       if (src->samples > 1)
       {
@@ -3032,7 +3144,7 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
          return 1;
       if (!quad_reserve(r))
          return color;
-      set_targets(r, NULL, dst, 0);
+      set_targets(r, NULL, NULL, dst, 0);
       r->dirty_targets = 1;
       if (src->samples > 1)
       {
@@ -3407,41 +3519,47 @@ void vkr_set_window(vkr_renderer *r, unsigned w, unsigned h)
 
 /* ---- a frontend's temporal upscaler ---- */
 
-/* At load: the motion pass's shaders and its four pipeline states, with
- * the rest. Zero when the device makes none of them: the frames then go
- * as without an upscaler. */
-int vkr_upscaler_init(vkr_renderer *r)
+/* One of the motion pass's kinds: its two shaders, and its four pipeline
+ * states, a depth state each (test, write). Zero when the device does not
+ * make them. */
+static int upscaler_pipelines(vkr_renderer *r, int kind)
 {
    static const DXGI_FORMAT plane = DXGI_FORMAT_R32G32B32_FLOAT;
+   static const int shaders[D12_MOTION_COUNT][2] = {
+      { DXQ_MOTION_VS, DXQ_MOTION_FS }, { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS },
+      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS }
+   };
+   d12_code *vs = &r->upscaler_vs[kind], *fs = &r->upscaler_fs[kind];
    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
-   D3D12_INPUT_ELEMENT_DESC e[8];
+   D3D12_INPUT_ELEMENT_DESC e[9];
+   const UINT elements = kind == D12_MOTION_OUTLINES ? 8 : 9; /* the primitives' names too */
    const uint32_t *w;
    unsigned count = 0, i, k;
    uint64_t shape;
 
-   if (r->upscaler_ready)
-      return 1;
-   w = dxq_write_motion(&r->spv, 0, &count);
-   if (!code_make(r, r->scratch, &r->blob, w, count, &r->upscaler_vs))
+   w = dxq_write_motion(&r->spv, shaders[kind][0], &count);
+   if (!code_make(r, r->scratch, &r->blob, w, count, vs))
       return 0;
-   w = dxq_write_motion(&r->spv, 1, &count);
-   if (!code_make(r, r->scratch, &r->blob, w, count, &r->upscaler_fs))
+   w = dxq_write_motion(&r->spv, shaders[kind][1], &count);
+   if (!code_make(r, r->scratch, &r->blob, w, count, fs))
       return 0;
 
    input_element(&e[0], 0, plane, offsetof(rdp_upscaler_vertex_t, x));
    input_element(&e[1], 1, DXGI_FORMAT_R32G32_FLOAT, offsetof(rdp_upscaler_vertex_t, motion_x));
    for (k = 0; k < 6; k++)
       input_element(&e[2 + k], 2 + k, plane, (unsigned)(offsetof(rdp_upscaler_vertex_t, plane) + k * 3 * sizeof(float)));
-   shape = hash_bytes(0, e, sizeof(e));
+   input_element(&e[8], 8, DXGI_FORMAT_R32G32_FLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
+   /* (by its number: a layout's names are pointers) */
+   shape = elements;
 
    for (i = 0; i < 4; i++)
    {
       memset(&d, 0, sizeof(d));
       d.pRootSignature = r->root;
-      d.VS.pShaderBytecode = r->upscaler_vs.data;
-      d.VS.BytecodeLength = r->upscaler_vs.size;
-      d.PS.pShaderBytecode = r->upscaler_fs.data;
-      d.PS.BytecodeLength = r->upscaler_fs.size;
+      d.VS.pShaderBytecode = vs->data;
+      d.VS.BytecodeLength = vs->size;
+      d.PS.pShaderBytecode = fs->data;
+      d.PS.BytecodeLength = fs->size;
       d.BlendState.IndependentBlendEnable = TRUE;
       d.BlendState.RenderTarget[0].RenderTargetWriteMask = 0xf;
       d.BlendState.RenderTarget[1].RenderTargetWriteMask = 0xf;
@@ -3457,7 +3575,7 @@ int vkr_upscaler_init(vkr_renderer *r)
       d.DepthStencilState.DepthWriteMask = (i & 2) ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
       d.DepthStencilState.DepthFunc = (i & 1) ? D3D12_COMPARISON_FUNC_LESS_EQUAL : D3D12_COMPARISON_FUNC_ALWAYS;
       d.InputLayout.pInputElementDescs = e;
-      d.InputLayout.NumElements = 8;
+      d.InputLayout.NumElements = elements;
       d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
       d.NumRenderTargets = 2;
       d.RTVFormats[0] = dxgi_format(D12_FMT_MOTION, 2);
@@ -3465,12 +3583,25 @@ int vkr_upscaler_init(vkr_renderer *r)
       d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
       d.SampleDesc.Count = 1;
       /* (no client's key names one: a state's top bits are its program's) */
-      r->upscaler_pso[i] = described_pipeline(r, &d, &r->upscaler_vs, &r->upscaler_fs, ~(uint64_t)i, shape);
-      if (!r->upscaler_pso[i])
+      r->upscaler_pso[kind][i] = described_pipeline(r, &d, vs, fs, ~(uint64_t)i, shape);
+      if (!r->upscaler_pso[kind][i])
          return 0;
    }
-   r->upscaler_ready = 1;
    return 1;
+}
+
+/* At load: the motion pass's shaders and pipeline states, with the rest.
+ * Zero when the device makes none of them: the frames then go as without
+ * an upscaler. Without those that go by who wrote each pixel the pass goes
+ * by the outlines. */
+int vkr_upscaler_init(vkr_renderer *r)
+{
+   if (r->upscaler_ready)
+      return 1;
+   r->upscaler_ready = upscaler_pipelines(r, D12_MOTION_OUTLINES);
+   r->writers_ready = r->upscaler_ready && r->cfg.writers && upscaler_pipelines(r, D12_MOTION_SOLID)
+      && upscaler_pipelines(r, D12_MOTION_WRITER);
+   return r->upscaler_ready;
 }
 
 /* The frame's three images, of the window's size: made the first time a
@@ -3504,6 +3635,51 @@ static int upscaler_images(vkr_renderer *r, d12_tex *t, unsigned w, unsigned h)
    return 1;
 }
 
+typedef struct d12_motion_draws
+{
+   int      kind;               /* D12_MOTION_*: its pipeline states */
+   uint32_t push_at;
+   /* of the translucent draws: left out, or the only ones; and said to be so */
+   int      skip_translucent, only_translucent, tell_translucent;
+} d12_motion_draws;
+
+static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d12_motion_draws *how)
+{
+   unsigned i;
+   int bound = -1, sent = -1;
+   for (i = 0; i < u->num_draws; i++)
+   {
+      const rdp_upscaler_draw_t *d = &u->draws[i];
+      const int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0) | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
+      const int is_translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) != 0;
+      const int translucent = is_translucent && how->tell_translucent;
+      if (is_translucent ? how->skip_translucent : how->only_translucent)
+         continue;
+      if (which != bound)
+      {
+         ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[how->kind][which]);
+         bound = which;
+      }
+      if (translucent != sent)
+      {
+         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(r->list, D12_ROOT_PUSH,
+               r->cb.va + how->push_at + (uint32_t)translucent * D12_PUSH_BYTES);
+         sent = translucent;
+      }
+      ID3D12GraphicsCommandList_DrawInstanced(r->list, d->count, 1, d->first, 0);
+   }
+}
+
+/* Who wrote the pixels of the framebuffer shown; NULL where that is not kept */
+static d12_tex *upscaler_names(vkr_renderer *r, const vkr_upscaler_frame *u)
+{
+   d12_tex *w;
+   if (!r->writers || !u->shown || u->shown >= D12_MAX_IMAGES || !r->images[u->shown].writer)
+      return NULL;
+   w = &r->images[r->images[u->shown].writer].t;
+   return w->res ? w : NULL;
+}
+
 /* Draws what the frame's triangles were to the frame's motion vectors,
  * translucency mask and depth: one pass, each image cleared in it and
  * left in the state it was drawn in, which is the state the frontend is
@@ -3517,7 +3693,8 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    dxq_motion_push *push;
    uint32_t push_at = 0;
    uint64_t vertices_at = 0;
-   int bound = -1, sent = -1;
+   d12_motion_draws how;
+   d12_tex *names;
    const unsigned w = r->f->w, h = r->f->h;
    unsigned i;
 
@@ -3562,9 +3739,14 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
             memcpy(dst[i].plane, src->plane, sizeof(dst[i].plane));
          else
             memset(dst[i].plane, 0, sizeof(dst[i].plane));
+         dst[i].writer_low = src->writer_low;
+         dst[i].writer_high = src->writer_high;
       }
    }
 
+   names = upscaler_names(r, u);
+   if (names)
+      want_state(r, names, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
    want_state(r, &t[D12_UP_MOTION], D3D12_RESOURCE_STATE_RENDER_TARGET);
    want_state(r, &t[D12_UP_MASK], D3D12_RESOURCE_STATE_RENDER_TARGET);
    want_state(r, &t[D12_UP_DEPTH], D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -3593,23 +3775,31 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
       set_flip(r, 0);
       set_topology(r, VKR_TOPO_TRIANGLES);
       set_vertices(r, vertices_at, sizeof(rdp_upscaler_vertex_t), 0);
-      for (i = 0; i < u->num_draws; i++)
+      memset(&how, 0, sizeof(how));
+      how.push_at = push_at;
+      if (!names)
       {
-         const rdp_upscaler_draw_t *d = &u->draws[i];
-         const int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0) | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
-         const int translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) ? 1 : 0;
-         if (which != bound)
-         {
-            ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[which]);
-            bound = which;
-         }
-         if (translucent != sent)
-         {
-            ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(r->list, D12_ROOT_PUSH,
-                  r->cb.va + push_at + (uint32_t)translucent * D12_PUSH_BYTES);
-            sent = translucent;
-         }
-         ID3D12GraphicsCommandList_DrawInstanced(r->list, d->count, 1, d->first, 0);
+         how.kind = D12_MOTION_OUTLINES;
+         how.tell_translucent = 1;
+         upscaler_draw(r, u, &how);
+      }
+      else
+      {
+         /* An outline is more than what was drawn of it (vk_renderer.c):
+          * first what is solid, by outline, for what is behind the pixels
+          * of those that write no depth; then each primitive on the pixels
+          * it wrote; and the translucent ones over that, where they came
+          * after the pixel's writer. */
+         set_unit(r, 0, names->slot, r->point_clamp);
+         how.kind = D12_MOTION_SOLID;
+         how.skip_translucent = 1;
+         upscaler_draw(r, u, &how);
+         how.kind = D12_MOTION_WRITER;
+         how.skip_translucent = 0;
+         upscaler_draw(r, u, &how);
+         how.only_translucent = 1;
+         how.tell_translucent = 1;
+         upscaler_draw(r, u, &how);
       }
    }
    r->geo.hold = D12_NO_HOLD;
@@ -3911,7 +4101,7 @@ static int fixed_shaders(vkr_renderer *r, uint32_t prog, uint64_t key, const d12
    d12_state s;
    memset(&s, 0, sizeof(s));
    memcpy(&s, &key, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
-   if (s.bias || s.rt >= D12_RT_COUNT || (s.multisampled && r->cfg.msaa <= 1))
+   if (s.bias || s.rt >= D12_RT_COUNT || (s.multisampled && r->cfg.msaa <= 1) || (s.writer && !r->cfg.writers))
       return 0;
    if (prog == 0)
    {
@@ -3932,10 +4122,10 @@ static int fixed_shaders(vkr_renderer *r, uint32_t prog, uint64_t key, const d12
  * with them compiles or waits: for the states vk_renderer.c builds them
  * for (each blend pair _setBlendMode and _legacySetBlendMode can set,
  * with and without the depth test and the depth clamp, into the main
- * frame buffer's targets and the window), and for every state an earlier
- * session drew with (@states, @n_states of them, from the cache). The
- * first session builds them; later ones load them from the library. */
-static void prewarm(vkr_renderer *r, const uint8_t *states, unsigned n_states)
+ * frame buffer's targets and the window), and, by prewarm, for every state
+ * an earlier session drew with. The first session builds them; later ones
+ * load them from the library. */
+static void prewarm_targets(vkr_renderer *r)
 {
    static const unsigned char pairs[20][2] = {
       { VKR_BLEND_ONE, VKR_BLEND_ZERO }, { VKR_BLEND_ONE, VKR_BLEND_ONE },
@@ -3957,16 +4147,8 @@ static void prewarm(vkr_renderer *r, const uint8_t *states, unsigned n_states)
    };
    unsigned target, p, clampf, shape, i, z;
 
-   for (i = 0; i < n_states; i++)
-   {
-      d12_cache_state c;
-      const d12_code *vs, *fs;
-      memcpy(&c, states + (size_t)i * sizeof(c), sizeof(c));
-      if (fixed_shaders(r, c.prog, c.key, &vs, &fs))
-         prewarm_one(r, c.prog, vs, fs, c.key);
-   }
    /* tools/ci: none but those drawn with, where the driver keeps megabytes for each */
-   for (target = 0; target < (getenv("GLIDEN64_D3D12_NO_PREWARM") ? 0u : r->cfg.msaa > 1 ? 4u : 2u); target++)
+   for (target = 0; target < (getenv("GLIDEN64_D3D12_NO_PREWARM") ? 0u : r->cfg.msaa > 1 && !r->target_writer ? 4u : 2u); target++)
    {
       r->target_rt = D12_RT_RGBA8;
       r->target_depth = target & 1;
@@ -4004,6 +4186,85 @@ static void prewarm(vkr_renderer *r, const uint8_t *states, unsigned n_states)
    rdp_worker_wait(r->worker, jobs_done, r);
 }
 
+/* prewarm_targets, and before them the states of the cache: @states */
+static void prewarm(vkr_renderer *r, const uint8_t *states, unsigned n_states)
+{
+   unsigned i;
+
+   for (i = 0; i < n_states; i++)
+   {
+      d12_cache_state c;
+      const d12_code *vs, *fs;
+      memcpy(&c, states + (size_t)i * sizeof(c), sizeof(c));
+      if (fixed_shaders(r, c.prog, c.key, &vs, &fs))
+         prewarm_one(r, c.prog, vs, fs, c.key);
+   }
+   prewarm_targets(r);
+}
+
+/* The same for the targets with who wrote each pixel beside the colour:
+ * when a frontend's upscaler first asks for them, the window being made
+ * again then too. And the states drawn with so far, which are drawn with
+ * again. What the draws have set stays. */
+static void prewarm_writers(vkr_renderer *r)
+{
+   d12_tex beside;
+   int enable[sizeof(r->enable) / sizeof(r->enable[0])];
+   const int clamped = r->depth_clamp, src = r->blend_src, dst = r->blend_dst;
+   const int src_a = r->blend_src_a, dst_a = r->blend_dst_a;
+   const int no_rgb = r->no_rgb, no_alpha = r->no_alpha;
+   const int writes = r->depth_write_on, cmp = r->depth_cmp, read_only = r->depth_ro;
+   unsigned i;
+
+   for (i = 0; i < D12_MAX_PIPELINES; i++)
+   {
+      const d12_pipe *e = &r->pipes[i];
+      const d12_code *vs, *fs;
+      d12_state s;
+      uint64_t key = 0;
+      unsigned biased;
+      if (!e->used)
+         continue;
+      memset(&s, 0, sizeof(s));
+      memcpy(&s, &e->key, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+      if (s.writer || s.multisampled || (s.rt != D12_RT_RGBA8 && s.rt != D12_RT_R8))
+         continue;
+      s.writer = 1;
+      /* (a bias's place in the list is this session's, as the key is) */
+      biased = s.bias;
+      s.bias = 0;
+      memcpy(&key, &s, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+      if (!fixed_shaders(r, e->prog, key, &vs, &fs))
+         continue;
+      s.bias = biased;
+      memcpy(&key, &s, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+      prewarm_one(r, e->prog, vs, fs, key);
+   }
+
+   /* as they are at load */
+   memcpy(enable, r->enable, sizeof(enable));
+   memset(r->enable, 0, sizeof(r->enable));
+   r->no_rgb = r->no_alpha = r->depth_ro = 0;
+   r->depth_write_on = 1;
+   r->depth_cmp = VKR_CMP_LEQUAL;
+   memset(&beside, 0, sizeof(beside));
+   r->target_writer = &beside; /* (for the keys: that there is one) */
+   prewarm_targets(r);
+   r->target_writer = NULL;
+   memcpy(r->enable, enable, sizeof(enable));
+   r->depth_clamp = clamped;
+   r->blend_src = src;
+   r->blend_dst = dst;
+   r->blend_src_a = src_a;
+   r->blend_dst_a = dst_a;
+   r->no_rgb = no_rgb;
+   r->no_alpha = no_alpha;
+   r->depth_write_on = writes;
+   r->depth_cmp = cmp;
+   r->depth_ro = read_only;
+   r->writers_made = 1;
+}
+
 static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed);
 
 vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d, const vkr_shader_config *cfg,
@@ -4034,7 +4295,6 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
    r->queue = d3d->queue;
    r->v2 = d3d->interface_version >= RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2;
    r->cfg = *cfg;
-   r->cfg.writers = 0;
    r->cfg.interlock = 0;
    r->force_generic = getenv("GLIDEN64_VULKAN") != NULL && strcmp(getenv("GLIDEN64_VULKAN"), "generic") == 0;
    r->strict = getenv("GLIDEN64_VULKAN_STRICT") != NULL;
@@ -4388,10 +4648,13 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       for (k = 0; k < D12_UP_COUNT; k++)
          release(r->upscaler_tex[i][k].res);
    }
-   for (i = 0; i < 4; i++)
-      release(r->upscaler_pso[i]);
-   code_free(&r->upscaler_vs);
-   code_free(&r->upscaler_fs);
+   for (k = 0; k < D12_MOTION_COUNT; k++)
+   {
+      for (i = 0; i < 4; i++)
+         release(r->upscaler_pso[k][i]);
+      code_free(&r->upscaler_vs[k]);
+      code_free(&r->upscaler_fs[k]);
+   }
    for (i = 0; i < r->n_blocks; i++)
       release(r->blocks[i].heap);
    for (k = 0; k < VKR_VS_COUNT; k++)

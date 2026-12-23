@@ -24,8 +24,7 @@ moving  the same seen through a perspective projection, its right edge
 cut     the moving one, and over it a rectangle of the whole frame that alpha
         compare rejects everywhere: nothing of it is seen, and the motion
         vectors must be those of what is. (A sprite's texels cut out by
-        their alpha once had the sprite's motion and depth.) Vulkan alone:
-        the D3D12 backend goes by outlines still.
+        their alpha once had the sprite's motion and depth.)
 
 Every frame from the first one checked must come with all three inputs, of
 the frame's size, which must be the size asked for. GLIDEN64_VULKAN_STRICT
@@ -263,9 +262,8 @@ def main():
             failures += report("%s: motion vectors" % mode, checker(dump, log, "--moving"))
             dump_ms = run(host, core, moving, tmp, "640,480", fb, options=multisampled)[0]
             failures += report("%s: with multisampling" % mode, dumps_differ(dump, dump_ms))
-            if a.vk:
-                dump, log = run(host, core, cut, tmp, "640,480", fb)
-                failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
+            dump, log = run(host, core, cut, tmp, "640,480", fb)
+            failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
 
         if a.d3d12:
             pass

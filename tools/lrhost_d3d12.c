@@ -10,6 +10,7 @@
  * LRHOST_DUMPDIR, LRHOST_DUMP_FROM, LRHOST_DUMP_TO, LRHOST_DUMP_EVERY:
  * frames written as NNNN.raw (RGBA, rows top-down) with NNNN.raw.size, as
  * lrhost_vk writes them, so the two can be compared frame for frame.
+ * LRHOST_INPUT="from-to:id,..." holds RetroPad buttons over ranges of runs.
  * LRHOST_HASHLOG: a hash of each frame. LRHOST_SYSTEM_DIR: the system,
  * save and assets folder.
  *
@@ -527,9 +528,35 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 static void audio_sample_cb(int16_t l, int16_t r) { (void)l; (void)r; }
 static size_t audio_batch_cb(const int16_t *d, size_t n) { (void)d; return n; }
 static void input_poll_cb(void) { }
-static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, unsigned id)
+/* LRHOST_INPUT="from-to:id,...": RetroPad button <id> held on port 0 over
+ * those runs, as lrhost has it */
+static int16_t input_state_cb(unsigned port, unsigned dev, unsigned idx, unsigned id)
 {
-   (void)port; (void)device; (void)index; (void)id;
+   const char *e = getenv("LRHOST_INPUT");
+   if (port != 0 || dev != RETRO_DEVICE_JOYPAD)
+      return 0;
+   if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
+   {
+      int held = 0;
+      unsigned b;
+      for (b = 0; e && b < 16; b++)
+         if (input_state_cb(port, dev, idx, b))
+            held |= 1 << b;
+      return (int16_t)held;
+   }
+   while (e && *e)
+   {
+      long from, to;
+      unsigned button;
+      int n = 0;
+      if (sscanf(e, "%ld-%ld:%u%n", &from, &to, &button, &n) != 3)
+         break;
+      if (run_frame >= from && run_frame <= to && button == id)
+         return 1;
+      e += n;
+      if (*e == ',')
+         e++;
+   }
    return 0;
 }
 
