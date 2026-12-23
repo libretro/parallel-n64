@@ -1112,6 +1112,7 @@ gli_tex *gli_tex_lut_create(u32 _width, u32 _height, u32 _unit, const void *_dat
 	gli_tex_parameters set = GLI_TEX_PARAMETERS_DEFAULT;
 
 	init.handle = tex->name;
+	init.textureUnitIndex = lut_unit(_unit);
 	init.width = tex->width;
 	init.height = tex->height;
 	init.internalFormat = f->lutInternalFormat;

@@ -1019,6 +1019,10 @@ static void set_special_texrect(void)
 /* the drawer's data, made and dropped with the context */
 void gli_drawer_init_data(void)
 {
+	/* first: other options can make the renderer anew, and what was made
+	 * and set on the one before goes with it */
+	gli_ctx.ops->resetCombinerProgramBuilder(gli_ctx.impl);
+
 	init_states();
 	set_special_texrect();
 

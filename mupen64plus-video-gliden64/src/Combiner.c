@@ -88,7 +88,6 @@ static void journal_key(void *_ctx, uint64_t _key, unsigned _hwl)
 
 void gli_combiner_init(void)
 {
-	gli_ctx.ops->resetCombinerProgramBuilder(gli_ctx.impl);
 	gli_cmb.current = NULL;
 	if (gli_cmb.table.slots == NULL)
 		gli_combiners_make(&gli_cmb.table, GLI_COMBINER_SLOTS);

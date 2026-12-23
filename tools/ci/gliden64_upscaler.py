@@ -35,6 +35,11 @@ The moving cartridge also runs under the Khronos validation layer, with
 synchronization validation, where that is installed: the pass that draws
 the inputs must bring no validation error and no hazard.
 
+With multisampling chosen, which GLideN64 leaves out while an upscaler takes
+its frames, the frames and the inputs must be, to the byte, those without
+it. (The renderer made again without it once lost the textures and the
+frame buffer state made just before, and parts of the picture with them.)
+
 A game changes its video mode mid-run, from 320x240 to 640x480, under a
 request for 640x480 frames and no larger: the frames are of the size they
 were, through another factor (2, then 1), and every one of them must come
@@ -136,7 +141,7 @@ D3D12_ENV = {"PARALLEL_RDP_TEST_WAIT_PIPELINES": "1", "GLIDEN64_D3D12_NO_PREWARM
 ENV = {}
 
 
-def run(host, core, rom, tmp, request, fb_emulation, validate=False):
+def run(host, core, rom, tmp, request, fb_emulation, validate=False, options=()):
     dump = tempfile.mkdtemp(dir=tmp)
     log = os.path.join(dump, "upscaler.log")
     env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
@@ -150,7 +155,7 @@ def run(host, core, rom, tmp, request, fb_emulation, validate=False):
                    VK_KHRONOS_VALIDATION_REPORT_FLAGS="error,warn")
     p = subprocess.run(WINE + [host, core, rom, str(FRAMES)] + hle.OPTIONS +
                        ["parallel-n64-gliden64-API=vulkan", "parallel-n64-gfxplugin=gliden64",
-                        "parallel-n64-gliden64-EnableFBEmulation=" + ("True" if fb_emulation else "False")],
+                        "parallel-n64-gliden64-EnableFBEmulation=" + ("True" if fb_emulation else "False")] + list(options),
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600 if WINE else 120)
     if p.returncode != 0:
         sys.stdout.write(p.stdout.decode("utf-8", "replace")[-2000:])
@@ -175,6 +180,18 @@ def frame(dump, n):
         w, h = map(int, f.read().split())
     with open("%s/%04d.raw" % (dump, n), "rb") as f:
         return w, h, f.read()
+
+
+def dumps_differ(a, b):
+    """the first file of two runs' dumps that is not the same in both"""
+    names = sorted(n for n in os.listdir(a) if n.endswith(".raw"))
+    if not names or names != sorted(n for n in os.listdir(b) if n.endswith(".raw")):
+        return "not the same frames"
+    for n in names:
+        with open(os.path.join(a, n), "rb") as f, open(os.path.join(b, n), "rb") as g:
+            if f.read() != g.read():
+                return n
+    return None
 
 
 def jitter_drawn(dump, log):
@@ -236,6 +253,7 @@ def main():
         cartridge(moving, True)
         cut = os.path.join(tmp, "cut.z64")
         cartridge(cut, True, cut_out=True)
+        multisampled = ["parallel-n64-gliden64-MultiSampling=4"]
         for fb in (False, True):
             mode = "frame buffer emulation %s" % ("on" if fb else "off")
             dump, log = run(host, core, still, tmp, "640,480", fb)
@@ -243,6 +261,8 @@ def main():
             failures += report("%s: jitter drawn" % mode, jitter_drawn(dump, log))
             dump, log = run(host, core, moving, tmp, "640,480", fb)
             failures += report("%s: motion vectors" % mode, checker(dump, log, "--moving"))
+            dump_ms = run(host, core, moving, tmp, "640,480", fb, options=multisampled)[0]
+            failures += report("%s: with multisampling" % mode, dumps_differ(dump, dump_ms))
             if a.vk:
                 dump, log = run(host, core, cut, tmp, "640,480", fb)
                 failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
@@ -250,13 +270,14 @@ def main():
         if a.d3d12:
             pass
         elif have_validation():
-            for fb in (False, True):
-                dump, log, found = run(host, core, moving, tmp, "640,480", fb, validate=True)
+            for fb, options in ((False, []), (True, []), (True, multisampled)):
+                dump, log, found = run(host, core, moving, tmp, "640,480", fb, validate=True, options=options)
                 frames = upscaler_check.read_log(log)
                 error = "".join(" %s:%d" % kv for kv in sorted(found.items())).strip() or None
                 if not error and not frames.get(LAST):
                     error = "no inputs under the layer"
-                failures += report("frame buffer emulation %s: validation" % ("on" if fb else "off"), error)
+                failures += report("frame buffer emulation %s%s: validation" % ("on" if fb else "off",
+                                   ", multisampling" if options else ""), error)
         else:
             print("validation skipped: the Khronos validation layer is not installed")
 
