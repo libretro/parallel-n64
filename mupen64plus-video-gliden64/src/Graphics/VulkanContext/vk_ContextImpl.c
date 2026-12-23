@@ -1294,8 +1294,7 @@ static bool upscaler_shows_buffer(void)
 }
 
 /* Kept for the motion vectors, and moved by the frame's jitter */
-static void upscaler_triangles(const gli_draw_triangles_params *_params, const vkr_tri_vertex *_v, u32 _count,
-	const u16 *_elements, u32 _elementsCount, bool _strip)
+static void upscaler_triangles(const gli_draw_triangles_params *_params, u32 _elementsCount, bool _strip)
 {
 	gliden64_upscaler_view view;
 	unsigned state = 0;
@@ -1316,22 +1315,11 @@ static void upscaler_triangles(const gli_draw_triangles_params *_params, const v
 		/* Cut at the edge of the screen a triangle has its corners there,
 		 * which stay where they are as it slides past: how far it went is
 		 * told by the vertices it had. */
-		const uint64_t signature = upscaler_signature();
-		vkr_tri_vertex v[3];
-		u32 i, k;
-		jitter[0] = jitter[1] = 0.0f;
-		memset(v, 0, sizeof(v));
-		for (i = 0; i + 2 < _params->wholeCount; i += 3) {
-			for (k = 0; k < 3; ++k) {
-				const SPVertex *src = &_params->whole[_params->wholeElements != NULL ? _params->wholeElements[i + k] : i + k];
-				v[k].x = src->x; v[k].y = src->y; v[k].z = src->z; v[k].w = src->w;
-				v[k].s = src->s; v[k].t = src->t;
-				v[k].modify = src->modify;
-			}
-			gliden64_upscaler_triangles(v, 3, NULL, 0, 0, &view, signature, flags, jitter);
-		}
+		gliden64_upscaler_triangles(_params->whole, _params->wholeElements != NULL ? 0x10000 : _params->wholeCount,
+			_params->wholeElements, _params->wholeCount, 0, &view, upscaler_signature(), flags, jitter);
 	} else
-		gliden64_upscaler_triangles(_v, _count, _elements, _elementsCount, _strip, &view, upscaler_signature(), flags, jitter);
+		gliden64_upscaler_triangles(_params->vertices, _params->verticesCount, (const u16 *)_params->elements,
+			_elementsCount, _strip, &view, upscaler_signature(), flags, jitter);
 	vkr_jitter(g_r, jitter[0], jitter[1]);
 	upscaler_writer(state, (flags & RDP_UPSCALER_TRANSLUCENT) != 0, _params->whole != NULL);
 }
@@ -1363,7 +1351,7 @@ static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
 		memcpy(idx, _params->elements, _params->elementsCount * sizeof(uint16_t));
 	}
 	topology = to_topology(_params->mode);
-	upscaler_triangles(_params, dst, _params->verticesCount, (const u16 *)_params->elements, elements, topology == VKR_TOPO_STRIP);
+	upscaler_triangles(_params, elements, topology == VKR_TOPO_STRIP);
 	vkr_draw_tris(g_r, topology, _params->verticesCount, elements);
 	vkr_jitter(g_r, 0.0f, 0.0f);
 	vkr_writer(g_r, 0);
@@ -1371,7 +1359,10 @@ static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
 
 static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 {
-	vkr_rect_vertex *dst = vkr_rect_reserve(g_r, _params->verticesCount);
+	/* made here and written once: what the GPU reads is slow to read back */
+	vkr_rect_vertex made[4];
+	vkr_rect_vertex *ring = vkr_rect_reserve(g_r, _params->verticesCount);
+	vkr_rect_vertex *dst = _params->verticesCount <= 4 ? made : ring;
 	gliden64_upscaler_view view;
 	unsigned state = 0;
 	(void)_p;
@@ -1387,6 +1378,8 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 			!_params->texrect || !upscaler_shows_buffer());
 		upscaler_writer(state, false, false);
 	}
+	if (dst != ring)
+		memcpy(ring, dst, _params->verticesCount * sizeof(*ring));
 	vkr_draw_rects(g_r, to_topology(_params->mode), _params->verticesCount);
 	vkr_writer(g_r, 0);
 }

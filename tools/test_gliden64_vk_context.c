@@ -301,17 +301,14 @@ void gliden64_upscaler_color_image(uint32_t _a, uint32_t _s, int _l) { say("colo
 static gliden64_upscaler_view lastView;
 static uint64_t lastSignature;
 static unsigned lastFlags;
-static const vkr_tri_vertex *upTris;
+static const SPVertex *upTris;
 static unsigned firstTold;
-static float toldX[2];
 static const uint16_t *upIndices;
 static unsigned upCounts[2];
 static int upStrip;
-void gliden64_upscaler_triangles(const vkr_tri_vertex *_v, unsigned _n, const uint16_t *_i, unsigned _ni, bool _strip,
+void gliden64_upscaler_triangles(const struct SPVertex *_v, unsigned _n, const uint16_t *_i, unsigned _ni, bool _strip,
 	const gliden64_upscaler_view *_view, uint64_t _sig, unsigned _flags, float *_jitter)
 {
-	if (firstTold < 2)
-		toldX[firstTold] = _v[0].x;
 	firstTold++;
 	upTris = _v; upCounts[0] = _n; upIndices = _i; upCounts[1] = _ni; upStrip = _strip;
 	lastView = *_view;
@@ -2060,7 +2057,7 @@ static void test_draw(void)
 	clear_log();
 	ops->drawTriangles(ctx, &tp);
 	check(has("colorimage:1048576:320:1 uptris jitter:0.25:-0.5 drawtris") && has("jitter:0:0"), "told, moved by its jitter, then not");
-	check(upTris == triRing && upCounts[0] == 3 && upIndices == idx && upCounts[1] == 3 && upStrip == 0, "the vertices and elements");
+	check(upTris == tp.vertices && upCounts[0] == 3 && upIndices == tp.elements && upCounts[1] == 3 && upStrip == 0, "the vertices and elements");
 	check(lastView.viewport[0] == 1 && lastView.viewport[3] == 4 && lastView.screen_scale[0] == 2.0f / 320.0f
 		&& lastView.screen_scale[1] == -2.0f / 240.0f && lastView.scale == 2.0f && lastView.cull == 2, "the view");
 	check(lastFlags == RDP_UPSCALER_TRANSLUCENT, "not depth tested or written: translucent");
@@ -2146,7 +2143,8 @@ static void test_draw(void)
 		writersKept = 1;
 		ops->drawTriangles(ctx, &cut);
 		writersKept = 0;
-		check(firstTold == 2 && toldX[0] == -900.0f && toldX[1] == 700.0f, "the triangles before they were cut");
+		check(firstTold == 1 && upTris == whole && upIndices == corners && upCounts[1] == 6 && upStrip == 0,
+			"the triangles before they were cut");
 		check(namedCutOut, "which are not drawn whole");
 		check(has("drawtris"), "and those cut are drawn");
 	}
@@ -2185,7 +2183,7 @@ static void test_draw(void)
 	upscalerActive = 1;
 	clear_log();
 	ops->drawRects(ctx, &rp);
-	check(has("colorimage") && has("uprect:4") && upRect == rectRing && strstr(log_, "uprect:4 drawrects") != NULL,
+	check(has("colorimage") && has("uprect:4") && upRect != rectRing && strstr(log_, "uprect:4 drawrects") != NULL,
 		"the upscaler told, before it is drawn");
 	check(upRectJittered, "and moved with the frame");
 	upscalerActive = 0;

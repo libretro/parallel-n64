@@ -9,6 +9,7 @@
 #include "../../Types.h"
 #include "../../Config.h"
 #include "../../VI.h"
+#include "../../gSP.h"
 #include "../../DisplayWindow.h"
 
 extern u32 screen_width;
@@ -262,7 +263,7 @@ typedef struct up_vertex
    float x, y, z, w;
 } up_vertex;
 
-static void upscaler_vertex(const vkr_tri_vertex *v, up_vertex *out)
+static void upscaler_vertex(const SPVertex *v, up_vertex *out)
 {
    /* (as the vertex shader: screen coordinates, when given those) */
    if (v->modify & 0xff)
@@ -380,9 +381,9 @@ static void upscaler_keep(const float *xyz, const double *planes, const gliden64
    rdp_upscaler_triangle_vertices(up_geometry, xyz, planes, signature, texels, flags);
 }
 
-static uint32_t upscaler_texels(const vkr_tri_vertex *a, const vkr_tri_vertex *b, const vkr_tri_vertex *c)
+static uint32_t upscaler_texels(const SPVertex *a, const SPVertex *b, const SPVertex *c)
 {
-   const vkr_tri_vertex *v[3];
+   const SPVertex *v[3];
    uint64_t h = rdp_upscaler_hash_init();
    unsigned i;
    v[0] = a;
@@ -399,7 +400,7 @@ static uint32_t upscaler_texels(const vkr_tri_vertex *a, const vkr_tri_vertex *b
    return (uint32_t)(h ^ (h >> 32));
 }
 
-static void upscaler_triangle(const vkr_tri_vertex *a, const vkr_tri_vertex *b, const vkr_tri_vertex *c,
+static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVertex *c,
       const gliden64_upscaler_view *view, uint64_t signature, unsigned flags)
 {
    up_vertex in[3], out[4];
@@ -459,7 +460,7 @@ static void upscaler_triangle(const vkr_tri_vertex *a, const vkr_tri_vertex *b, 
    }
 }
 
-void gliden64_upscaler_triangles(const vkr_tri_vertex *vertices, unsigned num_vertices,
+void gliden64_upscaler_triangles(const SPVertex *vertices, unsigned num_vertices,
       const uint16_t *indices, unsigned num_indices, bool strip,
       const gliden64_upscaler_view *view, uint64_t signature, unsigned flags,
       float *jitter)

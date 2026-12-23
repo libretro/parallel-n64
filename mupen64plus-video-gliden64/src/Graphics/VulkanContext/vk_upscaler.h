@@ -25,6 +25,8 @@ extern "C" {
  * @size_log2 bytes a pixel, log2, -1 under a byte. */
 void gliden64_upscaler_color_image(uint32_t address, uint32_t stride, int size_log2);
 
+struct SPVertex;
+
 typedef struct gliden64_upscaler_view
 {
    /* the viewport, in pixels of the framebuffer drawn into, y down */
@@ -37,10 +39,11 @@ typedef struct gliden64_upscaler_view
    int cull;
 } gliden64_upscaler_view;
 
-/* Triangles about to be drawn: @indices NULL for none, @strip a strip.
+/* Triangles about to be drawn, as the game has them (what the GPU is given
+ * is in memory that is slow to read): @indices NULL for none, @strip a strip.
  * @flags RDP_UPSCALER_DEPTH_TEST, _DEPTH_WRITE, _TRANSLUCENT. Returns in
  * @jitter how far to move them, in framebuffer pixels. */
-void gliden64_upscaler_triangles(const vkr_tri_vertex *vertices, unsigned num_vertices,
+void gliden64_upscaler_triangles(const struct SPVertex *vertices, unsigned num_vertices,
       const uint16_t *indices, unsigned num_indices, bool strip,
       const gliden64_upscaler_view *view, uint64_t signature, unsigned flags,
       float *jitter);
