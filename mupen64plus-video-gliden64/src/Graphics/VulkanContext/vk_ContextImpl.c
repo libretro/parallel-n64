@@ -803,6 +803,11 @@ static void create(vk_context *_c, const void *_pipelines, size_t _size)
 			config.frameBufferEmulation.N64DepthCompare = 0;
 			_c->optionsBits = gli_combiner_options_bits();
 		}
+		/* nor are frame buffers multisampled that would be read as such */
+		if (cfg.msaa > 0 && vkr_get_caps(g_r)->max_samples <= 1) {
+			config.video.multisampling = 0;
+			_c->optionsBits = gli_combiner_options_bits();
+		}
 		window_size();
 		/* its pipelines at load, with the rest; a device that cannot
 		 * make them draws as without one */

@@ -71,6 +71,9 @@ typedef struct vkr_shader_config
    int filter_mode;     /* bilinear mode + halos removal * 2 */
    int three_point;     /* the bilinear mode alone is 3-point */
    int msaa;
+   /* msaa where no shader reads a multisampled texture (Direct3D 9): the
+    * renderer binds one it resolved in its place */
+   int ms_resolved;
    int interlock;
    int noise_width;
    int noise_height;

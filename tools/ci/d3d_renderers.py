@@ -43,11 +43,15 @@ once, so closing content hung.
 The runs of one host share a system folder, so each but the first starts
 from the cache the one before handed back.
 
-On D3D9 there is no generic shader and no multisampling, so none of their
-runs, and one interface version. Its pixels'
+On D3D9 there is no generic shader, so none of its runs, and one interface
+version. Its pixels'
 centres are half a pixel off, which the vertex shader makes good in floats:
 an edge that passes a centre by less than they hold may fall on its other
-side, so a frame may have EDGE pixels that differ. The host leaves the
+side, so a frame may have EDGE pixels that differ. For the same reason
+lavapipe clips what is drawn at half of the first column's pixels, which
+shows where they are multisampled: that column is left out then. On Wine's
+own Direct3D 9 no multisampled depth buffer is resolved, so there is no
+multisampling to compare (--quick has none of it). The host leaves the
 device in another state after every frame ("tidy": as the core left it),
 and one run ("reset") loses the device and resets it every third frame,
 which fails where the core kept anything of it; the plugin starts over
@@ -70,6 +74,7 @@ from gliden64_vulkan import culling_cartridge  # noqa: E402
 BASE = ["parallel-n64-rspplugin=hle", "parallel-n64-cpucore=cached_interpreter"]
 TOLERANCE = 1
 EDGE = 16
+WIDTH = 640
 SMALL_RING = "65536"
 FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
 # glN64 presents nothing for display lists sent straight to the RDP (gl_renderers.py)
@@ -129,20 +134,23 @@ def worst(a, b):
     return m
 
 
-def edges(a, b):
-    """how many pixels are further apart than the tolerance"""
-    return sum(1 for i in range(0, len(a), 4) if worst(a[i:i + 3], b[i:i + 3]) > TOLERANCE)
+def edges(a, b, left):
+    """how many pixels are further apart than the tolerance; those of the
+    first column aside, unless @left"""
+    return sum(1 for i in range(0, len(a), 4)
+               if (left or i % (WIDTH * 4)) and worst(a[i:i + 3], b[i:i + 3]) > TOLERANCE)
 
 
-def same(a, vk, d3d):
+def same(a, vk, d3d, ms):
     """the worst channel, and whether the frame passes"""
     w = worst(vk, d3d)
-    return w, w <= TOLERANCE or (a.api == 9 and len(vk) == len(d3d) and edges(vk, d3d) <= EDGE)
+    return w, w <= TOLERANCE or (a.api == 9 and len(vk) == len(d3d) and edges(vk, d3d, not ms) <= EDGE)
 
 
 def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=True, v1=True, prewarm=False,
             noswitch=False, garbage=False, settles=False):
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
+    ms = any("MultiSampling" in o for o in options)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         vk = run(a, a.vk, rom, tmp, "vk", frames, opts, {})
@@ -186,12 +194,12 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
             for n, f in enumerate(sorted(set(vk) & set(d3d))):
                 if n == 0 or (settles and label == "reset" and n % 3 == 0):
                     continue
-                w, ok = same(a, vk[f], d3d[f])
+                w, ok = same(a, vk[f], d3d[f], ms)
                 order = sorted(vk)
                 for later in order[order.index(f) + 1:order.index(f) + 1 + late]:
                     if ok:
                         break
-                    w, ok = same(a, vk[later], d3d[f])
+                    w, ok = same(a, vk[later], d3d[f], ms)
                 top = max(top, w)
                 if not ok:
                     bad += 1
@@ -230,9 +238,15 @@ def main():
             failures += compare(a, "fxaa gamma", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-FXAA=1"])
         culling_cartridge(rom, shadow=True)
         failures += compare(a, "shadow", rom, 8, "gliden64", FB)
-        if a.api != 9:
-            failures += compare(a, "shadow ms", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-MultiSampling=4"],
-                                (("own", {}),), small=False, v1=False)
+        ms = ["parallel-n64-gliden64-MultiSampling=4"]
+        if a.api != 9 or not a.quick:
+            failures += compare(a, "shadow ms", rom, 8, "gliden64", FB + ms, (("own", {}),), small=False, v1=a.api == 9)
+        # texrects that read frame buffers, the one drawn into among them
+        culling_cartridge(rom, feedback=True)
+        failures += compare(a, "feedback", rom, 8, "gliden64", FB, (("own", {}),), small=False, v1=False)
+        if a.api != 9 or not a.quick:
+            failures += compare(a, "feedback ms", rom, 8, "gliden64", FB + ms, (("own", {}),), small=False, v1=False)
+        culling_cartridge(rom, shadow=True)
         for fb in ("True", "False"):
             failures += compare(a, "shadow z", rom, 8, "gliden64",
                                 ["parallel-n64-gliden64-EnableFBEmulation=" + fb,

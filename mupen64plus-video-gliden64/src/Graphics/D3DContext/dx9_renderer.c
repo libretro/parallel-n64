@@ -18,7 +18,11 @@
  * - Texels go through surfaces in system memory, 565 to 8888 as the
  *   formats of Direct3D 9 are; the bytes of a pixel are B G R A.
  * - A pixel's centre is a whole number: everything is moved by half one.
- * - No multisampling: it is not offered.
+ * - No multisampled texture: what is drawn multisampled is a surface with
+ *   a texture beside it, resolved into where a shader reads it. A depth
+ *   buffer is resolved by what the vendors added for it, tried out at
+ *   creation (depth_resolve); with none that works, or with the N64's
+ *   depth compare, multisampling is not offered.
  * - No storage images: the N64's depth compare has its two images as
  *   colour targets 1 and 2 and as textures, and a depth buffer beside
  *   them (depth_plan).
@@ -86,27 +90,49 @@
 #define D9_FOURCC_INTZ ((D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z'))
 #define D9_FOURCC_NULL ((D3DFORMAT)MAKEFOURCC('N', 'U', 'L', 'L'))
 
+/* AMD's, and Intel's and others' since: this value as the point size has
+ * the depth buffer bound resolved into the texture of sampler 0 */
+#define D9_RESZ_CODE   0x7fa05000u
+/* NVIDIA's: functions of its library, by number */
+#define D9_NV_INITIALIZE   0x0150e828u
+#define D9_NV_UNLOAD       0xd22bdd7eu
+#define D9_NV_REGISTER     0xa064bdfcu
+#define D9_NV_UNREGISTER   0xbb2b17aau
+#define D9_NV_STRETCH_RECT 0x22de03aau
+
+typedef void *(__cdecl *d9_nv_query_t)(unsigned id);
+typedef int (__cdecl *d9_nv_plain_t)(void);
+typedef int (__cdecl *d9_nv_resource_t)(IDirect3DResource9 *resource);
+typedef int (__cdecl *d9_nv_stretch_t)(IDirect3DDevice9 *dev, IDirect3DResource9 *src, const RECT *src_rect,
+      IDirect3DResource9 *dst, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter);
+
+enum { D9_RESOLVE_NONE = 0, D9_RESOLVE_RESZ, D9_RESOLVE_NV };
+
+typedef struct d9_nv
+{
+   HMODULE          lib;
+   d9_nv_plain_t    unload;
+   d9_nv_resource_t reg, unreg;
+   d9_nv_stretch_t  stretch;
+} d9_nv;
+
 typedef struct d9_image
 {
    IDirect3DTexture9 *tex;
    IDirect3DSurface9 *surf;     /* level 0, of what is drawn into */
    IDirect3DSurface9 *tested;   /* an N64 depth image's: the same depths, to test by */
+   /* a multisampled image's @surf is no level of @tex: a colour one's @tex
+    * is what it resolves to, and a depth one has none */
+   IDirect3DSurface9 *resolved; /* that texture's level */
    uint16_t w, h;
-   uint8_t  levels, is_depth, live, attached;
+   uint8_t  levels, is_depth, live, attached, samples;
+   uint8_t  unresolved;         /* @tex has not what was drawn */
+   uint8_t  nv_known;           /* NVIDIA's library has been told of it */
    uint8_t  untested;           /* @tested has not what the image has */
    int      fmt;
    int      mag, min, mip, wrap_s, wrap_t;
    float    max_lod, aniso;
 } d9_image;
-
-/* an image made and kept for the next texture of its shape */
-typedef struct d9_stock
-{
-   IDirect3DTexture9 *tex;
-   IDirect3DSurface9 *surf, *tested;
-   uint16_t w, h;
-   int      fmt;
-} d9_stock;
 
 typedef struct d9_fbo
 {
@@ -125,7 +151,7 @@ typedef struct d9_frame
 typedef struct d9_null
 {
    IDirect3DSurface9 *surf;
-   unsigned           w, h;
+   unsigned           w, h, samples;
 } d9_null;
 
 /* what the renderer has to give a shader */
@@ -267,7 +293,7 @@ struct vkr_renderer
    d9_fbo   *fbos;
    uint32_t *fbo_free;
    unsigned  n_fbo_free;
-   d9_stock *stock;
+   d9_image *stock;           /* made, or let go of, for the next textures of their shapes */
    unsigned  n_stock;
    vkr_shape_made_t shape_made;
    void *shape_made_ctx;
@@ -277,6 +303,8 @@ struct vkr_renderer
    unsigned depth_copy[2];    /* of the N64's depth images */
    int      blends_depth;     /* targets of R32F blend */
    d9_depth depth;            /* the draw's */
+   int      depth_resolve_by; /* D9_RESOLVE_*: of multisampled ones */
+   d9_nv    nv;
    RECT     area;             /* what the draw is cut to */
    d9_tri  *tris;
 
@@ -749,25 +777,31 @@ static void set_targets(vkr_renderer *r, IDirect3DSurface9 *rt, IDirect3DSurface
    set_targets_images(r, rt, ds, NULL, NULL);
 }
 
+static D3DMULTISAMPLE_TYPE sample_type(unsigned samples)
+{
+   return samples > 1 ? (D3DMULTISAMPLE_TYPE)samples : D3DMULTISAMPLE_NONE;
+}
+
 /* A colour target of @w x @h that keeps nothing, for depth alone */
-static IDirect3DSurface9 *null_target(vkr_renderer *r, unsigned w, unsigned h)
+static IDirect3DSurface9 *null_target(vkr_renderer *r, unsigned w, unsigned h, unsigned samples)
 {
    d9_null *n;
    unsigned i;
    for (i = 0; i < D9_MAX_NULLS; i++)
-      if (r->nulls[i].surf && r->nulls[i].w == w && r->nulls[i].h == h)
+      if (r->nulls[i].surf && r->nulls[i].w == w && r->nulls[i].h == h && r->nulls[i].samples == samples)
          return r->nulls[i].surf;
    n = &r->nulls[r->next_null++ % D9_MAX_NULLS];
    if (n->surf && n->surf == r->set_rt)
       r->targets_known = 0;
    RELEASE(n->surf);
-   if (FAILED(IDirect3DDevice9_CreateRenderTarget(r->dev, w, h, D9_FOURCC_NULL, D3DMULTISAMPLE_NONE, 0, FALSE,
+   if (FAILED(IDirect3DDevice9_CreateRenderTarget(r->dev, w, h, D9_FOURCC_NULL, sample_type(samples), 0, FALSE,
                &n->surf, NULL))
-         && FAILED(IDirect3DDevice9_CreateRenderTarget(r->dev, w, h, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE,
+         && FAILED(IDirect3DDevice9_CreateRenderTarget(r->dev, w, h, D3DFMT_A8R8G8B8, sample_type(samples), 0, FALSE,
                &n->surf, NULL)))
       n->surf = NULL;
    n->w = w;
    n->h = h;
+   n->samples = samples;
    return n->surf;
 }
 
@@ -803,12 +837,27 @@ static DWORD color_dword(const float *c)
 
 static void clear_depth_surface(vkr_renderer *r, const d9_image *i, float z)
 {
-   IDirect3DSurface9 *rt = null_target(r, i->w, i->h);
+   IDirect3DSurface9 *rt = null_target(r, i->w, i->h, i->samples);
    if (!rt || !i->surf)
       return;
    set_targets(r, rt, i->surf);
    whole_target(r, i->w, i->h);
    IDirect3DDevice9_Clear(r->dev, 0, NULL, D3DCLEAR_ZBUFFER, 0, z, 0);
+}
+
+/* a colour image, all of it (a fill is not for multisampled surfaces) */
+static void clear_color_surface(vkr_renderer *r, d9_image *i, DWORD color)
+{
+   if (i->samples <= 1)
+   {
+      IDirect3DDevice9_ColorFill(r->dev, i->surf, NULL, color);
+      return;
+   }
+   set_targets(r, i->surf, NULL);
+   whole_target(r, i->w, i->h);
+   IDirect3DDevice9_Clear(r->dev, 0, NULL, D3DCLEAR_TARGET, color, 1.f, 0);
+   IDirect3DDevice9_ColorFill(r->dev, i->resolved, NULL, color);
+   i->unresolved = 0;
 }
 
 /* ---- texels ---- */
@@ -905,8 +954,24 @@ static void upload(vkr_renderer *r, d9_image *i, unsigned level, unsigned x, uns
 
 /* ---- images ---- */
 
-static void image_release(d9_image *i)
+static int image_there(const d9_image *i)
 {
+   return i->tex || i->surf;
+}
+
+/* what NVIDIA's library knows of an image: the surface drawn into where it
+ * is multisampled, else the texture */
+static IDirect3DResource9 *nv_resource(const d9_image *i)
+{
+   return i->samples > 1 ? (IDirect3DResource9*)i->surf : (IDirect3DResource9*)i->tex;
+}
+
+static void image_release(vkr_renderer *r, d9_image *i)
+{
+   if (i->nv_known && r->nv.unreg)
+      r->nv.unreg(nv_resource(i));
+   i->nv_known = 0;
+   RELEASE(i->resolved);
    RELEASE(i->tested);
    RELEASE(i->surf);
    RELEASE(i->tex);
@@ -935,28 +1000,42 @@ static void image_clear(vkr_renderer *r, d9_image *i)
    if (i->is_depth)
       clear_depth_surface(r, i, 0.f);
    else if (i->surf)
-      IDirect3DDevice9_ColorFill(r->dev, i->surf, NULL, 0);
+      clear_color_surface(r, i, 0);
    i->untested = 1;
 }
 
-static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned w, unsigned h, unsigned levels)
+static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, unsigned w, unsigned h,
+      unsigned levels)
 {
    const int depth  = fmt == VKR_FMT_DEPTH;
    const int target = !depth && levels == 1 && color_attachable(fmt);
+   IDirect3DSurface9 **level = samples > 1 ? &i->resolved : &i->surf;
 
    frame_begin(r);
    i->tex = NULL;
-   i->surf = i->tested = NULL;
-   if (FAILED(IDirect3DDevice9_CreateTexture(r->dev, w, h, levels,
+   i->surf = i->tested = i->resolved = NULL;
+   i->samples = (uint8_t)samples;
+   i->unresolved = i->nv_known = 0;
+   if (samples > 1 && FAILED(depth
+            ? IDirect3DDevice9_CreateDepthStencilSurface(r->dev, w, h, D3DFMT_D24X8, sample_type(samples), 0, FALSE,
+               &i->surf, NULL)
+            : IDirect3DDevice9_CreateRenderTarget(r->dev, w, h, d3d_format(r, fmt), sample_type(samples), 0, FALSE,
+               &i->surf, NULL)))
+   {
+      i->surf = NULL;
+      return 0;
+   }
+   if (!(depth && samples > 1) && FAILED(IDirect3DDevice9_CreateTexture(r->dev, w, h, levels,
                depth ? D3DUSAGE_DEPTHSTENCIL : target ? D3DUSAGE_RENDERTARGET : 0,
                d3d_format(r, fmt), D3DPOOL_DEFAULT, &i->tex, NULL)))
    {
       i->tex = NULL;
+      image_release(r, i);
       return 0;
    }
-   if ((depth || target) && FAILED(IDirect3DTexture9_GetSurfaceLevel(i->tex, 0, &i->surf)))
+   if (i->tex && (depth || target) && FAILED(IDirect3DTexture9_GetSurfaceLevel(i->tex, 0, level)))
    {
-      image_release(i);
+      image_release(r, i);
       return 0;
    }
    i->w = (uint16_t)w;
@@ -968,45 +1047,45 @@ static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned w, unsigne
    return 1;
 }
 
-static int small_shape(int fmt, unsigned w, unsigned h, unsigned levels)
+static int small_shape(int fmt, unsigned samples, unsigned w, unsigned h, unsigned levels)
 {
-   return levels == 1 && fmt != VKR_FMT_DEPTH && w * h <= 64u * 64u;
+   return levels == 1 && samples == 1 && fmt != VKR_FMT_DEPTH && w * h <= 64u * 64u;
 }
 
 /* An image let go of: kept for the next texture of its shape where there
  * is room, else released */
 static void image_let_go(vkr_renderer *r, d9_image *i)
 {
-   if (!i->tex)
+   if (!image_there(i))
       return;
    unbind_image(r, i);
    if (i->levels == 1 && r->n_stock < D9_MAX_STOCK)
    {
-      d9_stock *s = &r->stock[r->n_stock++];
-      s->tex = i->tex;
-      s->surf = i->surf;
-      s->tested = i->tested;
-      s->w = i->w;
-      s->h = i->h;
-      s->fmt = i->fmt;
+      r->stock[r->n_stock++] = *i;
       i->tex = NULL;
-      i->surf = i->tested = NULL;
+      i->surf = i->tested = i->resolved = NULL;
+      i->nv_known = 0;
       return;
    }
-   image_release(i);
+   image_release(r, i);
 }
 
-static int image_create(vkr_renderer *r, d9_image *i, int fmt, unsigned w, unsigned h, unsigned levels)
+static int image_create(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, unsigned w, unsigned h,
+      unsigned levels)
 {
    unsigned k;
    for (k = 0; k < r->n_stock && levels == 1; k++)
    {
-      d9_stock *s = &r->stock[k];
-      if (s->fmt != fmt || s->w != w || s->h != h)
+      d9_image *s = &r->stock[k];
+      if (s->fmt != fmt || s->samples != samples || s->w != w || s->h != h)
          continue;
       i->tex = s->tex;
       i->surf = s->surf;
       i->tested = s->tested;
+      i->resolved = s->resolved;
+      i->samples = s->samples;
+      i->nv_known = s->nv_known;
+      i->unresolved = 0;
       i->w = (uint16_t)w;
       i->h = (uint16_t)h;
       i->levels = 1;
@@ -1016,9 +1095,9 @@ static int image_create(vkr_renderer *r, d9_image *i, int fmt, unsigned w, unsig
       image_clear(r, i);
       return 1;
    }
-   if (r->shape_made && small_shape(fmt, w, h, levels))
+   if (r->shape_made && small_shape(fmt, samples, w, h, levels))
       r->shape_made(r->shape_made_ctx, fmt, 1, w, h);
-   return image_make(r, i, fmt, w, h, levels);
+   return image_make(r, i, fmt, samples, w, h, levels);
 }
 
 void vkr_on_shape_made(vkr_renderer *r, vkr_shape_made_t cb, void *ctx)
@@ -1070,25 +1149,32 @@ void vkr_texture_delete(vkr_renderer *r, unsigned h)
          r->bound[u] = 0;
 }
 
+/* above one: the multisampling configured */
+static unsigned samples_of(const vkr_renderer *r, unsigned samples)
+{
+   return samples > 1 && r->cfg.msaa > 1 ? (unsigned)r->cfg.msaa : 1;
+}
+
 void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
       unsigned w, unsigned hgt, unsigned level, unsigned levels, const void *data, size_t data_bytes)
 {
    d9_image *i;
    int made = 0;
-   (void)samples;
    if (!h || h >= D9_MAX_IMAGES)
       return;
    i = &r->images[h];
    if (!levels)
       levels = 1;
-   if (level == 0 && (!i->tex || i->w != w || i->h != hgt || i->fmt != fmt || i->levels != levels))
+   samples = samples_of(r, samples);
+   if (level == 0 && (!image_there(i) || i->w != w || i->h != hgt || i->fmt != fmt || i->samples != samples
+            || i->levels != levels))
    {
       image_let_go(r, i);
-      if (!image_create(r, i, fmt, w, hgt, levels))
+      if (!image_create(r, i, fmt, samples, w, hgt, levels))
          return;
       made = 1;
    }
-   if (!i->tex)
+   if (!i->tex || i->samples > 1)
       return;
    if (data && data_bytes)
       upload(r, i, level, 0, 0, w, hgt, data);
@@ -1099,15 +1185,15 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
 void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, unsigned h, unsigned count)
 {
    unsigned k;
-   (void)samples;
+   samples = samples_of(r, samples);
    for (k = 0; k < r->n_stock && count != 0; k++)
-      if (r->stock[k].fmt == fmt && r->stock[k].w == w && r->stock[k].h == h)
+      if (r->stock[k].fmt == fmt && r->stock[k].samples == samples && r->stock[k].w == w && r->stock[k].h == h)
          count--;
    for (k = 0; k < count && r->n_stock < D9_MAX_STOCK; k++)
    {
       d9_image i;
       memset(&i, 0, sizeof(i));
-      if (!image_make(r, &i, fmt, w, h, 1))
+      if (!image_make(r, &i, fmt, samples, w, h, 1))
          return;
       image_let_go(r, &i);
    }
@@ -1117,7 +1203,9 @@ void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, u
 void vkr_framebuffer_stock(vkr_renderer *r, unsigned w, unsigned h)
 {
    frame_begin(r);
-   null_target(r, w, h);
+   null_target(r, w, h, 1);
+   if (r->cfg.msaa > 1)
+      null_target(r, w, h, (unsigned)r->cfg.msaa);
 }
 
 void *vkr_texture_lend(vkr_renderer *r, size_t bytes)
@@ -1139,7 +1227,7 @@ void vkr_texture_update(vkr_renderer *r, unsigned h, unsigned level,
    if (!h || h >= D9_MAX_IMAGES)
       return;
    i = &r->images[h];
-   if (!i->tex || !data || level >= i->levels)
+   if (!i->tex || !data || i->samples > 1 || level >= i->levels)
       return;
    upload(r, i, level, x, y, w, hgt, data);
 }
@@ -1292,12 +1380,12 @@ static void target_size(vkr_renderer *r, unsigned *w, unsigned *h)
       *w = r->f->win_w;
       *h = r->f->win_h;
    }
-   else if (o->color && r->images[o->color].tex)
+   else if (o->color && image_there(&r->images[o->color]))
    {
       *w = r->images[o->color].w;
       *h = r->images[o->color].h;
    }
-   else if (o->depth && r->images[o->depth].tex)
+   else if (o->depth && image_there(&r->images[o->depth]))
    {
       *w = r->images[o->depth].w;
       *h = r->images[o->depth].h;
@@ -1335,9 +1423,12 @@ static int bind_targets(vkr_renderer *r)
    d = o->depth && r->images[o->depth].surf ? &r->images[o->depth] : NULL;
    if (!c && !d)
       return 0;
-   rt = c ? c->surf : null_target(r, d->w, d->h);
+   rt = c ? c->surf : null_target(r, d->w, d->h, d->samples);
    if (!rt)
       return 0;
+   /* (both are of as many samples) */
+   if (c && d && c->samples != d->samples)
+      d = NULL;
    set_targets(r, rt, d ? d->surf : NULL);
    return 1;
 }
@@ -1727,7 +1818,15 @@ static void set_texture(vkr_renderer *r, unsigned k, const d9_image *i, int line
          : D3DTEXF_NONE);
 }
 
-static void set_units(vkr_renderer *r)
+/* what is drawn into a multisampled colour image, in its texture */
+static void image_resolve(vkr_renderer *r, d9_image *i)
+{
+   if (i->unresolved)
+      IDirect3DDevice9_StretchRect(r->dev, i->surf, NULL, i->resolved, NULL, D3DTEXF_NONE);
+   i->unresolved = 0;
+}
+
+static void set_units(vkr_renderer *r, const vkr_program *p)
 {
    unsigned u;
    for (u = VKR_BIND_TEX0; u < VKR_BIND_COUNT; u++)
@@ -1736,9 +1835,19 @@ static void set_units(vkr_renderer *r)
       unsigned h = r->bound[u];
       const d9_image *im;
       float *size = r->want[D9_C_TEXTURE + k];
-      /* (nothing reads a multisampled one) */
+      int linear_clamp = -1;
       if (u == VKR_BIND_MS0 || u == VKR_BIND_MS1)
-         continue;
+      {
+         /* resolved for the draws that read it alone: it stays bound for
+          * the others, which may well draw into it */
+         if (r->cfg.msaa <= 1 || p->is_special || p->is_client || !p->last.msTexEnabled[u == VKR_BIND_MS1])
+            continue;
+         if (h && r->images[h].samples > 1 && r->images[h].tex)
+            image_resolve(r, &r->images[h]);
+         else
+            h = r->dummy_color;
+         linear_clamp = 0;
+      }
       if (u >= VKR_BIND_DEPTH_Z)
       {
          if (!r->cfg.n64_depth_compare)
@@ -1747,13 +1856,13 @@ static void set_units(vkr_renderer *r)
             h = r->depth_copy[u - VKR_BIND_DEPTH_Z];
       }
       /* a target is not read while it is drawn into */
-      if (!h || !r->images[h].tex || (r->images[h].surf && (r->images[h].surf == r->set_rt
+      if (!h || !r->images[h].tex || (r->images[h].samples > 1 && linear_clamp < 0) || (r->images[h].surf && (r->images[h].surf == r->set_rt
                   || r->images[h].surf == r->set_images[0] || r->images[h].surf == r->set_images[1])))
          h = u == VKR_BIND_ZLUT || u == VKR_BIND_TLUT ? r->dummy_uint
             : u == VKR_BIND_DEPTH || u >= VKR_BIND_DEPTH_Z ? r->dummy_depth
             : r->dummy_color;
       im = &r->images[h];
-      set_texture(r, k, im, -1);
+      set_texture(r, k, im, linear_clamp);
       size[0] = (float)im->w;
       size[1] = (float)im->h;
       size[2] = 1.f / size[0];
@@ -1994,7 +2103,10 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
    if (r->depth.on)
       depth_state(r, r->depth.update && !r->depth.again);
    set_shaders(r, vs->of[depth_mode(r, ps)], ps->ps, decl);
-   set_units(r);
+   set_units(r, p);
+   /* (after a shader that reads it had it resolved) */
+   if (r->draw_fbo && r->fbos[r->draw_fbo].color && r->images[r->fbos[r->draw_fbo].color].samples > 1)
+      r->images[r->fbos[r->draw_fbo].color].unresolved = 1;
 
    memset(&push, 0, sizeof(push));
    if (p->is_client)
@@ -2454,7 +2566,7 @@ static void image_filled(vkr_renderer *r, d9_image *i, float z)
 {
    IDirect3DSurface9 *rt;
    i->untested = 1;
-   if (!i->tested || !(rt = null_target(r, i->w, i->h)))
+   if (!i->tested || !(rt = null_target(r, i->w, i->h, 1)))
       return;
    set_targets(r, rt, i->tested);
    whole_target(r, i->w, i->h);
@@ -2480,7 +2592,7 @@ static int tested_surface(vkr_renderer *r, d9_image *i)
    }
    if (!i->untested)
       return 1;
-   if (!(rt = null_target(r, i->w, i->h)))
+   if (!(rt = null_target(r, i->w, i->h, 1)))
       return 0;
    set_targets(r, rt, i->tested);
    quad_state(r, 0, 0, 1);
@@ -2500,10 +2612,13 @@ void vkr_clear_color(vkr_renderer *r, float cr, float g, float b, float a)
       s = window_image(r, r->f) ? r->f->win_surf : NULL;
    else if (r->fbos[r->draw_fbo].color)
       s = r->images[r->fbos[r->draw_fbo].color].surf;
-   if (s)
-      IDirect3DDevice9_ColorFill(r->dev, s, NULL, color_dword(c));
    if (r->draw_fbo && s)
+   {
+      clear_color_surface(r, &r->images[r->fbos[r->draw_fbo].color], color_dword(c));
       image_filled(r, &r->images[r->fbos[r->draw_fbo].color], cr);
+   }
+   else if (s)
+      IDirect3DDevice9_ColorFill(r->dev, s, NULL, color_dword(c));
 }
 
 void vkr_clear_depth(vkr_renderer *r, float depth)
@@ -2548,7 +2663,7 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
    {
       if (c)
       {
-         IDirect3DDevice9_ColorFill(r->dev, c->surf, NULL, color_dword(rgba));
+         clear_color_surface(r, c, color_dword(rgba));
          image_filled(r, c, rgba[0]);
       }
       if (d)
@@ -2557,7 +2672,7 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
    }
    {
       /* offscreen rows are GL's: the scissor's y is the row */
-      IDirect3DSurface9 *rt = c ? c->surf : null_target(r, w, h);
+      IDirect3DSurface9 *rt = c ? c->surf : null_target(r, w, h, d->samples);
       float a[5];
       a[0] = c ? rgba[0] : 0.f;
       a[1] = c ? rgba[1] : 0.f;
@@ -2567,7 +2682,12 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
       if (!rt)
          return;
       if (c)
+      {
          c->untested = 1;
+         c->unresolved = c->samples > 1;
+         if (d && d->samples != c->samples)
+            d = NULL;
+      }
       set_targets(r, rt, d ? d->surf : NULL);
       quad_state(r, c && !r->no_rgb, c && !r->no_alpha, d != NULL);
       quad(r, w, h, (float)x0, (float)y0, (float)x1, (float)y1, z, a, &r->quad_ps[DXQ_FS_CLEAR]);
@@ -2607,12 +2727,57 @@ static void blit_clip_axis(int size, int *s0, int *s1, int *d0, int *d1)
    }
 }
 
+/* Multisampled depth buffer @src into depth texture @dst, of one size: no
+ * call of the API's does it, but the vendors have theirs */
+static int depth_resolve(vkr_renderer *r, d9_image *src, d9_image *dst)
+{
+   static const float none[5] = { 0.f, 0.f, 0.f, 0.f, 1.f };
+   IDirect3DSurface9 *rt;
+   if (src->w != dst->w || src->h != dst->h || !dst->tex)
+      return 0;
+   if (r->depth_resolve_by == D9_RESOLVE_NV)
+   {
+      d9_image *both[2];
+      unsigned k;
+      both[0] = src;
+      both[1] = dst;
+      for (k = 0; k < 2; k++)
+         if (!both[k]->nv_known)
+            both[k]->nv_known = r->nv.reg(nv_resource(both[k])) == 0;
+      if (r->in_scene)
+         IDirect3DDevice9_EndScene(r->dev);
+      r->in_scene = 0;
+      return r->nv.stretch(r->dev, nv_resource(src), NULL, nv_resource(dst), NULL, D3DTEXF_NONE) == 0;
+   }
+   if (r->depth_resolve_by != D9_RESOLVE_RESZ || !(rt = null_target(r, src->w, src->h, src->samples)))
+      return 0;
+   /* a draw of nothing, for the driver to have the texture and the depth
+    * buffer; then the resolve, asked for by the value alone. The value is
+    * another after it: one set already asks for nothing. */
+   set_targets(r, rt, src->surf);
+   quad_state(r, 0, 0, 0);
+   set_texture(r, 0, dst, 0);
+   quad(r, src->w, src->h, 0.f, 0.f, 1.f, 1.f, 0.f, none, &r->quad_ps[DXQ_FS_COPY]);
+   set_rs(r, D3DRS_ZENABLE, D3DZB_TRUE);
+   set_rs(r, D3DRS_ZWRITEENABLE, TRUE);
+   set_rs(r, D3DRS_COLORWRITEENABLE, 0xfu);
+   IDirect3DDevice9_SetRenderState(r->dev, D3DRS_POINTSIZE, D9_RESZ_CODE);
+   IDirect3DDevice9_SetRenderState(r->dev, D3DRS_POINTSIZE, float_bits(1.f));
+   return 1;
+}
+
+static int whole_of(const d9_image *i, int x0, int y0, int x1, int y1)
+{
+   return x0 == 0 && y0 == 0 && x1 == (int)i->w && y1 == (int)i->h;
+}
+
 int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
       int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1,
       int color, int depth, int linear)
 {
-   const d9_image *src, *dst;
+   d9_image *src, *dst;
    IDirect3DSurface9 *rt;
+   int filled = 0;
    float a[5];
 
    frame_begin(r);
@@ -2646,18 +2811,29 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
          dst = &r->images[r->fbos[draw].color];
          if (!(rt = dst->surf))
             return 0;
-         r->images[r->fbos[draw].color].untested = 1;
+         dst->untested = 1;
+         dst->unresolved = dst->samples > 1;
          tw = dst->w;
          th = dst->h;
+         /* a whole one resolved: into the texture asked for, not by way of
+          * the image's own */
+         filled = src->unresolved && dst->samples == 1 && d3d_format(r, src->fmt) == d3d_format(r, dst->fmt)
+            && src->w == dst->w && src->h == dst->h && whole_of(src, cx0, cy0, cx1, cy1)
+            && whole_of(dst, x0, y0, x1, y1)
+            && SUCCEEDED(IDirect3DDevice9_StretchRect(r->dev, src->surf, NULL, rt, NULL, D3DTEXF_NONE));
       }
-      set_targets(r, rt, NULL);
-      quad_state(r, 1, 1, 0);
-      set_texture(r, 0, src, linear ? 1 : 0);
-      a[0] = (float)cx0 / (float)src->w;
-      a[1] = (float)cy0 / (float)src->h;
-      a[2] = (float)cx1 / (float)src->w;
-      a[3] = (float)cy1 / (float)src->h;
-      quad(r, tw, th, (float)x0, (float)y0, (float)x1, (float)y1, 0.f, a, &r->quad_ps[DXQ_FS_COPY]);
+      if (!filled)
+      {
+         image_resolve(r, src);
+         set_targets(r, rt, NULL);
+         quad_state(r, 1, 1, 0);
+         set_texture(r, 0, src, linear ? 1 : 0);
+         a[0] = (float)cx0 / (float)src->w;
+         a[1] = (float)cy0 / (float)src->h;
+         a[2] = (float)cx1 / (float)src->w;
+         a[3] = (float)cy1 / (float)src->h;
+         quad(r, tw, th, (float)x0, (float)y0, (float)x1, (float)y1, 0.f, a, &r->quad_ps[DXQ_FS_COPY]);
+      }
    }
 
    if (depth)
@@ -2666,7 +2842,9 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
          return color;
       src = &r->images[r->fbos[read].depth];
       dst = &r->images[r->fbos[draw].depth];
-      if (!src->tex || !dst->surf || src == dst || !(rt = null_target(r, dst->w, dst->h)))
+      if (src->samples > 1 && dst->samples == 1)
+         return depth_resolve(r, src, dst) || color;
+      if (!src->tex || !dst->surf || src == dst || !(rt = null_target(r, dst->w, dst->h, dst->samples)))
          return color;
       blit_clip_axis(src->w, &sx0, &sx1, &dx0, &dx1);
       blit_clip_axis(src->h, &sy0, &sy1, &dy0, &dy1);
@@ -2728,7 +2906,7 @@ void vkr_readback_tex(vkr_renderer *r, vkr_readback *rb, unsigned tex, int x, in
    if (!rb || !tex || tex >= D9_MAX_IMAGES)
       return;
    i = &r->images[tex];
-   if (!i->surf || x < 0 || y < 0 || !w || !hgt || x + (int)w > i->w || y + (int)hgt > i->h)
+   if (!i->surf || i->samples > 1 || x < 0 || y < 0 || !w || !hgt || x + (int)w > i->w || y + (int)hgt > i->h)
       return;
    frame_begin(r);
    format = i->is_depth || i->fmt == VKR_FMT_R32F ? D3DFMT_R32F : D3DFMT_A8R8G8B8;
@@ -3109,6 +3287,120 @@ static int check_formats(vkr_renderer *r, const D3DCAPS9 *caps)
    return ok;
 }
 
+/* the most samples, up to @want, that colour and depth can both have */
+static unsigned most_samples(vkr_renderer *r, unsigned want)
+{
+   D3DDEVICE_CREATION_PARAMETERS cp;
+   IDirect3D9 *d3d = NULL;
+   unsigned n = 1, s;
+   if (FAILED(IDirect3DDevice9_GetDirect3D(r->dev, &d3d)))
+      return 1;
+   if (SUCCEEDED(IDirect3DDevice9_GetCreationParameters(r->dev, &cp)))
+      for (s = 2; s <= want && s <= 16; s *= 2)
+         if (SUCCEEDED(IDirect3D9_CheckDeviceMultiSampleType(d3d, cp.AdapterOrdinal, cp.DeviceType, D3DFMT_A8R8G8B8,
+                     TRUE, sample_type(s), NULL))
+               && SUCCEEDED(IDirect3D9_CheckDeviceMultiSampleType(d3d, cp.AdapterOrdinal, cp.DeviceType, D3DFMT_D24X8,
+                     TRUE, sample_type(s), NULL)))
+            n = s;
+   release(d3d);
+   return n;
+}
+
+static int nv_open(d9_nv *nv)
+{
+   d9_nv_query_t query;
+   d9_nv_plain_t init;
+#ifdef _WIN64
+   nv->lib = LoadLibraryA("nvapi64.dll");
+#else
+   nv->lib = LoadLibraryA("nvapi.dll");
+#endif
+   if (!nv->lib || !(query = (d9_nv_query_t)GetProcAddress(nv->lib, "nvapi_QueryInterface")))
+      return 0;
+   init        = (d9_nv_plain_t)query(D9_NV_INITIALIZE);
+   nv->reg     = (d9_nv_resource_t)query(D9_NV_REGISTER);
+   nv->unreg   = (d9_nv_resource_t)query(D9_NV_UNREGISTER);
+   nv->stretch = (d9_nv_stretch_t)query(D9_NV_STRETCH_RECT);
+   if (!init || !nv->reg || !nv->unreg || !nv->stretch || init() != 0)
+      return 0;
+   nv->unload  = (d9_nv_plain_t)query(D9_NV_UNLOAD);
+   return 1;
+}
+
+/* once no image is left that it knows of */
+static void nv_close(d9_nv *nv)
+{
+   if (nv->unload)
+      nv->unload();
+   if (nv->lib)
+      FreeLibrary(nv->lib);
+   memset(nv, 0, sizeof(*nv));
+}
+
+/* Whether a depth buffer of the samples configured is resolved: the two
+ * halves of one, one cleared and one drawn, read back. Twice: there are
+ * drivers that did it once. */
+static int depth_resolves(vkr_renderer *r)
+{
+   static const float depths[2][2] = { { 0.75f, 0.25f }, { 0.5f, 1.f } };
+   const unsigned ms = vkr_texture_new(r), one = vkr_texture_new(r);
+   const unsigned from = vkr_fbo_new(r), to = vkr_fbo_new(r);
+   vkr_readback *rb = vkr_readback_new(r, 16 * 16 * sizeof(float));
+   const int scissor = r->enable[VKR_CAP_SCISSOR];
+   int saved[4], k, ok = 0;
+
+   memcpy(saved, r->sc, sizeof(saved));
+   vkr_texture_init(r, ms, VKR_FMT_DEPTH, 2, 16, 16, 0, 1, NULL, 0);
+   vkr_texture_init(r, one, VKR_FMT_DEPTH, 1, 16, 16, 0, 1, NULL, 0);
+   if (rb && r->images[ms].surf && r->images[one].surf)
+   {
+      vkr_fbo_depth(r, from, ms);
+      vkr_fbo_depth(r, to, one);
+      r->draw_fbo = from;
+      r->sc[0] = r->sc[1] = 0;
+      r->sc[2] = 8;
+      r->sc[3] = 16;
+      for (k = 0, ok = 1; k < 2 && ok; k++)
+      {
+         const float *got;
+         r->enable[VKR_CAP_SCISSOR] = 0;
+         vkr_clear_depth(r, depths[k][0]);
+         r->enable[VKR_CAP_SCISSOR] = 1;
+         vkr_clear_masked(r, NULL, 1, depths[k][1]);
+         ok = vkr_blit(r, from, to, 0, 0, 16, 16, 0, 0, 16, 16, 0, 1, 0);
+         memset(rb->data, 0, rb->bytes);
+         vkr_readback_tex(r, rb, one, 0, 0, 16, 16);
+         vkr_readback_ready(r, rb, 1);
+         got = (const float*)(const void*)rb->data;
+         ok = ok && got[8 * 16 + 4] > depths[k][1] - 0.001f && got[8 * 16 + 4] < depths[k][1] + 0.001f
+            && got[8 * 16 + 12] > depths[k][0] - 0.001f && got[8 * 16 + 12] < depths[k][0] + 0.001f;
+      }
+   }
+   r->draw_fbo = 0;
+   r->enable[VKR_CAP_SCISSOR] = scissor;
+   memcpy(r->sc, saved, sizeof(saved));
+   vkr_readback_delete(r, rb);
+   vkr_fbo_delete(r, from);
+   vkr_fbo_delete(r, to);
+   vkr_texture_delete(r, ms);
+   vkr_texture_delete(r, one);
+   return ok;
+}
+
+/* The way depth is resolved here; with none, no multisampling */
+static void find_depth_resolve(vkr_renderer *r)
+{
+   r->depth_resolve_by = D9_RESOLVE_RESZ;
+   if (depth_resolves(r))
+      return;
+   r->depth_resolve_by = D9_RESOLVE_NV;
+   if (nv_open(&r->nv) && depth_resolves(r))
+      return;
+   r->depth_resolve_by = D9_RESOLVE_NONE;
+   r->caps.max_samples = 1;
+   r->cfg.msaa = 0;
+}
+
 vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, const vkr_shader_config *cfg)
 {
    vkr_renderer *r;
@@ -3139,7 +3431,7 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
 
    r->cfg = *cfg;
    r->cfg.interlock = 0;
-   r->cfg.msaa = 0;
+   r->cfg.ms_resolved = 1;
    /* its two images as targets beside the colour's, and written or not */
    r->cfg.depth_targets = 1;
    if (caps.NumSimultaneousRTs < 3 || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS))
@@ -3149,7 +3441,10 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
          : caps.MaxTextureHeight);
    r->caps.max_anisotropy = caps.MaxAnisotropy ? (float)caps.MaxAnisotropy : 1.f;
    r->caps.max_line_width = 1.f;
-   r->caps.max_samples = 1;
+   r->caps.max_samples = r->cfg.n64_depth_compare ? 1 : (int)most_samples(r, 16);
+   r->cfg.msaa = r->caps.max_samples > 1 && cfg->msaa > 1 ? (int)most_samples(r, (unsigned)cfg->msaa) : 0;
+   if (r->cfg.msaa <= 1)
+      r->cfg.msaa = 0;
    r->caps.memory_budget = IDirect3DDevice9_GetAvailableTextureMem(r->dev);
 
    memset(r->opts.sampler, DX_NONE, sizeof(r->opts.sampler));
@@ -3165,7 +3460,7 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    r->image_free = (uint32_t*)malloc(D9_MAX_IMAGES * sizeof(uint32_t));
    r->fbos = (d9_fbo*)calloc(D9_MAX_FBOS, sizeof(d9_fbo));
    r->fbo_free = (uint32_t*)malloc(D9_MAX_FBOS * sizeof(uint32_t));
-   r->stock = (d9_stock*)calloc(D9_MAX_STOCK, sizeof(d9_stock));
+   r->stock = (d9_image*)calloc(D9_MAX_STOCK, sizeof(d9_image));
    r->programs = (vkr_program*)calloc(D9_MAX_PROGRAMS, sizeof(vkr_program));
    r->variants = (d9_variant*)calloc(D9_MAX_VARIANTS, sizeof(d9_variant));
    r->lend = (uint8_t*)malloc(D9_LEND_BYTES);
@@ -3220,6 +3515,8 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    r->dummy_color = make_dummy(r, VKR_FMT_RGBA8);
    r->dummy_uint  = make_dummy(r, VKR_FMT_R16UI);
    r->dummy_depth = make_dummy(r, VKR_FMT_R32F);
+   if (r->cfg.msaa)
+      find_depth_resolve(r);
    if (r->cfg.n64_depth_compare)
    {
       r->depth_copy[0] = make_dummy(r, VKR_FMT_R32F);
@@ -3268,13 +3565,10 @@ void vkr_destroy(vkr_renderer *r)
    for (i = 0; r->programs && i < r->n_programs; i++)
       program_release(&r->programs[i]);
    for (i = 0; r->images && i < D9_MAX_IMAGES; i++)
-      image_release(&r->images[i]);
-   for (i = 0; i < r->n_stock; i++)
-   {
-      release(r->stock[i].surf);
-      release(r->stock[i].tested);
-      release(r->stock[i].tex);
-   }
+      image_release(r, &r->images[i]);
+   for (i = 0; r->stock && i < r->n_stock; i++)
+      image_release(r, &r->stock[i]);
+   nv_close(&r->nv);
    for (i = 0; i < D9_MAX_FRAMES; i++)
    {
       release(r->frames[i].win_surf);

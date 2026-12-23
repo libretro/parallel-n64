@@ -400,7 +400,8 @@ static void read_tex(E *e, int tile, spv_var out, int filtering, int copy_mode)
 static void read_tex_ms(E *e, int tile, spv_var out)
 {
    spv_module *m = e->m;
-   uint32_t s = load_tex(e, e->ms[tile], 0, 1);
+   const int resolved = e->cfg->ms_resolved;
+   uint32_t s = load_tex(e, e->ms[tile], 0, !resolved);
    spv_v mono = u_x(e, U_fbMonochrome, (uint32_t)tile);
    spv_v fix  = u_x(e, U_fbFixedAlpha, (uint32_t)tile);
    spv_var coord = spv_local(m, T_I2);
@@ -411,13 +412,19 @@ static void read_tex_ms(E *e, int tile, spv_var out)
    if (spv_if(m, &b, eq_i(e, mono, 3)))
       spv_store(m, coord, spv_to_int(m, spv_xy(m, e->frag_coord)));
    if (spv_else(m, &b))
-      spv_store(m, coord, spv_to_int(m, spv_mul(m, spv_to_float(m, spv_texture_size_ms(m, s)), e->tc[tile])));
+      spv_store(m, coord, spv_to_int(m, spv_mul(m, spv_to_float(m, resolved ? spv_texture_size(m, s, spv_i(m, 0))
+                  : spv_texture_size_ms(m, s)), e->tc[tile])));
    spv_endif(m, &b);
 
-   sum = spv_zero(m, T_F4);
-   for (i = 0; i < e->cfg->msaa; i++)
-      sum = spv_add(m, sum, spv_fetch_ms(m, s, spv_load(m, coord), i));
-   spv_store(m, out, spv_div(m, sum, spv_f(m, (float)e->cfg->msaa)));
+   if (resolved)
+      spv_store(m, out, spv_fetch(m, s, spv_load(m, coord)));
+   else
+   {
+      sum = spv_zero(m, T_F4);
+      for (i = 0; i < e->cfg->msaa; i++)
+         sum = spv_add(m, sum, spv_fetch_ms(m, s, spv_load(m, coord), i));
+      spv_store(m, out, spv_div(m, sum, spv_f(m, (float)e->cfg->msaa)));
+   }
    fb_modes(e, out, mono, fix);
 }
 
@@ -1155,8 +1162,8 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
    e->depth  = declare_sampler(e, 0, 0, VKR_BIND_DEPTH);
    if (cfg->msaa > 0)
    {
-      e->ms[0] = declare_sampler(e, 0, 1, VKR_BIND_MS0);
-      e->ms[1] = declare_sampler(e, 0, 1, VKR_BIND_MS1);
+      e->ms[0] = declare_sampler(e, 0, !cfg->ms_resolved, VKR_BIND_MS0);
+      e->ms[1] = declare_sampler(e, 0, !cfg->ms_resolved, VKR_BIND_MS1);
    }
    if (cfg->n64_depth_compare && cfg->depth_targets)
    {

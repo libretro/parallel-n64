@@ -37,8 +37,9 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
       const vkr_shader_config *cfg, const void *cache, size_t cache_size);
 
 /* The frontend's Direct3D 9 device; NULL where it has no shader model 3
- * or no depth texture that can be read (INTZ). Multisampling, the N64's
- * depth compare and interlock are not used. */
+ * or no depth texture that can be read (INTZ). Multisampling is not
+ * offered where no depth buffer of it can be resolved, nor beside the
+ * N64's depth compare; interlock is not used. */
 vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d,
       const vkr_shader_config *cfg);
 

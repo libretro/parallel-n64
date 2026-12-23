@@ -48,7 +48,7 @@ def run(host, core, rom, tmp, name, frames, api, env_extra, options=()):
     return out
 
 
-def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False):
+def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False, feedback=False):
     """An F3D task, run by the HLE RSP: triangles of both windings, under each
     cull mode, both faces culled among them. The other test content goes straight to the RDP and never culls.
     With resize the game's image changes width every few frames. With shadow
@@ -60,10 +60,11 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
     near enough to them for the slope to matter, writing depth or not and
     blended or not; one is drawn into the depth image itself; and more go
     through all of it, which show what depths it left; then rects of a depth
-    of their own. (The texrect is left out.)"""
+    of their own. (The texrect is left out.) With feedback two texrects read
+    frame buffers: one drawn before this one, and this one itself."""
     t0, t1, t2, t3, t4, t5, t6, t7 = 8, 9, 10, 11, 12, 13, 14, 15
     mips = cart.mips
-    FB, ZB, DATA = 0x100000, 0x180000, 0x200000
+    FB, FB2, ZB, DATA = 0x100000, 0x140000, 0x180000, 0x200000
     W, H = cart.WIDTH, cart.HEIGHT
     lui = lambda rt, imm: mips(0x0f, 0, rt, imm)
     ori = lambda rt, rs, imm: mips(0x0d, rs, rt, imm)
@@ -130,6 +131,22 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
                  0xF7000000, 0xFFFCFFFC,
                  0xF6000000 | ((W - 1) << 14) | ((H - 1) << 2), 0,
                  0xE7000000, 0]
+    if feedback:  # another frame buffer first: a colour, and a row of triangles
+        cmds += [0xFF100000 | (W - 1), FB2,
+                 0xED000000, ((W * 4) << 12) | (H * 4),
+                 0xEF300000, 0,
+                 0xF7000000, 0x18C718C7,
+                 0xF6000000 | ((W - 1) << 14) | ((H - 1) << 2), 0,
+                 0xE7000000, 0,
+                 0xEF000000 | (2 << 12), 0,
+                 0xFCFFFFFF, 0xFFFE793C,
+                 0x03800010, DATA + VIEWPORT,
+                 0x01030040, DATA + PROJ,
+                 0x01020040, DATA + MODEL,
+                 0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x0204,
+                 0x04000000 | (5 << 20) | 96, DATA + VERTS + 96,
+                 0xBF000000, (0 << 16) | (10 << 8) | 20, 0xBF000000, (30 << 16) | (40 << 8) | 50,
+                 0xE7000000, 0]
     cmds += [0xFF100000 | (W - 1), FB,
             0xED000000, ((W * 4) << 12) | (H * 4),
             0xEF300000, 0,
@@ -166,6 +183,21 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
         cmds += [0xE7000000, 0, 0xEF000000 | (2 << 12), low, 0xFCFFFFFF, 0xFFFDF6FB,
                  0xFA000000, (0x30D02080 + 0x28006600 * k) & 0xffffffff, 0xEE000000, (z << 16) | dz,
                  0xF6000000 | ((x + 40) * 4) << 12 | ((y + 150) * 4), (x * 4) << 12 | (y * 4)]
+    # 32 by 32 pixels of each, about a triangle's edges, twice as large
+    for k, (source, s, t) in enumerate(((FB2, 64, 96), (FB, 64, 24)) if feedback else ()):
+        x = 40 + 120 * k
+        area = ((s * 4) << 12) | (t * 4), (((s + 31) * 4) << 12) | ((t + 31) * 4)
+        cmds += [0xE7000000, 0,
+                 0xEF000000 | 0x2C00, 0x0F0A4000,
+                 0xFCFFFFFF, 0xFFFCF279,
+                 0xFD100000 | (W - 1), source,
+                 0xF5101000, 0x07080200,
+                 0xF4000000 | area[0], 0x07000000 | area[1],
+                 0xF5101000, 0x00080200,
+                 0xF2000000 | area[0], area[1],
+                 0xE4000000 | (((x + 64) * 4) << 12) | (220 * 4), (x * 4) << 12 | (156 * 4),
+                 0xB4000000, ((s * 32) << 16) | (t * 32),
+                 0xB3000000, (0x200 << 16) | 0x200]
     if shadow and not modes:
         cmds += [0xE7000000, 0,
                  0xFD100000, DATA + PAL,              # the TLUT, to TMEM's upper half

@@ -931,6 +931,9 @@ int main(int argc, char **argv)
       cfg.noise                = rnd(2);
       cfg.fragment_depth_write = rnd(2);
       cfg.depth_targets        = cfg.n64_depth_compare = rnd(3) == 0;
+      /* (a multisampled image is read as its resolve) */
+      cfg.ms_resolved          = 1;
+      cfg.msaa                 = !cfg.n64_depth_compare && rnd(2) ? 4 : 0;
       cfg.enable_lod           = rnd(2);
       cfg.filter_mode          = rnd(4);
       cfg.three_point          = (cfg.filter_mode & 1) == 0;
