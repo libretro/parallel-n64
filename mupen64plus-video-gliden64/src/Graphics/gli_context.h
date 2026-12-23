@@ -145,8 +145,13 @@ typedef struct gli_draw_triangles_params
 	struct SPVertex *vertices;
 	void *elements;
 	const struct gli_cprog *combiner;
+	/* triangles cut at the edges of the screen: those they were, wholeCount
+	 * of these vertices, by wholeElements unless that is NULL */
+	const struct SPVertex *whole;
+	const u16 *wholeElements;
+	u32 wholeCount;
 } gli_draw_triangles_params;
-#define GLI_DRAW_TRIANGLES_PARAMS_DEFAULT { GLI_PARAM_INVALID, GLI_PARAM_INVALID, 0, 0, 0, NULL, NULL, NULL }
+#define GLI_DRAW_TRIANGLES_PARAMS_DEFAULT { GLI_PARAM_INVALID, GLI_PARAM_INVALID, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0 }
 
 typedef struct gli_draw_rects_params
 {

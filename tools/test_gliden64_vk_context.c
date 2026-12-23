@@ -302,12 +302,17 @@ static gliden64_upscaler_view lastView;
 static uint64_t lastSignature;
 static unsigned lastFlags;
 static const vkr_tri_vertex *upTris;
+static unsigned firstTold;
+static float toldX[2];
 static const uint16_t *upIndices;
 static unsigned upCounts[2];
 static int upStrip;
 void gliden64_upscaler_triangles(const vkr_tri_vertex *_v, unsigned _n, const uint16_t *_i, unsigned _ni, bool _strip,
 	const gliden64_upscaler_view *_view, uint64_t _sig, unsigned _flags, float *_jitter)
 {
+	if (firstTold < 2)
+		toldX[firstTold] = _v[0].x;
+	firstTold++;
 	upTris = _v; upCounts[0] = _n; upIndices = _i; upCounts[1] = _ni; upStrip = _strip;
 	lastView = *_view;
 	lastSignature = _sig;
@@ -2125,6 +2130,26 @@ static void test_draw(void)
 	tp.elements = NULL;
 	ops->drawTriangles(ctx, &tp);
 	check(upStrip == 1 && upIndices == NULL && upCounts[1] == 0, "a strip, without elements");
+	{
+		/* cut at the edge of the screen: the upscaler has those they were */
+		static SPVertex whole[4];
+		static const u16 corners[6] = { 0, 1, 2, 3, 1, 2 };
+		gli_draw_triangles_params cut = tp;
+		memset(whole, 0, sizeof(whole));
+		whole[0].x = -900.0f; whole[0].w = 1.0f;
+		whole[3].x = 700.0f; whole[3].w = 1.0f;
+		cut.whole = whole;
+		cut.wholeElements = corners;
+		cut.wholeCount = 6;
+		clear_log();
+		firstTold = 0;
+		writersKept = 1;
+		ops->drawTriangles(ctx, &cut);
+		writersKept = 0;
+		check(firstTold == 2 && toldX[0] == -900.0f && toldX[1] == 700.0f, "the triangles before they were cut");
+		check(namedCutOut, "which are not drawn whole");
+		check(has("drawtris"), "and those cut are drawn");
+	}
 	upscalerActive = 0;
 
 	/* rects */

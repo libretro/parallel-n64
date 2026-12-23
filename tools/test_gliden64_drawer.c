@@ -348,6 +348,7 @@ static int texParamsSet;
 static void c_tex_params(void *_i, const gli_tex_parameters *_p) { (void)_i; texParams[texParamsSet++ & 3] = *_p; say("tex-params"); }
 static gli_draw_triangles_params tris[8];
 static int trisDrawn;
+static void c_reset_builder(void *_i) { (void)_i; }
 static void c_triangles(void *_i, const gli_draw_triangles_params *_p) { (void)_i; tris[trisDrawn++ & 7] = *_p; say("triangles"); }
 static gli_draw_rects_params rects;
 static int rectsDrawn;
@@ -386,6 +387,7 @@ static void setup(void)
 	ops.clearColorBuffer = c_clear;
 	ops.setPolygonOffset = c_offset;
 	ops.setTextureParameters = c_tex_params;
+	ops.resetCombinerProgramBuilder = c_reset_builder;
 	ops.drawTriangles = c_triangles;
 	ops.drawRects = c_rects;
 	ops.drawLine = c_line;
@@ -956,7 +958,8 @@ static void test_dma(void)
 	outsideAt = 7;
 	quiet();
 	gli_drawer_draw_dma_pending();
-	check(clipCalls == 1 && clipFirst[0] == 0xFFFF && clipCount[0] == 9 && clipVertices[0] == dmaBase && trisDrawn == 1,
+	check(clipCalls == 1 && clipFirst[0] == 0xFFFF && clipCount[0] == 9 && clipVertices[0] == dmaBase && trisDrawn == 1
+		&& tris[0].whole == dmaBase && tris[0].wholeElements == NULL && tris[0].wholeCount == 9,
 		"a vertex outside: clipped");
 	outsideAt = 8;
 	gli_drawer_take_dma_vertices(9);

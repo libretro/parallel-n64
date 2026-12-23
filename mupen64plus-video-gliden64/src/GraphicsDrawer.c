@@ -350,6 +350,9 @@ static void draw_clipped(const SPVertex *_vertices, const u16 *_elements, u32 _c
 		if (triParams.verticesCount == 0)
 			continue;
 		triParams.vertices = drw.clipped;
+		triParams.whole = _elements != NULL ? _vertices : _vertices + first;
+		triParams.wholeElements = _elements != NULL ? _elements + first : NULL;
+		triParams.wholeCount = count;
 		triParams.combiner = current_combiner();
 		gli_ctx.ops->drawTriangles(gli_ctx.impl, &triParams);
 	}

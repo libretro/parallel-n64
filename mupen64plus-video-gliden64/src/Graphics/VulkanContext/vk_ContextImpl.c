@@ -1252,10 +1252,11 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 
 /* What was just kept for the upscaler, by name on the pixels the draw to
  * come writes. It may write less than its outline where its alpha cuts
- * texels out, or, blended, shows what is behind them. */
-static void upscaler_writer(unsigned _state, bool _translucent)
+ * texels out, or, blended, shows what is behind them; or as it was @_cut.
+ */
+static void upscaler_writer(unsigned _state, bool _translucent, bool _cut)
 {
-	const bool cutOut = gDP.otherMode.alphaCompare != 0 || gDP.otherMode.cvgXAlpha != 0 || (_state & 4) != 0;
+	const bool cutOut = _cut || gDP.otherMode.alphaCompare != 0 || gDP.otherMode.cvgXAlpha != 0 || (_state & 4) != 0;
 	if (vkr_writers(g_r, 1))
 		vkr_writer(g_r, gliden64_upscaler_name(cutOut) | (_translucent ? VKR_WRITER_TRANSLUCENT : 0));
 }
@@ -1293,7 +1294,8 @@ static bool upscaler_shows_buffer(void)
 }
 
 /* Kept for the motion vectors, and moved by the frame's jitter */
-static void upscaler_triangles(const vkr_tri_vertex *_v, u32 _count, const u16 *_elements, u32 _elementsCount, bool _strip)
+static void upscaler_triangles(const gli_draw_triangles_params *_params, const vkr_tri_vertex *_v, u32 _count,
+	const u16 *_elements, u32 _elementsCount, bool _strip)
 {
 	gliden64_upscaler_view view;
 	unsigned state = 0;
@@ -1310,9 +1312,27 @@ static void upscaler_triangles(const vkr_tri_vertex *_v, u32 _count, const u16 *
 		flags |= RDP_UPSCALER_DEPTH_WRITE;
 	else if (state & 4)
 		flags |= RDP_UPSCALER_TRANSLUCENT;
-	gliden64_upscaler_triangles(_v, _count, _elements, _elementsCount, _strip, &view, upscaler_signature(), flags, jitter);
+	if (_params->whole != NULL) {
+		/* Cut at the edge of the screen a triangle has its corners there,
+		 * which stay where they are as it slides past: how far it went is
+		 * told by the vertices it had. */
+		const uint64_t signature = upscaler_signature();
+		vkr_tri_vertex v[3];
+		u32 i, k;
+		jitter[0] = jitter[1] = 0.0f;
+		memset(v, 0, sizeof(v));
+		for (i = 0; i + 2 < _params->wholeCount; i += 3) {
+			for (k = 0; k < 3; ++k) {
+				const SPVertex *src = &_params->whole[_params->wholeElements != NULL ? _params->wholeElements[i + k] : i + k];
+				v[k].x = src->x; v[k].y = src->y; v[k].z = src->z; v[k].w = src->w;
+				v[k].modify = src->modify;
+			}
+			gliden64_upscaler_triangles(v, 3, NULL, 0, 0, &view, signature, flags, jitter);
+		}
+	} else
+		gliden64_upscaler_triangles(_v, _count, _elements, _elementsCount, _strip, &view, upscaler_signature(), flags, jitter);
 	vkr_jitter(g_r, jitter[0], jitter[1]);
-	upscaler_writer(state, (flags & RDP_UPSCALER_TRANSLUCENT) != 0);
+	upscaler_writer(state, (flags & RDP_UPSCALER_TRANSLUCENT) != 0, _params->whole != NULL);
 }
 
 static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
@@ -1342,7 +1362,7 @@ static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
 		memcpy(idx, _params->elements, _params->elementsCount * sizeof(uint16_t));
 	}
 	topology = to_topology(_params->mode);
-	upscaler_triangles(dst, _params->verticesCount, (const u16 *)_params->elements, elements, topology == VKR_TOPO_STRIP);
+	upscaler_triangles(_params, dst, _params->verticesCount, (const u16 *)_params->elements, elements, topology == VKR_TOPO_STRIP);
 	vkr_draw_tris(g_r, topology, _params->verticesCount, elements);
 	vkr_jitter(g_r, 0.0f, 0.0f);
 	vkr_writer(g_r, 0);
@@ -1364,7 +1384,7 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 	if (upscaler_view(&view, &state)) {
 		gliden64_upscaler_rect(dst, _params->verticesCount, &view, upscaler_signature(),
 			!_params->texrect || !upscaler_shows_buffer());
-		upscaler_writer(state, false);
+		upscaler_writer(state, false, false);
 	}
 	vkr_draw_rects(g_r, to_topology(_params->mode), _params->verticesCount);
 	vkr_writer(g_r, 0);
