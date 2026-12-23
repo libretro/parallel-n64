@@ -33,6 +33,7 @@ import argparse, json, os, re, shutil, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slangmosh_to_c
+import spirv_rebase
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SHADERS = os.path.join(ROOT, "mupen64plus-video-paraLLEl", "parallel-rdp", "parallel-rdp", "shaders")
@@ -246,7 +247,7 @@ def check(src):
     if not validate:
         print("spirv-val not found, the fallback binaries were not validated")
     if shutil.which("glslangValidator") and shutil.which("spirv-opt"):
-        if build(src) != src:
+        if like(src, build(src)) != src:
             errors.append("the fallback binaries are not what the shaders compile to: "
                           "run tools/rdp_no_storage_8bit_bank.py")
     else:
@@ -319,8 +320,17 @@ def build(src):
     return emit(with_fallback(base, spirv, fallback))
 
 
+def like(src, built):
+    """@built, its shaders that changed as small a change to @src's as can
+    be, those that did not as @src has them"""
+    after = parse(built)
+    words, body = spirv_rebase.bank_like(parse(src), after)
+    return emit(dict(after, spirv=words, body=body))
+
+
 def regenerate():
-    slangmosh_to_c.write(build(slangmosh_to_c.read_hpp()))
+    src = slangmosh_to_c.read_hpp()
+    slangmosh_to_c.write(like(src, build(src)))
     print("wrote", slangmosh_to_c.TABLES, slangmosh_to_c.BANK_H, slangmosh_to_c.BANK_C)
 
 

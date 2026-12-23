@@ -30,8 +30,9 @@ and rottri32 fill the framebuffer to its edges). The RDP's coverage
 antialiasing stays on: rottri32aa's edges blend with the background
 (without it the triangles of a face leave seam pixels between them),
 alphacov's cut-outs through the coverage stay cut out, and the
-transparency mask marks the triangles blended without depth (rottri32xlu,
-rottri32 with FORCE_BLEND) and nothing else.
+transparency mask marks nothing: rottri32xlu's triangles, rottri32's with
+FORCE_BLEND, blend without depth but let nothing through
+(tools/ci/parallel_rdp_upscaler_writers.py has those that do).
 """
 import argparse, concurrent.futures, hashlib, json, os, subprocess, sys, urllib.request
 
@@ -86,9 +87,6 @@ UPSCALED_MODES = {"2x": {}, "2x-no-8bit-storage": {"PARALLEL_RDP_NO_STORAGE_8BIT
 # colour to find in the frame before).
 UPSCALER_ROMS = {"rottri32": True, "cube16": True, "zbuf16": False, "alphacov": False, "rottri32xlu": True,
                  "rottri32aa": False}
-# Those that blend a triangle without depth (FORCE_BLEND, no Z update):
-# the transparency mask marks it; the others have none
-UPSCALER_TRANSLUCENT = ("rottri32xlu",)
 # A krom test with commands changed, run for the upscaler only:
 # rottri32's moving triangle with FORCE_BLEND, and with AA_EN blending the
 # blend colour over the memory colour by its coverage (IM_RD,
@@ -282,7 +280,7 @@ def run_upscaler(args, name, rom, mode, env_extra, options, moving):
             return None, "frame %d has no transparency mask" % n
         with open(path, "rb") as f:
             marked = sum(1 for b in f.read() if b)
-        if (marked != 0) != (name in UPSCALER_TRANSLUCENT):
+        if marked:
             return None, "frame %d: the transparency mask marks %d pixels" % (n, marked)
     hashes = {}
     for n in range(first, last + 1):

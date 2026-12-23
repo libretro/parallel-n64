@@ -76,6 +76,8 @@ typedef struct rdp_upscaler_triangle
 #define RDP_UPSCALER_PERSPECTIVE    (1 << 7)
 /* Shaded: its colour varies over it */
 #define RDP_UPSCALER_SHADED         (1 << 8)
+/* it may write less than its outline: its alpha cuts pixels out */
+#define RDP_UPSCALER_CUT_OUT        (1 << 9)
 
 /* The framebuffer the VI showed */
 typedef struct rdp_upscaler_framebuffer

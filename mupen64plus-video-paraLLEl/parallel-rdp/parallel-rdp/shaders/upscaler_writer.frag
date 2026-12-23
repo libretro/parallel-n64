@@ -19,7 +19,7 @@ layout(location = 6) flat in vec3 vPlaneDW;
 /* the low and the high 16 bits of the primitive's name as a writer */
 layout(location = 7) flat in vec2 vWriter;
 layout(location = 0) out vec2 FragMotion;
-/* 1 where a translucent primitive is the last drawn */
+/* how much is seen of what is not the pixel's writer */
 layout(location = 1) out float FragTranslucent;
 
 layout(push_constant, std430) uniform Registers
@@ -38,7 +38,9 @@ layout(push_constant, std430) uniform Registers
 } registers;
 
 /* The renderer's upscaled RDRAM buffer, which has, after RDRAM, a word
- * for each pixel of the image: the primitive that last wrote its colour */
+ * for each pixel of the image: the low 24 bits of the name of the
+ * primitive that last wrote its colour, and how much is seen there of
+ * translucent ones that did not (memory_interfacing.h) */
 layout(set = 0, binding = 0, std430) readonly buffer Writers
 {
 	uint data[];
@@ -49,16 +51,17 @@ layout(set = 0, binding = 0, std430) readonly buffer Writers
 void main()
 {
 	ivec2 at = ivec2(gl_FragCoord.xy) + registers.image;
-	uint writer = writers.data[registers.writer_offset + uint(at.y) * registers.writer_stride + uint(at.x)];
-	uint mine = uint(vWriter.x) | (uint(vWriter.y) << 16u);
+	uint word = writers.data[registers.writer_offset + uint(at.y) * registers.writer_stride + uint(at.x)];
+	uint writer = word & 0xffffffu;
+	uint mine = (uint(vWriter.x) | (uint(vWriter.y) << 16u)) & 0xffffffu;
 	if (registers.translucent > 0.5)
 	{
-		/* (names count up and wrap: later is ahead by less than half) */
-		if (int(mine - writer) <= 0)
+		/* a translucent primitive over what none wrote */
+		if (writer != 0u || (word >> 24u) == 0u)
 			discard;
 	}
 	else if (mine != writer)
 		discard;
 	FragMotion = upscaler_motion();
-	FragTranslucent = registers.translucent;
+	FragTranslucent = float(word >> 24u) / 255.0;
 }

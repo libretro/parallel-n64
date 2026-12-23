@@ -39,6 +39,8 @@ unsigned rdp_upscaler_view_flags(unsigned op, const rdp_static_state_t *static_s
 		/* (a decal moves with the surface it lies on) */
 		else if ((depth_blend->flags & DEPTH_BLEND_FORCE_BLEND_BIT) && depth_blend->z_mode != RDP_Z_MODE_DECAL)
 			flags |= RDP_UPSCALER_TRANSLUCENT;
+		if (static_state->flags & (RASTERIZATION_ALPHA_TEST_BIT | RASTERIZATION_CVG_TIMES_ALPHA_BIT))
+			flags |= RDP_UPSCALER_CUT_OUT;
 	}
 	if (prim_depth)
 		flags |= RDP_UPSCALER_DEPTH_CONSTANT;

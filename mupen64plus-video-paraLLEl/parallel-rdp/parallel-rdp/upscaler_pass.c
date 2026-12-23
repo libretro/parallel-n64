@@ -154,17 +154,14 @@ static void set_writer_pipeline(granite_device_t *device, granite_command_buffer
 {
 	set_motion_pipeline(device, cb);
 	cb->pipeline_state.static_state.state.depth_compare = VK_COMPARE_OP_ALWAYS;
-	/* (the motion vectors alone: a translucent primitive is no pixel's
-	 * writer, and the mask is what the first drawing left) */
-	cb->pipeline_state.static_state.state.write_mask = 0xf;
 	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
 	granite_cb_set_program(cb, writer_program(device));
 	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
 }
 
-/* And for the translucent primitives, drawn where they came after the
- * pixel's writer: tested against the depth the writers left, as they
- * were against the first drawing's */
+/* And for the translucent primitives, drawn where they are seen over what
+ * none wrote: tested against the depth the writers left, as they were
+ * against the first drawing's */
 static void set_after_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
 {
 	set_motion_pipeline(device, cb);
@@ -321,6 +318,10 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		{
 			const rdp_upscaler_draw_t *draw = &geometry->draws[i];
 			float translucency = (draw->flags & RDP_UPSCALER_TRANSLUCENT) ? 1.0f : 0.0f;
+			/* (with the writers this is for what is behind the pixels of
+			 * those that write no depth: what is solid all over) */
+			if (writers && (draw->flags & (RDP_UPSCALER_TRANSLUCENT | RDP_UPSCALER_CUT_OUT)))
+				continue;
 			set_depth_test(cb, (draw->flags & RDP_UPSCALER_DEPTH_TEST) != 0,
 					(draw->flags & RDP_UPSCALER_DEPTH_WRITE) != 0);
 			granite_cb_push_constants(cb, &translucency, 8, sizeof(translucency));
@@ -349,16 +350,13 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			{
 				const rdp_upscaler_draw_t *draw = &geometry->draws[i];
 				const bool write = (draw->flags & RDP_UPSCALER_DEPTH_WRITE) != 0;
-				if (draw->flags & RDP_UPSCALER_TRANSLUCENT)
-					continue;
 				set_depth_test(cb, write, write);
 				granite_cb_draw(cb, draw->count, 1, draw->first, 0);
 			}
 
-			/* The translucent ones, no pixel's writer, over that again where
-			 * they came after the writer: their own motion and the mask,
-			 * against the depth the writers left. Not where the writer came
-			 * after them: a translucent backdrop is under what covers it. */
+			/* The translucent ones again where no primitive is the writer:
+			 * a cloud over a cleared sky has its own motion. (How much is
+			 * seen of them elsewhere is in the mask the writer drew.) */
 			set_after_pipeline(device, cb);
 			granite_cb_push_constants(cb, inv_resolution, 0, sizeof(inv_resolution));
 			granite_cb_push_constants(cb, planes, 16, sizeof(planes));

@@ -7,7 +7,8 @@ devices without 8- or 16-bit storage. This compiles every variant of the
 shaders named, as slangmosh.json lists them, with glslangValidator and
 spirv-opt (the compiler the fallbacks are built with), puts the binaries
 where the old ones were asked for, leaves every other binary as it is,
-and has the fallbacks built again.
+and has the fallbacks built again. A shader's new binary is written as a
+small change to its old one (spirv_rebase.py).
 
   rdp_rebuild_bank_shaders.py            the shaders built this way so far (BUILT)
   rdp_rebuild_bank_shaders.py NAME...    those, with --uniform-buffer as they need
@@ -25,6 +26,7 @@ import argparse, json, os, re, shutil, struct, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slangmosh_to_c
 import rdp_no_storage_8bit_bank as fallbacks
+import spirv_rebase
 
 # The shaders this has built, and the uniform buffers added to their
 # layouts: ubershader and depth_blend keep each pixel's writer for a
@@ -96,7 +98,7 @@ def rebuild(src, names, uniform_buffers):
     for name, defines, words in done:
         print("%s %s: %d words" % (name, " ".join("%s=%d" % d for d in sorted(defines.items())), words))
     plain = fallbacks.emit(fallbacks.with_fallback(dict(base, body=body, refl=refl), spirv, {}))
-    return fallbacks.build(plain)
+    return fallbacks.like(src, fallbacks.build(plain))
 
 
 def main():

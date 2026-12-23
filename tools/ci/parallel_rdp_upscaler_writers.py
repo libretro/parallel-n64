@@ -15,15 +15,17 @@ below the alpha compare's threshold on every pixel. The frame shows the
 triangle moving; tools/ci/upscaler_check.py --moving then wants the motion
 vectors to take each pixel that changed to where the frame before had its
 colour. Drawn last and standing still, the rectangle would have every
-pixel stand still. So would the backdrop, a translucent primitive and so
-no pixel's writer, if it were drawn over the triangle that covers it
+pixel stand still. So would the backdrop, a translucent primitive, if it
+were drawn over the triangle that covers it
 (Mario Kart 64's sky is such a backdrop). With --alone the backdrop and
 the rectangle are left out: the cartridge itself, which must pass whatever the renderer
 does about writers.
 
 --moving excuses a pixel the translucency mask has (a blend has no one
-motion), so the mask is looked at too: the backdrop's pixels have it and
-the moving triangle's do not.
+motion), so the mask is looked at too: the moving triangle's pixels have
+none of it, and the backdrop's how much is seen there of what is less of
+the pixel, twice over: at an alpha of a quarter, half of the mask; where
+it is all but solid, what it lets through; where it is solid, nothing.
 
   parallel_rdp_upscaler_writers.py --core parallel_n64_libretro.so --host ./lrhost_vk
 """
@@ -38,10 +40,11 @@ import upscaler_check  # noqa: E402
 QUAD = (0xE0, 0x40, 0x20)
 BACKDROP = (0x10, 0x20, 0x40)
 BACK = 0x10214107  # RGBA5551 twice: fill colour
+ALPHAS = (0xFF, 0x40, 0xF0)  # the backdrop's
 STEP = 4           # pixels a frame
 
 
-def own_list():
+def own_list(alpha):
     """The frame cleared; a triangle (0x08, the major edge on the left)
     with its corners at (40, 60), (120, 120) and (40, 180), and where the
     words its three edges begin at are; then the rectangle over the whole
@@ -53,9 +56,9 @@ def own_list():
          0x37000000, BACK,
          0x36000000 | (((hle.WIDTH - 1) * 4) << 12) | ((hle.HEIGHT - 1) * 4), 0,
          0x27000000, 0,
-         0x2F000000 | (6 << 9), 0x00504240,                                  # one cycle, blended over memory
+         0x2F000000 | (6 << 9) | 0xF0, 0x00504240,                           # one cycle, blended over memory, no dither
          0x3CFFFFFF, 0xFFFDF6FB,                                             # PRIMITIVE
-         0x3A000000, (BACKDROP[0] << 24) | (BACKDROP[1] << 16) | (BACKDROP[2] << 8) | 0xff]
+         0x3A000000, (BACKDROP[0] << 24) | (BACKDROP[1] << 16) | (BACKDROP[2] << 8) | alpha]
     backdrop = len(c)
     # (over the whole frame, its slanted edges beyond the right of it: a
     # blended edge inside the frame would change with the jitter)
@@ -78,8 +81,8 @@ def own_list():
     return struct.pack(">%dI" % len(c), *c), [hle.OWN + 4 * (edges + k) for k in (0, 2, 4)], 4 * backdrop
 
 
-def cartridge(path, alone=False):
-    own, edges, backdrop = own_list()
+def cartridge(path, alone=False, alpha=0xFF):
+    own, edges, backdrop = own_list(alpha)
     if alone:
         # (the backdrop's command and the rectangle's become ones that do nothing)
         own = own[:backdrop] + bytes(32) + own[backdrop + 32:-16] + bytes(8) + own[-8:]
@@ -88,20 +91,15 @@ def cartridge(path, alone=False):
                   step=[(e, STEP << 16) for e in edges])
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--core", required=True)
-    ap.add_argument("--host", required=True)
-    ap.add_argument("--alone", action="store_true")
-    a = ap.parse_args()
+def run(core, host, alone, alpha):
     with tempfile.TemporaryDirectory() as tmp:
         rom, dump, log = os.path.join(tmp, "writers.z64"), os.path.join(tmp, "dump"), os.path.join(tmp, "upscaler.log")
         os.mkdir(dump)
-        cartridge(rom, a.alone)
+        cartridge(rom, alone, alpha)
         env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
                    LRHOST_DUMP_FROM=str(moving.FIRST - 1), LRHOST_DUMP_TO=str(moving.LAST), LRHOST_DUMP_EVERY="1",
                    LRHOST_UPSCALER="640,480", LRHOST_UPSCALER_LOG=log)
-        p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, str(moving.FRAMES)] + hle.OPTIONS
+        p = subprocess.run([os.path.abspath(host), os.path.abspath(core), rom, str(moving.FRAMES)] + hle.OPTIONS
                            + ["parallel-n64-gfxplugin=parallel"], env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=300)
         if p.returncode != 0:
@@ -114,24 +112,35 @@ def main():
         print(text.splitlines()[-1] if text else "")
         print("a triangle under a rectangle that writes nothing keeps its motion: %s"
               % ("ok" if check.returncode == 0 else "FAIL"))
-        if check.returncode != 0 or a.alone:
+        if check.returncode != 0 or alone:
             return check.returncode
         width, height = upscaler_check.read_log(log)[moving.LAST]["size"]
         with open(os.path.join(dump, "%04d.raw" % moving.LAST), "rb") as f:
             colour = f.read()
         with open(os.path.join(dump, "%04d.mask.raw" % moving.LAST), "rb") as f:
             mask = f.read()
-        counts = {QUAD: [0, 0], BACKDROP: [0, 0]}
+        want = 2 * min(alpha, 255 - alpha)
+        moved = moved_masked = behind = behind_masked = 0
         for at in range(width * height):
-            of = counts.get(tuple(colour[4 * at:4 * at + 3]))
-            if of:
-                of[0] += 1
-                of[1] += mask[at] >= 128
-        (moved, moved_masked), (behind, behind_masked) = counts[QUAD], counts[BACKDROP]
-        ok = moved > 1000 and behind > 1000 and moved_masked * 100 < moved and behind_masked * 100 > behind * 99
-        print("the backdrop is translucent (%d of its %d pixels) and the triangle over it is not (%d of %d): %s"
-              % (behind_masked, behind, moved_masked, moved, "ok" if ok else "FAIL"))
+            if tuple(colour[4 * at:4 * at + 3]) == QUAD:
+                moved += 1
+                moved_masked += mask[at] != 0
+            else:
+                behind += 1
+                behind_masked += abs(mask[at] - want) <= 1
+        ok = moved > 1000 and behind > 1000 and moved_masked * 100 < moved and behind_masked * 100 > behind * 98
+        print("a backdrop of alpha %d has a mask of %d (%d of its %d pixels) and the triangle over it none (all but %d of %d): %s"
+              % (alpha, want, behind_masked, behind, moved_masked, moved, "ok" if ok else "FAIL"))
         return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--core", required=True)
+    ap.add_argument("--host", required=True)
+    ap.add_argument("--alone", action="store_true")
+    a = ap.parse_args()
+    return max([run(a.core, a.host, a.alone, alpha) for alpha in (ALPHAS[:1] if a.alone else ALPHAS)])
 
 
 if __name__ == "__main__":

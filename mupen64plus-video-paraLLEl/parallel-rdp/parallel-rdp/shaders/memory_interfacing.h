@@ -78,10 +78,13 @@ bool current_color_dirty;
 
 // The primitive being drawn and the one that last wrote the pixel's colour,
 // each its index + 1; 0 is none. One blended over what is behind it without
-// writing depth (a particle, a glow) is not a writer: the pixel stays the
-// surface's it is drawn over, as a temporal upscaler wants its motion and depth.
+// writing depth (a particle, a glow) is the writer only where it is most of what
+// is seen: else the pixel stays the surface's it is drawn over, as a temporal
+// upscaler wants its motion and depth. How much is seen of what is not the
+// writer, twice over and to 255, is the upscaler's translucency mask.
 uint drawing_primitive;
 uint current_writer;
+uint current_seen;
 
 u16 current_depth;
 u8 current_dz;
@@ -323,6 +326,7 @@ void init_tile(uvec2 coord, uint fb_width, uint fb_height, uint fb_addr_index, u
 	current_depth_dirty = false;
 	drawing_primitive = 0u;
 	current_writer = 0u;
+	current_seen = 0u;
 	if (all(lessThan(coord, uvec2(fb_width, fb_height))))
 	{
 		uvec2 slice2d = coord & (SCALING_FACTOR - 1);
@@ -380,13 +384,17 @@ void finish_tile(uvec2 coord, uint fb_width, uint fb_height, uint fb_addr_index,
 		current_color_dirty = false;
 		current_depth_dirty = false;
 		current_writer = 0u;
+		current_seen = 0u;
 	}
 
-	// The plane of writers is of the upscaled pixels, one word each.
-	if (global_constants.fb_info.writer_offset != 0u && current_writer != 0u)
+	// The plane of writers is of the upscaled pixels, one word each: the low 24 bits
+	// of the writer's name, and above them how much is seen of others.
+	if (global_constants.fb_info.writer_offset != 0u && (current_writer | current_seen) != 0u)
 	{
-		vram32.data[global_constants.fb_info.writer_offset + coord.y * global_constants.fb_info.writer_stride + coord.x] =
-			global_constants.fb_info.base_primitive_index + current_writer;
+		uint at = global_constants.fb_info.writer_offset + coord.y * global_constants.fb_info.writer_stride + coord.x;
+		uint word = current_writer != 0u ? (global_constants.fb_info.base_primitive_index + current_writer) & 0xffffffu :
+			vram32.data[at];
+		vram32.data[at] = (word & 0xffffffu) | (min((word >> 24u) + current_seen, 255u) << 24u);
 	}
 
 	uint unscaled_fb_width = fb_width >> SCALING_LOG2;
@@ -445,7 +453,10 @@ void write_color(u8x4 col)
 		current_color = col;
 	current_color_dirty = true;
 	if (drawing_primitive != 0u)
+	{
 		current_writer = drawing_primitive;
+		current_seen = 0u;
+	}
 }
 
 void copy_pipeline(uint word, uint primitive_index)
@@ -457,7 +468,10 @@ void copy_pipeline(uint word, uint primitive_index)
 		current_color = u8x4(0);
 		current_color_dirty = true;
 		if (drawing_primitive != 0u)
+		{
 			current_writer = drawing_primitive;
+			current_seen = 0u;
+		}
 		break;
 	}
 
@@ -533,6 +547,27 @@ void fill_color(uint col)
 		alias_color_to_depth();
 }
 
+// A translucent primitive's part of the pixel it was blended into
+void write_translucent(uint primitive_index, u8x4 combined, uint alpha, uvec4 modes)
+{
+	const bool adds = modes.z == uint(BLEND_MODE_2A_MEMORY_COLOR) && modes.w != uint(BLEND_MODE_2B_INV_PIXEL_ALPHA);
+	uint seen;
+	if (adds) // by how bright what it adds is
+		seen = (alpha * uint(max(max(int(combined.r), int(combined.g)), int(combined.b)))) >> 8u;
+	else if (modes.x == uint(BLEND_MODE_1A_MEMORY_COLOR))
+		seen = 255u - alpha;
+	else
+		seen = modes.z == uint(BLEND_MODE_2A_MEMORY_COLOR) ? alpha : 255u;
+
+	if (!adds && seen >= 128u)
+	{
+		current_writer = primitive_index + 1u;
+		current_seen = 2u * (255u - seen);
+	}
+	else
+		current_seen = min(current_seen + 2u * seen, 255u);
+}
+
 void depth_blend(int x, int y, uint primitive_index, ShadedData shaded)
 {
 	int z = shaded.z_dith >> 9;
@@ -554,7 +589,8 @@ void depth_blend(int x, int y, uint primitive_index, ShadedData shaded)
 	bool aa_enable = (depth_blend.flags & DEPTH_BLEND_AA_BIT) != 0;
 	bool dither_en = (depth_blend.flags & DEPTH_BLEND_DITHER_ENABLE_BIT) != 0;
 
-	if (!z_update && force_blend && int(depth_blend.z_mode) != Z_MODE_DECAL)
+	bool translucent = !z_update && force_blend && int(depth_blend.z_mode) != Z_MODE_DECAL;
+	if (translucent)
 		drawing_primitive = 0u;
 
 	bool blend_en;
@@ -605,6 +641,18 @@ void depth_blend(int x, int y, uint primitive_index, ShadedData shaded)
 
 		// Writeback
 		write_color(u8x4(rgb, new_coverage << 5));
+		// (nothing is asked of it where no writers are kept)
+		if (translucent && global_constants.fb_info.writer_offset != 0u)
+		{
+			uint alpha = 0u;
+			if (int(blend_modes.y) == BLEND_MODE_1B_PIXEL_ALPHA)
+				alpha = uint(combined.a) & 0xffu;
+			else if (int(blend_modes.y) == BLEND_MODE_1B_FOG_ALPHA)
+				alpha = uint(derived.fog_color.a) & 0xffu;
+			else if (int(blend_modes.y) == BLEND_MODE_1B_SHADE_ALPHA)
+				alpha = uint(shade_alpha) & 0xffu;
+			write_translucent(primitive_index, combined, alpha, uvec4(blend_modes));
+		}
 
 		// Z-writeback.
 		if (z_update)

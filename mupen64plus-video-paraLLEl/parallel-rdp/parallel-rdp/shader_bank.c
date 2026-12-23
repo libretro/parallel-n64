@@ -50,12 +50,12 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 		if (resolver(user, "tmem_update", "NO_STORAGE_16BIT") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 0, 348);
-			bank->tmem_update = compute_program(device, spirv_bank + 408120, 16944, &layout);
+			bank->tmem_update = compute_program(device, spirv_bank + 414968, 16944, &layout);
 		}
 		else
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 0, 348);
-			bank->tmem_update = compute_program(device, spirv_bank + 617294, 17404, &layout);
+			bank->tmem_update = compute_program(device, spirv_bank + 627502, 17404, &layout);
 		}
 	}
 	if (resolver(user, "span_setup", "NO_STORAGE_8BIT") == 0)
@@ -68,12 +68,12 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 		if (resolver(user, "span_setup", "NO_STORAGE_16BIT") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 348, 348);
-			bank->span_setup = compute_program(device, spirv_bank + 412356, 9192, &layout);
+			bank->span_setup = compute_program(device, spirv_bank + 419204, 9192, &layout);
 		}
 		else
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 348, 348);
-			bank->span_setup = compute_program(device, spirv_bank + 621645, 9556, &layout);
+			bank->span_setup = compute_program(device, spirv_bank + 631853, 9556, &layout);
 		}
 	}
 	granite_resource_layout_unserialize(&layout, reflection_bank + 696, 348);
@@ -145,25 +145,25 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 1044, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 414654, 14868, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 421502, 14868, &layout);
 			}
 			if (resolver(user, "tile_binning_combined", "SUBGROUP") == 1 &&
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 1392, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 418371, 15672, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 425219, 15672, &layout);
 			}
 			if (resolver(user, "tile_binning_combined", "SUBGROUP") == 0 &&
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 1740, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 422289, 12864, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 429137, 12864, &layout);
 			}
 			if (resolver(user, "tile_binning_combined", "SUBGROUP") == 1 &&
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 2088, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 425505, 13088, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 432353, 13088, &layout);
 			}
 		}
 		else
@@ -172,25 +172,25 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 1044, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 624034, 14652, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 634242, 14652, &layout);
 			}
 			if (resolver(user, "tile_binning_combined", "SUBGROUP") == 1 &&
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 1392, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 627697, 15456, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 637905, 15456, &layout);
 			}
 			if (resolver(user, "tile_binning_combined", "SUBGROUP") == 0 &&
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 1740, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 631561, 12664, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 641769, 12664, &layout);
 			}
 			if (resolver(user, "tile_binning_combined", "SUBGROUP") == 1 &&
 			    resolver(user, "tile_binning_combined", "UBERSHADER") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 2088, 348);
-				bank->tile_binning_combined = compute_program(device, spirv_bank + 634727, 12888, &layout);
+				bank->tile_binning_combined = compute_program(device, spirv_bank + 644935, 12888, &layout);
 			}
 		}
 	}
@@ -200,25 +200,25 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 		    resolver(user, "ubershader", "SMALL_TYPES") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 3828, 348);
-			bank->ubershader = compute_program(device, spirv_bank + 34108, 220580, &layout);
+			bank->ubershader = compute_program(device, spirv_bank + 34108, 223940, &layout);
 		}
 		if (resolver(user, "ubershader", "SUBGROUP") == 1 &&
 		    resolver(user, "ubershader", "SMALL_TYPES") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 4176, 348);
-			bank->ubershader = compute_program(device, spirv_bank + 89253, 220856, &layout);
+			bank->ubershader = compute_program(device, spirv_bank + 90093, 224216, &layout);
 		}
 		if (resolver(user, "ubershader", "SUBGROUP") == 0 &&
 		    resolver(user, "ubershader", "SMALL_TYPES") == 1)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 4524, 348);
-			bank->ubershader = compute_program(device, spirv_bank + 144467, 232144, &layout);
+			bank->ubershader = compute_program(device, spirv_bank + 146147, 235632, &layout);
 		}
 		if (resolver(user, "ubershader", "SUBGROUP") == 1 &&
 		    resolver(user, "ubershader", "SMALL_TYPES") == 1)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 4872, 348);
-			bank->ubershader = compute_program(device, spirv_bank + 202503, 232420, &layout);
+			bank->ubershader = compute_program(device, spirv_bank + 205055, 235908, &layout);
 		}
 	}
 	else
@@ -228,12 +228,12 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 			if (resolver(user, "ubershader", "SUBGROUP") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 3828, 348);
-				bank->ubershader = compute_program(device, spirv_bank + 428777, 230620, &layout);
+				bank->ubershader = compute_program(device, spirv_bank + 435625, 233980, &layout);
 			}
 			if (resolver(user, "ubershader", "SUBGROUP") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 4176, 348);
-				bank->ubershader = compute_program(device, spirv_bank + 486432, 230896, &layout);
+				bank->ubershader = compute_program(device, spirv_bank + 494120, 234256, &layout);
 			}
 		}
 		else
@@ -241,12 +241,12 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 			if (resolver(user, "ubershader", "SUBGROUP") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 3828, 348);
-				bank->ubershader = compute_program(device, spirv_bank + 637949, 240896, &layout);
+				bank->ubershader = compute_program(device, spirv_bank + 648157, 244256, &layout);
 			}
 			if (resolver(user, "ubershader", "SUBGROUP") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 4176, 348);
-				bank->ubershader = compute_program(device, spirv_bank + 698173, 241172, &layout);
+				bank->ubershader = compute_program(device, spirv_bank + 709221, 244532, &layout);
 			}
 		}
 	}
@@ -256,25 +256,25 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 		    resolver(user, "depth_blend", "SMALL_TYPES") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 5220, 348);
-			bank->depth_blend = compute_program(device, spirv_bank + 260608, 36096, &layout);
+			bank->depth_blend = compute_program(device, spirv_bank + 264032, 39456, &layout);
 		}
 		if (resolver(user, "depth_blend", "SUBGROUP") == 1 &&
 		    resolver(user, "depth_blend", "SMALL_TYPES") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 5568, 348);
-			bank->depth_blend = compute_program(device, spirv_bank + 269632, 36372, &layout);
+			bank->depth_blend = compute_program(device, spirv_bank + 273896, 39732, &layout);
 		}
 		if (resolver(user, "depth_blend", "SUBGROUP") == 0 &&
 		    resolver(user, "depth_blend", "SMALL_TYPES") == 1)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 5916, 348);
-			bank->depth_blend = compute_program(device, spirv_bank + 278725, 37188, &layout);
+			bank->depth_blend = compute_program(device, spirv_bank + 283829, 40676, &layout);
 		}
 		if (resolver(user, "depth_blend", "SUBGROUP") == 1 &&
 		    resolver(user, "depth_blend", "SMALL_TYPES") == 1)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 6264, 348);
-			bank->depth_blend = compute_program(device, spirv_bank + 288022, 37464, &layout);
+			bank->depth_blend = compute_program(device, spirv_bank + 293998, 40952, &layout);
 		}
 	}
 	else
@@ -284,12 +284,12 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 			if (resolver(user, "depth_blend", "SUBGROUP") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 5220, 348);
-				bank->depth_blend = compute_program(device, spirv_bank + 544156, 36392, &layout);
+				bank->depth_blend = compute_program(device, spirv_bank + 552684, 39752, &layout);
 			}
 			if (resolver(user, "depth_blend", "SUBGROUP") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 5568, 348);
-				bank->depth_blend = compute_program(device, spirv_bank + 553254, 36668, &layout);
+				bank->depth_blend = compute_program(device, spirv_bank + 562622, 40028, &layout);
 			}
 		}
 		else
@@ -297,12 +297,12 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 			if (resolver(user, "depth_blend", "SUBGROUP") == 0)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 5220, 348);
-				bank->depth_blend = compute_program(device, spirv_bank + 758466, 39064, &layout);
+				bank->depth_blend = compute_program(device, spirv_bank + 770354, 42424, &layout);
 			}
 			if (resolver(user, "depth_blend", "SUBGROUP") == 1)
 			{
 				granite_resource_layout_unserialize(&layout, reflection_bank + 5568, 348);
-				bank->depth_blend = compute_program(device, spirv_bank + 768232, 39340, &layout);
+				bank->depth_blend = compute_program(device, spirv_bank + 780960, 42700, &layout);
 			}
 		}
 	}
@@ -311,12 +311,12 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 		if (resolver(user, "rasterizer", "SMALL_TYPES") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 6612, 348);
-			bank->rasterizer = compute_program(device, spirv_bank + 297388, 189332, &layout);
+			bank->rasterizer = compute_program(device, spirv_bank + 304236, 189332, &layout);
 		}
 		if (resolver(user, "rasterizer", "SMALL_TYPES") == 1)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 6960, 348);
-			bank->rasterizer = compute_program(device, spirv_bank + 344721, 201004, &layout);
+			bank->rasterizer = compute_program(device, spirv_bank + 351569, 201004, &layout);
 		}
 	}
 	else
@@ -324,108 +324,108 @@ void rdp_shader_bank_init(rdp_shader_bank_t *bank, granite_device_t *device, rdp
 		if (resolver(user, "rasterizer", "NO_STORAGE_16BIT") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 6612, 348);
-			bank->rasterizer = compute_program(device, spirv_bank + 562421, 198780, &layout);
+			bank->rasterizer = compute_program(device, spirv_bank + 572629, 198780, &layout);
 		}
 		else
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 6612, 348);
-			bank->rasterizer = compute_program(device, spirv_bank + 778067, 206256, &layout);
+			bank->rasterizer = compute_program(device, spirv_bank + 791635, 206256, &layout);
 		}
 	}
 	granite_resource_layout_unserialize(&layout, reflection_bank + 7308, 348);
-	bank->fullscreen = granite_program_cache_shader(&device->program_cache, spirv_bank + 394972, 928, &layout);
+	bank->fullscreen = granite_program_cache_shader(&device->program_cache, spirv_bank + 401820, 928, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 7656, 348);
-	bank->vi_scale = granite_program_cache_shader(&device->program_cache, spirv_bank + 395204, 6676, &layout);
+	bank->vi_scale = granite_program_cache_shader(&device->program_cache, spirv_bank + 402052, 6676, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 8004, 348);
-	bank->vi_divot[0] = granite_program_cache_shader(&device->program_cache, spirv_bank + 396873, 1772, &layout);
+	bank->vi_divot[0] = granite_program_cache_shader(&device->program_cache, spirv_bank + 403721, 1772, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 8352, 348);
-	bank->vi_divot[1] = granite_program_cache_shader(&device->program_cache, spirv_bank + 397316, 2848, &layout);
+	bank->vi_divot[1] = granite_program_cache_shader(&device->program_cache, spirv_bank + 404164, 2848, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 8700, 348);
-	bank->vi_fetch[0] = granite_program_cache_shader(&device->program_cache, spirv_bank + 398028, 5908, &layout);
+	bank->vi_fetch[0] = granite_program_cache_shader(&device->program_cache, spirv_bank + 404876, 5908, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 9048, 348);
-	bank->vi_fetch[1] = granite_program_cache_shader(&device->program_cache, spirv_bank + 399505, 7748, &layout);
+	bank->vi_fetch[1] = granite_program_cache_shader(&device->program_cache, spirv_bank + 406353, 7748, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 9396, 348);
-	bank->vi_blend_fields = granite_program_cache_shader(&device->program_cache, spirv_bank + 401442, 756, &layout);
+	bank->vi_blend_fields = granite_program_cache_shader(&device->program_cache, spirv_bank + 408290, 756, &layout);
 	if (resolver(user, "extract_vram", "NO_STORAGE_8BIT") == 0)
 	{
 		granite_resource_layout_unserialize(&layout, reflection_bank + 9744, 348);
-		bank->extract_vram = compute_program(device, spirv_bank + 401631, 3720, &layout);
+		bank->extract_vram = compute_program(device, spirv_bank + 408479, 3720, &layout);
 	}
 	else
 	{
 		if (resolver(user, "extract_vram", "NO_STORAGE_16BIT") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 9744, 348);
-			bank->extract_vram = compute_program(device, spirv_bank + 612116, 3688, &layout);
+			bank->extract_vram = compute_program(device, spirv_bank + 622324, 3688, &layout);
 		}
 		else
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 9744, 348);
-			bank->extract_vram = compute_program(device, spirv_bank + 829631, 3700, &layout);
+			bank->extract_vram = compute_program(device, spirv_bank + 843199, 3700, &layout);
 		}
 	}
 	granite_resource_layout_unserialize(&layout, reflection_bank + 10092, 348);
-	bank->masked_rdram_resolve = compute_program(device, spirv_bank + 402561, 1876, &layout);
+	bank->masked_rdram_resolve = compute_program(device, spirv_bank + 409409, 1876, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 10440, 348);
-	bank->clear_write_mask = compute_program(device, spirv_bank + 403030, 1092, &layout);
+	bank->clear_write_mask = compute_program(device, spirv_bank + 409878, 1092, &layout);
 	if (resolver(user, "update_upscaled_domain_post", "NO_STORAGE_8BIT") == 0)
 	{
 		granite_resource_layout_unserialize(&layout, reflection_bank + 10788, 348);
-		bank->update_upscaled_domain_post = compute_program(device, spirv_bank + 403303, 2764, &layout);
+		bank->update_upscaled_domain_post = compute_program(device, spirv_bank + 410151, 2764, &layout);
 	}
 	else
 	{
 		if (resolver(user, "update_upscaled_domain_post", "NO_STORAGE_16BIT") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 10788, 348);
-			bank->update_upscaled_domain_post = compute_program(device, spirv_bank + 613038, 2880, &layout);
+			bank->update_upscaled_domain_post = compute_program(device, spirv_bank + 623246, 2880, &layout);
 		}
 		else
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 10788, 348);
-			bank->update_upscaled_domain_post = compute_program(device, spirv_bank + 830556, 3360, &layout);
+			bank->update_upscaled_domain_post = compute_program(device, spirv_bank + 844124, 3360, &layout);
 		}
 	}
 	if (resolver(user, "update_upscaled_domain_pre", "NO_STORAGE_8BIT") == 0)
 	{
 		granite_resource_layout_unserialize(&layout, reflection_bank + 11136, 348);
-		bank->update_upscaled_domain_pre = compute_program(device, spirv_bank + 403994, 6092, &layout);
+		bank->update_upscaled_domain_pre = compute_program(device, spirv_bank + 410842, 6092, &layout);
 	}
 	else
 	{
 		if (resolver(user, "update_upscaled_domain_pre", "NO_STORAGE_16BIT") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 11136, 348);
-			bank->update_upscaled_domain_pre = compute_program(device, spirv_bank + 613758, 6168, &layout);
+			bank->update_upscaled_domain_pre = compute_program(device, spirv_bank + 623966, 6168, &layout);
 		}
 		else
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 11136, 348);
-			bank->update_upscaled_domain_pre = compute_program(device, spirv_bank + 831396, 10036, &layout);
+			bank->update_upscaled_domain_pre = compute_program(device, spirv_bank + 844964, 10036, &layout);
 		}
 	}
 	if (resolver(user, "update_upscaled_domain_resolve", "NO_STORAGE_8BIT") == 0)
 	{
 		granite_resource_layout_unserialize(&layout, reflection_bank + 11484, 348);
-		bank->update_upscaled_domain_resolve = compute_program(device, spirv_bank + 405517, 7904, &layout);
+		bank->update_upscaled_domain_resolve = compute_program(device, spirv_bank + 412365, 7904, &layout);
 	}
 	else
 	{
 		if (resolver(user, "update_upscaled_domain_resolve", "NO_STORAGE_16BIT") == 0)
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 11484, 348);
-			bank->update_upscaled_domain_resolve = compute_program(device, spirv_bank + 615300, 7976, &layout);
+			bank->update_upscaled_domain_resolve = compute_program(device, spirv_bank + 625508, 7976, &layout);
 		}
 		else
 		{
 			granite_resource_layout_unserialize(&layout, reflection_bank + 11484, 348);
-			bank->update_upscaled_domain_resolve = compute_program(device, spirv_bank + 833905, 9020, &layout);
+			bank->update_upscaled_domain_resolve = compute_program(device, spirv_bank + 847473, 9020, &layout);
 		}
 	}
 	granite_resource_layout_unserialize(&layout, reflection_bank + 11832, 348);
-	bank->clear_super_sampled_write_mask = compute_program(device, spirv_bank + 407493, 640, &layout);
+	bank->clear_super_sampled_write_mask = compute_program(device, spirv_bank + 414341, 640, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 12180, 348);
-	bank->vi_deinterlace_vert = granite_program_cache_shader(&device->program_cache, spirv_bank + 407653, 1368, &layout);
+	bank->vi_deinterlace_vert = granite_program_cache_shader(&device->program_cache, spirv_bank + 414501, 1368, &layout);
 	granite_resource_layout_unserialize(&layout, reflection_bank + 12528, 348);
-	bank->vi_deinterlace_frag = granite_program_cache_shader(&device->program_cache, spirv_bank + 407995, 500, &layout);
+	bank->vi_deinterlace_frag = granite_program_cache_shader(&device->program_cache, spirv_bank + 414843, 500, &layout);
 }
