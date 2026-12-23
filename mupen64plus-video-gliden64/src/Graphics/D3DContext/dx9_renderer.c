@@ -159,7 +159,7 @@ typedef struct d9_uses
 {
    uint8_t  reads[D9_MAX_REGS];
    uint8_t  ints[D9_MAX_REGS];
-   uint16_t sizes;
+   uint16_t samplers, sizes;   /* the units it samples, and whose texture's size it reads */
    uint8_t  writes_depth;
 } d9_uses;
 
@@ -347,6 +347,7 @@ struct vkr_renderer
    /* what the device has: set again when it changed or was the frontend's */
    IDirect3DSurface9 *set_rt, *set_ds, *set_images[2];
    int      targets_known;
+   int      targets_moved;   /* a unit may have what is a target now */
    int      dirty_vp, nothing;   /* no pixel is inside viewport and scissor */
    IDirect3DBaseTexture9 *set_tex[D9_UNITS];
    DWORD    set_rs[256];
@@ -738,6 +739,8 @@ static void set_targets_images(vkr_renderer *r, IDirect3DSurface9 *rt, IDirect3D
    unsigned k;
    images[0] = z;
    images[1] = dz;
+   if (!r->targets_known || rt != r->set_rt || ds != r->set_ds || z != r->set_images[0] || dz != r->set_images[1])
+      r->targets_moved = 1;
    /* (all are of one size: none of another's while colour 0 changes) */
    for (k = 0; k < 2 && r->cfg.n64_depth_compare; k++)
       if (!r->targets_known || (r->set_images[k] && (r->set_images[k] != images[k] || rt != r->set_rt)))
@@ -1579,6 +1582,7 @@ static int translate(vkr_renderer *r, const uint32_t *words, unsigned count, d9_
       uses->reads[k] = info->reads[k];
       uses->ints[k]  = info->ints[k];
    }
+   uses->samplers     = info->samplers;
    uses->sizes        = info->sizes;
    uses->writes_depth = info->writes_depth;
    return 1;
@@ -1818,6 +1822,27 @@ static void set_texture(vkr_renderer *r, unsigned k, const d9_image *i, int line
          : D3DTEXF_NONE);
 }
 
+/* No texture that is a target now stays in a unit but the @sampled, which
+ * are given theirs: a driver may see to it for every draw. */
+static void unbind_targets(vkr_renderer *r, unsigned sampled)
+{
+   const d9_fbo *o = &r->fbos[r->draw_fbo];
+   const IDirect3DTexture9 *t[4];
+   unsigned k, j;
+   t[0] = r->draw_fbo && o->color ? r->images[o->color].tex : NULL;
+   t[1] = r->draw_fbo && o->depth ? r->images[o->depth].tex : NULL;
+   t[2] = r->depth.on ? r->depth.z->tex : NULL;
+   t[3] = r->depth.on ? r->depth.dz->tex : NULL;
+   for (k = 0; k < D9_UNITS; k++)
+      for (j = 0; j < 4; j++)
+         if (t[j] && r->set_tex[k] == (IDirect3DBaseTexture9*)t[j] && !((sampled >> k) & 1))
+         {
+            IDirect3DDevice9_SetTexture(r->dev, k, NULL);
+            r->set_tex[k] = NULL;
+            break;
+         }
+}
+
 /* what is drawn into a multisampled colour image, in its texture */
 static void image_resolve(vkr_renderer *r, d9_image *i)
 {
@@ -1826,9 +1851,15 @@ static void image_resolve(vkr_renderer *r, d9_image *i)
    i->unresolved = 0;
 }
 
-static void set_units(vkr_renderer *r, const vkr_program *p)
+/* The units the shaders @vs and @ps read, of program @p. Another keeps
+ * what it had, unless that is drawn into now. */
+static void set_units(vkr_renderer *r, const vkr_program *p, const d9_uses *vs, const d9_uses *ps)
 {
+   const unsigned sampled = vs->samplers | ps->samplers, sized = vs->sizes | ps->sizes;
    unsigned u;
+   if (r->targets_moved)
+      unbind_targets(r, sampled);
+   r->targets_moved = 0;
    for (u = VKR_BIND_TEX0; u < VKR_BIND_COUNT; u++)
    {
       const unsigned k = u - VKR_BIND_TEX0;
@@ -1836,6 +1867,8 @@ static void set_units(vkr_renderer *r, const vkr_program *p)
       const d9_image *im;
       float *size = r->want[D9_C_TEXTURE + k];
       int linear_clamp = -1;
+      if (!(((sampled | sized) >> k) & 1))
+         continue;
       if (u == VKR_BIND_MS0 || u == VKR_BIND_MS1)
       {
          /* resolved for the draws that read it alone: it stays bound for
@@ -1862,7 +1895,10 @@ static void set_units(vkr_renderer *r, const vkr_program *p)
             : u == VKR_BIND_DEPTH || u >= VKR_BIND_DEPTH_Z ? r->dummy_depth
             : r->dummy_color;
       im = &r->images[h];
-      set_texture(r, k, im, linear_clamp);
+      if ((sampled >> k) & 1)
+         set_texture(r, k, im, linear_clamp);
+      if (!((sized >> k) & 1))
+         continue;
       size[0] = (float)im->w;
       size[1] = (float)im->h;
       size[2] = 1.f / size[0];
@@ -2103,7 +2139,7 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
    if (r->depth.on)
       depth_state(r, r->depth.update && !r->depth.again);
    set_shaders(r, vs->of[depth_mode(r, ps)], ps->ps, decl);
-   set_units(r, p);
+   set_units(r, p, &vs->uses, &ps->uses);
    /* (after a shader that reads it had it resolved) */
    if (r->draw_fbo && r->fbos[r->draw_fbo].color && r->images[r->fbos[r->draw_fbo].color].samples > 1)
       r->images[r->fbos[r->draw_fbo].color].unresolved = 1;
