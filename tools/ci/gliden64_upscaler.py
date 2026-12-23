@@ -21,6 +21,12 @@ moving  the same seen through a perspective projection, its right edge
         must take each pixel it newly covers to where it was a frame ago
         (tools/ci/upscaler_check.py --moving).
 
+cut     the moving one, and over it a rectangle of the whole frame that alpha
+        compare rejects everywhere: nothing of it is seen, and the motion
+        vectors must be those of what is. (A sprite's texels cut out by
+        their alpha once had the sprite's motion and depth.) Vulkan alone:
+        the D3D12 backend goes by outlines still.
+
 Every frame from the first one checked must come with all three inputs, of
 the frame's size, which must be the size asked for. GLIDEN64_VULKAN_STRICT
 is set: a pipeline built while drawing, rather than at load, aborts.
@@ -64,7 +70,7 @@ MODELVIEW_XY_FRACTION = hle.MTX + 64 + 32 + 24
 STEP = 8
 
 
-def display_list():
+def display_list(cut_out=False):
     c = []
     cmd = lambda w0, w1=0: c.extend([w0 & 0xffffffff, w1 & 0xffffffff])
     cmd(0xFF000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB)                    # SETCIMG RGBA16
@@ -85,6 +91,12 @@ def display_list():
     cmd(0x04300040, hle.VTX)                                                 # four vertices
     cmd(0xBF000000, (0 << 16) | (10 << 8) | 20)
     cmd(0xBF000000, (0 << 16) | (20 << 8) | 30)
+    if cut_out:
+        cmd(0xE7000000)
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A4001)                   # alpha compare, by threshold
+        cmd(0xF9000000, 0x00000080)                                          # the threshold
+        cmd(0xFA000000, 0xFFFFFF00)                                          # PRIMITIVE without alpha
+        cmd(0xF6000000 | ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4), 0)      # FILLRECT, the whole frame
     cmd(0xE9000000)                                                          # FULLSYNC
     cmd(0xB8000000)                                                          # ENDDL
     return struct.pack(">%dI" % len(c), *c)
@@ -94,8 +106,8 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving, vi=None):
-    areas = {hle.DL: display_list()}
+def cartridge(path, moving, vi=None, cut_out=False):
+    areas = {hle.DL: display_list(cut_out)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
         near, far = 10.0, 1000.0
@@ -222,6 +234,8 @@ def main():
         still, moving = os.path.join(tmp, "still.z64"), os.path.join(tmp, "moving.z64")
         cartridge(still, False)
         cartridge(moving, True)
+        cut = os.path.join(tmp, "cut.z64")
+        cartridge(cut, True, cut_out=True)
         for fb in (False, True):
             mode = "frame buffer emulation %s" % ("on" if fb else "off")
             dump, log = run(host, core, still, tmp, "640,480", fb)
@@ -229,6 +243,9 @@ def main():
             failures += report("%s: jitter drawn" % mode, jitter_drawn(dump, log))
             dump, log = run(host, core, moving, tmp, "640,480", fb)
             failures += report("%s: motion vectors" % mode, checker(dump, log, "--moving"))
+            if a.vk:
+                dump, log = run(host, core, cut, tmp, "640,480", fb)
+                failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
 
         if a.d3d12:
             pass

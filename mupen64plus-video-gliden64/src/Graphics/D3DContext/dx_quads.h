@@ -39,8 +39,22 @@ typedef struct dxq_motion_push
 /* The motion pass for a frontend's temporal upscaler, as parallel-RDP's
  * upscaler_motion.vert and .frag have it: rdp_upscaler_vertex_t in, the
  * motion (location 0, two floats) and the translucency (location 1) out.
- * @fragment: which of the two. */
-const uint32_t *dxq_write_motion(spv_module *m, int fragment, unsigned *count);
+ *
+ * And for a renderer that keeps the name of the draw that wrote each pixel
+ * (vkr_writer), read as VKR_BIND_TEX0: DXQ_MOTION_SOLID_VS leaves out what
+ * may not have written all of its outline (DXQ_CUT_OUT in its name's high
+ * half), and the WRITER pair draws each primitive where it is the pixel's
+ * writer, or, a translucent one, where it came after that. */
+enum
+{
+   DXQ_MOTION_VS = 0,
+   DXQ_MOTION_FS,
+   DXQ_MOTION_SOLID_VS,
+   DXQ_MOTION_WRITER_VS,
+   DXQ_MOTION_WRITER_FS
+};
+#define DXQ_CUT_OUT 0x10000u
+const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count);
 
 #ifdef __cplusplus
 }

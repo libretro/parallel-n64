@@ -219,6 +219,7 @@ int main(int argc, char **argv)
       desc.flags = rnd(1 << 12) | (cycle << VKR_CF_CYCLE_SHIFT);
       cfg.legacy_blending      = rnd(2);
       cfg.noise                = rnd(2);
+      cfg.writers              = rnd(2);
       cfg.fragment_depth_write = rnd(2);
       cfg.n64_depth_compare    = rnd(2);
       cfg.enable_lod           = rnd(2);

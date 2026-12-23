@@ -35,6 +35,8 @@ enum vkr_format
     * (I I I I), luminance and alpha in two bytes, 565, 1555 and 4444 with
     * the alpha at the top, and BGRA */
    VKR_FMT_L8, VKR_FMT_I8, VKR_FMT_LA8, VKR_FMT_RGB565, VKR_FMT_ARGB1555, VKR_FMT_ARGB4444, VKR_FMT_BGRA8,
+   /* two bytes, drawn into: a draw's name (vkr_writer) */
+   VKR_FMT_RG8,
    VKR_FMT_COUNT
 };
 
@@ -160,6 +162,9 @@ typedef struct vkr_upscaler_frame
    float origin[2];
    float farthest;
    int reset;
+   /* the texture of the framebuffer shown, whose pixels are the window's
+    * one for one: who wrote each is kept beside it (vkr_writer). 0: not so. */
+   unsigned shown;
 } vkr_upscaler_frame;
 
 /* At load: the pass's pipelines. Zero when the device cannot. */
@@ -170,6 +175,14 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u);
 /* The triangles of the next draw are moved by this many pixels (x right,
  * y down the image) of the framebuffer drawn into. */
 void vkr_jitter(vkr_renderer *r, float x, float y);
+/* Whether each pixel of a framebuffer is to keep the name of the draw that
+ * wrote it last, for the motion pass: from the next draw on, while @on.
+ * The first time, the pipelines that draw so are made and waited for.
+ * Zero where the device or the backend does not do it. */
+int  vkr_writers(vkr_renderer *r, int on);
+/* The name of the draws from now on, to 65535; 0 is none. A pixel a draw
+ * discards, or is all but transparent on, keeps the name it had. */
+void vkr_writer(vkr_renderer *r, unsigned name);
 void vkr_get_viewport(const vkr_renderer *r, float *xywh);
 unsigned vkr_draw_fbo(const vkr_renderer *r);
 /* What the next draw does: bit 0 tests depth, bit 1 writes it, bit 2

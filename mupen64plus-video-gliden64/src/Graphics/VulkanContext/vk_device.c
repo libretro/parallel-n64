@@ -16,6 +16,7 @@ static const struct retro_hw_render_interface_d3d9 *g_d3d9;
 static int g_enabled;
 static int g_interlock;
 static int g_dynamic_blend;
+static int g_independent_blend;
 static int g_store_none;
 static int g_depth_resolve;
 
@@ -154,6 +155,7 @@ static bool create_device(struct retro_vulkan_context *context,
 
    g_interlock = 0;
    g_dynamic_blend = 0;
+   g_independent_blend = 0;
    g_store_none = 0;
    g_depth_resolve = 0;
    vkGetPhysicalDeviceFeatures(gpu, &have);
@@ -272,6 +274,8 @@ static bool create_device(struct retro_vulkan_context *context,
    want.fragmentStoresAndAtomics = have.fragmentStoresAndAtomics;
    want.wideLines = have.wideLines;
    want.dualSrcBlend = have.dualSrcBlend;
+   want.independentBlend = have.independentBlend;
+   g_independent_blend = have.independentBlend != 0;
 
    memset(&qi, 0, sizeof(qi));
    qi.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -330,6 +334,11 @@ bool gliden64_vulkan_create_device2(struct retro_vulkan_context *context,
 int gliden64_vulkan_has_dynamic_blend(void)
 {
    return g_dynamic_blend;
+}
+
+int gliden64_vulkan_has_independent_blend(void)
+{
+   return g_independent_blend;
 }
 
 int gliden64_vulkan_has_store_none(void)

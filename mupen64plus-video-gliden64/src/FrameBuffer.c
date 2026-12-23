@@ -532,7 +532,7 @@ static void list_render_screen_size_buffer(void)
 	dstCoord[3] = vOffset + (s32)wndHeight;
 	if (gliden64_vulkan_enabled())
 		gliden64_vulkan_shown(pBuffer->fb.m_startAddress, pBuffer->fb.m_width, pBuffer->fb.m_size,
-			(u32)(pBuffer->fb.m_pTexture->realHeight / pBuffer->fb.m_scale), pBuffer->fb.m_scale, srcCoord, dstCoord);
+			(u32)(pBuffer->fb.m_pTexture->realHeight / pBuffer->fb.m_scale), pBuffer->fb.m_scale, srcCoord, dstCoord, (u32)pBuffer->fb.m_pTexture->name);
 
 	BIND_FB(gli_ctx.drawFramebuffer, 0);
 
@@ -676,7 +676,7 @@ static void list_render_buffer(void)
 	hOffset = in.offset[0];
 	if (gliden64_vulkan_enabled())
 		gliden64_vulkan_shown(pBuffer->fb.m_startAddress, pBuffer->fb.m_width, pBuffer->fb.m_size,
-			(u32)(pBuffer->fb.m_pTexture->realHeight / pBuffer->fb.m_scale), pBuffer->fb.m_scale, srcCoord, dstCoord);
+			(u32)(pBuffer->fb.m_pTexture->realHeight / pBuffer->fb.m_scale), pBuffer->fb.m_scale, srcCoord, dstCoord, (u32)pBuffer->fb.m_pTexture->name);
 
 	/* Stereoscopic 3D: GLideN64 draws for one eye's window; each eye is presented into its half */
 	eyes = config.stereo.mode == stereoBothEyes ? 2U : 1U;

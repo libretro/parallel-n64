@@ -14,6 +14,8 @@
 #define vkr_upscaler_init VKR_NAME(upscaler_init)
 #define vkr_present_upscaled VKR_NAME(present_upscaled)
 #define vkr_jitter VKR_NAME(jitter)
+#define vkr_writers VKR_NAME(writers)
+#define vkr_writer VKR_NAME(writer)
 #define vkr_get_viewport VKR_NAME(get_viewport)
 #define vkr_draw_fbo VKR_NAME(draw_fbo)
 #define vkr_draw_state VKR_NAME(draw_state)

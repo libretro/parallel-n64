@@ -16,4 +16,4 @@ void gliden64_vulkan_presented_size(unsigned * _width, unsigned * _height);
 extern "C"
 #endif
 void gliden64_vulkan_shown(unsigned _address, unsigned _width, unsigned _size,
-	unsigned _height, float _scale, const int * _src, const int * _dst);
+	unsigned _height, float _scale, const int * _src, const int * _dst, unsigned _texture);

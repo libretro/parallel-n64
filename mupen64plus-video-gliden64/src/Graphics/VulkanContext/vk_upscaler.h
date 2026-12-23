@@ -51,8 +51,11 @@ void gliden64_upscaler_rect(const vkr_rect_vertex *vertices, unsigned num_vertic
 /* The framebuffer the frame presented next shows: the color image at
  * @address, of @width x @height native pixels, drawn at @scale; its
  * pixel (x, y) is the window's (x * map[0] + map[2], y * map[1] + map[3]). */
+/* The name of what was just given, for the renderer to keep on the pixels it
+ * writes (vkr_writer). @cut_out: it may not write all of its outline. */
+unsigned gliden64_upscaler_name(bool cut_out);
 void gliden64_upscaler_shown(uint32_t address, uint32_t stride, int size_log2,
-      unsigned width, unsigned height, float scale, const float *map);
+      unsigned width, unsigned height, float scale, const float *map, unsigned texture);
 /* At present: fills @frame for vkr_present_upscaled. False when the frame
  * has nothing for the upscaler. */
 bool gliden64_upscaler_frame(vkr_upscaler_frame *frame);

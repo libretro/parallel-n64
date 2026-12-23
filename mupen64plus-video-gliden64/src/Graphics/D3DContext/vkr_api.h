@@ -15,6 +15,8 @@
    VKR_FN(upscaler_init, int, (vkr_renderer *r), (r), r) \
    VKR_PROC(present_upscaled, (vkr_renderer *r, const vkr_upscaler_frame *u), (r, u), r) \
    VKR_PROC(jitter, (vkr_renderer *r, float x, float y), (r, x, y), r) \
+   VKR_FN(writers, int, (vkr_renderer *r, int on), (r, on), r) \
+   VKR_PROC(writer, (vkr_renderer *r, unsigned name), (r, name), r) \
    VKR_PROC(get_viewport, (const vkr_renderer *r, float *xywh), (r, xywh), r) \
    VKR_FN(draw_fbo, unsigned, (const vkr_renderer *r), (r), r) \
    VKR_FN(draw_state, unsigned, (const vkr_renderer *r, int *cull), (r, cull), r) \

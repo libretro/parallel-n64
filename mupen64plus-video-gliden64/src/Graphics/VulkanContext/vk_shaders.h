@@ -55,6 +55,11 @@ typedef struct vkr_push
    float special[4];
 } vkr_push;
 
+/* after vkr_push, with vkr_shader_config's writers: the name's low and high
+ * byte over 255, then what @a and @b the colour's alpha is held to a half
+ * by, as @a + @b alpha: at a half and above the pixel takes the name */
+#define VKR_PUSH_WRITER_BYTES 16u
+
 /* What the emulator's settings fix for as long as the shaders live. */
 typedef struct vkr_shader_config
 {
@@ -74,6 +79,9 @@ typedef struct vkr_shader_config
    /* msaa where no shader reads a multisampled texture (Direct3D 9): the
     * renderer binds one it resolved in its place */
    int ms_resolved;
+   /* for a frontend's temporal upscaler: colour 1 is given the name of the
+    * draw, for the pixels it is to be told by (vkr_writer) */
+   int writers;
    int interlock;
    int noise_width;
    int noise_height;

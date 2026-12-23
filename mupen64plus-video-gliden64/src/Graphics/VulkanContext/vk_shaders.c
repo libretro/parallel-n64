@@ -37,7 +37,7 @@ static const value_member value_members[] = {
 };
 #undef X
 
-enum { PC_OPS = 0, PC_FLAGS, PC_CLIP, PC_SPECIAL, PC_JITTER };
+enum { PC_OPS = 0, PC_FLAGS, PC_CLIP, PC_SPECIAL, PC_JITTER, PC_WRITER };
 
 enum { CYC_1 = 0, CYC_2 = 1, CYC_COPY = 2, CYC_FILL = 3 };
 
@@ -61,6 +61,7 @@ typedef struct emit_t
    uint32_t tex[2], ms[2], noise, depth;
    uint32_t zimg, dzimg;
    uint32_t zimg_v, dzimg_v;
+   spv_var writer_out;             /* writers */
    spv_var zimg_out, dzimg_out;    /* depth_targets */
 
    spv_v frag_coord;
@@ -106,7 +107,7 @@ static void declare_values(E *e)
 static void declare_push(E *e)
 {
    spv_module *m = e->m;
-   uint32_t    members[5];
+   uint32_t    members[6];
    uint32_t    block;
 
    members[PC_OPS]     = spv_array_type(m, spv_type(m, T_I1), 16, 4);
@@ -114,8 +115,11 @@ static void declare_push(E *e)
    members[PC_CLIP]    = spv_type(m, T_I1);
    members[PC_SPECIAL] = spv_type(m, T_F4);
    members[PC_JITTER]  = spv_type(m, T_F2);
-   block = spv_struct(m, members, 5);
+   members[PC_WRITER]  = spv_type(m, T_F4);
+   block = spv_struct(m, members, e->cfg->writers ? 6 : 5);
    spv_decorate(m, block, SPV_DEC_BLOCK);
+   if (e->cfg->writers)
+      spv_member_decorate(m, block, PC_WRITER, SPV_DEC_OFFSET, (uint32_t)sizeof(vkr_push));
    spv_member_decorate(m, block, PC_OPS, SPV_DEC_OFFSET, (uint32_t)offsetof(vkr_push, ops));
    spv_member_decorate(m, block, PC_FLAGS, SPV_DEC_OFFSET, (uint32_t)offsetof(vkr_push, flags));
    spv_member_decorate(m, block, PC_CLIP, SPV_DEC_OFFSET, (uint32_t)offsetof(vkr_push, clip_enable));
@@ -132,6 +136,20 @@ static uint32_t declare_sampler(E *e, int is_uint, int ms, uint32_t binding)
    spv_decorate1(m, id, SPV_DEC_SET, 0);
    spv_decorate1(m, id, SPV_DEC_BINDING, binding);
    return id;
+}
+
+/* The draw's name beside its colour, chosen by the alpha: a blend of the
+ * two targets' own keeps the name of before where the pixel shows more of
+ * what was there than of the draw */
+static void write_writer(E *e, spv_var color)
+{
+   spv_module *m = e->m;
+   spv_v w, a;
+   if (!e->cfg->writers)
+      return;
+   w = spv_load_member(m, e->pc, SPV_PUSH_CONSTANT, PC_WRITER, T_F4);
+   a = spv_add(m, spv_x(m, w, 2), spv_mul(m, spv_x(m, w, 3), spv_x(m, spv_load(m, color), 3)));
+   spv_store(m, e->writer_out, spv_vec4(m, spv_x(m, w, 0), spv_x(m, w, 1), spv_f(m, 0.f), spv_step(m, spv_f(m, 0.5f), a)));
 }
 
 static uint32_t load_tex(E *e, uint32_t var, int is_uint, int ms)
@@ -1192,6 +1210,8 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
    e->lod_tc     = spv_input(m, T_F2, 3);
    e->num_lights = spv_input(m, T_F1, 4);
    e->frag_color = spv_output(m, T_F4, 0);
+   if (cfg->writers)
+      e->writer_out = spv_output(m, T_F4, 1);
    if (cfg->n64_depth_compare && cfg->depth_targets)
    {
       e->zimg_out  = spv_output(m, T_F4, 1);
@@ -1437,6 +1457,7 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       if (cfg->legacy_blending)
          spv_endif(m, &b);
    }
+   write_writer(e, e->frag_color);
 
    if (cfg->n64_depth_compare)
    {
@@ -1789,6 +1810,8 @@ const uint32_t *vkr_write_special(spv_module *m, const vkr_shader_config *cfg, i
 
    declare_common(e, m, cfg, SPV_STAGE_FRAGMENT);
    color = spv_output(m, T_F4, 0);
+   if (cfg->writers)
+      e->writer_out = spv_output(m, T_F4, 1);
    tex0  = declare_sampler(e, 0, 0, VKR_BIND_TEX0);
 
    if (kind == VKR_FS_SHADOW_MAP)
@@ -1831,6 +1854,7 @@ const uint32_t *vkr_write_special(spv_module *m, const vkr_shader_config *cfg, i
          fog = pc_special(e);
          spv_store(m, color, spv_vec3_1(m, spv_xyz(m, fog), a));
       }
+      write_writer(e, color);
       spv_end_main(m);
       return spv_finish(m, count);
    }
@@ -1886,6 +1910,7 @@ const uint32_t *vkr_write_special(spv_module *m, const vkr_shader_config *cfg, i
          spv_endif(m, &b);
          spv_store(m, color, spv_load(m, res));
       }
+      write_writer(e, color);
       spv_end_main(m);
       return spv_finish(m, count);
    }
@@ -1928,6 +1953,7 @@ const uint32_t *vkr_write_special(spv_module *m, const vkr_shader_config *cfg, i
                break;
          }
       }
+      write_writer(e, color);
       spv_end_main(m);
       return spv_finish(m, count);
    }

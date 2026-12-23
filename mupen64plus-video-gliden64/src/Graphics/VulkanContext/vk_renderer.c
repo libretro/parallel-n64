@@ -18,6 +18,7 @@
 #include "../D3DContext/vkr_names.h"
 #endif
 #include "vk_renderer.h"
+#include "../D3DContext/dx_quads.h"
 #define UPSCALER_SHADERS_MOTION_ONLY
 #include <upscaler_shaders.h>
 
@@ -109,6 +110,7 @@ typedef struct vkr_image
    VkSampler   sampler;
    int         mag, min, mip, wrap_s, wrap_t;
    float       max_lod, aniso;
+   unsigned    writer;       /* the image of who wrote its pixels, once drawn into so */
 } vkr_image;
 
 /* An image made and kept for the next texture of its shape: made at load
@@ -142,6 +144,7 @@ typedef struct vkr_fbc
    uint32_t      rp_index;
    uint32_t      used;
    VkImageView   a, b;
+   VkImageView   c;          /* FBC_DRAW: the writers' */
    uint16_t      w, h;
    uint8_t       kind;
 } vkr_fbc;
@@ -159,7 +162,7 @@ typedef struct vkr_fbo
 
 
 /* rp_ro: the same pass with its depth read only, for draws that sample it */
-typedef struct vkr_rp { VkFormat color, depth; uint32_t samples; VkRenderPass rp, rp_ro; } vkr_rp;
+typedef struct vkr_rp { VkFormat color, depth; uint32_t samples; int writer; VkRenderPass rp, rp_ro; } vkr_rp;
 
 typedef struct vkr_sampler_entry { uint32_t key; float max_lod; float aniso; VkSampler s; } vkr_sampler_entry;
 
@@ -380,6 +383,12 @@ struct vkr_renderer
    float jitter[2];
    float push_jitter[2];
    int push_jitter_sent;
+   /* the pixels keep who wrote them, and who the next draws are */
+   int writers, writers_made;
+   int pass_writer;          /* the pass open does */
+   unsigned writer_name;
+   float push_writer[4];
+   int push_writer_sent;
    int cur_rect;
    int force_generic;
    int strict; /* tools/ci: a pipeline prewarm did not build is a failure */
@@ -404,6 +413,14 @@ struct vkr_renderer
    VkRenderPass up_rp;
    VkPipelineLayout up_layout;
    VkPipeline up_pipe[4]; /* depth test, depth write */
+   /* with who wrote each pixel: what is solid by its outline, then every
+    * primitive where it is the pixel's writer */
+   VkDescriptorSetLayout up_set_layout;
+   VkPipelineLayout up_writer_layout;
+   VkDescriptorPool up_dpool;
+   VkDescriptorSet up_set[MAX_FRAMES];
+   VkPipeline up_solid[4], up_writer[4];
+   int up_writer_ready;
    VkFormat up_depth_format;
    int up_ready;
    struct retro_hw_upscaler_inputs up_inputs;
@@ -437,6 +454,7 @@ static VkFormat to_vk_format(vkr_renderer *r, int fmt)
       case VKR_FMT_ARGB1555: return VK_FORMAT_A1R5G5B5_UNORM_PACK16;
       case VKR_FMT_ARGB4444: return VK_FORMAT_B4G4R4A4_UNORM_PACK16;
       case VKR_FMT_BGRA8:  return VK_FORMAT_B8G8R8A8_UNORM;
+      case VKR_FMT_RG8:    return VK_FORMAT_R8G8_UNORM;
       default: break;
    }
    return VK_FORMAT_R8G8B8A8_UNORM;
@@ -811,6 +829,7 @@ static void begin_cmds(vkr_renderer *r)
    r->bound_set = VK_NULL_HANDLE;
    r->push_clip_sent = -1;
    r->push_jitter_sent = 0;
+   r->push_writer_sent = 0;
    r->vb_valid = r->ib_valid = 0;
    r->topology = -1;
    f->n_cmd++;
@@ -945,13 +964,14 @@ static void ensure_layout(vkr_renderer *r, vkr_image *i, VkImageLayout l)
 
 static void fbo_reset(vkr_renderer *r, vkr_fbo *f);
 static int get_render_pass(vkr_renderer *r, VkFormat color, VkFormat depth, uint32_t samples);
+static int render_pass_of(vkr_renderer *r, VkFormat color, VkFormat depth, uint32_t samples, int writer);
 static void end_pass(vkr_renderer *r);
 
-static vkr_fbc *fbc_find(vkr_renderer *r, unsigned kind, VkImageView a, VkImageView b)
+static vkr_fbc *fbc_find(vkr_renderer *r, unsigned kind, VkImageView a, VkImageView b, VkImageView c)
 {
    unsigned e;
    for (e = 0; e < MAX_FB_CACHE; e++)
-      if (r->fbc[e].kind == kind && r->fbc[e].a == a && r->fbc[e].b == b)
+      if (r->fbc[e].kind == kind && r->fbc[e].a == a && r->fbc[e].b == b && r->fbc[e].c == c)
       {
          r->fbc[e].used = r->serial;
          return &r->fbc[e];
@@ -995,16 +1015,18 @@ static vkr_fbc *fbc_slot(vkr_renderer *r)
 
 /* The framebuffer built with @view and kept, of @kind, or one built */
 static vkr_fbc *fbc_get(vkr_renderer *r, unsigned kind, VkRenderPass rp, uint32_t rp_index,
-      VkImageView a, VkImageView b, unsigned w, unsigned h)
+      VkImageView a, VkImageView b, VkImageView c, unsigned w, unsigned h)
 {
    VkFramebufferCreateInfo fbi;
-   VkImageView views[2];
+   VkImageView views[3];
    uint32_t n = 0;
-   vkr_fbc *e = fbc_find(r, kind, a, b);
+   vkr_fbc *e = fbc_find(r, kind, a, b, c);
    if (e)
       return e;
    if (a != VK_NULL_HANDLE)
       views[n++] = a;
+   if (c != VK_NULL_HANDLE)
+      views[n++] = c;
    if (b != VK_NULL_HANDLE)
       views[n++] = b;
    memset(&fbi, 0, sizeof(fbi));
@@ -1024,6 +1046,7 @@ static vkr_fbc *fbc_get(vkr_renderer *r, unsigned kind, VkRenderPass rp, uint32_
    e->kind = (uint8_t)kind;
    e->a = a;
    e->b = b;
+   e->c = c;
    e->rp = rp;
    e->rp_index = rp_index;
    e->w = (uint16_t)w;
@@ -1050,7 +1073,8 @@ static void forget_framebuffers_of(vkr_renderer *r, const vkr_image *i, int view
          }
    if (view_goes && i->view != VK_NULL_HANDLE)
       for (e = 0; e < MAX_FB_CACHE; e++)
-         if (r->fbc[e].kind != FBC_EMPTY && (r->fbc[e].a == i->view || r->fbc[e].b == i->view))
+         if (r->fbc[e].kind != FBC_EMPTY && (r->fbc[e].a == i->view || r->fbc[e].b == i->view
+                  || r->fbc[e].c == i->view))
             fbc_drop(r, &r->fbc[e]);
 }
 
@@ -1133,7 +1157,7 @@ static void destroy_image_now(vkr_renderer *r, vkr_image *i)
 /* The formats drawn into; the others are cleared as transfers */
 static int color_attachable(int fmt)
 {
-   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8;
+   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8 || fmt == VKR_FMT_RG8;
 }
 
 /* @i zeroed in @cmd, from the layout it has, then read as a texture */
@@ -1381,6 +1405,12 @@ void vkr_texture_delete(vkr_renderer *r, unsigned h)
    }
    i->live = 0;
    r->image_free[r->n_image_free++] = h;
+   if (i->writer)
+   {
+      const unsigned writer = i->writer;
+      i->writer = 0;
+      vkr_texture_delete(r, writer);
+   }
    for (u = 0; u < VKR_BIND_COUNT; u++)
       if (r->bound[u] == h)
          r->bound[u] = 0;
@@ -1496,11 +1526,11 @@ static void stock_draw_fb(vkr_renderer *r, const vkr_stock *c, const vkr_stock *
 {
    const VkImageView dv = d ? d->view : VK_NULL_HANDLE;
    int idx;
-   if (fbc_find(r, FBC_DRAW, c->view, dv))
+   if (fbc_find(r, FBC_DRAW, c->view, dv, VK_NULL_HANDLE))
       return;
    idx = get_render_pass(r, to_vk_format(r, c->fmt), d ? to_vk_format(r, d->fmt) : VK_FORMAT_UNDEFINED, c->samples);
    if (idx >= 0)
-      fbc_get(r, FBC_DRAW, r->rps[idx].rp, (uint32_t)idx, c->view, dv, c->w, c->h);
+      fbc_get(r, FBC_DRAW, r->rps[idx].rp, (uint32_t)idx, c->view, dv, VK_NULL_HANDLE, c->w, c->h);
 }
 
 void vkr_framebuffer_stock(vkr_renderer *r, unsigned w, unsigned h)
@@ -1516,7 +1546,7 @@ void vkr_framebuffer_stock(vkr_renderer *r, unsigned w, unsigned h)
          stock_draw_fb(r, c, d);
    }
    if (d && resolved && r->depth_resolve_rp != VK_NULL_HANDLE)
-      fbc_get(r, FBC_RESOLVE, r->depth_resolve_rp, 0, d->view, resolved->view, w, h);
+      fbc_get(r, FBC_RESOLVE, r->depth_resolve_rp, 0, d->view, resolved->view, VK_NULL_HANDLE, w, h);
 }
 
 void *vkr_texture_lend(vkr_renderer *r, size_t bytes)
@@ -1725,15 +1755,22 @@ void vkr_fbo_depth(vkr_renderer *r, unsigned fbo, unsigned tex)
 
 static int get_render_pass(vkr_renderer *r, VkFormat color, VkFormat depth, uint32_t samples)
 {
-   VkAttachmentDescription att[2];
-   VkAttachmentReference cref, dref;
+   return render_pass_of(r, color, depth, samples, 0);
+}
+
+/* @writer: with who wrote each pixel as the second colour */
+static int render_pass_of(vkr_renderer *r, VkFormat color, VkFormat depth, uint32_t samples, int writer)
+{
+   VkAttachmentDescription att[3];
+   VkAttachmentReference cref[2], dref;
    VkSubpassDescription sub;
    VkRenderPassCreateInfo info;
    unsigned i;
    unsigned n = 0;
 
    for (i = 0; i < r->n_rps; i++)
-      if (r->rps[i].color == color && r->rps[i].depth == depth && r->rps[i].samples == samples)
+      if (r->rps[i].color == color && r->rps[i].depth == depth && r->rps[i].samples == samples
+            && r->rps[i].writer == writer)
          return (int)i;
    if (r->strict && r->prewarmed)
       abort(); /* tools/ci: a format prewarm does not cover */
@@ -1743,8 +1780,8 @@ static int get_render_pass(vkr_renderer *r, VkFormat color, VkFormat depth, uint
    memset(att, 0, sizeof(att));
    memset(&sub, 0, sizeof(sub));
    memset(&info, 0, sizeof(info));
-   cref.attachment = VK_ATTACHMENT_UNUSED;
-   cref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+   cref[0].attachment = cref[1].attachment = VK_ATTACHMENT_UNUSED;
+   cref[0].layout = cref[1].layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
    dref.attachment = VK_ATTACHMENT_UNUSED;
    dref.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
    if (color != VK_FORMAT_UNDEFINED)
@@ -1757,9 +1794,16 @@ static int get_render_pass(vkr_renderer *r, VkFormat color, VkFormat depth, uint
       att[n].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
       att[n].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
       att[n].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-      cref.attachment = n++;
+      cref[0].attachment = n++;
       sub.colorAttachmentCount = 1;
-      sub.pColorAttachments = &cref;
+      sub.pColorAttachments = cref;
+      if (writer)
+      {
+         att[n] = att[n - 1];
+         att[n].format = VK_FORMAT_R8G8_UNORM;
+         cref[1].attachment = n++;
+         sub.colorAttachmentCount = 2;
+      }
    }
    if (depth != VK_FORMAT_UNDEFINED)
    {
@@ -1814,6 +1858,7 @@ static int get_render_pass(vkr_renderer *r, VkFormat color, VkFormat depth, uint
    r->rps[r->n_rps].color = color;
    r->rps[r->n_rps].depth = depth;
    r->rps[r->n_rps].samples = samples;
+   r->rps[r->n_rps].writer = writer;
    return (int)r->n_rps++;
 }
 
@@ -1990,6 +2035,21 @@ static void storage_barrier(vkr_renderer *r, int in_pass)
    r->storage_written = 0;
 }
 
+/* The image beside colour image @i that has who wrote its pixels, made with
+ * its first draw as the frame buffer itself is; NULL where none is kept */
+static vkr_image *writer_image(vkr_renderer *r, vkr_image *i)
+{
+   vkr_image *w;
+   if (!r->writers || !i || i->samples != 1 || !color_attachable(i->fmt) || i->levels != 1)
+      return NULL;
+   if (!i->writer && !(i->writer = vkr_texture_new(r)))
+      return NULL;
+   w = &r->images[i->writer];
+   if (w->image == VK_NULL_HANDLE || w->w != i->w || w->h != i->h)
+      vkr_texture_init(r, i->writer, VKR_FMT_RG8, 1, i->w, i->h, 0, 1, NULL, 0);
+   return w->image != VK_NULL_HANDLE ? w : NULL;
+}
+
 static int begin_pass(vkr_renderer *r)
 {
    VkRenderPassBeginInfo info;
@@ -2000,6 +2060,7 @@ static int begin_pass(vkr_renderer *r)
 
    if (r->pass_open)
       return 1;
+   r->pass_writer = 0;
    memset(&info, 0, sizeof(info));
    if (r->draw_fbo == 0)
    {
@@ -2023,12 +2084,20 @@ static int begin_pass(vkr_renderer *r)
       vkr_fbo *o = &r->fbos[r->draw_fbo];
       vkr_image *c = o->color ? &r->images[o->color] : NULL;
       vkr_image *d = o->depth ? &r->images[o->depth] : NULL;
+      vkr_image *wr;
       if (c && c->image == VK_NULL_HANDLE)
          c = NULL;
       if (d && d->image == VK_NULL_HANDLE)
          d = NULL;
       if (!c && !d)
          return 0;
+      wr = writer_image(r, c);
+      if (wr)
+      {
+         ensure_layout(r, wr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+         wr->used_serial = r->serial;
+      }
+      r->pass_writer = wr != NULL;
       if (c)
       {
          ensure_layout(r, c, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -2044,13 +2113,15 @@ static int begin_pass(vkr_renderer *r)
       {
          const VkImageView cv = c ? c->view : VK_NULL_HANDLE;
          const VkImageView dv = d ? d->view : VK_NULL_HANDLE;
-         vkr_fbc *e = fbc_find(r, FBC_DRAW, cv, dv);
+         const VkImageView wv = wr ? wr->view : VK_NULL_HANDLE;
+         vkr_fbc *e = fbc_find(r, FBC_DRAW, cv, dv, wv);
          if (!e)
          {
-            int idx = get_render_pass(r, c ? c->format : VK_FORMAT_UNDEFINED, d ? d->format : VK_FORMAT_UNDEFINED, c ? c->samples : d->samples);
+            int idx = render_pass_of(r, c ? c->format : VK_FORMAT_UNDEFINED, d ? d->format : VK_FORMAT_UNDEFINED,
+                  c ? c->samples : d->samples, wr != NULL);
             if (idx < 0)
                return 0;
-            e = fbc_get(r, FBC_DRAW, r->rps[idx].rp, (uint32_t)idx, cv, dv, c ? c->w : d->w, c ? c->h : d->h);
+            e = fbc_get(r, FBC_DRAW, r->rps[idx].rp, (uint32_t)idx, cv, dv, wv, c ? c->w : d->w, c ? c->h : d->h);
             if (!e)
                return 0;
          }
@@ -2181,16 +2252,24 @@ scissor_done:
    }
    if ((r->dirty & D_EDS3) && r->eds3)
    {
-      VkBool32 on = r->enable[VKR_CAP_BLEND] ? VK_TRUE : VK_FALSE;
-      VkColorBlendEquationEXT eq;
+      VkBool32 on[2];
+      VkColorBlendEquationEXT eqs[2], eq;
+      const uint32_t n = r->writers ? 2 : 1;
+      on[0] = r->enable[VKR_CAP_BLEND] ? VK_TRUE : VK_FALSE;
+      on[1] = VK_TRUE;
       eq.srcColorBlendFactor = blend_factors[r->st.src];
       eq.dstColorBlendFactor = blend_factors[r->st.dst];
       eq.colorBlendOp = VK_BLEND_OP_ADD;
       eq.srcAlphaBlendFactor = blend_factors[r->st.src_a];
       eq.dstAlphaBlendFactor = blend_factors[r->st.dst_a];
       eq.alphaBlendOp = VK_BLEND_OP_ADD;
-      F(CmdSetColorBlendEnableEXT)(r->cmd, 0, 1, &on);
-      F(CmdSetColorBlendEquationEXT)(r->cmd, 0, 1, &eq);
+      eqs[0] = eqs[1] = eq;
+      eqs[1].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      eqs[1].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      eqs[1].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      eqs[1].dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+      F(CmdSetColorBlendEnableEXT)(r->cmd, 0, n, on);
+      F(CmdSetColorBlendEquationEXT)(r->cmd, 0, n, eqs);
       F(CmdSetDepthClampEnableEXT)(r->cmd, r->depth_clamp ? VK_TRUE : VK_FALSE);
    }
    r->dirty = 0;
@@ -2267,7 +2346,7 @@ static VkPipeline build_pipeline_for(vkr_renderer *r, VkShaderModule vs, VkShade
    VkPipelineRasterizationStateCreateInfo rs;
    VkPipelineMultisampleStateCreateInfo ms;
    VkPipelineDepthStencilStateCreateInfo ds;
-   VkPipelineColorBlendAttachmentState cba;
+   VkPipelineColorBlendAttachmentState cba, both[2];
    VkPipelineColorBlendStateCreateInfo cb;
    VkPipelineDynamicStateCreateInfo dy;
    VkGraphicsPipelineCreateInfo info;
@@ -2378,6 +2457,19 @@ static VkPipeline build_pipeline_for(vkr_renderer *r, VkShaderModule vs, VkShade
    cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
    cb.attachmentCount = rp->color != VK_FORMAT_UNDEFINED ? 1 : 0;
    cb.pAttachments = &cba;
+   if (rp->writer)
+   {
+      /* the name, or by the shader's alpha of one or none the one there */
+      both[0] = both[1] = cba;
+      both[1].blendEnable = VK_TRUE;
+      both[1].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      both[1].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      both[1].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      both[1].dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+      both[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+      cb.attachmentCount = 2;
+      cb.pAttachments = both;
+   }
 
    memset(&dy, 0, sizeof(dy));
    if (r->eds3)
@@ -2666,6 +2758,25 @@ static int bind_for_draw(vkr_renderer *r, int rect, int lines, int strip)
          r->push_jitter_sent = 1;
       }
    }
+   if (r->pass_writer)
+   {
+      /* a translucent draw is a pixel's writer where it is most of what is
+       * seen there; one that adds to it or writes no colour, never */
+      float w[4];
+      const int blended = r->enable[VKR_CAP_BLEND] && !(r->st.src == VKR_BLEND_ONE && r->st.dst == VKR_BLEND_ZERO);
+      const int over = blended && r->st.src == VKR_BLEND_SRC_ALPHA && r->st.dst == VKR_BLEND_INV_SRC_ALPHA;
+      w[0] = (float)(r->writer_name & 0xffu) / 255.f;
+      w[1] = (float)((r->writer_name >> 8) & 0xffu) / 255.f;
+      w[2] = blended || r->st.no_rgb ? 0.f : 1.f;
+      w[3] = over && !r->st.no_rgb ? 1.f : 0.f;
+      if (!r->push_writer_sent || memcmp(w, r->push_writer, sizeof(w)))
+      {
+         F(CmdPushConstants)(r->cmd, r->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+               (uint32_t)sizeof(vkr_push), VKR_PUSH_WRITER_BYTES, w);
+         memcpy(r->push_writer, w, sizeof(w));
+         r->push_writer_sent = 1;
+      }
+   }
    return 1;
 }
 
@@ -2937,6 +3048,33 @@ void vkr_jitter(vkr_renderer *r, float x, float y)
    r->jitter[1] = y;
 }
 
+void vkr_writer(vkr_renderer *r, unsigned name)
+{
+   r->writer_name = name;
+}
+
+static void prewarm_writers(vkr_renderer *r);
+
+int vkr_writers(vkr_renderer *r, int on)
+{
+   unsigned f;
+   on = on && r->cfg.writers && r->up_writer_ready;
+   if (r->writers == on)
+      return on;
+   end_pass(r);
+   if (on && !r->writers_made)
+      prewarm_writers(r);
+   r->writers = on;
+   r->writer_name = 0;
+   /* the framebuffers are others */
+   for (f = 1; f < MAX_FBOS; f++)
+      if (r->fbos[f].live)
+         fbo_reset(r, &r->fbos[f]);
+   r->dirty = D_ALL;
+   r->bound_pipe = VK_NULL_HANDLE;
+   return on;
+}
+
 void vkr_get_viewport(const vkr_renderer *r, float *xywh)
 {
    xywh[0] = r->viewport.x;
@@ -3103,16 +3241,19 @@ void vkr_polygon_offset(vkr_renderer *r, float factor, float units)
 
 static void clear_attachment(vkr_renderer *r, VkImageAspectFlags aspect, const VkClearValue *v, unsigned w, unsigned h)
 {
-   VkClearAttachment a;
+   VkClearAttachment a[2];
    VkClearRect rect;
-   memset(&a, 0, sizeof(a));
+   memset(a, 0, sizeof(a));
    memset(&rect, 0, sizeof(rect));
-   a.aspectMask = aspect;
-   a.clearValue = *v;
+   a[0].aspectMask = aspect;
+   a[0].clearValue = *v;
+   /* (nobody wrote what is cleared) */
+   a[1].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+   a[1].colorAttachment = 1;
    rect.rect.extent.width = w;
    rect.rect.extent.height = h;
    rect.layerCount = 1;
-   F(CmdClearAttachments)(r->cmd, 1, &a, 1, &rect);
+   F(CmdClearAttachments)(r->cmd, r->pass_writer && aspect == VK_IMAGE_ASPECT_COLOR_BIT ? 2 : 1, a, 1, &rect);
 }
 
 static void target_size(vkr_renderer *r, unsigned *w, unsigned *h)
@@ -3191,7 +3332,7 @@ void vkr_clear_depth(vkr_renderer *r, float depth)
  * mask writes. */
 void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
 {
-   VkClearAttachment a[2];
+   VkClearAttachment a[3];
    VkClearRect rect;
    unsigned w, h, n = 0;
    int x0 = 0, y0 = 0, x1, y1;
@@ -3239,6 +3380,12 @@ void vkr_clear_masked(vkr_renderer *r, const float *rgba, int depth, float z)
          a[n].clearValue.color.float32[2] = rgba[2];
          a[n].clearValue.color.float32[3] = rgba[3];
          n++;
+         if (r->pass_writer)
+         {
+            a[n].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            a[n].colorAttachment = 1;
+            n++;
+         }
       }
    }
    if (depth)
@@ -3775,6 +3922,189 @@ void vkr_set_window(vkr_renderer *r, unsigned w, unsigned h)
 #define UP_MASK  1
 #define UP_DEPTH 2
 
+/* The motion pass's four pipelines, a depth state each (test, write), of
+ * @vs and @fs into @out. @names: the primitives' names are read too. */
+static int upscaler_pipelines(vkr_renderer *r, VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
+      int names, VkPipeline *out)
+{
+   unsigned i;
+   int ok = 1;
+   for (i = 0; i < 4; i++)
+   {
+      static const VkDynamicState dyn[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+      VkPipelineShaderStageCreateInfo stages[2];
+      VkVertexInputBindingDescription vb;
+      VkVertexInputAttributeDescription va[9];
+      VkPipelineVertexInputStateCreateInfo vi;
+      VkPipelineInputAssemblyStateCreateInfo ia;
+      VkPipelineViewportStateCreateInfo vp;
+      VkPipelineRasterizationStateCreateInfo rs;
+      VkPipelineMultisampleStateCreateInfo ms;
+      VkPipelineDepthStencilStateCreateInfo ds;
+      VkPipelineColorBlendAttachmentState cba[2];
+      VkPipelineColorBlendStateCreateInfo cb;
+      VkPipelineDynamicStateCreateInfo dy;
+      VkGraphicsPipelineCreateInfo info;
+      unsigned k;
+
+      memset(stages, 0, sizeof(stages));
+      stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+      stages[0].pName = stages[1].pName = "main";
+      stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+      stages[0].module = vs;
+      stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+      stages[1].module = fs;
+
+      memset(&vb, 0, sizeof(vb));
+      vb.stride = sizeof(rdp_upscaler_vertex_t);
+      vb.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+      memset(va, 0, sizeof(va));
+      va[0].location = 0; va[0].format = VK_FORMAT_R32G32B32_SFLOAT; va[0].offset = offsetof(rdp_upscaler_vertex_t, x);
+      va[1].location = 1; va[1].format = VK_FORMAT_R32G32_SFLOAT; va[1].offset = offsetof(rdp_upscaler_vertex_t, motion_x);
+      for (k = 0; k < 6; k++)
+      {
+         va[2 + k].location = 2 + k;
+         va[2 + k].format = VK_FORMAT_R32G32B32_SFLOAT;
+         va[2 + k].offset = (uint32_t)(offsetof(rdp_upscaler_vertex_t, plane) + k * 3 * sizeof(float));
+      }
+      va[8].location = 8; va[8].format = VK_FORMAT_R32G32_SFLOAT; va[8].offset = offsetof(rdp_upscaler_vertex_t, writer_low);
+      memset(&vi, 0, sizeof(vi));
+      vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+      vi.vertexBindingDescriptionCount = 1;
+      vi.pVertexBindingDescriptions = &vb;
+      vi.vertexAttributeDescriptionCount = names ? 9 : 8;
+      vi.pVertexAttributeDescriptions = va;
+
+      memset(&ia, 0, sizeof(ia));
+      ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+      ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+      memset(&vp, 0, sizeof(vp));
+      vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+      vp.viewportCount = 1;
+      vp.scissorCount = 1;
+      memset(&rs, 0, sizeof(rs));
+      rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+      rs.polygonMode = VK_POLYGON_MODE_FILL;
+      rs.cullMode = VK_CULL_MODE_NONE;
+      rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+      rs.lineWidth = 1.f;
+      memset(&ms, 0, sizeof(ms));
+      ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+      ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+      memset(&ds, 0, sizeof(ds));
+      ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+      ds.depthTestEnable = (i & 1) ? VK_TRUE : VK_FALSE;
+      ds.depthWriteEnable = (i & 2) ? VK_TRUE : VK_FALSE;
+      /* (writing depth takes the test on: a write without it always passes) */
+      if ((i & 2) && !(i & 1))
+         ds.depthTestEnable = VK_TRUE;
+      ds.depthCompareOp = (i & 1) ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS;
+      memset(cba, 0, sizeof(cba));
+      cba[0].colorWriteMask = 0xf;
+      cba[1].colorWriteMask = 0xf;
+      memset(&cb, 0, sizeof(cb));
+      cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+      cb.attachmentCount = 2;
+      cb.pAttachments = cba;
+      memset(&dy, 0, sizeof(dy));
+      dy.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+      dy.dynamicStateCount = 2;
+      dy.pDynamicStates = dyn;
+
+      memset(&info, 0, sizeof(info));
+      info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+      info.stageCount = 2;
+      info.pStages = stages;
+      info.pVertexInputState = &vi;
+      info.pInputAssemblyState = &ia;
+      info.pViewportState = &vp;
+      info.pRasterizationState = &rs;
+      info.pMultisampleState = &ms;
+      info.pDepthStencilState = &ds;
+      info.pColorBlendState = &cb;
+      info.pDynamicState = &dy;
+      info.layout = layout;
+      info.renderPass = r->up_rp;
+      if (F(CreateGraphicsPipelines)(r->device, r->cache, 1, &info, NULL, &out[i]) != VK_SUCCESS)
+         ok = 0;
+   }
+   return ok;
+}
+
+/* The pass that goes by who wrote each pixel: its own three shaders, the
+ * names a texture to them */
+static int upscaler_writer_init(vkr_renderer *r)
+{
+   static const int kinds[4] = { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS, DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS };
+   VkShaderModule mod[4];
+   VkDescriptorSetLayoutBinding b;
+   VkDescriptorSetLayoutCreateInfo dsl;
+   VkDescriptorPoolSize size;
+   VkDescriptorPoolCreateInfo dp;
+   VkDescriptorSetAllocateInfo ai;
+   VkPushConstantRange range;
+   VkPipelineLayoutCreateInfo pl;
+   spv_module spv;
+   unsigned i, count;
+   int ok = 1;
+
+   memset(&b, 0, sizeof(b));
+   b.binding = VKR_BIND_TEX0;
+   b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+   b.descriptorCount = 1;
+   b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+   memset(&dsl, 0, sizeof(dsl));
+   dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+   dsl.bindingCount = 1;
+   dsl.pBindings = &b;
+   if (F(CreateDescriptorSetLayout)(r->device, &dsl, NULL, &r->up_set_layout) != VK_SUCCESS)
+      return 0;
+   size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+   size.descriptorCount = r->n_frames;
+   memset(&dp, 0, sizeof(dp));
+   dp.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+   dp.maxSets = r->n_frames;
+   dp.poolSizeCount = 1;
+   dp.pPoolSizes = &size;
+   if (F(CreateDescriptorPool)(r->device, &dp, NULL, &r->up_dpool) != VK_SUCCESS)
+      return 0;
+   memset(&ai, 0, sizeof(ai));
+   ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+   ai.descriptorPool = r->up_dpool;
+   ai.descriptorSetCount = 1;
+   ai.pSetLayouts = &r->up_set_layout;
+   for (i = 0; i < r->n_frames; i++)
+      if (F(AllocateDescriptorSets)(r->device, &ai, &r->up_set[i]) != VK_SUCCESS)
+         return 0;
+   range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+   range.offset = 0;
+   range.size = sizeof(dxq_motion_push);
+   memset(&pl, 0, sizeof(pl));
+   pl.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+   pl.setLayoutCount = 1;
+   pl.pSetLayouts = &r->up_set_layout;
+   pl.pushConstantRangeCount = 1;
+   pl.pPushConstantRanges = &range;
+   if (F(CreatePipelineLayout)(r->device, &pl, NULL, &r->up_writer_layout) != VK_SUCCESS)
+      return 0;
+
+   if (!spv_init(&spv))
+      return 0;
+   for (i = 0; i < 4; i++)
+   {
+      const uint32_t *w = dxq_write_motion(&spv, kinds[i], &count);
+      mod[i] = w ? make_module(r, w, count) : VK_NULL_HANDLE;
+      ok = ok && mod[i] != VK_NULL_HANDLE;
+   }
+   ok = ok && upscaler_pipelines(r, mod[0], mod[1], r->up_writer_layout, 1, r->up_solid)
+      && upscaler_pipelines(r, mod[2], mod[3], r->up_writer_layout, 1, r->up_writer);
+   for (i = 0; i < 4; i++)
+      if (mod[i] != VK_NULL_HANDLE)
+         F(DestroyShaderModule)(r->device, mod[i], NULL);
+   spv_free(&spv);
+   return ok;
+}
+
 int vkr_upscaler_init(vkr_renderer *r)
 {
    VkAttachmentDescription att[3];
@@ -3845,104 +4175,7 @@ int vkr_upscaler_init(vkr_renderer *r)
 
    vs = make_module(r, upscaler_motion_vert, sizeof(upscaler_motion_vert) / sizeof(uint32_t));
    fs = make_module(r, upscaler_motion_frag, sizeof(upscaler_motion_frag) / sizeof(uint32_t));
-   for (i = 0; i < 4 && vs != VK_NULL_HANDLE && fs != VK_NULL_HANDLE; i++)
-   {
-      static const VkDynamicState dyn[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
-      VkPipelineShaderStageCreateInfo stages[2];
-      VkVertexInputBindingDescription vb;
-      VkVertexInputAttributeDescription va[8];
-      VkPipelineVertexInputStateCreateInfo vi;
-      VkPipelineInputAssemblyStateCreateInfo ia;
-      VkPipelineViewportStateCreateInfo vp;
-      VkPipelineRasterizationStateCreateInfo rs;
-      VkPipelineMultisampleStateCreateInfo ms;
-      VkPipelineDepthStencilStateCreateInfo ds;
-      VkPipelineColorBlendAttachmentState cba[2];
-      VkPipelineColorBlendStateCreateInfo cb;
-      VkPipelineDynamicStateCreateInfo dy;
-      VkGraphicsPipelineCreateInfo info;
-      unsigned k;
-
-      memset(stages, 0, sizeof(stages));
-      stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-      stages[0].pName = stages[1].pName = "main";
-      stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-      stages[0].module = vs;
-      stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-      stages[1].module = fs;
-
-      memset(&vb, 0, sizeof(vb));
-      vb.stride = sizeof(rdp_upscaler_vertex_t);
-      vb.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-      memset(va, 0, sizeof(va));
-      va[0].location = 0; va[0].format = VK_FORMAT_R32G32B32_SFLOAT; va[0].offset = offsetof(rdp_upscaler_vertex_t, x);
-      va[1].location = 1; va[1].format = VK_FORMAT_R32G32_SFLOAT; va[1].offset = offsetof(rdp_upscaler_vertex_t, motion_x);
-      for (k = 0; k < 6; k++)
-      {
-         va[2 + k].location = 2 + k;
-         va[2 + k].format = VK_FORMAT_R32G32B32_SFLOAT;
-         va[2 + k].offset = (uint32_t)(offsetof(rdp_upscaler_vertex_t, plane) + k * 3 * sizeof(float));
-      }
-      memset(&vi, 0, sizeof(vi));
-      vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-      vi.vertexBindingDescriptionCount = 1;
-      vi.pVertexBindingDescriptions = &vb;
-      vi.vertexAttributeDescriptionCount = 8;
-      vi.pVertexAttributeDescriptions = va;
-
-      memset(&ia, 0, sizeof(ia));
-      ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-      ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-      memset(&vp, 0, sizeof(vp));
-      vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-      vp.viewportCount = 1;
-      vp.scissorCount = 1;
-      memset(&rs, 0, sizeof(rs));
-      rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-      rs.polygonMode = VK_POLYGON_MODE_FILL;
-      rs.cullMode = VK_CULL_MODE_NONE;
-      rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-      rs.lineWidth = 1.f;
-      memset(&ms, 0, sizeof(ms));
-      ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-      ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-      memset(&ds, 0, sizeof(ds));
-      ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-      ds.depthTestEnable = (i & 1) ? VK_TRUE : VK_FALSE;
-      ds.depthWriteEnable = (i & 2) ? VK_TRUE : VK_FALSE;
-      /* (writing depth takes the test on: a write without it always passes) */
-      if ((i & 2) && !(i & 1))
-         ds.depthTestEnable = VK_TRUE;
-      ds.depthCompareOp = (i & 1) ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS;
-      memset(cba, 0, sizeof(cba));
-      cba[0].colorWriteMask = 0xf;
-      cba[1].colorWriteMask = 0xf;
-      memset(&cb, 0, sizeof(cb));
-      cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-      cb.attachmentCount = 2;
-      cb.pAttachments = cba;
-      memset(&dy, 0, sizeof(dy));
-      dy.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-      dy.dynamicStateCount = 2;
-      dy.pDynamicStates = dyn;
-
-      memset(&info, 0, sizeof(info));
-      info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-      info.stageCount = 2;
-      info.pStages = stages;
-      info.pVertexInputState = &vi;
-      info.pInputAssemblyState = &ia;
-      info.pViewportState = &vp;
-      info.pRasterizationState = &rs;
-      info.pMultisampleState = &ms;
-      info.pDepthStencilState = &ds;
-      info.pColorBlendState = &cb;
-      info.pDynamicState = &dy;
-      info.layout = r->up_layout;
-      info.renderPass = r->up_rp;
-      if (F(CreateGraphicsPipelines)(r->device, r->cache, 1, &info, NULL, &r->up_pipe[i]) != VK_SUCCESS)
-         ok = 0;
-   }
+   ok = vs != VK_NULL_HANDLE && fs != VK_NULL_HANDLE && upscaler_pipelines(r, vs, fs, r->up_layout, 0, r->up_pipe);
    if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE)
       ok = 0;
    if (vs != VK_NULL_HANDLE)
@@ -3950,6 +4183,7 @@ int vkr_upscaler_init(vkr_renderer *r)
    if (fs != VK_NULL_HANDLE)
       F(DestroyShaderModule)(r->device, fs, NULL);
    r->up_ready = ok;
+   r->up_writer_ready = ok && r->cfg.writers && upscaler_writer_init(r);
    return ok;
 }
 
@@ -4064,6 +4298,70 @@ fail:
    return 0;
 }
 
+typedef struct up_draws
+{
+   const VkPipeline *pipes;     /* one a depth state */
+   VkPipelineLayout layout;
+   /* of the translucent draws: left out, or the only ones; and said to be so */
+   int skip_translucent, only_translucent, tell_translucent;
+} up_draws;
+
+static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up_draws *how, dxq_motion_push *pc)
+{
+   unsigned i;
+   int bound = -1, pushed = 0;
+   for (i = 0; i < u->num_draws; i++)
+   {
+      const rdp_upscaler_draw_t *d = &u->draws[i];
+      const int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0) | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
+      const int is_translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) != 0;
+      const float translucent = is_translucent && how->tell_translucent ? 1.f : 0.f;
+      if (is_translucent ? how->skip_translucent : how->only_translucent)
+         continue;
+      if (which != bound)
+      {
+         F(CmdBindPipeline)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, how->pipes[which]);
+         bound = which;
+      }
+      if (!pushed || translucent != pc->translucent)
+      {
+         pc->translucent = translucent;
+         F(CmdPushConstants)(r->cmd, how->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+               0, sizeof(*pc), pc);
+         pushed = 1;
+      }
+      F(CmdDraw)(r->cmd, d->count, 1, d->first, 0);
+   }
+}
+
+/* Who wrote the pixels of the framebuffer shown, for the pass to read: its
+ * set given this frame's. Zero where that is not kept. */
+static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_upscaler_frame *u)
+{
+   VkDescriptorImageInfo ii;
+   VkWriteDescriptorSet wr;
+   vkr_image *w;
+   if (!r->writers || !u->shown || u->shown >= MAX_IMAGES || !r->images[u->shown].writer)
+      return 0;
+   w = &r->images[r->images[u->shown].writer];
+   if (w->image == VK_NULL_HANDLE)
+      return 0;
+   ensure_layout(r, w, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+   w->used_serial = r->serial;
+   ii.sampler = r->samplers[0].s;
+   ii.imageView = w->view;
+   ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   memset(&wr, 0, sizeof(wr));
+   wr.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+   wr.dstSet = r->up_set[f - r->frames];
+   wr.dstBinding = VKR_BIND_TEX0;
+   wr.descriptorCount = 1;
+   wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+   wr.pImageInfo = &ii;
+   F(UpdateDescriptorSets)(r->device, 1, &wr, 0, NULL);
+   return 1;
+}
+
 /* The motion pass: the frame's triangles again, each writing how far it
  * moved since the frame before, whether it is translucent, and its depth */
 static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame *u)
@@ -4072,15 +4370,17 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    VkClearValue clear[3];
    VkViewport v;
    VkRect2D sc;
-   float pc[7];
+   dxq_motion_push pc;
+   up_draws how;
+   int names;
    unsigned i;
-   int bound = -1;
 
    if (!r->up_ready || !upscaler_images(r, f))
       return 0;
    /* (more than the ring holds: a frame without inputs, shown as it is) */
    if ((VkDeviceSize)u->num_vertices * sizeof(rdp_upscaler_vertex_t) > RING_BYTES / 2)
       return 0;
+   names = upscaler_names(r, f, u);
 
    if (u->num_vertices)
    {
@@ -4102,6 +4402,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
             memcpy(dst[i].plane, src->plane, sizeof(dst[i].plane));
          else
             memset(dst[i].plane, 0, sizeof(dst[i].plane));
+         dst[i].writer_low = src->writer_low;
+         dst[i].writer_high = src->writer_high;
       }
       r->vb_valid = 0;
       end_pass(r);
@@ -4131,30 +4433,39 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    F(CmdSetViewport)(r->cmd, 0, 1, &v);
    F(CmdSetScissor)(r->cmd, 0, 1, &sc);
 
-   pc[0] = 1.f / (float)f->up_w;
-   pc[1] = 1.f / (float)f->up_h;
-   pc[2] = 0.f;
-   pc[3] = 0.f;
-   pc[4] = u->origin[0];
-   pc[5] = u->origin[1];
-   pc[6] = u->farthest;
-   for (i = 0; i < u->num_draws; i++)
+   memset(&pc, 0, sizeof(pc));
+   pc.inv_resolution[0] = 1.f / (float)f->up_w;
+   pc.inv_resolution[1] = 1.f / (float)f->up_h;
+   pc.origin[0] = u->origin[0];
+   pc.origin[1] = u->origin[1];
+   pc.farthest = u->farthest;
+   memset(&how, 0, sizeof(how));
+   if (!names)
    {
-      const rdp_upscaler_draw_t *d = &u->draws[i];
-      int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0) | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
-      float translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) ? 1.f : 0.f;
-      if (which != bound)
-      {
-         F(CmdBindPipeline)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_pipe[which]);
-         bound = which;
-      }
-      if (i == 0 || translucent != pc[2])
-      {
-         pc[2] = translucent;
-         F(CmdPushConstants)(r->cmd, r->up_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-               0, 28, pc);
-      }
-      F(CmdDraw)(r->cmd, d->count, 1, d->first, 0);
+      how.pipes = r->up_pipe;
+      how.layout = r->up_layout;
+      how.tell_translucent = 1;
+      upscaler_draw(r, u, &how, &pc);
+   }
+   else
+   {
+      /* An outline is more than what was drawn of it: a texel its alpha cut
+       * out, a pixel that failed a test. First what is solid, by outline,
+       * for what is behind the pixels of those that write no depth; then
+       * each primitive on the pixels it wrote; and the translucent ones
+       * over that, where they came after the pixel's writer. */
+      F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
+            &r->up_set[f - r->frames], 0, NULL);
+      how.layout = r->up_writer_layout;
+      how.pipes = r->up_solid;
+      how.skip_translucent = 1;
+      upscaler_draw(r, u, &how, &pc);
+      how.pipes = r->up_writer;
+      how.skip_translucent = 0;
+      upscaler_draw(r, u, &how, &pc);
+      how.only_translucent = 1;
+      how.tell_translucent = 1;
+      upscaler_draw(r, u, &how, &pc);
    }
    F(CmdEndRenderPass)(r->cmd);
 
@@ -4164,6 +4475,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    r->bound_set = VK_NULL_HANDLE;
    r->push_clip_sent = -1;
    r->push_jitter_sent = 0;
+   r->push_writer_sent = 0;
    r->vb_valid = r->ib_valid = 0;
    r->topology = -1;
    return 1;
@@ -4398,7 +4710,7 @@ static int create_layouts(vkr_renderer *r)
 
    range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
    range.offset = 0;
-   range.size = sizeof(vkr_push);
+   range.size = sizeof(vkr_push) + (r->cfg.writers ? VKR_PUSH_WRITER_BYTES : 0);
    memset(&pl, 0, sizeof(pl));
    pl.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
    pl.setLayoutCount = 1;
@@ -4530,7 +4842,7 @@ static int resolve_depth(vkr_renderer *r, vkr_image *src, vkr_image *dst)
 
    if (r->depth_resolve_rp == VK_NULL_HANDLE || src->w != dst->w || src->h != dst->h)
       return 0;
-   e = fbc_get(r, FBC_RESOLVE, r->depth_resolve_rp, 0, src->view, dst->view, src->w, src->h);
+   e = fbc_get(r, FBC_RESOLVE, r->depth_resolve_rp, 0, src->view, dst->view, VK_NULL_HANDLE, src->w, src->h);
    if (!e)
       return 0;
    ensure_layout(r, src, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -4561,7 +4873,7 @@ static void prewarm_one(vkr_renderer *r, uint32_t prog, VkShaderModule vs, VkSha
 /* Every generic and special pipeline the renderer can ask for, before the
  * first frame, so no draw ever compiles or waits. The pairs are all the ones
  * _setBlendMode and _legacySetBlendMode can set. */
-static void prewarm(vkr_renderer *r)
+static void prewarm_passes(vkr_renderer *r, const int *rps, unsigned n_rps, unsigned n_full)
 {
    static const unsigned char pairs[20][2] = {
       { VKR_BLEND_ONE, VKR_BLEND_ZERO },
@@ -4594,21 +4906,8 @@ static void prewarm(vkr_renderer *r)
       { VKR_VS_SPECIAL, VKR_FS_GAMMA },
       { VKR_VS_FXAA, VKR_FS_FXAA }
    };
-   int rps[6];
-   unsigned n_rps = 0, n_full, p, clampf, shape, k, i;
+   unsigned p, clampf, shape, k, i;
    int depth;
-
-   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, 1);
-   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, r->depth_format, 1);
-   if (r->cfg.msaa)
-   {
-      rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, r->depth_format, (uint32_t)r->cfg.msaa);
-      rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, (uint32_t)r->cfg.msaa);
-   }
-   n_full = n_rps;
-   /* the monochrome targets: every render pass exists before the first draw */
-   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8_UNORM, VK_FORMAT_UNDEFINED, 1);
-   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8_UNORM, r->depth_format, 1);
 
    for (k = 0; k < n_rps; k++)
    {
@@ -4648,6 +4947,47 @@ static void prewarm(vkr_renderer *r)
    r->st.src = r->st.dst = r->st.src_a = r->st.dst_a = 0;
    rdp_worker_wait(r->worker, jobs_done, r);
    r->prewarmed = 1;
+}
+
+static void prewarm(vkr_renderer *r)
+{
+   int rps[6];
+   unsigned n_rps = 0, n_full;
+
+   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, 1);
+   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, r->depth_format, 1);
+   if (r->cfg.msaa)
+   {
+      rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, r->depth_format, (uint32_t)r->cfg.msaa);
+      rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, (uint32_t)r->cfg.msaa);
+   }
+   n_full = n_rps;
+   /* the monochrome targets: every render pass exists before the first draw */
+   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8_UNORM, VK_FORMAT_UNDEFINED, 1);
+   rps[n_rps++] = get_render_pass(r, VK_FORMAT_R8_UNORM, r->depth_format, 1);
+   prewarm_passes(r, rps, n_rps, n_full);
+}
+
+/* The same for the passes that keep who wrote each pixel: when a
+ * frontend's upscaler first asks for them, the window being made again
+ * then too. What the draws have set stays. */
+static void prewarm_writers(vkr_renderer *r)
+{
+   const pipe_state st = r->st;
+   const int clamp = r->depth_clamp;
+   int enable[sizeof(r->enable) / sizeof(r->enable[0])];
+   int rps[4];
+   memcpy(enable, r->enable, sizeof(enable));
+   r->prewarmed = 0;
+   rps[0] = render_pass_of(r, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, 1, 1);
+   rps[1] = render_pass_of(r, VK_FORMAT_R8G8B8A8_UNORM, r->depth_format, 1, 1);
+   rps[2] = render_pass_of(r, VK_FORMAT_R8_UNORM, VK_FORMAT_UNDEFINED, 1, 1);
+   rps[3] = render_pass_of(r, VK_FORMAT_R8_UNORM, r->depth_format, 1, 1);
+   prewarm_passes(r, rps, 4, 2);
+   memcpy(r->enable, enable, sizeof(enable));
+   r->st = st;
+   r->depth_clamp = clamp;
+   r->writers_made = 1;
 }
 
 static unsigned make_dummy(vkr_renderer *r, int fmt, unsigned samples)
@@ -4780,6 +5120,7 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    r->caps.max_line_width = feats.wideLines ? r->props.limits.lineWidthRange[1] : 1.f;
    r->caps.storage_images = feats.fragmentStoresAndAtomics != 0;
 
+   r->cfg.writers = cfg->writers && gliden64_vulkan_has_independent_blend();
    if (cfg->n64_depth_compare && !r->caps.storage_images)
       r->cfg.n64_depth_compare = 0;
    r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
@@ -4969,6 +5310,19 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
             F(DestroyPipeline)(r->device, r->pipes[i].pipeline, NULL);
    if (r->depth_resolve_rp != VK_NULL_HANDLE)
       F(DestroyRenderPass)(r->device, r->depth_resolve_rp, NULL);
+   for (i = 0; i < 4; i++)
+   {
+      if (r->up_solid[i] != VK_NULL_HANDLE)
+         F(DestroyPipeline)(r->device, r->up_solid[i], NULL);
+      if (r->up_writer[i] != VK_NULL_HANDLE)
+         F(DestroyPipeline)(r->device, r->up_writer[i], NULL);
+   }
+   if (r->up_dpool != VK_NULL_HANDLE)
+      F(DestroyDescriptorPool)(r->device, r->up_dpool, NULL);
+   if (r->up_writer_layout != VK_NULL_HANDLE)
+      F(DestroyPipelineLayout)(r->device, r->up_writer_layout, NULL);
+   if (r->up_set_layout != VK_NULL_HANDLE)
+      F(DestroyDescriptorSetLayout)(r->device, r->up_set_layout, NULL);
    for (i = 0; i < 4; i++)
       if (r->up_pipe[i] != VK_NULL_HANDLE)
          F(DestroyPipeline)(r->device, r->up_pipe[i], NULL);

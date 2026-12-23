@@ -2436,6 +2436,10 @@ void vkr_draw_line(vkr_renderer *r, unsigned vertices, float width)
       draw_primitives(r, VKR_TOPO_LINES, sizeof(vkr_tri_vertex), vertices, 0, vertices / 2);
 }
 
+/* (not kept here: the motion pass goes by the outlines) */
+int  vkr_writers(vkr_renderer *r, int on) { (void)r; (void)on; return 0; }
+void vkr_writer(vkr_renderer *r, unsigned name) { (void)r; (void)name; }
+
 void vkr_jitter(vkr_renderer *r, float x, float y)
 {
    r->jitter[0] = x;
@@ -3466,6 +3470,7 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    r->max_slots = caps.MaxPixelShader30InstructionSlots < 512 ? 512 : caps.MaxPixelShader30InstructionSlots;
 
    r->cfg = *cfg;
+   r->cfg.writers = 0;
    r->cfg.interlock = 0;
    r->cfg.ms_resolved = 1;
    /* its two images as targets beside the colour's, and written or not */

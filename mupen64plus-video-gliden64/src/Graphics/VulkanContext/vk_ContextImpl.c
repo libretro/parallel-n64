@@ -795,6 +795,7 @@ static void create(vk_context *_c, const void *_pipelines, size_t _size)
 	cfg.noise_width = NOISE_TEX_WIDTH;
 	cfg.noise_height = NOISE_TEX_HEIGHT;
 	cfg.interlock = cfg.n64_depth_compare && gliden64_vulkan_has_interlock();
+	cfg.writers = gliden64_upscaler_offered();
 	g_r = gliden64_renderer_create(&cfg, _pipelines, _size);
 	if (g_r != NULL) {
 		/* a device that cannot has the plain depth test, which GLideN64
@@ -1244,6 +1245,16 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	return 1;
 }
 
+/* What was just kept for the upscaler, by name on the pixels the draw to
+ * come writes. It may write less than its outline where its alpha cuts
+ * texels out, or, blended, shows what is behind them. */
+static void upscaler_writer(unsigned _state)
+{
+	const bool cutOut = gDP.otherMode.alphaCompare != 0 || gDP.otherMode.cvgXAlpha != 0 || (_state & 4) != 0;
+	if (vkr_writers(g_r, 1))
+		vkr_writer(g_r, gliden64_upscaler_name(cutOut));
+}
+
 /* Kept for the motion vectors, and moved by the frame's jitter */
 static void upscaler_triangles(const vkr_tri_vertex *_v, u32 _count, const u16 *_elements, u32 _elementsCount, bool _strip)
 {
@@ -1279,6 +1290,7 @@ static void upscaler_triangles(const vkr_tri_vertex *_v, u32 _count, const u16 *
 	}
 	gliden64_upscaler_triangles(_v, _count, _elements, _elementsCount, _strip, &view, signature, flags, jitter);
 	vkr_jitter(g_r, jitter[0], jitter[1]);
+	upscaler_writer(state);
 }
 
 static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
@@ -1311,6 +1323,7 @@ static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
 	upscaler_triangles(dst, _params->verticesCount, (const u16 *)_params->elements, elements, topology == VKR_TOPO_STRIP);
 	vkr_draw_tris(g_r, topology, _params->verticesCount, elements);
 	vkr_jitter(g_r, 0.0f, 0.0f);
+	vkr_writer(g_r, 0);
 }
 
 static void draw_rects(void *_p, const gli_draw_rects_params *_params)
@@ -1327,9 +1340,12 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 			dst[i].s0 = dst[i].t0 = dst[i].s1 = dst[i].t1 = 0.f;
 	}
 	/* (a rectangle stands still: over what moves under it) */
-	if (upscaler_view(&view, &state))
+	if (upscaler_view(&view, &state)) {
 		gliden64_upscaler_rect(dst, _params->verticesCount, &view);
+		upscaler_writer(state);
+	}
 	vkr_draw_rects(g_r, to_topology(_params->mode), _params->verticesCount);
+	vkr_writer(g_r, 0);
 }
 
 static void draw_line(void *_p, f32 _width, void *_vertices)
@@ -1422,6 +1438,8 @@ void gliden64_vulkan_present(void)
 		vkr_present_upscaled(g_r, &frame);
 	else
 		vkr_present(g_r);
+	if (!gliden64_upscaler_active())
+		vkr_writers(g_r, 0);
 }
 
 void gliden64_vulkan_presented_size(unsigned *_width, unsigned *_height)
@@ -1433,7 +1451,7 @@ void gliden64_vulkan_presented_size(unsigned *_width, unsigned *_height)
 
 /* The buffer the VI shows, and where the window has it */
 void gliden64_vulkan_shown(unsigned _address, unsigned _width, unsigned _size,
-	unsigned _height, float _scale, const int *_src, const int *_dst)
+	unsigned _height, float _scale, const int *_src, const int *_dst, unsigned _texture)
 {
 	float map[4];
 	if (!gliden64_upscaler_active() || _src[2] == _src[0] || _src[3] == _src[1])
@@ -1442,5 +1460,5 @@ void gliden64_vulkan_shown(unsigned _address, unsigned _width, unsigned _size,
 	map[1] = (float)(_dst[3] - _dst[1]) / (float)(_src[3] - _src[1]);
 	map[2] = (float)_dst[0] - (float)_src[0] * map[0];
 	map[3] = (float)_dst[1] - (float)_src[1] * map[1];
-	gliden64_upscaler_shown(_address, _width, (int)_size - 1, _width, _height, _scale, map);
+	gliden64_upscaler_shown(_address, _width, (int)_size - 1, _width, _height, _scale, map, _texture);
 }

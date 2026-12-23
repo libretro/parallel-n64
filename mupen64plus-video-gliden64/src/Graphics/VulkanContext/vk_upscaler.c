@@ -5,6 +5,7 @@
 #include <temporal_upscaler.h>
 
 #include "vk_upscaler.h"
+#include "../D3DContext/dx_quads.h"
 #include "../../Types.h"
 #include "../../Config.h"
 #include "../../VI.h"
@@ -58,6 +59,7 @@ static struct
    unsigned width, height;
    float scale;
    float map[4];
+   unsigned texture;
    bool valid;
 } up_shown;
 
@@ -486,8 +488,21 @@ void gliden64_upscaler_rect(const vkr_rect_vertex *vertices, unsigned num_vertic
    rdp_upscaler_rectangle_corners(up_geometry, x0, y0, x1, y1);
 }
 
+unsigned gliden64_upscaler_name(bool cut_out)
+{
+   /* (16 bits of it are kept a pixel: a frame has far fewer draws) */
+   static unsigned name;
+   if (!up_on)
+      return 0;
+   name = (name + 1) & 0xffff;
+   if (!name)
+      name = 1;
+   rdp_upscaler_set_writer(up_geometry, name | (cut_out ? DXQ_CUT_OUT : 0));
+   return name;
+}
+
 void gliden64_upscaler_shown(uint32_t address, uint32_t stride, int size_log2,
-      unsigned width, unsigned height, float scale, const float *map)
+      unsigned width, unsigned height, float scale, const float *map, unsigned texture)
 {
    if (!up_on)
       return;
@@ -498,6 +513,7 @@ void gliden64_upscaler_shown(uint32_t address, uint32_t stride, int size_log2,
    up_shown.height    = height;
    up_shown.scale     = scale;
    memcpy(up_shown.map, map, sizeof(up_shown.map));
+   up_shown.texture   = texture;
    up_shown.valid     = true;
 }
 
@@ -541,5 +557,9 @@ bool gliden64_upscaler_frame(vkr_upscaler_frame *frame)
    frame->origin[1]    = ((float)(fb.height * scale) * 0.5f + geometry.jitter_y) * up_shown.map[1] + up_shown.map[3];
    frame->farthest     = geometry.farthest;
    frame->reset        = geometry.reset;
+   /* (its pixels are the window's: nothing scaled or moved) */
+   if (     up_shown.map[0] == 1.0f && up_shown.map[1] == 1.0f
+         && up_shown.map[2] == 0.0f && up_shown.map[3] == 0.0f)
+      frame->shown     = up_shown.texture;
    return true;
 }

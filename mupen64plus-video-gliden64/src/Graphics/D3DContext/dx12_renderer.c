@@ -2628,6 +2628,10 @@ void vkr_draw_line(vkr_renderer *r, unsigned vertices, float width)
    ID3D12GraphicsCommandList_DrawInstanced(r->list, vertices, 1, 0, 0);
 }
 
+/* (not kept here: the motion pass goes by the outlines) */
+int  vkr_writers(vkr_renderer *r, int on) { (void)r; (void)on; return 0; }
+void vkr_writer(vkr_renderer *r, unsigned name) { (void)r; (void)name; }
+
 void vkr_jitter(vkr_renderer *r, float x, float y)
 {
    r->jitter[0] = x;
@@ -4030,6 +4034,7 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
    r->queue = d3d->queue;
    r->v2 = d3d->interface_version >= RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2;
    r->cfg = *cfg;
+   r->cfg.writers = 0;
    r->cfg.interlock = 0;
    r->force_generic = getenv("GLIDEN64_VULKAN") != NULL && strcmp(getenv("GLIDEN64_VULKAN"), "generic") == 0;
    r->strict = getenv("GLIDEN64_VULKAN_STRICT") != NULL;
