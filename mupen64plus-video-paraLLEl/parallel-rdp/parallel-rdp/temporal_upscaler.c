@@ -176,6 +176,9 @@ struct rdp_upscaler
    unsigned cap_places;
    unsigned num_places;
    upscaler_table_t prev_table;
+   /* Whether the view moved in the frame shown before: most of what the
+    * depth buffer has a say in, and the screen did not cut, did */
+   bool view_moved;
    /* (signature, corners) -> its triangle */
    upscaler_table_t prev_exact;
    /* (signature, texels) -> the first of its triangles */
@@ -1521,11 +1524,52 @@ static const upscaler_prim_t *upscaler_match_texels(const rdp_upscaler_t *u,
    return best;
 }
 
+/* The planes that tell where each pixel of a triangle on the screen was by
+ * its corners, through perspective: over w, how much of it is the first
+ * corner's and the second's. What a map of the corners says is right at
+ * them, and in the middle of a wall that goes into the distance was a third
+ * of a native pixel out. @corner: which of the triangle's each is. The w
+ * is the RDP's own; false without one that tells, or that need not. */
+static bool upscaler_corner_planes(const upscaler_prim_t *p,
+      const unsigned *corner, double out[3][3])
+{
+   unsigned i;
+   double w[3], least, most;
+   const double x0  = p->cx[corner[0]], y0 = p->cy[corner[0]];
+   const double x1  = p->cx[corner[1]], y1 = p->cy[corner[1]];
+   const double x2  = p->cx[corner[2]], y2 = p->cy[corner[2]];
+   const double det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+   if (fabs(det) < 2.0)
+      return false;
+   w[0]  = p->plane[6][0] + p->plane[6][1] * x0 + p->plane[6][2] * y0;
+   w[1]  = p->plane[6][0] + p->plane[6][1] * x1 + p->plane[6][2] * y1;
+   w[2]  = p->plane[6][0] + p->plane[6][1] * x2 + p->plane[6][2] * y2;
+   least = most = w[0];
+   for (i = 1; i < 3; i++)
+   {
+      if (w[i] < least) least = w[i];
+      if (w[i] > most)  most  = w[i];
+   }
+   if (most <= 0.0 || least < most / 256.0)
+      return false;
+   /* (each of its own scale, as the RSP gives them: to be alike) */
+   w[0] /= most * det;
+   w[1] /= most * det;
+   out[0][1] = (y1 - y2) * w[0];
+   out[0][2] = (x2 - x1) * w[0];
+   out[0][0] = (x1 * y2 - x2 * y1) * w[0];
+   out[1][1] = (y2 - y0) * w[1];
+   out[1][2] = (x0 - x2) * w[1];
+   out[1][0] = (x2 * y0 - x0 * y2) * w[1];
+   for (i = 0; i < 3; i++)
+      out[2][i] = p->plane[6][i] / most;
+   return true;
+}
+
 /* The planes @pick of @p, and how far @q's differ from them, over the
  * pass's pixels from their centre; all scaled alike, to be of order one */
-static void upscaler_planes_out(const upscaler_prim_t *p,
-      const upscaler_prim_t *q, const unsigned *pick,
-      double ax, double ay, double s, float *out)
+static void upscaler_planes_out(const double (*p)[3], const double (*q)[3],
+      const unsigned *pick, double ax, double ay, double s, float *out)
 {
    static const double one[3] = { 1.0, 0.0, 0.0 };
    unsigned i, k;
@@ -1534,7 +1578,7 @@ static void upscaler_planes_out(const upscaler_prim_t *p,
    for (k = 0; k < 2; k++)
       for (i = 0; i < 3; i++)
       {
-         const double *c = pick[i] == 7 ? one : (k ? q : p)->plane[pick[i]];
+         const double *c = pick[i] == 7 ? one : (k ? q : p)[pick[i]];
          v[k][i][0] = c[0] + c[1] * ax + c[2] * ay;
          v[k][i][1] = c[1] / s;
          v[k][i][2] = c[2] / s;
@@ -1571,6 +1615,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    unsigned overlay      = 0;
    uint64_t signature    = 0;
    unsigned wide         = UPSCALER_WIDE_MISSES;
+   unsigned view_moved   = 0;
+   unsigned view_stayed  = 0;
+   const double still_under = u->view_moved ? 1.0 / 32.0 : 0.25;
    upscaler_trail_t trail;
 
    if (     !upscaler_grow((void**)&u->vertices, &u->cap_vertices,
@@ -1660,6 +1707,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool told   = false;
          bool texels = false;
          bool front  = false;
+         bool by_corners = false;
 
          if (!still)
          {
@@ -1718,8 +1766,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   q         = r;
                   trail     = before;
                   /* (under a quarter of a pixel, the RSP's rounding as
-                   * much as a move: it stands still) */
-                  moved     = planes = fabs(d[0]) >= 0.25 || fabs(d[1]) >= 0.25;
+                   * much as a move where the view stands still: so does it.
+                   * In a slow pan it is one, two pixels at 8 times the
+                   * size) */
+                  moved     = planes = fabs(d[0]) >= still_under || fabs(d[1]) >= still_under;
                   affine[2] = (float)d[0];
                   affine[5] = (float)d[1];
                   told      = true;
@@ -1734,6 +1784,13 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             }
             else if (!told)
                moved = q && !same && upscaler_affine(p, q, perm, affine);
+            if (q && !told && !cut && (p->flags & RDP_UPSCALER_DEPTH_TEST))
+            {
+               if (same)
+                  view_stayed++;
+               else
+                  view_moved++;
+            }
             /* One given by its vertices has exact planes, of those in
              * their order: they say where every pixel of it was, which
              * its corners, through perspective, only do at the corners.
@@ -1761,13 +1818,22 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                }
             }
          }
-         if (planes)
+         /* (what the screen cut is told by its texels, and what is given
+          * by its vertices has their planes) */
+         if (     moved && !planes && !told && !((p->flags | q->flags) & UPSCALER_VERTICES)
+               && (p->flags & q->flags & RDP_UPSCALER_PERSPECTIVE))
          {
-            double ax = ox + fb->width / 2.0;
-            double ay = oy + fb->height / 2.0;
-            upscaler_planes_out(p, q, pick, ax, ay, s, pl);
+            static const unsigned own[3] = { 0, 1, 2 };
+            double now[3][3], was[3][3];
+            by_corners = upscaler_corner_planes(p, own, now) && upscaler_corner_planes(q, perm, was);
+            if (by_corners)
+               upscaler_planes_out((const double (*)[3])now, (const double (*)[3])was, own,
+                     ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
          }
-         else
+         if (planes)
+            upscaler_planes_out((const double (*)[3])p->plane, (const double (*)[3])q->plane, pick,
+                  ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
+         else if (!by_corners)
             memset(pl, 0, sizeof(pl));
          count = (p->flags & UPSCALER_VERTICES) ? 3 : 12;
          /* Where it is the pixel's writer it is what is seen there, whether
@@ -1815,6 +1881,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       num_vertices += count;
    }
 
+   if (!still)
+      u->view_moved  = view_moved > view_stayed;
    out->farthest     = UPSCALER_FARTHEST * s;
    out->image_addr   = rec->addr;
    out->image_x      = (unsigned)(offset % rec->stride) * scale;

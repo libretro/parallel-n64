@@ -21,6 +21,8 @@
  *   again, not their neighbours, those that face away missing or not;
  * - a triangle the edge of the screen cuts, whose corners say nothing, is
  *   found again by its texels, where they were in it;
+ * - where each pixel of a triangle on the screen was is told through
+ *   perspective, and a slow pan is one where the screen cuts it too;
  * - and what is drawn after a part of the scene that comes or goes is found
  *   again far from its place in the order.
  *
@@ -645,7 +647,9 @@ static void test_planes(void)
                   "drawn again where it was, it stands still whatever its attributes did");
             break;
          case 5:
-            CHECK(!plane_motion_at(v, px, py, &mx, &my)
+            /* (the test has its w move with the texels: that is seen) */
+            CHECK(plane_motion_at(v, px, py, &mx, &my)
+                  && near(mx, -4.0 * SCALE, 0.1) && near(my, 0.0, 0.1)
                   && near(v->motion_x, -4.0 * SCALE, 0.05) && near(v->motion_y, 0.0, 0.05),
                   "with its corners on screen, they tell, whatever its texture did");
             break;
@@ -1090,6 +1094,106 @@ static void test_scene_part(void)
    }
 }
 
+/* What the screen cuts and whose texels are an eighth of a pixel on: the
+ * RSP's rounding where the view stands still, a move where it pans */
+static void test_slow_cut(void)
+{
+   const unsigned zbuf = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE;
+   const unsigned tex  = RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE;
+   int pans, frame;
+   for (pans = 0; pans < 2; pans++)
+   {
+      rdp_upscaler_t *u = rdp_upscaler_new();
+      rdp_upscaler_geometry_t g;
+      const rdp_upscaler_vertex_t *v;
+      double mx = 0.0, my = 0.0;
+      bool moves;
+      rdp_upscaler_configure(u, true, 8, false);
+      scanout(u, FB, &g);
+      for (frame = 0; frame < 3; frame++)
+      {
+         rdp_upscaler_triangle_t t;
+         rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+         make_triangle(&t, 200 + pans * frame, 50, 160 + pans * frame, 100, 250 + pans * frame, 150);
+         rdp_upscaler_triangle(u, &t, sig(1), zbuf, 0, SCALE);
+         make_triangle(&t, 0, 60, 100, 70, 10, 160 + frame);
+         set_planes(&t, frame * 0.125, 0.0, 0);
+         rdp_upscaler_triangle(u, &t, sig(2), tex, 0, SCALE);
+         scanout(u, FB, &g);
+      }
+      v     = vertex_at(&g, 30.0 * SCALE, 90.0 * SCALE);
+      moves = v && plane_motion_at(v, 30.0 * SCALE, 90.0 * SCALE, &mx, &my);
+      if (pans)
+         CHECK(moves && near(mx, -0.125 * SCALE, 0.02) && near(my, 0.0, 0.02), "a slow pan is one at the screen's edge");
+      else
+         CHECK(v && !moves && v->motion_x == 0.0f && v->motion_y == 0.0f, "what is rounded stands still");
+      rdp_upscaler_free(u);
+   }
+}
+
+/* A wall that goes into the distance, all of it on the screen, seen from a
+ * step to the side: its middle went where perspective has it go, not half
+ * way between its corners, and running water on it is not a move */
+static void test_wall(void)
+{
+   /* x, y, distance, for a screen 160 pixels off */
+   static const double wall[3][3] = {
+      { -60.0, -40.0, 100.0 }, { -20.0, 60.0, 400.0 }, { -20.0, -50.0, 400.0 } };
+   const unsigned tex = RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE;
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   const rdp_upscaler_vertex_t *v;
+   double mx = 0.0, my = 0.0, px, py, linear;
+   double at[2][2];
+   int frame;
+
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      rdp_upscaler_triangle_t t;
+      const double eye = frame * 10.0;
+      double c[6], w[3], p[3], det, line, x0, kh;
+      double middle[3];
+      int i;
+      for (i = 0; i < 3; i++)
+      {
+         w[i]         = 1.0 / wall[i][2];
+         c[i * 2]     = 160.0 + 160.0 * (wall[i][0] - eye) * w[i];
+         c[i * 2 + 1] = 120.0 + 160.0 * wall[i][1] * w[i];
+         middle[i]    = (wall[0][i] + wall[1][i] + wall[2][i]) / 3.0;
+      }
+      at[frame][0] = 160.0 + 160.0 * (middle[0] - eye) / middle[2];
+      at[frame][1] = 120.0 + 160.0 * middle[1] / middle[2];
+      make_triangle(&t, c[0], c[1], c[2], c[3], c[4], c[5]);
+      /* texels that run, and the w of the wall */
+      set_planes(&t, frame * 37.0, frame * 21.0, 0);
+      det  = (c[2] - c[0]) * (c[5] - c[1]) - (c[4] - c[0]) * (c[3] - c[1]);
+      p[1] = ((w[1] - w[0]) * (c[5] - c[1]) - (w[2] - w[0]) * (c[3] - c[1])) / det;
+      p[2] = ((w[2] - w[0]) * (c[2] - c[0]) - (w[1] - w[0]) * (c[4] - c[0])) / det;
+      p[0] = w[0] - p[1] * c[0] - p[2] * c[1];
+      line = floor(t.yh / 4.0);
+      x0   = (t.xh + (line * 4.0 - (t.yh & ~3)) * t.dxhdy) / 32768.0;
+      kh   = t.dxhdy * 4.0 / 32768.0;
+      /* (the RSP scales them as it likes, a triangle) */
+      t.attr[6]    = (int32_t)((p[0] + p[1] * x0 + p[2] * line) * (frame ? 1.5e11 : 9e10));
+      t.attr_dx[6] = (int32_t)(p[1] * (frame ? 1.5e11 : 9e10));
+      t.attr_de[6] = (int32_t)((p[2] + p[1] * kh) * (frame ? 1.5e11 : 9e10));
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      rdp_upscaler_triangle(u, &t, sig(95), tex, 0, SCALE);
+      scanout(u, FB, &g);
+   }
+   px = at[1][0] * SCALE + g.jitter_x;
+   py = at[1][1] * SCALE + g.jitter_y;
+   v  = vertex_at(&g, px, py);
+   CHECK(v && plane_motion_at(v, px, py, &mx, &my)
+         && near(mx, (at[0][0] - at[1][0]) * SCALE, 0.15) && near(my, 0.0, 0.15),
+         "the middle of a wall went where perspective has it go");
+   linear = v ? v->motion_x : 0.0;
+   CHECK(fabs(linear - mx) > 1.0, "which is not half way between its corners");
+   rdp_upscaler_free(u);
+}
+
 /* A rectangle showing the same thing elsewhere slid there; its depth is the
  * nearest where it was laid over the scene, and it has a writer's name */
 static void test_rectangles(void)
@@ -1276,6 +1380,8 @@ int main(void)
    test_mesh();
    test_slow();
    test_cut_tiles();
+   test_wall();
+   test_slow_cut();
    test_scene_part();
    test_vertices();
    test_factor();
