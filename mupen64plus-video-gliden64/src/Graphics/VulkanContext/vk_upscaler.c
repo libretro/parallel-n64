@@ -363,7 +363,7 @@ static bool upscaler_planes(const up_vertex *v, bool screen, const gliden64_upsc
 }
 
 static void upscaler_keep(const float *xyz, const double *planes, const gliden64_upscaler_view *view,
-      uint64_t signature, unsigned flags)
+      uint64_t signature, uint32_t texels, unsigned flags)
 {
    if (view->cull)
    {
@@ -372,11 +372,31 @@ static void upscaler_keep(const float *xyz, const double *planes, const gliden64
       bool front = area < 0.0f;
       if (view->cull == 3 || (view->cull == 1) == front)
       {
-         rdp_upscaler_triangle_culled(up_geometry, signature);
+         if (!(flags & RDP_UPSCALER_SECOND_HALF))
+            rdp_upscaler_triangle_culled(up_geometry, signature);
          return;
       }
    }
-   rdp_upscaler_triangle_vertices(up_geometry, xyz, planes, signature, flags);
+   rdp_upscaler_triangle_vertices(up_geometry, xyz, planes, signature, texels, flags);
+}
+
+static uint32_t upscaler_texels(const vkr_tri_vertex *a, const vkr_tri_vertex *b, const vkr_tri_vertex *c)
+{
+   const vkr_tri_vertex *v[3];
+   uint64_t h = rdp_upscaler_hash_init();
+   unsigned i;
+   v[0] = a;
+   v[1] = b;
+   v[2] = c;
+   for (i = 0; i < 3; i++)
+   {
+      uint32_t st[2];
+      memcpy(&st[0], &v[i]->s, sizeof(uint32_t));
+      memcpy(&st[1], &v[i]->t, sizeof(uint32_t));
+      h = rdp_upscaler_hash(h, st[0]);
+      h = rdp_upscaler_hash(h, st[1]);
+   }
+   return (uint32_t)(h ^ (h >> 32));
 }
 
 static void upscaler_triangle(const vkr_tri_vertex *a, const vkr_tri_vertex *b, const vkr_tri_vertex *c,
@@ -388,11 +408,15 @@ static void upscaler_triangle(const vkr_tri_vertex *a, const vkr_tri_vertex *b, 
    unsigned i, n = 0;
    bool screen = (a->modify & 0xff) != 0;
    bool have_planes;
+   uint32_t texels;
 
    upscaler_vertex(a, &in[0]);
    upscaler_vertex(b, &in[1]);
    upscaler_vertex(c, &in[2]);
    have_planes = upscaler_planes(in, screen, view, planes);
+
+   /* (as the game gives them: they are its vertices' own) */
+   texels = upscaler_texels(a, b, c);
 
    /* cut at the near plane, where the rasterizer cuts it: a vertex behind
     * the eye is nowhere on screen */
@@ -421,15 +445,17 @@ static void upscaler_triangle(const vkr_tri_vertex *a, const vkr_tri_vertex *b, 
    }
    for (i = 0; i < n; i++)
       upscaler_project(&out[i], screen, view, &xyz[3 * i]);
-   upscaler_keep(xyz, have_planes ? planes : NULL, view, signature, flags);
+   for (i = 0; i < 3; i++)
+      if (in[i].w < UP_NEAR_W)
+         flags |= RDP_UPSCALER_NEAR_CUT;
+   upscaler_keep(xyz, have_planes ? planes : NULL, view, signature, texels, flags);
    if (n == 4)
    {
       float second[9];
       memcpy(&second[0], &xyz[0], 3 * sizeof(float));
       memcpy(&second[3], &xyz[6], 6 * sizeof(float));
-      /* (the other half of one, so as not to put those after it out of
-       * their place) */
-      upscaler_keep(second, have_planes ? planes : NULL, view, rdp_upscaler_hash(signature, 4), flags);
+      upscaler_keep(second, have_planes ? planes : NULL, view, signature, texels,
+            flags | RDP_UPSCALER_SECOND_HALF);
    }
 }
 

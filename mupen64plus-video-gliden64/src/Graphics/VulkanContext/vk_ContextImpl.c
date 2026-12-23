@@ -1325,6 +1325,7 @@ static void upscaler_triangles(const gli_draw_triangles_params *_params, const v
 			for (k = 0; k < 3; ++k) {
 				const SPVertex *src = &_params->whole[_params->wholeElements != NULL ? _params->wholeElements[i + k] : i + k];
 				v[k].x = src->x; v[k].y = src->y; v[k].z = src->z; v[k].w = src->w;
+				v[k].s = src->s; v[k].t = src->t;
 				v[k].modify = src->modify;
 			}
 			gliden64_upscaler_triangles(v, 3, NULL, 0, 0, &view, signature, flags, jitter);

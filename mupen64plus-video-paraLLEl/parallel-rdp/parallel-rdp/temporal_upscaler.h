@@ -79,6 +79,11 @@ typedef struct rdp_upscaler_triangle
 #define RDP_UPSCALER_SHADED         (1 << 8)
 /* it may write less than its outline: its alpha cuts pixels out */
 #define RDP_UPSCALER_CUT_OUT        (1 << 9)
+/* Of one given by its vertices: it reaches behind the eye, and was cut
+ * there, so that corners of it are anywhere */
+#define RDP_UPSCALER_NEAR_CUT       (1 << 10)
+/* and it is the second of the two that made of the one before it */
+#define RDP_UPSCALER_SECOND_HALF    (1 << 11)
 
 /* The framebuffer the VI showed */
 typedef struct rdp_upscaler_framebuffer
@@ -192,9 +197,11 @@ bool rdp_upscaler_draw_jitter(rdp_upscaler_t *u, float *jitter_x, float *jitter_
  * tells where each pixel of it was through perspective, and off the
  * screen, where a triangle cut at the near plane has no vertex. Given
  * for the triangle before it was cut, with its vertices in the order
- * they come in every frame. */
+ * they come in every frame. @texels: what its vertices have of the
+ * texture, as one number, the same every frame; it tells those of a
+ * signature apart. */
 void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
-      const double *planes, uint64_t signature, unsigned flags);
+      const double *planes, uint64_t signature, uint32_t texels, unsigned flags);
 /* A triangle that is not drawn, as it faces away: it has its place in the
  * order of those drawn alike, by which each is found again */
 void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature);

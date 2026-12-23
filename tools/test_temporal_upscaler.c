@@ -20,7 +20,9 @@
  * - the triangles of a mesh that went further than they are large are found
  *   again, not their neighbours, those that face away missing or not;
  * - a triangle the edge of the screen cuts, whose corners say nothing, is
- *   found again by its texels, where they were in it.
+ *   found again by its texels, where they were in it;
+ * - and what is drawn after a part of the scene that comes or goes is found
+ *   again far from its place in the order.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
@@ -781,6 +783,8 @@ static void vertex_planes(const double v[3][4], double *planes)
 
 /* Hands over the world triangle @tri as the camera at @cx sees it, with
  * its planes or without */
+static uint32_t texels;
+
 static void draw_world(rdp_upscaler_t *u, const double tri[3][3], double cx,
       int with_planes, uint64_t signature, unsigned flags)
 {
@@ -796,7 +800,7 @@ static void draw_world(rdp_upscaler_t *u, const double tri[3][3], double cx,
    }
    vertex_planes(v, planes);
    rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
-   rdp_upscaler_triangle_vertices(u, xyz, with_planes ? planes : NULL, signature, flags);
+   rdp_upscaler_triangle_vertices(u, xyz, with_planes ? planes : NULL, signature, texels, flags);
 }
 
 /* Where the world point seen at native pixel (@x, @y) on the plane
@@ -993,6 +997,99 @@ static void test_cut_tiles(void)
    }
 }
 
+/* A part of the scene that was drawn first is not any more: what came after
+ * it is found again, thirty places from where it was. @kind 0: a floor under
+ * the camera, reaching behind it, by the texels of its vertices; 1: a tile
+ * the screen cuts, 2: one it does not, as the RDP gets them; 3: where the
+ * one there is another wall with its texture, which would have stretched,
+ * it stands still */
+static void test_scene_part(void)
+{
+   static const double floor_[3][3] = {
+      { -900.0, -50.0, -2.0 }, { 900.0, -50.0, -2.0 }, { 0.0, -50.0, -2000.0 } };
+   static const double bit[3][3] = {
+      { -10.0, 20.0, -200.0 }, { 10.0, 20.0, -200.0 }, { 0.0, 40.0, -200.0 } };
+   static const double cut[6]  = { 0, 60, 100, 70, 10, 160 };
+   static const double slid[6] = { 0, 62, 75, 70, 0, 150 };
+   static const double in[6]   = { 60, 60, 160, 70, 70, 160 };
+   static const double in2[6]  = { 35, 60, 135, 70, 45, 160 };
+   const unsigned tex = RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE;
+   int kind, frame, i;
+   for (kind = 0; kind < 4; kind++)
+   {
+      rdp_upscaler_t *u = rdp_upscaler_new();
+      rdp_upscaler_geometry_t g;
+      const rdp_upscaler_vertex_t *v;
+      double mx = 0.0, my = 0.0, px, py;
+      bool moves;
+      rdp_upscaler_configure(u, true, 8, false);
+      scanout(u, FB, &g);
+      for (frame = 0; frame < 2; frame++)
+      {
+         rdp_upscaler_triangle_t t;
+         const double *c = kind == 2 ? (frame ? in2 : in) : (frame ? slid : cut);
+         for (i = 0; i < 30 && !frame; i++)
+         {
+            if (kind == 0)
+            {
+               texels = 100 + (uint32_t)i;
+               draw_world(u, bit, (double)i, 1, sig(90), 0);
+            }
+            else
+            {
+               rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+               make_triangle(&t, 200 + i, 20, 195 + i, 24 + i % 3, 210 + i, 30);
+               set_planes(&t, 500.0 + 40.0 * i, 0.0, 0);
+               rdp_upscaler_triangle(u, &t, sig(90), tex, 0, SCALE);
+            }
+         }
+         if (kind == 0)
+         {
+            texels = 7;
+            draw_world(u, floor_, frame * 4.0, 1, sig(90), RDP_UPSCALER_NEAR_CUT);
+            texels = 0;
+         }
+         else
+         {
+            rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+            make_triangle(&t, c[0], c[1], c[2], c[3], c[4], c[5]);
+            set_planes(&t, frame * -25.0, 0.0, 0);
+            if (kind == 3 && frame)
+            {
+               /* half as many texels a pixel, those of the middle the same */
+               t.attr_dx[4] /= 2;
+               t.attr[4]    += t.attr_dx[4] * 25;
+            }
+            rdp_upscaler_triangle(u, &t, sig(90), tex, 0, SCALE);
+         }
+         scanout(u, FB, &g);
+      }
+      px    = (kind == 0 ? 160.0 : kind == 2 ? 70.0 : 25.0) * SCALE + g.jitter_x;
+      py    = (kind == 0 ? 200.0 : 90.0) * SCALE + g.jitter_y;
+      v     = vertex_at(&g, px, py);
+      moves = v && plane_motion_at(v, px, py, &mx, &my);
+      if (v && !moves)
+      {
+         mx = v->motion_x;
+         my = v->motion_y;
+      }
+      if (kind == 0)
+      {
+         double wx, wy;
+         floor_was(160.0, 200.0, 4.0, 0.0, &wx, &wy);
+         CHECK(moves && near(mx, (wx - 160.0) * SCALE, 0.1) && near(my, 0.0, 0.1),
+               "a floor that reaches behind the eye is found again by its texels, wherever it is drawn");
+      }
+      else if (kind < 3)
+         CHECK(v && near(mx, 25.0 * SCALE, 0.1) && near(my, 0.0, 0.1),
+               kind == 1 ? "a tile the screen cuts is found again without what was drawn before it"
+               : "and so is one it does not cut");
+      else
+         CHECK(v && fabs(mx) < 1.0, "a surface that would have stretched is another");
+      rdp_upscaler_free(u);
+   }
+}
+
 /* A rectangle showing the same thing elsewhere slid there; its depth is the
  * nearest where it was laid over the scene, and it has a writer's name */
 static void test_rectangles(void)
@@ -1083,7 +1180,7 @@ static void test_mesh(void)
                if (frame && i % 3 == 0)
                   rdp_upscaler_triangle_culled(u, sig(70));
                else
-                  rdp_upscaler_triangle_vertices(u, xyz, NULL, sig(70), 0);
+                  rdp_upscaler_triangle_vertices(u, xyz, NULL, sig(70), 0, 0);
             }
          }
          scanout(u, FB, &g);
@@ -1127,6 +1224,7 @@ int main(void)
    test_mesh();
    test_slow();
    test_cut_tiles();
+   test_scene_part();
    test_vertices();
    test_factor();
    test_inactive_and_offscreen();
