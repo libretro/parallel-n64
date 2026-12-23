@@ -307,12 +307,11 @@ typedef struct d12_state
    unsigned padding : 27;
 } d12_state;
 
-/* the push block: the shaders' own, and what a draw says of its writer
- * (VKR_PUSH_WRITER_BYTES) */
+/* the push block: the shaders' own, and what a draw says of its writer */
 typedef struct d12_push
 {
    vkr_push draw;
-   float    writer[4];
+   float    writer[VKR_PUSH_WRITER_FLOATS];
 } d12_push;
 
 /* the motion pass's shaders and pipeline states: by the primitives'
@@ -497,7 +496,6 @@ static DXGI_FORMAT dxgi_format(int fmt, int view)
       case VKR_FMT_L8:
       case VKR_FMT_I8:
       case VKR_FMT_R8:       return DXGI_FORMAT_R8_UNORM;
-      case VKR_FMT_RG8:
       case VKR_FMT_LA8:      return DXGI_FORMAT_R8G8_UNORM;
       case VKR_FMT_RGBA4:
       case VKR_FMT_ARGB4444: return DXGI_FORMAT_B4G4R4A4_UNORM;
@@ -543,7 +541,7 @@ static unsigned texel_bytes(int fmt)
    {
       case VKR_FMT_R8: case VKR_FMT_L8: case VKR_FMT_I8: return 1;
       case VKR_FMT_RGBA4: case VKR_FMT_RGB5A1: case VKR_FMT_R16F: case VKR_FMT_R16UI:
-      case VKR_FMT_RG8: case VKR_FMT_LA8: case VKR_FMT_RGB565: case VKR_FMT_ARGB1555: case VKR_FMT_ARGB4444: return 2;
+      case VKR_FMT_LA8: case VKR_FMT_RGB565: case VKR_FMT_ARGB1555: case VKR_FMT_ARGB4444: return 2;
       default: break;
    }
    return 4;
@@ -566,7 +564,7 @@ static void convert_rgb5a1(const uint8_t *src, uint8_t *dst, size_t n)
 
 static int color_attachable(int fmt)
 {
-   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8 || fmt == VKR_FMT_RG8 || fmt == D12_FMT_MOTION;
+   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8 || fmt == D12_FMT_MOTION;
 }
 
 static unsigned rt_kind(int fmt)
@@ -2069,15 +2067,15 @@ static ID3D12PipelineState *build_pipeline(vkr_renderer *r, const d12_code *vs, 
       D3D12_RENDER_TARGET_BLEND_DESC *b = &d.BlendState.RenderTarget[1];
       d.BlendState.IndependentBlendEnable = TRUE;
       b->BlendEnable = TRUE;
-      b->SrcBlend = D3D12_BLEND_SRC_ALPHA;
+      b->SrcBlend = D3D12_BLEND_ONE;
       b->DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
       b->BlendOp = b->BlendOpAlpha = D3D12_BLEND_OP_ADD;
       b->SrcBlendAlpha = D3D12_BLEND_ONE;
       b->DestBlendAlpha = D3D12_BLEND_ZERO;
       b->LogicOp = D3D12_LOGIC_OP_NOOP;
-      b->RenderTargetWriteMask = 3;
+      b->RenderTargetWriteMask = 7;
       d.NumRenderTargets = 2;
-      d.RTVFormats[1] = dxgi_format(VKR_FMT_RG8, 2);
+      d.RTVFormats[1] = dxgi_format(VKR_FMT_RGBA8, 2);
    }
    d.DSVFormat = s.has_depth ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
    d.SampleDesc.Count = s.multisampled ? (UINT)r->cfg.msaa : 1;
@@ -2334,7 +2332,7 @@ static d12_tex *writer_image(vkr_renderer *r, d12_image *i)
       return NULL;
    w = &r->images[i->writer];
    if (!w->t.res || w->t.w != i->t.w || w->t.h != i->t.h)
-      vkr_texture_init(r, i->writer, VKR_FMT_RG8, 1, i->t.w, i->t.h, 0, 1, NULL, 0);
+      vkr_texture_init(r, i->writer, VKR_FMT_RGBA8, 1, i->t.w, i->t.h, 0, 1, NULL, 0);
    return w->t.res ? &w->t : NULL;
 }
 
@@ -2570,16 +2568,7 @@ static int draw_setup(vkr_renderer *r, int rect, int topology, int indexed)
       push.draw.jitter[1] = r->vp[3] > 0.f ? 2.f * r->jitter[1] / r->vp[3] : 0.f;
    }
    if (r->target_writer)
-   {
-      /* a translucent draw is a pixel's writer where it is most of what is
-       * seen there; one that adds to it or writes no colour, never */
-      const int blended = r->enable[VKR_CAP_BLEND] && !(r->blend_src == VKR_BLEND_ONE && r->blend_dst == VKR_BLEND_ZERO);
-      const int over = blended && r->blend_src == VKR_BLEND_SRC_ALPHA && r->blend_dst == VKR_BLEND_INV_SRC_ALPHA;
-      push.writer[0] = (float)(r->writer_name & 0xffu) / 255.f;
-      push.writer[1] = (float)((r->writer_name >> 8) & 0xffu) / 255.f;
-      push.writer[2] = blended || r->no_rgb ? 0.f : 1.f;
-      push.writer[3] = over && !r->no_rgb ? 1.f : 0.f;
-   }
+      vkr_writer_push(push.writer, r->writer_name, r->enable[VKR_CAP_BLEND], r->blend_src, r->blend_dst, r->no_rgb);
    {
       /* The uniforms first, as the ring may have to wait for the GPU, and
        * the list is then a new one. The values and the push block are in
@@ -3788,8 +3777,8 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          /* An outline is more than what was drawn of it (vk_renderer.c):
           * first what is solid, by outline, for what is behind the pixels
           * of those that write no depth; then each primitive on the pixels
-          * it wrote; and the translucent ones over that, where they came
-          * after the pixel's writer. */
+          * it wrote; and the translucent ones where they are seen over
+          * what no draw wrote. */
          set_unit(r, 0, names->slot, r->point_clamp);
          how.kind = D12_MOTION_SOLID;
          how.skip_translucent = 1;

@@ -387,7 +387,7 @@ struct vkr_renderer
    int writers, writers_made;
    int pass_writer;          /* the pass open does */
    unsigned writer_name;
-   float push_writer[4];
+   float push_writer[VKR_PUSH_WRITER_FLOATS];
    int push_writer_sent;
    int cur_rect;
    int force_generic;
@@ -454,7 +454,6 @@ static VkFormat to_vk_format(vkr_renderer *r, int fmt)
       case VKR_FMT_ARGB1555: return VK_FORMAT_A1R5G5B5_UNORM_PACK16;
       case VKR_FMT_ARGB4444: return VK_FORMAT_B4G4R4A4_UNORM_PACK16;
       case VKR_FMT_BGRA8:  return VK_FORMAT_B8G8R8A8_UNORM;
-      case VKR_FMT_RG8:    return VK_FORMAT_R8G8_UNORM;
       default: break;
    }
    return VK_FORMAT_R8G8B8A8_UNORM;
@@ -1157,7 +1156,7 @@ static void destroy_image_now(vkr_renderer *r, vkr_image *i)
 /* The formats drawn into; the others are cleared as transfers */
 static int color_attachable(int fmt)
 {
-   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8 || fmt == VKR_FMT_RG8;
+   return fmt == VKR_FMT_RGBA8 || fmt == VKR_FMT_RGB8 || fmt == VKR_FMT_R8;
 }
 
 /* @i zeroed in @cmd, from the layout it has, then read as a texture */
@@ -1800,7 +1799,7 @@ static int render_pass_of(vkr_renderer *r, VkFormat color, VkFormat depth, uint3
       if (writer)
       {
          att[n] = att[n - 1];
-         att[n].format = VK_FORMAT_R8G8_UNORM;
+         att[n].format = VK_FORMAT_R8G8B8A8_UNORM;
          cref[1].attachment = n++;
          sub.colorAttachmentCount = 2;
       }
@@ -2046,7 +2045,7 @@ static vkr_image *writer_image(vkr_renderer *r, vkr_image *i)
       return NULL;
    w = &r->images[i->writer];
    if (w->image == VK_NULL_HANDLE || w->w != i->w || w->h != i->h)
-      vkr_texture_init(r, i->writer, VKR_FMT_RG8, 1, i->w, i->h, 0, 1, NULL, 0);
+      vkr_texture_init(r, i->writer, VKR_FMT_RGBA8, 1, i->w, i->h, 0, 1, NULL, 0);
    return w->image != VK_NULL_HANDLE ? w : NULL;
 }
 
@@ -2264,7 +2263,7 @@ scissor_done:
       eq.dstAlphaBlendFactor = blend_factors[r->st.dst_a];
       eq.alphaBlendOp = VK_BLEND_OP_ADD;
       eqs[0] = eqs[1] = eq;
-      eqs[1].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      eqs[1].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
       eqs[1].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
       eqs[1].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
       eqs[1].dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
@@ -2462,11 +2461,11 @@ static VkPipeline build_pipeline_for(vkr_renderer *r, VkShaderModule vs, VkShade
       /* the name, or by the shader's alpha of one or none the one there */
       both[0] = both[1] = cba;
       both[1].blendEnable = VK_TRUE;
-      both[1].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      both[1].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
       both[1].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
       both[1].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
       both[1].dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-      both[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+      both[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
       cb.attachmentCount = 2;
       cb.pAttachments = both;
    }
@@ -2760,15 +2759,8 @@ static int bind_for_draw(vkr_renderer *r, int rect, int lines, int strip)
    }
    if (r->pass_writer)
    {
-      /* a translucent draw is a pixel's writer where it is most of what is
-       * seen there; one that adds to it or writes no colour, never */
-      float w[4];
-      const int blended = r->enable[VKR_CAP_BLEND] && !(r->st.src == VKR_BLEND_ONE && r->st.dst == VKR_BLEND_ZERO);
-      const int over = blended && r->st.src == VKR_BLEND_SRC_ALPHA && r->st.dst == VKR_BLEND_INV_SRC_ALPHA;
-      w[0] = (float)(r->writer_name & 0xffu) / 255.f;
-      w[1] = (float)((r->writer_name >> 8) & 0xffu) / 255.f;
-      w[2] = blended || r->st.no_rgb ? 0.f : 1.f;
-      w[3] = over && !r->st.no_rgb ? 1.f : 0.f;
+      float w[VKR_PUSH_WRITER_FLOATS];
+      vkr_writer_push(w, r->writer_name, r->enable[VKR_CAP_BLEND], (int)r->st.src, (int)r->st.dst, (int)r->st.no_rgb);
       if (!r->push_writer_sent || memcmp(w, r->push_writer, sizeof(w)))
       {
          F(CmdPushConstants)(r->cmd, r->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -4453,7 +4445,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
        * out, a pixel that failed a test. First what is solid, by outline,
        * for what is behind the pixels of those that write no depth; then
        * each primitive on the pixels it wrote; and the translucent ones
-       * over that, where they came after the pixel's writer. */
+       * where they are seen over what no draw wrote. How translucent a
+       * pixel is, is in what was kept of it. */
       F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
             &r->up_set[f - r->frames], 0, NULL);
       how.layout = r->up_writer_layout;

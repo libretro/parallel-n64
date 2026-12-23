@@ -37,7 +37,7 @@ static const value_member value_members[] = {
 };
 #undef X
 
-enum { PC_OPS = 0, PC_FLAGS, PC_CLIP, PC_SPECIAL, PC_JITTER, PC_WRITER };
+enum { PC_OPS = 0, PC_FLAGS, PC_CLIP, PC_SPECIAL, PC_JITTER, PC_WRITER, PC_WRITER_SEEN };
 
 enum { CYC_1 = 0, CYC_2 = 1, CYC_COPY = 2, CYC_FILL = 3 };
 
@@ -107,7 +107,7 @@ static void declare_values(E *e)
 static void declare_push(E *e)
 {
    spv_module *m = e->m;
-   uint32_t    members[6];
+   uint32_t    members[7];
    uint32_t    block;
 
    members[PC_OPS]     = spv_array_type(m, spv_type(m, T_I1), 16, 4);
@@ -116,10 +116,14 @@ static void declare_push(E *e)
    members[PC_SPECIAL] = spv_type(m, T_F4);
    members[PC_JITTER]  = spv_type(m, T_F2);
    members[PC_WRITER]  = spv_type(m, T_F4);
-   block = spv_struct(m, members, e->cfg->writers ? 6 : 5);
+   members[PC_WRITER_SEEN] = spv_type(m, T_F4);
+   block = spv_struct(m, members, e->cfg->writers ? 7 : 5);
    spv_decorate(m, block, SPV_DEC_BLOCK);
    if (e->cfg->writers)
+   {
       spv_member_decorate(m, block, PC_WRITER, SPV_DEC_OFFSET, (uint32_t)sizeof(vkr_push));
+      spv_member_decorate(m, block, PC_WRITER_SEEN, SPV_DEC_OFFSET, (uint32_t)(sizeof(vkr_push) + 4 * sizeof(float)));
+   }
    spv_member_decorate(m, block, PC_OPS, SPV_DEC_OFFSET, (uint32_t)offsetof(vkr_push, ops));
    spv_member_decorate(m, block, PC_FLAGS, SPV_DEC_OFFSET, (uint32_t)offsetof(vkr_push, flags));
    spv_member_decorate(m, block, PC_CLIP, SPV_DEC_OFFSET, (uint32_t)offsetof(vkr_push, clip_enable));
@@ -140,16 +144,53 @@ static uint32_t declare_sampler(E *e, int is_uint, int ms, uint32_t binding)
 
 /* The draw's name beside its colour, chosen by the alpha: a blend of the
  * two targets' own keeps the name of before where the pixel shows more of
- * what was there than of the draw */
+ * what was there than of the draw. Blue is what is seen there of others
+ * than the pixel's writer: a translucent draw adds itself to it, one that
+ * takes the name leaves what it lets through, and a solid one nothing. */
 static void write_writer(E *e, spv_var color)
 {
    spv_module *m = e->m;
-   spv_v w, a;
+   spv_v w, k, c, a, brightest, seen, takes;
    if (!e->cfg->writers)
       return;
    w = spv_load_member(m, e->pc, SPV_PUSH_CONSTANT, PC_WRITER, T_F4);
-   a = spv_add(m, spv_x(m, w, 2), spv_mul(m, spv_x(m, w, 3), spv_x(m, spv_load(m, color), 3)));
-   spv_store(m, e->writer_out, spv_vec4(m, spv_x(m, w, 0), spv_x(m, w, 1), spv_f(m, 0.f), spv_step(m, spv_f(m, 0.5f), a)));
+   k = spv_load_member(m, e->pc, SPV_PUSH_CONSTANT, PC_WRITER_SEEN, T_F4);
+   c = spv_load(m, color);
+   a = spv_x(m, c, 3);
+   brightest = spv_max(m, spv_max(m, spv_x(m, c, 0), spv_x(m, c, 1)), spv_x(m, c, 2));
+   takes = spv_step(m, spv_f(m, 0.5f), spv_add(m, spv_x(m, w, 2), spv_mul(m, spv_x(m, w, 3), a)));
+   seen  = spv_add(m, spv_mul(m, spv_x(m, k, 0), a),
+         spv_mul(m, brightest, spv_add(m, spv_x(m, k, 1), spv_mul(m, spv_x(m, k, 2), a))));
+   seen  = spv_abs(m, spv_sub(m, spv_mul(m, takes, spv_x(m, k, 3)), seen));
+   spv_store(m, e->writer_out, spv_vec4(m, spv_mul(m, spv_x(m, w, 0), takes), spv_mul(m, spv_x(m, w, 1), takes), seen, takes));
+}
+
+void vkr_writer_push(float *out, unsigned name, int blend, int src, int dst, int no_rgb)
+{
+   const int blended = blend && !(src == VKR_BLEND_ONE && dst == VKR_BLEND_ZERO);
+   /* (its colour multiplied by the alpha in the shader, or by the blend) */
+   const int over    = blended && (src == VKR_BLEND_SRC_ALPHA || src == VKR_BLEND_ONE) && dst == VKR_BLEND_INV_SRC_ALPHA;
+   unsigned k;
+   for (k = 0; k < VKR_PUSH_WRITER_FLOATS; k++)
+      out[k] = 0.f;
+   out[0] = (float)(name & 0xffu) / 255.f;
+   out[1] = (float)((name >> 8) & 0xffu) / 255.f;
+   /* a translucent draw is a pixel's writer where it is most of what is
+    * seen there; one that adds to it or writes no colour, never */
+   out[2] = blended || no_rgb ? 0.f : 1.f;
+   out[3] = over && !no_rgb ? 1.f : 0.f;
+   if (!(name & VKR_WRITER_TRANSLUCENT) || !blended || no_rgb)
+      return;
+   /* Twice over: half of the pixel is as mixed as one gets, and is all of
+    * the mask. What multiplies the pixel by its alpha is seen by that;
+    * what adds a colour, by how bright it is. */
+   if (dst == VKR_BLEND_INV_SRC_ALPHA)
+      out[4] = 2.f;
+   else if (src == VKR_BLEND_SRC_ALPHA)
+      out[6] = 2.f;
+   else
+      out[5] = 2.f;
+   out[7] = over ? 2.f : 0.f;
 }
 
 static uint32_t load_tex(E *e, uint32_t var, int is_uint, int ms)

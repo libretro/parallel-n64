@@ -195,7 +195,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
       spv_v    fc, a0, a1, aw, d0, d1, dw, x, w, farthest;
       spv_var  frag_motion, frag_translucent, motion;
       spv_if_t has_planes, has_w, has_det, near_enough, other;
-      spv_v    in_name;
+      spv_v    in_name, mask;
       uint32_t names = 0;
 
       in_name.id = 0;
@@ -224,18 +224,20 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          spv_v have = spv_add(m, spv_floor(m, spv_add(m, spv_mul(m, spv_x(m, got, 0), spv_f(m, 255.f)), spv_f(m, 0.5f))),
                spv_mul(m, spv_floor(m, spv_add(m, spv_mul(m, spv_x(m, got, 1), spv_f(m, 255.f)), spv_f(m, 0.5f))), spv_f(m, 256.f)));
          spv_v own  = load_input(m, in_name);
-         /* names go round at 65536: later is less than half of that on */
-         spv_v on   = spv_mul(m, spv_fract(m, spv_mul(m, spv_sub(m, own, have), spv_f(m, 1.f / 65536.f))), spv_f(m, 65536.f));
-         spv_c after = spv_or(m, spv_cond(spv_lt(m, have, spv_f(m, 0.5f))),
-               spv_and(m, spv_cond(spv_gt(m, on, spv_f(m, 0.5f))), spv_cond(spv_lt(m, on, spv_f(m, 32768.f)))));
+         /* (and seen of what is not the pixel's writer) */
+         spv_c over = spv_and(m, spv_cond(spv_lt(m, have, spv_f(m, 0.5f))),
+               spv_cond(spv_gt(m, spv_x(m, got, 2), spv_f(m, 0.5f / 255.f))));
          spv_c translucent = spv_cond(spv_gt(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1), spv_f(m, 0.5f)));
          spv_c is_own = spv_and(m, spv_cond(spv_lt(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f))),
                spv_cond(spv_gt(m, own, spv_f(m, 0.5f))));
-         spv_c draws = spv_or(m, spv_and(m, translucent, after), spv_and(m, spv_not(m, translucent), is_own));
+         spv_c draws = spv_or(m, spv_and(m, translucent, over), spv_and(m, spv_not(m, translucent), is_own));
          if (spv_if(m, &other, spv_not(m, draws)))
             spv_kill(m);
          spv_endif(m, &other);
+         mask = spv_x(m, got, 2);
       }
+      else
+         mask = spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1);
       motion = spv_local(m, T_F2);
       spv_store(m, motion, load_input(m, in_motion));
       a0 = load_input(m, plane[0]);
@@ -282,7 +284,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
       }
       spv_endif(m, &has_planes);
       spv_store(m, frag_motion, spv_load(m, motion));
-      spv_store(m, frag_translucent, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1));
+      spv_store(m, frag_translucent, mask);
    }
    spv_end_main(m);
    return spv_finish(m, count);

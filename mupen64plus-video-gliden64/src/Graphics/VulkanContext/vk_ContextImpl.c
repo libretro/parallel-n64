@@ -1248,11 +1248,11 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 /* What was just kept for the upscaler, by name on the pixels the draw to
  * come writes. It may write less than its outline where its alpha cuts
  * texels out, or, blended, shows what is behind them. */
-static void upscaler_writer(unsigned _state)
+static void upscaler_writer(unsigned _state, bool _translucent)
 {
 	const bool cutOut = gDP.otherMode.alphaCompare != 0 || gDP.otherMode.cvgXAlpha != 0 || (_state & 4) != 0;
 	if (vkr_writers(g_r, 1))
-		vkr_writer(g_r, gliden64_upscaler_name(cutOut));
+		vkr_writer(g_r, gliden64_upscaler_name(cutOut) | (_translucent ? VKR_WRITER_TRANSLUCENT : 0));
 }
 
 /* Kept for the motion vectors, and moved by the frame's jitter */
@@ -1290,7 +1290,7 @@ static void upscaler_triangles(const vkr_tri_vertex *_v, u32 _count, const u16 *
 	}
 	gliden64_upscaler_triangles(_v, _count, _elements, _elementsCount, _strip, &view, signature, flags, jitter);
 	vkr_jitter(g_r, jitter[0], jitter[1]);
-	upscaler_writer(state);
+	upscaler_writer(state, (flags & RDP_UPSCALER_TRANSLUCENT) != 0);
 }
 
 static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
@@ -1342,7 +1342,7 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 	/* (a rectangle stands still: over what moves under it) */
 	if (upscaler_view(&view, &state)) {
 		gliden64_upscaler_rect(dst, _params->verticesCount, &view);
-		upscaler_writer(state);
+		upscaler_writer(state, false);
 	}
 	vkr_draw_rects(g_r, to_topology(_params->mode), _params->verticesCount);
 	vkr_writer(g_r, 0);

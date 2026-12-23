@@ -35,14 +35,9 @@ enum vkr_format
     * (I I I I), luminance and alpha in two bytes, 565, 1555 and 4444 with
     * the alpha at the top, and BGRA */
    VKR_FMT_L8, VKR_FMT_I8, VKR_FMT_LA8, VKR_FMT_RGB565, VKR_FMT_ARGB1555, VKR_FMT_ARGB4444, VKR_FMT_BGRA8,
-   /* two bytes, drawn into: a draw's name (vkr_writer) */
-   VKR_FMT_RG8,
    VKR_FMT_COUNT
 };
 
-enum { VKR_BLEND_ZERO = 0, VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA, VKR_BLEND_DST_ALPHA,
-   VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_CONST_ALPHA, VKR_BLEND_INV_CONST_ALPHA,
-   VKR_BLEND_SRC1_COLOR, VKR_BLEND_INV_SRC1_COLOR, VKR_BLEND_SRC1_ALPHA, VKR_BLEND_INV_SRC1_ALPHA };
 enum { VKR_CULL_NONE = 0, VKR_CULL_FRONT, VKR_CULL_BACK, VKR_CULL_BOTH };
 enum { VKR_CMP_LEQUAL = 0, VKR_CMP_LESS, VKR_CMP_ALWAYS };
 enum { VKR_TOPO_TRIANGLES = 0, VKR_TOPO_STRIP, VKR_TOPO_LINES };
@@ -181,7 +176,9 @@ void vkr_jitter(vkr_renderer *r, float x, float y);
  * Zero where the device or the backend does not do it. */
 int  vkr_writers(vkr_renderer *r, int on);
 /* The name of the draws from now on, to 65535; 0 is none. A pixel a draw
- * discards, or is all but transparent on, keeps the name it had. */
+ * discards, or is all but transparent on, keeps the name it had. With
+ * VKR_WRITER_TRANSLUCENT, how much is seen there of the one that is not
+ * the pixel's writer is kept too, for the upscaler's mask. */
 void vkr_writer(vkr_renderer *r, unsigned name);
 void vkr_get_viewport(const vkr_renderer *r, float *xywh);
 unsigned vkr_draw_fbo(const vkr_renderer *r);

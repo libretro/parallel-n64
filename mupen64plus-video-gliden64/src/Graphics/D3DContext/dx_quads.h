@@ -44,7 +44,8 @@ typedef struct dxq_motion_push
  * (vkr_writer), read as VKR_BIND_TEX0: DXQ_MOTION_SOLID_VS leaves out what
  * may not have written all of its outline (DXQ_CUT_OUT in its name's high
  * half), and the WRITER pair draws each primitive where it is the pixel's
- * writer, or, a translucent one, where it came after that. */
+ * writer, or, a translucent one, where it is seen and nobody is. The
+ * translucency is then what was kept with the names. */
 enum
 {
    DXQ_MOTION_VS = 0,

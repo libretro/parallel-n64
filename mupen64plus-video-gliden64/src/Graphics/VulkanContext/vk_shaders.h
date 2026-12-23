@@ -55,10 +55,24 @@ typedef struct vkr_push
    float special[4];
 } vkr_push;
 
-/* after vkr_push, with vkr_shader_config's writers: the name's low and high
+/* after vkr_push, with vkr_shader_config's writers. The name's low and high
  * byte over 255, then what @a and @b the colour's alpha is held to a half
- * by, as @a + @b alpha: at a half and above the pixel takes the name */
-#define VKR_PUSH_WRITER_BYTES 16u
+ * by, as @a + @b alpha: at a half and above the pixel takes the name. Then
+ * how much of what is seen there is the draw's, for a translucent one: by
+ * its alpha, its brightest channel and the two multiplied; and what that
+ * is taken from where the pixel takes the name, leaving what is not. */
+#define VKR_PUSH_WRITER_FLOATS 8u
+#define VKR_PUSH_WRITER_BYTES (VKR_PUSH_WRITER_FLOATS * 4u)
+/* (vkr_writer: beside a name) */
+#define VKR_WRITER_TRANSLUCENT 0x10000u
+
+enum { VKR_BLEND_ZERO = 0, VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA, VKR_BLEND_DST_ALPHA,
+   VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_CONST_ALPHA, VKR_BLEND_INV_CONST_ALPHA,
+   VKR_BLEND_SRC1_COLOR, VKR_BLEND_INV_SRC1_COLOR, VKR_BLEND_SRC1_ALPHA, VKR_BLEND_INV_SRC1_ALPHA };
+
+/* what is pushed of a draw named @name with that blend, into
+ * VKR_PUSH_WRITER_FLOATS floats */
+void vkr_writer_push(float *out, unsigned name, int blend, int src, int dst, int no_rgb);
 
 /* What the emulator's settings fix for as long as the shaders live. */
 typedef struct vkr_shader_config
@@ -80,7 +94,9 @@ typedef struct vkr_shader_config
     * renderer binds one it resolved in its place */
    int ms_resolved;
    /* for a frontend's temporal upscaler: colour 1 is given the name of the
-    * draw, for the pixels it is to be told by (vkr_writer) */
+    * draw, for the pixels it is to be told by, and how much of the pixel is
+    * not that draw's but a translucent one's (vkr_writer). Blended as
+    * source + destination * (1 - source alpha). */
    int writers;
    int interlock;
    int noise_width;

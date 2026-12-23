@@ -26,6 +26,13 @@ cut     the moving one, and over it a rectangle of the whole frame that alpha
         vectors must be those of what is. (A sprite's texels cut out by
         their alpha once had the sprite's motion and depth.)
 
+veil    the still one, and over the rectangle the same one again, white and
+        translucent. The mask must say how much is seen there of the one
+        that is less of it, twice over: at an alpha of a quarter, a half;
+        where nothing is seen of the veil, nothing; and where the veil is
+        all but solid, what it lets through. (It was all of a sprite's box,
+        whatever was seen of it.)
+
 Every frame from the first one checked must come with all three inputs, of
 the frame's size, which must be the size asked for. GLIDEN64_VULKAN_STRICT
 is set: a pipeline built while drawing, rather than at load, aborts.
@@ -74,7 +81,7 @@ MODELVIEW_XY_FRACTION = hle.MTX + 64 + 32 + 24
 STEP = 8
 
 
-def display_list(cut_out=False):
+def display_list(cut_out=False, veil=None):
     c = []
     cmd = lambda w0, w1=0: c.extend([w0 & 0xffffffff, w1 & 0xffffffff])
     cmd(0xFF000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB)                    # SETCIMG RGBA16
@@ -101,6 +108,12 @@ def display_list(cut_out=False):
         cmd(0xF9000000, 0x00000080)                                          # the threshold
         cmd(0xFA000000, 0xFFFFFF00)                                          # PRIMITIVE without alpha
         cmd(0xF6000000 | ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4), 0)      # FILLRECT, the whole frame
+    if veil is not None:
+        cmd(0xE7000000)
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x00504240)                   # over what is there, no depth
+        cmd(0xFA000000, 0xFFFFFF00 | veil)                                   # PRIMITIVE, white
+        cmd(0xBF000000, (0 << 16) | (10 << 8) | 20)
+        cmd(0xBF000000, (0 << 16) | (20 << 8) | 30)
     cmd(0xE9000000)                                                          # FULLSYNC
     cmd(0xB8000000)                                                          # ENDDL
     return struct.pack(">%dI" % len(c), *c)
@@ -110,8 +123,8 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving, vi=None, cut_out=False):
-    areas = {hle.DL: display_list(cut_out)}
+def cartridge(path, moving, vi=None, cut_out=False, veil=None):
+    areas = {hle.DL: display_list(cut_out, veil)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
         near, far = 10.0, 1000.0
@@ -193,6 +206,26 @@ def dumps_differ(a, b):
     return None
 
 
+def veiled(dump, alpha):
+    """the mask inside the rectangle is of the veil's @alpha, and none outside"""
+    share = alpha / 255.0
+    seen = min(1.0, 2.0 * min(share, 1.0 - share)) * 255.0
+    want = tuple(round(c + (255 - c) * share) for c in QUAD)
+    for n in range(FIRST, LAST + 1):
+        w, _, px = frame(dump, n)
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        inside = 240 * w + 180
+        got = px[inside * 4:inside * 4 + 3]
+        if any(abs(a - b) > 10 for a, b in zip(got, want)):
+            return "frame %d: the veil's colour is %s, not %s" % (n, tuple(got), want)
+        if abs(mask[inside] - seen) > 3:
+            return "frame %d: the mask is %d under the veil, not %d" % (n, mask[inside], seen)
+        if mask[240 * w + 40]:
+            return "frame %d: the mask is %d where there is no veil" % (n, mask[240 * w + 40])
+    return None
+
+
 def jitter_drawn(dump, log):
     """the pixel on the rectangle's left edge, and the one on its top edge,
     are the rectangle's in the frames jittered left, or up, and no others"""
@@ -264,6 +297,11 @@ def main():
             failures += report("%s: with multisampling" % mode, dumps_differ(dump, dump_ms))
             dump, log = run(host, core, cut, tmp, "640,480", fb)
             failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
+            for alpha in (0x00, 0x40, 0xF0):
+                veil = os.path.join(tmp, "veil%02x.z64" % alpha)
+                cartridge(veil, False, veil=alpha)
+                dump, log = run(host, core, veil, tmp, "640,480", fb)
+                failures += report("%s: under a veil of %d" % (mode, alpha), veiled(dump, alpha))
 
         if a.d3d12:
             pass
