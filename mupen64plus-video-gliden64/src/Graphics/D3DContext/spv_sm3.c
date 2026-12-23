@@ -18,6 +18,7 @@
  * draw any combiner), storage images, multisampled textures. */
 
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -106,24 +107,17 @@ typedef struct sm3_ptr
    uint8_t  count;
 } sm3_ptr;
 
+/* Two megabytes, of which a shader uses a few hundredths: zeroed is what
+ * is above @p, and by what the module has of them the arrays by id. The
+ * rest is written before it is read. */
 typedef struct sm3_ctx
 {
-   spvp_module  p;
-   sm3_src      val[SPVP_MAX_IDS];
-   uint8_t      image[SPVP_MAX_IDS];      /* 1 + the binding */
-   uint8_t      bits[SPVP_MAX_IDS];       /* an integer known to have no more; 0: not known */
-   sm3_ptr      ptr[SPVP_MAX_IDS];
-   uint16_t     slot[SPVP_MAX_IDS];       /* 1 + a variable's first */
    sm3_src      now[SM3_MAX_SLOTS];
    unsigned     n_slots;
-   sm3_level    level[SM3_MAX_DEPTH];
    unsigned     n_levels;
    int          dead;
-   sm3_ins      ins[SM3_MAX_INS];
    unsigned     n_ins;
-   sm3_vreg     vreg[SM3_MAX_VREGS];
    unsigned     n_vregs;
-   float        pool[256][4];
    uint8_t      pool_n[256];
    unsigned     n_pool;
    sm3_src      in_linear[16];
@@ -138,6 +132,17 @@ typedef struct sm3_ctx
    int          pixel;
    int          failed;
    int          refused_at;
+   spvp_module  p;
+   sm3_src      val[SPVP_MAX_IDS];
+   uint8_t      image[SPVP_MAX_IDS];      /* 1 + the binding */
+   uint8_t      bits[SPVP_MAX_IDS];       /* an integer known to have no more; 0: not known */
+   sm3_ptr      ptr[SPVP_MAX_IDS];
+   uint16_t     slot[SPVP_MAX_IDS];       /* 1 + a variable's first */
+   sm3_level    level[SM3_MAX_DEPTH];
+   sm3_ins      ins[SM3_MAX_INS];
+   uint32_t     key[SM3_MAX_INS];         /* ins_key of each, as it was put: what op3 looks through */
+   sm3_vreg     vreg[SM3_MAX_VREGS];
+   float        pool[256][4];
 } sm3_ctx;
 
 size_t sm3_scratch_size(void) { return sizeof(sm3_ctx); }
@@ -257,6 +262,11 @@ static int same(const sm3_src *a, const sm3_src *b)
 
 /* ---- instructions ---- */
 
+static uint32_t ins_key(unsigned op, unsigned lanes, unsigned n_src)
+{
+   return op | lanes << 8 | n_src << 16;
+}
+
 static sm3_ins *put(sm3_ctx *c, unsigned op, unsigned dst, unsigned lanes, unsigned n_src)
 {
    sm3_ins *i;
@@ -271,6 +281,7 @@ static sm3_ins *put(sm3_ctx *c, unsigned op, unsigned dst, unsigned lanes, unsig
    i->dst   = (uint16_t)dst;
    i->lanes = (uint8_t)lanes;
    i->n_src = (uint8_t)n_src;
+   c->key[c->n_ins] = ins_key(op, lanes, n_src);
    c->vreg[dst].def = c->n_ins++;
    return i;
 }
@@ -307,6 +318,7 @@ static sm3_src op3(sm3_ctx *c, unsigned op, unsigned n, sm3_src a, sm3_src b, sm
 {
    unsigned count = e.kind ? 3 : b.kind ? 2 : 1, d, k, back;
    sm3_src  s[3];
+   const uint32_t key = ins_key(op, lanes_of(n), count);
    sm3_ins *i;
    s[0] = a;
    s[1] = b;
@@ -315,8 +327,10 @@ static sm3_src op3(sm3_ctx *c, unsigned op, unsigned n, sm3_src a, sm3_src b, sm
       s[k].n = (uint8_t)operand_lanes(op, n, k);
    for (back = 1; back <= SM3_LOOK_BACK && back <= c->n_ins; back++)
    {
+      if (c->key[c->n_ins - back] != key)
+         continue;
       i = &c->ins[c->n_ins - back];
-      if (i->op != op || i->n_src != count || i->sat || i->lanes != lanes_of(n) || c->vreg[i->dst].n != n)
+      if (i->sat || c->vreg[i->dst].n != n)
          continue;
       for (k = 0; k < count && same(&i->s[k], &s[k]); k++)
          ;
@@ -1718,6 +1732,8 @@ static int pooled(sm3_ctx *c, sm3_ins *i)
          SM3_FAIL(c);
          return 0;
       }
+      /* (written whole, whatever of it is used) */
+      memset(c->pool[p], 0, sizeof(c->pool[p]));
       c->n_pool++;
    }
    for (k = 0; k < n; k++)
@@ -1885,10 +1901,23 @@ static int stay(sm3_ctx *c, const sm3_ins *i, sm3_vreg *v, uint8_t *used)
    return 1;
 }
 
+/* the components a value has are free again */
+static void take_back(sm3_vreg *v, uint8_t *used)
+{
+   unsigned j;
+   if (v->given != 1)
+      return;
+   for (j = 0; j < 4; j++)
+      if (v->live & (1u << j))
+         used[v->reg] &= (uint8_t)~(1u << v->map[j]);
+   v->given = 2;
+}
+
 static void give_registers(sm3_ctx *c)
 {
+   static const uint8_t room[16] = { 4, 3, 3, 2, 3, 2, 2, 1, 3, 2, 2, 1, 2, 1, 1, 0 };
    uint8_t  used[SM3_TEMPS];
-   unsigned at, k, j, r;
+   unsigned at, k, j, r, unread = 0;
    memset(used, 0, sizeof(used));
    for (k = 0; k < c->n_vregs; k++)
    {
@@ -1911,29 +1940,27 @@ static void give_registers(sm3_ctx *c)
       sm3_vreg *v;
       unsigned need, best = SM3_TEMPS, best_free = 5;
       /* what was read for the last time is free for the result */
-      for (k = 1; k < c->n_vregs; k++)
-         if (c->vreg[k].given == 1 && c->vreg[k].last <= at)
-         {
-            for (j = 0; j < 4; j++)
-               if (c->vreg[k].live & (1u << j))
-                  used[c->vreg[k].reg] &= (uint8_t)~(1u << c->vreg[k].map[j]);
-            c->vreg[k].given = 2;
-         }
+      for (k = 0; k < i->n_src; k++)
+         if (i->s[k].kind == K_VREG && c->vreg[i->s[k].reg].last == at)
+            take_back(&c->vreg[i->s[k].reg], used);
+      /* (and what the one before wrote that nothing after it reads) */
+      if (unread)
+         take_back(&c->vreg[unread], used);
+      unread = 0;
       if (i->out || i->op == S_KILL)
          continue;
       v = &c->vreg[i->dst];
       if (v->given)
          continue;
-      for (need = 0, j = 0; j < 4; j++)
-         need += (v->live >> j) & 1u;
+      if (v->last <= at)
+         unread = i->dst;
+      need = 4u - room[v->live & 15];
       if (stay(c, i, v, used))
          continue;
       /* the fullest register it fits */
       for (r = 0; r < SM3_TEMPS; r++)
       {
-         unsigned free_ = 0;
-         for (j = 0; j < 4; j++)
-            free_ += !(used[r] & (1u << j));
+         const unsigned free_ = room[used[r] & 15];
          if (v->fixed ? (used[r] & v->live) != 0 : free_ < need)
             continue;
          /* (a sine is not written to the register it is of) */
@@ -2146,7 +2173,8 @@ int sm3_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
    sm3_ctx *c = (sm3_ctx*)scratch;
    uint32_t id;
 
-   memset(c, 0, sizeof(*c));
+   memset(c, 0, offsetof(sm3_ctx, p));
+   memset(&c->vreg[0], 0, sizeof(c->vreg[0]));
    memset(info, 0, sizeof(*info));
    c->o    = o;
    c->info = info;
@@ -2155,6 +2183,11 @@ int sm3_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
    out->size  = 0;
    if (spvp_parse(&c->p, spv, words) || (c->p.stage != 0 && c->p.stage != 4))
       SM3_REFUSE;
+   memset(c->val, 0, c->p.bound * sizeof(c->val[0]));
+   memset(c->image, 0, c->p.bound * sizeof(c->image[0]));
+   memset(c->bits, 0, c->p.bound * sizeof(c->bits[0]));
+   memset(c->ptr, 0, c->p.bound * sizeof(c->ptr[0]));
+   memset(c->slot, 0, c->p.bound * sizeof(c->slot[0]));
    c->pixel = c->p.stage == 4;
    info->linear = o->linear;
    for (id = 0; !c->pixel && id < c->p.n_vars; id++)

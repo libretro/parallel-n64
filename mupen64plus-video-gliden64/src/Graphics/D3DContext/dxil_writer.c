@@ -130,7 +130,6 @@ struct dxil_module
    uint32_t  threads[3]; /* a compute shader's thread group */
    uint32_t  n_shared;   /* the i32s the group shares: the module's global variables */
    /* constants */
-   dxil_constant constants[DXIL_MAX_CONSTANTS];
    uint16_t  const_slot[DXIL_CONST_SLOTS];
    unsigned  n_constants;
    /* arrays */
@@ -145,6 +144,8 @@ struct dxil_module
    dxil_stream s;
    int       md_dry;     /* metadata: only its constants are taken in */
    unsigned  n_md;
+   /* not zeroed: written before they are read, as far as counted */
+   dxil_constant constants[DXIL_MAX_CONSTANTS];
    uint32_t  words[DXIL_MAX_WORDS];
 };
 
@@ -152,8 +153,8 @@ size_t dxil_module_size(void) { return sizeof(dxil_module); }
 
 void dxil_begin(dxil_module *m, int stage)
 {
-   /* everything but the instruction list */
-   memset(m, 0, offsetof(dxil_module, words));
+   /* everything but the constants and the instruction list */
+   memset(m, 0, offsetof(dxil_module, constants));
    m->stage = stage;
 }
 

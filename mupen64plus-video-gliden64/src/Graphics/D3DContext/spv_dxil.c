@@ -13,6 +13,7 @@
  * lays its vertex inputs out as the D3D11 one does. */
 
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "dx_shader.h"
@@ -41,19 +42,11 @@ typedef struct dxl_ptr
 
 typedef struct dxl_ctx
 {
-   spvp_module        p;
    const dx_bindings *b;
    int                refused_at;   /* the line that refused, for the tests */
    int                failed;
    int                dead;         /* after a kill, until the next label */
    int                started;      /* the first block's top is written */
-   dxl_val            val[SPVP_MAX_IDS];
-   dxl_ptr            ptr[SPVP_MAX_IDS];
-   dxil_ref           var_slot[SPVP_MAX_IDS][4];
-   uint16_t           var_array[SPVP_MAX_IDS];   /* a local array's type */
-   uint16_t           block_of[SPVP_MAX_IDS];    /* a label's block */
-   uint16_t           loaded_var[SPVP_MAX_IDS];  /* the image variable a value was loaded from */
-   uint8_t            sig_id[SPVP_MAX_IDS];
    /* resources: what the code uses, then their handles */
    uint32_t           srv_used, srv_uint, srv_ms, sampler_used, uav_used, cb_used;
    uint16_t           cb_rows[32];
@@ -63,6 +56,16 @@ typedef struct dxl_ctx
    unsigned           n_rows;
    struct { uint32_t var; uint8_t comp; dxil_ref value; } inputs[DXL_INPUT_CACHE];
    unsigned           n_inputs;
+   /* what is above is zeroed, and by what the module has of them the
+    * arrays by id */
+   spvp_module        p;
+   dxl_val            val[SPVP_MAX_IDS];
+   dxl_ptr            ptr[SPVP_MAX_IDS];
+   dxil_ref           var_slot[SPVP_MAX_IDS][4];
+   uint16_t           var_array[SPVP_MAX_IDS];   /* a local array's type */
+   uint16_t           block_of[SPVP_MAX_IDS];    /* a label's block */
+   uint16_t           loaded_var[SPVP_MAX_IDS];  /* the image variable a value was loaded from */
+   uint8_t            sig_id[SPVP_MAX_IDS];
 } dxl_ctx;
 
 /* the module follows the context in the scratch memory */
@@ -1071,7 +1074,7 @@ int dxil_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
    dxl_ctx *c = (dxl_ctx*)scratch;
    dxil_module *m = DXL_MODULE(c);
 
-   memset(c, 0, sizeof(*c));
+   memset(c, 0, offsetof(dxl_ctx, p));
    c->b = b;
    /* (interlock is refused by the parser: D3D has none) */
    if (spvp_parse(&c->p, spv, words) || (c->p.stage != 0 && c->p.stage != 4))
@@ -1079,6 +1082,13 @@ int dxil_from_spirv(void *scratch, const uint32_t *spv, unsigned words,
       DXL_FAIL(c);
       return -1;
    }
+   memset(c->val, 0, c->p.bound * sizeof(c->val[0]));
+   memset(c->ptr, 0, c->p.bound * sizeof(c->ptr[0]));
+   memset(c->var_slot, 0, c->p.bound * sizeof(c->var_slot[0]));
+   memset(c->var_array, 0, c->p.bound * sizeof(c->var_array[0]));
+   memset(c->block_of, 0, c->p.bound * sizeof(c->block_of[0]));
+   memset(c->loaded_var, 0, c->p.bound * sizeof(c->loaded_var[0]));
+   memset(c->sig_id, 0, c->p.bound * sizeof(c->sig_id[0]));
    dxil_begin(m, c->p.stage);
    scan(c);
    signatures(c);

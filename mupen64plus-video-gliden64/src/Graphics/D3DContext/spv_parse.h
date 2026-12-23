@@ -103,13 +103,15 @@ typedef struct spvp_module
    int             interlock;
    unsigned        code_begin;     /* the function's first word */
    unsigned        code_end;
+   unsigned        n_vars;
+   unsigned        n_structs;
+   int             refused_at;     /* the line that refused, for the tests */
+   /* what is above is zero to begin with; of what is below, only the ids
+    * the module has (most have a fraction of the room) */
    spvp_id         ids[SPVP_MAX_IDS];
    spvp_deco       deco[SPVP_MAX_IDS];
    uint32_t        vars[SPVP_MAX_VARS];
-   unsigned        n_vars;
    spvp_struct_info structs[4];
-   unsigned        n_structs;
-   int             refused_at;     /* the line that refused, for the tests */
 } spvp_module;
 
 /* 0 on success; the module is the words, which must stay valid. */

@@ -9,6 +9,7 @@
  * own and copied out at the end, as DXBC cannot read an output back. */
 
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "dx_shader.h"
@@ -73,18 +74,11 @@ typedef struct dxb_if
 
 typedef struct dxb_ctx
 {
-   spvp_module     p;
-   dxb_val         val[SPVP_MAX_IDS];
-   dxb_ptr         ptr[SPVP_MAX_IDS];
-   uint16_t        var_reg[SPVP_MAX_IDS];     /* locals, outputs: their temp; arrays: their x# */
-   uint32_t        release[DXB_MAX_TEMPS];    /* last instruction reading the temp */
    uint8_t         busy[DXB_MAX_TEMPS];
    unsigned        temps;                     /* high water */
    unsigned        indexables;
    uint16_t        idx_len[32];
-   uint32_t        code[DXB_MAX_TOKENS];
    unsigned        n_code;
-   uint32_t        decl[4096];
    unsigned        n_decl;
    dxb_if          ifs[DXB_MAX_DEPTH];
    unsigned        n_ifs;
@@ -104,6 +98,15 @@ typedef struct dxb_ctx
    uint16_t        cb_size[32];
    int             uses_flip;
    int             refused_at;     /* the line that refused, for the tests */
+   /* what is above is zeroed, and by what the module has of them the
+    * arrays by id; the rest is written before it is read */
+   spvp_module     p;
+   dxb_val         val[SPVP_MAX_IDS];
+   dxb_ptr         ptr[SPVP_MAX_IDS];
+   uint16_t        var_reg[SPVP_MAX_IDS];     /* locals, outputs: their temp; arrays: their x# */
+   uint32_t        release[DXB_MAX_TEMPS];    /* last instruction reading the temp, of a busy one */
+   uint32_t        code[DXB_MAX_TOKENS];
+   uint32_t        decl[4096];
 } dxb_ctx;
 
 size_t dxbc_scratch_size(void) { return sizeof(dxb_ctx); }
@@ -1746,12 +1749,15 @@ int dxbc_from_spirv(void *scratch_mem, const uint32_t *spv, unsigned words,
    size_t offsets[3];
    size_t shex;
 
-   memset(c, 0, sizeof(*c));
+   memset(c, 0, offsetof(dxb_ctx, p));
    c->b = b;
    if (spvp_parse(&c->p, spv, words))
       DXB_REFUSE;
    if (c->p.stage != 0 && c->p.stage != 4)
       DXB_REFUSE;
+   memset(c->val, 0, c->p.bound * sizeof(c->val[0]));
+   memset(c->ptr, 0, c->p.bound * sizeof(c->ptr[0]));
+   memset(c->var_reg, 0, c->p.bound * sizeof(c->var_reg[0]));
 
    give_registers(c);
    translate(c);

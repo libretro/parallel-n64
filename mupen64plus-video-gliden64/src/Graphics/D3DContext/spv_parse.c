@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <string.h>
 
 #include "spv_parse.h"
@@ -119,12 +120,14 @@ int spvp_parse(spvp_module *p, const uint32_t *words, unsigned count)
    unsigned at, index;
    int in_function = 0;
 
-   memset(p, 0, sizeof(*p));
+   memset(p, 0, offsetof(spvp_module, ids));
    p->w = words;
    p->n = count;
    if (count < 5 || words[0] != 0x07230203u || words[3] > SPVP_MAX_IDS)
       SPVP_REFUSE;
    p->bound = words[3];
+   memset(p->ids, 0, p->bound * sizeof(p->ids[0]));
+   memset(p->deco, 0, p->bound * sizeof(p->deco[0]));
 
    for (at = 5, index = 0; at < count; index++)
    {
