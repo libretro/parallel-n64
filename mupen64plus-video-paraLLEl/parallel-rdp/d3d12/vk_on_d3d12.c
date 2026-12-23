@@ -428,6 +428,28 @@ static void vkd12_buffer_desc(D3D12_RESOURCE_DESC *desc, UINT64 width, int unord
    desc->Flags = unordered ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
 }
 
+/* The host's own memory at @at as a heap, with what is in it. (Opened, it is
+ * cleared by vkd3d-proton as a heap it makes is; and what is opened here is
+ * the console's memory, the game in it where the renderer is made again.) */
+static HRESULT vkd12_open_heap(vkd12_device *d, void *at, ID3D12Heap **heap)
+{
+   MEMORY_BASIC_INFORMATION info;
+   void *kept;
+   HRESULT hr;
+   if (!VirtualQuery(at, &info, sizeof(info)) || info.BaseAddress != at || info.State != MEM_COMMIT)
+      return E_INVALIDARG;
+   kept = malloc(info.RegionSize);
+   if (!kept)
+      return E_OUTOFMEMORY;
+   memcpy(kept, at, info.RegionSize);
+   hr = ((vkd12_open_heap_fn)VKD12_METHOD(d->dev3, VKD12_SLOT_DEVICE3_OPEN_HEAP))(d->dev3, at, &vkd12_iid_heap,
+         (void**)heap);
+   if (memcmp(kept, at, info.RegionSize))
+      memcpy(at, kept, info.RegionSize);
+   free(kept);
+   return hr;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL vkd12_AllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
       const VkAllocationCallbacks *alloc, VkDeviceMemory *memory)
 {
@@ -453,8 +475,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_AllocateMemory(VkDevice device, cons
        * allocation, by where it begins, and nothing else; the heap is as
        * large as the allocation. */
       if (m->type != VKD12_MEMORY_HOST || !d->dev3
-            || FAILED(((vkd12_open_heap_fn)VKD12_METHOD(d->dev3, VKD12_SLOT_DEVICE3_OPEN_HEAP))(d->dev3,
-                  import->pHostPointer, &vkd12_iid_heap, (void**)&m->heap)))
+            || FAILED(vkd12_open_heap(d, import->pHostPointer, &m->heap)))
       {
          free(m);
          return VK_ERROR_INVALID_EXTERNAL_HANDLE;

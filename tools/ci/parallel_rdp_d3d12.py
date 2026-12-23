@@ -24,7 +24,10 @@ between images, drawn on D3D12, which has no such copy. "frontend
 upscaler" has the host offer a temporal upscaler (LRHOST_UPSCALER): the
 frames are then drawn for it, and the motion vectors, depth and
 translucency mask each frame hands it are dumped beside the frame and are
-compared like it.
+compared like it; switched off and on mid-run, which makes the renderer
+again each time, over the console's memory as the game has it. The core
+must have asked for the upscaler in retro_load_game: a frontend readies
+none for one that did not.
 A line of "[parallel-RDP on D3D12]" in a run's output is a call or a
 shader the D3D12 side refused: it fails the run.
 
@@ -63,10 +66,12 @@ MORE_LANES = (("RDRAM not imported, shared memory",
               ("downscaled by passes of their own", {"PARALLEL_RDP_TEST_NO_FOLD": "1"},
                ["parallel-n64-upscaling=4x", "parallel-n64-parallel-rdp-downscaling=1/4"]),
               ("frontend upscaler", {"LRHOST_UPSCALER": "640,480"}, []),
+              ("frontend upscaler switched off and on",
+               {"LRHOST_UPSCALER": "640,480", "LRHOST_UPSCALER_OFF": "8-23"}, []),
               ("from its pipeline cache", {"PARALLEL_RDP_TEST_PIPELINE_COUNTS": "1"}, []))
 CACHED = "from its pipeline cache"
 # what a lane sets for the renderer itself, on Vulkan as on D3D12
-BOTH = ("PARALLEL_RDP_TEST_NO_FOLD", "LRHOST_UPSCALER")
+BOTH = ("PARALLEL_RDP_TEST_NO_FOLD", "LRHOST_UPSCALER", "LRHOST_UPSCALER_OFF")
 SESSIONS = 8
 COUNTS = re.compile(r"pipelines on D3D12: (\d+) shaders translated, (\d+) pipelines compiled, (\d+) out of the pipeline cache")
 CACHE_FILE = os.path.join("ParallelN64", "parallel_rdp_d3d12.cache")
@@ -98,6 +103,8 @@ def run(a, host, rom, frames, out, env_extra, options, system=None):
     # refuses or, without the debug layer, lets go wrong on the GPU
     if "d3d12_command_allocator_Reset" in log:
         return None, "%d command allocators reset before their lists had executed" % log.count("d3d12_command_allocator_Reset")
+    if "upscaler: asked for in retro_load_game 0" in log:
+        return None, "the upscaler was not asked for in retro_load_game"
     refused = [l for l in log.splitlines() if "[parallel-RDP on D3D12]" in l]
     if refused:
         return None, refused[0].strip()

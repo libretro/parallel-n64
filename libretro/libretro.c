@@ -4243,7 +4243,6 @@ bool retro_load_game(const struct retro_game_info *game)
             parallel_on_d3d12 = true;
             vulkan_inited     = true;
          }
-         else
 #endif
 #if defined(HAVE_PARALLEL)
          /* tells the frontend to ready its temporal upscaler for the
