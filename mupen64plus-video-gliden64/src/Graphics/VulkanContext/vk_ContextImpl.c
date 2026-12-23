@@ -1260,15 +1260,44 @@ static void upscaler_writer(unsigned _state, bool _translucent)
 		vkr_writer(g_r, gliden64_upscaler_name(cutOut) | (_translucent ? VKR_WRITER_TRANSLUCENT : 0));
 }
 
+/* What is drawn alike: the same combiner, modes and texture */
+static uint64_t upscaler_signature(void)
+{
+	const struct gli_tex *pTexture = gli_texture_current[0];
+	const gli_cprog *current = gli_cmb.current;
+	uint64_t signature = rdp_upscaler_hash_init();
+	signature = rdp_upscaler_hash(signature, (u32)gDP.combine.mux);
+	signature = rdp_upscaler_hash(signature, (u32)(gDP.combine.mux >> 32));
+	signature = rdp_upscaler_hash(signature, (u32)gDP.otherMode._u64);
+	signature = rdp_upscaler_hash(signature, (u32)(gDP.otherMode._u64 >> 32));
+	if (pTexture != NULL && current != NULL && current->ops->usesTile(current, 0)) {
+		signature = rdp_upscaler_hash(signature, (u32)pTexture->crc);
+		signature = rdp_upscaler_hash(signature, (u32)(pTexture->crc >> 32));
+	}
+	return signature;
+}
+
+/* Whether a rectangle drawn now shows a frame buffer: pixels that have
+ * their jitter, and are copied one for one */
+static bool upscaler_shows_buffer(void)
+{
+	const gli_cprog *current = gli_cmb.current;
+	u32 t;
+	for (t = 0; t < 2; ++t) {
+		const struct gli_tex *pTexture = gli_texture_current[t];
+		if (pTexture != NULL && current != NULL && current->ops->usesTile(current, t)
+				&& pTexture->frameBufferTexture != GLI_TEX_FB_NONE)
+			return 1;
+	}
+	return 0;
+}
+
 /* Kept for the motion vectors, and moved by the frame's jitter */
 static void upscaler_triangles(const vkr_tri_vertex *_v, u32 _count, const u16 *_elements, u32 _elementsCount, bool _strip)
 {
 	gliden64_upscaler_view view;
 	unsigned state = 0;
 	unsigned flags = 0;
-	uint64_t signature;
-	const struct gli_tex *pTexture;
-	const gli_cprog *current;
 	float jitter[2];
 	if (!upscaler_view(&view, &state))
 		return;
@@ -1281,19 +1310,7 @@ static void upscaler_triangles(const vkr_tri_vertex *_v, u32 _count, const u16 *
 		flags |= RDP_UPSCALER_DEPTH_WRITE;
 	else if (state & 4)
 		flags |= RDP_UPSCALER_TRANSLUCENT;
-	/* triangles drawn alike: the same combiner, modes and texture */
-	signature = rdp_upscaler_hash_init();
-	signature = rdp_upscaler_hash(signature, (u32)gDP.combine.mux);
-	signature = rdp_upscaler_hash(signature, (u32)(gDP.combine.mux >> 32));
-	signature = rdp_upscaler_hash(signature, (u32)gDP.otherMode._u64);
-	signature = rdp_upscaler_hash(signature, (u32)(gDP.otherMode._u64 >> 32));
-	pTexture = gli_texture_current[0];
-	current = gli_cmb.current;
-	if (pTexture != NULL && current != NULL && current->ops->usesTile(current, 0)) {
-		signature = rdp_upscaler_hash(signature, (u32)pTexture->crc);
-		signature = rdp_upscaler_hash(signature, (u32)(pTexture->crc >> 32));
-	}
-	gliden64_upscaler_triangles(_v, _count, _elements, _elementsCount, _strip, &view, signature, flags, jitter);
+	gliden64_upscaler_triangles(_v, _count, _elements, _elementsCount, _strip, &view, upscaler_signature(), flags, jitter);
 	vkr_jitter(g_r, jitter[0], jitter[1]);
 	upscaler_writer(state, (flags & RDP_UPSCALER_TRANSLUCENT) != 0);
 }
@@ -1344,9 +1361,9 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 		for (i = 0; i < _params->verticesCount; ++i)
 			dst[i].s0 = dst[i].t0 = dst[i].s1 = dst[i].t1 = 0.f;
 	}
-	/* (a rectangle stands still: over what moves under it) */
 	if (upscaler_view(&view, &state)) {
-		gliden64_upscaler_rect(dst, _params->verticesCount, &view);
+		gliden64_upscaler_rect(dst, _params->verticesCount, &view, upscaler_signature(),
+			!_params->texrect || !upscaler_shows_buffer());
 		upscaler_writer(state, false);
 	}
 	vkr_draw_rects(g_r, to_topology(_params->mode), _params->verticesCount);

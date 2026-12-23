@@ -14,7 +14,11 @@
  * - depth comes from the z plane, or the primitive depth, and the depth
  *   state splits the draws;
  * - a frame shown twice stands still, a jump too far stands still, and
- *   turning the upscaler on or a reset start the history over.
+ *   turning the upscaler on or a reset start the history over;
+ * - a rectangle slides with what it shows, and is in front of the scene
+ *   when it was drawn over it;
+ * - the triangles of a mesh that went further than they are large are found
+ *   again, not their neighbours, those that face away missing or not.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
@@ -835,7 +839,7 @@ static void test_vertices(void)
          && jx >= -0.5f && jx <= 0.5f && jy >= -0.5f && jy <= 0.5f,
          "the shown framebuffer's triangles are jittered");
    draw_world(u, wall, 0.0, 1, sig(40), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE);
-   rdp_upscaler_rectangle_corners(u, 10.0f, 20.0f, 30.0f, 40.0f);
+   rdp_upscaler_rectangle_corners(u, 10.0f, 20.0f, 30.0f, 40.0f, sig(43));
    scanout(u, FB, &g);
    CHECK(g.jitter_x == jx && g.jitter_y == jy, "the frame shown has the jitter its triangles were given");
    CHECK(g.num_vertices == 9 && g.num_draws == 2, "three vertices a triangle, six a rectangle");
@@ -932,8 +936,139 @@ static void test_vertices(void)
    }
 }
 
+/* A rectangle showing the same thing elsewhere slid there; its depth is the
+ * nearest where it was laid over the scene, and it has a writer's name */
+static void test_rectangles(void)
+{
+   const unsigned zbuf = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE;
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   rdp_upscaler_triangle_t t;
+   double mx, my, z;
+   int frame;
+
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      float x = (float)frame * 12.0f;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      /* a background, the scene, then what is over it: two alike next to
+       * each other, one that slid, one that grew, one without a name */
+      rdp_upscaler_rectangle_corners(u, 0.0f, 0.0f, 320.0f, 240.0f, sig(50));
+      rdp_upscaler_set_writer(u, 1);
+      make_triangle(&t, 100, 50, 60, 100, 150, 150);
+      rdp_upscaler_triangle(u, &t, sig(1), zbuf, 0, SCALE);
+      rdp_upscaler_set_writer(u, 2);
+      rdp_upscaler_rectangle_corners(u, 20.0f + x, 180.0f, 36.0f + x, 196.0f, sig(51));
+      rdp_upscaler_rectangle_corners(u, 60.0f + x, 180.0f, 76.0f + x, 196.0f, sig(51));
+      rdp_upscaler_rectangle_corners(u, 200.0f, 180.0f, 220.0f + x, 196.0f, sig(52 + (uint32_t)frame));
+      rdp_upscaler_set_writer(u, 3);
+      rdp_upscaler_rectangle_corners(u, 260.0f + x, 180.0f, 276.0f + x, 196.0f, sig(60));
+      scanout(u, FB, &g);
+   }
+   CHECK(motion_at(&g, 40.0 * SCALE, 188.0 * SCALE, &mx, &my, &z)
+         && near(mx, -12.0 * SCALE, 1e-3) && near(my, 0.0, 1e-3), "a rectangle slides with what it shows");
+   CHECK(motion_at(&g, 80.0 * SCALE, 188.0 * SCALE, &mx, &my, &z)
+         && near(mx, -12.0 * SCALE, 1e-3), "and so does the one like it");
+   CHECK(motion_at(&g, 210.0 * SCALE, 188.0 * SCALE, &mx, &my, &z) && mx == 0.0 && my == 0.0,
+         "one that shows something else stands still");
+   CHECK(motion_at(&g, 10.0 * SCALE, 10.0 * SCALE, &mx, &my, &z) && mx == 0.0 && my == 0.0,
+         "the background stands still");
+   CHECK(g.num_draws == 4 && g.draws[0].flags == 0 && g.draws[1].flags == zbuf
+         && g.draws[2].flags == (RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT) && g.draws[2].count == 18,
+         "those drawn over the scene are in front of it, the background is not");
+   CHECK(g.num_draws == 4 && g.draws[3].flags == 0 && g.draws[3].count == 6,
+         "nor is one whose pixels are not known");
+   rdp_upscaler_free(u);
+}
+
+/* A strip of triangles, uneven as a mesh's are, further on than they are
+ * large. @kind 0: by their vertices, all told of; 1: as the RDP gets them,
+ * and those that came to face away are not among them */
+static void test_mesh(void)
+{
+   enum { COUNT = 40 };
+   int kind, frame, i;
+   for (kind = 0; kind < 2; kind++)
+   {
+      rdp_upscaler_t *u = rdp_upscaler_new();
+      rdp_upscaler_geometry_t g;
+      int wrong = 0, seen = 0;
+      rdp_upscaler_configure(u, true, 8, false);
+      scanout(u, FB, &g);
+      for (frame = 0; frame < 2; frame++)
+      {
+         double dx = frame * 11.0, dy = frame * 5.0;
+         rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+         for (i = 0; i < COUNT; i++)
+         {
+            double x  = 20.0 + (i % 20) * 9.0 + dx, y = 40.0 + (i / 20) * 9.0 + dy;
+            double ax = x + ((i * 7) % 5) * 0.5, bx = x - 4.0 - ((i * 3) % 4) * 0.5;
+            double cx = x + 5.0 + ((i * 5) % 7) * 0.5;
+            double ym = y + 3.0 + ((i * 11) % 3), yl = y + 7.0 + ((i * 13) % 4) * 0.5;
+            if (kind)
+            {
+               rdp_upscaler_triangle_t t;
+               /* (more of them than are looked through at once) */
+               if (frame && i % 3 == 0)
+                  continue;
+               make_triangle(&t, ax, y, bx, ym, cx, yl);
+               rdp_upscaler_triangle(u, &t, sig(70), 0, 0, SCALE);
+            }
+            else
+            {
+               float xyz[9];
+               memset(xyz, 0, sizeof(xyz));
+               xyz[0] = (float)ax; xyz[1] = (float)y;
+               xyz[3] = (float)bx; xyz[4] = (float)ym;
+               xyz[6] = (float)cx; xyz[7] = (float)yl;
+               if (frame && i % 3 == 0)
+                  rdp_upscaler_triangle_culled(u, sig(70));
+               else
+                  rdp_upscaler_triangle_vertices(u, xyz, NULL, sig(70), 0);
+            }
+         }
+         scanout(u, FB, &g);
+      }
+      for (i = 0; i < (int)g.num_vertices; i++, seen++)
+         if (     !near(g.vertices[i].motion_x, -11.0 * SCALE, 0.6)
+               || !near(g.vertices[i].motion_y, -5.0 * SCALE, 0.6))
+            wrong++;
+      CHECK(seen > 50, "the mesh is drawn");
+      if (wrong)
+         printf("%d of %d vertices went elsewhere\n", wrong, seen);
+      CHECK(!wrong, kind ? "a mesh turning is found again as the RDP gets it"
+            : "a mesh turning is found again by its vertices");
+      rdp_upscaler_free(u);
+   }
+}
+
+/* By its vertices, a pan of a tenth of a native pixel is one */
+static void test_slow(void)
+{
+   static const double wall[3][3] = {
+      { -40.0, -20.0, -200.0 }, { 40.0, -20.0, -200.0 }, { 0.0, 40.0, -200.0 } };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   double mx, my;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   draw_world(u, wall, 0.0, 1, sig(42), 0);
+   scanout(u, FB, &g);
+   /* 160 / 200 of a native pixel a unit */
+   draw_world(u, wall, 0.125, 1, sig(42), 0);
+   scanout(u, FB, &g);
+   CHECK(g.num_vertices == 3 && plane_motion_at(&g.vertices[0], 160.0 * SCALE, 120.0 * SCALE, &mx, &my)
+         && near(mx, 0.1 * SCALE, 0.01) && near(my, 0.0, 0.01), "a slow pan is not standing still");
+   rdp_upscaler_free(u);
+}
+
 int main(void)
 {
+   test_rectangles();
+   test_mesh();
+   test_slow();
    test_vertices();
    test_factor();
    test_inactive_and_offscreen();

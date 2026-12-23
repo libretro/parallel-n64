@@ -44,9 +44,11 @@ void gliden64_upscaler_triangles(const vkr_tri_vertex *vertices, unsigned num_ve
       const uint16_t *indices, unsigned num_indices, bool strip,
       const gliden64_upscaler_view *view, uint64_t signature, unsigned flags,
       float *jitter);
-/* A rectangle about to be drawn, by its vertices in clip space */
-void gliden64_upscaler_rect(const vkr_rect_vertex *vertices, unsigned num_vertices,
-      const gliden64_upscaler_view *view);
+/* A rectangle about to be drawn, by its vertices in clip space, moved here
+ * by the frame's jitter when @jittered. @signature: of what it is drawn
+ * with; what it shows of its textures, and its size, are added to it. */
+void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
+      const gliden64_upscaler_view *view, uint64_t signature, bool jittered);
 
 /* The framebuffer the frame presented next shows: the color image at
  * @address, of @width x @height native pixels, drawn at @scale; its

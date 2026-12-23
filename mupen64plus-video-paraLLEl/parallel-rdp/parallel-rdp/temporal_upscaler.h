@@ -34,7 +34,8 @@
  * cut at the edge of the screen, whose corners are not its vertices,
  * where its texture (or shade) says each pixel was. A triangle without
  * a match, or one that went further than anything moves in a frame,
- * stands still, as do rectangles.
+ * stands still. A rectangle is matched so too, and slides; one without a
+ * signature stands still.
  *
  * Runs on the thread that processes RDP commands. */
 
@@ -193,9 +194,15 @@ bool rdp_upscaler_draw_jitter(rdp_upscaler_t *u, float *jitter_x, float *jitter_
  * they come in every frame. */
 void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
       const double *planes, uint64_t signature, unsigned flags);
-/* A rectangle by its corners in native pixels */
+/* A triangle that is not drawn, as it faces away: it has its place in the
+ * order of those drawn alike, by which each is found again */
+void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature);
+/* A rectangle by its corners in native pixels. @signature: rectangles
+ * that show the same thing at the same size, wherever they are; 0 for one
+ * that stands still. Drawn after everything depth has a say in, and with a
+ * writer's name, it is in front of the scene. */
 void rdp_upscaler_rectangle_corners(rdp_upscaler_t *u, float x0, float y0,
-      float x1, float y1);
+      float x1, float y1, uint64_t signature);
 
 /* At a scanout of @fb rendered at @scale times the native size */
 void rdp_upscaler_resolve(rdp_upscaler_t *u,

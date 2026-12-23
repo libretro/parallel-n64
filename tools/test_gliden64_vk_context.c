@@ -317,8 +317,12 @@ void gliden64_upscaler_triangles(const vkr_tri_vertex *_v, unsigned _n, const ui
 	say("uptris");
 }
 static const vkr_rect_vertex *upRect;
-void gliden64_upscaler_rect(const vkr_rect_vertex *_v, unsigned _n, const gliden64_upscaler_view *_view)
+static bool upRectJittered;
+void gliden64_upscaler_rect(vkr_rect_vertex *_v, unsigned _n, const gliden64_upscaler_view *_view,
+	uint64_t _sig, bool _jittered)
 {
+	(void)_sig;
+	upRectJittered = _jittered;
 	upRect = _v;
 	lastView = *_view;
 	say("uprect:%u", _n);
@@ -2158,6 +2162,7 @@ static void test_draw(void)
 	ops->drawRects(ctx, &rp);
 	check(has("colorimage") && has("uprect:4") && upRect == rectRing && strstr(log_, "uprect:4 drawrects") != NULL,
 		"the upscaler told, before it is drawn");
+	check(upRectJittered, "and moved with the frame");
 	upscalerActive = 0;
 	clear_log();
 	ops->drawRects(ctx, &rp);

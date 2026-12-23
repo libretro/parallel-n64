@@ -37,6 +37,18 @@
 /* How far from its own ordinal a triangle's match is looked for: a
  * triangle culled or added earlier in the frame shifts the rest */
 #define UPSCALER_ORDINAL_WINDOW 8
+/* How far the order of a mesh's triangles is followed */
+#define UPSCALER_ORDER_FARTHEST 64
+
+/* What a triangle's move, other than that of the one before it, counts
+ * against its change of shape, and what a match in the order the one before
+ * it was found in counts for less */
+#define UPSCALER_MOVE_COST  0.02f
+#define UPSCALER_ORDER_COST 0.25f
+/* It is another one where its shape changed by more than this part of its
+ * size, and by more than this many native pixels, both squared */
+#define UPSCALER_SHAPE_PART 0.15f
+#define UPSCALER_SHAPE_LEAST 2.0f
 
 /* upscaler_prim_t.flags, beside RDP_UPSCALER_*: given by its vertices,
  * the first three points of its outline */
@@ -526,7 +538,7 @@ static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
    p->flags     = flags;
    p->ordinal   = 0;
    p->writer    = 0;
-   if (!(flags & RDP_UPSCALER_RECT))
+   if (!(flags & RDP_UPSCALER_RECT) || signature)
    {
       if (!(count = upscaler_table_get(&rec->ordinals, signature)))
          return NULL;
@@ -751,40 +763,44 @@ void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer)
    rec->num_named = rec->num_prims;
 }
 
+void rdp_upscaler_rectangle_corners(rdp_upscaler_t *u, float x0, float y0,
+      float x1, float y1, uint64_t signature)
+{
+   upscaler_prim_t *p;
+   upscaler_record_t *rec = upscaler_record_for_draw(u);
+   if (!rec || !(p = upscaler_add_prim(rec, signature, RDP_UPSCALER_RECT)))
+      return;
+   memset(p->x, 0, sizeof(p->x));
+   memset(p->y, 0, sizeof(p->y));
+   memset(p->z, 0, sizeof(p->z));
+   memset(p->grow_x, 0, sizeof(p->grow_x));
+   memset(p->grow_y, 0, sizeof(p->grow_y));
+   p->x[0]  = x0;
+   p->y[0]  = y0;
+   p->x[1]  = x1;
+   p->y[1]  = y1;
+   /* (what a match pairs up) */
+   p->cx[0] = x0;
+   p->cy[0] = y0;
+   p->cx[1] = x1;
+   p->cy[1] = y0;
+   p->cx[2] = x1;
+   p->cy[2] = y1;
+}
+
 void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,
       uint32_t xl, uint32_t yl)
 {
-   upscaler_prim_t *p;
-   upscaler_record_t *rec = upscaler_record_for_draw(u);
-   if (!rec || !(p = upscaler_add_prim(rec, 0, RDP_UPSCALER_RECT)))
-      return;
-   memset(p->x, 0, sizeof(p->x));
-   memset(p->y, 0, sizeof(p->y));
-   memset(p->z, 0, sizeof(p->z));
-   memset(p->grow_x, 0, sizeof(p->grow_x));
-   memset(p->grow_y, 0, sizeof(p->grow_y));
-   p->x[0] = (float)xh / 4.0f;
-   p->y[0] = (float)yh / 4.0f;
-   p->x[1] = (float)xl / 4.0f;
-   p->y[1] = (float)yl / 4.0f;
+   rdp_upscaler_rectangle_corners(u, (float)xh / 4.0f, (float)yh / 4.0f,
+         (float)xl / 4.0f, (float)yl / 4.0f, 0);
 }
 
-void rdp_upscaler_rectangle_corners(rdp_upscaler_t *u, float x0, float y0,
-      float x1, float y1)
+void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature)
 {
-   upscaler_prim_t *p;
    upscaler_record_t *rec = upscaler_record_for_draw(u);
-   if (!rec || !(p = upscaler_add_prim(rec, 0, RDP_UPSCALER_RECT)))
-      return;
-   memset(p->x, 0, sizeof(p->x));
-   memset(p->y, 0, sizeof(p->y));
-   memset(p->z, 0, sizeof(p->z));
-   memset(p->grow_x, 0, sizeof(p->grow_x));
-   memset(p->grow_y, 0, sizeof(p->grow_y));
-   p->x[0] = x0;
-   p->y[0] = y0;
-   p->x[1] = x1;
-   p->y[1] = y1;
+   uint32_t *count        = rec ? upscaler_table_get(&rec->ordinals, signature) : NULL;
+   if (count)
+      (*count)++;
 }
 
 bool rdp_upscaler_draw_jitter(rdp_upscaler_t *u, float *jitter_x, float *jitter_y)
@@ -866,14 +882,41 @@ static const unsigned char upscaler_perms[6][3] = {
    { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 }
 };
 
+/* Of the triangle matched before, under the same signature: how far from
+ * its own ordinal it was found, and how far off, in native pixels */
+typedef struct upscaler_trail
+{
+   int order;
+   float move_x, move_y;
+} upscaler_trail_t;
+
+/* Twice the area of a triangle, by which way round its corners are */
+static float upscaler_area(const upscaler_prim_t *p, const unsigned char *perm)
+{
+   float x = p->cx[perm[0]], y = p->cy[perm[0]];
+   return (p->cx[perm[1]] - x) * (p->cy[perm[2]] - y)
+        - (p->cx[perm[2]] - x) * (p->cy[perm[1]] - y);
+}
+
 /* The triangle of the frame before that @p is: of those drawn under its
- * signature with an ordinal near its own, the nearest, its vertices in
- * @perm order; NULL when none is near enough */
+ * signature with an ordinal near its own, the one most like it, its
+ * vertices in @perm order; NULL when none is near enough.
+ *
+ * The nearest is not it in a mesh that went further than its triangles
+ * are large: that is a neighbour. A triangle keeps its shape from one
+ * frame to the next far better than its place, and the triangles of a mesh
+ * come in the same order and move alike: @trail is of the one before @p,
+ * and then of @p. (The RDP is not given those that face away: as a mesh
+ * turns, the order slides.) */
 static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
       const upscaler_prim_t *p, const rdp_upscaler_framebuffer_t *fb,
-      float ox, float oy, unsigned *perm)
+      float ox, float oy, upscaler_trail_t *trail, unsigned *perm)
 {
-   int k;
+   int k, from, to, found      = 0;
+   float found_x               = 0.0f;
+   float found_y               = 0.0f;
+   const float area            = upscaler_area(p, upscaler_perms[0]);
+   float size                  = 0.0f;
    const upscaler_prim_t *best = NULL;
    float best_cost             = 0.0f;
    const float far2            = UPSCALER_FARTHEST * UPSCALER_FARTHEST;
@@ -910,11 +953,27 @@ static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
          perm[0] = 0;
          perm[1] = 1;
          perm[2] = 2;
+         k       = (int)((long)q->ordinal - (long)p->ordinal);
+         if (k >= -UPSCALER_ORDER_FARTHEST && k <= UPSCALER_ORDER_FARTHEST)
+            trail->order = k;
+         trail->move_x = 0.0f;
+         trail->move_y = 0.0f;
          return q;
       }
    }
 
-   for (k = -UPSCALER_ORDINAL_WINDOW; k <= UPSCALER_ORDINAL_WINDOW; k++)
+   for (c = 0; c < 3; c++)
+   {
+      float dx = p->cx[(c + 1) % 3] - p->cx[c];
+      float dy = p->cy[(c + 1) % 3] - p->cy[c];
+      size    += (dx * dx + dy * dy) / 3.0f;
+   }
+
+   /* around where the one before it was found, and around its own place,
+    * to which a mesh lost sight of comes back */
+   from = trail->order < 0 ? trail->order : 0;
+   to   = trail->order > 0 ? trail->order : 0;
+   for (k = from - UPSCALER_ORDINAL_WINDOW; k <= to + UPSCALER_ORDINAL_WINDOW; k++)
    {
       unsigned i;
       uint32_t index;
@@ -932,26 +991,57 @@ static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
       for (i = 0; i < 6; i++)
       {
          unsigned j;
-         float cost = 0.0f;
+         float dx[3], dy[3];
+         float mx = 0.0f, my = 0.0f, cost = 0.0f;
+         /* (nothing turns into its mirror image; one seen edge on may be
+          * either way round) */
+         float was = upscaler_area(q, upscaler_perms[i]);
+         if ((area > 1.0f && was < -1.0f) || (area < -1.0f && was > 1.0f))
+            continue;
          for (j = 0; j < 3; j++)
          {
-            float dx = q->cx[upscaler_perms[i][j]] - p->cx[j];
-            float dy = q->cy[upscaler_perms[i][j]] - p->cy[j];
-            float d2 = dx * dx + dy * dy;
-            if (d2 > limit[j])
+            dx[j] = q->cx[upscaler_perms[i][j]] - p->cx[j];
+            dy[j] = q->cy[upscaler_perms[i][j]] - p->cy[j];
+            if (dx[j] * dx[j] + dy[j] * dy[j] > limit[j])
                break;
-            cost += d2;
+            mx += dx[j] / 3.0f;
+            my += dy[j] / 3.0f;
          }
+         if (j < 3)
+            continue;
+         for (j = 0; j < 3; j++)
+            cost += (dx[j] - mx) * (dx[j] - mx) + (dy[j] - my) * (dy[j] - my);
+         if (cost > UPSCALER_SHAPE_LEAST && cost > UPSCALER_SHAPE_PART * size
+               && !(p->flags & UPSCALER_VERTICES))
+            continue;
+         cost += UPSCALER_MOVE_COST * ((mx - trail->move_x) * (mx - trail->move_x)
+               + (my - trail->move_y) * (my - trail->move_y));
+         /* (vertices given come in their order, and those that face away
+          * have their place in it) */
+         if (i && (p->flags & UPSCALER_VERTICES))
+            cost *= 4.0f;
+         if (k == trail->order)
+            cost *= UPSCALER_ORDER_COST;
          /* (the same ordinal wins a tie) */
-         if (j == 3 && (!best || cost < best_cost))
+         if (!best || cost < best_cost || (cost == best_cost && k == 0))
          {
             best      = q;
+            found     = k;
+            found_x   = mx;
+            found_y   = my;
             best_cost = cost;
             perm[0]   = upscaler_perms[i][0];
             perm[1]   = upscaler_perms[i][1];
             perm[2]   = upscaler_perms[i][2];
          }
       }
+   }
+   if (best)
+   {
+      trail->move_x = found_x;
+      trail->move_y = found_y;
+      if (found >= -UPSCALER_ORDER_FARTHEST && found <= UPSCALER_ORDER_FARTHEST)
+         trail->order = found;
    }
    return best;
 }
@@ -1194,12 +1284,22 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    float ox              = (float)(offset % rec->stride);
    float oy              = (float)(offset / rec->stride);
    float s               = (float)scale;
+   unsigned overlay      = 0;
+   uint64_t signature    = 0;
+   upscaler_trail_t trail;
 
    if (     !upscaler_grow((void**)&u->vertices, &u->cap_vertices,
                rec->num_prims * 12, sizeof(*u->vertices))
          || !upscaler_grow((void**)&u->draws, &u->cap_draws,
                rec->num_prims, sizeof(*u->draws)))
       return;
+
+   memset(&trail, 0, sizeof(trail));
+   /* From here on nothing is drawn that depth has a say in: the
+    * rectangles are what is laid over the scene, not its background */
+   for (i = 0; i < rec->num_prims; i++)
+      if (rec->prims[i].flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE))
+         overlay = i + 1;
 
    for (i = 0; i < rec->num_prims; i++)
    {
@@ -1210,23 +1310,43 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TRANSLUCENT
          | RDP_UPSCALER_CUT_OUT);
 
+      if (p->signature != signature)
+      {
+         signature = p->signature;
+         memset(&trail, 0, sizeof(trail));
+      }
+
       if (p->flags & RDP_UPSCALER_RECT)
       {
          static const unsigned char corners[6][2] = {
             { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+         unsigned perm[3];
+         const upscaler_prim_t *q = still || !p->signature ? NULL
+            : upscaler_match(u, p, fb, ox, oy, &trail, perm);
+         float mx = 0.0f, my = 0.0f;
+         /* (of the same size, by its signature: it only slides) */
+         if (q && perm[0] == 0 && perm[1] == 1)
+         {
+            mx = (q->x[0] - p->x[0]) * s;
+            my = (q->y[0] - p->y[0]) * s;
+         }
          for (j = 0; j < 6; j++)
          {
             v[j].x        = (p->x[corners[j][0]] - ox) * s + out->jitter_x;
             v[j].y        = (p->y[corners[j][1]] - oy) * s + out->jitter_y;
             v[j].z        = 0.0f;
-            v[j].motion_x = 0.0f;
-            v[j].motion_y = 0.0f;
+            v[j].motion_x = mx;
+            v[j].motion_y = my;
             v[j].writer_low  = (float)(p->writer & 0xffffu);
             v[j].writer_high = (float)(p->writer >> 16);
             memset(v[j].plane, 0, sizeof(v[j].plane));
          }
          count = 6;
-         flags = 0;
+         /* In front of the scene, on the pixels it wrote: an upscaler
+          * takes the motion of the nearest thing around a pixel, which at
+          * the edge of a score or a map was that of what is behind it */
+         flags = i >= overlay && p->writer
+            ? RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT : 0;
       }
       else
       {
@@ -1235,7 +1355,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 };
          float affine[6] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
          unsigned perm[3];
-         const upscaler_prim_t *q = still ? NULL : upscaler_match(u, p, fb, ox, oy, perm);
+         const upscaler_prim_t *q = still ? NULL : upscaler_match(u, p, fb, ox, oy, &trail, perm);
          /* (drawn again where it was, it stood still, whatever its
           * attributes did: the RSP's rounding of them drifts) */
          bool moved = q && (memcmp(q->cx, p->cx, sizeof(p->cx)) || memcmp(q->cy, p->cy, sizeof(p->cy)))
@@ -1246,7 +1366,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          double rx = 0.0, ry = 0.0;
          if (moved)
          {
-            double d[2];
+            double d[2], least;
             upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
             /* With a corner off screen, where the RSP cut the triangle
              * and may have cut it elsewhere, the attributes say better
@@ -1274,8 +1394,11 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   d[1] = affine[3] * rx + affine[4] * ry + affine[5] - ry;
                }
                /* (under a quarter of a pixel, the RSP's rounding as
-                * much as a move: it stands still) */
-               if (fabs(d[0]) < 0.25 && fabs(d[1]) < 0.25)
+                * much as a move: it stands still. Vertices given are
+                * exact: a pan so slow was a pixel out at 4 times the size,
+                * its history smeared by as much) */
+               least = (p->flags & UPSCALER_VERTICES) ? 1.0 / 256.0 : 0.25;
+               if (fabs(d[0]) < least && fabs(d[1]) < least)
                {
                   moved  = false;
                   planes = false;
@@ -1348,7 +1471,7 @@ static void upscaler_keep(rdp_upscaler_t *u, const upscaler_record_t *rec)
    for (i = 0; i < rec->num_prims; i++)
    {
       uint32_t *slot;
-      if (u->prev[i].flags & RDP_UPSCALER_RECT)
+      if ((u->prev[i].flags & RDP_UPSCALER_RECT) && !u->prev[i].signature)
          continue;
       if (!(slot = upscaler_table_get(&u->prev_table,
                upscaler_prim_key(u->prev[i].signature, u->prev[i].ordinal))))

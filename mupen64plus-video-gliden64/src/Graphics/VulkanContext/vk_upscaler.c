@@ -371,7 +371,10 @@ static void upscaler_keep(const float *xyz, const double *planes, const gliden64
       float area = (xyz[3] - xyz[0]) * (xyz[7] - xyz[1]) - (xyz[6] - xyz[0]) * (xyz[4] - xyz[1]);
       bool front = area < 0.0f;
       if (view->cull == 3 || (view->cull == 1) == front)
+      {
+         rdp_upscaler_triangle_culled(up_geometry, signature);
          return;
+      }
    }
    rdp_upscaler_triangle_vertices(up_geometry, xyz, planes, signature, flags);
 }
@@ -412,7 +415,10 @@ static void upscaler_triangle(const vkr_tri_vertex *a, const vkr_tri_vertex *b, 
       }
    }
    if (n < 3)
+   {
+      rdp_upscaler_triangle_culled(up_geometry, signature);
       return;
+   }
    for (i = 0; i < n; i++)
       upscaler_project(&out[i], screen, view, &xyz[3 * i]);
    upscaler_keep(xyz, have_planes ? planes : NULL, view, signature, flags);
@@ -421,7 +427,9 @@ static void upscaler_triangle(const vkr_tri_vertex *a, const vkr_tri_vertex *b, 
       float second[9];
       memcpy(&second[0], &xyz[0], 3 * sizeof(float));
       memcpy(&second[3], &xyz[6], 6 * sizeof(float));
-      upscaler_keep(second, have_planes ? planes : NULL, view, signature, flags);
+      /* (the other half of one, so as not to put those after it out of
+       * their place) */
+      upscaler_keep(second, have_planes ? planes : NULL, view, rdp_upscaler_hash(signature, 4), flags);
    }
 }
 
@@ -470,10 +478,18 @@ void gliden64_upscaler_triangles(const vkr_tri_vertex *vertices, unsigned num_ve
    }
 }
 
-void gliden64_upscaler_rect(const vkr_rect_vertex *vertices, unsigned num_vertices,
-      const gliden64_upscaler_view *view)
+/* (as whole parts, so that rounding does not tell two alike apart) */
+static uint32_t upscaler_part(float v, float parts)
+{
+   v = v * parts + 0.5f;
+   return v > -2147483000.0f && v < 2147483000.0f ? (uint32_t)(int32_t)floor(v) : 0;
+}
+
+void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
+      const gliden64_upscaler_view *view, uint64_t signature, bool jittered)
 {
    unsigned i;
+   float jitter_x, jitter_y;
    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
 
    if (!up_on || !up_color.valid || view->scale <= 0.0f || !num_vertices)
@@ -489,7 +505,26 @@ void gliden64_upscaler_rect(const vkr_rect_vertex *vertices, unsigned num_vertic
       if (i == 0 || y < y0) y0 = y;
       if (i == 0 || y > y1) y1 = y;
    }
-   rdp_upscaler_rectangle_corners(up_geometry, x0, y0, x1, y1);
+   signature = rdp_upscaler_hash(signature, upscaler_part(x1 - x0, 8.0f));
+   signature = rdp_upscaler_hash(signature, upscaler_part(y1 - y0, 8.0f));
+   for (i = 0; i < num_vertices; i += num_vertices > 1 ? num_vertices - 1 : 1)
+   {
+      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].s0, 4096.0f));
+      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].t0, 4096.0f));
+      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].s1, 4096.0f));
+      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].t1, 4096.0f));
+   }
+   rdp_upscaler_rectangle_corners(up_geometry, x0, y0, x1, y1, signature ? signature : 1);
+
+   if (     !jittered || view->viewport[2] <= 0.0f || view->viewport[3] <= 0.0f
+         || !rdp_upscaler_draw_jitter(up_geometry, &jitter_x, &jitter_y))
+      return;
+   for (i = 0; i < num_vertices; i++)
+   {
+      float w = vertices[i].w != 0.0f ? vertices[i].w : 1.0f;
+      vertices[i].x += 2.0f * jitter_x / view->viewport[2] * w;
+      vertices[i].y += 2.0f * jitter_y / view->viewport[3] * w;
+   }
 }
 
 unsigned gliden64_upscaler_name(bool cut_out)
