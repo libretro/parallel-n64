@@ -1137,7 +1137,12 @@ static void *create_color_buffer_reader(void *_p, void *_texture)
 
 static bool builder_obsolete(void *_p)
 {
-	return CTX(_p)->optionsBits != gli_combiner_options_bits();
+	const u32 made = CTX(_p)->optionsBits, now = gli_combiner_options_bits();
+	/* One that can multisample draws without too, as it does while a
+	 * temporal upscaler takes the frames: it is not made again for that */
+	if (gliden64_upscaler_offered() && (made & 1u) != 0)
+		return (made | 1u) != (now | 1u);
+	return made != now;
 }
 
 static void reset_builder(void *_p)

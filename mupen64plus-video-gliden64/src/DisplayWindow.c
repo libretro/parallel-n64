@@ -1,11 +1,15 @@
 #include <assert.h>
+#include <string.h>
 #include "Config.h"
 #include "RSP.h"
 #include "VI.h"
 #include "gDP.h"
 #include "mupenplus/GLideN64_mupenplus.h"
+#include "N64.h"
+#include "FrameBuffer.h"
 #include "gli_framebuffer.h"
 #include "DisplayWindow.h"
+#include "Graphics/VulkanContext/vk_device.h"
 
 extern u32 screen_width;
 extern u32 screen_height;
@@ -92,6 +96,7 @@ bool gli_window_start(void)
 	if (!gli_window_gpu_start())
 		return false;
 	g_window.buffersSwapCount = 0;
+	g_window.holdsFrame = false;
 	return true;
 }
 
@@ -104,7 +109,8 @@ void gli_window_swap_buffers(void)
 {
 	if (renderCallback)
 		(*renderCallback)(1);
-	retro_return(true);
+	if (!g_window.holdsFrame)
+		retro_return(true);
 
 	if (!RSP.LLE) {
 		if ((config.generalEmulation.hacks & hack_doNotResetOtherModeL) == 0)
@@ -132,10 +138,57 @@ void gli_window_set_size_now(u32 _width, u32 _height)
 	g_window.resizeWindow = true;
 }
 
+/* A word in 64 of the screen's memory where the VI reads it, for the last
+ * few places it did: a change to one is the CPU drawing there */
+#define HELD_SCREENS 4
+static struct { u32 origin, sum; } s_heldScreens[HELD_SCREENS];
+static u32 s_heldScreen;
+
+static bool _cpuDraws(void)
+{
+	const u32 origin = *REG.VI_ORIGIN & 0xffffff;
+	const u32 bytes = (*REG.VI_WIDTH * 240U) << (*REG.VI_STATUS & 3) >> 1;
+	u32 sum = 2166136261U, i;
+	for (i = origin & ~3U; i < origin + bytes && i + 4 <= RDRAMSize + 1; i += 256)
+		sum = (sum ^ *(const u32 *)(RDRAM + i)) * 16777619U;
+	for (i = 0; i < HELD_SCREENS; ++i)
+		if (s_heldScreens[i].origin == origin)
+			return s_heldScreens[i].sum != sum;
+	s_heldScreens[s_heldScreen].origin = origin;
+	s_heldScreens[s_heldScreen].sum = sum;
+	s_heldScreen = (s_heldScreen + 1) % HELD_SCREENS;
+	return false;
+}
+
+bool gli_window_holds_frame(bool _drawn)
+{
+	/* (a blank screen is shown as one) */
+	if (g_window.holdsFrame && (_drawn || (*REG.VI_STATUS & 3) == 0 || _cpuDraws()))
+		g_window.holdsFrame = false;
+	return g_window.holdsFrame;
+}
+
+/* What the RDP drew is gone with the frame buffers and is nowhere else:
+ * the console's memory has it only where the game had it copied there.
+ * The frame shown stays where the frontend keeps one that is not the
+ * window itself. */
+static bool _holdFrame(void)
+{
+	const struct FrameBuffer *pShown;
+	if (!gliden64_vulkan_enabled() || g_window.buffersSwapCount == 0 || VI.lastOrigin == (u32)-1)
+		return false;
+	if (g_window.holdsFrame || config.frameBufferEmulation.enable == 0)
+		return true;
+	pShown = gli_fb_find(VI.lastOrigin);
+	return pShown != NULL && !gli_fb_of((struct FrameBuffer *)pShown)->m_cfb;
+}
+
 bool gli_window_resize(void)
 {
 	if (!g_window.resizeWindow)
 		return false;
+	g_window.holdsFrame = _holdFrame();
+	memset(s_heldScreens, 0xff, sizeof(s_heldScreens));
 	gli_drawer_destroy_data();
 	g_window.width = g_window.screenWidth = g_window.resizeWidth;
 	g_window.height = g_window.screenHeight = g_window.resizeHeight;

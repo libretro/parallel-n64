@@ -572,7 +572,9 @@ static const uint32_t *vk_read_frame(unsigned w, unsigned h)
  * an output twice the size). The core must ask for it in retro_load_game
  * (counted) and get it after context_reset; each frame's inputs are
  * logged to LRHOST_UPSCALER_LOG, and dumped frames get their motion
- * vectors and depth beside them (NNNN.mv.raw, NNNN.depth.raw). */
+ * vectors and depth beside them (NNNN.mv.raw, NNNN.depth.raw).
+ * LRHOST_UPSCALER_OFF="from-to,...": switched off over those runs. */
+static long run_frame;
 static struct retro_hw_render_upscaler_interface vk_up_iface;
 static struct retro_hw_upscaler_request vk_up_req;
 static struct retro_hw_upscaler_inputs vk_up_inputs;
@@ -581,7 +583,13 @@ static long vk_up_frames;
 
 static bool vk_up_get_request(void *h, struct retro_hw_upscaler_request *r)
 {
-    (void)h; *r = vk_up_req; return true;
+    const char *e = getenv("LRHOST_UPSCALER_OFF");
+    long from, to; int n = 0;
+    (void)h;
+    for (; e && sscanf(e, "%ld-%ld%n", &from, &to, &n) == 2; e += n + (e[n] == ','))
+        if (run_frame >= from && run_frame <= to) return false;
+    *r = vk_up_req;
+    return true;
 }
 static void vk_up_set_inputs(void *h, const struct retro_hw_upscaler_inputs *in)
 {

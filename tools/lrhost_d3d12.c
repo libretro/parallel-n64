@@ -16,7 +16,8 @@
  *
  * LRHOST_UPSCALER=W,H[,minW,minH,maxW,maxH[,outW,outH]] offers a temporal
  * upscaler (RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE) asking for
- * frames of that size. LRHOST_UPSCALER_LOG then has a line a frame with
+ * frames of that size, but over the runs of LRHOST_UPSCALER_OFF="from-to,...",
+ * where it is switched off. LRHOST_UPSCALER_LOG then has a line a frame with
  * what the core handed over, and the dumps the frame's motion vectors,
  * depth and translucency mask beside it (NNNN.mv.raw, NNNN.depth.raw,
  * NNNN.mask.raw), both as lrhost_vk writes them: tools/ci/upscaler_check.py
@@ -74,7 +75,13 @@ static uint8_t *up_pixels;
 
 static bool up_get_request(void *h, struct retro_hw_upscaler_request *r)
 {
+   const char *e = getenv("LRHOST_UPSCALER_OFF");
+   long from, to;
+   int n = 0;
    (void)h;
+   for (; e && sscanf(e, "%ld-%ld%n", &from, &to, &n) == 2; e += n + (e[n] == ','))
+      if (run_frame >= from && run_frame <= to)
+         return false;
    *r = up_req;
    return true;
 }

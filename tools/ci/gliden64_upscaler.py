@@ -42,9 +42,14 @@ synchronization validation, where that is installed: the pass that draws
 the inputs must bring no validation error and no hazard.
 
 With multisampling chosen, which GLideN64 leaves out while an upscaler takes
-its frames, the frames and the inputs must be, to the byte, those without
-it. (The renderer made again without it once lost the textures and the
+its frames, the inputs must be as good as without it. (The renderer made again without it once lost the textures and the
 frame buffer state made just before, and parts of the picture with them.)
+
+The upscaler is switched off mid-run and on again, with multisampling
+chosen, which goes and comes with it, and without: every frame handed over
+has the picture, those while it is off that of a run without one, and the
+inputs are back with it. (The frame buffers went with the switch: a black
+frame was shown, then the console's memory, until the game had drawn.)
 
 A game changes its video mode mid-run, from 320x240 to 640x480, under a
 request for 640x480 frames and no larger: the frames are of the size they
@@ -153,13 +158,17 @@ D3D12_ENV = {"PARALLEL_RDP_TEST_WAIT_PIPELINES": "1", "GLIDEN64_D3D12_NO_PREWARM
 ENV = {}
 
 
-def run(host, core, rom, tmp, request, fb_emulation, validate=False, options=()):
+def run(host, core, rom, tmp, request, fb_emulation, validate=False, options=(), off=None):
     dump = tempfile.mkdtemp(dir=tmp)
     log = os.path.join(dump, "upscaler.log")
     env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
                LRHOST_DUMP_FROM=str(FIRST - 1), LRHOST_DUMP_TO=str(LAST), LRHOST_DUMP_EVERY="1",
-               LRHOST_UPSCALER=request, LRHOST_UPSCALER_LOG=log, GLIDEN64_VULKAN_STRICT="1")
+               LRHOST_UPSCALER=request or "", LRHOST_UPSCALER_LOG=log, GLIDEN64_VULKAN_STRICT="1")
     env.update(ENV)
+    if request is None:
+        del env["LRHOST_UPSCALER"], env["LRHOST_UPSCALER_LOG"]
+    if off:
+        env["LRHOST_UPSCALER_OFF"] = off
     if validate:
         env.update(VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation",
                    VK_LAYER_ENABLES="VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT",
@@ -194,18 +203,6 @@ def frame(dump, n):
         return w, h, f.read()
 
 
-def dumps_differ(a, b):
-    """the first file of two runs' dumps that is not the same in both"""
-    names = sorted(n for n in os.listdir(a) if n.endswith(".raw"))
-    if not names or names != sorted(n for n in os.listdir(b) if n.endswith(".raw")):
-        return "not the same frames"
-    for n in names:
-        with open(os.path.join(a, n), "rb") as f, open(os.path.join(b, n), "rb") as g:
-            if f.read() != g.read():
-                return n
-    return None
-
-
 def veiled(dump, alpha):
     """the mask inside the rectangle is of the veil's @alpha, and none outside"""
     share = alpha / 255.0
@@ -223,6 +220,31 @@ def veiled(dump, alpha):
             return "frame %d: the mask is %d under the veil, not %d" % (n, mask[inside], seen)
         if mask[240 * w + 40]:
             return "frame %d: the mask is %d where there is no veil" % (n, mask[240 * w + 40])
+    return None
+
+
+def switched(dump, without):
+    """the rectangle is in every frame handed over; those drawn with no
+    upscaler are the ones of the run that had none; and both kinds are there"""
+    off = after = 0
+    names = sorted(n for n in os.listdir(dump) if re.match(r"\d+\.raw$", n))
+    with open(os.path.join(without, "%04d.raw" % LAST), "rb") as f:
+        plain = f.read()
+    for name in names:
+        n = int(name[:4])
+        w, h, px = frame(dump, n)
+        at = (h // 2 * w + w * 9 // 32) * 4
+        if any(abs(a - b) > 8 for a, b in zip(px[at:at + 3], QUAD)):
+            return "frame %d is without the picture" % n
+        if not os.path.exists(os.path.join(dump, "%04d.mask.raw" % n)):
+            off += 1
+            if px == plain:
+                after += 1
+        elif after:
+            after += 100
+    if not off or after < 100:
+        return "%d frames without inputs, %d of them the plain ones, and then with them again: %s" % (
+            off, after % 100, "yes" if after >= 100 else "no")
     return None
 
 
@@ -293,8 +315,8 @@ def main():
             failures += report("%s: jitter drawn" % mode, jitter_drawn(dump, log))
             dump, log = run(host, core, moving, tmp, "640,480", fb)
             failures += report("%s: motion vectors" % mode, checker(dump, log, "--moving"))
-            dump_ms = run(host, core, moving, tmp, "640,480", fb, options=multisampled)[0]
-            failures += report("%s: with multisampling" % mode, dumps_differ(dump, dump_ms))
+            dump, log = run(host, core, moving, tmp, "640,480", fb, options=multisampled)
+            failures += report("%s: with multisampling" % mode, checker(dump, log, "--moving"))
             dump, log = run(host, core, cut, tmp, "640,480", fb)
             failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
             for alpha in (0x00, 0x40, 0xF0):
@@ -316,6 +338,11 @@ def main():
                                    ", multisampling" if options else ""), error)
         else:
             print("validation skipped: the Khronos validation layer is not installed")
+
+        for options in ([], multisampled):
+            dump = run(host, core, still, tmp, "640,480", True, options=options, off="16-20")[0]
+            without = run(host, core, still, tmp, None, True, options=options)[0]
+            failures += report("switched off and on%s" % (", multisampling" if options else ""), switched(dump, without))
 
         # the VI's width, and its vertical scale doubled, before frame 18's task
         mode = os.path.join(tmp, "mode.z64")

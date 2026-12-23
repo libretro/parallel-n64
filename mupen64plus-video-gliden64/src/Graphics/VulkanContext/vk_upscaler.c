@@ -30,9 +30,6 @@ static unsigned up_factor;
 /* the frames the factor was chosen for */
 static unsigned up_native_width;
 static unsigned up_native_height;
-/* the window's size as asked for here; zero when it is the screen's */
-static unsigned up_window_width;
-static unsigned up_window_height;
 
 /* the options it overrides while it draws, as the user has them */
 static struct
@@ -124,13 +121,24 @@ static bool upscaler_override(void)
    return changed;
 }
 
-static void upscaler_restore(void)
+/* Whether that changed what is drawn */
+static bool upscaler_restore(void)
 {
+   const bool changed = up_saved.native_res_factor != 0 || up_saved.multisampling != 0
+         || up_saved.fxaa != 0 || up_saved.overscan != 0;
    config.frameBufferEmulation.nativeResFactor = up_saved.native_res_factor;
    config.video.multisampling                  = up_saved.multisampling;
    config.video.fxaa                           = up_saved.fxaa;
    config.frameBufferEmulation.enableOverscan  = up_saved.overscan;
    memset(&up_saved, 0, sizeof(up_saved));
+   return changed;
+}
+
+/* Whether the window has that size, and is not about to have another */
+static bool upscaler_window_is(unsigned width, unsigned height)
+{
+   return !g_window.resizeWindow && g_window.width == width && g_window.height == height
+         && g_window.screenWidth == width && g_window.screenHeight == height;
 }
 
 /* Halton (2, 3) over the frames the ratio of the sizes wants: at least
@@ -185,22 +193,20 @@ bool gliden64_upscaler_poll(void)
       /* The window is made again for another size only. The size it has,
        * through another factor (320x240 by 8, then 640x480 by 4), is the
        * VI's own change: what is drawn is scaled to it, nothing made again. */
-      if (!up_on || width != up_window_width || height != up_window_height)
+      if (!upscaler_window_is(width, height))
          resize = true;
+      if (!up_on)
+         up_reset_pending = true;
       if (resize)
       {
          gli_window_set_size_now(width, height);
-         up_window_width  = width;
-         up_window_height = height;
          up_reset_pending = true;
       }
    }
    else if (up_on)
    {
-      upscaler_restore();
-      gli_window_set_size_now(screen_width, screen_height);
-      up_window_width  = 0;
-      up_window_height = 0;
+      if (upscaler_restore() || !upscaler_window_is(screen_width, screen_height))
+         gli_window_set_size_now(screen_width, screen_height);
       up_shown.valid   = false;
    }
    up_on = on;
@@ -230,8 +236,6 @@ void gliden64_upscaler_close(void)
    up_factor        = 0;
    up_native_width  = 0;
    up_native_height = 0;
-   up_window_width  = 0;
-   up_window_height = 0;
    up_reset_pending = true;
    up_color.valid   = false;
    up_shown.valid   = false;

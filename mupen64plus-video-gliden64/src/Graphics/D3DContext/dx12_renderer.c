@@ -381,7 +381,7 @@ struct vkr_renderer
    /* who wrote each pixel, kept while an upscaler takes the frames: the
     * pass that goes by it can be drawn; it is kept; its pipelines are made;
     * the draw's name */
-   int       writers_ready, writers, writers_made;
+   int       writers_ready, writers, writers_awaited;
    unsigned  writer_name;
    struct retro_hw_upscaler_inputs upscaler_inputs;
    IUnknown *library;        /* ID3D12PipelineLibrary; NULL: none */
@@ -2247,6 +2247,34 @@ static uint32_t special_id(int vs, int fs)
    return 0x80000000u | ((uint32_t)vs << 8) | (uint32_t)fs;
 }
 
+/* The state in @key as it is drawn with for a frontend's upscaler, with who
+ * wrote each pixel beside the colour and no multisampling; or, where that is
+ * what it is, as it is without one. 0 where there is no other */
+static uint64_t twin_key(const vkr_renderer *r, uint64_t key)
+{
+   d12_state s;
+   uint64_t twin = 0;
+   memset(&s, 0, sizeof(s));
+   memcpy(&s, &key, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+   if (!r->writers_ready || (s.rt != D12_RT_RGBA8 && s.rt != D12_RT_R8))
+      return 0;
+   s.writer ^= 1;
+   s.multisampled = !s.writer && r->cfg.msaa > 1;
+   memcpy(&twin, &s, sizeof(s) < sizeof(twin) ? sizeof(s) : sizeof(twin));
+   return twin;
+}
+
+/* A state met while a frontend's upscaler takes the frames is drawn with
+ * again once it is switched off, and the other way round: its pipeline is
+ * built then as this one is, behind, so that no draw is left out there. */
+static void queue_twin(vkr_renderer *r, uint32_t prog, const d12_code *vs, const d12_code *fs, uint64_t key)
+{
+   const uint64_t twin = twin_key(r, key);
+   d12_pipe *e = twin ? pipe_lookup(r, prog, twin) : NULL;
+   if (e && retro_atomic_load_acquire_int(&e->status) == D12_PS_EMPTY)
+      pipe_queue(r, e, NULL, vs, fs, twin);
+}
+
 /* A generic or special pipeline. prewarm built the ones of the usual
  * states and of every state an earlier session drew with, so this finds
  * it. For a state never met before the draw thread still never compiles:
@@ -2259,7 +2287,10 @@ static ID3D12PipelineState *fixed_pipeline(vkr_renderer *r, uint32_t prog, const
    if (status == D12_PS_READY)
       return e->pso;
    if (status == D12_PS_EMPTY)
+   {
       pipe_queue(r, e, NULL, vs, fs, key);
+      queue_twin(r, prog, vs, fs, key);
+   }
    if (r->wait_fixed && e)
    {
       /* tools/ci: every frame as it is with each pipeline built */
@@ -2704,15 +2735,17 @@ void vkr_writer(vkr_renderer *r, unsigned name)
    r->writer_name = name;
 }
 
-static void prewarm_writers(vkr_renderer *r);
-
 int vkr_writers(vkr_renderer *r, int on)
 {
    on = on && r->writers_ready;
    if (r->writers == on)
       return on;
-   if (on && !r->writers_made)
-      prewarm_writers(r);
+   if (on && !r->writers_awaited)
+   {
+      /* (queued at load: nothing to wait for but in the first moments) */
+      rdp_worker_wait(r->worker, jobs_done, r);
+      r->writers_awaited = 1;
+   }
    r->writers = on;
    r->writer_name = 0;
    r->dirty_targets = 1;
@@ -3579,6 +3612,8 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
    return 1;
 }
 
+static void prewarm_writers(vkr_renderer *r);
+
 /* At load: the motion pass's shaders and pipeline states, with the rest.
  * Zero when the device makes none of them: the frames then go as without
  * an upscaler. Without those that go by who wrote each pixel the pass goes
@@ -3590,6 +3625,8 @@ int vkr_upscaler_init(vkr_renderer *r)
    r->upscaler_ready = upscaler_pipelines(r, D12_MOTION_OUTLINES);
    r->writers_ready = r->upscaler_ready && r->cfg.writers && upscaler_pipelines(r, D12_MOTION_SOLID)
       && upscaler_pipelines(r, D12_MOTION_WRITER);
+   if (r->writers_ready)
+      prewarm_writers(r);
    return r->upscaler_ready;
 }
 
@@ -4172,7 +4209,6 @@ static void prewarm_targets(vkr_renderer *r)
    r->blend_src = r->blend_dst = r->blend_src_a = r->blend_dst_a = 0;
    r->target_rt = D12_RT_NONE;
    r->target_depth = r->target_ms = 0;
-   rdp_worker_wait(r->worker, jobs_done, r);
 }
 
 /* prewarm_targets, and before them the states of the cache: @states */
@@ -4189,12 +4225,12 @@ static void prewarm(vkr_renderer *r, const uint8_t *states, unsigned n_states)
          prewarm_one(r, c.prog, vs, fs, c.key);
    }
    prewarm_targets(r);
+   rdp_worker_wait(r->worker, jobs_done, r);
 }
 
-/* The same for the targets with who wrote each pixel beside the colour:
- * when a frontend's upscaler first asks for them, the window being made
- * again then too. And the states drawn with so far, which are drawn with
- * again. What the draws have set stays. */
+/* The same for the targets with who wrote each pixel beside the colour, and
+ * the states of the cache: queued at load where a frontend has an upscaler,
+ * so that it is there when it is switched on. What is set stays. */
 static void prewarm_writers(vkr_renderer *r)
 {
    d12_tex beside;
@@ -4210,24 +4246,16 @@ static void prewarm_writers(vkr_renderer *r)
       const d12_pipe *e = &r->pipes[i];
       const d12_code *vs, *fs;
       d12_state s;
-      uint64_t key = 0;
-      unsigned biased;
-      if (!e->used)
+      uint64_t key = 0, twin;
+      if (!e->used || (twin = twin_key(r, e->key)) == 0)
          continue;
       memset(&s, 0, sizeof(s));
-      memcpy(&s, &e->key, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
-      if (s.writer || s.multisampled || (s.rt != D12_RT_RGBA8 && s.rt != D12_RT_R8))
-         continue;
-      s.writer = 1;
+      memcpy(&s, &twin, sizeof(s) < sizeof(twin) ? sizeof(s) : sizeof(twin));
       /* (a bias's place in the list is this session's, as the key is) */
-      biased = s.bias;
       s.bias = 0;
       memcpy(&key, &s, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
-      if (!fixed_shaders(r, e->prog, key, &vs, &fs))
-         continue;
-      s.bias = biased;
-      memcpy(&key, &s, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
-      prewarm_one(r, e->prog, vs, fs, key);
+      if (s.writer && fixed_shaders(r, e->prog, key, &vs, &fs))
+         prewarm_one(r, e->prog, vs, fs, twin);
    }
 
    /* as they are at load */
@@ -4251,7 +4279,6 @@ static void prewarm_writers(vkr_renderer *r)
    r->depth_write_on = writes;
    r->depth_cmp = cmp;
    r->depth_ro = read_only;
-   r->writers_made = 1;
 }
 
 static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed);

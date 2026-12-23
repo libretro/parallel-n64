@@ -34,6 +34,10 @@ void gli_drawer_init_data(void) {}
 void gli_drawer_destroy_data(void) {}
 bool gli_drawer_is_drawing(void) { return false; }
 void gli_gl_reset_error(void) {}
+/* (nothing drawn is kept where the window is the frontend's own) */
+int gliden64_vulkan_enabled(void) { return 0; }
+struct FrameBuffer *gli_fb_find(u32 _address) { (void)_address; return NULL; }
+struct gli_fb *gli_fb_of(struct FrameBuffer *_pBuffer) { (void)_pBuffer; return NULL; }
 
 void gli_window_set_size(u32 _width, u32 _height);
 bool gli_window_resize(void);

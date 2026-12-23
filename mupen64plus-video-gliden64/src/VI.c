@@ -9,6 +9,7 @@
 #include "GBI.h"
 #include "Config.h"
 #include "gli_framebuffer.h"
+#include "DisplayWindow.h"
 
 VIInfo VI = { 0, 0, 0, 0, 0.0f, 0.0f, (u32)-1, false, false };
 
@@ -112,6 +113,8 @@ void gli_VI_UpdateScreen(void)
 	if (config.frameBufferEmulation.enable) {
 
 		pBuffer = gli_fb_find(*REG.VI_ORIGIN);
+		if (gli_window_holds_frame(pBuffer != NULL))
+			return;
 		if (pBuffer == NULL) {
 			gDP.changed |= CHANGED_CPU_FB_WRITE;
 		} else if (!gli_FBInfo_supported() &&
@@ -185,6 +188,7 @@ void gli_VI_UpdateScreen(void)
 		}
 	} else {
 		if (gDP.changed & CHANGED_COLORBUFFER) {
+			(void)gli_window_holds_frame(true);
 			gli_fb_render();
 			gDP.changed &= ~CHANGED_COLORBUFFER;
 			VI.lastOrigin = *REG.VI_ORIGIN;

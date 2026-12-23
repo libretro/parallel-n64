@@ -183,6 +183,9 @@ int vkr_upscaler_init(vkr_renderer *_r) { (void)_r; say("upscaler-init"); return
 static vkr_upscaler_frame presentedFrame;
 void vkr_present_upscaled(vkr_renderer *_r, const vkr_upscaler_frame *_u) { (void)_r; presentedFrame = *_u; say("present-upscaled"); }
 void vkr_jitter(vkr_renderer *_r, float _x, float _y) { (void)_r; say("jitter:%g:%g", _x, _y); }
+static int writersKept;
+int vkr_writers(vkr_renderer *_r, int _on) { (void)_r; return writersKept && _on; }
+void vkr_writer(vkr_renderer *_r, unsigned _name) { (void)_r; if (writersKept) say("writer:%x", _name); }
 void vkr_get_viewport(const vkr_renderer *_r, float *_v) { (void)_r; _v[0] = 1; _v[1] = 2; _v[2] = 3; _v[3] = 4; }
 static unsigned drawFbo;
 unsigned vkr_draw_fbo(const vkr_renderer *_r) { (void)_r; return drawFbo; }
@@ -323,8 +326,13 @@ void gliden64_upscaler_rect(const vkr_rect_vertex *_v, unsigned _n, const gliden
 static float shownMap[4];
 static unsigned shownArgs[6];
 static float shownScale;
-void gliden64_upscaler_shown(uint32_t _a, uint32_t _s, int _l, unsigned _w, unsigned _h, float _scale, const float *_map)
+static unsigned shownTexture;
+static bool namedCutOut;
+unsigned gliden64_upscaler_name(bool _cutOut) { namedCutOut = _cutOut; return 77; }
+void gliden64_upscaler_shown(uint32_t _a, uint32_t _s, int _l, unsigned _w, unsigned _h, float _scale, const float *_map,
+	unsigned _texture)
 {
+	shownTexture = _texture;
 	shownArgs[0] = _a; shownArgs[1] = _s; shownArgs[2] = (unsigned)_l; shownArgs[3] = _w; shownArgs[4] = _h;
 	shownScale = _scale;
 	memcpy(shownMap, _map, sizeof(shownMap));
@@ -1430,6 +1438,16 @@ static void test_builder(void)
 	check(createdCacheSize == sizeof(takenBlob) && memcmp(createdCache, takenBlob, sizeof(takenBlob)) == 0,
 		"lent the pipeline cache the old one handed back");
 	check(!ops->isCombinerProgramBuilderObsolete(ctx), "with the options it was made with");
+	/* made with multisampling, which an upscaler has GLideN64 leave out */
+	optionsBits = 7;
+	ops->resetCombinerProgramBuilder(ctx);
+	optionsBits = 6;
+	check(ops->isCombinerProgramBuilderObsolete(ctx), "no multisampling: made again");
+	upscalerOffered = 1;
+	check(!ops->isCombinerProgramBuilderObsolete(ctx), "not where a frontend's upscaler may be why");
+	optionsBits = 2;
+	check(ops->isCombinerProgramBuilderObsolete(ctx), "but for another option");
+	upscalerOffered = 0;
 	check(!ops->loadShadersStorage(ctx, NULL), "no shader storage");
 	stop();
 
@@ -2176,23 +2194,23 @@ static void test_present(void)
 
 	upscalerActive = 0;
 	clear_log();
-	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst);
+	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst, 5);
 	check(!has("shown"), "not without the upscaler");
 	upscalerActive = 1;
-	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst);
+	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst, 5);
 	check(has("shown") && shownArgs[0] == 0x100000 && shownArgs[1] == 320 && shownArgs[2] == 1 && shownArgs[3] == 320
-		&& shownArgs[4] == 240 && shownScale == 2.0f, "the shown buffer");
+		&& shownArgs[4] == 240 && shownScale == 2.0f && shownTexture == 5, "the shown buffer");
 	check(shownMap[0] == 2.0f && shownMap[1] == 2.0f && shownMap[2] == 80.0f && shownMap[3] == 60.0f, "its map");
 	src[0] = 10; src[1] = 20; src[2] = 110; src[3] = 70;
-	gliden64_vulkan_shown(0x100000, 320, 3, 240, 2.0f, src, dst);
+	gliden64_vulkan_shown(0x100000, 320, 3, 240, 2.0f, src, dst, 5);
 	check(shownMap[0] == 6.4f && shownMap[1] == 9.6f && shownMap[2] == 80.0f - 64.0f && shownMap[3] == 60.0f - 192.0f
 		&& shownArgs[2] == 2, "an offset source");
 	clear_log();
 	src[2] = src[0];
-	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst);
+	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst, 5);
 	check(!has("shown"), "an empty width: not");
 	src[2] = 110; src[3] = src[1];
-	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst);
+	gliden64_vulkan_shown(0x100000, 320, 2, 240, 2.0f, src, dst, 5);
 	check(!has("shown"), "an empty height: not");
 	upscalerActive = 0;
 	stop();
