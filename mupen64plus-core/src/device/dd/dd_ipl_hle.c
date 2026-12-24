@@ -57,11 +57,11 @@ int dd_ipl_hle_enabled(void)
 /* ---- ROM image ---------------------------------------------------------- */
 
 /* Word 0 is the PI domain 1 timing every N64 ROM leads with; the OS reads
- * it to set up its DD ROM handle. Japanese games test the word at 0x1010
- * against this value to recognise the retail Japanese drive. */
+ * it to set up its DD ROM handle. The drive library tests the word at 0x1010
+ * against this value to tell that a drive is there, whatever its region. */
 #define DD_ROM_PI_TIMING   UINT32_C(0x80270740)
-#define DD_ROM_JP_MARK_AT  0x1010
-#define DD_ROM_JP_MARK     UINT32_C(0x2129fff8)
+#define DD_ROM_MARK_AT     0x1010
+#define DD_ROM_MARK        UINT32_C(0x2129fff8)
 
 /* The drive library checks the top byte of the word at 0x9ff00 when it
  * re-reads a disk's ID: 0xc3 on the Japanese drive, 0x04 on the American
@@ -95,11 +95,9 @@ size_t dd_ipl_hle_build_rom(uint32_t* rom, unsigned int region)
     s_latin_filled = 0;
     memset(rom, 0, DD_IPL_HLE_ROM_SIZE);
     rom[0] = DD_ROM_PI_TIMING;
+    rom[DD_ROM_MARK_AT / 4] = DD_ROM_MARK;
     if (region == DDREGION_JAPAN)
-    {
-        rom[DD_ROM_JP_MARK_AT / 4] = DD_ROM_JP_MARK;
         rom[DD_ROM_ID_MARK_AT / 4] = DD_ROM_ID_MARK_JP;
-    }
     else if (region == DDREGION_US)
         rom[DD_ROM_ID_MARK_AT / 4] = DD_ROM_ID_MARK_US;
     dd_ipl_hle_font_build(rom + DD_IPL_HLE_FONT_START / 4,

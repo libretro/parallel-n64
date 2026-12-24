@@ -1,9 +1,11 @@
 /* dd_ipl_hle_test -- a 64DD disk boots without the IPL ROM, into the same
  * machine state the retail IPL hands a game.
  *
- *   dd_ipl_hle_test disk <file> <blocks>      write a test disk (SDK dump
+ *   dd_ipl_hle_test disk <file> <blocks> [us] write a test disk (SDK dump
  *                                            format) with that many boot blocks
  *   dd_ipl_hle_test check <ramdump> <blocks>  check what its boot code recorded
+ *   dd_ipl_hle_test check <ramdump> us        check the drive an American disk
+ *                                            finds
  *   dd_ipl_hle_test print <ramdump> <blocks>  print the record as a table
  *
  * The disk's boot code records the state it starts in -- the general and
@@ -144,7 +146,7 @@ static void put32(unsigned char* p, unsigned int v)
     p[2] = (unsigned char)(v >> 8);  p[3] = (unsigned char)v;
 }
 
-static int write_disk(const char* path, unsigned int blocks)
+static int write_disk(const char* path, unsigned int blocks, int us)
 {
     unsigned char sys[SECTOR0], id[SECTOR0];
     unsigned char* disk = calloc(SDK_SIZE, 1);
@@ -154,7 +156,7 @@ static int write_disk(const char* path, unsigned int blocks)
     if (disk == NULL)
         return 1;
     memset(sys, 0, sizeof(sys));
-    put32(sys + 0x00, 0xe848d316u);        /* Japan */
+    put32(sys + 0x00, us ? 0x2263ee56u : 0xe848d316u);
     sys[0x04] = 0x10;                      /* format */
     sys[0x05] = 0x10;                      /* disk type 0 */
     sys[0x06] = (unsigned char)(blocks >> 8);
@@ -269,7 +271,7 @@ static int check(const struct expect* expected, size_t count)
         unsigned int got = word_at(expected[i].off);
         if ((got & expected[i].mask) != (expected[i].value & expected[i].mask))
         {
-            printf("FAIL: %s reads %08x, the IPL leaves %08x\n",
+            printf("FAIL: %s reads %08x, expected %08x\n",
                    expected[i].what, got & expected[i].mask,
                    expected[i].value & expected[i].mask);
             failures++;
@@ -280,6 +282,14 @@ static int check(const struct expect* expected, size_t count)
     printf("dd_ipl_hle_test: all %u checks passed\n", (unsigned)count);
     return 0;
 }
+
+/* The two drive ROM words the American drive library tests, and the values
+ * it needs: without the first there is no drive, and it stops on any other
+ * region in the second. */
+static const struct expect expected_us[] = {
+    { AT_DDROM + 4, "drive rom word 0x1010", 0x2129fff8u, 0xffffffffu },
+    { AT_DDROM + 8, "drive rom word 0x9ff00", 0x04000000u, 0xff000000u },
+};
 
 static const char* name_of(unsigned int off, char* buf)
 {
@@ -334,10 +344,14 @@ static int print(unsigned int blocks)
 
 int main(int argc, char** argv)
 {
-    unsigned int blocks = argc == 4 ? (unsigned int)atoi(argv[3]) : 0;
+    unsigned int blocks = argc >= 4 ? (unsigned int)atoi(argv[3]) : 0;
+    int us = argc == 5 && strcmp(argv[4], "us") == 0;
 
-    if (argc == 4 && strcmp(argv[1], "disk") == 0 && blocks > 0 && blocks < 64)
-        return write_disk(argv[2], blocks);
+    if ((argc == 4 || us) && strcmp(argv[1], "disk") == 0 && blocks > 0 && blocks < 64)
+        return write_disk(argv[2], blocks, us);
+    if (argc == 4 && strcmp(argv[1], "check") == 0 && strcmp(argv[3], "us") == 0)
+        return load_ram(argv[2])
+            || check(expected_us, sizeof(expected_us) / sizeof(expected_us[0]));
     if (argc == 4 && strcmp(argv[1], "check") == 0 && blocks == 43)
         return load_ram(argv[2])
             || check(expected_43, sizeof(expected_43) / sizeof(expected_43[0]));
@@ -346,7 +360,7 @@ int main(int argc, char** argv)
             || check(expected_8, sizeof(expected_8) / sizeof(expected_8[0]));
     if (argc == 4 && strcmp(argv[1], "print") == 0 && blocks > 0)
         return load_ram(argv[2]) || print(blocks);
-    fprintf(stderr, "usage: %s disk <file> <blocks> | check <ramdump> 43|8"
+    fprintf(stderr, "usage: %s disk <file> <blocks> [us] | check <ramdump> 43|8|us"
             " | print <ramdump> <blocks>\n", argv[0]);
     return 2;
 }
