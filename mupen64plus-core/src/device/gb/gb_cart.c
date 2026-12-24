@@ -654,6 +654,9 @@ static uint8_t apply_dithering_matrix(const uint8_t* d, uint8_t value, unsigned 
     return 0xc0; /* white */
 }
 
+/* 16x16 tiles of 16 bytes */
+enum { POCKET_CAM_IMAGE_SIZE = 16 * 16 * 16 };
+
 static void grab_pocket_cam_image(struct pocket_cam* cam)
 {
     static const uint8_t pm[4][2] = {
@@ -664,9 +667,11 @@ static void grab_pocket_cam_image(struct pocket_cam* cam)
     };
 
     uint8_t regs[M64282FP_REGS_COUNT];
-    uint8_t tiles[16][16][16];
     uint8_t bgr[M64282FP_SENSOR_H][M64282FP_SENSOR_W][3];
-    uint8_t img[M64282FP_SENSOR_H][M64282FP_SENSOR_W];
+    /* the gray image takes the place of the BGR one it is made from */
+    uint8_t (*img)[M64282FP_SENSOR_W] = (uint8_t (*)[M64282FP_SENSOR_W])bgr;
+    const uint8_t* bgr_ptr = &bgr[0][0][0];
+    uint8_t* gray_ptr = &bgr[0][0][0];
     unsigned int x, y;
 
     /* setup sensor regs */
@@ -709,15 +714,13 @@ static void grab_pocket_cam_image(struct pocket_cam* cam)
 
     /* grab BGR image */
     if (cam->ivcap->grab_image(cam->vcap, bgr) != M64ERR_SUCCESS) {
-        memset(cam->ram, UINT8_C(0xff), sizeof(tiles));
+        memset(cam->ram, UINT8_C(0xff), POCKET_CAM_IMAGE_SIZE);
         return;
     }
 
     cv_imshow("bgr image", M64282FP_SENSOR_W, M64282FP_SENSOR_H, 3, bgr);
 
     /* convert to gray using (2R+5G+1B)/8 formula */
-    const uint8_t* bgr_ptr = &bgr[0][0][0];
-    uint8_t* gray_ptr = &img[0][0];
     for (y = 0; y < M64282FP_SENSOR_H; ++y) {
         for (x = 0; x < M64282FP_SENSOR_W; ++x) {
             gray_ptr[0] = (1*bgr_ptr[0] + 5*bgr_ptr[1] + 2*bgr_ptr[2]) / 8;
@@ -731,24 +734,22 @@ static void grab_pocket_cam_image(struct pocket_cam* cam)
     process_m64282fp_image(img, regs);
     cv_imshow("m64282fp", M64282FP_SENSOR_W, M64282FP_SENSOR_H, 1, img);
 
-    /* convert to dithered GB tile format */
-    memset(tiles, 0, sizeof(tiles));
+    /* convert to dithered GB tile format, in the cartridge's RAM */
+    memset(cam->ram, 0, POCKET_CAM_IMAGE_SIZE);
     for (y = 0; y < M64282FP_SENSOR_H; ++y) {
         for (x = 0; x < M64282FP_SENSOR_W; ++x) {
             /* apply dithering matrix */
+            uint8_t* tile_base;
             uint8_t c = UINT8_C(0xc0) - apply_dithering_matrix(&cam->regs[6], img[y][x], x, y);
             img[y][x] = c;
             /* encode as tiles */
-            uint8_t* tile_base = &tiles[y >> 3][x >> 3][(y & 7) << 1];
+            tile_base = cam->ram + (((y >> 3) * 16 + (x >> 3)) * 16) + ((y & 7) << 1);
             if (c & 0x40) { tile_base[0] |= (1U << (7 - (7 & x))); }
             if (c & 0x80) { tile_base[1] |= (1U << (7 - (7 & x))); }
         }
     }
 
     cv_imshow("dithered", M64282FP_SENSOR_W, M64282FP_SENSOR_H, 1, img);
-
-    /* copy to ram */
-    memcpy(cam->ram, tiles, sizeof(tiles));
 }
 
 static void init_pocket_cam(struct pocket_cam* cam, uint8_t* ram, void* vcap, const struct video_capture_backend_interface* ivcap)

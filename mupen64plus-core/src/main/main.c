@@ -720,7 +720,6 @@ static void init_gb_ram(void* opaque, size_t ram_size, void** storage, const str
      * if file doesn't exists provide default content */
     int err = open_file_storage(&data->ram_fstorage, ram_size, ram_filename);
     if (err == file_open_error) {
-        memset(data->ram_fstorage.data, 0, data->ram_fstorage.size);
         log_cb(RETRO_LOG_INFO, "Providing default RAM content\n");
     }
     else if (err == file_read_error) {

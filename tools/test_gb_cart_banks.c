@@ -12,6 +12,9 @@
  *    back through bank 9 and leaves bank 1 untouched, for every bank pair
  *    whose offsets alias under a 16-bit truncation.
  *
+ *  - a Pocket Camera capture leaves the expected tiles at the start of RAM and
+ *    nothing after them.
+ *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
 #include <stdarg.h>
@@ -21,6 +24,7 @@
 #include <string.h>
 
 #include "backends/api/storage_backend.h"
+#include "backends/api/video_capture_backend.h"
 #include "device/gb/gb_cart.h"
 
 void DebugMessage(int level, const char *message, ...)
@@ -222,11 +226,75 @@ static void test_camera_ram(void)
     unload_cart();
 }
 
+static m64p_error grab_pattern(void* vcap, void* data)
+{
+    uint8_t* bgr = (uint8_t*)data;
+    unsigned i;
+
+    (void)vcap;
+    for (i = 0; i < 128 * 128; ++i)
+    {
+        bgr[3 * i + 0] = (uint8_t)(i * 7);
+        bgr[3 * i + 1] = (uint8_t)((i & 127) * 2);
+        bgr[3 * i + 2] = (uint8_t)((i >> 7) * 2);
+    }
+    return M64ERR_SUCCESS;
+}
+
+/* Takes a picture in RAM filled with 0x5a, and returns the tiles' FNV-1a */
+static uint32_t capture(struct gb_cart* cart, uint8_t edges)
+{
+    static const uint8_t dither[3] = { 0x70, 0x80, 0x90 };
+    uint32_t hash = UINT32_C(2166136261);
+    unsigned i;
+
+    memset(s_ram.data, 0x5a, s_ram.size);
+    write8(cart, 0x4000, 0x10);
+    write8(cart, 0xa001, edges);
+    write8(cart, 0xa002, 0x03);
+    write8(cart, 0xa003, 0x00);
+    write8(cart, 0xa004, 0x20);
+    for (i = 0; i < 48; ++i)
+        write8(cart, (uint16_t)(0xa006 + i), (uint8_t)(dither[i % 3] + i / 3));
+    write8(cart, 0xa000, 0x03);
+
+    for (i = 0; i < 0x1000; ++i)
+        hash = (hash ^ s_ram.data[i]) * UINT32_C(16777619);
+    for (; i < s_ram.size && s_ram.data[i] == 0x5a; ++i) { }
+    CHECK(i == s_ram.size, "camera: a capture wrote past its tiles, at %05x", i);
+    return hash;
+}
+
+static void test_camera_capture(void)
+{
+    static const struct { uint8_t edges; uint32_t hash; } expect[] = {
+        { 0x00, UINT32_C(0x3d5c8220) },
+        { 0xe0, UINT32_C(0x7546c385) }
+    };
+    struct video_capture_backend_interface ivcap;
+    struct gb_cart cart;
+    unsigned i;
+
+    memset(&ivcap, 0, sizeof(ivcap));
+    ivcap.grab_image = grab_pattern;
+    make_rom(0x80000, 0xfc, 0x04);
+    load_cart(&cart);
+    cart.cam.ivcap = &ivcap;
+    for (i = 0; i < sizeof(expect) / sizeof(expect[0]); ++i)
+    {
+        uint32_t hash = capture(&cart, expect[i].edges);
+        CHECK(hash == expect[i].hash, "camera: capture %02x hashed to %08x, expected %08x",
+              expect[i].edges, (unsigned)hash, (unsigned)expect[i].hash);
+    }
+    unload_cart();
+}
+
 int main(void)
 {
     test_mbc5_rom();
     test_mbc1_rom();
     test_camera_ram();
+    test_camera_capture();
 
     if (s_failures)
     {
