@@ -7,6 +7,7 @@
 
 #include "m64p_plugin.h"
 #include "rsp_1.1.h"
+#include "plugin/rsp_regs.h"
 
 #define RSP_PARALLEL_VERSION 0x0101
 #define RSP_PLUGIN_API_VERSION 0x020000
@@ -122,6 +123,47 @@ extern "C"
 	EXPORT void CALL parallelRSPRomClosed(void)
 	{
 		*RSP::rsp.SP_PC_REG = 0x00000000;
+	}
+
+	void parallelRSPSaveRegs(struct rsp_regs *regs)
+	{
+		const RSP::CPUState &state = RSP::cpu.get_state();
+
+		memcpy(regs->sr, state.sr, sizeof(regs->sr));
+		memcpy(regs->vr, state.cp2.regs, sizeof(regs->vr));
+		memcpy(regs->acc[0], state.cp2.acc.e + RSP::RSP_ACC_HI, sizeof(regs->acc[0]));
+		memcpy(regs->acc[1], state.cp2.acc.e + RSP::RSP_ACC_MD, sizeof(regs->acc[1]));
+		memcpy(regs->acc[2], state.cp2.acc.e + RSP::RSP_ACC_LO, sizeof(regs->acc[2]));
+		regs->vco           = (uint16_t)rsp_get_flags(state.cp2.flags[RSP::RSP_VCO].e);
+		regs->vcc           = (uint16_t)rsp_get_flags(state.cp2.flags[RSP::RSP_VCC].e);
+		regs->vce           = (uint16_t)(rsp_get_flags(state.cp2.flags[RSP::RSP_VCE].e) & 0xff);
+		regs->div_double    = (uint16_t)(state.cp2.dp_flag & 1);
+		regs->div_in        = regs->div_double ? (uint16_t)state.cp2.div_in : 0;
+		regs->div_out       = (uint16_t)state.cp2.div_out;
+		regs->status_polls  = (uint32_t)RSP::SP_STATUS_TIMEOUT;
+		regs->delay_slot    = (uint16_t)(state.has_delay_slot != 0);
+		regs->branch_target = regs->delay_slot ? state.branch_target : 0;
+	}
+
+	void parallelRSPLoadRegs(const struct rsp_regs *regs)
+	{
+		RSP::CPUState &state = RSP::cpu.get_state();
+
+		memcpy(state.sr, regs->sr, sizeof(regs->sr));
+		state.sr[0] = 0;
+		memcpy(state.cp2.regs, regs->vr, sizeof(regs->vr));
+		memcpy(state.cp2.acc.e + RSP::RSP_ACC_HI, regs->acc[0], sizeof(regs->acc[0]));
+		memcpy(state.cp2.acc.e + RSP::RSP_ACC_MD, regs->acc[1], sizeof(regs->acc[1]));
+		memcpy(state.cp2.acc.e + RSP::RSP_ACC_LO, regs->acc[2], sizeof(regs->acc[2]));
+		rsp_set_flags(state.cp2.flags[RSP::RSP_VCO].e, regs->vco);
+		rsp_set_flags(state.cp2.flags[RSP::RSP_VCC].e, regs->vcc);
+		rsp_set_flags(state.cp2.flags[RSP::RSP_VCE].e, (uint16_t)(regs->vce & 0xff));
+		state.cp2.dp_flag  = (int8_t)(regs->div_double != 0);
+		state.cp2.div_in   = (int16_t)regs->div_in;
+		state.cp2.div_out  = (int16_t)regs->div_out;
+		state.has_delay_slot = regs->delay_slot != 0;
+		state.branch_target  = regs->branch_target & 0xffc;
+		RSP::SP_STATUS_TIMEOUT = (int)regs->status_polls;
 	}
 
 	EXPORT void CALL parallelRSPInitiateRSP(RSP_INFO Rsp_Info, unsigned int *CycleCount)

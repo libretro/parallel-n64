@@ -45,6 +45,7 @@
 #include "../device/r4300/cp2.h"
 #include "../device/rcp/pi/pi_controller.h"
 #include "../plugin/plugin.h"
+#include "../plugin/rsp_regs.h"
 #include "../device/r4300/r4300_core.h"
 #include "../device/rcp/rdp/rdp_core.h"
 #include "../device/rcp/ri/ri_controller.h"
@@ -62,27 +63,29 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const uint32_t savestate_latest_version = 0x0001000a;  /* 1.10 */
+static const uint32_t savestate_latest_version = 0x0001000b;  /* 1.11 */
 
 enum {
    SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
-   SAVESTATE_CLOCK_SIZE = 20
+   SAVESTATE_CLOCK_SIZE = 20,
+   SAVESTATE_RSP_REGS_SIZE = (32 + 2) * 4 + (32 * 8 + 3 * 8 + 7) * 2
 };
 
 static size_t savestates_m64p_payload_size(void)
 {
    /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
-    * noise phase, COP0/COP2 latches and calendar. */
+    * noise phase, COP0/COP2 latches, calendar and RSP registers. */
    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
+      + SAVESTATE_RSP_REGS_SIZE
       + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
       + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
 }
 
 size_t savestates_m64p_buffer_size(void)
 {
-   /* Keep the frontend size: the calendar fits in the 1 KiB margin.
+   /* Keep the frontend size: what 1.10 and 1.11 added fits in the 1 KiB margin.
     * Aleck64 reserves 16 bytes for the one-byte mahjong row. */
-   return savestates_m64p_payload_size() + (1024 - SAVESTATE_CLOCK_SIZE)
+   return savestates_m64p_payload_size() + (1024 - SAVESTATE_CLOCK_SIZE - SAVESTATE_RSP_REGS_SIZE)
       + (g_aleck64_enabled ? 15 : 0);
 }
 
@@ -249,7 +252,9 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    if (version < 0x00010000 || version > savestate_latest_version)
       return 0;
 
-   if (version >= 0x0001000a && size < savestates_m64p_payload_size())
+   if (size < savestates_m64p_payload_size()
+         - (version >= 0x0001000b ? 0 : SAVESTATE_RSP_REGS_SIZE)
+         && version >= 0x0001000a)
       return 0;
 
    /* Identity check.  New states carry the "M64H"-prefixed header
@@ -653,6 +658,27 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
          clock_libretro_restore(&g_clock_libretro, saved_calendar_sec, utc_offset, phase);
    }
 
+   /* The RSP's registers (since 1.11), for a task that is paused. An older
+    * state has none, and those there are stay. */
+   if (version >= 0x0001000b) {
+      struct rsp_regs regs;
+      COPYARRAY(regs.sr, curr, uint32_t, 32);
+      regs.branch_target = GETDATA(curr, uint32_t);
+      regs.status_polls  = GETDATA(curr, uint32_t);
+      COPYARRAY(regs.vr[0], curr, uint16_t, 32 * 8);
+      COPYARRAY(regs.acc[0], curr, uint16_t, 3 * 8);
+      regs.vco           = GETDATA(curr, uint16_t);
+      regs.vcc           = GETDATA(curr, uint16_t);
+      regs.vce           = GETDATA(curr, uint16_t);
+      regs.div_in        = GETDATA(curr, uint16_t);
+      regs.div_out       = GETDATA(curr, uint16_t);
+      regs.div_double    = GETDATA(curr, uint16_t);
+      regs.delay_slot    = GETDATA(curr, uint16_t);
+      if (regs.status_polls == 0 || regs.status_polls > RSP_REGS_POLLS)
+         regs.status_polls = RSP_REGS_POLLS;
+      plugin_rsp_load_regs(&regs);
+   }
+
    if (version >= 0x00010001
          && (g_clock_libretro.active ? saved_calendar_active : RollbackRtcOnLoadState))
       g_dev.cart.af_rtc.control = saved_af_rtc_control;
@@ -1047,6 +1073,24 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    PUTDATA(curr, int64_t, g_clock_libretro.sec);
    PUTDATA(curr, int32_t, g_clock_libretro.utc_offset);
    PUTDATA(curr, uint32_t, g_clock_libretro.phase);
+
+   /* The RSP's registers (since 1.11) */
+   {
+      struct rsp_regs regs;
+      plugin_rsp_save_regs(&regs);
+      PUTARRAY(regs.sr, curr, uint32_t, 32);
+      PUTDATA(curr, uint32_t, regs.branch_target);
+      PUTDATA(curr, uint32_t, regs.status_polls);
+      PUTARRAY(regs.vr[0], curr, uint16_t, 32 * 8);
+      PUTARRAY(regs.acc[0], curr, uint16_t, 3 * 8);
+      PUTDATA(curr, uint16_t, regs.vco);
+      PUTDATA(curr, uint16_t, regs.vcc);
+      PUTDATA(curr, uint16_t, regs.vce);
+      PUTDATA(curr, uint16_t, regs.div_in);
+      PUTDATA(curr, uint16_t, regs.div_out);
+      PUTDATA(curr, uint16_t, regs.div_double);
+      PUTDATA(curr, uint16_t, regs.delay_slot);
+   }
 
    /* Deliver callback to indicate completion
     * of state saving operation */

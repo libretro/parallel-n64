@@ -78,7 +78,7 @@ class Core:
         self.core = C.CDLL(path)
         self.told = []
         self.pictures = 0
-        options = {
+        self.options = options = {
             b"parallel-n64-gfxplugin": b"angrylion",
             b"parallel-n64-rspplugin": b"hle",
             b"parallel-n64-cpucore": cpu.encode(),

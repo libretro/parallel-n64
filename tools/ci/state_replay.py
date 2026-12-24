@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Load a savestate and run again: every frame must leave the same machine.
 
-A synthetic cartridge has the RDP fill two more rows every field or so and
+One synthetic cartridge has the RDP fill two more rows every field or so and
 only sometimes ends its commands with SYNC_FULL. What it asked for must be
-in RDRAM when a frame ends, and after a load, in the same session or in one
-that has just begun, each frame's state must be the bytes it was before.
+in RDRAM when a frame ends. Another starts an RSP task that keeps totals in
+its registers and pauses whenever it has polled SP_STATUS for long enough.
+After a load, in the same session or in one that has just begun, each
+frame's state must be the bytes it was before.
 
   python3 tools/ci/state_replay.py --core ./parallel_n64_libretro.so
 """
@@ -19,6 +21,7 @@ from timing_declared import Core, cartridge, field
 
 LIST, IMAGE, WIDTH = 0x300000, 0x100000, 320
 FRAMES = 14
+DMEM = 448 + 0x800000  # in a savestate
 
 COMMANDS = (
     0xff100000 | WIDTH - 1, IMAGE,          # SET_COLOR_IMAGE, 16-bit
@@ -64,6 +67,41 @@ DRAW = [
 ]
 
 
+def vector(func, vt, vs, vd, e=0):
+    return 0x4a000000 | e << 21 | vt << 16 | vs << 11 | vd << 6 | func
+
+
+def store(vt, offset):
+    return 0xe9002000 | vt << 16 | offset >> 4  # sqv vt, offset(t0)
+
+
+TOTALS = 0xf00
+TASK = (
+    0x24080000 | TOTALS,        # li    t0, TOTALS
+    0x24010000, 0x24040000,     # li    at, 0; li a0, 0
+    vector(0x2c, 1, 1, 1),      # vxor  $v1, $v1, $v1
+    vector(0x2c, 3, 3, 3),      # vxor  $v3, $v3, $v3
+    # again:
+    0x24210001,                 # addiu at, at, 1
+    0x48811000,                 # mtc2  at, $v2[0]
+    vector(0x0e, 2, 2, 3, 8),   # vmadn $v3, $v2, $v2[0]  the accumulator
+    vector(0x14, 3, 1, 1),      # vaddc $v1, $v1, $v3     VCO
+    vector(0x32, 2, 0, 4, 8),   # vrcph $v4[0], $v2[0]    the divider
+    0x40022000,                 # mfc0  v0, SP_STATUS     pauses here
+    vector(0x31, 2, 1, 4, 8),   # vrcpl $v4[1], $v2[0]
+    0x48430000,                 # cfc2  v1, $vco
+    vector(0x20, 2, 1, 5),      # vlt   $v5, $v1, $v2     VCC, from VCO
+    0x40022000,                 # mfc0  v0, SP_STATUS     or here
+    0x00832021,                 # addu  a0, a0, v1
+    0x48430800,                 # cfc2  v1, $vcc
+    0x00832021,                 # addu  a0, a0, v1
+    store(1, 0x00), store(3, 0x10), store(4, 0x20), store(5, 0x30),
+    0xad010040,                 # sw    at, 64(t0)
+    0xad040044,                 # sw    a0, 68(t0)
+    0x1000ffec, 0,              # b     again
+)
+
+
 class Session:
     def __init__(self, core, image):
         self.core = core.core
@@ -92,6 +130,12 @@ class Session:
         ram = self.core.retro_get_memory_data(2)
         return C.cast(ram + address, C.POINTER(C.c_uint32))[0]
 
+    def totals(self):
+        """What the task left in DMEM, out of a savestate."""
+        state = self.save()
+        start = DMEM + TOTALS
+        return state[start:start + 72]
+
     def replay(self, name, want):
         for frame, state in enumerate(want, 1):
             self.run()
@@ -101,6 +145,36 @@ class Session:
                 raise AssertionError(f"{name}, frame {frame}: {len(apart)} "
                                      f"bytes differ, the first at {apart[0]}")
         print(f"{name}: passed")
+
+
+def rsp_task(core, kind):
+    steps = field(0x20d, False)
+    steps += [(0xa4001000 + 4 * i, word) for i, word in enumerate(TASK)]
+    steps += [(0xa4000fc0, kind), (0xa4080000, 0), (0xa4040010, 0x5)]
+    image = cartridge(steps, "E")
+    # (the HLE plugin takes a graphics task as a display list)
+    for rsp in (b"cxd4", b"parallel") + ((b"hle",) if kind == 2 else ()):
+        name = f"{rsp.decode()}, a task of type {kind}"
+        core.options[b"parallel-n64-rspplugin"] = rsp
+        session = Session(core, image)
+        session.run(10)
+        start = session.save()
+        want, totals = [], []
+        for _ in range(FRAMES):
+            session.run()
+            want.append(session.save())
+            totals.append(session.totals())
+        counts = [struct.unpack_from("<I", t, 64)[0] for t in totals]
+        assert sorted(set(counts)) == counts, (name, counts)
+        session.run(3)
+        session.load(start)
+        session.replay(f"{name}, the same session", want)
+        core.core.retro_unload_game()
+        session = Session(core, image)
+        session.run(2)
+        session.load(start)
+        session.replay(f"{name}, a new session", want)
+        core.core.retro_unload_game()
 
 
 def main():
@@ -136,6 +210,9 @@ def main():
         session.load(start)
         session.replay("a new session", want)
         core.core.retro_unload_game()
+
+        for kind in (1, 2):
+            rsp_task(core, kind)
         core.core.retro_deinit()
 
 

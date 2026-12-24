@@ -56,14 +56,10 @@ static void (*l_ShowCFB)(void) = NULL;
  * cxd4 interpreter is statically linked into the libretro core, so
  * instead of dropping an unrecognized task on the floor -- silencing a
  * custom sound driver or starving a game of data it expects the ucode
- * to compute -- it can be executed accurately. The RSP_INFO handed to hleInitiateRSP is kept so cxd4 can
- * be initiated lazily with the same register and memory pointers the
- * first time a task needs forwarding. */
+ * to compute -- it can be executed accurately. */
 extern void cxd4InitiateRSP(RSP_INFO Rsp_Info, unsigned int *CycleCount);
 extern unsigned int cxd4DoRspCycles(unsigned int Cycles);
 
-static RSP_INFO l_ForwardRspInfo;
-static int l_ForwardInfoValid = 0;
 static int l_ForwardLleReady = 0;
 #endif
 
@@ -123,22 +119,12 @@ void HleShowCFB(void* UNUSED(user_defined))
 int HleForwardTask(void* user_defined)
 {
 #ifdef HAVE_LLE
-    /* Execute the task on the statically linked cxd4 LLE RSP. cxd4's
-     * InitiateRSP resets the SP program counter as a side effect, so the
-     * current value is preserved around the one-time initialisation (a
-     * task boot expects PC as the OS left it). Once initiated, running
+    /* Execute the task on the statically linked cxd4 LLE RSP. Running
      * the interpreter to HALT performs the whole task, including its own
      * SP status signalling and MI interrupt raising, so the regular HLE
      * "unknown task" break must not run afterwards. */
-    if (!l_ForwardInfoValid)
+    if (!l_ForwardLleReady)
         return -1;
-
-    if (!l_ForwardLleReady) {
-        unsigned int saved_pc = *l_ForwardRspInfo.SP_PC_REG;
-        cxd4InitiateRSP(l_ForwardRspInfo, NULL);
-        *l_ForwardRspInfo.SP_PC_REG = saved_pc;
-        l_ForwardLleReady = 1;
-    }
 
     cxd4DoRspCycles(0xFFFFFFFF);
     return 0;
@@ -188,9 +174,15 @@ EXPORT void CALL hleInitiateRSP(RSP_INFO Rsp_Info, unsigned int* CycleCount)
     l_ShowCFB = Rsp_Info.ShowCFB;
 
 #ifdef HAVE_LLE
-    l_ForwardRspInfo = Rsp_Info;
-    l_ForwardInfoValid = 1;
-    l_ForwardLleReady = 0;
+    /* cxd4 is started here, not by the first task it gets: a savestate may
+     * be loaded into it before. It resets the SP program counter, which is
+     * not its to reset. */
+    {
+        unsigned int saved_pc = *Rsp_Info.SP_PC_REG;
+        cxd4InitiateRSP(Rsp_Info, NULL);
+        *Rsp_Info.SP_PC_REG = saved_pc;
+        l_ForwardLleReady = 1;
+    }
 #endif
 
     // Is the DoCommand really needed? It's upstream

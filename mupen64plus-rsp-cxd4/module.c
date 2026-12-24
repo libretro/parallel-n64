@@ -23,6 +23,7 @@
 
 #include "module.h"
 #include "main/rom.h"
+#include "plugin/rsp_regs.h"
 #include "su.h"
 
 RSP_INFO RSP_INFO_NAME;
@@ -224,6 +225,55 @@ EXPORT void CALL API_PREFIX(InitiateRSP)(RSP_INFO Rsp_Info, pu32 CycleCount)
 EXPORT void CALL API_PREFIX(RomClosed)(void)
 {
     GET_RCP_REG(SP_PC_REG) = 0x04001000;
+}
+
+void cxd4SaveRegs(struct rsp_regs* regs)
+{
+    int i, e;
+
+    for (i = 0; i < 32; i++) {
+        regs->sr[i] = SR[i];
+        for (e = 0; e < N; e++)
+            regs->vr[i][e] = (u16)VR[i][e];
+    }
+    for (e = 0; e < N; e++) {
+        regs->acc[0][e] = (u16)VACC_H[e];
+        regs->acc[1][e] = (u16)VACC_M[e];
+        regs->acc[2][e] = (u16)VACC_L[e];
+    }
+    regs->vco           = get_VCO();
+    regs->vcc           = get_VCC();
+    regs->vce           = get_VCE();
+    regs->div_double    = (u16)(DPH == SP_DIV_PRECISION_DOUBLE);
+    /* only a low half still to come reads the high one */
+    regs->div_in        = regs->div_double ? (u16)((u32)DivIn >> 16) : 0;
+    regs->div_out       = (u16)((u32)DivOut >> 16);
+    regs->status_polls  = (u32)MF_SP_STATUS_TIMEOUT;
+    regs->branch_target = 0;
+    regs->delay_slot    = 0;
+}
+
+void cxd4LoadRegs(const struct rsp_regs* regs)
+{
+    int i, e;
+
+    for (i = 1; i < 32; i++)
+        SR[i] = regs->sr[i];
+    for (i = 0; i < 32; i++)
+        for (e = 0; e < N; e++)
+            VR[i][e] = (i16)regs->vr[i][e];
+    for (e = 0; e < N; e++) {
+        VACC_H[e] = (i16)regs->acc[0][e];
+        VACC_M[e] = (i16)regs->acc[1][e];
+        VACC_L[e] = (i16)regs->acc[2][e];
+    }
+    set_VCO(regs->vco);
+    set_VCC(regs->vcc);
+    set_VCE((u8)regs->vce);
+    DPH    = regs->div_double ? SP_DIV_PRECISION_DOUBLE : SP_DIV_PRECISION_SINGLE;
+    DivIn  = (s32)((u32)regs->div_in << 16);
+    DivOut = (s32)((u32)regs->div_out << 16);
+    MF_SP_STATUS_TIMEOUT = (int)regs->status_polls;
 }
 
 NOINLINE void message(const char* body)
