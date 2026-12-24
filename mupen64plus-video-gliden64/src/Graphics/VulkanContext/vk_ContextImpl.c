@@ -1246,6 +1246,7 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	_view->screen_scale[0] = 2.0f * scaleX;
 	_view->screen_scale[1] = -2.0f * scaleY;
 	_view->scale = pCurrent->m_scale;
+	_view->textured = 0;
 	*_state = vkr_draw_state(g_r, &_view->cull);
 	return 1;
 }
@@ -1261,17 +1262,22 @@ static void upscaler_writer(unsigned _state, bool _translucent, bool _cut)
 		vkr_writer(g_r, gliden64_upscaler_name(cutOut) | (_translucent ? VKR_WRITER_TRANSLUCENT : 0));
 }
 
+static bool upscaler_textured(void)
+{
+	const gli_cprog *current = gli_cmb.current;
+	return gli_texture_current[0] != NULL && current != NULL && current->ops->usesTile(current, 0);
+}
+
 /* What is drawn alike: the same combiner, modes and texture */
 static uint64_t upscaler_signature(void)
 {
 	const struct gli_tex *pTexture = gli_texture_current[0];
-	const gli_cprog *current = gli_cmb.current;
 	uint64_t signature = rdp_upscaler_hash_init();
 	signature = rdp_upscaler_hash(signature, (u32)gDP.combine.mux);
 	signature = rdp_upscaler_hash(signature, (u32)(gDP.combine.mux >> 32));
 	signature = rdp_upscaler_hash(signature, (u32)gDP.otherMode._u64);
 	signature = rdp_upscaler_hash(signature, (u32)(gDP.otherMode._u64 >> 32));
-	if (pTexture != NULL && current != NULL && current->ops->usesTile(current, 0)) {
+	if (upscaler_textured()) {
 		signature = rdp_upscaler_hash(signature, (u32)pTexture->crc);
 		signature = rdp_upscaler_hash(signature, (u32)(pTexture->crc >> 32));
 	}
@@ -1293,6 +1299,27 @@ static bool upscaler_shows_buffer(void)
 	return 0;
 }
 
+/* What the triangles show of their texture, as the vertex shader has it */
+static float upscaler_texel_scale(u32 _shift)
+{
+	return _shift > 10 ? (float)(1 << (16 - _shift)) : 1.0f / (float)(1 << _shift);
+}
+
+static void upscaler_texture(gliden64_upscaler_view *_view)
+{
+	const gDPTile *tile = gSP.textureTile[0];
+	if (tile == NULL || !upscaler_textured() || tile->textureMode == TEXTUREMODE_BGIMAGE
+			|| tile->textureMode == TEXTUREMODE_FRAMEBUFFER_BG)
+		return;
+	_view->textured = 1;
+	_view->texel_scale[0] = gSP.texture.scales * upscaler_texel_scale(tile->shifts & 15);
+	_view->texel_scale[1] = gSP.texture.scalet * upscaler_texel_scale(tile->shiftt & 15);
+	_view->texel_start[0] = tile->fuls;
+	_view->texel_start[1] = tile->fult;
+	_view->texel_period[0] = tile->masks != 0 ? (float)(1 << tile->masks) * (tile->mirrors ? 2.0f : 1.0f) : 0.0f;
+	_view->texel_period[1] = tile->maskt != 0 ? (float)(1 << tile->maskt) * (tile->mirrort ? 2.0f : 1.0f) : 0.0f;
+}
+
 /* Kept for the motion vectors, and moved by the frame's jitter */
 static void upscaler_triangles(const gli_draw_triangles_params *_params, u32 _elementsCount, bool _strip)
 {
@@ -1311,6 +1338,7 @@ static void upscaler_triangles(const gli_draw_triangles_params *_params, u32 _el
 		flags |= RDP_UPSCALER_DEPTH_WRITE;
 	else if (state & 4)
 		flags |= RDP_UPSCALER_TRANSLUCENT;
+	upscaler_texture(&view);
 	if (_params->whole != NULL) {
 		/* Cut at the edge of the screen a triangle has its corners there,
 		 * which stay where they are as it slides past: how far it went is
@@ -1374,7 +1402,7 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 			dst[i].s0 = dst[i].t0 = dst[i].s1 = dst[i].t1 = 0.f;
 	}
 	if (upscaler_view(&view, &state)) {
-		gliden64_upscaler_rect(dst, _params->verticesCount, &view, upscaler_signature(),
+		gliden64_upscaler_rect(dst, _params->verticesCount, &view, upscaler_signature(), upscaler_textured(),
 			!_params->texrect || !upscaler_shows_buffer());
 		upscaler_writer(state, false, false);
 	}

@@ -46,6 +46,20 @@
 #define UPSCALER_WIDE_WINDOW   64
 #define UPSCALER_WIDE_MISSES   16
 
+/* A picture found again is at most this much larger or smaller than it was,
+ * and shows at least this part of what it did */
+#define UPSCALER_IMAGE_SCALE   1.5
+#define UPSCALER_IMAGE_SHARED  0.5
+
+/* A frame of at least this many primitives, of which not one in as many was
+ * in the frame before: another scene */
+#define UPSCALER_SCENE_LEAST   16
+#define UPSCALER_SCENE_KNOWN   16
+
+/* What a backdrop shows goes no further in a frame, in native pixels: it is
+ * another part of it then */
+#define UPSCALER_BACKDROP      32.0
+
 /* What a triangle's move, other than that of the one before it, counts
  * against its change of shape, and what a match in the order the one before
  * it was found in counts for less */
@@ -70,6 +84,9 @@
 
 /* This near the edge of the screen, in native pixels, is at it */
 #define UPSCALER_EDGE 1.0f
+
+/* The vertices of a triangle of the RDP's in the pass: four, a fan */
+#define UPSCALER_FAN 12
 
 /* upscaler_prim_t.flags, beside RDP_UPSCALER_*: given by its vertices,
  * the first three points of its outline */
@@ -100,6 +117,11 @@ typedef struct upscaler_prim
    uint32_t texels;
    /* of the frame before: the next with its signature and texels, from 1 */
    uint32_t alike;
+   /* rdp_upscaler_texture_t: s and t are the planes from @picture on, 0
+    * when they are not known */
+   unsigned picture;
+   double start[2];
+   double period[2];
    /* of the frame before: a rectangle that is where it was */
    bool stayed;
 } upscaler_prim_t;
@@ -457,7 +479,7 @@ bool rdp_upscaler_reserve(rdp_upscaler_t *u, unsigned triangles)
    ok = upscaler_table_reserve(&u->prev_table, triangles) && ok;
    ok = upscaler_table_reserve(&u->prev_exact, triangles) && ok;
    ok = upscaler_table_reserve(&u->prev_texels, triangles) && ok;
-   ok = upscaler_grow((void**)&u->vertices, &u->cap_vertices, triangles * 12, sizeof(*u->vertices)) && ok;
+   ok = upscaler_grow((void**)&u->vertices, &u->cap_vertices, triangles * UPSCALER_FAN, sizeof(*u->vertices)) && ok;
    ok = upscaler_grow((void**)&u->draws, &u->cap_draws, triangles, sizeof(*u->draws)) && ok;
    return ok;
 }
@@ -606,6 +628,7 @@ static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
    p->ordinal   = 0;
    p->writer    = 0;
    p->texels    = 0;
+   p->picture   = 0;
    p->stayed    = false;
    if (!(flags & RDP_UPSCALER_RECT) || signature)
    {
@@ -836,8 +859,46 @@ void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer)
    rec->num_named = rec->num_prims;
 }
 
+void rdp_upscaler_set_texture(rdp_upscaler_t *u, const rdp_upscaler_texture_t *texture)
+{
+   unsigned i, k;
+   upscaler_prim_t *p;
+   upscaler_record_t *rec = u ? u->drawing : NULL;
+   if (!rec || !rec->num_prims)
+      return;
+   p = &rec->prims[rec->num_prims - 1];
+   if ((p->flags & RDP_UPSCALER_RECT) || !(p->flags & RDP_UPSCALER_TEXTURED))
+      return;
+   if (p->flags & UPSCALER_VERTICES)
+   {
+      if (!texture->st)
+         return;
+      /* (by the weights of its vertices over w) */
+      for (i = 0; i < 2; i++)
+         for (k = 0; k < 3; k++)
+            p->plane[2 + i][k] = texture->st[i] * p->plane[6][k]
+               + (texture->st[2 + i] - texture->st[i]) * p->plane[4][k]
+               + (texture->st[4 + i] - texture->st[i]) * p->plane[5][k];
+      p->picture = 2;
+   }
+   else
+      p->picture = 4;
+   for (i = 0; i < 2; i++)
+   {
+      p->start[i]  = texture->start[i];
+      p->period[i] = texture->period[i];
+   }
+}
+
 void rdp_upscaler_rectangle_corners(rdp_upscaler_t *u, float x0, float y0,
       float x1, float y1, uint64_t signature)
+{
+   rdp_upscaler_rectangle_image(u, x0, y0, x1, y1, signature, 0, NULL);
+}
+
+void rdp_upscaler_rectangle_image(rdp_upscaler_t *u, float x0, float y0,
+      float x1, float y1, uint64_t signature, uint64_t image,
+      const float *window)
 {
    upscaler_prim_t *p;
    upscaler_record_t *rec = upscaler_record_for_draw(u);
@@ -859,6 +920,14 @@ void rdp_upscaler_rectangle_corners(rdp_upscaler_t *u, float x0, float y0,
    p->cy[1] = y0;
    p->cx[2] = x1;
    p->cy[2] = y1;
+   if (window && image)
+   {
+      p->texels = (uint32_t)(image ^ (image >> 32));
+      p->plane[0][0] = window[0];
+      p->plane[0][1] = window[2];
+      p->plane[1][0] = window[1];
+      p->plane[1][1] = window[3];
+   }
 }
 
 void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,
@@ -1331,19 +1400,10 @@ static void upscaler_reference(const upscaler_prim_t *p,
 
 /* Where the pixel of @p at (x, y) was in @q by the planes @pick, in
  * native pixels from it: what the pass's shader works out */
-static bool upscaler_plane_motion(const upscaler_prim_t *p,
-      const upscaler_prim_t *q, const unsigned *pick, double x, double y,
-      double *d)
+static bool upscaler_planes_motion(const double *const *a,
+      const double *const *b, double x, double y, double *d)
 {
-   static const double one[3] = { 1.0, 0.0, 0.0 };
-   const double *a[3], *b[3];
    double w, u, v, l0x, l0y, l1x, l1y, r0, r1, det;
-   unsigned i;
-   for (i = 0; i < 3; i++)
-   {
-      a[i] = pick[i] == 7 ? one : p->plane[pick[i]];
-      b[i] = pick[i] == 7 ? one : q->plane[pick[i]];
-   }
    w = a[2][0] + a[2][1] * x + a[2][2] * y;
    if (w == 0.0)
       return false;
@@ -1361,6 +1421,62 @@ static bool upscaler_plane_motion(const upscaler_prim_t *p,
    d[0] = (r1 * l0y - r0 * l1y) / det;
    d[1] = (r0 * l1x - r1 * l0x) / det;
    return fabs(d[0]) <= UPSCALER_FARTHEST && fabs(d[1]) <= UPSCALER_FARTHEST;
+}
+
+static bool upscaler_plane_motion(const upscaler_prim_t *p,
+      const upscaler_prim_t *q, const unsigned *pick, double x, double y,
+      double *d)
+{
+   static const double one[3] = { 1.0, 0.0, 0.0 };
+   const double *a[3], *b[3];
+   unsigned i;
+   for (i = 0; i < 3; i++)
+   {
+      a[i] = pick[i] == 7 ? one : p->plane[pick[i]];
+      b[i] = pick[i] == 7 ? one : q->plane[pick[i]];
+   }
+   return upscaler_planes_motion(a, b, x, y, d);
+}
+
+/* Of one that fills the screen, and did: the planes of what it shows, now
+ * and in the frame before, where it moved within its corners. */
+static bool upscaler_backdrop(const upscaler_prim_t *p, const upscaler_prim_t *q,
+      double rx, double ry, double (*now)[3], double (*was)[3])
+{
+   const bool perspective = (p->flags & RDP_UPSCALER_PERSPECTIVE) != 0;
+   const double *a[3], *b[3];
+   double d[2], slid[2];
+   unsigned i, k;
+   if (     !p->picture || p->picture != q->picture
+         || ((p->flags ^ q->flags) & RDP_UPSCALER_PERSPECTIVE)
+         || p->period[0] != q->period[0] || p->period[1] != q->period[1])
+      return false;
+   for (i = 0; i < 2; i++)
+   {
+      /* (it starts over after a period) */
+      slid[i] = q->start[i] - p->start[i];
+      if (p->period[i] > 0.0)
+         slid[i] -= p->period[i] * floor(slid[i] / p->period[i] + 0.5);
+   }
+   if (slid[0] == 0.0 && slid[1] == 0.0 && p->texels == q->texels)
+      return false;
+   for (k = 0; k < 3; k++)
+   {
+      now[2][k] = perspective ? p->plane[6][k] : k ? 0.0 : 1.0;
+      was[2][k] = perspective ? q->plane[6][k] : k ? 0.0 : 1.0;
+      for (i = 0; i < 2; i++)
+      {
+         now[i][k] = p->plane[p->picture + i][k];
+         was[i][k] = q->plane[q->picture + i][k] - slid[i] * was[2][k];
+      }
+   }
+   for (i = 0; i < 3; i++)
+   {
+      a[i] = now[i];
+      b[i] = was[i];
+   }
+   return upscaler_planes_motion(a, b, rx, ry, d)
+      && d[0] * d[0] + d[1] * d[1] <= UPSCALER_BACKDROP * UPSCALER_BACKDROP;
 }
 
 /* How many corners of @p are at the edge of the screen or beyond it, where
@@ -1524,6 +1640,87 @@ static const upscaler_prim_t *upscaler_match_texels(const rdp_upscaler_t *u,
    return best;
 }
 
+/* Along one side of two rectangles, @p's and @q's from *_at to *_to on the
+ * screen and *_from to *_till in the picture both show: how far from where
+ * it is each end of @p's was, by what is seen there. False when they show
+ * too little of the same, or one is of quite another size. */
+static bool upscaler_image_side(double p_at, double p_to, double p_from, double p_till,
+      double q_at, double q_to, double q_from, double q_till, double *move)
+{
+   const double shown = p_till - p_from;
+   const double was   = q_till - q_from;
+   const double wide  = p_to - p_at;
+   double low, high, step, ratio;
+   if (wide <= 0.0 || q_to <= q_at)
+      return false;
+   /* one texel drawn out: end to end */
+   if (shown == 0.0 && was == 0.0 && p_from == q_from)
+   {
+      move[0] = q_at - p_at;
+      move[1] = q_to - p_to;
+      return true;
+   }
+   if (shown * was <= 0.0)
+      return false;
+   step  = (q_to - q_at) / was;
+   ratio = step * shown / wide;
+   if (ratio < 1.0 / UPSCALER_IMAGE_SCALE || ratio > UPSCALER_IMAGE_SCALE)
+      return false;
+   move[0] = q_at + (p_from - q_from) * step - p_at;
+   move[1] = q_at + (p_till - q_from) * step - p_to;
+   /* how much of it was on the screen */
+   low     = p_at + move[0] > q_at ? p_at + move[0] : q_at;
+   high    = p_to + move[1] < q_to ? p_to + move[1] : q_to;
+   return high - low >= UPSCALER_IMAGE_SHARED * wide * ratio;
+}
+
+/* A rectangle that shows a part of a picture, and none of its size did:
+ * where that part was. @move: how far from where they are its left and
+ * right, then its top and bottom were. */
+static const upscaler_prim_t *upscaler_match_image(const rdp_upscaler_t *u,
+      const upscaler_prim_t *p, upscaler_trail_t *trail, double *move)
+{
+   const upscaler_prim_t *best = NULL;
+   double best_cost            = 0.0;
+   float found_x               = 0.0f;
+   float found_y               = 0.0f;
+   unsigned looked;
+   uint32_t index = p->texels
+      ? upscaler_table_find(&u->prev_texels, upscaler_texels_key(0, p->texels)) : 0;
+   for (looked = 0; index && looked < UPSCALER_ALIKE; looked++)
+   {
+      const upscaler_prim_t *q = &u->prev[index - 1];
+      double m[4], mx, my, cost;
+      index = q->alike;
+      if (     !(q->flags & RDP_UPSCALER_RECT) || q->texels != p->texels || q->stayed
+            || !upscaler_image_side(p->x[0], p->x[1], p->plane[0][0], p->plane[0][1],
+                  q->x[0], q->x[1], q->plane[0][0], q->plane[0][1], &m[0])
+            || !upscaler_image_side(p->y[0], p->y[1], p->plane[1][0], p->plane[1][1],
+                  q->y[0], q->y[1], q->plane[1][0], q->plane[1][1], &m[2]))
+         continue;
+      mx = (m[0] + m[1]) / 2.0;
+      my = (m[2] + m[3]) / 2.0;
+      if (mx * mx + my * my > UPSCALER_FARTHEST * UPSCALER_FARTHEST)
+         continue;
+      cost = (mx - trail->move_x) * (mx - trail->move_x)
+           + (my - trail->move_y) * (my - trail->move_y);
+      if (!best || cost < best_cost)
+      {
+         best      = q;
+         best_cost = cost;
+         found_x   = (float)mx;
+         found_y   = (float)my;
+         memcpy(move, m, sizeof(m));
+      }
+   }
+   if (best)
+   {
+      trail->move_x = found_x;
+      trail->move_y = found_y;
+   }
+   return best;
+}
+
 /* The planes that tell where each pixel of a triangle on the screen was by
  * its corners, through perspective: over w, how much of it is the first
  * corner's and the second's. What a map of the corners says is right at
@@ -1603,9 +1800,12 @@ static void upscaler_planes_out(const double (*p)[3], const double (*q)[3],
 
 static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale, bool still,
+      rdp_upscaler_vertices_fn vertices_of, void *ctx,
       rdp_upscaler_geometry_t *out)
 {
    unsigned i, j;
+   unsigned room         = 0;
+   rdp_upscaler_vertex_t *vertices;
    unsigned num_vertices = 0;
    unsigned num_draws    = 0;
    uint32_t offset       = (fb->origin - rec->addr) >> rec->size_log2;
@@ -1617,21 +1817,34 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    unsigned wide         = UPSCALER_WIDE_MISSES;
    unsigned view_moved   = 0;
    unsigned view_stayed  = 0;
+   unsigned known        = 0;
    const double still_under = u->view_moved ? 1.0 / 32.0 : 0.25;
    upscaler_trail_t trail;
+   upscaler_trail_t image_trail;
 
-   if (     !upscaler_grow((void**)&u->vertices, &u->cap_vertices,
-               rec->num_prims * 12, sizeof(*u->vertices))
-         || !upscaler_grow((void**)&u->draws, &u->cap_draws,
-               rec->num_prims, sizeof(*u->draws)))
+   if (!rec->num_prims || !upscaler_grow((void**)&u->draws, &u->cap_draws,
+            rec->num_prims, sizeof(*u->draws)))
       return;
 
+   memset(&image_trail, 0, sizeof(image_trail));
    upscaler_trail_start(u, &trail, signature);
    /* From here on nothing is drawn that depth has a say in: the
     * rectangles are what is laid over the scene, not its background */
    for (i = 0; i < rec->num_prims; i++)
-      if (rec->prims[i].flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE))
+   {
+      const unsigned flags = rec->prims[i].flags;
+      if (flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE))
          overlay = i + 1;
+      room += (flags & RDP_UPSCALER_RECT) ? 6 : (flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
+   }
+
+   if (vertices_of)
+      vertices = vertices_of(ctx, room);
+   else
+      vertices = upscaler_grow((void**)&u->vertices, &u->cap_vertices, room, sizeof(*u->vertices))
+         ? u->vertices : NULL;
+   if (!vertices)
+      return;
 
    /* A digit still in a score is not the one that came to stand beside it */
    for (i = 0; i < rec->num_prims && !still; i++)
@@ -1646,7 +1859,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    for (i = 0; i < rec->num_prims; i++)
    {
       const upscaler_prim_t *p = &rec->prims[i];
-      rdp_upscaler_vertex_t *v = &u->vertices[num_vertices];
+      rdp_upscaler_vertex_t *v = &vertices[num_vertices];
       unsigned count           = 3;
       unsigned flags           = p->flags
          & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TRANSLUCENT
@@ -1665,23 +1878,29 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          unsigned perm[3];
          const upscaler_prim_t *q = still || !p->signature ? NULL
             : upscaler_match(u, p, fb, ox, oy, UPSCALER_ORDINAL_WINDOW, &trail, perm);
-         float mx = 0.0f, my = 0.0f;
+         double move[4];
+         memset(move, 0, sizeof(move));
          /* (of the same size, by its signature: it only slides) */
          if (q && perm[0] == 0 && perm[1] == 1)
          {
-            mx = (q->x[0] - p->x[0]) * s;
-            my = (q->y[0] - p->y[0]) * s;
+            move[0] = move[1] = q->x[0] - p->x[0];
+            move[2] = move[3] = q->y[0] - p->y[0];
+            image_trail.move_x = (float)move[0];
+            image_trail.move_y = (float)move[2];
+            known++;
          }
+         else if (!still && p->signature && upscaler_match_image(u, p, &image_trail, move))
+            known++;
          for (j = 0; j < 6; j++)
          {
             v[j].x        = (p->x[corners[j][0]] - ox) * s + out->jitter_x;
             v[j].y        = (p->y[corners[j][1]] - oy) * s + out->jitter_y;
             v[j].z        = 0.0f;
-            v[j].motion_x = mx;
-            v[j].motion_y = my;
+            v[j].motion_x = (float)move[corners[j][0]] * s;
+            v[j].motion_y = (float)move[corners[j][1] + 2] * s;
+            memset(v[j].plane, 0, sizeof(v[j].plane));
             v[j].writer_low  = (float)(p->writer & 0xffffu);
             v[j].writer_high = (float)(p->writer >> 16);
-            memset(v[j].plane, 0, sizeof(v[j].plane));
          }
          count = 6;
          /* In front of the scene, on the pixels it wrote: an upscaler
@@ -1693,7 +1912,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       else
       {
          /* the outline as a fan from its first point */
-         static const unsigned char fan[12] = {
+         static const unsigned char fan[UPSCALER_FAN] = {
             0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 };
          float affine[6] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
          unsigned perm[3];
@@ -1708,6 +1927,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool texels = false;
          bool front  = false;
          bool by_corners = false;
+         bool backdrop   = false;
 
          if (!still)
          {
@@ -1818,6 +2038,24 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                }
             }
          }
+         if (q)
+            known++;
+         if (     !still && q && p->picture
+               /* (its corners a line or a column within the screen's) */
+               && upscaler_cut(p, ox + 1.0f, oy + 1.0f, (float)fb->width - 2.0f, (float)fb->height - 2.0f) == 3
+               && upscaler_cut(q, ox + 1.0f, oy + 1.0f, (float)fb->width - 2.0f, (float)fb->height - 2.0f) == 3)
+         {
+            static const unsigned own[3] = { 0, 1, 2 };
+            double now[3][3], was[3][3];
+            upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+            backdrop = upscaler_backdrop(p, q, rx, ry, now, was);
+            if (backdrop)
+            {
+               upscaler_planes_out((const double (*)[3])now, (const double (*)[3])was, own,
+                     ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
+               moved = false;
+            }
+         }
          /* (what the screen cut is told by its texels, and what is given
           * by its vertices has their planes) */
          if (     moved && !planes && !told && !((p->flags | q->flags) & UPSCALER_VERTICES)
@@ -1830,12 +2068,14 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                upscaler_planes_out((const double (*)[3])now, (const double (*)[3])was, own,
                      ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
          }
-         if (planes)
+         if (backdrop)
+            planes = false;
+         else if (planes)
             upscaler_planes_out((const double (*)[3])p->plane, (const double (*)[3])q->plane, pick,
                   ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
          else if (!by_corners)
             memset(pl, 0, sizeof(pl));
-         count = (p->flags & UPSCALER_VERTICES) ? 3 : 12;
+         count = (p->flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
          /* Where it is the pixel's writer it is what is seen there, whether
           * or not the game had it write its depth: a star, a shadow. Its own
           * then, where it was tested against the scene's; in front of the
@@ -1856,16 +2096,11 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             v[j].x        = (x - ox) * s + out->jitter_x;
             v[j].y        = (y - oy) * s + out->jitter_y;
             v[j].z        = front ? 0.0f : p->z[k];
-            v[j].motion_x = 0.0f;
-            v[j].motion_y = 0.0f;
+            v[j].motion_x = moved ? (affine[0] * x + affine[1] * y + affine[2] - x) * s : 0.0f;
+            v[j].motion_y = moved ? (affine[3] * x + affine[4] * y + affine[5] - y) * s : 0.0f;
+            memcpy(v[j].plane, pl, sizeof(pl));
             v[j].writer_low  = (float)(p->writer & 0xffffu);
             v[j].writer_high = (float)(p->writer >> 16);
-            memcpy(v[j].plane, pl, sizeof(pl));
-            if (moved)
-            {
-               v[j].motion_x = (affine[0] * x + affine[1] * y + affine[2] - x) * s;
-               v[j].motion_y = (affine[3] * x + affine[4] * y + affine[5] - y) * s;
-            }
          }
       }
 
@@ -1882,12 +2117,16 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    }
 
    if (!still)
-      u->view_moved  = view_moved > view_stayed;
+   {
+      u->view_moved = view_moved > view_stayed;
+      out->reset    = rec->num_prims >= UPSCALER_SCENE_LEAST && known * UPSCALER_SCENE_KNOWN < rec->num_prims;
+   }
    out->farthest     = UPSCALER_FARTHEST * s;
    out->image_addr   = rec->addr;
    out->image_x      = (unsigned)(offset % rec->stride) * scale;
    out->image_y      = (unsigned)(offset / rec->stride) * scale;
-   out->vertices     = u->vertices;
+   out->vertices     = vertices;
+   out->in_place     = vertices_of != NULL;
    out->draws        = u->draws;
    out->num_vertices = num_vertices;
    out->num_draws    = num_draws;
@@ -1940,10 +2179,10 @@ static void upscaler_keep(rdp_upscaler_t *u, upscaler_record_t *rec)
          break;
       if (!*slot)
          *slot = i + 1;
-      if (!(p->flags & UPSCALER_VERTICES))
+      if (!(p->flags & UPSCALER_VERTICES) && !((p->flags & RDP_UPSCALER_RECT) && p->texels))
          continue;
-      if (!(slot = upscaler_table_get(&u->prev_texels,
-               upscaler_texels_key(p->signature, p->texels))))
+      if (!(slot = upscaler_table_get(&u->prev_texels, upscaler_texels_key(
+               (p->flags & RDP_UPSCALER_RECT) ? 0 : p->signature, p->texels))))
          break;
       p->alike = *slot;
       *slot    = i + 1;
@@ -1952,6 +2191,14 @@ static void upscaler_keep(rdp_upscaler_t *u, upscaler_record_t *rec)
 
 void rdp_upscaler_resolve(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
+      rdp_upscaler_geometry_t *out)
+{
+   rdp_upscaler_resolve_into(u, fb, scale, NULL, NULL, out);
+}
+
+void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
+      const rdp_upscaler_framebuffer_t *fb, unsigned scale,
+      rdp_upscaler_vertices_fn vertices_of, void *ctx,
       rdp_upscaler_geometry_t *out)
 {
    unsigned i;
@@ -1979,7 +2226,7 @@ void rdp_upscaler_resolve(rdp_upscaler_t *u,
       bool still    = rec->serial == u->shown_serial;
       out->jitter_x = rec->jitter_x;
       out->jitter_y = rec->jitter_y;
-      upscaler_build(u, rec, fb, scale, still, out);
+      upscaler_build(u, rec, fb, scale, still, vertices_of, ctx, out);
       if (!still)
       {
          upscaler_keep(u, rec);
@@ -1989,6 +2236,6 @@ void rdp_upscaler_resolve(rdp_upscaler_t *u,
    }
 
    u->drawing       = NULL;
-   out->reset       = u->reset_pending;
+   out->reset       = u->reset_pending || out->reset;
    u->reset_pending = false;
 }

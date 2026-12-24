@@ -69,11 +69,33 @@ uint64_t rdp_upscaler_view_signature(const rdp_upscaler_view_t *view, unsigned o
 	return rdp_upscaler_hash(h, view->load_addr);
 }
 
+/* Where the tile's picture starts and how often it repeats, in the units of
+ * s and t (over w, in perspective) before the tile shifts them */
+static void upscaler_view_texture(const rdp_upscaler_view_t *view, unsigned tile, bool perspective,
+		rdp_upscaler_texture_t *texture)
+{
+	const uint32_t word = view->tile[tile & 7][1];
+	unsigned i;
+	texture->st = NULL;
+	for (i = 0; i < 2; i++)
+	{
+		/* t's shift, mask and mirror bit are 10 above s's */
+		const uint32_t bits = i ? word >> 10 : word;
+		const unsigned shift = bits & 15, mask = (bits >> 4) & 15;
+		/* a 32nd of a texel, as the RDP divides */
+		double unit = perspective ? 1.0 / 32768.0 : 65536.0;
+		unit *= shift > 10 ? 1.0 / (double)(1u << (16 - shift)) : (double)(1u << shift);
+		texture->start[i] = (double)view->tile_start[tile & 7][i] * 8.0 * unit;
+		texture->period[i] = mask ? (double)(32u << mask) * (bits & (1u << 8) ? 2.0 : 1.0) * unit : 0.0;
+	}
+}
+
 void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,
 		const rdp_static_state_t *static_state, const rdp_depth_blend_state_t *depth_blend, unsigned scale,
 		rdp_triangle_setup_t *setup, rdp_attribute_setup_t *attr)
 {
 	rdp_upscaler_triangle_t tri;
+	rdp_upscaler_texture_t texture;
 
 	if (!u || !rdp_upscaler_is_active(u))
 		return;
@@ -114,6 +136,12 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 
 	rdp_upscaler_triangle(u, &tri, rdp_upscaler_view_signature(view, op, setup->tile),
 			rdp_upscaler_view_flags(op, static_state, depth_blend, view->prim_depth), view->prim_z, scale);
+	if (op & 2)
+	{
+		upscaler_view_texture(view, setup->tile, (static_state->flags & RASTERIZATION_PERSPECTIVE_CORRECT_BIT) != 0,
+				&texture);
+		rdp_upscaler_set_texture(u, &texture);
+	}
 
 	/* (the jitter moves the edges and what is at them) */
 	setup->xh = tri.xh;
@@ -130,17 +158,18 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 }
 
 void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,
-		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr)
+		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr, bool copy_cycle)
 {
 	const uint32_t xh = (uint32_t)setup->xh >> 13, xl = (uint32_t)setup->xl >> 13;
 	const uint32_t yh = (uint32_t)setup->yh, yl = (uint32_t)setup->yl;
-	uint64_t h;
+	uint64_t h, image;
+	float window[4];
 
 	if (!u || !rdp_upscaler_is_active(u))
 		return;
 
 	/* what it shows, from which texel on, and its size: not where */
-	h = rdp_upscaler_view_signature(view, op, setup->tile);
+	h = image = rdp_upscaler_view_signature(view, op, setup->tile);
 	h = rdp_upscaler_hash(h, xl - xh);
 	h = rdp_upscaler_hash(h, yl - yh);
 	if (attr)
@@ -151,8 +180,30 @@ void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *v
 		h = rdp_upscaler_hash(h, (uint32_t)attr->dtdx);
 		h = rdp_upscaler_hash(h, (uint32_t)attr->dsde);
 		h = rdp_upscaler_hash(h, (uint32_t)attr->dtde);
+
+		/* (a flipped one has t along its lines, and s down them; in the
+		 * copy cycle the step is that of four pixels) */
+		if (op & 1)
+		{
+			window[0] = (float)attr->t;
+			window[1] = (float)attr->s;
+			window[2] = (float)attr->dtdx;
+			window[3] = (float)attr->dsde;
+		}
+		else
+		{
+			window[0] = (float)attr->s;
+			window[1] = (float)attr->t;
+			window[2] = (float)attr->dsdx;
+			window[3] = (float)attr->dtde;
+		}
+		if (copy_cycle)
+			window[2] *= 0.25f;
+		window[2] = window[0] + window[2] * (float)(xl - xh) * 0.25f;
+		window[3] = window[1] + window[3] * (float)(yl - yh) * 0.25f;
 	}
-	rdp_upscaler_rectangle(u, xh, yh, xl, yl, h ? h : 1);
+	rdp_upscaler_rectangle_image(u, (float)xh * 0.25f, (float)yh * 0.25f, (float)xl * 0.25f, (float)yl * 0.25f,
+			h ? h : 1, attr ? image : 0, attr ? window : NULL);
 }
 
 granite_image_t *rdp_upscaler_view_scanout(rdp_upscaler_t *u, rdp_vi_t *vi, granite_device_t *device,
@@ -182,8 +233,9 @@ granite_image_t *rdp_upscaler_view_scanout(rdp_upscaler_t *u, rdp_vi_t *vi, gran
 	}
 
 	*frame = RDP_UPSCALER_FRAME_NEW;
-	rdp_upscaler_resolve(u, &fb, scale, &geometry);
+	/* (its vertices are written where the pass's draws read them) */
 	cb = granite_device_request_command_buffer(device, GRANITE_QUEUE_GRAPHICS);
+	rdp_upscaler_resolve_into(u, &fb, scale, cb ? rdp_upscaler_pass_vertices : NULL, cb, &geometry);
 	/* (out of memory: a frame without targets) */
 	if (cb)
 	{

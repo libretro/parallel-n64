@@ -52,7 +52,7 @@ static void VKAPI_CALL destroy_any(VkDevice d, uint64_t handle, const VkAllocati
 	unmade++;
 }
 
-#define MAX_IMAGES 16
+#define MAX_IMAGES 64
 static unsigned num_images, images_destroyed;
 static VkImageCreateInfo image_infos[MAX_IMAGES];
 static VkImage image_handles[MAX_IMAGES];
@@ -395,10 +395,16 @@ static void VKAPI_CALL cmd_ignore_range(VkCommandBuffer cmd, uint32_t first, uin
 	(void)cmd; (void)first; (void)count; (void)data;
 }
 
+static unsigned vertex_binds;
+static VkBuffer bound_vertices;
+static VkDeviceSize bound_offset;
 static void VKAPI_CALL cmd_bind_vertex(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers,
 		const VkDeviceSize *offsets)
 {
-	(void)cmd; (void)first; (void)count; (void)buffers; (void)offsets;
+	(void)cmd; (void)first; (void)count;
+	vertex_binds++;
+	bound_vertices = buffers[0];
+	bound_offset = offsets[0];
 }
 
 static uint8_t constants[64];
@@ -685,6 +691,27 @@ static void test_motion_pass(void)
 	CHECK(constant(16) == 0.25f + 320.0f && constant(20) == -0.375f + 240.0f && constant(24) == 0.75f,
 			"the jittered centre and the far plane");
 	drop(&targets);
+
+	/* ---- written where the pass reads them: bound, not copied ---- */
+	{
+		rdp_upscaler_vertex_t *room = rdp_upscaler_pass_vertices(cb, 9);
+		const unsigned binds = vertex_binds;
+		CHECK(room != NULL, "there is room for the vertices");
+		if (!room)
+			return;
+		vertices[4].z = 0.625f;
+		memcpy(room, vertices, sizeof(vertices));
+		geometry.vertices = room;
+		geometry.in_place = true;
+		num_draws = 0;
+		rdp_upscaler_motion_pass(&dev, cb, &geometry, 640, 480, &targets);
+		CHECK(num_draws == 3 && vertex_binds > binds
+				&& bound_vertices == ((const granite_buffer_t*)cb->vbo_block.handle)->buffer
+				&& cb->vbo_block.mapped + bound_offset == (const uint8_t*)room, "drawn from where they were written");
+		CHECK(times_in_memory(vertices, sizeof(vertices)) == 1, "and not copied");
+		geometry.in_place = false;
+		drop(&targets);
+	}
 
 	/* ---- nothing to draw: the targets are still cleared ---- */
 	geometry.num_vertices = 0;

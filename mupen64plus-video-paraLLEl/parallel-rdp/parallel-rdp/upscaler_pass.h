@@ -59,6 +59,10 @@ granite_program_t *rdp_upscaler_color_program(granite_device_t *device);
 void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_command_buffer_t *cb,
 		rdp_known_pipeline_fn add, void *ctx);
 
+/* An rdp_upscaler_vertices_fn: @cb, the command buffer the motion pass is
+ * recorded into next, gives the memory its draws read their vertices from */
+rdp_upscaler_vertex_t *rdp_upscaler_pass_vertices(void *cb, unsigned count);
+
 /* Draws @geometry's motion vectors and depth into new images of
  * @width x @height, recorded into @cb, and fills @targets, which holds
  * nothing. Without memory for the images it is left with none. */

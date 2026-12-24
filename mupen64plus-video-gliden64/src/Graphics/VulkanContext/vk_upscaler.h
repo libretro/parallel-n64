@@ -37,6 +37,12 @@ typedef struct gliden64_upscaler_view
    float scale;
    /* GL's: 0 none, 1 front, 2 back, 3 both */
    int cull;
+   /* Triangles with a texture: the vertices' s and t to texels, where in
+    * those its picture starts, and after how many it repeats, or 0 */
+   bool textured;
+   float texel_scale[2];
+   float texel_start[2];
+   float texel_period[2];
 } gliden64_upscaler_view;
 
 /* Triangles about to be drawn, as the game has them (what the GPU is given
@@ -49,9 +55,10 @@ void gliden64_upscaler_triangles(const struct SPVertex *vertices, unsigned num_v
       float *jitter);
 /* A rectangle about to be drawn, by its vertices in clip space, moved here
  * by the frame's jitter when @jittered. @signature: of what it is drawn
- * with; what it shows of its textures, and its size, are added to it. */
+ * with; what it shows of its textures, and its size, are added to it.
+ * @textured: a texture is part of that. */
 void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
-      const gliden64_upscaler_view *view, uint64_t signature, bool jittered);
+      const gliden64_upscaler_view *view, uint64_t signature, bool textured, bool jittered);
 
 /* The framebuffer the frame presented next shows: the color image at
  * @address, of @width x @height native pixels, drawn at @scale; its

@@ -94,6 +94,7 @@ static int count_of(const char *_s)
 
 Config gliden64Config;
 gDPInfo gDP;
+gSPInfo gSP;
 N64Regs REG;
 gli_window g_window;
 gli_combiner_info gli_cmb;
@@ -321,8 +322,9 @@ void gliden64_upscaler_triangles(const struct SPVertex *_v, unsigned _n, const u
 static const vkr_rect_vertex *upRect;
 static bool upRectJittered;
 void gliden64_upscaler_rect(vkr_rect_vertex *_v, unsigned _n, const gliden64_upscaler_view *_view,
-	uint64_t _sig, bool _jittered)
+	uint64_t _sig, bool _textured, bool _jittered)
 {
+	(void)_textured;
 	(void)_sig;
 	upRectJittered = _jittered;
 	upRect = _v;

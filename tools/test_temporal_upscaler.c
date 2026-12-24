@@ -1373,8 +1373,86 @@ static void test_slow(void)
    rdp_upscaler_free(u);
 }
 
+/* A sky in perspective over the screen, on corners that stay (as the RDP
+ * gets it, or @given: by its vertices), its picture starting 3 texels less
+ * on each frame, over the 32 it repeats after. A texel is 4 pixels at the
+ * top of the screen. */
+static void test_sky(bool given)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   double mx, my;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 3; frame++)
+   {
+      rdp_upscaler_texture_t texture;
+      static const float st[6] = { 0.0f, 0.0f, 160.0f, 0.0f, 0.0f, 120.0f };
+      memset(&texture, 0, sizeof(texture));
+      texture.start[0]  = (double)((38 - frame * 3) % 32);
+      texture.period[0] = texture.period[1] = 32.0;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      if (given)
+      {
+         /* w is 1 at the top corners and 2 at the lower: half as large */
+         static const float xyz[9] = { 0.0f, 0.0f, 1.0f, 640.0f, 0.0f, 1.0f, 0.0f, 480.0f, 1.0f };
+         static const double planes[9] = {
+            0.0, 1.0 / 640.0, 0.0, 0.0, 0.0, 0.5 / 480.0, 1.0, 0.0, -0.5 / 480.0 };
+         texture.st = st;
+         rdp_upscaler_triangle_vertices(u, xyz, planes, sig(80), (uint32_t)frame + 1, 0);
+      }
+      else
+      {
+         rdp_upscaler_triangle_t t;
+         make_triangle(&t, 0, 0, 640, 0, 0, 480);
+         t.xm         = 640 * 32768;
+         t.attr[4]    = 0;
+         t.attr_dx[4] = 1 << 14;
+         t.attr[6]    = 1 << 16;
+         t.attr_de[6] = -(1 << 16) / 960;
+         t.attr_de[5] = 1 << 14;
+         rdp_upscaler_triangle(u, &t, sig(80), RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE, 0, SCALE);
+      }
+      rdp_upscaler_set_texture(u, &texture);
+      rdp_upscaler_set_writer(u, 0);
+      scanout(u, FB, &g);
+   }
+   CHECK(g.num_vertices && plane_motion_at(&g.vertices[0], 160.0 * SCALE, 1.0 * SCALE, &mx, &my)
+         && near(mx, 12.0 * SCALE, 0.1) && near(my, 0.0, 0.1), given
+         ? "a sky slides within its corners, by its vertices" : "a sky slides within its corners");
+   rdp_upscaler_free(u);
+}
+
+/* Another scene, of which nothing was in the frame before */
+static void test_scene(void)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   int frame, i;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 4; frame++)
+   {
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      for (i = 0; i < 40; i++)
+      {
+         rdp_upscaler_triangle_t t;
+         make_triangle(&t, 20 + i * 5, 20 + frame, 15 + i * 5, 40 + frame, 25 + i * 5, 60 + frame);
+         rdp_upscaler_triangle(u, &t, sig(90 + (uint32_t)(frame / 2)), 0, 0, SCALE);
+      }
+      scanout(u, FB, &g);
+      if (frame)
+         CHECK(g.reset == (frame == 2), "a cut to another scene is told, and nothing else is one");
+   }
+   rdp_upscaler_free(u);
+}
+
 int main(void)
 {
+   test_sky(false);
+   test_sky(true);
+   test_scene();
    test_rectangles();
    test_overlay();
    test_mesh();

@@ -145,6 +145,8 @@ typedef struct rdp_upscaler_geometry
    uint32_t image_addr;
    unsigned image_x;
    unsigned image_y;
+   /* the vertices are where the GPU reads them, not to be read here */
+   bool in_place;
 } rdp_upscaler_geometry_t;
 
 rdp_upscaler_t *rdp_upscaler_new(void);
@@ -202,6 +204,20 @@ bool rdp_upscaler_draw_jitter(rdp_upscaler_t *u, float *jitter_x, float *jitter_
  * signature apart. */
 void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
       const double *planes, uint64_t signature, uint32_t texels, unsigned flags);
+/* What the triangle just given shows, for one that fills the screen: a sky
+ * is drawn on the same corners every frame, and moves within them. */
+typedef struct rdp_upscaler_texture
+{
+   /* s, t at each vertex of one given by its vertices; for one of the
+    * RDP's NULL: its attributes have them */
+   const float *st;
+   /* where in it the picture starts, and after how much it repeats, or 0:
+    * in the units of @st, or the RDP's of s and t over w (of s and t,
+    * without perspective) */
+   double start[2];
+   double period[2];
+} rdp_upscaler_texture_t;
+void rdp_upscaler_set_texture(rdp_upscaler_t *u, const rdp_upscaler_texture_t *texture);
 /* A triangle that is not drawn, as it faces away: it has its place in the
  * order of those drawn alike, by which each is found again */
 void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature);
@@ -211,8 +227,24 @@ void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature);
  * writer's name, it is in front of the scene. */
 void rdp_upscaler_rectangle_corners(rdp_upscaler_t *u, float x0, float y0,
       float x1, float y1, uint64_t signature);
+/* One that shows a part of a picture: @image, what those that show the same
+ * picture have in common, whatever the part and its size on the screen, or
+ * 0, and @window, the picture's coordinates at x0, y0, x1 and y1. One with
+ * no other of its @signature went where what it shows did: a sprite the
+ * camera draws near to, a strip the edge of the screen cuts. */
+void rdp_upscaler_rectangle_image(rdp_upscaler_t *u, float x0, float y0,
+      float x1, float y1, uint64_t signature, uint64_t image,
+      const float *window);
 
-/* At a scanout of @fb rendered at @scale times the native size */
+/* At a scanout of @fb rendered at @scale times the native size. The
+ * vertices are written to what @vertices_of gives for as many, once each and
+ * in order, as what the GPU reads is best written; NULL from it: there are
+ * none. Without @vertices_of they are the upscaler's own. */
+typedef rdp_upscaler_vertex_t *(*rdp_upscaler_vertices_fn)(void *ctx, unsigned count);
+void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
+      const rdp_upscaler_framebuffer_t *fb, unsigned scale,
+      rdp_upscaler_vertices_fn vertices_of, void *ctx,
+      rdp_upscaler_geometry_t *out);
 void rdp_upscaler_resolve(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
       rdp_upscaler_geometry_t *out);

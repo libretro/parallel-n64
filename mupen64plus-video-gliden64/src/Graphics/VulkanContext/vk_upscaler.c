@@ -364,7 +364,7 @@ static bool upscaler_planes(const up_vertex *v, bool screen, const gliden64_upsc
 }
 
 static void upscaler_keep(const float *xyz, const double *planes, const gliden64_upscaler_view *view,
-      uint64_t signature, uint32_t texels, unsigned flags)
+      uint64_t signature, uint32_t texels, const rdp_upscaler_texture_t *texture, unsigned flags)
 {
    if (view->cull)
    {
@@ -379,6 +379,8 @@ static void upscaler_keep(const float *xyz, const double *planes, const gliden64
       }
    }
    rdp_upscaler_triangle_vertices(up_geometry, xyz, planes, signature, texels, flags);
+   if (texture)
+      rdp_upscaler_set_texture(up_geometry, texture);
 }
 
 static uint32_t upscaler_texels(const SPVertex *a, const SPVertex *b, const SPVertex *c)
@@ -410,6 +412,8 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
    bool screen = (a->modify & 0xff) != 0;
    bool have_planes;
    uint32_t texels;
+   rdp_upscaler_texture_t texture;
+   float st[6];
 
    upscaler_vertex(a, &in[0]);
    upscaler_vertex(b, &in[1]);
@@ -418,6 +422,21 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
 
    /* (as the game gives them: they are its vertices' own) */
    texels = upscaler_texels(a, b, c);
+   if (view->textured)
+   {
+      st[0]      = a->s * view->texel_scale[0];
+      st[1]      = a->t * view->texel_scale[1];
+      st[2]      = b->s * view->texel_scale[0];
+      st[3]      = b->t * view->texel_scale[1];
+      st[4]      = c->s * view->texel_scale[0];
+      st[5]      = c->t * view->texel_scale[1];
+      texture.st = st;
+      for (i = 0; i < 2; i++)
+      {
+         texture.start[i]  = view->texel_start[i];
+         texture.period[i] = view->texel_period[i];
+      }
+   }
 
    /* cut at the near plane, where the rasterizer cuts it: a vertex behind
     * the eye is nowhere on screen */
@@ -449,14 +468,15 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
    for (i = 0; i < 3; i++)
       if (in[i].w < UP_NEAR_W)
          flags |= RDP_UPSCALER_NEAR_CUT;
-   upscaler_keep(xyz, have_planes ? planes : NULL, view, signature, texels, flags);
+   upscaler_keep(xyz, have_planes ? planes : NULL, view, signature, texels,
+         view->textured ? &texture : NULL, flags);
    if (n == 4)
    {
       float second[9];
       memcpy(&second[0], &xyz[0], 3 * sizeof(float));
       memcpy(&second[3], &xyz[6], 6 * sizeof(float));
       upscaler_keep(second, have_planes ? planes : NULL, view, signature, texels,
-            flags | RDP_UPSCALER_SECOND_HALF);
+            view->textured ? &texture : NULL, flags | RDP_UPSCALER_SECOND_HALF);
    }
 }
 
@@ -513,11 +533,13 @@ static uint32_t upscaler_part(float v, float parts)
 }
 
 void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
-      const gliden64_upscaler_view *view, uint64_t signature, bool jittered)
+      const gliden64_upscaler_view *view, uint64_t signature, bool textured, bool jittered)
 {
    unsigned i;
    float jitter_x, jitter_y;
    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+   float window[4];
+   uint64_t image = signature;
 
    if (!up_on || !up_color.valid || view->scale <= 0.0f || !num_vertices)
       return;
@@ -541,7 +563,25 @@ void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
       signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].s1, 4096.0f));
       signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].t1, 4096.0f));
    }
-   rdp_upscaler_rectangle_corners(up_geometry, x0, y0, x1, y1, signature ? signature : 1);
+   if (textured && num_vertices == 4)
+   {
+      /* the corners come left to right, then the next line; flipped, t is
+       * along the lines */
+      const vkr_rect_vertex *a = &vertices[0];
+      const vkr_rect_vertex *b = &vertices[3];
+      const bool flip          = vertices[1].s0 == a->s0 && vertices[1].t0 != a->t0;
+      const bool left          = vertices[1].x >= a->x;
+      const bool top           = vertices[2].y >= a->y;
+      image     = rdp_upscaler_hash(image, flip);
+      window[left ? 0 : 2] = flip ? a->t0 : a->s0;
+      window[left ? 2 : 0] = flip ? b->t0 : b->s0;
+      window[top ? 1 : 3]  = flip ? a->s0 : a->t0;
+      window[top ? 3 : 1]  = flip ? b->s0 : b->t0;
+   }
+   else
+      textured = false;
+   rdp_upscaler_rectangle_image(up_geometry, x0, y0, x1, y1, signature ? signature : 1,
+         textured ? image : 0, textured ? window : NULL);
 
    if (     !jittered || view->viewport[2] <= 0.0f || view->viewport[3] <= 0.0f
          || !rdp_upscaler_draw_jitter(up_geometry, &jitter_x, &jitter_y))

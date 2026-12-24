@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "rdp_upscaler_view.h"
 
@@ -51,6 +52,8 @@ static unsigned requests, submits, passes, pass_width, pass_height;
 static granite_command_buffer_t *submitted, *passed;
 static bool no_command_buffer;
 static rdp_upscaler_geometry_t pass_geometry;
+static rdp_upscaler_vertex_t pass_room[256];
+static unsigned pass_room_asked;
 
 granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 		rdp_upscaler_framebuffer_t *fb, bool *repeat)
@@ -74,11 +77,20 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 	pass_width = width;
 	pass_height = height;
 	pass_geometry = *geometry;
+	CHECK(!geometry->num_vertices || (geometry->in_place && geometry->vertices == pass_room
+			&& geometry->num_vertices == pass_room_asked), "written where the pass reads them, as many as asked for");
 	targets->motion_vectors = (granite_image_t *)(void *)&motion_storage;
 	targets->depth = (granite_image_t *)(void *)&depth_storage;
 	targets->jitter_x = geometry->jitter_x;
 	targets->jitter_y = geometry->jitter_y;
 	targets->reset = geometry->reset;
+}
+
+rdp_upscaler_vertex_t *rdp_upscaler_pass_vertices(void *cb, unsigned count)
+{
+	CHECK(cb == (void *)&cb_storage, "the vertices go in the command buffer the pass is recorded into");
+	pass_room_asked = count;
+	return count <= sizeof(pass_room) / sizeof(pass_room[0]) ? pass_room : NULL;
 }
 
 granite_command_buffer_t *granite_device_request_command_buffer(granite_device_t *d, unsigned type)
@@ -392,9 +404,12 @@ static float rectangle_motion(bool filled, bool other)
 		setup.xm = setup.xl = setup.xh + (16 << 15);
 		setup.yh = 100 * 4;
 		setup.ym = setup.yl = 116 * 4;
+		/* (a texel to a pixel) */
+		attr.s = attr.t = 0;
+		attr.dsdx = attr.dtde = 1 << 21;
 		if (frame && other)
-			attr.s += 16 << 16;
-		rdp_upscaler_view_rectangle(u, &v, filled ? 0x36 : 0x24, &setup, filled ? NULL : &attr);
+			attr.s = 32 << 21;
+		rdp_upscaler_view_rectangle(u, &v, filled ? 0x36 : 0x24, &setup, filled ? NULL : &attr, false);
 		scanout(u, &g);
 	}
 	CHECK(g.num_vertices == 6, "a rectangle is in the pass");
@@ -403,16 +418,71 @@ static float rectangle_motion(bool filled, bool other)
 	return motion;
 }
 
+/* A strip of a sprite, 32 texels by 16, 40 pixels by 20 at (100, 60), was
+ * 32 by 16 at (90, 50); @cut: the screen's left edge has since cut 8 of its
+ * texels off instead. In copy cycle its steps are of four pixels. */
+static void test_picture(bool cut, bool copy, bool flip)
+{
+	rdp_upscaler_t *u = shown();
+	rdp_upscaler_geometry_t g;
+	rdp_upscaler_view_t v;
+	unsigned frame, i;
+	fill_view(&v);
+	for (frame = 0; frame < 2; frame++)
+	{
+		rdp_triangle_setup_t setup;
+		rdp_attribute_setup_t attr;
+		const int32_t x0 = !frame ? 90 : cut ? 98 : 100, x1 = !frame ? 122 : cut ? 122 : 140;
+		const int32_t y0 = !frame ? 50 : cut ? 50 : 60, y1 = !frame ? 66 : cut ? 66 : 80;
+		const int32_t along = frame && !cut ? (1 << 21) / 5 * 4 : 1 << 21;
+		const int32_t from = frame && cut ? 8 << 21 : 0;
+		make_setup(&setup, &attr, 0);
+		setup.xh = x0 << 15;
+		setup.xm = setup.xl = x1 << 15;
+		setup.yh = y0 * 4;
+		setup.ym = setup.yl = y1 * 4;
+		attr.s = attr.t = attr.dsdx = attr.dsde = attr.dtdx = attr.dtde = 0;
+		if (flip)
+		{
+			attr.t = from;
+			attr.dtdx = along;
+			attr.dsde = along;
+		}
+		else
+		{
+			attr.s = from;
+			attr.dsdx = copy ? along * 4 : along;
+			attr.dtde = along;
+		}
+		rdp_upscaler_view_rectangle(u, &v, flip ? 0x25 : 0x24, &setup, &attr, copy);
+		scanout(u, &g);
+	}
+	CHECK(g.num_vertices == 6, "it is in the pass");
+	for (i = 0; i < g.num_vertices; i++)
+	{
+		const bool right = g.vertices[i].x > g.vertices[0].x + 1.0f, low = g.vertices[i].y > g.vertices[0].y + 1.0f;
+		const float mx = cut ? 0.0f : right ? -18.0f : -10.0f, my = cut ? 0.0f : low ? -14.0f : -10.0f;
+		CHECK(fabs(g.vertices[i].motion_x - mx * SCALE) < 0.01 && fabs(g.vertices[i].motion_y - my * SCALE) < 0.01,
+				"each corner was where what it shows was");
+	}
+	rdp_upscaler_free(u);
+}
+
 static void test_rectangle(void)
 {
 	rdp_upscaler_view_t v;
 	rdp_triangle_setup_t setup;
 	fill_view(&v);
 	memset(&setup, 0, sizeof(setup));
-	rdp_upscaler_view_rectangle(NULL, &v, 0x24, &setup, NULL);
+	rdp_upscaler_view_rectangle(NULL, &v, 0x24, &setup, NULL, false);
 	CHECK(rectangle_motion(false, false) == -6.0f * SCALE, "a textured rectangle slides");
 	CHECK(rectangle_motion(true, false) == -6.0f * SCALE, "and a filled one");
 	CHECK(rectangle_motion(false, true) == 0.0f, "one that shows something else stands still");
+	test_picture(false, false, false);
+	test_picture(true, false, false);
+	test_picture(true, true, false);
+	test_picture(false, false, true);
+	test_picture(true, false, true);
 }
 
 /* ---- the scanout ---- */

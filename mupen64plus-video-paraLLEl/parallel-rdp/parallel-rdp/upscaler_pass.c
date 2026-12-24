@@ -260,6 +260,13 @@ static void end_target(granite_command_buffer_t *cb, const granite_image_t *imag
 			VK_ACCESS_SHADER_READ_BIT);
 }
 
+rdp_upscaler_vertex_t *rdp_upscaler_pass_vertices(void *cb, unsigned count)
+{
+	return (rdp_upscaler_vertex_t*)granite_cb_allocate_vertex_data((granite_command_buffer_t*)cb, 0,
+			(VkDeviceSize)count * sizeof(rdp_upscaler_vertex_t), sizeof(rdp_upscaler_vertex_t),
+			VK_VERTEX_INPUT_RATE_VERTEX);
+}
+
 void rdp_upscaler_motion_pass(granite_device_t *device, granite_command_buffer_t *cb,
 		const rdp_upscaler_geometry_t *geometry, unsigned width, unsigned height,
 		rdp_upscaler_targets_t *targets)
@@ -298,13 +305,20 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 
 	if (geometry->num_vertices)
 	{
-		void *vertices;
 		float inv_resolution[2];
 		float planes[3];
 
-		vertices = granite_cb_allocate_vertex_data(cb, 0, geometry->num_vertices * sizeof(rdp_upscaler_vertex_t),
-				sizeof(rdp_upscaler_vertex_t), VK_VERTEX_INPUT_RATE_VERTEX);
-		memcpy(vertices, geometry->vertices, geometry->num_vertices * sizeof(rdp_upscaler_vertex_t));
+		if (geometry->in_place)
+			/* (what was bound before the render pass is not in it) */
+			granite_cb_set_vertex_binding(cb, 0, (const granite_buffer_t*)cb->vbo_block.handle,
+					(VkDeviceSize)((const uint8_t*)geometry->vertices - cb->vbo_block.mapped),
+					sizeof(rdp_upscaler_vertex_t), VK_VERTEX_INPUT_RATE_VERTEX);
+		else
+		{
+			void *vertices = rdp_upscaler_pass_vertices(cb, geometry->num_vertices);
+			if (vertices)
+				memcpy(vertices, geometry->vertices, geometry->num_vertices * sizeof(rdp_upscaler_vertex_t));
+		}
 		set_motion_pipeline(device, cb);
 		inv_resolution[0] = 1.0f / (float)width;
 		inv_resolution[1] = 1.0f / (float)height;

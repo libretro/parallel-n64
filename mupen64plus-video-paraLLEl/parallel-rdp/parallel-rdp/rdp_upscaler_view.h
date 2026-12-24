@@ -46,6 +46,8 @@ typedef struct rdp_upscaler_view
 	uint32_t other_modes[2];
 	uint32_t combine[2];
 	uint32_t tile[8][2];
+	/* where each tile starts, s then t, as its size command has them */
+	uint32_t tile_start[8][2];
 	/* RDRAM address of the last load (tile, block or TLUT) */
 	uint32_t load_addr;
 	/* the primitive depth, in the attributes' z units */
@@ -70,9 +72,10 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 		const rdp_static_state_t *static_state, const rdp_depth_blend_state_t *depth_blend, unsigned scale,
 		rdp_triangle_setup_t *setup, rdp_attribute_setup_t *attr);
 
-/* The same for a rectangle, which is not moved; @attr NULL for one filled */
+/* The same for a rectangle, which is not moved; @attr NULL for one filled,
+ * @copy_cycle for one drawn four pixels at a time */
 void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,
-		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr);
+		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr, bool copy_cycle);
 
 enum rdp_upscaler_frame
 {
