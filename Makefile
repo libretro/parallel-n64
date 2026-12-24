@@ -2743,7 +2743,7 @@ GLIDEN64_C89 := N64.c TxFilterStub.c GLideNHQ/TextureFilters.c GLideNHQ/TextureF
 	uCodes/F3DEX095.c uCodes/F3DZEX2.c uCodes/F3DPD.c uCodes/F3DTEXA.c uCodes/F3DGOLDEN.c uCodes/S2DEX2.c uCodes/F3DBETA.c uCodes/F3DAM.c uCodes/F3DEX.c uCodes/F3DSETA.c uCodes/F3DDKR.c uCodes/F3DEX2CBFD.c uCodes/F3D.c \
 	Graphics/VulkanContext/vk_spirv.c Graphics/VulkanContext/vk_shaders.c \
 	Graphics/D3DContext/spv_parse.c Graphics/D3DContext/spv_dxbc.c Graphics/D3DContext/dx_container.c Graphics/D3DContext/dx_quads.c \
-	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c Graphics/D3DContext/spv_sm3.c \
+	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c Graphics/D3DContext/spv_sm3.c Graphics/Deko3dContext/spv_maxwell.c \
 	Graphics/VulkanContext/vk_renderer.c Graphics/VulkanContext/vk_device.c Graphics/VulkanContext/vk_upscaler.c
 check_gliden64_c89:
 	@if grep -rn "pragma GCC diagnostic" $(VIDEODIR_GLIDEN64)/src --include=*.h --include=*.c --exclude-dir=inc; then echo "no diagnostic pragmas: they turn this check off"; exit 1; fi
