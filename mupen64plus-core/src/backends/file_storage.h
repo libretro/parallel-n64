@@ -37,6 +37,12 @@ struct file_storage
 int open_file_storage(struct file_storage* storage, size_t size, const char* filename);
 int open_rom_file_storage(struct file_storage* storage, const char* filename);
 void close_file_storage(struct file_storage* storage);
+/* A file open once for all that name it: they are lent one storage, and the
+ * last to close it closes the file. With size 0 the storage is as large as
+ * the file, and there is none if it cannot be read: *storage is then NULL and
+ * filename still the caller's. Otherwise takes ownership of filename. */
+int open_shared_file_storage(struct file_storage** storage, size_t size, const char* filename);
+void close_shared_file_storage(struct file_storage* storage);
 /* Writes what g_ifile_storage_deferred has yet to write. Closing does too. */
 void file_storage_flush(void);
 

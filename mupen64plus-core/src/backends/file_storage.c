@@ -22,6 +22,7 @@
 #include "file_storage.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "api/callbacks.h"
 #include "api/m64p_types.h"
@@ -39,6 +40,13 @@ static struct
     size_t end;
     int fresh; /* saved to since the last try: a failed write waits for more */
 } s_pending;
+
+/* The files lent: a ROM and a RAM for each of four Transfer Paks */
+static struct shared_file_storage
+{
+    struct file_storage storage;
+    unsigned int users;
+} s_shared[8];
 
 static file_status_t file_storage_write(struct file_storage* fstorage, size_t start, size_t size)
 {
@@ -132,6 +140,60 @@ void close_file_storage(struct file_storage* fstorage)
     {
         free((void*)fstorage->filename);
         fstorage->filename = NULL;
+    }
+}
+
+
+int open_shared_file_storage(struct file_storage** storage, size_t size, const char* filename)
+{
+    struct shared_file_storage* unused = NULL;
+    size_t i;
+    int err;
+
+    *storage = NULL;
+    for (i = 0; i < sizeof(s_shared) / sizeof(s_shared[0]); ++i) {
+        struct shared_file_storage* shared = &s_shared[i];
+
+        if (shared->users == 0) {
+            if (unused == NULL)
+                unused = shared;
+        }
+        else if ((size == 0 || shared->storage.size == size)
+                && strcmp(shared->storage.filename, filename) == 0) {
+            free((void*)filename);
+            ++shared->users;
+            *storage = &shared->storage;
+            return file_ok;
+        }
+    }
+
+    if (unused == NULL)
+        return file_open_error;
+
+    if (size == 0) {
+        err = open_rom_file_storage(&unused->storage, filename);
+        if (err != file_ok)
+            return err;
+    }
+    else {
+        err = open_file_storage(&unused->storage, size, filename);
+    }
+
+    unused->users = 1;
+    *storage = &unused->storage;
+    return err;
+}
+
+void close_shared_file_storage(struct file_storage* storage)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(s_shared) / sizeof(s_shared[0]); ++i) {
+        if (storage == &s_shared[i].storage && s_shared[i].users != 0) {
+            if (--s_shared[i].users == 0)
+                close_file_storage(storage);
+            return;
+        }
     }
 }
 

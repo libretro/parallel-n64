@@ -606,8 +606,9 @@ static void close_dd_disk(struct dd_disk* disk)
 struct gb_cart_data
 {
     int control_id;
-    struct file_storage rom_fstorage;
-    struct file_storage ram_fstorage;
+    /* lent: ports with the same cart have one copy of it, and one save */
+    struct file_storage* rom_fstorage;
+    struct file_storage* ram_fstorage;
     void* gbcam_backend;
     const struct video_capture_backend_interface* igbcam_backend;
 };
@@ -629,17 +630,17 @@ static void init_gb_rom(void* opaque, void** storage, const struct storage_backe
     }
 
     /* Open ROM file */
-    if (open_rom_file_storage(&data->rom_fstorage, rom_filename) != file_ok) {
+    if (open_shared_file_storage(&data->rom_fstorage, 0, rom_filename) != file_ok) {
         log_cb(RETRO_LOG_ERROR, "Failed to load ROM file: %s\n", rom_filename);
         goto no_cart;
     }
 
     log_cb(RETRO_LOG_INFO, "GB Loader ROM: %s - %zu\n",
-            data->rom_fstorage.filename,
-            data->rom_fstorage.size);
+            data->rom_fstorage->filename,
+            data->rom_fstorage->size);
 
     /* init GB ROM storage */
-    *storage = &data->rom_fstorage;
+    *storage = data->rom_fstorage;
     *istorage = &g_ifile_storage_ro;
     return;
 
@@ -653,9 +654,8 @@ static void release_gb_rom(void* opaque)
 {
     struct gb_cart_data* data = (struct gb_cart_data*)opaque;
 
-    close_file_storage(&data->rom_fstorage);
-
-    memset(&data->rom_fstorage, 0, sizeof(data->rom_fstorage));
+    close_shared_file_storage(data->rom_fstorage);
+    data->rom_fstorage = NULL;
 }
 
 static void init_gb_ram(void* opaque, size_t ram_size, void** storage, const struct storage_backend_interface** istorage)
@@ -672,14 +672,20 @@ static void init_gb_ram(void* opaque, size_t ram_size, void** storage, const str
      */
     if (ram_filename == NULL || strlen(ram_filename) == 0) {
         free(ram_filename);
-        ram_filename = get_gb_ram_path(namefrompath(data->rom_fstorage.filename), data->control_id+1);
+        ram_filename = get_gb_ram_path(namefrompath(data->rom_fstorage->filename), data->control_id+1);
         if (ram_filename == NULL)
             ram_filename = strdup("");
     }
 
     /* Open RAM file
      * if file doesn't exists provide default content */
-    int err = open_file_storage(&data->ram_fstorage, ram_size, ram_filename);
+    int err = open_shared_file_storage(&data->ram_fstorage, ram_size, ram_filename);
+    if (data->ram_fstorage == NULL) {
+        free(ram_filename);
+        *storage = NULL;
+        *istorage = NULL;
+        return;
+    }
     if (err == file_open_error) {
         log_cb(RETRO_LOG_INFO, "Providing default RAM content\n");
     }
@@ -688,11 +694,11 @@ static void init_gb_ram(void* opaque, size_t ram_size, void** storage, const str
     }
 
     log_cb(RETRO_LOG_INFO, "GB Loader RAM: %s - %zu\n",
-            data->ram_fstorage.filename,
-            data->ram_fstorage.size);
+            data->ram_fstorage->filename,
+            data->ram_fstorage->size);
 
     /* init GB RAM storage */
-    *storage = &data->ram_fstorage;
+    *storage = data->ram_fstorage;
     *istorage = &g_ifile_storage_deferred;
 }
 
@@ -700,9 +706,8 @@ static void release_gb_ram(void* opaque)
 {
     struct gb_cart_data* data = (struct gb_cart_data*)opaque;
 
-    close_file_storage(&data->ram_fstorage);
-
-    memset(&data->ram_fstorage, 0, sizeof(data->ram_fstorage));
+    close_shared_file_storage(data->ram_fstorage);
+    data->ram_fstorage = NULL;
 }
 
 static struct dd_disk dd_disk;
