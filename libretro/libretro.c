@@ -2892,6 +2892,12 @@ void update_variables(bool startup)
       }
       else
          r4300_emumode = 2; /* default: dynamic recompiler */
+#ifndef DYNAREC
+      /* None is built in: a value kept from a build that had one, or no
+       * value at all, is the cached interpreter */
+      if (r4300_emumode > 1)
+         r4300_emumode = 1;
+#endif
    }
    /* NOTE: the CPU core / JIT backend is applied at startup only. Changing it in
     * the Quick Menu while content is running must NOT switch dynarecs on the fly

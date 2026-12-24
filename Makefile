@@ -561,10 +561,10 @@ else ifeq ($(platform), emscripten)
    WITH_DYNAREC =
    CC = emcc
    CXX = em++
+   AR = emar
    HAVE_NEON = 0
    PLATFORM_EXT := unix
    STATIC_LINKING = 1
-   SOURCES_C += $(CORE_DIR)/src/device/r4300/empty_dynarec.c
 
 # PlayStation Vita
 else ifneq (,$(findstring vita,$(platform)))
@@ -586,7 +586,6 @@ else ifneq (,$(findstring vita,$(platform)))
    CFLAGS += -DVITA -lm
    VITA = 1
    HAVE_PARALLEL=0
-   SOURCES_C += $(CORE_DIR)/src/device/r4300/empty_dynarec.c
 
    PLATFORM_EXT := unix
    STATIC_LINKING=1
@@ -611,7 +610,6 @@ else ifneq (,$(findstring windows_msvc2017,$(platform)))
 	endif
 
     WITH_DYNAREC :=
-    SOURCES_C += $(CORE_DIR)/src/device/r4300/empty_dynarec.c
 
 	CFLAGS += $(MSVC2017CompileFlags)
 	CXXFLAGS += $(MSVC2017CompileFlags)
@@ -1147,7 +1145,7 @@ ASFLAGS     := $(ASFLAGS) $(CFLAGS) $(CPUFLAGS)
 OBJECTS     += $(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o) $(SOURCES_ASM:.S=.o)
 OBJECTS     += $(SOURCES_NASM:.asm=.o)
 CXXFLAGS    += $(CPUOPTS) $(COREFLAGS) $(INCFLAGS) $(INCFLAGS_PLATFORM) $(fpic) $(PLATCFLAGS) $(CPUFLAGS) $(GLFLAGS) $(DYNAFLAGS)
-CFLAGS      += -fcommon $(CPUOPTS) $(COREFLAGS) $(INCFLAGS) $(INCFLAGS_PLATFORM) $(fpic) $(PLATCFLAGS) $(CPUFLAGS) $(GLFLAGS) $(DYNAFLAGS)
+CFLAGS      += $(CPUOPTS) $(COREFLAGS) $(INCFLAGS) $(INCFLAGS_PLATFORM) $(fpic) $(PLATCFLAGS) $(CPUFLAGS) $(GLFLAGS) $(DYNAFLAGS)
 
 ifeq ($(findstring Haiku,$(UNAME)),)
 ifeq (,$(findstring msvc,$(platform)))
