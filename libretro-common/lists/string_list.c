@@ -148,7 +148,9 @@ bool string_list_initialize(struct string_list *list)
       calloc(32, sizeof(*elems));
    if (!elems)
    {
-      string_list_deinitialize(list);
+      list->elems = NULL;
+      list->size  = 0;
+      list->cap   = 0;
       return false;
    }
 
@@ -186,125 +188,75 @@ bool string_list_append(struct string_list *list, const char *elem,
    return true;
 }
 
-bool string_list_append_n(struct string_list *list, const char *elem,
-      size_t len, union string_list_elem_attr attr)
+char *string_list_append_alloc(struct string_list *list, size_t len,
+      union string_list_elem_attr attr)
 {
-   char *data_dup = NULL;
+   char *data;
 
+   if (!list || len == SIZE_MAX)
+      return NULL;
    if (list->size >= list->cap)
    {
       if (list->cap > SIZE_MAX / 2)
-         return false;
+         return NULL;
       if (!string_list_capacity(list,
                (list->cap > 0) ? (list->cap * 2) : 32))
-         return false;
+         return NULL;
    }
 
-   /* len + 1 wraps to 0 at SIZE_MAX; the memcpy below would then run
-    * len bytes into a zero-byte allocation.  Not reachable from a real
-    * string, but this is a public entry point taking any size_t. */
-   if (len == SIZE_MAX)
-      return false;
-   data_dup = (char*)malloc(len + 1);
-   if (!data_dup)
-      return false;
-   memcpy(data_dup, elem, len);
-   data_dup[len] = '\0';
-
-   list->elems[list->size].data     = data_dup;
+   data = (char*)malloc(len + 1);
+   if (!data)
+      return NULL;
+   data[0] = data[len] = '\0';
+   list->elems[list->size].data     = data;
    list->elems[list->size].attr     = attr;
-   /* Slot is not pre-zeroed (see string_list_capacity); userdata must
-    * be NULL so string_list_free() does not free garbage. */
    list->elems[list->size].userdata = NULL;
    list->size++;
+   return data;
+}
+
+bool string_list_append_n(struct string_list *list, const char *elem,
+      size_t len, union string_list_elem_attr attr)
+{
+   char *data = string_list_append_alloc(list, len, attr);
+   if (!data)
+      return false;
+   memcpy(data, elem, len);
    return true;
 }
 
 void string_list_join_concat(char *s, size_t len,
       const struct string_list *list, const char *delim)
 {
-   size_t _len = strlen(s);
-
-   /* If @s is already 'full', nothing
-    * further can be added
-    * > This condition will also be triggered
-    *   if @s is not NULL-terminated,
-    *   in which case any attempt to increment
-    *   @s or decrement @len would lead to
-    *   undefined behaviour */
-   if (_len < len)
+   size_t i, used;
+   if (!len || !list->size)
+      return;
+   used = strlen(s);
+   if (used >= len - 1)
+      return;
+   for (i = 0; i < list->size; i++)
    {
-      size_t i;
-      size_t dlen = strlen(delim);
-
-      for (i = 0; i < list->size; i++)
+      size_t n;
+      /* strlcpy reports the full source length. Stop at an exact
+       * fit or truncation before advancing the destination. */
+      if (i)
       {
-         /* strlcpy() reports the length it was handed rather than the
-          * length it wrote, so an append that truncates would carry
-          * _len past len and leave every later len - _len wrapping to
-          * a very large size_t with s + _len already past the end.
-          * Fill what is left and stop instead. */
-         size_t elen = strlen(list->elems[i].data);
-
-         if (_len + elen >= len)
-         {
-            strlcpy(s + _len, list->elems[i].data, len - _len);
+         n = strlcpy(s + used, delim, len - used);
+         if (n >= len - used - 1)
             break;
-         }
-
-         _len += strlcpy(s + _len, list->elems[i].data, len - _len);
-
-         if ((i + 1) < list->size)
-         {
-            if (_len + dlen >= len)
-            {
-               strlcpy(s + _len, delim, len - _len);
-               break;
-            }
-
-            _len += strlcpy(s + _len, delim, len - _len);
-         }
+         used += n;
       }
+      n = strlcpy(s + used, list->elems[i].data, len - used);
+      if (n >= len - used - 1)
+         break;
+      used += n;
    }
 }
 
 void string_list_join_concat_special(char *s, size_t len,
       const struct string_list *list, const char *delim)
 {
-   size_t _len = strlen(s);
-
-   /* As in string_list_join_concat() above: @s already being full
-    * leaves nothing to add, and an append is made only once it is
-    * known to fit. */
-   if (_len < len)
-   {
-      size_t i;
-      size_t dlen = strlen(delim);
-
-      for (i = 0; i < list->size; i++)
-      {
-         size_t elen = strlen(list->elems[i].data);
-
-         if (_len + elen >= len)
-         {
-            strlcpy(s + _len, list->elems[i].data, len - _len);
-            break;
-         }
-
-         _len += strlcpy(s + _len, list->elems[i].data, len - _len);
-
-         if ((i + 1) < list->size)
-         {
-            if (_len + dlen >= len)
-            {
-               strlcpy(s + _len, delim, len - _len);
-               break;
-            }
-
-            _len += strlcpy(s + _len, delim, len - _len);
-         }
-      }
-   }
+   string_list_join_concat(s, len, list, delim);
 }
 
 /**
@@ -312,7 +264,19 @@ void string_list_join_concat_special(char *s, size_t len,
  * Treats any character in @delim as a separator (same as strtok).
  * Returns the number of non-empty tokens.
  */
-static size_t string_count_tokens(const char *str, const char *delim)
+/* @delim as a table: is_delim[c] set for each of its octets, so a
+ * split asks once per character with a load, not a strchr() call */
+static void string_delim_table(unsigned char *is_delim, const char *delim)
+{
+   memset(is_delim, 0, 256);
+   while (*delim)
+      is_delim[(unsigned char)*delim++] = 1;
+}
+
+/* Tokens of @str between runs of @is_delim characters; its length into
+ * @len when not NULL */
+static size_t string_count_tokens_table(const char *str,
+      const unsigned char *is_delim, size_t *len)
 {
    size_t count   = 0;
    bool   in_tok  = false;
@@ -320,7 +284,7 @@ static size_t string_count_tokens(const char *str, const char *delim)
 
    for (; *p != '\0'; p++)
    {
-      if (strchr(delim, (unsigned char)*p))
+      if (is_delim[(unsigned char)*p])
          in_tok = false;
       else if (!in_tok)
       {
@@ -329,7 +293,16 @@ static size_t string_count_tokens(const char *str, const char *delim)
       }
    }
 
+   if (len)
+      *len = (size_t)(p - str);
    return count;
+}
+
+static size_t string_count_tokens(const char *str, const char *delim)
+{
+   unsigned char is_delim[256];
+   string_delim_table(is_delim, delim);
+   return string_count_tokens_table(str, is_delim, NULL);
 }
 
 struct string_list *string_split(const char *str, const char *delim)
@@ -365,39 +338,50 @@ error:
    return NULL;
 }
 
+struct string_list *string_list_new_packed(size_t count, size_t bytes,
+      char **storage)
+{
+   struct string_list *list;
+   size_t head;
+   if (!storage || count > (SIZE_MAX - sizeof(*list)) / sizeof(*list->elems))
+      return NULL;
+   head = sizeof(*list) + count * sizeof(*list->elems);
+   if (bytes > SIZE_MAX - head)
+      return NULL;
+   if (!(list = (struct string_list*)malloc(head + bytes)))
+      return NULL;
+   list->size  = count;
+   list->cap   = 0;
+   list->elems = count ? (struct string_list_elem*)(list + 1) : NULL;
+   *storage    = (char*)list + head;
+   return list;
+}
+
 struct string_list *string_split_packed(const char *str, const char *delim)
 {
-   size_t i, n, slen, head;
+   size_t i, n, slen;
    char *out;
    const char *p;
    struct string_list *list;
+   unsigned char is_delim[256];
 
    if (!str || !delim)
       return NULL;
 
-   n    = string_count_tokens(str, delim);
-   slen = strlen(str);
-   head = sizeof(*list) + n * sizeof(struct string_list_elem);
-   if (n > (SIZE_MAX - sizeof(*list)) / sizeof(struct string_list_elem)
-         || slen >= SIZE_MAX - head)
+   string_delim_table(is_delim, delim);
+   n    = string_count_tokens_table(str, is_delim, &slen);
+   if (!(list = string_list_new_packed(n, slen + 1, &out)))
       return NULL;
-   if (!(list = (struct string_list*)malloc(head + slen + 1)))
-      return NULL;
-
-   list->size  = n;
-   list->cap   = 0;
-   list->elems = n ? (struct string_list_elem*)(list + 1) : NULL;
-   out         = (char*)list + head;
    p           = str;
 
    for (i = 0; i < n; i++)
    {
       const char *tok;
 
-      while (*p && strchr(delim, *p))
+      while (*p && is_delim[(unsigned char)*p])
          p++;
       tok = p;
-      while (*p && !strchr(delim, *p))
+      while (*p && !is_delim[(unsigned char)*p])
          p++;
 
       memcpy(out, tok, (size_t)(p - tok));
@@ -484,9 +468,16 @@ int string_list_find_elem(const struct string_list *list, const char *elem)
       {
          const unsigned char *p1 = (const unsigned char*)list->elems[i].data;
          const unsigned char *p2 = (const unsigned char*)elem;
-         while ((*p1 | 32) == (*p2 | 32) || (*p1 == *p2))
+         for (;;)
          {
-            if (*p1 == '\0')
+            unsigned c1 = *p1, c2 = *p2;
+            if (c1 != c2)
+            {
+               unsigned lower = c1 | 32;
+               if ((c1 ^ c2) != 32 || lower < 'a' || lower > 'z')
+                  break;
+            }
+            else if (!c1)
                return (int)(i + 1);
             p1++;
             p2++;

@@ -24,33 +24,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <streams/memory_stream.h>
-
-struct memstream
-{
-   uint64_t size;
-   uint64_t ptr;
-   uint64_t max_ptr;
-   uint8_t *buf;
-   unsigned writing;
-};
-
+#include "memory_stream_internal.h"
 
 memstream_t *memstream_open(uint8_t *buf, uint64_t size, unsigned writing)
 {
    memstream_t *stream;
 
-   stream = (memstream_t*)malloc(sizeof(*stream));
-
-   if (!stream)
+   if (!memstream_buffer_valid(buf, size))
       return NULL;
 
-   stream->ptr       = 0;
-   stream->max_ptr   = 0;
-   stream->writing   = writing;
-   stream->buf       = buf;
-   stream->size      = size;
-
+   stream = (memstream_t*)malloc(sizeof(*stream));
+   memstream_bind(stream, buf, size, writing);
    return stream;
 }
 
@@ -67,6 +51,18 @@ uint64_t memstream_get_ptr(memstream_t *stream)
    return stream->ptr;
 }
 
+int64_t memstream_view(memstream_t *stream, uint64_t len,
+      const uint8_t **ptr)
+{
+   return memstream_view_internal(stream, len, ptr);
+}
+
+void memstream_set_buffer(memstream_t *stream, uint8_t *buf, uint64_t size,
+      unsigned writing)
+{
+   memstream_bind(stream, buf, size, writing);
+}
+
 uint64_t memstream_get_size(memstream_t *stream)
 {
    return stream->size;
@@ -74,19 +70,23 @@ uint64_t memstream_get_size(memstream_t *stream)
 
 uint64_t memstream_read(memstream_t *stream, void *data, uint64_t bytes)
 {
-   uint64_t avail = 0;
+   uint64_t pos, avail;
 
    if (!stream)
       return 0;
-
-   avail               = stream->size - stream->ptr;
+   pos   = stream->ptr;
+   avail = stream->size - pos;
    if (bytes > avail)
-      bytes            = avail;
+      bytes = avail;
 
-   memcpy(data, stream->buf + stream->ptr, (size_t)bytes);
-   stream->ptr        += bytes;
-   if (stream->ptr > stream->max_ptr)
-      stream->max_ptr  = stream->ptr;
+   stream->ptr = pos + bytes;
+   stream->max_ptr = stream->ptr > stream->max_ptr
+         ? stream->ptr : stream->max_ptr;
+   /* Use the library copy for larger memory transfers. */
+   if (bytes > 64)
+      memcpy(data, stream->buf + pos, (size_t)bytes);
+   else if (bytes)
+      stream_copy_resident((uint8_t*)data, stream->buf + pos, (size_t)bytes);
    return bytes;
 }
 
@@ -96,88 +96,95 @@ int64_t memstream_read_at(memstream_t *stream, void *data, uint64_t bytes,
    uint64_t avail;
    if (!stream || offset < 0)
       return -1;
-   if ((uint64_t)offset >= stream->size)
+   if ((uint64_t)offset >= stream->size || !bytes)
       return 0;
    avail = stream->size - (uint64_t)offset;
    if (bytes > avail)
       bytes = avail;
-   memcpy(data, stream->buf + offset, (size_t)bytes);
+   if (bytes > 128)
+      memcpy(data, stream->buf + offset, (size_t)bytes);
+   else
+      stream_copy_resident((uint8_t*)data, stream->buf + offset, (size_t)bytes);
    return (int64_t)bytes;
 }
 
 uint64_t memstream_write(memstream_t *stream,
       const void *data, uint64_t bytes)
 {
-   uint64_t avail = 0;
+   uint64_t pos, avail;
 
    if (!stream)
       return 0;
-
-   avail = stream->size - stream->ptr;
+   pos   = stream->ptr;
+   avail = stream->size - pos;
    if (bytes > avail)
       bytes = avail;
 
-   memcpy(stream->buf + stream->ptr, data, (size_t)bytes);
-   stream->ptr += bytes;
-   if (stream->ptr > stream->max_ptr)
-      stream->max_ptr = stream->ptr;
+   stream->ptr = pos + bytes;
+   stream->max_ptr = stream->ptr > stream->max_ptr
+         ? stream->ptr : stream->max_ptr;
+   if (bytes > 128)
+      memcpy(stream->buf + pos, data, (size_t)bytes);
+   else if (bytes)
+      stream_copy_resident(stream->buf + pos,
+            (const uint8_t*)data, (size_t)bytes);
    return bytes;
 }
 
 int64_t memstream_seek(memstream_t *stream, int64_t offset, int whence)
 {
-   uint64_t ptr;
-
-   switch (whence)
-   {
-      case SEEK_SET:
-         ptr = offset;
-         break;
-      case SEEK_CUR:
-         ptr = stream->ptr + offset;
-         break;
-      case SEEK_END:
-         ptr = (stream->writing ? stream->max_ptr : stream->size) + offset;
-         break;
-      default:
-         return -1;
-   }
-
-   if (ptr <= stream->size)
-   {
-      stream->ptr = ptr;
-      return 0;
-   }
-
-   return -1;
+   return memstream_seek_internal(stream, offset, whence);
 }
 
 void memstream_rewind(memstream_t *stream)
 {
-   memstream_seek(stream, 0L, SEEK_SET);
+   stream->ptr = 0;
 }
 
 uint64_t memstream_pos(memstream_t *stream) { return stream->ptr; }
-char *memstream_gets(memstream_t *stream, char *s, size_t len) { return NULL; }
+
+char *memstream_gets(memstream_t *stream, char *s, size_t len)
+{
+   const uint8_t *start, *nl;
+   size_t n;
+
+   if (!stream || !s || !len)
+      return NULL;
+   if (len == 1 || stream->ptr >= stream->size)
+   {
+      s[0] = '\0';
+      return len == 1 ? s : NULL;
+   }
+
+   n = len - 1;
+   if (n > stream->size - stream->ptr)
+      n = (size_t)(stream->size - stream->ptr);
+   start = stream->buf + stream->ptr;
+   /* A blank line or a one-byte window needs neither library call. */
+   if (*start == '\n' || n == 1)
+   {
+      s[0] = (char)*start;
+      n = 1;
+   }
+   else
+   {
+      if ((nl = (const uint8_t*)memchr(start, '\n', n)))
+         n = (size_t)(nl - start) + 1;
+      stream_copy_line_fragment(s, start, n);
+   }
+   s[n] = '\0';
+   stream->ptr += n;
+   if (stream->ptr > stream->max_ptr)
+      stream->max_ptr = stream->ptr;
+   return s;
+}
 
 int memstream_getc(memstream_t *stream)
 {
-   int ret = 0;
-   if (stream->ptr >= stream->size)
-      return EOF;
-   ret = stream->buf[stream->ptr++];
-
-   if (stream->ptr > stream->max_ptr)
-      stream->max_ptr = stream->ptr;
-
-   return ret;
+   return memstream_getc_internal(stream);
 }
 
 void memstream_putc(memstream_t *stream, int c)
 {
-   if (stream->ptr < stream->size)
-      stream->buf[stream->ptr++] = c;
-
-   if (stream->ptr > stream->max_ptr)
-      stream->max_ptr = stream->ptr;
+   memstream_putc_internal(stream, c);
 }

@@ -28,7 +28,7 @@
 #include <boolean.h>
 #include <retro_common_api.h>
 
-#if defined(PSP) || defined(PS2) || defined(GEKKO) || defined(VITA) || defined(_XBOX) || defined(_3DS) || defined(WIIU) || defined(SWITCH) || defined(HAVE_LIBNX) || defined(__PS3__) || defined(__PSL1GHT__)
+#if defined(PSP) || defined(PS2) || defined(GEKKO) || defined(VITA) || defined(_XBOX) || defined(_3DS) || defined(WIIU) || defined(SWITCH) || defined(__SWITCH2__) || defined(HAVE_LIBNX) || defined(__PS3__) || defined(__PSL1GHT__)
 /* No mman available */
 #elif defined(_WIN32) && !defined(_XBOX)
 /* MSVC's minwindef.h defines min and max as macros in C++ as well as C
@@ -131,6 +131,16 @@ size_t mempagesize(void);
  * unsupported or the request failed.
  */
 void *memreserve(size_t len);
+
+/**
+ * memreserve_stack:
+ * @len        : bytes, rounded up to the page size
+ *
+ * As memreserve, for a range a thread's stack pointer will run in: on
+ * OpenBSD it is mapped with MAP_STACK, which the kernel requires of a
+ * stack. memcommit, memrearm and memrelease take it as memreserve's.
+ */
+void *memreserve_stack(size_t len);
 
 /**
  * memreserve_at:

@@ -80,6 +80,67 @@ static const uint8_t utf8_lut[256] = {
    7,7
 };
 
+/* Decode a non-ASCII lead and return the number of bytes consumed. */
+static INLINE unsigned utf8_decode_multibyte(const char *in, size_t in_size,
+      uint32_t *value)
+{
+   uint32_t c;
+   unsigned length;
+   uint8_t first = (uint8_t)*in++;
+
+   /* Dispatch on the lead byte with direct comparisons instead of
+    * the LUT: the table indexing puts a dependent load on the
+    * critical path of every multibyte character, and the compare
+    * chain resolves 2- and 3-byte leads (the common cases) first. */
+   if (first < 0xE0)
+   {
+      if (first < 0xC0)          /* Continuation byte: desync. */
+         return 0;
+      if (in_size < 2)           /* Not enough data. */
+         return 0;
+      c        = ((uint32_t)(first & 0x1F) << 6)
+               | ((uint8_t)*in++ & 0x3F);
+      length = 2;
+   }
+   else if (first < 0xF0)
+   {
+      if (in_size < 3)
+         return 0;
+      c        = (uint32_t)(first & 0x0F) << 6;
+      c        = (c | ((uint8_t)*in++ & 0x3F)) << 6;
+      c        =  c | ((uint8_t)*in++ & 0x3F);
+      length = 3;
+   }
+   else if (first < 0xF8)
+   {
+      if (in_size < 4)
+         return 0;
+      c        = (uint32_t)(first & 0x07) << 6;
+      c        = (c | ((uint8_t)*in++ & 0x3F)) << 6;
+      c        = (c | ((uint8_t)*in++ & 0x3F)) << 6;
+      c        =  c | ((uint8_t)*in++ & 0x3F);
+      length = 4;
+   }
+   else
+   {
+      /* 5/6-byte forms and 0xFE/0xFF: invalid UTF-8. Decode the
+       * 5/6-byte shapes as before (garbage in, garbage out), stop
+       * on 0xFE/0xFF. */
+      unsigned i;
+      unsigned ones = utf8_lut[first];
+      if (ones > 6)
+         return 0;
+      if (ones > in_size)
+         return 0;
+      c = first & ((1 << (7 - ones)) - 1);
+      for (i = 0; i < ones - 1; i++)
+         c = (c << 6) | ((uint8_t)*in++ & 0x3F);
+      length = ones;
+   }
+   *value = c;
+   return length;
+}
+
 /**
  * utf8_conv_utf32:
  *
@@ -96,8 +157,7 @@ size_t utf8_conv_utf32(uint32_t *out, size_t out_chars,
    while (in_size && out_chars)
    {
       uint32_t c;
-      uint8_t first;
-      unsigned ones;
+      unsigned length;
 
       /* Fast path: batch ASCII characters.
        *
@@ -145,20 +205,52 @@ size_t utf8_conv_utf32(uint32_t *out, size_t out_chars,
             break;
       }
 
-      first = (uint8_t)*in++;
+      length = utf8_decode_multibyte(in, in_size, &c);
+      if (!length)
+         break;
+      in += length;
+      in_size -= length;
+      *out++   = c;
+      out_chars--;
+      ret++;
+   }
+   return ret;
+}
 
-      /* Dispatch on the lead byte with direct comparisons instead of
-       * the LUT: the table indexing puts a dependent load on the
-       * critical path of every multibyte character, and the compare
-       * chain resolves 2- and 3-byte leads (the common cases) first. */
+/**
+ * utf8_conv_utf16:
+ *
+ * The lead-byte dispatch of utf8_conv_utf32, with a 4-byte form that
+ * becomes a surrogate pair when two units are left for it.
+ **/
+size_t utf8_conv_utf16(uint16_t *out, size_t out_units,
+      const char *in, size_t in_size)
+{
+   size_t ret = 0;
+   while (in_size && out_units)
+   {
+      uint32_t c;
+      uint8_t first = (uint8_t)*in;
+
+      if (first < 0x80)
+      {
+         *out++ = first;
+         in++;
+         in_size--;
+         out_units--;
+         ret++;
+         continue;
+      }
+
       if (first < 0xE0)
       {
          if (first < 0xC0)          /* Continuation byte: desync. */
             break;
-         if (in_size < 2)           /* Not enough data. */
+         if (in_size < 2)           /* Cut off. */
             break;
          c        = ((uint32_t)(first & 0x1F) << 6)
-                  | ((uint8_t)*in++ & 0x3F);
+                  | ((uint8_t)in[1] & 0x3F);
+         in      += 2;
          in_size -= 2;
       }
       else if (first < 0xF0)
@@ -166,8 +258,9 @@ size_t utf8_conv_utf32(uint32_t *out, size_t out_chars,
          if (in_size < 3)
             break;
          c        = (uint32_t)(first & 0x0F) << 6;
-         c        = (c | ((uint8_t)*in++ & 0x3F)) << 6;
-         c        =  c | ((uint8_t)*in++ & 0x3F);
+         c        = (c | ((uint8_t)in[1] & 0x3F)) << 6;
+         c        =  c | ((uint8_t)in[2] & 0x3F);
+         in      += 3;
          in_size -= 3;
       }
       else if (first < 0xF8)
@@ -175,30 +268,33 @@ size_t utf8_conv_utf32(uint32_t *out, size_t out_chars,
          if (in_size < 4)
             break;
          c        = (uint32_t)(first & 0x07) << 6;
-         c        = (c | ((uint8_t)*in++ & 0x3F)) << 6;
-         c        = (c | ((uint8_t)*in++ & 0x3F)) << 6;
-         c        =  c | ((uint8_t)*in++ & 0x3F);
+         c        = (c | ((uint8_t)in[1] & 0x3F)) << 6;
+         c        = (c | ((uint8_t)in[2] & 0x3F)) << 6;
+         c        =  c | ((uint8_t)in[3] & 0x3F);
+         if (c > 0x10FFFF)          /* Past what UTF-16 holds. */
+            break;
+         if (c > 0xFFFF)
+         {
+            if (out_units < 2)      /* The pair does not fit. */
+               break;
+            c       -= 0x10000;
+            out[0]   = (uint16_t)(0xD800 + (c >> 10));
+            out[1]   = (uint16_t)(0xDC00 + (c & 0x3FF));
+            out     += 2;
+            out_units -= 2;
+            ret     += 2;
+            in      += 4;
+            in_size -= 4;
+            continue;
+         }
+         in      += 4;
          in_size -= 4;
       }
-      else
-      {
-         /* 5/6-byte forms and 0xFE/0xFF: invalid UTF-8. Decode the
-          * 5/6-byte shapes as before (garbage in, garbage out), stop
-          * on 0xFE/0xFF. */
-         unsigned i;
-         ones = utf8_lut[first];
-         if (ones > 6)
-            break;
-         if (ones > in_size)
-            break;
-         c = first & ((1 << (7 - ones)) - 1);
-         for (i = 0; i < ones - 1; i++)
-            c = (c << 6) | ((uint8_t)*in++ & 0x3F);
-         in_size -= ones;
-      }
+      else                          /* 5/6-byte forms, 0xFE and 0xFF. */
+         break;
 
-      *out++   = c;
-      out_chars--;
+      *out++ = (uint16_t)c;
+      out_units--;
       ret++;
    }
    return ret;
@@ -213,6 +309,34 @@ size_t utf8_conv_utf32(uint32_t *out, size_t out_chars,
  * encoding path to eliminate per-byte branch on `out`.
  * Added explicit fast-path for BMP 2-byte and 3-byte encodings.
  **/
+size_t utf16_conv_utf32(uint32_t *out, size_t out_chars,
+      const uint16_t *in, size_t in_units)
+{
+   size_t ret = 0;
+   while (in_units && out_chars)
+   {
+      uint32_t c = *in++;
+      in_units--;
+      if ((c & 0xF800) == 0xD800)
+      {
+         if (     c < 0xDC00
+               && in_units
+               && (in[0] & 0xFC00) == 0xDC00)
+         {
+            c = 0x10000 + ((c - 0xD800) << 10) + (in[0] - 0xDC00);
+            in++;
+            in_units--;
+         }
+         else
+            c = 0xFFFD;
+      }
+      *out++ = c;
+      out_chars--;
+      ret++;
+   }
+   return ret;
+}
+
 bool utf16_conv_utf8(uint8_t *out, size_t *out_chars,
      const uint16_t *in, size_t in_size)
 {
@@ -627,118 +751,181 @@ uint32_t utf8_walk(const char **string)
    return ret;
 }
 
-static bool utf16_to_char(uint8_t **utf_data,
-      size_t *dest_len, const uint16_t *in)
+size_t utf8_put(char *s, uint32_t cp)
 {
-   const uint16_t *p = in;
-   /* Find length in a single scan */
-   while (*p != 0)
-      p++;
+   if (cp < 0x80)
    {
-      size_t in_len = (size_t)(p - in);
-      /* Single pass with a worst-case allocation instead of the
-       * count-then-encode double pass: a UTF-16 unit encodes to at
-       * most three UTF-8 bytes (a surrogate pair is two units for
-       * four bytes, i.e. two bytes per unit), so 3n + 1 always fits
-       * and the counting pass cost half the throughput of this
-       * function. The buffer is short-lived - the only caller copies
-       * out of it and frees it immediately. */
-      if (in_len > (((size_t)-1) - 1) / 3)
-         return false;
-      if ((*utf_data = (uint8_t*)malloc(3 * in_len + 1)) != 0)
-         return utf16_conv_utf8(*utf_data, dest_len, in, in_len);
+      s[0] = (char)cp;
+      return 1;
    }
-   return false;
+   if (cp < 0x800)
+   {
+      s[0] = (char)(0xC0 | (cp >> 6));
+      s[1] = (char)(0x80 | (cp & 0x3F));
+      return 2;
+   }
+   if (cp < 0x10000)
+   {
+      if (cp >= 0xD800 && cp < 0xE000)
+         return 0;
+      s[0] = (char)(0xE0 | (cp >> 12));
+      s[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      s[2] = (char)(0x80 | (cp & 0x3F));
+      return 3;
+   }
+   if (cp < 0x110000)
+   {
+      s[0] = (char)(0xF0 | (cp >> 18));
+      s[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+      s[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      s[3] = (char)(0x80 | (cp & 0x3F));
+      return 4;
+   }
+   return 0;
 }
 
-/**
- * utf16_to_char_string:
- **/
 bool utf16_to_char_string(const uint16_t *in, char *s, size_t len)
 {
-   size_t  _len        = 0;
-   uint8_t *utf16_data = NULL;
-   bool            ret = utf16_to_char(&utf16_data, &_len, in);
-   if (ret)
+   const uint16_t *end = in;
+   uint8_t scratch[256];
+   uint8_t *buf = scratch;
+   size_t units, bytes;
+   bool ok;
+
+   while (*end)
+      end++;
+   units = (size_t)(end - in);
+
+   /* Three bytes per UTF-16 unit covers the worst case. For longer
+    * names, count first so ASCII names can still use the stack. */
+   if (units > (sizeof(scratch) - 1) / 3)
    {
-      utf16_data[_len] = 0;
-      strlcpy(s, (const char*)utf16_data, len);
+      if (units > (((size_t)-1) - 1) / 3
+            || !utf16_conv_utf8(NULL, &bytes, in, units))
+         return false;
+      if (!len)
+         return true;
+      if (bytes >= sizeof(scratch))
+      {
+         size_t keep = bytes < len ? bytes : len - 1;
+         bool disjoint = (uintptr_t)s >= (uintptr_t)end
+               || ((uintptr_t)s < (uintptr_t)in
+                  && keep < (uintptr_t)in - (uintptr_t)s);
+         if (keep == bytes && disjoint)
+            buf = (uint8_t*)s;
+         else
+         {
+            uint8_t *dst = (uint8_t*)s;
+            uint8_t chunk[256];
+            size_t copied = 0;
+
+            /* Validate the entire input above, then encode only the
+             * requested prefix. Stage overlapping writes until done. */
+            if (!disjoint)
+            {
+               dst = scratch;
+               if (keep >= sizeof(scratch) &&
+                     !(dst = (uint8_t*)malloc(keep + 1)))
+                  return false;
+            }
+            while (copied < keep)
+            {
+               size_t count = sizeof(chunk) / 3;
+               size_t produced;
+               if (count > units)
+                  count = units;
+               if (in[count - 1] >= 0xD800 && in[count - 1] < 0xDC00)
+                  count--;
+               utf16_conv_utf8(chunk, &produced, in, count);
+               if (produced > keep - copied)
+                  produced = keep - copied;
+               memcpy(dst + copied, chunk, produced);
+               copied += produced;
+               in     += count;
+               units  -= count;
+            }
+            dst[keep] = 0;
+            if (!disjoint)
+            {
+               memcpy(s, dst, keep + 1);
+               if (dst != scratch)
+                  free(dst);
+            }
+            return true;
+         }
+      }
    }
-   free(utf16_data);
-   utf16_data          = NULL;
-   return ret;
+
+   ok = utf16_conv_utf8(buf, &bytes, in, units);
+   if (ok)
+   {
+      buf[bytes] = 0;
+      if (buf != (uint8_t*)s)
+         strlcpy(s, (const char*)buf, len);
+   }
+   if (buf != scratch && buf != (uint8_t*)s)
+      free(buf);
+   return ok;
+}
+
+/* Copy the complete string, including when input and output overlap. */
+static char *copy_string_buf_or_alloc(const char *str, char *buf, size_t len)
+{
+   if (buf)
+   {
+      size_t bytes = strlen(str) + 1;
+      if (bytes <= len)
+         return (char*)memmove(buf, str, bytes);
+   }
+   return strdup(str);
 }
 
 #if defined(_WIN32) && !defined(_XBOX) && !defined(UNICODE)
-/**
- * mb_to_mb_string_alloc:
- *
- * @return Returned pointer MUST be freed by the caller if non-NULL.
- **/
-static char *mb_to_mb_string_alloc(const char *str,
-      enum CodePage cp_in, enum CodePage cp_out)
+/* Return dst when the complete conversion fits, otherwise an owned
+ * string. Input and destination may alias: decode fully before writing. */
+static char *mb_to_mb_string(const char *str, enum CodePage cp_in,
+      enum CodePage cp_out, char *dst, size_t capacity)
 {
-   wchar_t *path_buf_wide = NULL;
-   int path_buf_wide_len  = MultiByteToWideChar(cp_in, 0, str, -1, NULL, 0);
+   wchar_t local[260];
+   wchar_t *wide = local;
+   char *result = NULL;
+   int bytes;
 
-   /* Windows 95 will return 0 from these functions with
-    * a UTF8 codepage set without MSLU.
-    *
-    * From an unknown MSDN version (others omit this info):
-    *   - CP_UTF8 Windows 98/Me, Windows NT 4.0 and later:
-    *   Translate using UTF-8. When this is set, dwFlags must be zero.
-    *   - Windows 95: Under the Microsoft Layer for Unicode,
-    *   MultiByteToWideChar also supports CP_UTF7 and CP_UTF8.
-    */
-
-   if (!path_buf_wide_len)
-      return strdup(str);
-
-   /* +1 element for the terminator; the old expression added
-    * sizeof(wchar_t) ELEMENTS (a byte count used as an element
-    * count), harmlessly over-allocating. */
-   if ((path_buf_wide = (wchar_t*)
-      calloc((size_t)path_buf_wide_len + 1, sizeof(wchar_t))))
+   if (!MultiByteToWideChar(cp_in, 0, str, -1, local,
+            sizeof(local) / sizeof(local[0])))
    {
-      MultiByteToWideChar(cp_in, 0,
-            str, -1, path_buf_wide, path_buf_wide_len);
-
-      if (*path_buf_wide)
-      {
-         int path_buf_len = WideCharToMultiByte(cp_out, 0,
-               path_buf_wide, -1, NULL, 0, NULL, NULL);
-
-         if (path_buf_len)
-         {
-            char *path_buf = (char*)
-               calloc((size_t)path_buf_len + 1, sizeof(char));
-
-            if (path_buf)
-            {
-               WideCharToMultiByte(cp_out, 0,
-                     path_buf_wide, -1, path_buf,
-                     path_buf_len, NULL, NULL);
-
-               free(path_buf_wide);
-
-               if (*path_buf)
-                  return path_buf;
-
-               free(path_buf);
-               return NULL;
-            }
-         }
-         else
-         {
-            free(path_buf_wide);
-            return strdup(str);
-         }
-      }
-
-      free(path_buf_wide);
+      int units = MultiByteToWideChar(cp_in, 0, str, -1, NULL, 0);
+      /* Older Windows versions may lack UTF-8 code page support. */
+      if (!units)
+         return copy_string_buf_or_alloc(str, dst, capacity);
+      if (!(wide = (wchar_t*)calloc(units, sizeof(*wide))))
+         return NULL;
+      if (!MultiByteToWideChar(cp_in, 0, str, -1, wide, units))
+         goto done;
    }
 
-   return NULL;
+   if (!*wide && !dst)
+      goto done;
+
+   bytes = WideCharToMultiByte(cp_out, 0, wide, -1, NULL, 0, NULL, NULL);
+   if (!bytes)
+      result = copy_string_buf_or_alloc(str, dst, capacity);
+   else
+   {
+      result = (size_t)bytes <= capacity ? dst : (char*)calloc(bytes, 1);
+      if (result && (!WideCharToMultiByte(cp_out, 0, wide, -1, result,
+               bytes, NULL, NULL) || (result != dst && !*result)))
+      {
+         if (result != dst)
+            free(result);
+         result = NULL;
+      }
+   }
+
+done:
+   if (wide != local)
+      free(wide);
+   return result;
 }
 #endif
 
@@ -749,13 +936,18 @@ static char *mb_to_mb_string_alloc(const char *str,
  **/
 char* utf8_to_local_string_alloc(const char *str)
 {
-   if (str && *str)
+   return utf8_to_local_string_buf_or_alloc(str, NULL, 0);
+}
+
+char *utf8_to_local_string_buf_or_alloc(const char *str, char *buf, size_t len)
+{
+   if (!str || !*str)
+      return NULL;
 #if defined(_WIN32) && !defined(_XBOX) && !defined(UNICODE)
-      return mb_to_mb_string_alloc(str, CODEPAGE_UTF8, CODEPAGE_LOCAL);
+   return mb_to_mb_string(str, CODEPAGE_UTF8, CODEPAGE_LOCAL, buf, buf ? len : 0);
 #else
-      return strdup(str); /* Assume string needs no modification if not on Windows */
+   return copy_string_buf_or_alloc(str, buf, len);
 #endif
-   return NULL;
 }
 
 /**
@@ -769,19 +961,31 @@ bool local_to_utf8_string(const char *in, char *s, size_t len)
 {
    if (!s || !len)
       return false;
-   s[0] = '\0';
    if (!in || !*in)
+   {
+      *s = '\0';
       return true;
+   }
 #if defined(_WIN32) && !defined(_XBOX) && !defined(UNICODE)
    {
-      char *tmp = mb_to_mb_string_alloc(in, CODEPAGE_LOCAL, CODEPAGE_UTF8);
+      char *tmp = mb_to_mb_string(in, CODEPAGE_LOCAL, CODEPAGE_UTF8, s, len);
       if (!tmp)
+      {
+         if (in != s)
+            *s = '\0';
          return false;
-      strlcpy(s, tmp, len);
-      free(tmp);
+      }
+      if (tmp != s)
+      {
+         strlcpy(s, tmp, len);
+         free(tmp);
+      }
    }
 #else
-   strlcpy(s, in, len);
+   if (in != s)
+      strlcpy(s, in, len);
+   else if (strlen(s) >= len)
+      s[len - 1] = '\0';
 #endif
    return true;
 }
@@ -793,13 +997,19 @@ bool local_to_utf8_string(const char *in, char *s, size_t len)
  **/
 char *local_to_utf8_string_alloc(const char *str)
 {
-	if (str && *str)
+   return local_to_utf8_string_buf_or_alloc(str, NULL, 0);
+}
+
+char *local_to_utf8_string_buf_or_alloc(const char *str, char *buf, size_t len)
+{
 #if defined(_WIN32) && !defined(_XBOX) && !defined(UNICODE)
-		return mb_to_mb_string_alloc(str, CODEPAGE_LOCAL, CODEPAGE_UTF8);
+   if (!str || !*str)
+      return NULL;
+   return mb_to_mb_string(str, CODEPAGE_LOCAL, CODEPAGE_UTF8, buf, buf ? len : 0);
 #else
-      return strdup(str); /* Assume string needs no modification if not on Windows */
+   /* Both directions are a byte copy on these targets. */
+   return utf8_to_local_string_buf_or_alloc(str, buf, len);
 #endif
-	return NULL;
 }
 
 /**
@@ -855,56 +1065,87 @@ wchar_t *utf8_to_utf16_string_alloc(const char *str)
     * (only reachable from invalid input) become U+FFFD on the
     * 16-bit path. */
    {
-      size_t    n8 = strlen(str);
-      uint32_t *u32 = (uint32_t*)malloc(n8 * sizeof(uint32_t));
+      size_t remaining = strlen(str);
+      size_t written = 0;
 
-      if (!u32)
+      /* A surrogate pair consumes at least four input bytes. One wide
+       * unit per input byte therefore also bounds the 16-bit result. */
+      if (remaining >= (size_t)-1 / sizeof(*buf))
          return NULL;
-
+      if (!(buf = (wchar_t*)malloc((remaining + 1) * sizeof(*buf))))
+         return NULL;
+      while (remaining)
       {
-         size_t n32 = utf8_conv_utf32(u32, n8, str, n8);
-         size_t i;
-
-         if (sizeof(wchar_t) == 2)
+         uint32_t cp = (uint8_t)*str;
+         unsigned length = 1;
+         if (cp >= 0x80)
          {
-            /* Worst case two units per scalar, plus terminator */
-            if ((buf = (wchar_t*)malloc((2 * n32 + 1) * sizeof(wchar_t))))
-            {
-               size_t o = 0;
-               for (i = 0; i < n32; i++)
-               {
-                  uint32_t cp = u32[i];
-                  if (cp < 0x10000)
-                     buf[o++] = (wchar_t)cp;
-                  else if (cp <= 0x10FFFF)
-                  {
-                     cp      -= 0x10000;
-                     buf[o++] = (wchar_t)(0xD800 | (cp >> 10));
-                     buf[o++] = (wchar_t)(0xDC00 | (cp & 0x3FF));
-                  }
-                  else
-                     buf[o++] = (wchar_t)0xFFFD;
-               }
-               buf[o] = 0;
-            }
+            length = utf8_decode_multibyte(str, remaining, &cp);
+            if (!length)
+               break;
          }
-         else
+         if (sizeof(wchar_t) == 2 && cp > 0xFFFF)
          {
-            if ((buf = (wchar_t*)malloc((n32 + 1) * sizeof(wchar_t))))
+            if (cp <= 0x10FFFF)
             {
-               for (i = 0; i < n32; i++)
-                  buf[i] = (wchar_t)u32[i];
-               buf[n32] = 0;
+               cp -= 0x10000;
+               buf[written++] = (wchar_t)(0xD800 | (cp >> 10));
+               cp = 0xDC00 | (cp & 0x3FF);
             }
+            else
+               cp = 0xFFFD;
          }
+         buf[written++] = (wchar_t)cp;
+         str += length;
+         remaining -= length;
       }
-
-      free(u32);
+      buf[written] = 0;
    }
 #endif
 
    return buf;
 }
+
+#ifdef _WIN32
+wchar_t *utf8_to_utf16_string_buf_or_alloc(const char *str, wchar_t *buf,
+      int capacity)
+{
+   if (!str || !*str)
+      return NULL;
+   if (buf && capacity > 0 &&
+         MultiByteToWideChar(CP_UTF8, 0, str, -1, buf, capacity))
+      return buf;
+   return utf8_to_utf16_string_alloc(str);
+}
+#endif
+
+#ifndef _WIN32
+/* Accept surrogate pairs even on platforms with 32-bit wchar_t, as the
+ * previous conversion through a UTF-16 intermediate did. */
+static bool wide_to_utf8(const wchar_t *src, char *out, size_t *len)
+{
+   size_t bytes = 0;
+   while (*src)
+   {
+      uint32_t cp = (uint32_t)*src++;
+      char tmp[4];
+      size_t n;
+      if (cp >= 0xD800 && cp <= 0xDBFF)
+      {
+         uint32_t low = (uint32_t)*src++;
+         if (low < 0xDC00 || low > 0xDFFF)
+            return false;
+         cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+      }
+      n = utf8_put(out ? out + bytes : tmp, cp);
+      if (!n || bytes > (size_t)-1 - 1 - n)
+         return false;
+      bytes += n;
+   }
+   *len = bytes;
+   return true;
+}
+#endif
 
 /**
  * utf16_to_utf8_string_alloc:
@@ -914,107 +1155,47 @@ wchar_t *utf8_to_utf16_string_alloc(const char *str)
 char *utf16_to_utf8_string_alloc(const wchar_t *str)
 {
 #ifdef _WIN32
-   int _len       = 0;
+   return utf16_to_utf8_string_buf_or_alloc(str, NULL, 0);
 #else
-   size_t _len    = 0;
-#endif
-   char *buf      = NULL;
-
+   size_t _len = 0;
+   char *buf = NULL;
    if (!str || !*str)
       return NULL;
-
-#ifdef _WIN32
+   if (!wide_to_utf8(str, NULL, &_len))
+      return NULL;
+   if ((buf = (char*)malloc(_len + 1)))
    {
-      UINT code_page = CP_UTF8;
-
-      /* fallback to ANSI codepage instead */
-      if (!(_len = WideCharToMultiByte(code_page,
-            0, str, -1, NULL, 0, NULL, NULL)))
-      {
-         code_page   = CP_ACP;
-         _len        = WideCharToMultiByte(code_page,
-               0, str, -1, NULL, 0, NULL, NULL);
-      }
-
-      if (!(buf = (char*)calloc(_len, sizeof(char))))
-         return NULL;
-
-      if (WideCharToMultiByte(code_page,
-            0, str, -1, buf, _len, NULL, NULL) < 0)
-      {
-         free(buf);
-         return NULL;
-      }
+      wide_to_utf8(str, buf, &_len);
+      buf[_len] = 0;
    }
-#else
-   /* Locale-independent conversion; see utf8_to_utf16_string_alloc.
-    * wcstombs had the same C/POSIX-locale failure on non-ASCII.
-    * 32-bit wchar_t is re-expressed as UTF-16 (exact for valid
-    * scalars) so the existing count-then-encode converter can do the
-    * encoding; unpaired surrogates or out-of-range values make it
-    * bail, and NULL is returned as the old code did for input
-    * wcstombs could not represent. */
-   {
-      size_t in_len = 0;
-      const wchar_t *p = str;
-      uint16_t *u16;
-
-      while (*p++)
-         in_len++;
-
-      /* Worst case two units per wchar */
-      if (!(u16 = (uint16_t*)malloc((2 * in_len) * sizeof(uint16_t))))
-         return NULL;
-
-      {
-         size_t n16 = 0;
-         size_t i;
-         bool ok = true;
-
-         if (sizeof(wchar_t) == 2)
-         {
-            for (i = 0; i < in_len; i++)
-               u16[n16++] = (uint16_t)str[i];
-         }
-         else
-         {
-            for (i = 0; i < in_len; i++)
-            {
-               uint32_t cp = (uint32_t)str[i];
-               if (cp < 0x10000)
-                  u16[n16++] = (uint16_t)cp;
-               else if (cp <= 0x10FFFF)
-               {
-                  cp          -= 0x10000;
-                  u16[n16++]   = (uint16_t)(0xD800 | (cp >> 10));
-                  u16[n16++]   = (uint16_t)(0xDC00 | (cp & 0x3FF));
-               }
-               else
-               {
-                  ok = false;
-                  break;
-               }
-            }
-         }
-
-         if (ok && utf16_conv_utf8(NULL, &_len, u16, n16))
-         {
-            if ((buf = (char*)malloc(_len + 1)))
-            {
-               if (utf16_conv_utf8((uint8_t*)buf, &_len, u16, n16))
-                  buf[_len] = '\0';
-               else
-               {
-                  free(buf);
-                  buf = NULL;
-               }
-            }
-         }
-      }
-
-      free(u16);
-   }
-#endif
 
    return buf;
+#endif
 }
+
+#ifdef _WIN32
+char *utf16_to_utf8_string_buf_or_alloc(const wchar_t *str, char *buf,
+      size_t capacity)
+{
+   UINT cp = CP_UTF8;
+   char *out = buf;
+   int bytes;
+   if (!str || !*str)
+      return NULL;
+   bytes = WideCharToMultiByte(cp, 0, str, -1, NULL, 0, NULL, NULL);
+   if (!bytes)
+   {
+      cp = CP_ACP;
+      bytes = WideCharToMultiByte(cp, 0, str, -1, NULL, 0, NULL, NULL);
+      if (!bytes)
+         return NULL;
+   }
+   if ((!buf || (size_t)bytes > capacity) && !(out = (char*)malloc(bytes)))
+      return NULL;
+   if (WideCharToMultiByte(cp, 0, str, -1, out, bytes, NULL, NULL))
+      return out;
+   if (out != buf)
+      free(out);
+   return NULL;
+}
+#endif

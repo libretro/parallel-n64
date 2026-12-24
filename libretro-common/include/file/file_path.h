@@ -85,6 +85,10 @@ void path_linked_list_add_path(struct path_linked_list *in_path_linked_list, cha
  **/
 bool path_is_compressed_file(const char *path);
 
+/* path_is_compressed_file() for an extension already found with
+ * path_get_extension() */
+bool path_extension_is_compressed(const char *ext);
+
 /**
  * path_contains_compressed_file:
  * @path               : path
@@ -224,6 +228,41 @@ size_t path_parent_dir(char *s, size_t len);
 char *path_resolve_realpath(char *s, size_t len, bool resolve_symlinks);
 
 /**
+ * path_resolve_realpath_weak:
+ * @s                  : input and output buffer for path
+ * @len                : size of buffer
+ *
+ * Resolves @s as std::filesystem::weakly_canonical does: the longest
+ * leading part that exists with its symlinks resolved, the rest (which
+ * need not exist) appended and ".", ".." and repeated separators
+ * resolved by their text.  A relative path is rebased on the current
+ * working dir.  Built in cores as well as RetroArch; it is in
+ * file_path_io.c, on retro_vfs_resolve_path_impl().
+ *
+ * @return @s if successful, NULL otherwise (and on consoles, UWP and Xbox).
+ **/
+char *path_resolve_realpath_weak(char *s, size_t len);
+
+#if !defined(RARCH_CONSOLE) && !defined(_WIN32)
+/**
+ * path_resolve_lexical:
+ * @s                  : input and output buffer for path
+ * @len                : size of buffer
+ *
+ * Resolves ".", ".." and repeated slashes in @s by its text alone,
+ * rebasing a relative path on the current working directory; no
+ * component needs to exist.
+ *
+ * @return @s, or NULL when the result would not fit or a ".." would
+ * climb above the root.
+ **/
+char *path_resolve_lexical(char *s, size_t len);
+
+/* Output must be a separate PATH_MAX_LENGTH buffer, valid on success. */
+bool path_resolve_lexical_into(const char *s, char *out);
+#endif
+
+/**
  * path_relative_to:
  * @s                  : buffer to write the relative path to
  * @path               : path to be expressed relatively
@@ -273,12 +312,9 @@ bool path_is_absolute(const char *path);
  * E.g.: in_path = "/foo/bar/baz/boo.c", replace = ""     =>
  * s = "/foo/bar/baz/boo"
  *
- * Hidden non-leaf function cost:
- * - calls strlcpy 2x
- * - calls strrchr
- * - calls strlcat
+ * An empty replacement removes the extension without a second copy.
  *
- * @return Length of the string copied into @s
+ * @return Length of the stored stem plus the full replacement length.
  */
 size_t fill_pathname(char *s, const char *in_path,
       const char *replace, size_t len);
@@ -532,6 +568,8 @@ size_t fill_pathname_join_delim(char *s, const char *dir,
 size_t fill_pathname_expand_special(char *s,
       const char *in_path, size_t len);
 
+/* Includes the abbreviation prefix in the returned length.
+ * A result >= len indicates truncation. */
 size_t fill_pathname_abbreviate_special(char *s,
       const char *in_path, size_t len);
 
@@ -550,20 +588,10 @@ size_t fill_pathname_abbreviate_special(char *s,
 size_t fill_pathname_abbreviated_or_relative(char *s,
 		const char *in_refpath, const char *in_path, size_t len);
 
-/**
- * sanitize_path_part:
- *
- * @path_part          : directory or filename
- * @len                : length of path_part
- *
- * Takes single part of a path eg. single filename
- * or directory, and removes any special chars that are
- * unavailable.
- *
- * @returns newly allocated string that has been sanitized.
- * Caller is responsible for freeing the returned string.
- **/
-char *sanitize_path_part(const char *path_part, size_t len);
+/* Copy dir and append a sanitized filename when part is nonempty.
+ * The output buffer must not overlap either input. */
+void fill_pathname_join_sanitized(char *s, const char *dir,
+      const char *part, size_t len);
 
 /**
  * pathname_conform_slashes_to_os:
@@ -735,9 +763,11 @@ bool path_is_empty_directory(const char *dir);
  */
 int64_t path_get_free_space(const char *path);
 
-/* Time format strings with AM-PM designation require special
- * handling due to platform dependence
- * @return Length of the string written to @s
+/* strftime() under the host's LC_TIME, which the first call sets, so
+ * %p and the names come out localized; the result is UTF-8. Allocates
+ * nothing; any thread.
+ * @return Length of the string written to @s, or 0 with @s empty when
+ * it does not fit
  */
 size_t strftime_am_pm(char *s, size_t len, const char* format,
       const void* timeptr);
