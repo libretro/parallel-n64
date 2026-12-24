@@ -16,8 +16,8 @@
  *  - an IS-Viewer transfer length past its buffer is ignored;
  *  - DPC_CLOCK counts on across an unfreeze, the 32-bit count wrap and a
  *    savestate round trip;
- *  - an SP DMA into RDRAM invalidates the recompiled code it overwrites,
- *    wrapping at the end of RDRAM;
+ *  - an SP DMA past the installed RDRAM reads zeros and writes nothing;
+ *  - an SP DMA into RDRAM invalidates the recompiled code it overwrites;
  *  - a CLR_BROKE/CLR_HALT write while a finished task's SP_INT is still
  *    pending does not run the task again;
  *  - VI_V_SYNC keeps ten bits;
@@ -611,6 +611,19 @@ static void test_sp_dma(void)
     CHECK(sp.regs[SP_RD_LEN_REG] == 0x01800ff8u && sp.regs[SP_WR_LEN_REG] == 0x01800ff8u,
           "SP DMA: both length registers read back skip and 0xff8");
 
+    /* RDRAM -> IMEM from 0x2000 past 8 MiB, where libdragon's IPL3 gets the
+     * zeros it clears memory with, over what a game left at 0x2000 */
+    memset(dram + 0x2000, 0x55, 16);
+    memset(sp_mem, 0xee, sizeof(sp_mem));
+    rsp_end_of_dma_event(&sp);
+    write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_MEM_ADDR_REG, 0x1000u, ~0u);
+    write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_DRAM_ADDR_REG, 0x802000u, ~0u);
+    write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_RD_LEN_REG, 0x00fu, ~0u);
+    for (ok = 1, i = 0; i < 16; i++)
+        if (mem[0x1000u + i] != 0)
+            ok = 0;
+    CHECK(ok, "SP DMA: past the installed RDRAM reads zeros");
+
     write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_MEM_ADDR_REG, 0xffffffffu, ~0u);
     write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_DRAM_ADDR_REG, 0xffffffffu, ~0u);
     CHECK(sp.regs[SP_MEM_ADDR_REG] == 0x1ff8u && sp.regs[SP_DRAM_ADDR_REG] == 0xfffff8u,
@@ -763,16 +776,17 @@ static void test_device_writes(void)
     sp.mi = &s_mi;
 
     /* DMEM -> RDRAM, one 16-byte row from 8 bytes below the top of RDRAM */
+    memset(sp_mem, 0x55, 16);
     s_inval_count = 0;
     write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_MEM_ADDR_REG, 0x000u, ~0u);
     write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_DRAM_ADDR_REG, 0x7ffff8u, ~0u);
     write_rsp_regs(&sp, MM_RSP_REGS + 4u * SP_WR_LEN_REG, 0x00fu, ~0u);
-    CHECK(s_inval_count == 4
+    CHECK(rdram.dram[0x7ffffcu / 4] == 0x55555555u && rdram.dram[0] == 0,
+          "SP DMA: past the installed RDRAM writes nothing");
+    CHECK(s_inval_count == 2
        && s_inval_addr[0] == 0x807ffff8u && s_inval_size[0] == 8
-       && s_inval_addr[1] == 0xa07ffff8u && s_inval_size[1] == 8
-       && s_inval_addr[2] == 0x80000000u && s_inval_size[2] == 8
-       && s_inval_addr[3] == 0xa0000000u && s_inval_size[3] == 8,
-          "SP DMA: a write to RDRAM invalidates the code it overwrites, wrapping");
+       && s_inval_addr[1] == 0xa07ffff8u && s_inval_size[1] == 8,
+          "SP DMA: a write to RDRAM invalidates the code it overwrites");
 
     /* a finished task waits for its SP_INT before it can run again */
     rsp.doRspCycles = rsp_count_task;
