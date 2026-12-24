@@ -4661,7 +4661,12 @@ void retro_run (void)
    }
 
    if (g_real_stop)
+   {
+      /* no game to ask for the input: the frontend's hotkeys still need it */
+      if (poll_cb)
+         poll_cb();
       goto stopped;
+   }
 
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
    {

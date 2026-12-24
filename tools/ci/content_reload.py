@@ -84,6 +84,7 @@ def run(core_path, directory, case, cpu):
             return False
         return True
 
+    polls = []
     callbacks = []
     for name, result, args, callback in (
         ("environment", C.c_bool, (C.c_uint, C.c_void_p), environment),
@@ -91,7 +92,7 @@ def run(core_path, directory, case, cpu):
          lambda *_: None),
         ("audio_sample_batch", C.c_size_t, (C.c_void_p, C.c_size_t),
          lambda _, frames: frames),
-        ("input_poll", None, (), lambda: None),
+        ("input_poll", None, (), lambda: polls.append(1)),
         ("input_state", C.c_int16, (C.c_uint,) * 4, lambda *_: 0),
     ):
         callbacks.append(C.CFUNCTYPE(result, *args)(callback))
@@ -167,7 +168,9 @@ def run(core_path, directory, case, cpu):
         for staged_disk in directory.glob("parallel_n64_dd_*.ndd"):
             staged_disk.unlink()
         core.retro_run()
+        polls.clear()
         core.retro_run()  # A failed setup must not be retried here.
+        assert len(polls) == 1, "input not polled with the game stopped"
         state = C.create_string_buffer(core.retro_serialize_size())
         assert not core.retro_serialize(state, len(state)), "state saved after failed setup"
         core.retro_unload_game()
