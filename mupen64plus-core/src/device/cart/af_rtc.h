@@ -31,10 +31,6 @@ struct af_rtc
 {
     /* block 0 */
     uint16_t control;
-    /* block 2 */
-    time_t now;
-
-    time_t last_update_rtc;
     void* clock;
     const struct clock_backend_interface* iclock;
 };

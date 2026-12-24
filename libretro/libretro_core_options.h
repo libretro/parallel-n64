@@ -319,7 +319,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         CORE_NAME "-rtc-savestate",
         "Rollback N64 System Clock on Savestate Load",
         NULL,
-        "Use state saved timestamp for system clock after loading a state.",
+        "Applies only to the host clock fallback. When the frontend provides calendar time, the emulated clock is always restored from states that contain it.",
         NULL,
         "hacks",
         {

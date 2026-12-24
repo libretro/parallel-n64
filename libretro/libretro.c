@@ -38,6 +38,7 @@ bool glsm_ctl(enum glsm_state_ctl state, void *data) { return false; }
 #endif
 #include "device/memory/m64p_memory.h"
 #include "main/main.h"
+#include "backends/libretro_clock.h"
 #include "main/cheat.h"
 #include "main/version.h"
 #include "main/savestates.h"
@@ -2334,6 +2335,7 @@ void retro_init(void)
    else
       perf_get_cpu_features_cb = NULL;
 
+   clock_libretro_query(environ_cb);
    environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &colorMode);
    environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
 
@@ -4092,13 +4094,10 @@ void update_variables(bool startup)
       }
    }
    
-   var.key = CORE_NAME "-rtc-savestate";
-   var.value = NULL;
-   if( environ_cb( RETRO_ENVIRONMENT_GET_VARIABLE, &var ) && var.value ) {
-      if( !strcmp(var.value, "enabled") ) {
-         RollbackRtcOnLoadState = 1;
-      }
-   }
+    var.key = CORE_NAME "-rtc-savestate";
+    var.value = NULL;
+    RollbackRtcOnLoadState = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var)
+       && var.value && !strcmp(var.value, "enabled");
 
    /* Aleck64 dipswitches follow the core options live */
    aleck64_apply_dips();
@@ -4550,6 +4549,7 @@ void retro_unload_game(void)
 #if defined(__SWITCH2__) && defined(NEW_DYNAREC)
     switch2_jit_close();
 #endif
+    memset(&g_clock_libretro, 0, sizeof(g_clock_libretro));
     emu_initialized = false;
     context_setup_first_init = false;
 
@@ -4854,6 +4854,9 @@ void retro_run (void)
 
 void retro_reset (void)
 {
+    /* A held frontend clock keeps its phase across reset. */
+    clock_libretro_resync(&g_clock_libretro);
+
     /* Soft reset (console RESET button): raises the pre-NMI interrupt
      * immediately and the NMI half a second later, giving the game's
      * libultra reset handler its grace window to finish in-flight work
@@ -4903,28 +4906,12 @@ size_t retro_get_memory_size(unsigned type)
 
 size_t retro_serialize_size (void)
 {
-    /* savestates_save_m64p writes a fixed-size state. The previous value
-     * (16788348 + 1024) was 208 bytes too small once the v1.3 Transfer Pak /
-     * MBC3 RTC block is written unconditionally for all four controllers
-     * (50 bytes each = 200) alongside the v1.4 RSP DMA FIFO block: the real
-     * trailer is 1232 bytes, not the 1024 that was budgeted, so retro_serialize
-     * overran the frontend's buffer by 208 bytes and corrupted the heap (a
-     * crash on Save State). The state is deterministic and the same size for
-     * every ROM and CPU core (measured 16789580), so size it to the actual
-     * maximum plus a real 1KB margin. Aleck64 romsets append their 4MB
-     * board SDRAM (v1.5 block), and E90 boards their sprite VRAM, palette
-     * and enable word (v1.6 block). The v1.7 block is the mouse-to-stick
-     * accumulator; the v1.8 block the Flash RAM page buffer, silicon ID
-     * and erase page plus the angrylion noise phase (146 bytes); the v1.9
-     * block the COP0 and COP2 move latches (16 bytes). */
-    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + 1024
-         + (g_aleck64_enabled ? (ALECK64_SDRAM_SIZE + 16) : 0)
-         + (g_aleck64_e90 ? (ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4) : 0);
+    return savestates_m64p_buffer_size();
 }
 
 bool retro_serialize(void *data, size_t size)
 {
-    if (initializing)
+    if (!g_EmulatorRunning)
        return false;
 
     if (savestates_save_m64p(data, size))
@@ -4935,7 +4922,7 @@ bool retro_serialize(void *data, size_t size)
 
 bool retro_unserialize(const void * data, size_t size)
 {
-    if (initializing)
+    if (!g_EmulatorRunning)
        return false;
 
     if (savestates_load_m64p(data, size))

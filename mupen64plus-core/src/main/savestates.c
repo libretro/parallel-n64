@@ -30,6 +30,7 @@
 #include "../api/callbacks.h"
 #include "../api/m64p_config.h"
 #include "../api/core_config.h"
+#include "../backends/libretro_clock.h"
 
 #include "savestates.h"
 #include "../device/device.h"
@@ -61,7 +62,29 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const int savestate_latest_version = 0x00010009;  /* 1.9 */
+static const uint32_t savestate_latest_version = 0x0001000a;  /* 1.10 */
+
+enum {
+   SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
+   SAVESTATE_CLOCK_SIZE = 20
+};
+
+static size_t savestates_m64p_payload_size(void)
+{
+   /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
+    * noise phase, COP0/COP2 latches and calendar. */
+   return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
+      + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
+      + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
+}
+
+size_t savestates_m64p_buffer_size(void)
+{
+   /* Keep the frontend size: the calendar fits in the 1 KiB margin.
+    * Aleck64 reserves 16 bytes for the one-byte mahjong row. */
+   return savestates_m64p_payload_size() + (1024 - SAVESTATE_CLOCK_SIZE)
+      + (g_aleck64_enabled ? 15 : 0);
+}
 
 #ifdef HAVE_THR_AL
 void n64video_noise_save(uint32_t* out);
@@ -197,7 +220,10 @@ static void savestates_invalidate_code(const uint8_t *dram_changed,
 int savestates_load_m64p(const unsigned char *data, size_t size)
 {
    char queue[1024];
-   int version;
+   uint32_t version;
+   int saved_calendar_active = 0;
+   int64_t saved_calendar_sec = 0;
+   uint16_t saved_af_rtc_control = 0;
    int i;
    uint32_t FCR31;
    uint32_t* cp0_regs = r4300_cp0_regs(&g_dev.r4300.cp0);
@@ -207,19 +233,23 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    int pif_changed = 1;
    int tlb_changed = 1;
 
+   if (!data || size < SAVESTATE_HEADER_SIZE)
+      return 0;
+
    /* Read and check Mupen64Plus magic number. */
    if(strncmp((char *)curr, savestate_magic, 8)!=0)
       return 0;
 
    curr += 8;
 
-   version = *curr++;
-   version = (version << 8) | *curr++;
-   version = (version << 8) | *curr++;
-   version = (version << 8) | *curr++;
+   version = load_beu32(curr);
+   curr += 4;
 
    /* any 1.x up to the version this build writes */
    if (version < 0x00010000 || version > savestate_latest_version)
+      return 0;
+
+   if (version >= 0x0001000a && size < savestates_m64p_payload_size())
       return 0;
 
    /* Identity check.  New states carry the "M64H"-prefixed header
@@ -484,14 +514,12 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
 
    *r4300_cp0_last_addr(&g_dev.r4300.cp0) = *r4300_pc(&g_dev.r4300);
    
-   /* The RTC block (since 1.1) is always present; the option only
-    * decides whether it is applied. */
+   /* The calendar block later in the state determines whether to restore
+    * this control word independently of the host rollback option. */
    if (version >= 0x00010001) {
       struct tm timestamp;
-      /* af_rtc: next stores control/now/last_update_rtc (not tm) */
-      COPYARRAY( ((void*)&timestamp), curr, int, 9 );
-      if (RollbackRtcOnLoadState)
-         g_dev.cart.af_rtc.control = (uint16_t)timestamp.tm_year;
+      COPYARRAY(&timestamp, curr, int, 9);
+      saved_af_rtc_control = (uint16_t)timestamp.tm_year;
    }
 
    /* Transfer Pak / GB cart volatile state (since 1.3); see the matching
@@ -525,8 +553,8 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
                rtc->regs[j] = GETDATA(curr, uint8_t);
             for (j = 0; j < MBC3_RTC_REGS_COUNT; ++j)
                rtc->latched_regs[j] = GETDATA(curr, uint8_t);
-            rtc->latch     = GETDATA(curr, uint32_t);
-            rtc->last_time = (time_t)GETDATA(curr, int64_t);
+            rtc->latch = GETDATA(curr, uint32_t);
+            rtc->last_time = GETDATA(curr, int64_t);
          }
          else
          {
@@ -614,6 +642,40 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
       *r4300_cp2_latch(&g_dev.r4300.cp2) = 0;
    }
 
+   if (version >= 0x0001000a) {
+      int32_t utc_offset;
+      uint32_t phase;
+      saved_calendar_active = GETDATA(curr, uint32_t) != 0;
+      saved_calendar_sec = GETDATA(curr, int64_t);
+      utc_offset = GETDATA(curr, int32_t);
+      phase = GETDATA(curr, uint32_t);
+      if (saved_calendar_active && g_clock_libretro.active)
+         clock_libretro_restore(&g_clock_libretro, saved_calendar_sec, utc_offset, phase);
+   }
+
+   if (version >= 0x00010001
+         && (g_clock_libretro.active ? saved_calendar_active : RollbackRtcOnLoadState))
+      g_dev.cart.af_rtc.control = saved_af_rtc_control;
+
+   /* Rebase the MBC3's lazy update without changing its registers or latch.
+    * Only a saved frontend clock tells us how much time was still pending. */
+   if (version >= 0x00010003 && saved_calendar_active != (g_clock_libretro.active != 0)) {
+      for (i = 0; i < GAME_CONTROLLERS_COUNT; ++i) {
+         struct gb_cart* gb = g_dev.transferpaks[i].gb_cart;
+         if (gb != NULL && gb->rtc.iclock != NULL) {
+            struct mbc3_rtc* rtc = &gb->rtc;
+            int64_t now = rtc->iclock->get_time(rtc->clock);
+            int64_t last = rtc->last_time;
+            rtc->last_time = now;
+            if (saved_calendar_active && saved_calendar_sec > last) {
+               uint64_t elapsed = (uint64_t)saved_calendar_sec - (uint64_t)last;
+               if (elapsed <= INT64_MAX && now >= INT64_MIN + (int64_t)elapsed)
+                  rtc->last_time = now - (int64_t)elapsed;
+            }
+         }
+      }
+   }
+
    rdp_restore_dpc_clock(&g_dev.dp);
 
    /* deliver callback to indicate 
@@ -631,12 +693,12 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    uint32_t* cp0_regs = r4300_cp0_regs(&g_dev.r4300.cp0);
    unsigned char *curr = (unsigned char*)data;
 
-   if (!curr)
+   if (!curr || size < savestates_m64p_payload_size())
    {
       /* Deliver callback to indicate failure of state saving
        * operation; without this, listeners waiting for the
        * SAVECOMPLETE notification block forever when the
-       * caller hands us a NULL buffer. Matches the upstream
+       * caller hands us a NULL or short buffer. Matches the upstream
        * mupen64plus-core fix for issue #1031. */
       StateChanged(M64CORE_STATE_SAVECOMPLETE, 0);
       return 0;
@@ -979,6 +1041,12 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    /* COP0 and COP2 move latches (since 1.9) */
    PUTDATA(curr, uint64_t, *r4300_cp0_latch(&g_dev.r4300.cp0));
    PUTDATA(curr, uint64_t, *r4300_cp2_latch(&g_dev.r4300.cp2));
+
+   /* Frontend calendar (since 1.10). */
+   PUTDATA(curr, uint32_t, g_clock_libretro.active);
+   PUTDATA(curr, int64_t, g_clock_libretro.sec);
+   PUTDATA(curr, int32_t, g_clock_libretro.utc_offset);
+   PUTDATA(curr, uint32_t, g_clock_libretro.phase);
 
    /* Deliver callback to indicate completion
     * of state saving operation */

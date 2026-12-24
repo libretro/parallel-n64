@@ -22,6 +22,7 @@
  * holds RetroPad buttons over ranges of frames; LRHOST_SWFB=1 lends the core
  * a software framebuffer and reports how many frames came back in it.
  * LRHOST_AUDIODUMP=file writes the audio as raw s16 stereo frames.
+ * LRHOST_CALENDAR=1 offers a held calendar clock for savestate checks.
  * LRHOST_VK_NEGOTIATION=1 makes lrhost_vk a frontend that predates
  * Vulkan negotiation v2. LRHOST_VERBOSE=1 shows the core's log; LRHOST_STATE=file loads a
  * savestate after the first frame (LRHOST_RESAVE=file saves it straight back), and LRHOST_SAVE=file with LRHOST_SAVE_AT=n saves one
@@ -408,6 +409,20 @@ static bool lrhost_vfs_get(struct retro_vfs_interface_info *info)
     return true;
 }
 
+static bool RETRO_CALLCONV calendar_start(struct retro_calendar_time *t)
+{
+    t->sec = 946684800;
+    t->nsec = 0;
+    t->utc_offset = 19800;
+    return true;
+}
+
+static bool RETRO_CALLCONV calendar_held(struct retro_calendar_time *t)
+{
+    (void)t;
+    return false;
+}
+
 static bool env_cb(unsigned cmd, void *data)
 {
     /* a frontend whose video driver cannot give the core a context */
@@ -417,6 +432,16 @@ static bool env_cb(unsigned cmd, void *data)
         return false;
     switch (cmd)
     {
+    case RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE:
+    {
+        struct retro_calendar_time_interface *iface = data;
+        if (!getenv("LRHOST_CALENDAR") || !iface || !iface->interface_version)
+            return false;
+        iface->interface_version = 1;
+        iface->get_start_time = calendar_start;
+        iface->get_current_time = calendar_held;
+        return true;
+    }
     case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
         ((struct retro_log_callback*)data)->log = log_cb; return true;
     case RETRO_ENVIRONMENT_GET_VFS_INTERFACE:

@@ -30,12 +30,13 @@
 static uint8_t byte2bcd(int n)
 {
     n %= 100;
-    return (uint8_t)(((n / 10) << 4) | (n % 10));
+    return (uint8_t)(((unsigned)(n / 10) << 4) | (unsigned)(n % 10));
 }
 
-static void time2data(uint8_t* data, time_t now)
+static void time2data(uint8_t* data, const struct af_rtc* rtc)
 {
-    const struct tm* tm = localtime(&now);
+    int64_t now = rtc->iclock->get_time(rtc->clock);
+    const struct tm* tm = rtc->iclock->local_time(rtc->clock, now);
 
     data[0] = byte2bcd(tm->tm_sec);
     data[1] = byte2bcd(tm->tm_min);
@@ -46,16 +47,6 @@ static void time2data(uint8_t* data, time_t now)
     data[6] = byte2bcd(tm->tm_year);
     data[7] = byte2bcd(tm->tm_year / 100);
 }
-
-static void update_rtc(struct af_rtc* rtc)
-{
-    /* update rtc->now */
-    time_t now = rtc->iclock->get_time(rtc->clock);
-    rtc->now += now - rtc->last_update_rtc;
-    rtc->last_update_rtc = now;
-}
-
-
 
 void init_af_rtc(struct af_rtc* rtc,
                  void* clock,
@@ -69,9 +60,6 @@ void poweron_af_rtc(struct af_rtc* rtc)
 {
     /* blocks 1&2 are read/write, timer is activated */
     rtc->control = 0x0200;
-
-    rtc->now = 0;
-    rtc->last_update_rtc = 0;
 }
 
 void af_rtc_read_block(struct af_rtc* rtc,
@@ -88,8 +76,7 @@ void af_rtc_read_block(struct af_rtc* rtc,
         DebugMessage(M64MSG_ERROR, "AF-RTC reading block 1 is not implemented !");
         break;
     case 2:
-        update_rtc(rtc);
-        time2data(data, rtc->now);
+        time2data(data, rtc);
         *status = 0x00;
         break;
 

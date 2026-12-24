@@ -58,9 +58,6 @@ enum dd_registers {
 
 struct dd_rtc
 {
-    time_t now;
-    time_t last_update_rtc;
-
     void* clock;
     const struct clock_backend_interface* iclock;
 };

@@ -101,21 +101,13 @@
 static uint8_t byte2bcd(int n)
 {
     n %= 100;
-    return (uint8_t)(((n / 10) << 4) | (n % 10));
+    return (uint8_t)(((unsigned)(n / 10) << 4) | (unsigned)(n % 10));
 }
 
 static uint32_t time2data(int hi, int lo)
 {
     return ((uint32_t)byte2bcd(hi) << 24)
          | ((uint32_t)byte2bcd(lo) << 16);
-}
-
-static void update_rtc(struct dd_rtc* rtc)
-{
-    /* update rtc->now */
-    time_t now = rtc->iclock->get_time(rtc->clock);
-    rtc->now += now - rtc->last_update_rtc;
-    rtc->last_update_rtc = now;
 }
 
 static void signal_dd_interrupt(struct dd_controller* dd, uint32_t bm_int)
@@ -410,9 +402,6 @@ void poweron_dd(struct dd_controller* dd)
     dd->bm_reset_held = 0;
     dd->bm_zone = 0;
 
-    dd->rtc.now = 0;
-    dd->rtc.last_update_rtc = 0;
-
     dd->timer_sleep = 1;
     dd->timer_standby = 3;
     dd_dv_sleep(dd);
@@ -496,8 +485,9 @@ void write_dd_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
         break;
 
     case DD_ASIC_CMD_STATUS:
-        update_rtc(&dd->rtc);
-        const struct tm* tm = localtime(&dd->rtc.now);
+    {
+        int64_t now = dd->rtc.iclock->get_time(dd->rtc.clock);
+        const struct tm* tm = dd->rtc.iclock->local_time(dd->rtc.clock, now);
 
         /* base cycle count */
         cycles = 2000;
@@ -708,6 +698,7 @@ void write_dd_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
         cp0_update_count(dd->r4300);
         add_interrupt_event(&dd->r4300->cp0, DD_MC_INT, cycles);
         break;
+    }
 
     case DD_ASIC_BM_STATUS_CTL:
         /* set sector */
