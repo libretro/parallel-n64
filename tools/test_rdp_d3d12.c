@@ -25,14 +25,7 @@
 #include <string.h>
 
 #include "../mupen64plus-video-paraLLEl/parallel-rdp/d3d12/vk_on_d3d12.h"
-#include "../mupen64plus-video-paraLLEl/parallel-rdp/parallel-rdp/shaders/slangmosh.h"
-
-/* Where the two shaders are in the bank (shader_bank.c has the same
- * numbers; tools/rdp_no_storage_8bit_bank.py writes both). */
-#define T12_RESOLVE_AT    399723
-#define T12_RESOLVE_BYTES 1876
-#define T12_CLEAR_AT      400192
-#define T12_CLEAR_BYTES   1092
+#include "shader_bank.h"
 
 #define T12_PAGE   1024u
 #define T12_PAGES  64u
@@ -212,12 +205,61 @@ static int t12_layout(const t12_api *a, unsigned count, VkDescriptorType type, V
    return 1;
 }
 
+/* The two shaders, as the renderer's bank (shader_bank.c) hands them to a
+ * device's program cache: each slot is the code it was given. */
+typedef struct t12_code
+{
+   const uint32_t *words;
+   size_t bytes;
+} t12_code;
+
+static t12_code t12_codes[32];
+static unsigned t12_num_codes;
+static granite_device_t t12_device;
+static rdp_shader_bank_t t12_bank;
+
+bool granite_resource_layout_unserialize(granite_resource_layout_t *layout, const uint8_t *data, size_t size)
+{
+   (void)layout;
+   (void)data;
+   (void)size;
+   return true;
+}
+
+granite_shader_t *granite_program_cache_shader(granite_program_cache_t *cache, const uint32_t *code, size_t size,
+      const granite_resource_layout_t *layout)
+{
+   t12_code *slot;
+   (void)cache;
+   (void)layout;
+   if (t12_num_codes == sizeof(t12_codes) / sizeof(t12_codes[0]))
+      return NULL;
+   slot = &t12_codes[t12_num_codes++];
+   slot->words = code;
+   slot->bytes = size;
+   return (granite_shader_t*)slot;
+}
+
+granite_program_t *granite_program_cache_compute(granite_program_cache_t *cache, const granite_shader_t *compute)
+{
+   (void)cache;
+   return (granite_program_t*)compute;
+}
+
+static int t12_define(void *user, const char *name, const char *define)
+{
+   (void)user;
+   (void)name;
+   (void)define;
+   return 0;
+}
+
 /* The pipeline cache the pipelines are made with, and how: only if the
  * cache has them (which, with t12_cache_stale, it must not). */
 static VkPipelineCache t12_cache;
 static int t12_cache_only, t12_cache_stale;
 
-static int t12_pipeline(const t12_api *a, unsigned at, unsigned bytes, VkPipelineLayout layout, VkShaderModule *module,
+static int t12_pipeline(const t12_api *a, const granite_program_t *program, VkPipelineLayout layout, VkShaderModule *module,
       VkPipeline *out)
 {
    static const uint32_t values[2] = { T12_PAGE / 4, T12_PAGE / 4 };
@@ -225,11 +267,12 @@ static int t12_pipeline(const t12_api *a, unsigned at, unsigned bytes, VkPipelin
    VkSpecializationMapEntry entries[2];
    VkSpecializationInfo spec;
    VkComputePipelineCreateInfo info;
+   const t12_code *code = (const t12_code*)program;
+   T12_CHECK(code != NULL && code->words[0] == 0x07230203u);
    memset(&mi, 0, sizeof(mi));
    mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-   mi.codeSize = bytes;
-   mi.pCode = spirv_bank + at;
-   T12_CHECK(spirv_bank[at] == 0x07230203u);
+   mi.codeSize = code->bytes;
+   mi.pCode = code->words;
    T12_CHECK(a->CreateShaderModule(a->device, &mi, NULL, module) == VK_SUCCESS);
    entries[0].constantID = 0;
    entries[0].offset = 0;
@@ -387,8 +430,10 @@ static int t12_run(const t12_api *a, uint8_t *out)
    T12_CHECK(a->CreatePipelineLayout(a->device, &layout_info, NULL, &layout_resolve) == VK_SUCCESS);
    set_layouts[0] = set_clear;
    T12_CHECK(a->CreatePipelineLayout(a->device, &layout_info, NULL, &layout_clear) == VK_SUCCESS);
-   T12_CHECK(t12_pipeline(a, T12_RESOLVE_AT, T12_RESOLVE_BYTES, layout_resolve, &module_resolve, &resolve));
-   T12_CHECK(t12_pipeline(a, T12_CLEAR_AT, T12_CLEAR_BYTES, layout_clear, &module_clear, &clear));
+   t12_num_codes = 0;
+   rdp_shader_bank_init(&t12_bank, &t12_device, t12_define, NULL);
+   T12_CHECK(t12_pipeline(a, t12_bank.masked_rdram_resolve, layout_resolve, &module_resolve, &resolve));
+   T12_CHECK(t12_pipeline(a, t12_bank.clear_write_mask, layout_clear, &module_clear, &clear));
    T12_CHECK(t12_template(a, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, set_resolve, layout_resolve, 0, &template_resolve));
    T12_CHECK(t12_template(a, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, set_clear, layout_clear, 0, &template_clear));
    T12_CHECK(t12_template(a, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, set_list, layout_resolve, 1, &template_list));
@@ -749,7 +794,6 @@ int main(void)
 
    if (!vulkan || !d3d12 || !again)
       return 1;
-   (void)reflection_bank;
    if (!t12_on_vulkan(vulkan))
    {
       printf("FAIL the sequence did not run on Vulkan\n");
