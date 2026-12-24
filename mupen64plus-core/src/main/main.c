@@ -821,8 +821,8 @@ m64p_error main_run(void)
     static struct file_storage mpk_storages[GAME_CONTROLLERS_COUNT];
     static struct file_storage mpk;
 
-    void* gbcam_backend;
-    const struct video_capture_backend_interface* igbcam_backend;
+    void* gbcam_backend = NULL;
+    const struct video_capture_backend_interface* igbcam_backend = NULL;
 
     /* XXX: select type of flashram from db */
     uint32_t flashram_type = MX29L1100_ID;

@@ -13,7 +13,7 @@
  *    whose offsets alias under a 16-bit truncation.
  *
  *  - a Pocket Camera capture leaves the expected tiles at the start of RAM and
- *    nothing after them.
+ *    nothing after them, and one without a capture backend fills them with ff.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
@@ -286,6 +286,11 @@ static void test_camera_capture(void)
         CHECK(hash == expect[i].hash, "camera: capture %02x hashed to %08x, expected %08x",
               expect[i].edges, (unsigned)hash, (unsigned)expect[i].hash);
     }
+
+    cart.cam.ivcap = NULL;
+    capture(&cart, 0x00);
+    for (i = 0; i < 0x1000 && s_ram.data[i] == 0xff; ++i) { }
+    CHECK(i == 0x1000, "camera: no backend, and tile byte %03x is %02x", i, s_ram.data[i]);
     unload_cart();
 }
 
