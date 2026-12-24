@@ -3969,9 +3969,11 @@ struct retro_hw_upscaler_inputs
 {
    /** RETRO_HW_UPSCALER_* bits. */
    unsigned flags;
-   /** Two-channel float (RG16F or RG32F): for every pixel, how far the
-    * surface seen there moved from the previous frame to this one, in
-    * pixels, after mv_scale. Required. */
+   /** Two-channel float (RG16F or RG32F): for every pixel, the way from
+    * where the surface seen there is to where it was the frame before
+    * (previous position less current), in pixels, after mv_scale: a
+    * surface that moved right by 2 has -2 in x. This is what DLSS, FSR
+    * and XeSS take; the frontend passes it on as it is. Required. */
    struct retro_hw_upscaler_image motion_vectors;
    /** Depth: any one-channel or depth(-stencil) format. Required. */
    struct retro_hw_upscaler_image depth;
@@ -4261,6 +4263,193 @@ struct retro_calendar_time_interface
    retro_calendar_get_zone_t get_zone;
 };
 
+/**
+ * Gets an interface to an NFC tag reader.
+ *
+ * The frontend puts a tag on the reader and takes it off: a tag file the
+ * user picked, or a tag on a physical reader. The core sees the tag's
+ * memory and never where it came from. What the bytes mean (NDEF, a
+ * figure's encrypted save, a toy's sectors and keys) is the core's concern.
+ *
+ * May be called from \c retro_init onwards. The function pointers stay
+ * valid until \c retro_deinit, are called within \c retro_run on the thread
+ * that calls it, and never block.
+ *
+ * The reader is empty during netplay and while an input replay is recorded
+ * or played back: a tag is not part of the input both sides share.
+ *
+ * @param[in,out] data <tt>struct retro_nfc_interface *</tt>.
+ * The core sets \c interface_version to the highest version it supports.
+ * The frontend sets it to the version it provides, which is never higher,
+ * and fills only the fields of that version.
+ * @return \c true if the frontend provided the interface.
+ * @see retro_nfc_interface
+ */
+#define RETRO_ENVIRONMENT_GET_NFC_INTERFACE (111 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+#define RETRO_NFC_INTERFACE_VERSION 2
+
+/**
+ * How a tag's memory is laid out. The product (NTAG215, MIFARE Classic 1K
+ * and so on) follows from \c retro_nfc_tag::size.
+ */
+enum retro_nfc_tag_type
+{
+   RETRO_NFC_TAG_UNKNOWN = 0,
+
+   /** NFC Forum Type 2 (NTAG21x, MIFARE Ultralight): 4-byte pages. */
+   RETRO_NFC_TAG_TYPE2,
+
+   /**
+    * MIFARE Classic: 16-byte blocks in sector order, sector trailers and
+    * their keys included.
+    */
+   RETRO_NFC_TAG_MIFARE_CLASSIC,
+
+   /** NFC Forum Type 1 (Topaz): 8-byte blocks. */
+   RETRO_NFC_TAG_TYPE1,
+
+   RETRO_NFC_TAG_DUMMY = INT_MAX
+};
+
+/**
+ * The tag on the reader.
+ */
+struct retro_nfc_tag
+{
+   /**
+    * The tag's memory from its first byte, lent by the frontend: the core
+    * reads and changes it in place. Valid until the \c retro_run in which
+    * \c get_tag returned it ends.
+    */
+   uint8_t *data;
+
+   /** Bytes at \c data. */
+   uint32_t size;
+
+   /**
+    * Never 0, and different each time a tag is put on the reader, the same
+    * tag again included. A core takes a change as one tag leaving and
+    * another arriving.
+    */
+   uint32_t serial;
+
+   enum retro_nfc_tag_type type;
+};
+
+/**
+ * Gets the tag on the reader.
+ *
+ * @param[out] tag Filled on success.
+ * @return \c false if the reader is empty.
+ */
+typedef bool (RETRO_CALLCONV *retro_nfc_get_tag_t)(struct retro_nfc_tag *tag);
+
+/**
+ * Has the frontend store bytes the core changed at \c retro_nfc_tag::data.
+ * The frontend stores them later; until then they are only in the lent
+ * memory. Bytes the core changes and does not commit may be stored or lost.
+ * On a physical tag the bytes that can lock it for good are never stored:
+ * the first four pages of a Type 2 tag and the last five of an NTAG21x,
+ * the first block of a MIFARE Classic and each sector's trailer.
+ *
+ * @param serial The tag the core changed.
+ * @param offset First changed byte.
+ * @param len Number of changed bytes, at least 1.
+ * @return \c false, with nothing to be stored, if that tag is no longer on
+ * the reader, the range does not lie within it, or it cannot be written.
+ */
+typedef bool (RETRO_CALLCONV *retro_nfc_commit_t)(uint32_t serial,
+      uint32_t offset, uint32_t len);
+
+/** Which of a MIFARE Classic sector's two keys a key is. */
+enum retro_nfc_mifare_key_type
+{
+   RETRO_NFC_MIFARE_KEY_A = 0,
+   RETRO_NFC_MIFARE_KEY_B,
+   RETRO_NFC_MIFARE_KEY_DUMMY = INT_MAX
+};
+
+/** A key that reads and writes one sector of a MIFARE Classic tag. */
+struct retro_nfc_mifare_key
+{
+   uint8_t key[6];
+
+   /** A \c retro_nfc_mifare_key_type. */
+   uint8_t type;
+};
+
+/**
+ * A MIFARE Classic tag on a physical reader that has not been read: its
+ * sectors open only to keys, which the core has and the frontend has not.
+ */
+struct retro_nfc_locked_tag
+{
+   /** Never 0, and different for each tag that arrives. */
+   uint32_t id;
+
+   /** Bytes the tag holds: 320, 1024 or 4096. */
+   uint32_t size;
+
+   enum retro_nfc_tag_type type;
+
+   /** Bytes used of \c uid: 4, 7 or 10. */
+   uint8_t uid_len;
+
+   uint8_t uid[10];
+};
+
+/**
+ * Gets the tag on the reader that waits for its keys. While there is one,
+ * \c get_tag returns \c false. A tag from a file never waits: its file
+ * has what the keys guard.
+ *
+ * @param[out] tag Filled on success.
+ * @return \c false if no tag waits for keys.
+ */
+typedef bool (RETRO_CALLCONV *retro_nfc_get_locked_tag_t)(
+      struct retro_nfc_locked_tag *tag);
+
+/**
+ * Gives the frontend the keys of the tag that waits for them. The
+ * frontend reads the tag with them later, after which \c get_tag returns
+ * it, with each key in its sector's trailer as a dump of the tag has it;
+ * it also uses them to store what the core commits. If a key is wrong the
+ * tag goes on waiting, and the core may give others.
+ *
+ * @param id The \c retro_nfc_locked_tag::id of the tag.
+ * @param keys One key for each sector, in sector order.
+ * @param sectors Number of keys: 5 for 320 bytes, 16 for 1024, 40 for 4096.
+ * @return \c false if that tag no longer waits, or \c sectors is not its
+ * number of sectors.
+ */
+typedef bool (RETRO_CALLCONV *retro_nfc_unlock_t)(uint32_t id,
+      const struct retro_nfc_mifare_key *keys, unsigned sectors);
+
+/**
+ * @see RETRO_ENVIRONMENT_GET_NFC_INTERFACE
+ */
+struct retro_nfc_interface
+{
+   /**
+    * Set by the core to the highest version it supports, and by the
+    * frontend to the version it provides. Zero is invalid.
+    */
+   unsigned interface_version;
+
+   /** @copydoc retro_nfc_get_tag_t */
+   retro_nfc_get_tag_t get_tag;
+
+   /** @copydoc retro_nfc_commit_t */
+   retro_nfc_commit_t commit;
+
+   /** Version 2. @copydoc retro_nfc_get_locked_tag_t */
+   retro_nfc_get_locked_tag_t get_locked_tag;
+
+   /** Version 2. @copydoc retro_nfc_unlock_t */
+   retro_nfc_unlock_t unlock;
+};
+
 /* Speaker positions, as bits of a layout mask; a frame's channels are
  * interleaved in ascending bit order. The bits are those of the
  * WAVEFORMATEXTENSIBLE channel mask. */
@@ -4528,6 +4717,26 @@ struct retro_memory_status
 #define RETRO_ENVIRONMENT_GET_LINK_INTERFACE (109 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 
 /**
+ * Gets version 2 of the camera interface: everything
+ * #RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE gives, and the camera's status
+ * (why it gives no frames, when it does not) and each frame's time and
+ * sequence number.
+ *
+ * A frontend that does not know this call returns \c false; the core can
+ * then ask for #RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE as before. The two
+ * are alternatives: a core uses one of them.
+ *
+ * @param[in,out] data <tt>struct retro_camera_callback_v2 *</tt>.
+ * The core sets \c interface_version and the fields it owns, as in
+ * \c retro_camera_callback; the frontend fills in the rest.
+ * Behavior is undefined if \c NULL.
+ * @returns \c true if the frontend provides this interface, even if no
+ * camera is available or allowed: \c get_status says which.
+ * @see retro_camera_callback_v2
+ */
+#define RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE_V2 (110 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+/**
  * The version of the link interface that this header describes. A core sets
  * the \c interface_version member of \c retro_link_interface to it. A later
  * version only appends members to \c retro_link_interface,
@@ -4684,6 +4893,7 @@ struct retro_memory_status
  * The protocol ids in use, named as \c retro_link_attach_t says. The first
  * core to ship an id defines its payloads, and every later core matches them.
  */
+#define RETRO_LINK_PROTOCOL_DOOM_NET       "doom-net"
 #define RETRO_LINK_PROTOCOL_ETHERNET       "ethernet"
 #define RETRO_LINK_PROTOCOL_GB_SIO         "gb-sio"
 #define RETRO_LINK_PROTOCOL_GBA_JOY        "gba-joy"
@@ -4694,7 +4904,10 @@ struct retro_memory_status
 #define RETRO_LINK_PROTOCOL_LYNX_COMLYNX   "lynx-comlynx"
 #define RETRO_LINK_PROTOCOL_NGP_SIO        "ngp-sio"
 #define RETRO_LINK_PROTOCOL_PS2_ILINK_1394 "ps2-ilink-1394"
+#define RETRO_LINK_PROTOCOL_PSP_ADHOC      "psp-adhoc"
 #define RETRO_LINK_PROTOCOL_PSX_SIO        "psx-sio"
+#define RETRO_LINK_PROTOCOL_QUAKE_DGRAM    "quake-dgram"
+#define RETRO_LINK_PROTOCOL_QUAKE3_NET     "quake3-net"
 #define RETRO_LINK_PROTOCOL_SATURN_SCI     "saturn-sci"
 #define RETRO_LINK_PROTOCOL_VB_COMM        "vb-comm"
 #define RETRO_LINK_PROTOCOL_VMU_SIO        "vmu-sio"
@@ -8180,6 +8393,140 @@ struct retro_camera_callback
    retro_camera_frame_planar_t frame_planar;
 };
 
+/**
+ * The state of a capture device, a camera or a microphone, and so why it
+ * delivers nothing when it does not.
+ */
+enum retro_capture_status
+{
+   /** The frontend cannot tell. */
+   RETRO_CAPTURE_STATUS_UNKNOWN = 0,
+
+   /** Capturing: frames or samples are coming. */
+   RETRO_CAPTURE_STATUS_ACTIVE,
+
+   /** Available, and not capturing: not started yet, stopped, or paused. */
+   RETRO_CAPTURE_STATUS_STOPPED,
+
+   /**
+    * The user has not allowed it: a setting of the frontend's, or the
+    * system's permission for the device. Worth telling the player.
+    */
+   RETRO_CAPTURE_STATUS_DENIED,
+
+   /** There is no such device, or no driver for one. */
+   RETRO_CAPTURE_STATUS_NO_DEVICE,
+
+   /** The device is there, and could not be opened or started. */
+   RETRO_CAPTURE_STATUS_FAILED,
+
+   /** @private Defined to ensure <tt>sizeof(enum retro_capture_status) == sizeof(int)</tt>. Do not use. */
+   RETRO_CAPTURE_STATUS_DUMMY = INT_MAX
+};
+
+/** The version of \c retro_camera_callback_v2 this header describes. */
+#define RETRO_CAMERA_INTERFACE_VERSION 2
+
+/**
+ * The frame being delivered.
+ * @see retro_camera_callback_v2::get_frame_info
+ */
+struct retro_camera_frame_info
+{
+   /**
+    * When the frame was captured, in microseconds, on the clock of
+    * \c retro_perf_callback::get_time_usec. Where the driver cannot tell
+    * capture time, when the frontend received the frame. 0 if unknown.
+    */
+   int64_t timestamp_usec;
+
+   /**
+    * Increases by at least one with every frame. A step of more than one
+    * means frames were dropped between the two, where the driver can tell.
+    */
+   uint64_t sequence;
+};
+
+/**
+ * The camera's state.
+ * @return Its \c retro_capture_status.
+ * @see retro_camera_callback_v2
+ */
+typedef enum retro_capture_status (RETRO_CALLCONV *retro_camera_get_status_t)(void);
+
+/**
+ * Describes the frame being delivered. Valid only inside one of the
+ * frame callbacks, about that frame.
+ * @param[out] info Filled in. Behavior is undefined if \c NULL.
+ * @return \c true if \c info was filled in; \c false outside a frame
+ * callback.
+ * @see retro_camera_callback_v2
+ */
+typedef bool (RETRO_CALLCONV *retro_camera_get_frame_info_t)(struct retro_camera_frame_info *info);
+
+/**
+ * Version 2 of the camera interface: \c retro_camera_callback's members,
+ * the same in meaning, and the status and per-frame information.
+ *
+ * @see RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE_V2
+ */
+struct retro_camera_callback_v2
+{
+   /**
+    * Set by the core to #RETRO_CAMERA_INTERFACE_VERSION, the version it
+    * was built for; set by the frontend to the version it filled in, which
+    * is never more than the core's. A frontend fills in no field a version
+    * above the one it returns adds. Fields marked with a version need at
+    * least that.
+    */
+   unsigned interface_version;
+
+   /** @copydoc retro_camera_callback::caps */
+   uint64_t caps;
+
+   /** @copydoc retro_camera_callback::width */
+   unsigned width;
+
+   /** @copydoc retro_camera_callback::height */
+   unsigned height;
+
+   /** @copydoc retro_camera_callback::frame_raw_framebuffer */
+   retro_camera_frame_raw_framebuffer_t frame_raw_framebuffer;
+
+   /** @copydoc retro_camera_callback::frame_opengl_texture */
+   retro_camera_frame_opengl_texture_t frame_opengl_texture;
+
+   /**
+    * @copydoc retro_camera_callback::frame_planar
+    * Read whatever \c caps says.
+    */
+   retro_camera_frame_planar_t frame_planar;
+
+   /** @copydoc retro_camera_callback::initialized */
+   retro_camera_lifetime_status_t initialized;
+
+   /** @copydoc retro_camera_callback::deinitialized */
+   retro_camera_lifetime_status_t deinitialized;
+
+   /** @copydoc retro_camera_callback::start */
+   retro_camera_start_t start;
+
+   /** @copydoc retro_camera_callback::stop */
+   retro_camera_stop_t stop;
+
+   /**
+    * Version 2. Set by the frontend.
+    * @copydoc retro_camera_get_status_t
+    */
+   retro_camera_get_status_t get_status;
+
+   /**
+    * Version 2. Set by the frontend.
+    * @copydoc retro_camera_get_frame_info_t
+    */
+   retro_camera_get_frame_info_t get_frame_info;
+};
+
 /** @} */
 
 /** @defgroup GET_LOCATION_INTERFACE Location Interface
@@ -8500,7 +8847,7 @@ enum retro_hw_context_type
    /* PlayStation 3 RSX, see libretro_rsx.h */
    RETRO_HW_CONTEXT_RSX              = 11,
 
-   /* Nintendo Switch deko3d, see libretro_deko3d.h */
+   /* Nintendo Switch deko3d/Switch 2 drako3d - see libretro_deko3d.h */
    RETRO_HW_CONTEXT_DEKO3D           = 12,
 
    /** Dummy value to ensure sizeof(enum retro_hw_context_type) == sizeof(int). Do not use. */
@@ -10727,6 +11074,11 @@ typedef bool (RETRO_CALLCONV *retro_get_mic_state_t)(const retro_microphone_t *m
 typedef int (RETRO_CALLCONV *retro_read_mic_t)(retro_microphone_t *microphone, int16_t* samples, size_t num_samples);
 
 /**
+ * @copydoc retro_microphone_interface::get_mic_status
+ */
+typedef enum retro_capture_status (RETRO_CALLCONV *retro_get_mic_status_t)(const retro_microphone_t *microphone);
+
+/**
  * The current version of the microphone interface.
  * Will be incremented whenever \c retro_microphone_interface or \c retro_microphone_params_t
  * receive new fields.
@@ -10735,6 +11087,21 @@ typedef int (RETRO_CALLCONV *retro_read_mic_t)(retro_microphone_t *microphone, i
  * should not access fields introduced in newer versions.
  */
 #define RETRO_MICROPHONE_INTERFACE_VERSION 1
+
+/**
+ * Version 2 of the microphone interface: \c get_mic_status, and the
+ * interface given even when the frontend will not capture, so the core can
+ * learn why.
+ *
+ * A core asks for it by setting \c interface_version to this. A frontend
+ * that only knows version 1 refuses that request; the core can ask again
+ * with #RETRO_MICROPHONE_INTERFACE_VERSION. A frontend answering a
+ * version 1 request writes no field past \c read_mic, so a core built
+ * against an older header, whose struct ends there, is never written past.
+ * \c RETRO_MICROPHONE_INTERFACE_VERSION stays 1, so that a core rebuilt
+ * against this header keeps asking for what it asked for before.
+ */
+#define RETRO_MICROPHONE_INTERFACE_VERSION_2 2
 
 /**
  * An interface for querying the microphone and accessing data read from it.
@@ -10871,6 +11238,26 @@ struct retro_microphone_interface
     * or there was an error.
     */
    retro_read_mic_t read_mic;
+
+   /**
+    * Version 2 and later: the state of a microphone, or with \c NULL of
+    * microphone support itself, so a core can tell the player why it
+    * hears nothing.
+    *
+    * Answering a version 2 request, the frontend fills this in even when
+    * it will not capture (support turned off, no driver); the functions
+    * above are then \c NULL, and this says why.
+    *
+    * @param microphone An open microphone, or \c NULL.
+    * @return \c RETRO_CAPTURE_STATUS_ACTIVE for a microphone that is
+    * capturing, \c RETRO_CAPTURE_STATUS_STOPPED for one that is open and
+    * off or waiting for the driver (or, with \c NULL, support that is
+    * there), \c RETRO_CAPTURE_STATUS_DENIED when the user has turned it off,
+    * \c RETRO_CAPTURE_STATUS_NO_DEVICE without a driver or device,
+    * \c RETRO_CAPTURE_STATUS_FAILED for one that could not be opened.
+    * @see retro_capture_status
+    */
+   retro_get_mic_status_t get_mic_status;
 };
 
 /** @} */

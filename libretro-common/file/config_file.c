@@ -24,6 +24,11 @@
 
 #include <stdlib.h>
 #include <string.h>
+#ifndef _MSC_VER
+/* strcasecmp: with _POSIX_C_SOURCE set (retro_posix_source.h) glibc
+ * declares it only in <strings.h>, its POSIX home. */
+#include <strings.h>
+#endif
 #include <stdio.h>
 #include <errno.h>
 #include <limits.h>
@@ -32,10 +37,11 @@
 #include <compat/strl.h>
 #include <compat/posix_string.h>
 #include <compat/msvc.h>
+#include <compat/intrinsics.h>
 #include <file/config_file.h>
 #include <file/file_path.h>
 #include <string/stdstring.h>
-#include <array/rhmap.h>
+#include <retro_math.h>
 #include <string/rstrtod.h>
 
 #define MAX_INCLUDE_DEPTH 16
@@ -60,10 +66,20 @@ const config_file_io_t *config_file_get_io_default(void)
    return config_file_io_default;
 }
 
+struct config_include_path
+{
+   const char *path;
+   size_t len;
+};
+
 struct config_include_list
 {
-   char *path;
    struct config_include_list *next;
+   const char *path;
+   uint16_t len; /* Zero means the first path length did not fit. */
+   uint8_t used;
+   uint8_t cap;
+   /* Additional config_include_path records follow this header. */
 };
 
 /* C-locale isgraph(): true for 0x21..0x7e, i.e. printable ASCII
@@ -76,42 +92,46 @@ struct config_include_list
  * per-byte __ctype_b table load from the two hottest scan loops. */
 #define CONFIG_FILE_ISGRAPH(c) ((unsigned char)((unsigned char)(c) - 0x21) < 0x5e)
 
-/* Internal key hash for the entries map (murmur3-32 over 4-byte
- * words).  rhmap's default rhmap_hash_string is FNV-1a, whose
- * one-multiply-per-byte dependency chain was the largest single
- * cost left in the parse profile after the fused scan; mixing four
- * bytes per step cuts that chain ~4x on typical 10-30 byte keys.
- * The hash is purely module-internal: every insert, lookup and
- * delete on entries_map goes through the _FULL rhmap macros with
- * this value (the three direct RHMAP_*_STR pokes configuration.c
- * used to make were converted to config_get_entry), it is never
- * serialized, and stored hashes travel verbatim through the
- * pilfer/merge paths, so insert- and lookup-side agreement is the
- * only requirement - pinned by the hash-agreement test in
- * samples/file/config_file and by the differential fuzzer.
- * Word loads go through memcpy (alignment-safe) and stay strictly
- * inside [s, s+len), so no over-read at buffer ends; the result is
- * endian-dependent, which is fine for a per-process table. */
+static INLINE uint32_t config_hash_word(uint32_t h, const char *s)
+{
+   uint32_t k;
+   memcpy(&k, s, 4);
+   k *= 0xcc9e2d51u;
+   k  = (k << 15) | (k >> 17);
+   k *= 0x1b873593u;
+   h ^= k;
+   h  = (h << 13) | (h >> 19);
+   return h * 5 + 0xe6546b64u;
+}
+
+/* In-process hash over bounded, alignment-safe word loads. */
 static uint32_t config_hash_span(const char *s, size_t _len)
 {
    uint32_t k;
    uint32_t h = 0x811c9dc5u ^ (uint32_t)_len;
-   while (_len >= 4)
+   /* Process pairs to overlap the independent word mixes. */
+   while (_len >= 8)
    {
-      memcpy(&k, s, 4);
-      k    *= 0xcc9e2d51u;
-      k     = (k << 15) | (k >> 17);
-      k    *= 0x1b873593u;
-      h    ^= k;
-      h     = (h << 13) | (h >> 19);
-      h     = h * 5 + 0xe6546b64u;
+      h     = config_hash_word(h, s);
+      h     = config_hash_word(h, s + 4);
+      s    += 8;
+      _len -= 8;
+   }
+   if (_len >= 4)
+   {
+      h     = config_hash_word(h, s);
       s    += 4;
       _len -= 4;
    }
    if (_len)
    {
-      k = 0;
-      memcpy(&k, s, _len);
+      /* Pack the tail low byte first. A variable-size memcpy here
+       * can spill k to the stack and loop even for 1-3 bytes. */
+      k = (unsigned char)s[0];
+      if (_len >= 2)
+         k |= (uint32_t)(unsigned char)s[1] << 8;
+      if (_len == 3)
+         k |= (uint32_t)(unsigned char)s[2] << 16;
       k *= 0xcc9e2d51u;
       k  = (k << 15) | (k >> 17);
       k *= 0x1b873593u;
@@ -126,12 +146,18 @@ static uint32_t config_hash_span(const char *s, size_t _len)
 }
 
 /* Internal parse option: entries borrow key/value strings from the
- * buffer being parsed instead of copying them out.  Only legal when
- * the conf owns that buffer for its whole lifetime (adopted via
+ * buffer being parsed instead of copying them out.  Entries may retain
+ * pointers only when the conf owns that buffer for its whole lifetime (adopted via
  * config_file_adopt_buffer) - the load paths qualify, the public
  * from_string (caller-owned buffer) and the streaming window
  * (slides) do not. */
 #define CONFIG_FILE_PARSE_BORROW (1 << 0)
+/* A complete stream window can still be followed by more packets. */
+#define CONFIG_FILE_PARSE_MORE   (1 << 1)
+/* The stream owns one final line and will never reuse it. */
+#define CONFIG_FILE_PARSE_FINAL  (1 << 2)
+/* Short pushes rarely contain enough lines to repay a separate scan. */
+#define CONFIG_FILE_PARSE_SHORT  (1 << 3)
 
 /* Shared storage for borrowed empty values: flagged VAL_BORROWED so
  * it is never freed, and never written through (see the read-only
@@ -171,30 +197,43 @@ static bool config_file_adopt_buffer(config_file_t *conf,
  * a cap.  Falls back to NULL on OOM - the caller then takes the
  * plain-malloc path, so allocation failure only loses the pooling,
  * not the entry. */
-static struct config_entry_list *config_file_entry_pool_alloc(
-      config_file_t *conf, size_t hint)
+static struct config_entry_list *config_file_entry_pool_grow(
+      config_file_t *conf, size_t hint, size_t len, size_t offset)
+{
+   struct config_file_entry_pool *blk = conf->entry_pool;
+   size_t cap = hint;
+   if (blk)
+   {
+      cap = blk->cap * 2;
+      if (cap > 1024)
+         cap = 1024;
+      /* Short lines can exhaust the initial estimate. Avoid a
+       * full doubling for the last few lines. The length may be
+       * unknown or understated, so it only limits growth. */
+      if (offset < len && (len - offset) / 8 < cap)
+         cap = 1 + (len - offset) / 8;
+   }
+   if (!cap)
+      cap = 16;
+   else if (cap < 4)
+      cap = 4;
+   blk = (struct config_file_entry_pool*)malloc(
+         sizeof(*blk) + (cap - 1) * sizeof(struct config_entry_list));
+   if (!blk)
+      return NULL;
+   blk->used        = 0;
+   blk->cap         = cap;
+   blk->next        = conf->entry_pool;
+   conf->entry_pool = blk;
+   return &blk->slab[blk->used++];
+}
+
+static INLINE struct config_entry_list *config_file_entry_pool_alloc(
+      config_file_t *conf, size_t hint, size_t len, size_t offset)
 {
    struct config_file_entry_pool *blk = conf->entry_pool;
    if (!blk || blk->used == blk->cap)
-   {
-      size_t cap = hint;
-      if (blk)
-      {
-         cap = blk->cap * 2;
-         if (cap > 1024)
-            cap = 1024;
-      }
-      if (cap < 16)
-         cap = 16;
-      blk = (struct config_file_entry_pool*)malloc(
-            sizeof(*blk) + (cap - 1) * sizeof(struct config_entry_list));
-      if (!blk)
-         return NULL;
-      blk->used        = 0;
-      blk->cap         = cap;
-      blk->next        = conf->entry_pool;
-      conf->entry_pool = blk;
-   }
+      return config_file_entry_pool_grow(conf, hint, len, offset);
    return &blk->slab[blk->used++];
 }
 
@@ -235,10 +274,37 @@ static void config_file_free_owned(config_file_t *conf)
    conf->owned_bufs = NULL;
 }
 
+/* NUL-terminated paths follow the header in directive order. */
+struct config_reference_paths
+{
+   size_t used;
+   size_t capacity;
+};
+
+/* A parse owns its scratch storage. Nested includes get their own
+ * storage so they cannot overwrite a live parent path or map. */
+struct config_parse_scratch
+{
+   char *path;
+   struct config_index *map;
+   char *window; /* transferable storage for one final stream line */
+};
+
+static void config_file_initialize_with_map(config_file_t *conf,
+      struct config_index *map);
+
+static void config_parse_scratch_free(struct config_parse_scratch *scratch)
+{
+   free(scratch->path);
+   free(scratch->map);
+   scratch->map = NULL;
+}
+
 /* Forward declaration */
 static bool config_file_parse_line(config_file_t *conf,
       struct config_entry_list *list, char *line, config_file_cb_t *cb,
-      uint32_t *khash, unsigned p_opts);
+      uint32_t *khash, unsigned p_opts, const char *end,
+      char *comment, struct config_parse_scratch *scratch);
 
 /* Sorting for a dump collects the serialisable entries into a
  * pointer array and merges that, rather than threading a merge sort
@@ -258,11 +324,9 @@ static bool config_file_parse_line(config_file_t *conf,
  * about a quarter at 3000 entries; an indirect call per comparison
  * and byte-wise element swaps are a poor trade for 8-byte elements.
  *
- * The merge is bottom-up and ping-pongs between the two halves of
- * one allocation, so no pass copies back.  It is stable by
- * construction, which matters: duplicate keys are legal and the
- * topmost wins on reload, so their relative order is meaning rather
- * than presentation. */
+ * The bottom-up merge copies only the right run, which never
+ * exceeds half the entry count. Stability matters: duplicate keys
+ * are legal and the topmost wins on reload. */
 /* Set by the sample test to exercise the zero-allocation fallback
  * below, which otherwise runs only when malloc() fails.  Compiled
  * out of every normal build. */
@@ -376,19 +440,29 @@ static struct config_entry_list *config_file_sort_list_in_place(
    }
 }
 
-static const struct config_entry_list **config_file_sort_entries(
-      const struct config_entry_list **a,
-      const struct config_entry_list **b, size_t n)
+#if defined(__GNUC__) || defined(__clang__)
+#define CONFIG_FILE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define CONFIG_FILE_NOINLINE __declspec(noinline)
+#else
+#define CONFIG_FILE_NOINLINE
+#endif
+
+#define CONFIG_FILE_SORT_RUN 16
+
+static CONFIG_FILE_NOINLINE void config_file_sort_entries(
+      const struct config_entry_list **a, size_t n,
+      const struct config_entry_list **b)
 {
    size_t width;
    size_t i;
 
    /* Build stable runs of 16 by insertion first.  It costs a few
     * more comparisons than merging those levels would, and saves
-    * four full ping-pong passes over the whole array. */
-   for (i = 0; i < n; i += 16)
+    * four merge passes over the whole array. */
+   for (i = 0; i < n; i += CONFIG_FILE_SORT_RUN)
    {
-      size_t hi = i + 16 < n ? i + 16 : n;
+      size_t hi = i + CONFIG_FILE_SORT_RUN < n ? i + CONFIG_FILE_SORT_RUN : n;
       size_t j;
       for (j = i + 1; j < hi; j++)
       {
@@ -403,45 +477,126 @@ static const struct config_entry_list **config_file_sort_entries(
       }
    }
 
-   for (width = 16; width < n; width *= 2)
+   for (width = CONFIG_FILE_SORT_RUN; width < n; width *= 2)
    {
-      for (i = 0; i < n; i += width * 2)
+      for (i = 0; i + width < n; i += width * 2)
       {
-         size_t l   = i;
-         size_t mid = i + width     < n ? i + width     : n;
-         size_t r   = mid;
-         size_t hi  = i + width * 2 < n ? i + width * 2 : n;
-         size_t k   = i;
+         size_t mid = i + width;
+         size_t end = mid + width < n ? mid + width : n;
+         size_t l   = mid;
+         size_t r   = end - mid;
 
-         while (l < mid && r < hi)
+         if (strcasecmp(a[mid - 1]->key, a[mid]->key) <= 0)
+            continue;
+
+         /* Merge backwards so the unread left run stays in place.
+          * Take the right entry on ties to keep the left one first. */
+         memcpy((void*)b, (const void*)(a + mid), r * sizeof(*b));
+         /* Only spend an extra comparison on large runs. Strict
+          * separation lets us move the whole right run before the
+          * left without reversing the order of equal keys. */
+         if (r >= 64 && strcasecmp(a[i]->key, b[r - 1]->key) > 0)
          {
-            /* Strictly-less on the right, so equal keys keep the
-             * left - and with it the original order.  Only keyed
-             * entries are collected, so neither side is NULL. */
-            if (strcasecmp(a[r]->key, a[l]->key) < 0)
-               b[k++] = a[r++];
-            else
-               b[k++] = a[l++];
+            memmove((void*)(a + i + r), (const void*)(a + i), width * sizeof(*a));
+            memcpy((void*)(a + i), (const void*)b, r * sizeof(*a));
+            continue;
          }
-         while (l < mid)
-            b[k++] = a[l++];
-         while (r < hi)
-            b[k++] = a[r++];
-      }
-      {
-         const struct config_entry_list **swap = a;
-         a                                     = b;
-         b                                     = swap;
+         while (l > i && r)
+         {
+            if (strcasecmp(a[l - 1]->key, b[r - 1]->key) > 0)
+               a[--end] = a[--l];
+            else
+               a[--end] = b[--r];
+         }
+         if (r)
+            memcpy((void*)(a + i), (const void*)b, r * sizeof(*b));
       }
    }
-   return a;
 }
 
+
+/* The closing quote of a string literal whose text starts at @s. A
+ * quote after an odd run of backslashes is escaped (see
+ * config_file_dump_value). A line with every quote escaped was written
+ * before values were escaped - a directory ending in a backslash - and
+ * its first quote closes it, the backslashes kept as they are. NULL
+ * when there is no quote. If unescaping is needed, report the
+ * first byte that changes so the prefix is never recopied. */
+static char *config_file_literal_end(char *s, char *first, char **escape_start)
+{
+   char *q = first;
+   char *start = NULL;
+   while (q)
+   {
+      char *run = q;
+      while (run > s && run[-1] == '\\')
+         run--;
+      if (q == first)
+         start = run;
+      if (!((q - run) & 1))
+      {
+         if (escape_start)
+            *escape_start = start;
+         return q;
+      }
+      /* Each immediately following \" is preceded by exactly one
+       * backslash. Skip the pair without another search or run count. */
+      q++;
+      while (*q == '\\' && q[1] == '"')
+         q += 2;
+      q = strchr(q, '"');
+   }
+   return first;
+}
+
+/* The first run of backslashes is already in place. Keep half,
+ * then move each span from one quote up to the next, including
+ * half the backslashes that precede that next quote. The closing
+ * quote has already been found, so every search has a match. */
+static CONFIG_FILE_NOINLINE size_t config_file_literal_escaped(
+      char *line, char *quote)
+{
+   char *start = NULL;
+   char *end = config_file_literal_end(line, quote, &start);
+   char *out;
+   if (!start)
+      return (size_t)(quote - line);
+   out = start + (quote - start) / 2;
+   while (quote != end)
+   {
+      char *next;
+      char *run;
+      size_t keep;
+      unsigned i;
+      /* Adjacent escapes and short spans are cheaper to copy
+       * directly. Stop before a backslash so a run stays intact. */
+      *out++ = *quote++;
+      for (i = 0; i < 8 && *quote != '"' && *quote != '\\'; i++)
+         *out++ = *quote++;
+      if (*quote == '"')
+         continue;
+      if (*quote == '\\' && quote[1] == '"')
+      {
+         quote++;
+         continue;
+      }
+      /* The quote just copied bounds the backwards scan. */
+      next = strchr(quote, '"');
+      run = next;
+      while (run[-1] == '\\')
+         run--;
+      keep = (size_t)(run - quote) + (size_t)(next - run) / 2;
+      memmove(out, quote, keep);
+      out += keep;
+      quote = next;
+   }
+   return (size_t)(out - line);
+}
 
 /**
  * config_file_strip_comment:
  *
- * Searches input string for a comment ('#') entry
+ * The caller supplies the first '#' on this line, or NULL.
  * > If first character is '#', then entire line is
  *   a comment and may correspond to a directive
  *   (command action - e.g. include sub-config file).
@@ -457,90 +612,8 @@ static const struct config_entry_list **config_file_sort_entries(
  *   has no programmatic value. In this case, the comment
  *   is removed from the end of 'str' and NULL is returned
  **/
-/* The closing quote of a string literal whose text starts at @s. A
- * quote after an odd run of backslashes is escaped (see
- * config_file_dump_value). A line with every quote escaped was written
- * before values were escaped - a directory ending in a backslash - and
- * its first quote closes it, the backslashes kept as they are. NULL
- * when there is no quote. *escaped is set when the text up to the
- * returned quote has escaping to undo: an escaped quote, or backslashes
- * before the closing one. Nearly every value has neither, and costs the
- * one strchr and a look at the byte before. */
-static char *config_file_literal_end(char *s, bool *escaped)
+static char *config_file_strip_comment(char *str, char *comment)
 {
-   char *first = NULL;
-   char *q     = s;
-
-   *escaped    = false;
-   while ((q = strchr(q, '\"')))
-   {
-      size_t n = 0;
-      while (q - n > s && *(q - n - 1) == '\\')
-         n++;
-      if (!(n & 1))
-      {
-         *escaped = (first != NULL) || n;
-         return q;
-      }
-      if (!first)
-         first = q;
-      q++;
-   }
-   return first;
-}
-
-#if defined(__GNUC__) || defined(__clang__)
-#define CONFIG_FILE_NOINLINE __attribute__((noinline))
-#elif defined(_MSC_VER)
-#define CONFIG_FILE_NOINLINE __declspec(noinline)
-#else
-#define CONFIG_FILE_NOINLINE
-#endif
-
-/* Undoes config_file_dump_value()'s escaping in place over the first
- * @len bytes of @s: a run of backslashes before a quote, or at the end,
- * is halved, and the quote kept. Returns the new length. */
-static size_t config_file_unescape(char *s, size_t len)
-{
-   size_t r = 0;
-   size_t w = 0;
-
-   while (r < len)
-   {
-      size_t n = 0;
-      size_t keep;
-      while (r + n < len && s[r + n] == '\\')
-         n++;
-      if (!n)
-      {
-         s[w++] = s[r++];
-         continue;
-      }
-      keep = (r + n == len || s[r + n] == '\"') ? n / 2 : n;
-      r   += n;
-      while (keep--)
-         s[w++] = '\\';
-   }
-   return w;
-}
-
-/* The value of a string literal at @line whose first quote has a
- * backslash before it, unescaped in place; its length. Kept out of
- * config_file_extract_value(), which nearly every value leaves through
- * the one strchr. */
-static CONFIG_FILE_NOINLINE size_t config_file_literal_escaped(char *line)
-{
-   bool escaped;
-   char *end  = config_file_literal_end(line, &escaped);
-   size_t idx = end ? (size_t)(end - line) : strlen(line);
-   return escaped ? config_file_unescape(line, idx) : idx;
-}
-
-static char *config_file_strip_comment(char *str)
-{
-   /* Search for a comment (#) character */
-   char *comment = strchr(str, '#');
-
    if (comment)
    {
       char *literal_start = NULL;
@@ -555,25 +628,15 @@ static char *config_file_strip_comment(char *str)
          return ++comment;
       }
 
-      /* Comment character occurs at an offset:
-       * Search for the start of a string literal value */
-      literal_start = strchr(str, '\"');
-
-      /* Check whether string literal start occurs
-       * *before* the comment character */
-      if (literal_start && (literal_start < comment))
+      literal_start = (char*)memchr(str, '"', (size_t)(comment - str));
+      if (literal_start)
       {
-         /* Search for the end of the string literal
-          * value */
-         bool escaped;
-         char *literal_end = config_file_literal_end(literal_start + 1,
-               &escaped);
-
-         /* Check whether string literal end occurs
-          * *after* the comment character
-          * > If this is the case, ignore the comment
-          * > Leave 'str' untouched and return NULL */
-         if (literal_end && (literal_end > comment))
+         char *quote = strchr(literal_start + 1, '"');
+         /* Even the legacy fallback closes at the first quote.
+          * Only an escaped quote before '#' can change the answer. */
+         if (quote && quote < comment && quote[-1] == '\\')
+            quote = config_file_literal_end(literal_start + 1, quote, NULL);
+         if (quote && quote > comment)
             return NULL;
       }
 
@@ -587,109 +650,219 @@ static char *config_file_strip_comment(char *str)
    return NULL;
 }
 
-static char *config_file_extract_value(char *line, unsigned p_opts,
-      uint8_t *vflags, size_t *v_len)
+/* A high bit marks a byte above 0x7f, below 0x21 after subtraction,
+ * or equal to 0x7f after addition. Carries and borrows can affect
+ * higher bytes only after a lower byte has failed. On little-endian
+ * hosts the lowest set bit therefore identifies the first delimiter.
+ * Elsewhere finish the mixed word with the scalar scan, also used
+ * when there is no known newline boundary. */
+static INLINE char *config_file_graph_end(char *line, const char *end,
+      bool value)
 {
-   while (*line == ' ' || *line == '\t' || *line == '\r' || *line == '\n')
-      line++;
-
-   /* Note: From this point on, an empty value
-    * string is valid - and in this case, strldup("", sizeof(""))
-    * will be returned (see Note 2)
-    * > If we instead return NULL, the the entry
-    *   is ignored completely - which means we cannot
-    *   track *changes* in entry value */
-
-   /* If first character is ("), we have a full string
-    * literal */
-   if (*line == '"')
+   /* Values can span many words. Compute their loop bound once,
+    * including the readable NUL that replaced the newline. Short
+    * keys keep the direct distance check. Both callers pass a
+    * constant so the compiler can specialize the loop. */
+   size_t remaining = end ? (size_t)(end - line) + 1 : 0;
+   const char *stop = line + (remaining - remaining % sizeof(size_t));
+   while (value ? line != stop
+                : end && (size_t)(end - line) >= sizeof(size_t))
    {
-      /* Skip to next character */
-      line++;
-
-      /* If this a ("), then value string is empty */
-      if (*line != '"')
+      const size_t ones = (size_t)-1 / 255;
+      size_t word;
+      memcpy(&word, line, sizeof(word));
+      word = (word | (word - ones * 0x21) | (word + ones))
+            & (ones * 0x80);
+      if (word)
       {
-         /* Find the next (") character.  strchr is the libc's
-          * vectorized scan; the previous byte loop walked the
-          * value one compare at a time.  An unterminated literal
-          * keeps the old semantics: everything to end of line is
-          * the value. */
-         size_t idx;
-         char *end = strchr(line, '\"');
-         /* A backslash before it: escaping to undo, or an older
-          * file's directory (config_file_literal_end) */
-         if (end && end[-1] == '\\')
-            idx    = config_file_literal_escaped(line);
-         else
-            idx    = end ? (size_t)(end - line) : strlen(line);
-
-         line[idx] = '\0';
-         if (idx)
-         {
-            char *value;
-            if (v_len)
-               *v_len = idx;
-            if (p_opts & CONFIG_FILE_PARSE_BORROW)
-            {
-               /* The literal is already NUL-terminated in place -
-                * the conf owns this buffer, so the entry can point
-                * straight at it. */
-               *vflags |= CONF_ENTRY_FLG_VAL_BORROWED;
-               return line;
-            }
-            /* Length is known - copy directly instead of strdup
-             * re-walking the value to find it again. */
-            if ((value = (char*)malloc(idx + 1)))
-               memcpy(value, line, idx + 1);
-            return value;
-         }
+         const size_t one = 1;
+         if (*(const unsigned char*)&one)
+            return line + compat_ctz_u64(word) / 8;
+         break;
       }
+      line += sizeof(word);
    }
-   /* This is not a string literal - just read
-    * until the next space is found
-    * > Note: Skip this if line is empty */
-   else if (*line != '\0')
-   {
-      size_t idx  = 0;
-      /* Find next space character */
-      while (line[idx] && CONFIG_FILE_ISGRAPH(line[idx]))
-         idx++;
-
-      line[idx] = '\0';
-      if (idx)
-      {
-         char *value;
-         if (v_len)
-            *v_len = idx;
-         if (p_opts & CONFIG_FILE_PARSE_BORROW)
-         {
-            *vflags |= CONF_ENTRY_FLG_VAL_BORROWED;
-            return line;
-         }
-         if ((value = (char*)malloc(idx + 1)))
-            memcpy(value, line, idx + 1);
-         return value;
-      }
-   }
-
-   /* Note 2: Return an empty string.
-    * calloc gives us a NUL-terminated empty string in one call;
-    * borrowed entries share one static instead. */
-   if (p_opts & CONFIG_FILE_PARSE_BORROW)
-   {
-      *vflags |= CONF_ENTRY_FLG_VAL_BORROWED;
-      return config_file_empty_value;
-   }
-   return (char*)calloc(1, 1);
+   while (CONFIG_FILE_ISGRAPH(*line))
+      line++;
+   return line;
 }
 
-/* Move semantics? */
+/* Extract in place. The caller decides whether the result must
+ * outlive the input line. Empty values are valid settings. */
+static INLINE char *config_file_extract_value(char *line, size_t *len,
+      const char *limit)
+{
+   size_t n = 0;
+   /* The writer puts the opening quote immediately after " = ". */
+   if (*line != '"')
+   {
+      while (*line == ' ' || *line == '\t' || *line == '\r' || *line == '\n')
+         line++;
+   }
+   if (*line == '"')
+   {
+      char *end;
+      line++;
+      end = strchr(line, '"');
+      /* A backslash before a closing quote may also be the last
+       * separator of a directory saved by an older version. */
+      if (end && end > line && end[-1] == '\\')
+         n = config_file_literal_escaped(line, end);
+      else
+         n = end ? (size_t)(end - line) : strlen(line);
+   }
+   else if (limit && limit - line <= 1)
+      n = CONFIG_FILE_ISGRAPH(*line);
+   else
+      n = (size_t)(config_file_graph_end(line, limit, true) - line);
+
+   line[n] = '\0';
+   *len = n;
+   return n ? line : config_file_empty_value;
+}
+
+/* Each index allocation holds its slots and dimensions. Key text belongs
+ * to the indexed entry and survives table growth and include merges. */
+static size_t config_index_slot(const struct config_index *map, uint32_t hash,
+      const char *key)
+{
+   size_t i = hash & (map->capacity - 1);
+   while (map->buckets[i].hash)
+   {
+      if (map->buckets[i].hash == hash &&
+            (!key || !strcmp(map->buckets[i].entry->key, key)))
+         break;
+      i = (i + 1) & (map->capacity - 1);
+   }
+   return i;
+}
+
+static bool config_index_reserve(struct config_index **owner, size_t needed)
+{
+   struct config_index *old = *owner, *map;
+   size_t i, cap = old ? old->capacity : 16;
+   if (old && needed <= (cap - 1) / 2)
+      return true;
+   while ((cap - 1) / 2 <= needed)
+   {
+      if (cap > UINT32_MAX / 2 || cap > SIZE_MAX / sizeof(*map->buckets) / 2)
+         return false;
+      cap *= 2;
+   }
+   if (cap > (SIZE_MAX - sizeof(*map)) / sizeof(*map->buckets))
+      return false;
+   map = (struct config_index*)calloc(1, sizeof(*map) + (cap - 1) * sizeof(*map->buckets));
+   if (!map)
+      return false;
+   map->capacity = cap;
+   if (old)
+   {
+      map->count = old->count;
+      for (i = 0; i < old->capacity; i++)
+         if (old->buckets[i].hash)
+         {
+            size_t pos = old->buckets[i].hash & (cap - 1);
+            while (map->buckets[pos].hash)
+               pos = (pos + 1) & (cap - 1);
+            map->buckets[pos] = old->buckets[i];
+         }
+      free(old);
+   }
+   *owner = map;
+   return true;
+}
+
+/* Return true for a new key. Replacing an existing entry never grows the index. */
+static bool config_index_put(struct config_index **owner, uint32_t hash,
+      struct config_entry_list *entry, bool replace)
+{
+   struct config_index *map = *owner;
+   size_t i;
+   if (!map && !config_index_reserve(owner, 1))
+      return false;
+   map = *owner;
+   i = config_index_slot(map, hash, entry->key);
+   if (map->buckets[i].hash)
+   {
+      if (replace)
+         map->buckets[i].entry = entry;
+      return false;
+   }
+   if (map->count >= map->capacity / 2)
+   {
+      if (config_index_reserve(owner, map->count))
+      {
+         map = *owner;
+         i = config_index_slot(map, hash, entry->key);
+      }
+      else if (map->count + 1 >= map->capacity)
+         return false;
+   }
+   map->buckets[i].hash = hash;
+   map->buckets[i].entry = entry;
+   map->count++;
+   return true;
+}
+
+static void config_index_remove(struct config_index *map, size_t hole)
+{
+   size_t mask = map->capacity - 1;
+   size_t i = (hole + 1) & mask;
+   while (map->buckets[i].hash)
+   {
+      size_t home = map->buckets[i].hash & mask;
+      if (((i - home) & mask) > ((hole - home) & mask))
+      {
+         map->buckets[hole] = map->buckets[i];
+         hole = i;
+      }
+      i = (i + 1) & mask;
+   }
+   map->buckets[hole].hash = 0;
+   map->buckets[hole].entry = NULL;
+   map->count--;
+}
+
+/* Merge the smaller map into the larger one when possible. Keep
+ * one empty slot for probe termination even if growth fails. Reverse
+ * the overwrite rule on swap to preserve duplicate precedence. */
+static void config_file_merge_map(config_file_t *dst, config_file_t *src,
+      bool overwrite)
+{
+   size_t i, cap;
+   struct config_index *from = src->entries_map;
+   struct config_index *to   = dst->entries_map;
+   size_t count = (to ? to->count : 0);
+   size_t incoming = (from ? from->count : 0);
+   if (!incoming)
+      return;
+   if (incoming > count && (!to || from->capacity >= to->capacity)
+         && count < from->capacity - incoming)
+   {
+      src->entries_map = to;
+      to               = from;
+      from             = src->entries_map;
+      overwrite        = !overwrite;
+      if (!count)
+      {
+         dst->entries_map = to;
+         return;
+      }
+   }
+
+   for (i = 0, cap = from->capacity; i < cap; i++)
+      if (from->buckets[i].hash)
+         config_index_put(&to, from->buckets[i].hash, from->buckets[i].entry, overwrite);
+   dst->entries_map = to;
+}
+
 static void config_file_add_child_list(config_file_t *parent,
       config_file_t *child)
 {
-   struct config_entry_list *list = child->entries;
-   bool merge_hash_map            = false;
+   /* No entries borrow from an empty child. Let its teardown release
+    * the input and pool without walking or changing the parent. */
+   if (!child->entries)
+      return;
 
    /* The child's entries borrow from buffers the child owns; the
     * entries are pilfered below, so the buffers must move with
@@ -713,13 +886,6 @@ static void config_file_add_child_list(config_file_t *parent,
       child->entry_pool  = NULL;
    }
 
-   /* set list readonly */
-   while (list)
-   {
-      list->readonly = true;
-      list           = list->next;
-   }
-
    if (parent->entries)
    {
       /* Use tracked tail instead of walking the list */
@@ -732,8 +898,6 @@ static void config_file_add_child_list(config_file_t *parent,
             head = head->next;
          head->next        = child->entries;
       }
-
-      merge_hash_map    = true;
    }
    else
       parent->entries   = child->entries;
@@ -755,44 +919,8 @@ static void config_file_add_child_list(config_file_t *parent,
    else
       parent->tail = NULL;
 
-   /* Update hash map */
-   if (merge_hash_map)
-   {
-      size_t i;
-      size_t cap;
-
-      /* We are merging two lists - if any child entry
-       * (key) is not present in the parent list, add it
-       * to the parent hash map */
-      for (i = 0, cap = RHMAP_CAP(child->entries_map); i != cap; i++)
-      {
-         uint32_t child_hash   = RHMAP_KEY(child->entries_map, i);
-         const char *child_key = RHMAP_KEY_STR(child->entries_map, i);
-
-         if (child_hash &&
-             child_key &&
-             !RHMAP_HAS_FULL(parent->entries_map, child_hash, child_key))
-         {
-            struct config_entry_list *entry = child->entries_map[i];
-
-            if (entry)
-               RHMAP_SET_FULL(parent->entries_map, child_hash, child_key, entry);
-         }
-      }
-
-      /* Child entries map is no longer required,
-       * so free it now */
-      RHMAP_FREE(child->entries_map);
-   }
-   else
-   {
-      /* If parent list was originally empty,
-       * take map from child list */
-      RHMAP_FREE(parent->entries_map);
-      parent->entries_map = child->entries_map;
-      child->entries_map  = NULL;
-   }
-
+   /* Existing parent keys take priority over included keys. */
+   config_file_merge_map(parent, child, false);
    child->entries = NULL;
 }
 
@@ -806,7 +934,8 @@ static void config_file_get_realpath(char *s, size_t len,
       if (home)
       {
          size_t _len = strlcpy(s, home,     len);
-         strlcpy(s + _len, path + 1, len - _len);
+         if (_len < len)
+            strlcpy(s + _len, path + 1, len - _len);
       }
       else
          strlcpy(s, path + 1, len);
@@ -832,77 +961,280 @@ static void config_file_get_realpath(char *s, size_t len,
    }
 }
 
-static bool config_file_add_sub_conf(config_file_t *conf, char *path,
-      char *s, size_t len, config_file_cb_t *cb)
+static void config_file_add_sub_conf(config_file_t *conf, const char *path,
+      size_t len, bool borrow, const char *end)
 {
-   struct config_include_list *node = (struct config_include_list*)
-      malloc(sizeof(*node));
-
-   if (node)
+   struct config_include_list *block = conf->includes_tail;
+   if (!borrow || !block || block->used == block->cap)
    {
-      node->next        = NULL;
-      node->path        = path;
-
-      /* Order is user-visible - config_file_dump() writes the
-       * '#include' lines back in list order - so this appends rather
-       * than prepends, but through the tracked tail instead of a
-       * walk per include. */
+      unsigned cap = 1;
+      size_t bytes;
+      /* A final directive needs only the header. Otherwise grow
+       * borrowed batches gradually, up to 16 paths per block. */
+      if (borrow && end && end[1])
+      {
+         cap = 2;
+         if (block && block != conf->includes)
+            cap = block->cap < 16 ? block->cap * 2 : 16;
+      }
+      bytes = sizeof(*block) + (cap - 1) * sizeof(struct config_include_path);
+      if (!borrow)
+      {
+         if (len >= (size_t)-1 - bytes)
+            return;
+         bytes += len + 1;
+      }
+      block = (struct config_include_list*)malloc(bytes);
+      if (!block && cap > 1)
+      {
+         cap = 1;
+         block = (struct config_include_list*)malloc(sizeof(*block));
+      }
+      if (!block)
+         return;
+      block->next = NULL;
+      block->used = 1;
+      block->cap  = (uint8_t)cap;
+      /* A caller buffer or stream window can disappear immediately. */
+      if (!borrow)
+      {
+         memcpy(block + 1, path, len + 1);
+         path = (const char*)(block + 1);
+      }
+      block->path = path;
+      block->len  = config_file_cache_len(len);
       if (conf->includes_tail)
-         conf->includes_tail->next = node;
+         conf->includes_tail->next = block;
       else
-         conf->includes            = node;
-      conf->includes_tail          = node;
+         conf->includes = block;
+      conf->includes_tail = block;
    }
-
-   config_file_get_realpath(s, len, path,
-         conf->path);
-   return node != NULL;
+   else
+   {
+      struct config_include_path *paths =
+            (struct config_include_path*)(block + 1);
+      paths[block->used - 1].path = path;
+      paths[block->used - 1].len  = len;
+      block->used++;
+   }
 }
 
-size_t config_file_add_reference(config_file_t *conf, char *path)
+const char *config_file_next_reference(const config_file_t *conf,
+      const char *previous)
 {
-   size_t _len;
-   char *short_path;
-   if (!conf->references)
+   const struct config_reference_paths *refs = conf->references;
+   const char *first;
+   if (!refs)
+      return NULL;
+   first = (const char*)(refs + 1);
+   if (!previous)
+      return first;
+   previous += strlen(previous) + 1;
+   return previous < first + refs->used ? previous : NULL;
+}
+
+static CONFIG_FILE_NOINLINE size_t config_file_add_reference_len(config_file_t *conf,
+      const char *path, size_t len, struct config_parse_scratch *scratch)
+{
+   struct config_reference_paths *refs = conf->references;
+   size_t used = refs ? refs->used : 0;
+   size_t needed;
+   size_t result = len;
+
+   /* Pathless configs keep the spelling from the input. Otherwise
+    * reuse the include resolver's buffer, copying only the stored
+    * bytes even when the resolver reports a longer source path. */
+   if (conf->path)
    {
-      conf->references       = (struct path_linked_list*)malloc(sizeof(*conf->references));
-      /* NULL-check: the next two field writes NULL-deref on OOM,
-       * and the subsequent path_linked_list_add_path call would
-       * walk ->next through a NULL head.  On OOM bail before
-       * filling short_path - fill_pathname_abbreviated_or_
-       * relative returns the computed length regardless of
-       * whether references was successfully allocated, so
-       * compute-and-return a valid length is also an option, but
-       * returning 0 signals 'no reference added' cleanly and
-       * matches the state (no reference) that persists. */
-      if (!conf->references)
+      if (!scratch->path && !(scratch->path = (char*)malloc(PATH_MAX_LENGTH)))
          return 0;
-      conf->references->next = NULL;
-      conf->references->path = NULL;
+      result = fill_pathname_abbreviated_or_relative(scratch->path,
+            conf->path, path, PATH_MAX_LENGTH);
+      path = scratch->path;
+      len  = result < PATH_MAX_LENGTH ? result : strlen(path);
    }
-   /* A conf parsed from a string may have no path ("It is expected
-    * that the conf has it's path already set" was aspiration, not
-    * enforcement): a '#reference' directive then handed NULL to
-    * fill_pathname_abbreviated_or_relative, whose unconditional
-    * strlcpy(buf_b, in_refpath, ...) runs strlen on it - undefined
-    * behaviour, found by the differential fuzzer.  With no base
-    * path there is nothing to abbreviate against, so record the
-    * reference path verbatim - the same resolution fallback the
-    * '#include' handler adopted for pathless configs. */
-   if (!conf->path)
-   {
-      path_linked_list_add_path(conf->references, path);
-      return strlen(path);
-   }
-   /* Staged on the heap at full path size: a reference can be longer
-    * than one path component, and the list keeps its own copy */
-   if (!(short_path = (char*)malloc(PATH_MAX_LENGTH)))
+
+   if (len >= (size_t)-1 - sizeof(*refs) - used)
       return 0;
-   _len = fill_pathname_abbreviated_or_relative(short_path,
-         conf->path, path, PATH_MAX_LENGTH);
-   path_linked_list_add_path(conf->references, short_path);
-   free(short_path);
-   return _len;
+   needed = used + len + 1;
+   if (!refs || needed > refs->capacity)
+   {
+      size_t capacity = needed;
+      struct config_reference_paths *grown;
+      if (refs && refs->capacity <= ((size_t)-1 - sizeof(*refs)) / 2
+            && refs->capacity * 2 > needed)
+         capacity = refs->capacity * 2;
+      if (!(grown = (struct config_reference_paths*)malloc(sizeof(*refs) + capacity)))
+         return 0;
+      if (used)
+         memcpy(grown + 1, refs + 1, used);
+      /* The appended path may itself be borrowed from this config. */
+      memcpy((char*)(grown + 1) + used, path, len + 1);
+      grown->capacity = capacity;
+      free(refs);
+      conf->references = refs = grown;
+   }
+   else
+      memcpy((char*)(refs + 1) + used, path, len + 1);
+   refs->used = needed;
+   return result;
+}
+
+size_t config_file_add_reference(config_file_t *conf, const char *path)
+{
+   struct config_parse_scratch scratch = {0};
+   size_t len = config_file_add_reference_len(conf, path,
+         conf->path ? 0 : strlen(path), &scratch);
+   free(scratch.path);
+   return len;
+}
+
+static bool config_file_is_directive(const char *line)
+{
+   /* Callers already checked the leading '#'. */
+   if (line[1] == 'i')
+      return !strncmp(line + 1, "include ", sizeof("include ") - 1);
+   return line[1] == 'r'
+         && !strncmp(line + 1, "reference ", sizeof("reference ") - 1);
+}
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static char *config_file_skip_comments(char *line)
+{
+   /* Skip comment blocks before reserving space for entries.
+    * Keep directives in the regular parser and preserve the same
+    * in-place line and comment terminators. */
+   for (;;)
+   {
+      char *next = line;
+      if (*line == '#')
+      {
+         if (config_file_is_directive(line))
+            break;
+         next = strchr(line + 1, '\n');
+         *line = '\0';
+         if (!next)
+            return NULL;
+      }
+      else if (*line == '\r' && line[1] == '\n')
+         next++;
+      else if (*line != '\n')
+         break;
+      *next = '\0';
+      line = next + 1;
+   }
+   return line;
+}
+
+/* A heavily annotated prefix can hide a dense run of settings.
+ * Establish the real end before inspecting the final quarter: the
+ * supplied length may be inaccurate in either direction. */
+static size_t config_file_tail_hint(const char *scan,
+      size_t average, size_t projected)
+{
+   size_t remaining = strlen(scan);
+   const char *end = scan + remaining;
+   const char *quarter = end - remaining / 4;
+   const char *first;
+   const char *last;
+   const char *p;
+   size_t i;
+   size_t width;
+   size_t hint;
+
+   if (remaining < 1024 || memchr(quarter, '#', remaining / 4))
+      return projected;
+
+   /* Skip the partial line and require 32 complete settings near
+    * the end. A single long literal should not inflate the hint. */
+   if (!(first = strchr(quarter, '\n')))
+      return projected;
+   first++;
+   p = first;
+   for (i = 0; i < 32; i++)
+   {
+      const char *next = strchr(p, '\n');
+      if (!next || !memchr(p, '=', (size_t)(next - p)))
+         return projected;
+      p = next + 1;
+   }
+   width = (size_t)(p - first) / 32;
+   if (width < 4 || width >= average)
+      return projected;
+
+   /* Use the dense suffix as a lower bound. Adding a separate
+    * prefix estimate can push the map into the next size class. */
+   last = strrchr(scan, '#');
+   if (!last)
+      last = scan;
+   hint = (size_t)(end - last) / width;
+   if (hint > 4096)
+      hint = 4096;
+   return hint > projected ? hint : projected;
+}
+
+/* Length is a hint, never a read bound. Require one sampled line
+ * per 16 speculative entries before relying on the byte estimate.
+ * Otherwise count lines up to the reservation limit. */
+static CONFIG_FILE_NOINLINE size_t config_file_sample_entries(
+      const char *buf, size_t len)
+{
+   const char *scan = buf;
+   size_t estimate  = len / 32;
+   size_t sample    = estimate > 4096 ? 256 : estimate / 16;
+   size_t lines     = 1;
+   size_t comments  = 0;
+   size_t bytes;
+
+   while (lines <= sample)
+   {
+      if (!(scan = strchr(scan, '\n')))
+         return lines;
+      scan++;
+      lines++;
+      if (*scan == '#' && !config_file_is_directive(scan))
+         comments++;
+   }
+
+   bytes = (size_t)(scan - buf);
+   if (comments * 2 >= sample)
+   {
+      /* Include surrounding comments in the cost of each setting.
+       * The first line survived config_file_skip_comments, so there
+       * is always at least one potential entry in the sample. */
+      size_t entries = lines - comments;
+      size_t average = bytes / entries;
+      if (average > 32)
+      {
+         size_t projected = len / average;
+         if (projected < 4096)
+         {
+            size_t hint = config_file_tail_hint(scan, average, projected);
+            return hint > entries ? hint : entries;
+         }
+      }
+   }
+   if (estimate <= 4096 && bytes <= sample * 128)
+      return estimate;
+
+   while (lines < estimate && lines < 4096
+         && (scan = strchr(scan, '\n')) != NULL)
+   {
+      scan++;
+      lines++;
+   }
+   return lines;
+}
+
+/* Initialized configs borrow entry keys and config_hash_span never
+ * returns zero. Report only new keys to the callback.
+ * A duplicate stays in the list but the first entry wins the lookup. */
+static INLINE bool config_file_index_entry(config_file_t *conf,
+      struct config_entry_list *entry, uint32_t hash)
+{
+   return config_index_put(&conf->entries_map, hash, entry, false);
 }
 
 /**
@@ -925,31 +1257,70 @@ static int config_file_parse_buffer(config_file_t *conf,
       char *buf, size_t len, config_file_cb_t *cb, unsigned p_opts)
 {
    char *line = buf;
+   bool may_have_comments;
+   size_t hint;
+   /* Mark included entries once, even through nested includes. */
+   bool readonly = conf->include_depth != 0;
+   struct config_parse_scratch scratch = {0};
 
-   /* Pre-size the hash map from the buffer length instead of
-    * growing 16 -> 8192 by doubling: every doubling re-hashes and
-    * re-inserts all entries placed so far, which the profile put
-    * at 6.2% of parse time on a 3300-line config.  One byte of
-    * config text per 32 is a deliberate *under*-estimate of the
-    * entry count (real lines average ~30 bytes), so a typical load
-    * lands within one final grow of the same capacity it would
-    * have reached anyway - the map's ceiling is unchanged, only
-    * the intermediate re-hash passes go.  Growth failure is fine
-    * and needs no checking here: rhmap__grow keeps the old map on
-    * OOM, so the map falls back to growing per-insert as before. */
-   if (len >= 64)
-      RHMAP_FIT(conf->entries_map, len / 32);
+   if (p_opts & CONFIG_FILE_PARSE_FINAL)
+      scratch.window = buf;
+   if (line && (*line == '#' || *line == '\n' || *line == '\r'))
+      line = config_file_skip_comments(line);
+   if (!line || !*line)
+      return 0;
+   if (line != buf)
+   {
+      size_t skipped = (size_t)(line - buf);
+      len = len > skipped ? len - skipped : 0;
+      buf = line;
+   }
 
+   hint = len / 32;
+   /* From 1 KiB on, sample before reserving both the map and
+    * entry block. A single long value can fill the buffer. */
+   if (hint >= 32)
+      hint = config_file_sample_entries(buf, len);
+   if (hint >= 2)
+      config_index_reserve(&conf->entries_map, hint);
+
+   /* Small overrides and controller profiles tend to have shorter
+    * lines. Round up without increasing the map reservation. */
+   if (len && len < 1024)
+      hint = (len + 23) / 24;
+
+   /* A writer-generated buffer usually has no comments. Check
+    * once before splitting lines so each setting can skip memchr.
+    * The length hint is not a bound for caller-owned input. */
+   may_have_comments = (p_opts & CONFIG_FILE_PARSE_SHORT)
+         || strchr(line, '#') != NULL;
    while (line && *line)
    {
       struct config_entry_list *list = NULL;
       uint32_t hash                  = 0;
       uint8_t base_flags             = CONF_ENTRY_FLG_POOLED;
-      char *next                     = strchr(line, '\n');
+      char *next;
+      char *comment                  = NULL;
+      if (may_have_comments)
+      {
+         /* A comment after a full entry block would otherwise
+          * allocate another block just to unwind its first slot. */
+         if (*line == '#')
+         {
+            line = config_file_skip_comments(line);
+            if (!line || !*line)
+               break;
+         }
+         next = strchr(line, '\n');
+         comment = next ? (char*)memchr(line, '#', (size_t)(next - line))
+                        : strchr(line, '#');
+      }
+      else
+         next = strchr(line, '\n');
       if (next)
          *next = '\0';               /* terminate this line in place */
 
-      if (*line == '\0')
+      if (!*line || (*line == '\r' && !line[1]))
          goto next_line;
 
       /* Entry structs come from the conf's pool: entries are only
@@ -959,22 +1330,22 @@ static int config_file_parse_buffer(config_file_t *conf,
        * entry.  Pool OOM falls back to plain malloc - the entry is
        * then flagged unpooled and freed individually as before. */
       if (!(list = config_file_entry_pool_alloc(conf,
-            len ? (len / 32) : 0)))
+            hint, len, (size_t)(line - buf))))
       {
          base_flags = 0;
          if (!(list = (struct config_entry_list*)malloc(sizeof(*list))))
+         {
+            config_parse_scratch_free(&scratch);
             return -1;
+         }
       }
 
-      list->readonly  = false;
+      list->readonly  = readonly;
       list->flags     = base_flags;
-      list->key       = NULL;
-      list->value     = NULL;
-      list->key_len   = 0;
-      list->value_len = 0;
       list->next      = NULL;
 
-      if (config_file_parse_line(conf, list, line, cb, &hash, p_opts))
+      if (config_file_parse_line(conf, list, line, cb, &hash, p_opts, next,
+            comment, &scratch))
       {
          if (conf->entries)
             conf->tail->next = list;
@@ -983,31 +1354,9 @@ static int config_file_parse_buffer(config_file_t *conf,
 
          conf->tail = list;
 
-         if (list->key)
-         {
-            /* Only add entry to the map if an entry with the
-             * specified key does not already exist.  'hash' was
-             * computed by config_file_parse_line during its key
-             * scan - the key bytes are not walked a second time.
-             * The previous HAS_FULL-then-SET_FULL pair probed
-             * the table twice per insert; PTR_FULL with add=1
-             * probes once, returning the existing slot (len
-             * unchanged) or claiming a fresh one (len grew), so
-             * comparing len before and after distinguishes the
-             * two without a second walk.  The slot is written
-             * immediately, before any further map call can
-             * invalidate the pointer. */
-            struct config_entry_list **slot;
-            size_t prev_len = RHMAP_LEN(conf->entries_map);
-            slot = RHMAP_PTR_FULL(conf->entries_map, hash, list->key);
-            if (RHMAP_LEN(conf->entries_map) != prev_len)
-            {
-               *slot = list;
-
-               if (cb && list->value)
-                  cb->config_file_new_entry_cb(list->key, list->value);
-            }
-         }
+         if (list->key && config_file_index_entry(conf, list, hash)
+               && cb && list->value)
+            cb->config_file_new_entry_cb(list->key, list->value);
       }
       else
       {
@@ -1023,20 +1372,37 @@ next_line:
       line = next + 1;
    }
 
+   if (scratch.path || scratch.map)
+      config_parse_scratch_free(&scratch);
    return 0;
 }
 
-static int config_file_load_internal(
-      struct config_file *conf,
-      const char *path, unsigned depth, config_file_cb_t *cb)
+static int config_file_parse_file(config_file_t *conf, char *buf,
+      int64_t length, const config_file_io_t *io, config_file_cb_t *cb)
+{
+   size_t len = length > 0 ? (size_t)length : 0;
+   int ret;
+   /* If adoption fails, copy the entries and release the input here. */
+   if (config_file_adopt_buffer(conf, buf, io))
+      return config_file_parse_buffer(conf, buf, len, cb, CONFIG_FILE_PARSE_BORROW);
+   ret = config_file_parse_buffer(conf, buf, len, cb, 0);
+   io->free_file(buf, io->ud);
+   return ret;
+}
+
+int config_file_load_file(config_file_t *conf, const char *path,
+      config_file_cb_t *cb)
 {
    /* The config's own interface wins over the process default, so a
     * caller can serve one config (and its includes) from somewhere
     * else without touching global state other threads share. */
-   const config_file_io_t *io = conf->io ? conf->io : config_file_io_default;
+   const config_file_io_t *io;
    int64_t   length    = 0;
    char     *buf       = NULL;
    char     *new_path;
+   if (!conf || !conf->entries_map)
+      return -1;
+   io = conf->io ? conf->io : config_file_io_default;
    /* No io interface registered: the core cannot reach files by
     * itself, so a path load reports file-not-found.  See the
     * registration contract in config_file.h. */
@@ -1060,132 +1426,142 @@ static int config_file_load_internal(
       return 1;
    }
 
+   free(conf->path);
    conf->path          = new_path;
-   conf->include_depth = depth;
+   conf->include_depth = 0;
 
-   /* Adopt the buffer so entries can borrow key/value strings
-    * straight out of it - no per-entry allocation or copy.  On
-    * adopt failure (OOM) fall back to the copying parse and free
-    * the buffer as before.  Once adopted, teardown owns it on
-    * every path, including a mid-parse -1: the caller frees the
-    * conf, which releases the buffer after the borrowed pointers
-    * into it are dropped. */
-   if (config_file_adopt_buffer(conf, buf, io))
+   return config_file_parse_file(conf, buf, length, io, cb);
+}
+
+static void config_file_load_include(config_file_t *conf,
+      char *path, size_t len, config_file_cb_t *cb,
+      struct config_parse_scratch *scratch)
+{
+   const config_file_io_t *io = conf->io ? conf->io : config_file_io_default;
+   config_file_t child;
+   struct config_file_entry_pool *shared;
+   int ret;
+   char *buf;
+   int64_t length = 0;
+   if (!io)
+      return;
+
+   /* Slash-rooted and pathless includes need no resolution.
+    * Keep the original truncation and home expansion rules. */
+   if (len >= PATH_MAX_LENGTH || *path == '~'
+         || (conf->path && *conf->path && *path != '/'))
    {
-      if (config_file_parse_buffer(conf, buf,
-            (length > 0) ? (size_t)length : 0, cb,
-            CONFIG_FILE_PARSE_BORROW) != 0)
-         return -1;
-      return 0;
+      if (!scratch->path && !(scratch->path = (char*)malloc(PATH_MAX_LENGTH)))
+         return;
+      config_file_get_realpath(scratch->path, PATH_MAX_LENGTH, path, conf->path);
+      path = scratch->path;
    }
-
-   if (config_file_parse_buffer(conf, buf,
-         (length > 0) ? (size_t)length : 0, cb, 0) != 0)
+   if (!(buf = io->read_file(path, &length, io->ud)))
+      return;
+   if (!*buf)
    {
       io->free_file(buf, io->ud);
-      free(conf->path);
-      conf->path = NULL;
-      return -1;
+      return;
    }
 
-   io->free_file(buf, io->ud);
+   config_file_initialize_with_map(&child, scratch->map);
+   scratch->map = NULL;
+   if (!child.entries_map)
+   {
+      io->free_file(buf, io->ud);
+      return;
+   }
+   child.io            = conf->io;
+   child.include_depth = conf->include_depth + 1;
+   /* The path is borrowed only for this synchronous parse. */
+   child.path = path;
+   /* Use available parent slots for small includes. Large files
+    * benefit from sizing their own first block from the input. */
+   shared = conf->entry_pool;
+   if (length > 0 && length < 1024 && shared && shared->used < shared->cap)
+      child.entry_pool = shared;
+   else
+      shared = NULL;
+   ret = config_file_parse_file(&child, buf, length, io, cb);
+   if (shared)
+   {
+      /* Detach the borrowed chain before either merging or freeing
+       * the child. New blocks precede the original head. */
+      struct config_file_entry_pool **link = &child.entry_pool;
+      while (*link != shared)
+         link = &(*link)->next;
+      *link = NULL;
+   }
+   if (!ret)
+      config_file_add_child_list(conf, &child);
 
-   return 0;
+   /* After a merge the child may hold the old parent map. Both
+    * borrow keys, so clearing the hashes suffices. Bound retention
+    * and the cost of clearing after a large include. */
+   if (!ret && (child.entries_map ? child.entries_map->capacity : 0) <= 64)
+   {
+      if (child.entries_map)
+      {
+         memset(child.entries_map->buckets, 0, child.entries_map->capacity * sizeof(*child.entries_map->buckets));
+         child.entries_map->count = 0;
+      }
+      scratch->map = child.entries_map;
+      child.entries_map = NULL;
+   }
+   child.path = NULL;
+   config_file_deinitialize(&child);
 }
 
-int config_file_load_file(config_file_t *conf, const char *path,
-      config_file_cb_t *cb)
-{
-   return config_file_load_internal(conf, path, 0, cb);
-}
+static INLINE char *config_pool_strings(config_file_t *conf, size_t key_len,
+      size_t val_len, const char *tail);
 
 static bool config_file_parse_line(config_file_t *conf,
       struct config_entry_list *list, char *line, config_file_cb_t *cb,
-      uint32_t *khash, unsigned p_opts)
+      uint32_t *khash, unsigned p_opts, const char *end,
+      char *comment, struct config_parse_scratch *scratch)
 {
    size_t idx            = 0;
    char *key             = NULL;
    /* Remove any comment text */
-   char *comment         = config_file_strip_comment(line);
+   comment = config_file_strip_comment(line, comment);
    /* Check whether entire line is a comment */
    if (comment)
    {
-      char *path           = NULL;
-      size_t clen          = strlen(comment);
-      bool include_found   = clen >= 8  && !memcmp(comment, "include ",   8);
-      bool reference_found = clen >= 10 && !memcmp(comment, "reference ", 10);
-      /* All comments except those starting with the include or
-       * reference directive are ignored */
-      if (!include_found && !reference_found)
-         return false;
-      /* Starting a line with an 'include' directive
-       * appends a sub-config file */
-      if (include_found)
+      size_t len;
+      if (!strncmp(comment, "include ", sizeof("include ") - 1))
       {
-         config_file_t sub_conf;
-         char *real_path;
          char *include_line = comment + (sizeof("include ")-1);
-         if (*include_line == '\0')
+         char *value;
+         if (conf->include_depth >= MAX_INCLUDE_DEPTH)
             return false;
-         if (!(path = config_file_extract_value(include_line, 0, NULL, NULL)))
+         value = config_file_extract_value(include_line, &len, NULL);
+         if (!len)
             return false;
-         if (     *path == '\0'
-               || conf->include_depth >= MAX_INCLUDE_DEPTH)
-         {
-            free(path);
-            return false;
-         }
-         if (!(real_path = (char*)malloc(PATH_MAX_LENGTH)))
-         {
-            free(path);
-            return false;
-         }
-         if (config_file_add_sub_conf(conf, path,
-                  real_path, PATH_MAX_LENGTH, cb))
-            path = NULL; /* The include list owns the parsed path. */
-         config_file_initialize(&sub_conf);
-         /* Includes are fetched the same way their parent was. */
-         sub_conf.io = conf->io;
-         switch (config_file_load_internal(&sub_conf, real_path,
-            conf->include_depth + 1, cb))
-         {
-            case 0:
-               /* Pilfer internal list. */
-               config_file_add_child_list(conf, &sub_conf);
-               break;
-            case -1:
-            case 1:
-            default:
-               break;
-         }
-         /* Deinitialize on every outcome.  config_file_initialize
-          * above allocated the (empty) entries map eagerly - the
-          * RHMAP_BORROW_KEYS call forces the map header into
-          * existence - so the ret==1 path (include file missing or
-          * unreadable) leaked that header, its key table and its
-          * key-string table: ~370 bytes per unresolvable #include
-          * directive, found by LeakSanitizer.  A game override
-          * whose sub-config was deleted leaks it on every load.
-          * After a successful pilfer the struct's pointers are
-          * NULL/transferred, so the call is equally correct
-          * there. */
-         config_file_deinitialize(&sub_conf);
-         free(real_path);
+         /* Only the top-level file writes its directives back. */
+         if (!conf->include_depth)
+            config_file_add_sub_conf(conf, value, len,
+                  (p_opts & CONFIG_FILE_PARSE_BORROW) != 0, end);
+         config_file_load_include(conf, value, len, cb, scratch);
       }
-      /* Starting a line with an 'reference' directive
-       * sets the reference path */
-      if (reference_found)
+      else if (!strncmp(comment, "reference ", sizeof("reference ") - 1))
       {
          char *reference_line = comment + (sizeof("reference ")-1);
-         if (*reference_line == '\0')
+         if (!*reference_line)
             return false;
-         if (!(path = config_file_extract_value(reference_line, 0, NULL, NULL)))
-            return false;
-         config_file_add_reference(conf, path);
-         if (!path)
-            return false;
+         if (!conf->include_depth)
+         {
+            char *value = config_file_extract_value(reference_line, &len, NULL);
+            config_file_add_reference_len(conf, value, len, scratch);
+         }
       }
-      free(path);
+      else
+         return false;
+      /* Only directives need an empty entry. Ordinary settings
+       * fill both spans and their lengths directly. */
+      list->key       = NULL;
+      list->value     = NULL;
+      list->key_len   = 0;
+      list->value_len = 0;
       return true;
    }
    /* Skip to first non-space character */
@@ -1203,44 +1579,96 @@ static bool config_file_parse_line(config_file_t *conf,
     * allocated. */
    {
       const char *key_start = line;
-      while (CONFIG_FILE_ISGRAPH(*line))
-         line++;
+      line = config_file_graph_end(line, end, false);
       idx = (size_t)(line - key_start);
       if (idx == 0)
          return false;
       *khash = config_hash_span(key_start, idx);
-      /* An entry without a value is invalid */
-      while (*line == ' ' || *line == '\t' || *line == '\r' || *line == '\n')
-         line++;
-      /* If we don't have an equal sign here,
-       * we've got an invalid string. */
-      if (*line != '=')
-         return false;
-      line++;
       {
-         size_t value_len = 0;
-         if (!(list->value = config_file_extract_value(line, p_opts,
-               &list->flags, &value_len)))
-            return false;
+         size_t value_len;
+         char *value;
+         /* Unbound controller inputs use this exact spelling. */
+         if (end && end - line >= 8 && !memcmp(line, " = \"nul\"", 8))
+         {
+            value = line + 4;
+            value[3] = '\0';
+            value_len = 3;
+         }
+         else
+         {
+            /* The writer always separates a key and value with " = ". */
+            if (line[0] == ' ' && line[1] == '=' && line[2] == ' ')
+               line += 3;
+            else
+            {
+               while (*line == ' ' || *line == '\t' || *line == '\r' || *line == '\n')
+                  line++;
+               /* If we don't have an equal sign here,
+                * we've got an invalid string. */
+               if (*line != '=')
+                  return false;
+               line++;
+            }
+            value = config_file_extract_value(line, &value_len, end);
+         }
+         /* Copy both spans before transient input can be reused. */
          list->value_len = config_file_cache_len(value_len);
+         list->key_len   = config_file_cache_len(idx);
+         if (p_opts & CONFIG_FILE_PARSE_BORROW)
+         {
+            ((char*)key_start)[idx] = '\0';
+            list->flags |= CONF_ENTRY_FLG_KEY_BORROWED
+                  | CONF_ENTRY_FLG_VAL_BORROWED;
+            list->key    = (char*)key_start;
+            list->value  = value;
+            return true;
+         }
+         key = config_pool_strings(conf, idx, value_len,
+               (p_opts & CONFIG_FILE_PARSE_MORE) ? NULL : (end ? end + 1 : ""));
+         if (key)
+         {
+            list->flags |= CONF_ENTRY_FLG_KEY_BORROWED
+                  | CONF_ENTRY_FLG_VAL_BORROWED;
+            list->value  = key + idx + 1;
+         }
+         else
+         {
+            if (!(key = (char*)malloc(idx + 1)))
+               return false;
+            if (scratch->window && value_len > 1024)
+            {
+               memcpy(key, key_start, idx);
+               key[idx] = '\0';
+               list->key = key;
+               /* Preserve the key before moving the value to the
+                * allocation base. It can then be taken or freed
+                * exactly like a separately allocated value. */
+               memmove(scratch->window, value, value_len + 1);
+               list->value = scratch->window;
+               return true;
+            }
+            if (!(list->value = (char*)malloc(value_len + 1)))
+            {
+               free(key);
+               return false;
+            }
+         }
+         memcpy(key, key_start, idx);
+         key[idx] = '\0';
+         /* Avoid a second variable-size copy for short settings.
+          * Copy a pair if present, then the odd byte. Write the
+          * terminator without reloading it from the input. */
+         if (value_len <= 3)
+         {
+            if (value_len >= 2)
+               memcpy(list->value, value, 2);
+            if (value_len & 1)
+               list->value[value_len - 1] = value[value_len - 1];
+         }
+         else
+            memcpy(list->value, value, value_len);
+         list->value[value_len] = '\0';
       }
-      list->key_len = config_file_cache_len(idx);
-      if (p_opts & CONFIG_FILE_PARSE_BORROW)
-      {
-         ((char*)key_start)[idx] = '\0';
-         list->flags |= CONF_ENTRY_FLG_KEY_BORROWED;
-         list->key    = (char*)key_start;
-         return true;
-      }
-      if (!(key = (char*)malloc(idx + 1)))
-      {
-         if (!(list->flags & CONF_ENTRY_FLG_VAL_BORROWED))
-            free(list->value);
-         list->value = NULL;
-         return false;
-      }
-      memcpy(key, key_start, idx);
-      key[idx]  = '\0';
       list->key = key;
    }
    return true;
@@ -1292,21 +1720,18 @@ bool config_file_deinitialize(config_file_t *conf)
    inc_tmp = (struct config_include_list*)conf->includes;
    while (inc_tmp)
    {
-      struct config_include_list *hold = NULL;
-      if (inc_tmp->path)
-         free(inc_tmp->path);
-      hold    = (struct config_include_list*)inc_tmp;
-      inc_tmp = inc_tmp->next;
-      if (hold)
-         free(hold);
+      struct config_include_list *next = inc_tmp->next;
+      free(inc_tmp);
+      inc_tmp = next;
    }
 
-   path_linked_list_free(conf->references);
+   free(conf->references);
 
    if (conf->path)
       free(conf->path);
 
-   RHMAP_FREE(conf->entries_map);
+   free(conf->entries_map);
+   conf->entries_map = NULL;
 
    /* Borrowed key/value pointers into these buffers were all
     * dropped above, so the backing text and the entry pool can go
@@ -1329,7 +1754,6 @@ bool config_file_deinitialize(config_file_t *conf)
    conf->includes_tail = NULL;
    conf->references  = NULL;
    conf->path        = NULL;
-   /* entries_map is cleared by RHMAP_FREE */
 
    return true;
 }
@@ -1357,25 +1781,16 @@ void config_file_free(config_file_t *conf)
  **/
 bool config_file_append_conf(config_file_t *conf, config_file_t *new_conf)
 {
-   size_t i, cap;
-
    if (!new_conf)
       return false;
 
-   /* Update hash map */
-   for (i = 0, cap = RHMAP_CAP(new_conf->entries_map); i != cap; i++)
+   if (!new_conf->entries)
    {
-      uint32_t new_hash   = RHMAP_KEY(new_conf->entries_map, i);
-      const char *new_key = RHMAP_KEY_STR(new_conf->entries_map, i);
-
-      if (new_hash && new_key)
-      {
-         struct config_entry_list *entry = new_conf->entries_map[i];
-
-         if (entry)
-            RHMAP_SET_FULL(conf->entries_map, new_hash, new_key, entry);
-      }
+      config_file_free(new_conf);
+      return true;
    }
+
+   config_file_merge_map(conf, new_conf, true);
 
    if (new_conf->tail)
    {
@@ -1522,12 +1937,9 @@ config_file_t *config_file_new_take_string(char *from_string,
 
 /* Streaming (push) parser - see the contract in config_file.h.
  *
- * The window buffer accumulates pushed bytes; every push parses the
- * complete lines it can see and slides the unconsumed tail back to
- * the front, so residency is bounded by the longest line plus the
- * largest packet rather than the file.  Bytes are copied exactly
- * once (packet -> window), the same total copy cost as the slurp
- * path's read into its buffer.  Parsing goes through
+ * Copy through the last newline of each slice, parse, then reuse
+ * the window for the remaining bytes. Only an incomplete line must
+ * survive across pushes. Parsing goes through
  * config_file_parse_buffer, the identical line loop behind every
  * other entry point, so streamed output cannot drift from slurped
  * output. */
@@ -1537,14 +1949,8 @@ struct config_file_stream
    char *win;        /* accumulation window (unparsed tail + incoming) */
    size_t cap;       /* window allocation                              */
    size_t len;       /* unparsed bytes held at win[0..len)             */
-   /* Cumulative pushed bytes, saturating: this only ever feeds the
-    * map pre-size hint, and RHMAP_FIT is a no-op once the map is
-    * big enough, so a stream large enough to reach the ceiling
-    * wants the largest hint rather than a wrapped small one. The
-    * allocation and copy sizing is stream->len, checked separately
-    * at the top of push(). */
-   size_t total_in;
    bool oom;
+   bool trimmed;     /* used the one-time window growth adjustment    */
    bool ended;       /* an embedded NUL ended the stream (see push)    */
 };
 
@@ -1557,9 +1963,9 @@ config_file_stream_t *config_file_stream_new(const char *path)
    st->win      = NULL;
    st->cap      = 0;
    st->len      = 0;
-   st->total_in = 0;
    st->oom      = false;
    st->ended    = false;
+   st->trimmed  = false;
    if (!(st->conf = config_file_new_alloc()))
    {
       free(st);
@@ -1577,12 +1983,78 @@ config_file_stream_t *config_file_stream_new(const char *path)
    return st;
 }
 
+static bool config_file_stream_copy(config_file_stream_t *stream,
+      const char *data, size_t len, bool complete)
+{
+   size_t need;
+   /* Grow the window to hold tail + packet + NUL. The total is checked
+    * before the capacity comparison: a sum that wrapped would compare
+    * small, pass, and leave the memcpy below writing len bytes into a
+    * window sized for the wrapped value. */
+   if (len > ((size_t)-1) - stream->len - 1)
+   {
+      stream->oom = true;
+      return false;
+   }
+   need = stream->len + len + 1;
+   if (need > stream->cap)
+   {
+      size_t new_cap = stream->cap ? stream->cap : 512;
+      char *new_win;
+      /* Keep a little headroom for the key, newline and NUL at
+       * each power of two. A 64 KiB value should not need a
+       * 128 KiB window just for its delimiters. */
+      if (need <= 1024)
+         new_cap = need <= 512 ? 512 : 1024;
+      else if (need <= 2048)
+         new_cap = 2048;
+      else if (need <= 4096 + 128)
+         new_cap = 4096 + 128;
+      else
+      {
+         /* Avoid doubling just to finish one long line. If later
+          * lines outgrow it, resume geometric growth. */
+         size_t payload = new_cap - 128;
+         new_cap = need;
+         if (complete && !stream->trimmed)
+            stream->trimmed = true;
+         else if (payload <= ((size_t)-1 - 128) / 2 && payload * 2 > need)
+            new_cap = payload * 2;
+         if (new_cap <= (size_t)-1 - 128)
+            new_cap += 128;
+      }
+      /* A complete initial batch is a useful estimate for later
+       * packets. Keep headroom for a partial line across pushes,
+       * then resume normal growth if a larger packet arrives. */
+      if (!stream->cap && complete && need > 1024
+            && need <= 4096 && new_cap - need > 128)
+         new_cap = need + 128;
+      if (!(new_win = (char*)realloc(stream->win, new_cap)))
+      {
+         stream->oom = true;
+         return false;
+      }
+      stream->win = new_win;
+      stream->cap = new_cap;
+   }
+
+   memcpy(stream->win + stream->len, data, len);
+   stream->len += len;
+   stream->win[stream->len] = '\0';
+   return true;
+}
+
+static void config_file_reserve_suffix(config_file_t *conf,
+      const char *tail, size_t left, size_t count, bool whole_packet);
+
+#define CONFIG_FILE_FIRST_STRING_BLOCK 512
+static CONFIG_FILE_NOINLINE char *config_stream_copy_batch(
+      config_file_t *conf, const char *src, size_t len);
+
 bool config_file_stream_push(config_file_stream_t *stream,
       const void *data, size_t len)
 {
-   size_t need;
-   size_t cut;
-   const char *nl;
+   const char *src = (const char*)data;
 
    if (!stream || stream->oom)
       return false;
@@ -1611,91 +2083,75 @@ bool config_file_stream_push(config_file_stream_t *stream,
       }
    }
 
-   /* Grow the window to hold tail + packet + NUL. The total is checked
-    * before the capacity comparison: a sum that wrapped would compare
-    * small, pass, and leave the memcpy below writing len bytes into a
-    * window sized for the wrapped value. */
-   if (len > ((size_t)-1) - stream->len - 1)
+   if (len < CONFIG_FILE_FIRST_STRING_BLOCK / 2 && !stream->win
+         && src[len - 1] == '\n')
    {
-      stream->oom = true;
-      return false;
-   }
-   need = stream->len + len + 1;
-   if (need > stream->cap)
-   {
-      size_t new_cap = (stream->cap > 0) ? stream->cap : 512;
-      char *new_win;
-      while (new_cap < need)
+      char *batch = config_stream_copy_batch(stream->conf, src, len);
+      if (batch)
       {
-         if (new_cap > ((size_t)-1) / 2)
+         if (batch == config_file_empty_value)
+            return true;
+         if (config_file_parse_buffer(stream->conf, batch, 0, NULL,
+                  CONFIG_FILE_PARSE_MORE) != 0)
+            stream->oom = true;
+         return !stream->oom;
+      }
+   }
+
+   while (len)
+   {
+      size_t slice = len > 4096 ? 4096 : len;
+      size_t cut   = slice;
+      /* The retained prefix contains no newline. Finish lines over
+       * 1 KiB separately to avoid growing the window for a long
+       * prefix plus a full slice. Keep batching shorter lines. */
+      const char *end = slice >= 256
+            ? (const char*)memchr(src, '\n', len) : NULL;
+      if (slice >= 256 && !end)
+         return config_file_stream_copy(stream, src, len, false);
+      if (end && (stream->len >= 1024
+               || (size_t)(end - src) >= 1024 - stream->len))
+         slice = cut = (size_t)(end - src) + 1;
+      else
+      {
+         /* Skip long suffixes a block at a time before locating
+          * the last newline within the remaining bytes. */
+         while (cut >= 128 && !memchr(src + cut - 128, '\n', 128))
+            cut -= 128;
+         while (cut && src[cut - 1] != '\n')
+            cut--;
+      }
+      if (cut)
+      {
+         if (!config_file_stream_copy(stream, src, cut, true))
+            return false;
+         if (stream->len >= 1024 && stream->len <= 4096
+               && *stream->win != '#')
+         {
+            config_file_t *conf = stream->conf;
+            if (!conf->entries || (conf->entries_map ? conf->entries_map->capacity : 0) <= 128)
+               config_file_reserve_suffix(conf, stream->win, stream->len,
+                     0, cut == len);
+         }
+         if (config_file_parse_buffer(stream->conf, stream->win,
+               0, NULL, CONFIG_FILE_PARSE_MORE
+               | (cut < 128 ? CONFIG_FILE_PARSE_SHORT : 0)) != 0)
          {
             stream->oom = true;
             return false;
          }
-         new_cap *= 2;
+         stream->len = 0;
+         /* Within this packet, leave the partial line in place
+          * for the next slice instead of copying it separately. */
+         if (slice < len)
+            slice = cut;
       }
-      if (!(new_win = (char*)realloc(stream->win, new_cap)))
-      {
-         stream->oom = true;
+      if (slice > cut && !config_file_stream_copy(stream,
+            src + cut, slice - cut, false))
          return false;
-      }
-      stream->win = new_win;
-      stream->cap = new_cap;
+      src += slice;
+      len -= slice;
    }
-
-   memcpy(stream->win + stream->len, data, len);
-   stream->len            += len;
-   if (stream->total_in > ((size_t)-1) - len)
-      stream->total_in     = (size_t)-1;
-   else
-      stream->total_in    += len;
-   stream->win[stream->len] = '\0';
-
-   /* Parse every complete line in the window.  memrchr is not
-    * C89/MSVC, so find the last newline by scanning the packet we
-    * just appended backwards - any newline in the retained tail
-    * would have been consumed by the push that retained it. */
-   cut = stream->len;
-   nl  = NULL;
-   while (cut > stream->len - len)
-   {
-      if (stream->win[cut - 1] == '\n')
-      {
-         nl = &stream->win[cut - 1];
-         break;
-      }
-      cut--;
-   }
-   if (nl)
-   {
-      /* Terminate the parseable prefix just past its final
-       * newline, remembering the tail byte that NUL displaces.
-       * config_file_parse_buffer stops at the NUL; the parsed
-       * prefix is then dead and the tail slides to the front. */
-      size_t head = (size_t)(nl - stream->win) + 1;
-      char saved  = stream->win[head];
-      stream->win[head] = '\0';
-
-      /* Pre-size the map from cumulative input; RHMAP_FIT is a
-       * no-op once the map is already big enough, so this stays
-       * cheap on every push after the first few. */
-      if (stream->total_in >= 64)
-         RHMAP_FIT(stream->conf->entries_map, stream->total_in / 32);
-
-      if (config_file_parse_buffer(stream->conf, stream->win,
-            0, NULL, 0) != 0)
-      {
-         stream->oom = true;
-         return false;
-      }
-
-      stream->win[head] = saved;
-      stream->len      -= head;
-      if (stream->len)
-         memmove(stream->win, stream->win + head, stream->len);
-      stream->win[stream->len] = '\0';
-   }
-
    return true;
 }
 
@@ -1711,8 +2167,26 @@ config_file_t *config_file_stream_finish(config_file_stream_t *stream)
    /* Parse the final, newline-less tail as its last line */
    if (!stream->oom && stream->len)
    {
-      if (config_file_parse_buffer(conf, stream->win, 0, NULL, 0) != 0)
+      if (config_file_parse_buffer(conf, stream->win, 0, NULL,
+               CONFIG_FILE_PARSE_FINAL) != 0)
          stream->oom = true;
+      else if (conf->tail && conf->tail->value == stream->win)
+      {
+         struct config_entry_list *entry = conf->tail;
+         size_t n = entry->value_len;
+         /* The last entry now owns the window. Trim excess space
+          * left by earlier lines if possible. An uncached length
+          * here is at least 65536, so a scan may be unnecessary. */
+         if (!n && stream->cap > 65536 + 256)
+            n = strlen(stream->win);
+         if (n && stream->cap - n > 256)
+         {
+            char *value = (char*)realloc(stream->win, n + 1);
+            if (value)
+               entry->value = value;
+         }
+         stream->win = NULL;
+      }
    }
 
    if (stream->oom)
@@ -1736,21 +2210,14 @@ void config_file_stream_free(config_file_stream_t *stream)
    free(stream);
 }
 
-/**
- * config_file_initialize:
- *
- * Leaf function.
- **/
-void config_file_initialize(struct config_file *conf)
+static void config_file_initialize_with_map(config_file_t *conf,
+      struct config_index *map)
 {
-   if (!conf)
-      return;
-
    conf->path                     = NULL;
    conf->owned_bufs               = NULL;
    conf->io                       = NULL;
    conf->entry_pool               = NULL;
-   conf->entries_map              = NULL;
+   conf->entries_map              = map;
    conf->entries                  = NULL;
    conf->tail                     = NULL;
    conf->references               = NULL;
@@ -1758,6 +2225,9 @@ void config_file_initialize(struct config_file *conf)
    conf->includes_tail            = NULL;
    conf->include_depth            = 0;
    conf->flags                    = 0;
+
+   if (map)
+      return;
 
    /* Every key handed to the map is the 'key' field of a
     * struct config_entry_list that the config file itself owns and
@@ -1768,7 +2238,13 @@ void config_file_initialize(struct config_file *conf)
     * before freeing the donor). Storing a second private copy of
     * every key therefore buys nothing but an allocation per entry
     * on load and a free() per entry on teardown. */
-   RHMAP_BORROW_KEYS(conf->entries_map);
+   config_index_reserve(&conf->entries_map, 1);
+}
+
+void config_file_initialize(struct config_file *conf)
+{
+   if (conf)
+      config_file_initialize_with_map(conf, NULL);
 }
 
 config_file_t *config_file_new_alloc(void)
@@ -1777,13 +2253,50 @@ config_file_t *config_file_new_alloc(void)
    if (!conf)
       return NULL;
    config_file_initialize(conf);
+   if (!conf->entries_map)
+   {
+      free(conf);
+      return NULL;
+   }
    return conf;
 }
 
-struct config_entry_list *config_get_entry(
+void config_file_reserve(config_file_t *conf, size_t entries)
+{
+   /* Leave room for power-of-two rounding and the map's load factor. */
+   if (conf && conf->entries_map && entries <= (size_t)-1 / 8 / sizeof(void*))
+      config_index_reserve(&conf->entries_map, entries);
+}
+
+/* A lookup needs no spare insertion slot. In particular, crossing the
+ * load threshold on the last insert must not grow the map on a read. */
+static INLINE struct config_entry_list *config_find_entry(
+      const config_file_t *conf, const char *key, uint32_t hash, uint32_t *slot)
+{
+   struct config_index *map = conf->entries_map;
+   size_t i;
+   if (!map)
+      return NULL;
+   i = config_index_slot(map, hash, key);
+   if (slot)
+      *slot = (uint32_t)i;
+   return map->buckets[i].entry;
+}
+
+struct config_entry_list *config_get_entry_len(
+      const config_file_t *conf, const char *key, size_t key_len)
+{
+   if (!conf->entries_map || !conf->entries_map->count)
+      return NULL;
+   return config_find_entry(conf, key, config_hash_span(key, key_len), NULL);
+}
+
+CONFIG_FILE_NOINLINE struct config_entry_list *config_get_entry(
       const config_file_t *conf, const char *key)
 {
-   return RHMAP_GET_FULL(conf->entries_map, config_hash_span(key, strlen(key)), key);
+   if (!conf->entries_map || !conf->entries_map->count)
+      return NULL;
+   return config_find_entry(conf, key, config_hash_span(key, strlen(key)), NULL);
 }
 
 /**
@@ -1797,7 +2310,7 @@ bool config_get_double(config_file_t *conf, const char *key, double *in)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
 
-   if (!entry)
+   if (!entry || !entry->value)
       return false;
 
    *in = rstrtod(entry->value, NULL);
@@ -1815,26 +2328,123 @@ bool config_get_float(config_file_t *conf, const char *key, float *in)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
 
-   if (!entry)
+   if (!entry || !entry->value)
       return false;
 
    *in = rstrtof(entry->value, NULL);
    return true;
 }
 
+/* Callers limit the input to eight hex digits. ULONG_MAX asks
+ * for library conversion, including an exact match on 32-bit hosts. */
+static CONFIG_FILE_NOINLINE unsigned long config_hex_digits(
+      const char *s, size_t len)
+{
+   unsigned long val = 0;
+   if (!len)
+      return ULONG_MAX;
+   do
+   {
+      unsigned c = (unsigned char)*s++;
+      unsigned digit = c - '0';
+      if (digit > 9)
+      {
+         digit = c - 'a';
+         if (digit > 5)
+            digit = c - 'A';
+         if (digit > 5)
+            return ULONG_MAX;
+         digit += 10;
+      }
+      val = val * 16 + digit;
+   } while (--len);
+   return *s ? ULONG_MAX : val;
+}
+
+/* The nine-character limit leaves at most seven hex digits or
+ * eight octal digits after the prefix. Both fit in signed long. */
+static long config_prefixed_integer(const char *s, size_t len)
+{
+   long val = 0;
+   if (*s == 'x' || *s == 'X')
+   {
+      unsigned long digits = config_hex_digits(s + 1, len - 1);
+      return digits == ULONG_MAX ? LONG_MAX : (long)digits;
+   }
+   do
+   {
+      unsigned digit = (unsigned char)*s++ - '0';
+      if (digit > 7)
+         return LONG_MAX;
+      val = val * 8 + digit;
+   } while (--len);
+   return *s ? LONG_MAX : val;
+}
+
+/* The caller handles single digits and passes two to nine bytes.
+ * Nine decimal digits fit in long. LONG_MAX requests the library
+ * conversion for signed prefixes, whitespace or a leading plus. For negative
+ * decimals the unsigned getters convert to the library result width
+ * before checking the destination range, just as strtoul does. */
+static CONFIG_FILE_NOINLINE long config_parse_integer(
+      const char *s, size_t len)
+{
+   bool negative = *s == '-';
+   long val = 0;
+   if (*s == '0')
+      return config_prefixed_integer(s + 1, len - 1);
+   if (negative)
+   {
+      s++;
+      len--;
+      if (len > 1 && *s == '0')
+         return LONG_MAX;
+   }
+   do
+   {
+      unsigned digit = (unsigned char)*s++ - '0';
+      if (digit > 9)
+         return LONG_MAX;
+      val = val * 10 + digit;
+   } while (--len);
+   if (*s)
+      return LONG_MAX;
+   return negative ? -val : val;
+}
+
+static INLINE long config_small_integer(const struct config_entry_list *entry)
+{
+   size_t len = entry->value_len;
+   const char *s = entry->value;
+   if (!len || len > 9)
+      return LONG_MAX;
+   if (len == 1)
+   {
+      unsigned digit = (unsigned char)*s - '0';
+      if (digit <= 9 && !s[1])
+         return digit;
+      return LONG_MAX;
+   }
+   return config_parse_integer(s, len);
+}
+
 bool config_get_int(config_file_t *conf, const char *key, int *in)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
 
-   if (entry)
+   if (entry && entry->value)
    {
-      long  val;
-      char *end = NULL;
+      long val;
       errno = 0;
-      val   = strtol(entry->value, &end, 0);
+      val = config_small_integer(entry);
+      if (val == LONG_MAX)
+      {
+         char *end = NULL;
+         val = strtol(entry->value, &end, 0);
 
-      if (errno != 0 || end == entry->value || *end != '\0')
-         return false;
+         if (errno != 0 || end == entry->value || *end != '\0')
+            return false;
+      }
 
       if (val < INT_MIN || val > INT_MAX)
          return false;
@@ -1846,30 +2456,39 @@ bool config_get_int(config_file_t *conf, const char *key, int *in)
    return false;
 }
 
-bool config_get_size_t(config_file_t *conf, const char *key, size_t *in)
+static INLINE bool config_get_ulong(config_file_t *conf, const char *key,
+      unsigned long *out)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
-
-   if (entry)
-   { 
-      unsigned long val;
+   long parsed;
+   if (!entry || !entry->value)
+      return false;
+   errno = 0;
+   parsed = config_small_integer(entry);
+   if (parsed != LONG_MAX)
+      *out = (unsigned long)parsed;
+   else
+   {
       char *end = NULL;
-      errno = 0;
-      val   = (unsigned long)strtoul(entry->value, &end, 0);
-
+      unsigned long val = strtoul(entry->value, &end, 0);
       if (errno != 0 || end == entry->value || *end != '\0')
          return false;
-
-#if (SIZE_MAX < ULONG_MAX)
-      if (val > SIZE_MAX)
-         return false;
-#endif
-
-      *in = (size_t)val;
-      return true;
+      *out = val;
    }
+   return true;
+}
 
-   return false;
+bool config_get_size_t(config_file_t *conf, const char *key, size_t *in)
+{
+   unsigned long val;
+   if (!config_get_ulong(conf, key, &val))
+      return false;
+#if (SIZE_MAX < ULONG_MAX)
+   if (val > SIZE_MAX)
+      return false;
+#endif
+   *in = (size_t)val;
+   return true;
 }
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__>=199901L
@@ -1877,15 +2496,22 @@ bool config_get_uint64(config_file_t *conf, const char *key, uint64_t *in)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
 
-   if (entry)
+   if (entry && entry->value)
    {
       uint64_t val;
-      char    *end = NULL;
+      long parsed;
       errno = 0;
-      val   = (uint64_t)strtoull(entry->value, &end, 0);
+      parsed = config_small_integer(entry);
+      if (parsed != LONG_MAX)
+         val = (uint64_t)parsed;
+      else
+      {
+         char *end = NULL;
+         val = (uint64_t)strtoull(entry->value, &end, 0);
 
-      if (errno != 0 || end == entry->value || *end != '\0')
-         return false;
+         if (errno != 0 || end == entry->value || *end != '\0')
+            return false;
+      }
 
       *in = val;
       return true;
@@ -1896,41 +2522,37 @@ bool config_get_uint64(config_file_t *conf, const char *key, uint64_t *in)
 
 bool config_get_uint(config_file_t *conf, const char *key, unsigned *in)
 {
-   const struct config_entry_list *entry = config_get_entry(conf, key);
-
-   if (entry)
-   {
-      unsigned long  val;
-      char          *end = NULL;
-      errno = 0;
-      val   = strtoul(entry->value, &end, 0);
-
-      if (errno != 0 || end == entry->value || *end != '\0')
-         return false;
-
-      if (val > UINT_MAX)
-         return false;
-
-      *in = (unsigned)val;
-      return true;
-   }
-
-   return false;
+   unsigned long val;
+   if (!config_get_ulong(conf, key, &val) || val > UINT_MAX)
+      return false;
+   *in = (unsigned)val;
+   return true;
 }
 
 bool config_get_hex(config_file_t *conf, const char *key, unsigned *in)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
 
-   if (entry)
+   if (entry && entry->value)
    {
-      unsigned long  val;
-      char          *end = NULL;
+      const char *s = entry->value;
+      size_t len = entry->value_len;
+      unsigned long val;
       errno = 0;
-      val   = strtoul(entry->value, &end, 16);
-
-      if (errno != 0 || end == entry->value || *end != '\0')
-         return false;
+      if (len >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+      {
+         s += 2;
+         len -= 2;
+      }
+      val = len <= 8 && *s != '-' && *s != '+'
+            ? config_hex_digits(s, len) : ULONG_MAX;
+      if (val == ULONG_MAX)
+      {
+         char *end = NULL;
+         val = strtoul(entry->value, &end, 16);
+         if (errno != 0 || end == entry->value || *end != '\0')
+            return false;
+      }
 
       if (val > UINT_MAX)
          return false;
@@ -1954,7 +2576,7 @@ bool config_get_char(config_file_t *conf, const char *key, char *in)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
 
-   if (entry)
+   if (entry && entry->value)
    {
       if (entry->value[0] && entry->value[1])
          return false;
@@ -1966,19 +2588,24 @@ bool config_get_char(config_file_t *conf, const char *key, char *in)
    return false;
 }
 
-/**
- * config_get_string:
- *
- * Extracts an allocated string in *in. This must be free()-d if
- * this function succeeds.
- *
- * @return true if found, otherwise false.
- **/
-char *config_take_string(config_file_t *conf, const char *key)
+static CONFIG_FILE_NOINLINE char *config_dup_value(
+      const struct config_entry_list *entry)
+{
+   size_t len = entry->value_len ? entry->value_len : strlen(entry->value);
+   char *value = (char*)malloc(len + 1);
+   if (value)
+      memcpy(value, entry->value, len + 1);
+   return value;
+}
+
+char *config_take_string_cached(config_file_t *conf, const char *key,
+      uint16_t *cached_len)
 {
    char *value                     = NULL;
    struct config_entry_list *entry = config_get_entry(conf, key);
 
+   if (cached_len)
+      *cached_len = 0;
    if (!entry || !entry->value || !*entry->value)
       return NULL;
 
@@ -1986,18 +2613,27 @@ char *config_take_string(config_file_t *conf, const char *key)
    {
       /* The string lives in the conf's adopted buffer: hand the
        * caller a copy it can own. */
-      if (!(value = strdup(entry->value)))
+      if (!(value = config_dup_value(entry)))
          return NULL;
    }
    else
       value = entry->value;
 
+   if (cached_len)
+      *cached_len = entry->value_len;
    entry->value     = NULL;
    entry->value_len = 0;
-   entry->flags    &= (uint8_t)~CONF_ENTRY_FLG_VAL_BORROWED;
+   entry->flags    &= (uint8_t)~(CONF_ENTRY_FLG_VAL_BORROWED
+                            | CONF_ENTRY_SPARE_MASK);
    return value;
 }
 
+char *config_take_string(config_file_t *conf, const char *key)
+{
+   return config_take_string_cached(conf, key, NULL);
+}
+
+/* On success the caller owns *str. Leave it untouched on failure. */
 bool config_get_string(config_file_t *conf, const char *key, char **str)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
@@ -2006,11 +2642,7 @@ bool config_get_string(config_file_t *conf, const char *key, char **str)
    if (!entry || !entry->value)
       return false;
 
-   /* strdup can fail; pre-patch the function claimed success with
-    * *str possibly left as NULL or uninitialised garbage.  Callers
-    * that don't defensively zero *str ahead of the call end up
-    * dereferencing a stale pointer. */
-   if (!(dup = strdup(entry->value)))
+   if (!(dup = config_dup_value(entry)))
       return false;
 
    *str = dup;
@@ -2036,13 +2668,29 @@ size_t config_get_config_path(config_file_t *conf, char *s, size_t len)
    return 0;
 }
 
-bool config_get_array(config_file_t *conf, const char *key,
+CONFIG_FILE_NOINLINE bool config_get_array(config_file_t *conf, const char *key,
       char *s, size_t len)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
-   if (entry)
+   if (!entry || !entry->value || !len)
+      return false;
+#ifdef LIBRETRO_STRL_CHECK_OVERLAP
+   /* Keep the overlap diagnostic in the checked copy routine. */
+   return strlcpy(s, entry->value, len) < len;
+#else
+   /* Zero also represents unknown lengths, including values too
+    * long for the cache. An empty string needs no scan. */
+   if (!entry->value_len && *entry->value)
       return strlcpy(s, entry->value, len) < len;
+   if (entry->value_len < len)
+   {
+      memcpy(s, entry->value, (size_t)entry->value_len + 1);
+      return true;
+   }
+   memcpy(s, entry->value, len - 1);
+   s[len - 1] = '\0';
    return false;
+#endif
 }
 
 bool config_get_path(config_file_t *conf, const char *key,
@@ -2052,7 +2700,7 @@ bool config_get_path(config_file_t *conf, const char *key,
    return config_get_array(conf, key, s, len);
 #else
    const struct config_entry_list *entry = config_get_entry(conf, key);
-   if (entry)
+   if (entry && entry->value)
    {
       fill_pathname_expand_special(s, entry->value, len);
       return true;
@@ -2073,7 +2721,7 @@ bool config_get_path(config_file_t *conf, const char *key,
 bool config_get_bool(config_file_t *conf, const char *key, bool *in)
 {
    const struct config_entry_list *entry = config_get_entry(conf, key);
-   if (!entry)
+   if (!entry || !entry->value)
       return false;
    if      (
          entry->value[0] == '1'
@@ -2107,11 +2755,226 @@ bool config_get_bool(config_file_t *conf, const char *key, bool *in)
    return true;
 }
 
-void config_set_string(config_file_t *conf, const char *key, const char *val)
+/* The first member links these blocks into the same ownership chain as
+ * parsed buffers, including when a config is appended to another one.
+ * Start small for sparse overrides. Large strings and allocation failures
+ * take the ordinary per-string path. */
+struct config_string_block
+{
+   struct config_file_owned_buf owner;
+   size_t remaining;
+};
+
+/* A known suffix length lets copied input skip intermediate map
+ * sizes. Sample away from the prefix so a long value or repeated
+ * overrides after ordinary settings need not inflate the map. */
+static size_t config_file_suffix_entries(const char *tail, size_t left)
+{
+   const char *first = strchr(tail + left / 2, '\n');
+   const char *p;
+   size_t key_len;
+   size_t i;
+   size_t width;
+   if (!first)
+      return 0;
+   first++;
+   key_len = strcspn(first, " =\t\r\n");
+   if (!key_len || key_len > 128)
+      return 0;
+   p = first;
+   for (i = 0; i < 8; i++)
+   {
+      const char *next = strchr(p, '\n');
+      if (!next || *p == '#' || !memchr(p, '=', (size_t)(next - p)))
+         return 0;
+      if (i && !strncmp(first, p, key_len + 1))
+         return 0;
+      p = next + 1;
+   }
+   /* Allow for wider lines outside the sample. */
+   width = (size_t)(p - first) / 8;
+   if (width < 32)
+      width = 32;
+   return left / (width + width / 4);
+}
+
+static char *config_string_block_alloc(config_file_t *conf,
+      size_t cap, size_t need)
+{
+   struct config_string_block *block = (struct config_string_block*)
+         malloc(sizeof(*block) + cap);
+   if (!block)
+      return NULL;
+   block->owner.next = conf->owned_bufs;
+   block->owner.data = NULL;
+   block->owner.io   = NULL;
+   block->remaining  = cap - need;
+   conf->owned_bufs  = &block->owner;
+   return (char*)(block + 1) + block->remaining;
+}
+
+/* Copy complete lines into the low end of the string block.
+ * Strings grow down from the high end. Each setting replaces at
+ * least an equals sign and newline with two terminators, so len
+ * bytes suffice for all strings. Keep the two regions disjoint,
+ * including the extra NUL on the input. */
+static CONFIG_FILE_NOINLINE char *config_stream_copy_batch(
+      config_file_t *conf, const char *src, size_t len)
+{
+   struct config_file_owned_buf *head = conf->owned_bufs;
+   char *batch;
+   /* NULL requests the window path. An empty result skips a packet
+    * with no settings or directives. The caller guarantees a final
+    * newline, which also stops either directive prefix comparison. */
+   if (*src == '#')
+      return config_file_is_directive(src) || memchr(src, '\n', len - 1)
+            ? NULL : config_file_empty_value;
+   if (!head)
+   {
+      char *end;
+      /* Check for a setting only before allocating the first block.
+       * Later packets can reuse space even for ignored lines. */
+      if (!memchr(src, '=', len))
+         return memchr(src, '#', len) ? NULL : config_file_empty_value;
+      end = config_string_block_alloc(conf, CONFIG_FILE_FIRST_STRING_BLOCK, 0);
+      if (!end)
+         return NULL;
+      batch = end - CONFIG_FILE_FIRST_STRING_BLOCK;
+   }
+   else
+   {
+      struct config_string_block *block = (struct config_string_block*)head;
+      if (!head->data && block->remaining > 2 * len)
+         batch = (char*)(block + 1);
+      else
+      {
+         /* We excluded a leading '#'. With no interior
+          * newline the parser can allocate at most one entry and
+          * cannot recurse into an include. Leave that slot free
+          * and fit the line plus its NUL in the unused slots. */
+         struct config_file_entry_pool *pool;
+         if (memchr(src, '\n', len - 1))
+            return NULL;
+         pool = conf->entry_pool;
+         if (!pool || pool->cap - pool->used <= 1 + len / sizeof(pool->slab[0]))
+            return NULL;
+         batch = (char*)&pool->slab[pool->used + 1];
+      }
+   }
+   memcpy(batch, src, len);
+   batch[len] = '\0';
+   return batch;
+}
+
+static void config_file_reserve_suffix(config_file_t *conf,
+      const char *tail, size_t left, size_t count, bool whole_packet)
+{
+   size_t reserve;
+   /* Stream windows pass zero. The copied-input caller supplies
+    * the number of keys already indexed before this suffix. */
+   if (!count && conf->entries)
+   {
+      /* A later stream batch can move one resize ahead of entry
+       * allocation. A matching hash suppresses only this hint. */
+      size_t used = (conf->entries_map ? conf->entries_map->count : 0);
+      size_t limit = (conf->entries_map ? conf->entries_map->capacity : 0) / 2;
+      size_t n;
+      if (used < limit / 2 || used >= limit)
+         return;
+      n = strcspn(tail, " =\t\r\n");
+      if (!n || n > 128
+            || conf->entries_map->buckets[config_index_slot(conf->entries_map,
+                  config_hash_span(tail, n), NULL)].hash
+            || config_file_suffix_entries(tail, left) <= limit - used)
+         return;
+      reserve = limit + 1;
+      whole_packet = false;
+   }
+   else
+   {
+      size_t hint = config_file_suffix_entries(tail, left);
+      /* Leave room for the prefix below the 4096-key boundary. */
+      if (hint > 3072)
+         hint = 3072;
+      if (hint <= count || hint <= 8)
+         return;
+      reserve = count + hint;
+   }
+   config_index_reserve(&conf->entries_map, reserve);
+   /* A complete stream packet trades at least an equals sign
+    * and a newline per setting for two terminators. Skip partial
+    * packets and comments, which give a poor size estimate.
+    * On failure the parser still allocates blocks on demand. */
+   if (whole_packet && !conf->owned_bufs && !memchr(tail, '#', left))
+      config_string_block_alloc(conf, left, 0);
+}
+
+static INLINE size_t config_string_capacity(
+      config_file_t *conf, size_t need, const char *tail,
+      size_t cap)
+{
+   struct config_file_owned_buf *head = conf->owned_bufs;
+   /* Setters and incomplete stream packets have no known tail. */
+   if (tail)
+   {
+      if (!*tail)
+         return need;
+      /* Limit suffix scans to the first two blocks. Each remaining
+       * pair replaces '=' and a newline with two terminators. Allow
+       * one extra byte for a missing final newline. */
+      if (cap > 512 && (!head || !head->next))
+      {
+         size_t left = strlen(tail);
+         size_t count = (conf->entries_map ? conf->entries_map->count : 0);
+         /* Only speculate after seeing enough distinct keys. */
+         if (count >= 16 && left >= 1024)
+            config_file_reserve_suffix(conf, tail, left, count, false);
+         if (left < cap - need)
+            return need + left + 1;
+      }
+   }
+   if (need > 512)
+   {
+      /* Allow up to 128 extra bytes to fit another pair. */
+      size_t packed = ((4096 + 128) / need) * need;
+      if (packed > cap)
+         return packed;
+   }
+   return cap;
+}
+
+/* Keep allocation and sizing off the per-setting path. */
+static CONFIG_FILE_NOINLINE char *config_string_block_new(
+      config_file_t *conf, size_t need, const char *tail,
+      struct config_string_block *block)
+{
+   size_t cap = block || need > 512 ? 4096 : CONFIG_FILE_FIRST_STRING_BLOCK;
+   if (tail || need > 512)
+      cap = config_string_capacity(conf, need, tail, cap);
+   return config_string_block_alloc(conf, cap, need);
+}
+
+static INLINE char *config_pool_strings(config_file_t *conf, size_t key_len,
+      size_t val_len, const char *tail)
+{
+   struct config_file_owned_buf *head = conf->owned_bufs;
+   struct config_string_block *block = head && !head->data
+         ? (struct config_string_block*)head : NULL;
+   size_t need;
+   if (key_len > 1024 || val_len > 1024)
+      return NULL;
+   need = key_len + val_len + 2;
+   if (!block || block->remaining < need)
+      return config_string_block_new(conf, need, tail, block);
+   block->remaining -= need;
+   return (char*)(block + 1) + block->remaining;
+}
+
+static void config_set_string_len(config_file_t *conf, const char *key,
+      const char *val, size_t val_len)
 {
    size_t key_len;
-   size_t val_len;
-   struct config_entry_list *last  = NULL;
+   uint32_t hash;
    struct config_entry_list *entry = NULL;
    if (!conf || !key || !val)
       return;
@@ -2123,100 +2986,121 @@ void config_set_string(config_file_t *conf, const char *key, const char *val)
     * 203701 fresh inserts took 126s through the walk against 0.17s
     * past it.  That difference is gone, and with it the only reason
     * to skip the lookup. */
-   last                            = conf->tail;
+   key_len = strlen(key);
+   hash    = config_hash_span(key, key_len);
    if (!(conf->flags & CONF_FILE_FLG_GUARANTEED_NO_DUPLICATES))
    {
-      if ((entry = config_get_entry(conf, key)))
+      if ((entry = config_find_entry(conf, key, hash, NULL)))
       {
-         /* The replacement is built before the old value is
-          * released, the way the insert path below already treats
-          * its two strdups: an allocation failure here used to free
-          * the existing value, leave entry->value NULL, and still
-          * mark the config modified - so the entry was lost and the
-          * next dump walked into strlen(NULL). */
-         size_t _len;
-         char *new_val;
+         char *owned;
          /* Unchanged value: still the common case when a whole
           * settings block is written back, and it must stay
-          * allocation-free. */
-         if (entry->value && strcmp(entry->value, val) == 0)
+          * allocation-free. Boolean toggles and single-digit
+          * changes can skip strcmp on the first byte. */
+         if (entry->value && *entry->value == *val
+               && !strcmp(entry->value, val))
             return;
-         _len = strlen(val);
-         if (!(new_val = (char*)malloc(_len + 1)))
-            return;
-         memcpy(new_val, val, _len + 1);
-         if (     entry->value
-               && !(entry->flags & CONF_ENTRY_FLG_VAL_BORROWED))
-            free(entry->value);
-         entry->flags    &= (uint8_t)~CONF_ENTRY_FLG_VAL_BORROWED;
-         entry->value     = new_val;
-         entry->value_len = config_file_cache_len(_len);
+         if (!val_len)
+            val_len = strlen(val);
+         owned = (entry->flags & CONF_ENTRY_FLG_VAL_BORROWED)
+               ? NULL : entry->value;
+         /* Two zero lengths can mean an uncached long value and
+          * an empty replacement. Release that buffer as usual. */
+         if (owned && val_len && val_len == entry->value_len)
+            memmove(owned, val, val_len);
+         else if (owned && entry->value_len <= 64
+               && val_len != entry->value_len
+               && val_len <= (size_t)entry->value_len
+                  + (entry->flags >> CONF_ENTRY_SPARE_SHIFT))
+         {
+            /* Remember up to 31 spare bytes for subsequent growth.
+             * Keep releasing large buffers on shrink. */
+            unsigned spare = entry->value_len
+                  + (entry->flags >> CONF_ENTRY_SPARE_SHIFT) - (unsigned)val_len;
+            if (spare > 31)
+               spare = 31;
+            memmove(owned, val, val_len + 1);
+            entry->value_len = (uint16_t)val_len;
+            entry->flags = (uint8_t)((entry->flags & ~CONF_ENTRY_SPARE_MASK)
+                  | (spare << CONF_ENTRY_SPARE_SHIFT));
+         }
+         else
+         {
+            /* Copy before freeing so an allocation failure leaves the
+             * entry intact and val can point inside the old string. */
+            char *new_val = (char*)malloc(val_len + 1);
+            if (!new_val)
+               return;
+            memcpy(new_val, val, val_len + 1);
+            free(owned);
+            entry->flags    &= (uint8_t)~(CONF_ENTRY_FLG_VAL_BORROWED
+                                        | CONF_ENTRY_SPARE_MASK);
+            entry->value     = new_val;
+            entry->value_len = config_file_cache_len(val_len);
+         }
          entry->readonly  = false;
          conf->flags     |= CONF_FILE_FLG_MODIFIED;
          return;
       }
    }
-   /* Both strings are measured once and copied, rather than strdup'd
-    * and then measured again for the length cache and a third time
-    * for the hash below. */
-   key_len          = strlen(key);
-   val_len          = strlen(val);
-   /* Setter-created entries come from the same slab the parser
-    * uses, so a generated config gets the parser's node density and
-    * one allocation per entry instead of two. */
-   if (!(entry = config_file_entry_pool_alloc(conf, 0)))
+   if (!val_len)
+      val_len = strlen(val);
+   if (!(entry = config_file_entry_pool_alloc(conf, 0, 0, 0)))
       return;
    entry->readonly  = false;
    entry->flags     = CONF_ENTRY_FLG_POOLED;
    entry->next      = NULL;
-   entry->key_len   = 0;
-   entry->value_len = 0;
-   entry->key       = (char*)malloc(key_len + 1);
-   entry->value     = (char*)malloc(val_len + 1);
-   /* If either allocation failed, don't insert a half-initialised
-    * entry into the list or hash map -- RHMAP_SET_STR with a NULL
-    * key is undefined, and subsequent config_get_string/config_set_*
-    * calls on this key would chase a NULL key. */
-   if (!entry->key || !entry->value)
+   entry->key       = (conf->flags & CONF_FILE_FLG_POOL_STRINGS)
+         ? config_pool_strings(conf, key_len, val_len, NULL) : NULL;
+   if (entry->key)
    {
-      free(entry->key);
-      free(entry->value);
-      /* This is the pool's most recent handout, which is the only
-       * one unwind can take back. */
-      config_file_entry_pool_unwind(conf);
-      return;
+      entry->value = entry->key + key_len + 1;
+      entry->flags |= CONF_ENTRY_FLG_KEY_BORROWED | CONF_ENTRY_FLG_VAL_BORROWED;
+   }
+   else
+   {
+      entry->key   = (char*)malloc(key_len + 1);
+      entry->value = (char*)malloc(val_len + 1);
+      if (!entry->key || !entry->value)
+      {
+         free(entry->key);
+         free(entry->value);
+         config_file_entry_pool_unwind(conf);
+         return;
+      }
    }
    memcpy(entry->key,   key, key_len + 1);
    memcpy(entry->value, val, val_len + 1);
    entry->key_len   = config_file_cache_len(key_len);
    entry->value_len = config_file_cache_len(val_len);
    conf->flags     |= CONF_FILE_FLG_MODIFIED;
-   if (last)
-      last->next    = entry;
+   if (conf->tail)
+      conf->tail->next = entry;
    else
-      conf->entries = entry;
+      conf->entries    = entry;
    conf->tail       = entry;
-   /* key_len, not entry->key_len: the cache saturates to 0 above
-    * 64 KiB and the hash must span the whole key. */
-   RHMAP_SET_FULL(conf->entries_map, config_hash_span(entry->key, key_len), entry->key, entry);
+   /* Reuse the full key hash from the lookup, even for long keys. */
+   config_index_put(&conf->entries_map, hash, entry, true);
+}
+
+void config_set_string(config_file_t *conf, const char *key, const char *val)
+{
+   config_set_string_len(conf, key, val, 0);
 }
 
 void config_unset(config_file_t *conf, const char *key)
 {
-   size_t key_len;
-   struct config_entry_list *entry = NULL;
+   uint32_t hash, slot;
+   struct config_entry_list *entry;
 
-   if (!conf || !key)
+   if (!conf || !key || !conf->entries_map || !conf->entries_map->count)
       return;
 
-   if (!(entry = config_get_entry(conf, key)))
+   hash = config_hash_span(key, strlen(key));
+   if (!(entry = config_find_entry(conf, key, hash, &slot)))
       return;
 
-   /* The entry's key was measured when it was parsed or set; the
-    * cache saturates to 0 above 64 KiB, which is the only case that
-    * has to measure again. */
-   key_len = entry->key_len ? entry->key_len : strlen(entry->key);
-   (void)RHMAP_DEL_FULL(conf->entries_map, config_hash_span(entry->key, key_len), entry->key);
+   config_index_remove(conf->entries_map, slot);
 
    if (entry->key && !(entry->flags & CONF_ENTRY_FLG_KEY_BORROWED))
       free(entry->key);
@@ -2228,13 +3112,14 @@ void config_unset(config_file_t *conf, const char *key)
    entry->value   = NULL;
    entry->key_len = 0;
    entry->value_len = 0;
-   /* Only the string-ownership bits die with the strings: POOLED
+   /* Clear string ownership and spare space together. POOLED
     * describes the entry struct itself, which stays in its block
     * (clearing it here made deinitialize free() a pool-interior
     * pointer - caught immediately by ASan in the borrowed-entry
     * lifecycle test). */
    entry->flags  &= (uint8_t)~(CONF_ENTRY_FLG_KEY_BORROWED
-                             | CONF_ENTRY_FLG_VAL_BORROWED);
+                             | CONF_ENTRY_FLG_VAL_BORROWED
+                             | CONF_ENTRY_SPARE_MASK);
    conf->flags   |= CONF_FILE_FLG_MODIFIED;
 }
 
@@ -2259,7 +3144,7 @@ size_t config_set_double(config_file_t *conf, const char *key, double val)
 #else
    size_t _len = snprintf(buf, sizeof(buf), "%f", (float)val);
 #endif
-   config_set_string(conf, key, buf);
+   config_set_string_len(conf, key, buf, _len < sizeof(buf) ? _len : 0);
    return _len;
 }
 
@@ -2267,48 +3152,83 @@ size_t config_set_float(config_file_t *conf, const char *key, float val)
 {
    char buf[64];
    size_t _len = snprintf(buf, sizeof(buf), "%f", val);
-   config_set_string(conf, key, buf);
+   config_set_string_len(conf, key, buf, _len < sizeof(buf) ? _len : 0);
    return _len;
+}
+
+/* Three bits per decimal digit leaves room for the sign and NUL
+ * with the two extra bytes. Write backwards to avoid a second pass. */
+static size_t config_set_decimal(config_file_t *conf, const char *key,
+      unsigned magnitude, bool negative)
+{
+   char buf[sizeof(unsigned) * CHAR_BIT / 3 + 3];
+   char *end = buf + sizeof(buf) - 1;
+   char *p   = end;
+   *p = '\0';
+   do
+   {
+      *--p = (char)('0' + magnitude % 10);
+      magnitude /= 10;
+   } while (magnitude);
+   if (negative)
+      *--p = '-';
+   config_set_string_len(conf, key, p, (size_t)(end - p));
+   return (size_t)(end - p);
 }
 
 size_t config_set_int(config_file_t *conf, const char *key, int val)
 {
-   char buf[16];
-   size_t _len = snprintf(buf, sizeof(buf), "%d", val);
-   config_set_string(conf, key, buf);
-   return _len;
+   /* Negate in unsigned arithmetic so INT_MIN is representable. */
+   return config_set_decimal(conf, key,
+         val < 0 ? 0u - (unsigned)val : (unsigned)val, val < 0);
 }
 
 size_t config_set_uint(config_file_t *conf, const char *key, unsigned int val)
 {
-   char buf[16];
-   size_t _len = snprintf(buf, sizeof(buf), "%u", val);
-   config_set_string(conf, key, buf);
-   return _len;
+   return config_set_decimal(conf, key, val, false);
 }
 
 size_t config_set_hex(config_file_t *conf, const char *key, unsigned val)
 {
-   char buf[16];
-   size_t _len = snprintf(buf, sizeof(buf), "%x", val);
-   config_set_string(conf, key, buf);
-   return _len;
+   char buf[(sizeof(unsigned) * CHAR_BIT + 3) / 4 + 1];
+   char *end = buf + sizeof(buf) - 1;
+   char *p   = end;
+   *p = '\0';
+   do
+   {
+      *--p = "0123456789abcdef"[val & 15];
+      val >>= 4;
+   } while (val);
+   config_set_string_len(conf, key, p, (size_t)(end - p));
+   return (size_t)(end - p);
 }
 
 size_t config_set_uint64(config_file_t *conf, const char *key, uint64_t val)
 {
-   char buf[32];
-   size_t _len = snprintf(buf, sizeof(buf), "%" PRIu64, val);
-   config_set_string(conf, key, buf);
-   return _len;
+   /* At most 20 decimal digits plus the terminator. Keep the
+    * ordinary int setters on their native-width division path. */
+   char buf[21];
+   char *end = buf + sizeof(buf) - 1;
+   char *p   = end;
+   *p = '\0';
+   do
+   {
+      *--p = (char)('0' + val % 10);
+      val /= 10;
+   } while (val);
+   config_set_string_len(conf, key, p, (size_t)(end - p));
+   return (size_t)(end - p);
 }
 
 size_t config_set_char(config_file_t *conf, const char *key, char val)
 {
    char buf[2];
-   size_t _len = snprintf(buf, sizeof(buf), "%c", val);
-   config_set_string(conf, key, buf);
-   return _len;
+   buf[0] = val;
+   buf[1] = '\0';
+   /* Like %c, count a NUL as one output byte even though the
+    * resulting config value is an empty string. */
+   config_set_string_len(conf, key, buf, val ? 1 : 0);
+   return 1;
 }
 
 /**
@@ -2323,8 +3243,7 @@ size_t config_set_char(config_file_t *conf, const char *key, char val)
  * itself was cheap, but format parsing per line dominated the save
  * path.  Lines are assembled with memcpy at lengths that are
  * already known and flushed with fwrite; output is byte-identical
- * (no escaping is added - values containing '"' round-trip exactly
- * as lossily as before). */
+ * with quotes and trailing backslashes escaped below. */
 struct config_file_dump_buf
 {
    FILE *file;
@@ -2365,45 +3284,125 @@ static void config_file_dump_put(struct config_file_dump_buf *b,
 #define CONFIG_FILE_ENTRY_SERIALISABLE(e) \
    (!(e)->readonly && (e)->key && (e)->value)
 
+/* Quotes often occur in clusters. Check one word before handing
+ * a longer search to libc. Subtracting one per byte marks zero
+ * bytes after XOR. A borrow can only affect higher bytes, so on
+ * little-endian hosts the first marked byte is an exact match. */
+static const char *config_file_next_quote(const char *v, const char *end)
+{
+   const size_t one = 1;
+   if (*(const unsigned char*)&one && (size_t)(end - v) >= sizeof(size_t))
+   {
+      const size_t ones = (size_t)-1 / 255;
+      size_t x;
+      memcpy(&x, v, sizeof(x));
+      x ^= ones * '"';
+      x = (x - ones) & ~x & (ones * 0x80);
+      if (x)
+         return v + compat_ctz_u64(x) / 8;
+      v += sizeof(x);
+   }
+   return (const char*)memchr(v, '"', (size_t)(end - v));
+}
+
 /* A value goes out as it is, but for its quotes: each is escaped with a
  * backslash, and a run of backslashes before one, or at the end of the
  * value, is doubled, so the run cannot be read as escaping the quote
- * after it (config_file_unescape). Other backslashes - a Windows path -
- * stay single. A value without either costs one memchr. */
+ * after it. Other backslashes (e.g. in Windows paths) stay single.
+ * The caller supplies the first quote (NULL if none) so we never
+ * search the prefix again, even if a short copy was interrupted. */
 static void config_file_dump_value(struct config_file_dump_buf *b,
-      const char *v, size_t len)
+      const char *v, size_t len, const char *q)
 {
    const char *end = v + len;
-   const char *q;
-   size_t tail     = 0;
-
-   while (tail < len && v[len - 1 - tail] == '\\')
-      tail++;
-   while ((q = (const char*)memchr(v, '\"', (size_t)(end - tail - v))))
+   const char *run;
+   while (q)
    {
+      size_t span = (size_t)(q - v);
       size_t n = 0;
       while (q - n > v && *(q - n - 1) == '\\')
          n++;
-      config_file_dump_put(b, v, (size_t)(q - v));
-      config_file_dump_put(b, q - n, n);
-      config_file_dump_put(b, "\\\"", STRLEN_CONST("\\\""));
+      /* Reserve the text and escaped quote together when there
+       * are no backslashes to double and both fit in this block. */
+      if (!n && span + 2 <= sizeof(b->data) - b->fill)
+      {
+         char *dst = b->data + b->fill;
+         if (span)
+            memcpy(dst, v, span);
+         memcpy(dst + span, "\\\"", 2);
+         b->fill += span + 2;
+      }
+      else
+      {
+         config_file_dump_put(b, v, span);
+         if (n)
+            config_file_dump_put(b, q - n, n);
+         config_file_dump_put(b, "\\\"", 2);
+      }
       v = q + 1;
+      if (v == end)
+         return;
+      q = *v == '"' ? v : config_file_next_quote(v, end);
    }
    config_file_dump_put(b, v, (size_t)(end - v));
-   if (tail)
-      config_file_dump_put(b, end - tail, tail);
+   run = end;
+   while (run > v && run[-1] == '\\')
+      run--;
+   if (run != end)
+      config_file_dump_put(b, run, (size_t)(end - run));
 }
 
 static void config_file_dump_entry(struct config_file_dump_buf *b,
       const struct config_entry_list *e)
 {
-   /* Lengths were cached when the strings were parsed or set;
-    * zero means unknown and falls back to measuring. */
-   config_file_dump_put(b, e->key,
-         e->key_len   ? e->key_len   : strlen(e->key));
-   config_file_dump_put(b, " = \"", STRLEN_CONST(" = \""));
-   config_file_dump_value(b, e->value,
-         e->value_len ? e->value_len : strlen(e->value));
+   size_t key_len = e->key_len ? e->key_len : strlen(e->key);
+   size_t val_len = e->value_len ? e->value_len : strlen(e->value);
+   const char *q;
+
+   /* Write the prefix once when the unescaped line fits. For short
+    * values, check for quotes while copying. Only advance fill past
+    * the value on success so the escape path can overwrite it. */
+   if (key_len < sizeof(b->data) && val_len < sizeof(b->data)
+         && key_len + val_len + 6 <= sizeof(b->data) - b->fill
+         && (!val_len || e->value[val_len - 1] != '\\'))
+   {
+      char *dst = b->data + b->fill;
+      char *out = dst + key_len + 4;
+      memcpy(dst, e->key, key_len);
+      memcpy(dst + key_len, " = \"", 4);
+      b->fill += key_len + 4;
+      if (val_len <= 8)
+      {
+         size_t i;
+         for (i = 0; i < val_len; i++)
+         {
+            if (e->value[i] == '"')
+            {
+               q = e->value + i;
+               goto escaped;
+            }
+            out[i] = e->value[i];
+         }
+      }
+      else
+      {
+         q = (const char*)memchr(e->value, '"', val_len);
+         if (q)
+            goto escaped;
+         memcpy(out, e->value, val_len);
+      }
+      memcpy(out + val_len, "\"\n", 2);
+      b->fill += val_len + 2;
+      return;
+   }
+   else
+   {
+      config_file_dump_put(b, e->key, key_len);
+      config_file_dump_put(b, " = \"", 4);
+      q = (const char*)memchr(e->value, '"', val_len);
+   }
+escaped:
+   config_file_dump_value(b, e->value, val_len, q);
    config_file_dump_put(b, "\"\n", STRLEN_CONST("\"\n"));
 }
 
@@ -2417,17 +3416,81 @@ static void config_file_dump_line(struct config_file_dump_buf *b,
    config_file_dump_put(b, suffix, suffix_len);
 }
 
+/* Return zero when no sorting is needed. Keep this walk separate
+ * from the writer so the counter can stay in a register across
+ * comparisons. After the first inversion only the count matters. */
+static CONFIG_FILE_NOINLINE size_t config_file_sort_count(
+      const struct config_entry_list *list)
+{
+   const char *prev = NULL;
+   size_t n = 0;
+   for (; list; list = list->next)
+   {
+      if (!CONFIG_FILE_ENTRY_SERIALISABLE(list))
+         continue;
+      n++;
+      if (prev && strcasecmp(prev, list->key) > 0)
+         break;
+      prev = list->key;
+   }
+   if (!list)
+      return 0;
+   for (list = list->next; list; list = list->next)
+      if (CONFIG_FILE_ENTRY_SERIALISABLE(list))
+         n++;
+   return n;
+}
+
 bool config_file_dump(config_file_t *conf, FILE *file, bool sort)
 {
    /* The dump buffer carries 4 KiB of data inline; heap-held because
     * dumps run from task handlers -- the same lesson config_file_write
     * already learned with its stdio buffer (and that tools/stack_budget.py
     * now keeps: 4 KiB is twice the frame budget). */
-   struct config_file_dump_buf *buf =
-      (struct config_file_dump_buf*)malloc(sizeof(*buf));
+   struct config_file_dump_buf *buf = NULL;
    struct config_entry_list       *list = NULL;
+   const struct config_entry_list **ents = NULL;
+   size_t n = 0;
    struct config_include_list *includes = conf->includes;
-   struct path_linked_list *ref_tmp = conf->references;
+   size_t ref_offset = 0;
+
+   if (sort)
+   {
+      n = config_file_sort_count(conf->entries);
+      if (n)
+      {
+         /* The largest right run is either the final remainder
+          * or half the last full left run. Reuse its scratch space
+          * for buffered output once sorting is complete. Keep the
+          * sorted pointers beyond both, aligned in pointer slots. */
+         size_t width = CONFIG_FILE_SORT_RUN;
+         size_t scratch = 0;
+         size_t slots = (sizeof(*buf) + sizeof(*ents) - 1) / sizeof(*ents);
+         if (n > width)
+         {
+            while (width <= (n - 1) / 2)
+               width *= 2;
+            scratch = n - width;
+            if (width > CONFIG_FILE_SORT_RUN && scratch < width / 2)
+               scratch = width / 2;
+         }
+         if (slots < scratch)
+            slots = scratch;
+         if (CONFIG_FILE_SORT_ARRAY_OK && n <= (size_t)-1 / sizeof(*ents) - slots)
+            buf = (struct config_file_dump_buf*)malloc((slots + n) * sizeof(*ents));
+         if (buf)
+         {
+            size_t i = 0;
+            const struct config_entry_list **work =
+                  (const struct config_entry_list**)(void*)buf;
+            ents = work + slots;
+            for (list = conf->entries; list; list = list->next)
+               if (CONFIG_FILE_ENTRY_SERIALISABLE(list))
+                  ents[i++] = list;
+            config_file_sort_entries(ents, n, work);
+         }
+      }
+   }
 
    /* Returning void here meant an allocation failure wrote nothing,
     * left ferror() clean, and let config_file_write() rename its
@@ -2435,62 +3498,34 @@ bool config_file_dump(config_file_t *conf, FILE *file, bool sort)
     * flag, so nothing retried.  The caller has to be able to tell
     * "wrote nothing" from "wrote everything". */
    if (!buf)
-      return false;
+   {
+      buf = (struct config_file_dump_buf*)malloc(sizeof(*buf));
+      if (!buf)
+         return false;
+      if (n)
+         conf->entries = config_file_sort_list_in_place(
+               conf->entries, &conf->tail);
+   }
    buf->file = file;
    buf->fill = 0;
 
-   while (ref_tmp)
+   while (conf->references && ref_offset < conf->references->used)
    {
-      pathname_make_slashes_portable(ref_tmp->path);
+      char *path = (char*)(conf->references + 1) + ref_offset;
+      size_t len = strlen(path);
+      pathname_make_slashes_portable(path);
       config_file_dump_line(buf,
             "#reference \"", STRLEN_CONST("#reference \""),
-            ref_tmp->path, strlen(ref_tmp->path),
+            path, len,
             "\"\n", STRLEN_CONST("\"\n"));
-      ref_tmp = ref_tmp->next;
+      ref_offset += len + 1;
    }
 
-   if (sort)
+   if (ents)
    {
       size_t i;
-      size_t n                              = 0;
-      const struct config_entry_list **ents = NULL;
-      const struct config_entry_list **sorted;
-
-      for (list = conf->entries; list; list = list->next)
-         if (CONFIG_FILE_ENTRY_SERIALISABLE(list))
-            n++;
-
-      if (n)
-      {
-         /* One allocation used as two halves: the collected
-          * pointers and the merge's scratch. */
-         if (CONFIG_FILE_SORT_ARRAY_OK)
-            ents = (const struct config_entry_list**)
-               malloc(n * 2 * sizeof(*ents));
-
-         if (ents)
-         {
-            for (i = 0, list = conf->entries; list; list = list->next)
-               if (CONFIG_FILE_ENTRY_SERIALISABLE(list))
-                  ents[i++] = list;
-            sorted = config_file_sort_entries(ents, ents + n, n);
-            for (i = 0; i < n; i++)
-               config_file_dump_entry(buf, sorted[i]);
-            free(ents);
-         }
-         else
-         {
-            /* No room for the index: sort the list itself rather
-             * than fail the save. */
-            struct config_entry_list *tail = NULL;
-            conf->entries = config_file_sort_list_in_place(
-                  conf->entries, &tail);
-            conf->tail    = tail;
-            for (list = conf->entries; list; list = list->next)
-               if (CONFIG_FILE_ENTRY_SERIALISABLE(list))
-                  config_file_dump_entry(buf, list);
-         }
-      }
+      for (i = 0; i < n; i++)
+         config_file_dump_entry(buf, ents[i]);
    }
    else
    {
@@ -2507,10 +3542,21 @@ bool config_file_dump(config_file_t *conf, FILE *file, bool sort)
     * any custom-set values */
    while (includes)
    {
-      config_file_dump_line(buf,
-            "#include \"", STRLEN_CONST("#include \""),
-            includes->path, strlen(includes->path),
-            "\"\n", STRLEN_CONST("\"\n"));
+      const struct config_include_path *paths =
+            (const struct config_include_path*)(includes + 1);
+      const char *path = includes->path;
+      size_t len = includes->len ? includes->len : strlen(path);
+      unsigned i = 0;
+      for (;;)
+      {
+         config_file_dump_line(buf,
+               "#include \"", STRLEN_CONST("#include \""),
+               path, len, "\"\n", STRLEN_CONST("\"\n"));
+         if (++i == includes->used)
+            break;
+         path = paths[i - 1].path;
+         len  = paths[i - 1].len;
+      }
       includes = includes->next;
    }
 

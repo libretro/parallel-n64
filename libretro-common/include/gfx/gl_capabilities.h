@@ -48,7 +48,13 @@ enum gl_capability_enum
    GL_CAPS_BGRA8888,
    GL_CAPS_GLES3_SUPPORTED,
    GL_CAPS_TEX_STORAGE,
-   GL_CAPS_TEX_STORAGE_EXT
+   GL_CAPS_TEX_STORAGE_EXT,
+   GL_CAPS_TEX_BC1,
+   GL_CAPS_TEX_BC2,
+   GL_CAPS_TEX_BC3,
+   GL_CAPS_TEX_BC7,
+   GL_CAPS_TEX_BC4,
+   GL_CAPS_TEX_BC5
 };
 
 bool gl_query_core_context_in_use(void);
