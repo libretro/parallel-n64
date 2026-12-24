@@ -68,6 +68,8 @@ void n64video_state_reset(void)
     for (i = 0; i < PARALLEL_MAX_WORKERS; i++)
     {
         memset(state[i].tmem, 0, sizeof(state[i].tmem));
+        memset(&state[i].combined_color, 0, sizeof(state[i].combined_color));
+        state[i].prim_seq = state[i].drew_prim = 0;
         state[i].rect_stale.valid = 0;
     }
 }
@@ -174,6 +176,8 @@ void n64video_state_load(const struct rdp_saved_state* in)
     for (k = 0; k < (config.parallel ? parallel_num_workers() : 1); k++)
     {
         memcpy(state[k].tmem, in->tmem, sizeof(state[k].tmem));
+        /* (of the last pixel drawn, which is not in it) */
+        memset(&state[k].combined_color, 0, sizeof(state[k].combined_color));
         state[k].rect_stale.valid = in->rect_n > 0 && in->rect_n <= RDP_STATE_RECT;
         if (!state[k].rect_stale.valid)
             continue;

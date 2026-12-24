@@ -133,14 +133,7 @@ static void set_up(void)
          | (1u + any() % 5u) << 15 | (1u + any() % 5u) << 12
          | (1u + any() % 5u) << 9 | (1u + any() % 5u) << 6
          | (1u + any() % 5u) << 3 | (1u + any() % 5u));
-    /* (and the memory's colour of the pixel itself: the image is read, and
-     * the first of two cycles, which has the last pixel's, does without) */
     i = any() & 0x0fff0000u;
-    if (cycle)
-    {
-        i = (i & 0x0f33ffffu) | (any() & 1u) << 23 | (any() & 1u) << 19;
-        i = (i & 0x3fffffffu) | (any() & 1u) << 31;
-    }
     emit(0x2f000000u | cycle << 20 | (any() & 0xfff0u),
          i | 0x40u | (any() & 0xff3cu));
 }

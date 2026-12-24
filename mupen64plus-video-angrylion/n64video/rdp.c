@@ -122,6 +122,7 @@ struct other_modes
         int interpixelblendershiftersneeded;
         int getditherlevel;
         int textureuselevel0;
+        int blend0_memory;      // two cycles, and the first blends with the image
         int textureuselevel1;
     } f;
 };
@@ -309,6 +310,10 @@ struct rdp_state
     // per-primitive counter for the per-span noise seed; every worker
     // walks every primitive, so this advances in lockstep across workers
     uint32_t noise_seq;
+    // the primitives there have been, and the last of them this worker drew
+    // a pixel of, with the line: whose combined_color is the RDP's
+    uint32_t prim_seq, drew_prim;
+    int drew_line;
 
     // blender
     int32_t *blender1a_r[2];
@@ -406,6 +411,10 @@ struct rdp_state
     // zbuffer
     uint32_t zb_address;
     int32_t pastrawdzmem;
+
+    // two cache lines, so that what this worker writes above is in none that
+    // has the start of the next one's state, wherever the array begins
+    uint8_t apart[128];
 };
 
 struct rdp_state state[PARALLEL_MAX_WORKERS];
@@ -633,6 +642,10 @@ static void deduce_derivatives(uint32_t wid)
 
     state[wid].other_modes.f.realblendershiftersneeded = (special_bsel0 && state[wid].other_modes.cycle_type == CYCLE_TYPE_1) || (special_bsel1 && state[wid].other_modes.cycle_type == CYCLE_TYPE_2);
     state[wid].other_modes.f.interpixelblendershiftersneeded = (special_bsel0 && state[wid].other_modes.cycle_type == CYCLE_TYPE_2);
+
+    state[wid].other_modes.f.blend0_memory = state[wid].other_modes.cycle_type == CYCLE_TYPE_2
+        && (special_bsel0 || state[wid].blender1a_r[0] == &state[wid].memory_color.r
+            || state[wid].blender2a_r[0] == &state[wid].memory_color.r);
 
     state[wid].other_modes.f.rgb_alpha_dither = (state[wid].other_modes.rgb_dither_sel << 2) | state[wid].other_modes.alpha_dither_sel;
 

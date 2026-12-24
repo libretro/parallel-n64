@@ -192,6 +192,37 @@ static STRICTINLINE void z_correct(uint32_t wid, int offx, int offy, int* z, uin
     (curpixel - (int)state[wid].fb_width * (i) >= 0 \
      && curpixel - (int)state[wid].fb_width * (i) < (int)state[wid].fb_width)
 
+/* a pixel of this line has been through the combiner */
+#define DREW_LINE(wid, i) \
+    { state[wid].drew_prim = state[wid].prim_seq; state[wid].drew_line = (i); }
+
+/* The first cycle of a two-cycle blend has the memory colour, and the depth's
+ * delta, of the pixel before. The first pixel of a line has its own: the one
+ * before was on another line, which another worker may be drawing. */
+static void blend0_from_own(uint32_t wid, int i, int curpixel, int zbcur, int xinc, int length)
+{
+    uint32_t cvg;
+    int j = 0;
+    while (j <= length && !PIXEL_IN_ROW(wid, i))
+    {
+        j++;
+        curpixel += xinc;
+        zbcur += xinc;
+    }
+    if (j > length)
+        return;
+    state[wid].fbread2_ptr(wid, curpixel, &cvg);
+    state[wid].memory_color = state[wid].pre_memory_color;
+    state[wid].pastrawdzmem = 0xf;
+    if (state[wid].other_modes.z_compare_en)
+    {
+        uint16_t zval;
+        uint8_t hval;
+        PAIRREAD16(zval, hval, zbcur);
+        state[wid].pastrawdzmem = ((zval & 3) << 2) | hval;
+    }
+}
+
 /* The last pixel of a long enough span takes its next texel, and its level of
  * detail, from where the next line starts. A lane then has that line as well
  * as its own (see edgewalker_for_prims()), so it draws by stepping over its
@@ -305,6 +336,8 @@ static void render_spans_1cycle_complete(uint32_t wid, int start, int end, int t
             scdiff = xendsc - xend;
             compute_cvg_flip(wid, i);
         }
+        if (length >= 0)
+            DREW_LINE(wid, i);
 
 
 
@@ -437,7 +470,7 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
     int prim_tile = tilenum;
     int tile1 = tilenum;
 
-    int i, j;
+    int i, j, drew;
 
     int drinc, dginc, dbinc, dainc, dzinc, dsinc, dtinc, dwinc;
     int xinc;
@@ -523,6 +556,7 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
             scdiff = xendsc - xend;
             compute_cvg_flip(wid, i);
         }
+        drew = 0;
 
         if (scdiff)
         {
@@ -568,8 +602,8 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
              * because at dither level zero it advances a per-worker
              * generator later pixels consume, and the attributes and
              * addresses still step. These renderers carry no texel or
-             * memory colour between pixels, so nothing else about the
-             * skipped pixel is observable. */
+             * memory colour between pixels; a combined colour that is carried
+             * is that of the last pixel with coverage. */
             /* ...except through the span buffer, which stages a pixel's
              * word whatever its coverage: a span the test-mode model is
              * capturing runs every pixel in full. */
@@ -599,6 +633,7 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
                 get_dither_noise(wid, x, i, &cdith, &adith);
 
             combiner_1cycle(wid, adith, &curpixel_cvg);
+            drew = 1;
             if (state[wid].dps.cap_on && state[wid].span[i].dps_cap)
                 dps_capture(wid, &state[wid].span[i], x, curpixel_cvg);
 
@@ -627,6 +662,8 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
             curpixel += xinc;
             zbcur += xinc;
         }
+        if (drew)
+            DREW_LINE(wid, i);
         }
     }
 }
@@ -641,7 +678,7 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
     uint32_t prewrap;
     uint32_t curpixel_cvg, curpixel_cvbit, curpixel_memcvg;
 
-    int i, j;
+    int i, j, drew;
 
     int drinc, dginc, dbinc, dainc, dzinc;
     int xinc;
@@ -718,6 +755,7 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
             scdiff = xendsc - xend;
             compute_cvg_flip(wid, i);
         }
+        drew = 0;
 
         if (scdiff)
         {
@@ -745,8 +783,8 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
              * because at dither level zero it advances a per-worker
              * generator later pixels consume, and the attributes and
              * addresses still step. These renderers carry no texel or
-             * memory colour between pixels, so nothing else about the
-             * skipped pixel is observable. */
+             * memory colour between pixels; a combined colour that is carried
+             * is that of the last pixel with coverage. */
             /* ...except through the span buffer, which stages a pixel's
              * word whatever its coverage: a span the test-mode model is
              * capturing runs every pixel in full. */
@@ -769,6 +807,7 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
                 get_dither_noise(wid, x, i, &cdith, &adith);
 
             combiner_1cycle(wid, adith, &curpixel_cvg);
+            drew = 1;
             if (state[wid].dps.cap_on && state[wid].span[i].dps_cap)
                 dps_capture(wid, &state[wid].span[i], x, curpixel_cvg);
 
@@ -793,6 +832,8 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
             curpixel += xinc;
             zbcur += xinc;
         }
+        if (drew)
+            DREW_LINE(wid, i);
         }
     }
 }
@@ -906,6 +947,11 @@ static void render_spans_2cycle_complete(uint32_t wid, int start, int end, int t
             scdiff = xendsc - xend;
             compute_cvg_flip(wid, i);
         }
+
+        if (state[wid].other_modes.f.blend0_memory)
+            blend0_from_own(wid, i, curpixel, zbcur, xinc, length);
+        if (length >= 0)
+            DREW_LINE(wid, i);
 
 
 
@@ -1182,6 +1228,11 @@ static void render_spans_2cycle_notexelnext(uint32_t wid, int start, int end, in
             compute_cvg_flip(wid, i);
         }
 
+        if (state[wid].other_modes.f.blend0_memory)
+            blend0_from_own(wid, i, curpixel, zbcur, xinc, length);
+        if (length >= 0)
+            DREW_LINE(wid, i);
+
         if (scdiff)
         {
             scdiff &= 0xfff;
@@ -1403,6 +1454,11 @@ static void render_spans_2cycle_notexel1(uint32_t wid, int start, int end, int t
             compute_cvg_flip(wid, i);
         }
 
+        if (state[wid].other_modes.f.blend0_memory)
+            blend0_from_own(wid, i, curpixel, zbcur, xinc, length);
+        if (length >= 0)
+            DREW_LINE(wid, i);
+
         if (scdiff)
         {
             scdiff &= 0xfff;
@@ -1608,6 +1664,11 @@ static void render_spans_2cycle_notex(uint32_t wid, int start, int end, int tile
             scdiff = xendsc - xend;
             compute_cvg_flip(wid, i);
         }
+
+        if (state[wid].other_modes.f.blend0_memory)
+            blend0_from_own(wid, i, curpixel, zbcur, xinc, length);
+        if (length >= 0)
+            DREW_LINE(wid, i);
 
         if (scdiff)
         {
@@ -2081,6 +2142,7 @@ static STRICTINLINE int span_length(uint32_t wid, int j, int flip)
 static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
 {
     state[wid].noise_seq++;
+    state[wid].prim_seq++;
     int j = 0;
     int xleft = 0, xright = 0, xleft_inc = 0, xright_inc = 0;
     int r = 0, g = 0, b = 0, a = 0, z = 0, s = 0, t = 0, w = 0;

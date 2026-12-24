@@ -758,6 +758,7 @@ static uint32_t ns_cycle_type;
 static uint32_t ns_sc_xh, ns_sc_yh, ns_sc_xl = 0xfff, ns_sc_yl = 0xfff;
 static uint32_t ns_env, ns_fill, ns_fb_size;
 static uint32_t ns_combine[2];
+static uint32_t ns_modes[2];
 
 static void ns_emit(uint32_t w0, uint32_t w1)
 {
@@ -969,6 +970,72 @@ static bool ns_split_fill(const uint32_t *cmd, const struct ns_box *bx,
 
 static void rdp_saved_note(uint32_t id, const uint32_t* cmd);
 
+/* whether a cycle of the combiner has the combined colour for an input that
+ * can be told from the result */
+static bool cycle_reads_combined(const uint32_t *w, int cycle, bool key)
+{
+    const uint32_t a  = cycle ? w[0] >> 5  : w[0] >> 20, b  = cycle ? w[1] >> 24 : w[1] >> 28;
+    const uint32_t c  = cycle ? w[0]       : w[0] >> 15, d  = cycle ? w[1] >> 6  : w[1] >> 15;
+    const uint32_t aa = cycle ? w[1] >> 21 : w[0] >> 12, ab = cycle ? w[1] >> 3  : w[1] >> 12;
+    const uint32_t ac = cycle ? w[1] >> 18 : w[0] >> 9,  ad = cycle ? w[1]       : w[1] >> 9;
+    if (!(d & 7) || !(ad & 7) || (key && !(a & 0xf)))
+        return true;
+    if (!(c & 0x10) && (!(a & 0xf) || !(b & 0xf) || !(c & 0x1f) || (c & 0x1f) == 7))
+        return true;
+    return (ac & 7) != 7 && (!(aa & 7) || !(ab & 7));
+}
+
+/* The combined colour there is before a pixel's first cycle is that of the
+ * pixel before, and of the one before that: such a primitive is drawn from
+ * its first pixel to its last. */
+static bool cmd_reads_combined(void)
+{
+    const bool key = (ns_modes[0] >> 8) & 1;
+    if (ns_cycle_type == CYCLE_TYPE_1)
+        return cycle_reads_combined(ns_combine, 1, key);
+    return ns_cycle_type == CYCLE_TYPE_2 && cycle_reads_combined(ns_combine, 0, false)
+        && ((ns_modes[1] & 1) || cycle_reads_combined(ns_combine, 1, key));
+}
+
+/* Draw one primitive with all its lines on worker 0, which goes on from the
+ * last pixel any of them drew. The others go through it without a line. */
+static void cmd_draw_in_order(const uint32_t *cmd)
+{
+    const uint32_t workers = parallel_num_workers();
+    uint32_t k, last = 0;
+    cmd_flush();
+    for (k = 1; k < workers; k++)
+    {
+        const int32_t later = (int32_t)(state[k].drew_prim - state[last].drew_prim);
+        if (later > 0 || (later == 0 && state[k].drew_line > state[last].drew_line))
+            last = k;
+    }
+    if (last != 0)
+        state[0].combined_color = state[last].combined_color;
+    /* what the last of two like rectangles does not see is with the worker
+     * whose row it is */
+    if (state[0].rect_stale.valid)
+    {
+        k = ((state[0].rect_stale.w1 & 0xfff) >> 2) % workers;
+        if (k != 0)
+            state[0].rect_stale = state[k].rect_stale;
+    }
+    for (k = 1; k < workers; k++)
+    {
+        state[k].stride = 0x7fffffffu;
+        state[k].offset = 0x40000000u;
+        rdp_cmd(k, cmd);
+        state[k].stride = workers;
+        state[k].offset = k;
+    }
+    state[0].stride = 1;
+    rdp_cmd(0, cmd);
+    state[0].stride = workers;
+    if (state[0].rect_stale.valid)
+        for (k = 1; k < workers; k++)
+            state[k].rect_stale = state[0].rect_stale;
+}
+
 void n64video_process_list(void)
 {
     uint32_t** dp_reg = config.gfx.dp_reg;
@@ -1068,8 +1135,10 @@ void n64video_process_list(void)
         if (rdp_cmd_pos == rdp_cmd_len) {
             /* dispatcher-side state for the no-sync rectangle split */
             if (rdp_cmd_id == CMD_ID_SET_OTHER_MODES)
+            {
                 ns_cycle_type = (cmd_buf[0] >> 20) & 3;
-            else if (rdp_cmd_id == CMD_ID_SET_SCISSOR) {
+                ns_modes[0] = cmd_buf[0]; ns_modes[1] = cmd_buf[1];
+            } else if (rdp_cmd_id == CMD_ID_SET_SCISSOR) {
                 ns_sc_xh = (cmd_buf[0] >> 12) & 0xfff; ns_sc_yh = cmd_buf[0] & 0xfff;
                 ns_sc_xl = (cmd_buf[1] >> 12) & 0xfff; ns_sc_yl = cmd_buf[1] & 0xfff;
             } else if (rdp_cmd_id == CMD_ID_SET_ENV_COLOR)
@@ -1286,8 +1355,11 @@ void n64video_process_list(void)
                             || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE_FLIP
                             || rdp_cmd_id == CMD_ID_FILL_RECTANGLE)
                         draws = true;
-                    // increment buffer position
-                    rdp_cmd_buf_pos++;
+                    if (draws && parallel_num_workers() > 1 && cmd_reads_combined())
+                        cmd_draw_in_order(cmd_buf);
+                    else
+                        // increment buffer position
+                        rdp_cmd_buf_pos++;
                     if (draws && al_target_new)
                         al_mark_dirty();
                     /* flush when the batch is full; the image commands

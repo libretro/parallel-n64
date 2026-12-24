@@ -4,7 +4,9 @@
  * blender, levels of detail - are drawn by one worker, then by none, two,
  * three and seven. The image, the depth and RDRAM's ninth bits must be the
  * same: a worker draws only its own lines, but the last pixels of a line
- * take their texel and level of detail from where the next one starts.
+ * take their texel and level of detail from where the next one starts, and
+ * the combined colour of a first cycle is that of the pixel before, wherever
+ * that was.
  *
  * Built by `make check-angrylion` (top-level Makefile). Exit status 0 on pass.
  */
@@ -138,6 +140,21 @@ static void set_up(void)
          i | 0x40u | (any() & 0xff3cu));
 }
 
+/* any combiner and blender there is, in one cycle or two, as it comes */
+static void any_modes(void)
+{
+    const uint32_t mask = any();
+    uint32_t w0 = any() & 0xfffffu, w1 = any();
+    if (mask & 1u)
+        w1 &= ~3u;                  /* no alpha compare */
+    if (mask & 2u)
+        w1 &= ~0x30u;               /* no depth */
+    if (mask & 4u)
+        w0 &= ~0x10000u;            /* no levels of detail */
+    emit(0x3c000000u | (any() & 0xffffffu), any());
+    emit(0x2f000000u | (any() & 1u) << 20 | w0, w1);
+}
+
 static void draw(uint32_t kind)
 {
     const uint32_t x = any() % 20u, y = any() % 20u;
@@ -215,7 +232,27 @@ int main(void)
                 n64video_noise_load(noise);
                 words = 0;
                 set_up();
-                draw(round & 3u ? 2u : any() & 1u);
+                if (round & 1u)
+                    any_modes();
+                draw(round & 6u ? 2u : any() & 1u);
+                if (round & 1u)
+                {
+                    draw(any() % 3u);
+                    any_modes();
+                    draw(any() % 3u);
+                }
+                else if (scale == 1 && (round & 0x1eu) == 0)
+                {
+                    /* one row again and again: each does not see the last,
+                     * whichever combiner it is drawn with */
+                    emit(0x3f100000u | (WIDTH - 1u), IMAGE);
+                    emit(0x2f0000f0u, 0x00504040u);
+                    for (i = 0; i < 6u; i++)
+                    {
+                        emit(0x3c000000u | (any() & 0xffffffu), any());
+                        emit(0x36000000u | 20u << 14 | 8u << 2, 16u << 14 | 7u << 2);
+                    }
+                }
                 run(words);
                 n64video_finish();
                 i = sum(hidden);
