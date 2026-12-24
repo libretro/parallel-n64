@@ -285,17 +285,17 @@ m64p_error open_disk(uint8_t* image, size_t size)
     struct dd_image* dd = &g_dd_image;
 
     /* Scan disk to deduce disk format and other parameters and expand its size for D64 */
-    dd->data = scan_and_expand_disk_format(image, size, &dd->format, &dd->development,
+    dd->size = size;
+    dd->data = scan_and_expand_disk_format(image, &dd->size, &dd->format, &dd->development,
             &dd->offset_sys, &dd->offset_id, &dd->offset_ram, &dd->size_ram);
     if (dd->data == NULL) {
         DebugMessage(M64MSG_ERROR, "open_disk(): not a valid disk image");
         return M64ERR_INPUT_INVALID;
     }
-    dd->size = size;
 
     /* Calculate MD5 hash  */
     md5_init(&state);
-    md5_append(&state, (const md5_byte_t*)dd->data, dd->size);
+    md5_append(&state, (const md5_byte_t*)dd->data, size);
     md5_finish(&state, digest);
     for ( i = 0; i < 16; ++i )
         sprintf(buffer+i*2, "%02X", digest[i]);

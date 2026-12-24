@@ -398,10 +398,12 @@ uint8_t* get_sector_base(const struct dd_disk* disk,
     }
 }
 
-uint8_t* scan_and_expand_disk_format(uint8_t* data, size_t size,
+uint8_t* scan_and_expand_disk_format(uint8_t* data, size_t* data_size,
     unsigned int* format, unsigned int* development,
     size_t* offset_sys, size_t* offset_id, size_t* offset_ram, size_t* size_ram)
 {
+    size_t size = *data_size;
+
     /* Search for good System Data */
     const unsigned int blocks[8] = { 0, 1, 2, 3, 8, 9, 10, 11 };
     int isValidDisk = -1;
@@ -614,6 +616,7 @@ uint8_t* scan_and_expand_disk_format(uint8_t* data, size_t size,
         }
     }
 
+    *data_size = size;
     return data;
 }
 

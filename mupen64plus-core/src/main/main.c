@@ -482,7 +482,7 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
     if (save_format == 0 && open_rom_file_storage(fstorage, save_filename) == file_ok)
     {
         image.size = fstorage->size;
-        image.data = scan_and_expand_disk_format(fstorage->data, fstorage->size, &image.format, &image.development,
+        image.data = scan_and_expand_disk_format(fstorage->data, &image.size, &image.format, &image.development,
                 &image.offset_sys, &image.offset_id, &image.offset_ram, &image.size_ram);
         if (image.data == NULL) {
             DebugMessage(M64MSG_ERROR, "Wrong disk format");
