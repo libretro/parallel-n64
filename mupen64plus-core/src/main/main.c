@@ -582,12 +582,9 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
             (*dd_idisk)->size(dd_disk),
             get_disk_format_name(image.format));
 
-    /* Get region from disk and byteswap it as needed */
-    uint32_t w = *(uint32_t*)(*dd_idisk)->data(dd_disk);
-    if (dd_disk->format == DISK_FORMAT_SDK) {
-        swap_buffer(&w, sizeof(w), 1);
-    }
-    
+    /* Get region from disk: big-endian in every format */
+    uint32_t w = big32(*(uint32_t*)(*dd_idisk)->data(dd_disk));
+
     /* Set region in dd_disk */
     if (w == DD_REGION_DV || image.development) {
         dd_disk->region = DDREGION_DEV;

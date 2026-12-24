@@ -134,7 +134,7 @@ DISK_PROGRAM = (
 )
 
 
-def counter_disk(version):
+def counter_disk(version, mame=False):
     """A disk running DISK_PROGRAM, told apart by a word of its last boot
     block, past what names the save."""
     system = bytearray(232)
@@ -143,9 +143,14 @@ def counter_disk(version):
     struct.pack_into(">H", system, 6, 5)  # Boot blocks.
     struct.pack_into(">I", system, 28, 0x80000000 | DISK_LOAD)
     struct.pack_into(">3H", system, 224, 4, 0xff8, 0xffb)  # ROM end, RAM area.
-    image = bytearray(0x200 + 5 * DISK_BLOCK + 4 * 112 * 85)
-    image[:232] = system
-    boot = 0x200
+    if mame:
+        image = bytearray(0x435b0c0)
+        image[:DISK_BLOCK] = system * 85
+        boot = 24 * DISK_BLOCK
+    else:
+        image = bytearray(0x200 + 5 * DISK_BLOCK + 4 * 112 * 85)
+        image[:232] = system
+        boot = 0x200
     struct.pack_into(f">{len(DISK_PROGRAM)}I", image, boot, *DISK_PROGRAM)
     struct.pack_into(">I", image, boot + 4 * DISK_BLOCK, version)
     return bytes(image)
@@ -245,8 +250,8 @@ def run(core_path, directory, case, cpu):
         core.retro_unload_game()
         return result
 
-    if case == "save":
-        (directory / "64DD_IPL.bin").unlink()  # The built-in one boots this.
+    if case in ("save", "mame"):
+        (directory / "64DD_IPL.bin").unlink()  # The built-in one boots these.
 
     cart = game(b"first.z64", boot_image(0x1234))
     second = game(b"second.z64", boot_image(0x5678))
@@ -363,6 +368,11 @@ def run(core_path, directory, case, cpu):
             result = session(first)
             assert result == (1, 0, 0), f"a save cut to {size} bytes: {result}"
             assert save.stat().st_size == whole
+    elif case == "mame":
+        image = counter_disk(1, mame=True)
+        for count in range(2):
+            result = session(image)
+            assert result == (1, count, 0xc3000000), f"MAME disk: {result}"
     elif case == "deinit":
         load(cart)
         boot(0x1234)
@@ -395,7 +405,7 @@ def main():
     parser.add_argument("--core", type=Path, required=True)
     parser.add_argument("--cpu", default="cached_interpreter")
     parser.add_argument("case", choices=("cart", "disk", "combo", "failure", "state", "save",
-                                         "deinit"))
+                                         "mame", "deinit"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="parallel-n64-reload-") as temp:
         directory = Path(temp)
