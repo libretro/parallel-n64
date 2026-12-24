@@ -1,0 +1,50 @@
+# The Switch's renderer, on a machine that is none. Every shader GLideN64,
+# Glide64, Rice and glN64 write as SPIR-V, translated to the GPU's machine
+# code by spv_maxwell.c, is run by an interpreter of that code and held to
+# what the SPIR-V does (tools/test_maxwell_shaders.c). And the renderer
+# itself, on a deko3d in software (tools/deko3d/dk_software.c), presents the
+# frames the Vulkan one does (tools/ci/deko3d_renderers.py).
+name: deko3d
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  renderer:
+    name: Shaders and frames
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential nasm python3 mesa-vulkan-drivers libvulkan1 libgl-dev
+
+      - name: Shaders
+        run: |
+          make platform=unix test_maxwell_shaders CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          ./test_maxwell_shaders 1500
+
+      - name: Build the core for deko3d
+        run: |
+          make platform=unix -j"$(nproc)" HAVE_DEKO3D=1 HAVE_PARALLEL=0
+          mkdir deko3d-core
+          mv parallel_n64_libretro.so deko3d-core/
+          make platform=unix clean
+
+      - name: Build it for Vulkan, and the hosts
+        run: |
+          make platform=unix -j"$(nproc)"
+          make platform=unix lrhost_vk lrhost_deko3d
+
+      - name: Frames
+        run: |
+          python3 tools/ci/deko3d_renderers.py --quick --deko3d-core deko3d-core/parallel_n64_libretro.so \
+            --vk-core ./parallel_n64_libretro.so
