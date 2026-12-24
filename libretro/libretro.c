@@ -25,6 +25,7 @@ bool glsm_ctl(enum glsm_state_ctl state, void *data) { return false; }
 
 #include <mupen64plus-next_common.h>
 #include "api/m64p_frontend.h"
+#include "api/config.h"
 #include "plugin/plugin.h"
 #include "plugin/dummy_video.h"
 #include "api/m64p_types.h"
@@ -2385,6 +2386,17 @@ void retro_deinit(void)
    /* GLideNHQ's filter, its caches and buffers, freed with the core */
    gli_TFH_shutdown();
 #endif
+
+#ifdef HAVE_PARALLEL
+   /* its device reads the console's memory until context_destroy */
+   if (!parallel_initialized)
+#endif
+   {
+      if (CoreShutdown() != M64ERR_SUCCESS)
+         ConfigShutdown(); /* nothing was loaded: only retro_init's */
+      memset(&g_dev.mem, 0, sizeof(g_dev.mem));
+      memset(&g_dev.rdram, 0, sizeof(g_dev.rdram));
+   }
 
    CoreOptionCategoriesSupported = 0;
    CoreOptionUpdateDisplayCbSupported = 0;

@@ -236,8 +236,23 @@ def run(core_path, directory, case, cpu):
         boot(0x1234)
         core.retro_deinit()  # No preceding unload.
         core.retro_init()
+        assert not core.retro_get_memory_data(2), "RAM outlived the core"
         load(second)
         boot(0x5678)
+        if Path("/proc/self/statm").exists():
+            import resource  # not on Windows
+
+            def mapped():
+                pages = int(Path("/proc/self/statm").read_text().split()[0])
+                return pages * resource.getpagesize() >> 20
+            before = mapped()
+            for _ in range(3):
+                core.retro_unload_game()
+                core.retro_deinit()
+                core.retro_init()
+                load(second)
+                boot(0x5678)
+            assert mapped() - before < 256, "the core's memory was not released"
     core.retro_unload_game()
     core.retro_deinit()
     print(f"PASS: {case} ({cpu})")
