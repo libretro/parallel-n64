@@ -107,12 +107,23 @@
 #define UPSCALER_OUTLINE 6
 typedef struct upscaler_prim
 {
+   /* what a search reads of each it looks at, in one line of the cache */
    uint64_t signature;
    /* rdp_upscaler_set_kind */
    uint64_t kind;
    uint32_t ordinal;
    uint32_t flags;
    float cx[3], cy[3];
+   /* rdp_upscaler_triangle_vertices */
+   uint32_t texels;
+   /* of the frame before: the next with its signature and texels, from 1 */
+   uint32_t alike;
+   /* of the frame before: the next rectangle of its kind, from 1 */
+   uint32_t kin;
+   /* of the frame before: a rectangle that is where it was; one whose
+    * picture this frame has not */
+   bool stayed;
+   bool gone;
    float x[UPSCALER_OUTLINE], y[UPSCALER_OUTLINE], z[UPSCALER_OUTLINE];
    /* in render pixels: how far the outline is grown to cover what the RDP
     * does, every pixel an edge touches */
@@ -121,21 +132,11 @@ typedef struct upscaler_prim
    double plane[7][3];
    /* the renderer's name for it, or 0 */
    uint32_t writer;
-   /* rdp_upscaler_triangle_vertices */
-   uint32_t texels;
-   /* of the frame before: the next with its signature and texels, from 1 */
-   uint32_t alike;
    /* rdp_upscaler_texture_t: s and t are the planes from @picture on, 0
     * when they are not known */
    unsigned picture;
    double start[2];
    double period[2];
-   /* of the frame before: the next rectangle of its kind, from 1 */
-   uint32_t kin;
-   /* of the frame before: a rectangle that is where it was; one whose
-    * picture this frame has not */
-   bool stayed;
-   bool gone;
 } upscaler_prim_t;
 
 /* What of a triangle of the frame before a search goes by first. They are in
@@ -1061,6 +1062,8 @@ static void upscaler_remember_origin(rdp_upscaler_t *u,
 static const unsigned char upscaler_perms[6][3] = {
    { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 }
 };
+/* which of them turn it round */
+static const bool upscaler_perm_turns[6] = { false, true, true, false, false, true };
 
 /* Of the triangle matched before, under the same signature: how far from
  * its own ordinal it was found, and how far off, in native pixels */
@@ -1191,7 +1194,8 @@ static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
    {
       unsigned i;
       const upscaler_prim_t *q;
-      float least;
+      float least, was;
+      bool turned, sided;
       if (step == from - window - 1)
          k = trail->order;
       else if (step == trail->order)
@@ -1214,15 +1218,17 @@ static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
       q = &u->prev[at->index - 1];
       if ((q->flags & RDP_UPSCALER_NEAR_CUT) || q->stayed)
          continue;
+      /* nothing turns into its mirror image; one seen edge on may be either
+       * way round */
+      was    = upscaler_area(q, upscaler_perms[0]);
+      sided  = (area > 1.0f || area < -1.0f) && (was > 1.0f || was < -1.0f);
+      turned = (area > 0.0f) != (was > 0.0f);
       for (i = 0; i < 6; i++)
       {
          unsigned j;
          float dx[3], dy[3];
          float mx = 0.0f, my = 0.0f, cost = 0.0f;
-         /* (nothing turns into its mirror image; one seen edge on may be
-          * either way round) */
-         float was = upscaler_area(q, upscaler_perms[i]);
-         if ((area > 1.0f && was < -1.0f) || (area < -1.0f && was > 1.0f))
+         if (sided && turned != upscaler_perm_turns[i])
             continue;
          for (j = 0; j < 3; j++)
          {
