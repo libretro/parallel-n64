@@ -16,7 +16,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 
-#define BUFFER_COUNT 64
+#define NAME_COUNT 64
 
 static uint8_t rom[2 * 1024 * 1024];
 
@@ -54,19 +54,23 @@ int main(int argc, char **argv)
     void (*get_av)(struct retro_system_av_info *);
     struct retro_system_av_info av;
     struct retro_game_info game = { "stopped-reset.z64", rom, sizeof(rom), NULL };
-    GLHuint buffers[BUFFER_COUNT];
+    static const char *const renderers[] = { "gliden64", "glide64", "gln64", "rice" };
+    GLuint buffers[NAME_COUNT], textures[NAME_COUNT];
     PFNGLISBUFFERPROC is_buffer;
     PFNGLGENBUFFERSPROC gen_buffers;
+    void (APIENTRY *gen_textures)(GLsizei, GLuint *);
+    void (APIENTRY *bind_texture)(GLenum, GLuint);
+    GLboolean (APIENTRY *is_texture)(GLuint);
     uint32_t *ram;
     void *state, *h;
     EGLContext old;
-    unsigned i;
+    unsigned i, r;
 
     assert(argc == 3);
     h = lib_open(argv[1]);
     assert(h);
     system_dir = argv[2];
-    strcpy(opts[0].key, "parallel-n64-gfxplugin"); strcpy(opts[0].val, "gliden64");
+    strcpy(opts[0].key, "parallel-n64-gfxplugin"); strcpy(opts[0].val, renderers[0]);
     strcpy(opts[1].key, "parallel-n64-rspplugin"); strcpy(opts[1].val, "hle");
     strcpy(opts[2].key, "parallel-n64-cpucore"); strcpy(opts[2].val, "cached_interpreter");
     nopts = 3;
@@ -84,48 +88,61 @@ int main(int argc, char **argv)
     set_poll(input_poll_cb);
     set_input(input_state_cb);
     make_cart();
-    assert(load(&game));
-    get_av(&av);
-    assert(gl_init(av.geometry.max_width, av.geometry.max_height));
-    gl_hw.context_reset();
-    run();
-    ram = memory(RETRO_MEMORY_SYSTEM_RAM);
-    assert(ram[0x900] == 0x1234);
-    state = malloc(save_size());
-    assert(state && save(state, save_size()));
-    ram[0x901] = 1;
-    run();
-    assert(!save(state, save_size()));
-
-    /* The replacement does not share object names with the old context.
-     * Allocate frontend buffers before the core learns about the switch. */
-    old = gl_egl_ctx;
-    gl_egl_ctx = eglCreateContext(gl_dpy, gl_cfg, EGL_NO_CONTEXT, gl_ctx_attr);
-    assert(gl_egl_ctx != EGL_NO_CONTEXT);
-    assert(eglMakeCurrent(gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, gl_egl_ctx));
-    assert(eglDestroyContext(gl_dpy, old));
-    assert(gl_make_framebuffer(gl_fb_w, gl_fb_h));
-    is_buffer = (PFNGLISBUFFERPROC)eglGetProcAddress("glIsBuffer");
-    gen_buffers = (PFNGLGENBUFFERSPROC)eglGetProcAddress("glGenBuffers");
-    assert(is_buffer && gen_buffers);
-    gen_buffers(BUFFER_COUNT, buffers);
-    for (i = 0; i < BUFFER_COUNT; i++)
+    for (r = 0; r < sizeof(renderers) / sizeof(renderers[0]); r++)
     {
-        p_glBindBuffer(GL_ARRAY_BUFFER, buffers[i]);
-        assert(is_buffer(buffers[i]));
-    }
-    p_glBindBuffer(GL_ARRAY_BUFFER, 0);
-    gl_hw.context_reset(); /* No context_destroy callback for the old context. */
-    unload();
-    for (i = 0; i < BUFFER_COUNT; i++)
-        if (!is_buffer(buffers[i]))
+        strcpy(opts[0].val, renderers[r]);
+        assert(load(&game));
+        get_av(&av);
+        assert(gl_init(av.geometry.max_width, av.geometry.max_height));
+        gl_hw.context_reset();
+        run();
+        ram = memory(RETRO_MEMORY_SYSTEM_RAM);
+        assert(ram[0x900] == 0x1234);
+        state = malloc(save_size());
+        assert(state && save(state, save_size()));
+        ram[0x901] = 1;
+        run();
+        assert(!save(state, save_size()));
+
+        /* The replacement does not share object names with the old context.
+         * Allocate frontend buffers before the core learns about the switch. */
+        old = gl_egl_ctx;
+        gl_egl_ctx = eglCreateContext(gl_dpy, gl_cfg, EGL_NO_CONTEXT, gl_ctx_attr);
+        assert(gl_egl_ctx != EGL_NO_CONTEXT);
+        assert(eglMakeCurrent(gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, gl_egl_ctx));
+        assert(eglDestroyContext(gl_dpy, old));
+        assert(gl_make_framebuffer(gl_fb_w, gl_fb_h));
+        is_buffer = (PFNGLISBUFFERPROC)eglGetProcAddress("glIsBuffer");
+        gen_buffers = (PFNGLGENBUFFERSPROC)eglGetProcAddress("glGenBuffers");
+        gen_textures = (void (APIENTRY *)(GLsizei, GLuint *))eglGetProcAddress("glGenTextures");
+        bind_texture = (void (APIENTRY *)(GLenum, GLuint))eglGetProcAddress("glBindTexture");
+        is_texture = (GLboolean (APIENTRY *)(GLuint))eglGetProcAddress("glIsTexture");
+        assert(is_buffer && gen_buffers && gen_textures && bind_texture && is_texture);
+        gen_buffers(NAME_COUNT, buffers);
+        gen_textures(NAME_COUNT, textures);
+        for (i = 0; i < NAME_COUNT; i++)
         {
-            fprintf(stderr, "Replacement context lost frontend buffer %u\n", buffers[i]);
-            return 1;
+            p_glBindBuffer(GL_ARRAY_BUFFER, buffers[i]);
+            bind_texture(GL_TEXTURE_2D, textures[i]);
+            assert(is_buffer(buffers[i]) && is_texture(textures[i]));
         }
-    puts("PASS: frontend buffers survive stopped GLideN64 context replacement and unload");
-    gl_shutdown();
+        p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+        bind_texture(GL_TEXTURE_2D, 0);
+        gl_hw.context_reset(); /* No context_destroy callback for the old context. */
+        unload();
+        for (i = 0; i < NAME_COUNT; i++)
+            if (!is_buffer(buffers[i]) || !is_texture(textures[i]))
+            {
+                fprintf(stderr, "%s: replacement context lost frontend buffer %u or texture %u\n",
+                        renderers[r], buffers[i], textures[i]);
+                return 1;
+            }
+        printf("PASS: frontend objects survive stopped %s context replacement and unload\n", renderers[r]);
+        gl_shutdown();
+        gl_frame = NULL;
+        gl_frame_cap = 0;
+        free(state);
+    }
     deinit();
-    free(state);
     return 0;
 }

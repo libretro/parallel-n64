@@ -1854,7 +1854,7 @@ extern void gliden64ReinitGfxContext(void);
 
 static void context_reset(void)
 {
-#if (defined(HAVE_GLIDEN64) || defined(HAVE_GLN64)) && (defined(HAVE_OPENGL) || defined(HAVE_OPENGLES))
+#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
    bool was_parked = gfx_parked;
 #endif
    /* A halted game won't reopen the renderer after context destruction. */
@@ -1960,15 +1960,19 @@ static void context_reset(void)
                gliden64ReinitGfxContext();
          }
 #endif
-#ifdef HAVE_GLN64
-         if (gfx_plugin == GFX_GLN64 && emu_initialized && !was_parked)
+         /* Retire the caches; their GL names belong to the lost context. */
+         if (emu_initialized && !was_parked)
          {
-            /* Retire the caches; their GL names belong to the lost context. */
             glsm_abandon_objects(true);
-            gfx.romClosed();
+            if (gfx_plugin == GFX_GLN64 || gfx_plugin == GFX_RICE)
+               gfx.romClosed();
+#ifdef HAVE_GLIDE64
+            /* its RDP buffers stay: only the window is closed */
+            if (gfx_plugin == GFX_GLIDE64)
+               grSstWinClose();
+#endif
             glsm_abandon_objects(false);
          }
-#endif
 #endif
          break;
    }
