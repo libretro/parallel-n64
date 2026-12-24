@@ -35,6 +35,7 @@
 #include "m64p_frontend.h"
 #include "m64p_plugin.h"
 #include "m64p_types.h"
+#include "hle_state.h"
 
 #define CONFIG_API_VERSION       0x020100
 #define CONFIG_PARAM_VERSION     1.00
@@ -166,6 +167,7 @@ EXPORT void CALL hleInitiateRSP(RSP_INFO Rsp_Info, unsigned int* CycleCount)
              Rsp_Info.DPC_PIPEBUSY_REG,
              Rsp_Info.DPC_TMEM_REG,
              NULL);
+    rdp_emit_hle_drop();
 
     l_CheckInterrupts = Rsp_Info.CheckInterrupts;
     l_ProcessDlistList = Rsp_Info.ProcessDlistList;
@@ -206,4 +208,84 @@ EXPORT void CALL hleRomClosed(void)
     /*if (l_RomClosed) {
         l_RomClosed();
     }*/
+}
+
+/* The audio tasks' DMEM is alist_buffer and mp3_buffer, not the RSP's own,
+ * and like it is there for the next task. */
+static void hle_state(RdpEmitState* st)
+{
+    struct alist_audio_t*  audio  = &g_hle.alist_audio;
+    struct alist_naudio_t* naudio = &g_hle.alist_naudio;
+    struct alist_nead_t*   nead   = &g_hle.alist_nead;
+
+    /* (words of this host, as DMEM's are) */
+    ST_WORDS(st, g_hle.alist_buffer);
+    ST_WORDS(st, g_hle.mp3_buffer);
+
+    ST_WORDS(st, audio->segments);
+    ST_HALVES(st, audio->in);
+    ST_HALVES(st, audio->out);
+    ST_HALVES(st, audio->count);
+    ST_HALVES(st, audio->dry_right);
+    ST_HALVES(st, audio->wet_left);
+    ST_HALVES(st, audio->wet_right);
+    ST_HALVES(st, audio->dry);
+    ST_HALVES(st, audio->wet);
+    ST_HALVES(st, audio->vol);
+    ST_HALVES(st, audio->target);
+    ST_WORDS(st, audio->rate);
+    ST_WORDS(st, audio->loop);
+    ST_HALVES(st, audio->table);
+
+    ST_HALVES(st, naudio->filter_spill);
+    ST_BYTES(st, naudio->state_scratch);
+    ST_HALVES(st, naudio->dry);
+    ST_HALVES(st, naudio->wet);
+    ST_HALVES(st, naudio->vol);
+    ST_HALVES(st, naudio->target);
+    ST_WORDS(st, naudio->rate);
+    ST_WORDS(st, naudio->loop);
+    ST_HALVES(st, naudio->table);
+
+    ST_HALVES(st, nead->in);
+    ST_HALVES(st, nead->out);
+    ST_HALVES(st, nead->count);
+    ST_HALVES(st, nead->env_values);
+    ST_HALVES(st, nead->env_steps);
+    ST_WORDS(st, nead->loop);
+    ST_HALVES(st, nead->table);
+    ST_HALVES(st, nead->filter_count);
+    ST_HALVES(st, nead->filter_table);
+
+    alist_state(st);
+    alist_nead_state(st);
+    hle_tasks_state(st);
+}
+
+size_t hleSaveState(unsigned char* state, size_t size)
+{
+    RdpEmitState st;
+    size_t used;
+    st.at   = state;
+    st.end  = state + size;
+    st.load = 0;
+    hle_state(&st);
+    used = (size_t)(st.at - state);
+    return used + rdp_emit_hle_save(state + used, size - used);
+}
+
+void hleLoadState(const unsigned char* state, size_t size)
+{
+    RdpEmitState st;
+    if (state == NULL)
+    {
+        hle_tasks_drop();
+        rdp_emit_hle_drop();
+        return;
+    }
+    st.at   = (unsigned char*)state;    /* (only read from) */
+    st.end  = st.at + size;
+    st.load = 1;
+    hle_state(&st);
+    rdp_emit_hle_load(st.at, (size_t)(st.end - st.at));
 }

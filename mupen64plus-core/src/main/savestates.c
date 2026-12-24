@@ -46,6 +46,7 @@
 #include "../device/rcp/pi/pi_controller.h"
 #include "../plugin/plugin.h"
 #include "../plugin/rsp_regs.h"
+#include "../../../mupen64plus-rsp-hle/src/hle_state.h"
 #include "../device/r4300/r4300_core.h"
 #include "../device/rcp/rdp/rdp_core.h"
 #include "../device/rcp/ri/ri_controller.h"
@@ -63,7 +64,7 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const uint32_t savestate_latest_version = 0x0001000c;  /* 1.12 */
+static const uint32_t savestate_latest_version = 0x0001000d;  /* 1.13 */
 
 enum {
    SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
@@ -71,16 +72,19 @@ enum {
    SAVESTATE_RSP_REGS_SIZE = (32 + 2) * 4 + (32 * 8 + 3 * 8 + 7) * 2,
    SAVESTATE_LUTS_SIZE = 2 * 0x100000 * 4,
    SAVESTATE_TLB_RUNS_SIZE = 4 + TLB_RUNS * 16,
-   /* what a state is larger than its contents, for later versions */
-   SAVESTATE_RESERVE = 0x10000
+   /* what a state is larger than its contents, for later versions: these
+    * take what they add from here, and the size stays */
+   SAVESTATE_RESERVE = 0x10000 - HLE_STATE_SIZE
 };
 
 static size_t savestates_m64p_payload_size(uint32_t version)
 {
    /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
-    * noise phase, COP0/COP2 latches, calendar and RSP registers. */
+    * noise phase, COP0/COP2 latches, calendar, RSP registers and the
+    * HLE plugin's tasks. */
    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
       + (version >= 0x0001000b ? SAVESTATE_RSP_REGS_SIZE : 0)
+      + (version >= 0x0001000d ? HLE_STATE_SIZE : 0)
       - (version >= 0x0001000c ? SAVESTATE_LUTS_SIZE - SAVESTATE_TLB_RUNS_SIZE : 0)
       + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
       + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
@@ -700,6 +704,14 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
       plugin_rsp_load_regs(&regs);
    }
 
+   /* The HLE plugin's tasks (since 1.13) */
+   if (version >= 0x0001000d) {
+      hleLoadState(curr, HLE_STATE_SIZE);
+      curr += HLE_STATE_SIZE;
+   }
+   else
+      hleLoadState(NULL, 0);
+
    if (version >= 0x00010001
          && (g_clock_libretro.active ? saved_calendar_active : RollbackRtcOnLoadState))
       g_dev.cart.af_rtc.control = saved_af_rtc_control;
@@ -1117,6 +1129,13 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       PUTDATA(curr, uint16_t, regs.div_out);
       PUTDATA(curr, uint16_t, regs.div_double);
       PUTDATA(curr, uint16_t, regs.delay_slot);
+   }
+
+   /* The HLE plugin's tasks (since 1.13) */
+   {
+      size_t used = hleSaveState(curr, HLE_STATE_SIZE);
+      memset(curr + used, 0, HLE_STATE_SIZE - used);
+      curr += HLE_STATE_SIZE;
    }
 
    /* The same machine is the same state, to its last byte */

@@ -30,6 +30,7 @@
 #include "hle_internal.h"
 #include "memory.h"
 #include "ucodes.h"
+#include "hle_state.h"
 
 /* remove windows define to 0x06 */
 #ifdef DUPLICATE
@@ -885,4 +886,9 @@ void alist_process_nead_efz(struct hle_t* hle)
      * The Expansion Kit reuses the F-Zero X cartridge audio engine and shares
      * its nead_fz command layout, so dispatch through the same processor. */
     alist_process_nead_fz(hle);
+}
+
+void alist_nead_state(RdpEmitState* st)
+{
+    ST_HALVES(st, nead_v31);
 }

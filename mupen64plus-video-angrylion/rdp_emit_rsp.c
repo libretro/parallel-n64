@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "rdp_emit_rsp.h"
+#include "rdp_emit_state.h"
 /* RSP_NO_SSE2 selects the scalar attribute loop (the tests build both) */
 #if !defined(RSP_NO_SSE2) && (defined(__SSE2__) || defined(_M_X64) \
     || defined(_M_AMD64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
@@ -4354,4 +4355,37 @@ int rsp_tri_write(int32_t *ew,
         }
     }
     return nw;
+}
+
+void rdp_emit_state_rsp(RdpEmitState *st)
+{
+    ST_WORDS(st, s_clip_lerp_l3dex);
+    ST_WORDS(st, s_clip_lerp_seed3);
+    ST_WORDS(st, s_clip_lerp_204h);
+    ST_WORDS(st, s_vtx_invw_2rd);
+    ST_WORDS(st, s_vtx_invw_raw);
+    ST_WORDS(st, s_tri_attr_rs);
+    ST_WORDS(st, s_tri_attr_zboss);
+    ST_WORDS(st, s_rs_stale_w_i);
+    ST_WORDS(st, s_rs_stale_w_f);
+    ST_WORDS(st, s_rs_stale_l_sf);
+    ST_WORDS(st, s_rs_stale_l_tf);
+    ST_WORDS(st, s_vtx_f3d);
+    ST_WORDS(st, s_vtx_f3d_lo);
+    ST_WORDS(st, s_vtx_f3d_hi);
+    ST_WORDS(st, s_vtx_y_round);
+    ST_WORDS(st, s_vtx_x_round);
+    ST_WORDS(st, s_vtx_z_quant);
+    ST_WORDS(st, s_keep_degenerate);
+    ST_WORDS(st, s_attr_lowp);
+    ST_WORDS(st, s_affine_tex);
+    ST_WORDS(st, s_persp_skip);
+    ST_WORDS(st, s_rs_last_ndc2z);
+    ST_WORDS(st, s_rs_last_pw);
+    ST_WORDS(st, s_rs_last_outcode);
+    ST_WORDS(st, s_rs_lut_sort);
+    ST_WORDS(st, s_d64_lut_sort);
+    ST_WORDS(st, s_texrecip);
+    if (st->load)
+        s_fogz_ok = 0;      /* worked out again from what it is keyed on */
 }

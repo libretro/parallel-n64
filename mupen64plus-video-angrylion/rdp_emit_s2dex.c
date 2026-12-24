@@ -23,6 +23,7 @@
 #include "rdp_emit_frontend.h"
 #include "rdp_emit_rsp.h"
 #include "rdp_emit_f3dex2.h"
+#include "rdp_emit_state.h"
 
 /* S2DEX sprite quad uses four scratch vertex slots at the top of the RSP
  * vertex buffer so it never clobbers geometry a surrounding display list
@@ -1884,4 +1885,30 @@ void s2dex_obj_rectangle(GSPState *gsp, const unsigned char *r,
                          unsigned int addr, RdpFifo *fifo)
 {
     s2dex_draw_obj(gsp, r, rdram_bytes, addr, 0, 1, fifo);
+}
+
+/* The scissor and the tile history go from task to task. */
+void rdp_emit_state_s2dex(RdpEmitState *st)
+{
+    ST_WORDS(st, s_obj_rendermode);
+    ST_WORDS(st, s_scis_ulx);
+    ST_WORDS(st, s_scis_uly);
+    ST_WORDS(st, s_scis_lrx);
+    ST_WORDS(st, s_scis_lry);
+    ST_WORDS(st, s_scis_w0);
+    ST_WORDS(st, s_scis_w1);
+    ST_WORDS(st, s_obj_status);
+    ST_WORDS(st, s_obj_drawn);
+    ST_WORDS(st, s_obj_rtile);
+    ST_WORDS(st, s_s2dex2);
+    ST_WORDS(st, s_obj_tile7_used);
+    ST_WORDS(st, s_objmtx_a);
+    ST_WORDS(st, s_objmtx_b);
+    ST_WORDS(st, s_objmtx_c);
+    ST_WORDS(st, s_objmtx_d);
+    ST_WORDS(st, s_objmtx_x);
+    ST_WORDS(st, s_objmtx_y);
+    ST_WORDS(st, s_objmtx_bsx);
+    ST_WORDS(st, s_objmtx_bsy);
+    ST_BYTES(st, s_s1_hist);
 }

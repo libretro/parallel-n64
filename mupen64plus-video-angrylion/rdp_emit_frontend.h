@@ -248,6 +248,8 @@ void gsp_task_reset(GSPState *s);
 void gsp_matrix_load(GSPState *s, const unsigned char *rdram, unsigned int addr,
                      int projection, int load, int push);
 void gsp_matrix_pop(GSPState *s, const unsigned char *rdram);
+/* where its pushes go; a task sets it, and one that goes on after a load */
+void gsp_set_stack_rdram(unsigned char *rdram);
 void gsp_set_matrix_stack(GSPState *s, unsigned char *rdram,
                           unsigned int base, unsigned int size);
 int gsp_culldl_test(const GSPState *s, int v0, int vn);
@@ -321,6 +323,12 @@ int gsp_triangle(GSPState *s, int32_t *cmd, int i0, int i1, int i2,
 /* Expand a G_LINE3D (gSPLine3D) between two stored vertices into a thin
  * screen-space quad and emit it; used by the Doom 64 automap line ucode. */
 int gsp_line(GSPState *s, int32_t *cmd, int i0, int i1, int width_q);
+
+struct RdpEmitState;
+/* the whole of it, for a savestate (see rdp_emit_state.h); cbfd_dmem is where
+ * it points when it points anywhere */
+void rdp_emit_state_gsp(struct RdpEmitState *st, GSPState *s,
+                        const unsigned char *cbfd_dmem);
 
 #ifdef __cplusplus
 }

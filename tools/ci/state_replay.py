@@ -6,7 +6,9 @@ only sometimes ends its commands with SYNC_FULL. What it asked for must be
 in RDRAM when a frame ends. Another starts an RSP task that keeps totals in
 its registers and pauses whenever it has polled SP_STATUS for long enough. A
 third reads through TLB entries that overlap, where the one written last
-counts, and writes one of them again every time.
+counts, and writes one of them again every time. The last has the HLE plugin
+draw a display list that goes on while it is drawn, with vertices that are
+loaded once and then gone.
 After a load, in the same session or in one that has just begun, each
 frame's state must be the bytes it was before, and the task must go on from
 the same registers on another RSP plugin.
@@ -152,6 +154,97 @@ MAPPED = (
         0x0580fffd, 0,              # bltz  t4, back to mfc0
     ])
 MAPPED += [0x10000000 | -(len(MAPPED) + 1 - MAPPED.index(0x26100001)) & 0xffff, 0]
+
+
+def text_that_adds_up_to(total, first=()):
+    """Microcode as the HLE plugin knows it, by the sum of its bytes."""
+    total -= sum(sum(word.to_bytes(4, "big")) for word in first)
+    full, rest = divmod(total, 4 * 255)
+    tail = [min(255, max(0, rest - 255 * i)) for i in range(4)]
+    return list(first), full, int.from_bytes(bytes(tail), "big")
+
+
+def put(address, words):
+    return [(0xa0000000 | address + 4 * i, word) for i, word in enumerate(words)]
+
+
+TEXT, SETUP, CALLED, TRIANGLE = 0x340000, 0x350000, 0x351000, 0x352000
+
+
+def task(kind, setup):
+    return [(0xa4000fc0, kind), (0xa4000fd0, TEXT), (0xa4000fd4, 0x1000),
+            (0xa4000fd8, 0x360000), (0xa4000ff0, setup),
+            (0xa4080000, 0), (0xa4040010, 0x5)]
+
+
+def going_on(core):
+    first, full, last = text_that_adds_up_to(0x28b9e)
+    assert not first
+    steps = field(0x20d, False)
+    steps.append([
+        0x3c08a034, 0x35080100,     # li    t0, the text, past its start
+        0x240a0000 | full,          # li    t2, words
+        0x2409ffff,                 # li    t1, -1
+        0xad090000, 0x254affff,     # sw    t1, 0(t0); addiu t2, t2, -1
+        0x1540fffd, 0x25080004,     # bnez  t2, back; addiu t0, t0, 4
+        0x3c090000 | last >> 16, 0x35290000 | last & 0xffff,
+        0xad090000,                 # sw    t1, 0(t0)
+    ])
+    steps += put(TRIANGLE, (
+        0xffceffce, 0, 0, 0xff2040ff,       # -50, -50
+        0x0032ffd8, 0, 0, 0x20ff60ff,       #  50, -40
+        0x00000032, 0, 0, 0x4060ffff,       #   0,  50
+        0,
+        0x00010000, 0, 1, 0, 0, 0x00010000, 0, 0x64,  # w is 100
+        0x028001e0, 0x01ff0000, 0x028001e0, 0x01ff0000))
+    matrix = TRIANGLE + 52
+    steps += put(SETUP, (
+        0xff100000 | WIDTH - 1, IMAGE, 0xed000000, (WIDTH * 4) << 12 | 240 * 4,
+        0xda380007, matrix, 0xdc080008, matrix + 32,
+        0xd9000000, 0x00200004, 0x01003006, TRIANGLE,
+        0xde010000, SETUP + 48))
+    steps += put(CALLED, (
+        0xe7000000, 0, 0xef300000, 0, 0xf7000000, 0,
+        0xf6000000 | 64 << 14 | 4 << 2, 0,
+        0xe7000000, 0, 0xef000000, 0x0f0a4000, 0xfcffffff, 0xfffdf6fb,
+        0xfa000000, 0, 0x05000204, 0, 0xe7000000, 0, 0xdf000000, 0))
+    steps.append(4 * 811092)        # after a new session's first frames
+    steps += task(1, SETUP)
+    steps += [811092,                # by now they are loaded
+              (0xa0000000 | TRIANGLE, 0), (0xa0000000 | TRIANGLE + 16, 0)]
+    loop = [
+        0x3c08a035,                 # lui   t0, 0xa035 (SETUP, uncached)
+        0x35110030,                 # ori   s1, t0, 48 (the end of the list)
+        0x24100000,                 # li    s0, 0
+        # again:
+        0x26100001,                 # addiu s0, s0, 1
+        0x00105c00, 0x01705825,     # sll   t3, s0, 16; or t3, t3, s0
+        0xad0b1014,                 # sw    t3, the fill colour
+        0x00105ec0, 0xad0b103c,     # sll   t3, s0, 27; sw t3, the triangle's
+        0x26320008,                 # addiu s2, s1, 8
+        0x3c0bde01, 0xae4b0000,     # lui   t3, 0xde01; sw t3, 0(s2)
+        0xae520004,                 # sw    s2, 4(s2)   a new end
+        0x3c0b0035, 0x356b1000,     # li    t3, CALLED
+        0xae2b0004,                 # sw    t3, 4(s1)
+        0x3c0bde00, 0xae2b0000,     # lui   t3, 0xde00; sw t3, 0(s1)
+        0x02408825,                 # move  s1, s2
+        0x3c0b000f, 0x356b4241,     # li    t3, counts to wait
+        0x400a4800,                 # mfc0  t2, Count
+        0x014b5021,                 # addu  t2, t2, t3
+        0x400b4800,                 # mfc0  t3, Count
+        0x016a6023,                 # subu  t4, t3, t2
+        0x0580fffd, 0,              # bltz  t4, back to mfc0
+    ]
+    loop += [0x10000000 | -(len(loop) + 1 - 3) & 0xffff, 0]
+    core.options[b"parallel-n64-rspplugin"] = b"hle"
+    session = replay_cartridge(core, "a list that goes on",
+                               cartridge(steps + [loop], "E"), 16)
+    count = session.word(CALLED + 20) & 0xffff
+    assert count > 10, count
+    middle = session.word(IMAGE + 120 * WIDTH * 2 + 320)
+    drawn = (count & 31) * 0x8000800 | 0x10001      # red, in 5 bits
+    assert middle == drawn, (count, hex(middle))
+    core.core.retro_unload_game()
 
 
 class Session:
@@ -309,6 +402,7 @@ def main():
         session.replay("a new session", want)
         core.core.retro_unload_game()
 
+        going_on(core)
         mapped_reads(core)
         for kind in (1, 2):
             rsp_task(core, kind)

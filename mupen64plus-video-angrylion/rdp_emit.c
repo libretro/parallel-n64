@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "rdp_emit.h"
+#include "rdp_emit_state.h"
 
 /* Signed 64/64 division returning a 32-bit s15.16 result. The plane attribute
  * slopes are (delta_attr_cross) / (signed area); both are s15.16-derived
@@ -438,4 +439,12 @@ int emit_texshade_z_triangle(int32_t *ew,
     emit_texshade_triangle(ew, va, vb, vc, tex_w, tex_h, tile, max_level);
     emit_z_block(ew, 40, va, vb, vc);
     return 44;
+}
+
+void rdp_emit_state_setup(RdpEmitState *st)
+{
+    ST_WORDS(st, s_dyfix);
+    ST_WORDS(st, st_bias_s);
+    ST_WORDS(st, st_bias_t);
+    ST_WORDS(st, st_wide_double);
 }

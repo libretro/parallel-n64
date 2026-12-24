@@ -28,6 +28,7 @@
 #include "rdp_emit_rsp.h"
 #include "rdp_emit_f3dtri.h"
 #include "rdp_emit_backend.h"
+#include "rdp_emit_state.h"
 
 /* The active rasterizer backend (angrylion or parallel-rdp).  Installed via
  * rdp_emit_set_backend() at plugin connect time.  The display-list walk,
@@ -1188,6 +1189,10 @@ int angrylion_rs_dlist(int resume)
     if (dl_addr == 0 || dl_addr >= rdram_size)
         return -1;
 
+    /* a task that yielded, and a state from before the walk was in it */
+    if (!rs_stream_paused())
+        resume = 0;
+
     if (!resume)
     {
         rdp_fifo_fullsync_reset();
@@ -1304,6 +1309,13 @@ int angrylion_streaming_dlist(int resume)
     rdp_fifo_init(&s_fifo, s_fifo_storage, fifo_base, HLE_FIFO_CAP);
     s_fifo.flush = fifo_flush_to_rdp;
 
+    f3dex2_set_rdram(rdram);
+    f3dex2_set_rdram_size(rdram_size);
+    gsp_set_stack_rdram(rdram);
+
+    if (!f3dex2_stream_paused())
+        resume = 0;
+
     if (!resume)
     {
         unsigned int dl_addr;
@@ -1347,8 +1359,6 @@ int angrylion_streaming_dlist(int resume)
         gsp_params_at_task_start = 1;
         gsp_detect_ucode_params(&s_gsp, rdram, rdram_size, ud, ut);
         gsp_params_at_task_start = 0;
-        f3dex2_set_rdram(rdram);
-        f3dex2_set_rdram_size(rdram_size);
         f3dex2_set_task_ucode(rdram, ut);
 
         r = f3dex2_run_dl_streaming(&s_gsp, &s_fifo, dl_addr, 0);
@@ -1503,4 +1513,59 @@ int angrylion_zboss_dlist(int resume, unsigned int *sp_status)
 
     zb_ring_flush_to_rdp(&s_fifo);
     return r;
+}
+
+/* ------------------------------------------------------------------ */
+/* The walkers in a savestate: a paused walk's place and all it has
+ * loaded, and what one task leaves to the next. A one-shot walker sets
+ * its own at the start of its task and has nothing here. */
+static void rdp_emit_hle_state(RdpEmitState *st)
+{
+    ST_WORDS(st, s_inited);
+    ST_WORDS(st, s_zb_ring_base);
+    ST_WORDS(st, s_zb_ring_end);
+    ST_WORDS(st, s_zb_ring_pos);
+    ST_WORDS(st, s_zb_ring_live);
+    if (st->load
+        && (s_zb_ring_end > 0x800000u || s_zb_ring_base >= s_zb_ring_end
+            || s_zb_ring_pos < s_zb_ring_base
+            || s_zb_ring_pos > s_zb_ring_end))
+        s_zb_ring_live = 0;
+    rdp_emit_state_gsp(st, &s_gsp, f3dex2_cbfd_dmem());
+    rdp_emit_state_setup(st);
+    rdp_emit_state_bridge(st);
+    rdp_emit_state_rsp(st);
+    rdp_emit_state_frontend(st);
+    rdp_emit_state_s2dex(st);
+    rdp_emit_state_f3dex2(st);
+    rdp_emit_state_rs(st);
+    rdp_emit_state_naboo(st);
+    rdp_emit_state_zboss(st);
+}
+
+size_t rdp_emit_hle_save(unsigned char *state, size_t size)
+{
+    RdpEmitState st;
+    st.at   = state;
+    st.end  = state + size;
+    st.load = 0;
+    rdp_emit_hle_state(&st);
+    return (size_t)(st.at - state);
+}
+
+void rdp_emit_hle_load(const unsigned char *state, size_t size)
+{
+    RdpEmitState st;
+    st.at   = (unsigned char *)state;   /* (only read from) */
+    st.end  = st.at + size;
+    st.load = 1;
+    rdp_emit_hle_state(&st);
+}
+
+void rdp_emit_hle_drop(void)
+{
+    f3dex2_stream_drop();
+    rs_stream_drop();
+    naboo_drop();
+    zboss_drop();
 }

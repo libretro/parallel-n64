@@ -1747,6 +1747,13 @@ test_musyx_aux$(EXE_EXT): tools/test_musyx_aux.c $(RSPDIR)/src/musyx.c $(TEST_MU
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(RSPDIR)/src -I$(LIBRETRO_COMM_DIR)/include \
 		$< $(TEST_MUSYX_SRCS) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
+# The HLE plugin's tasks, the graphics walkers' among them, in a savestate.
+# (the walkers shift negative numbers left throughout)
+TEST_HLE_STATE_SRCS := $(filter $(RSPDIR)/src/%.c,$(SOURCES_C)) $(RDP_EMIT_SOURCES_C)
+test_hle_state$(EXE_EXT): tools/test_hle_state.c $(RSPDIR)/src/hle_state.h $(VIDEODIR_ANGRYLION)/rdp_emit_state.h $(TEST_HLE_STATE_SRCS)
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(RSPDIR)/src -I$(VIDEODIR_ANGRYLION) -I$(CORE_DIR)/src/api -I$(LIBRETRO_COMM_DIR)/include \
+		$< $(TEST_HLE_STATE_SRCS) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(CHECK_SANITIZE),-fno-sanitize=shift) -lm
+
 test_hle_dispatch$(EXE_EXT): tools/test_hle_dispatch.c $(RSPDIR)/src/hle.c $(RSPDIR)/src/hle_memory.c
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(RSPDIR)/src -I$(LIBRETRO_COMM_DIR)/include \
 		$< $(RSPDIR)/src/hle_memory.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
@@ -2915,7 +2922,7 @@ test_gliden64_ring_segments$(EXE_EXT): tools/test_gliden64_ring_segments.c $(VID
 
 CORE_CHECKS := test_rcp_bounds$(EXE_EXT) test_memory_map$(EXE_EXT) test_fb_write$(EXE_EXT) \
 	test_cp0_exceptions$(EXE_EXT) test_r4300_interp$(EXE_EXT) test_fpu_compare$(EXE_EXT) test_pi_status$(EXE_EXT) \
-	test_musyx_bounds$(EXE_EXT) test_musyx_aux$(EXE_EXT) test_alist_ops$(EXE_EXT) test_alist_abi1$(EXE_EXT) test_hle_dispatch$(EXE_EXT) angrylion_zboss_audio_test$(EXE_EXT) \
+	test_musyx_bounds$(EXE_EXT) test_musyx_aux$(EXE_EXT) test_alist_ops$(EXE_EXT) test_alist_abi1$(EXE_EXT) test_hle_dispatch$(EXE_EXT) test_hle_state$(EXE_EXT) angrylion_zboss_audio_test$(EXE_EXT) \
 	test_mouse_accum$(EXE_EXT) test_input_bitmasks$(EXE_EXT) test_hle_dram_wrap$(EXE_EXT) test_pif_write$(EXE_EXT) \
 	test_re2_fill$(EXE_EXT) test_temporal_upscaler$(EXE_EXT) test_pipeline_records$(EXE_EXT) test_rdp_dump_write$(EXE_EXT) test_vi_registers$(EXE_EXT) test_shader_bank$(EXE_EXT) test_primitive_decode$(EXE_EXT) test_masked_copy$(EXE_EXT) test_masked_copy_scalar$(EXE_EXT) test_pipeline_pending$(EXE_EXT) test_rdp_state$(EXE_EXT) test_tmem_load$(EXE_EXT) test_renderer_caps$(EXE_EXT) test_rdp_pipelines$(EXE_EXT) test_renderer_buffers$(EXE_EXT) test_rdp_passes$(EXE_EXT) test_rdp_queue$(EXE_EXT) test_rdp_submit$(EXE_EXT) test_rdp_sync_ring$(EXE_EXT) test_rdp_command_decode$(EXE_EXT) test_rdp_timeline$(EXE_EXT) test_rdp_upscaler_view$(EXE_EXT) test_rdp_renderer$(EXE_EXT) test_rdp_commands$(EXE_EXT) test_rdp_processor$(EXE_EXT) test_rdp_intake$(EXE_EXT) test_rdp_pipeline_files$(EXE_EXT) test_rdp_upscaler_policy$(EXE_EXT) test_granite_vk$(EXE_EXT) test_parallel_frontend$(EXE_EXT) \
 	test_command_ring$(EXE_EXT) test_vk_sync$(EXE_EXT) test_vk_command_pool$(EXE_EXT) test_vk_texture_format$(EXE_EXT) test_vk_descriptor_set$(EXE_EXT) test_vk_shader$(EXE_EXT) test_vk_pipeline_map$(EXE_EXT) test_vk_render_pass$(EXE_EXT) test_vk_framebuffer$(EXE_EXT) test_vk_pipeline_compile$(EXE_EXT) test_vk_resource_bindings$(EXE_EXT) test_vk_command_state$(EXE_EXT) test_vk_command_ops$(EXE_EXT) test_vk_submit_batch$(EXE_EXT) test_vk_buffer_create$(EXE_EXT) test_vk_image_create$(EXE_EXT) test_vk_image_upload$(EXE_EXT) test_vk_buffer_pool$(EXE_EXT) test_vk_buffer$(EXE_EXT) test_vk_image$(EXE_EXT) test_vk_sampler$(EXE_EXT) test_vk_fence$(EXE_EXT) test_vk_semaphore$(EXE_EXT) test_vk_queue_submit$(EXE_EXT) test_vk_frame_sync$(EXE_EXT) test_vk_memory_release$(EXE_EXT) test_vk_context$(EXE_EXT) test_vk_device_caps$(EXE_EXT) test_vk_program_cache$(EXE_EXT) test_vk_render_target$(EXE_EXT) test_vk_command_buffer$(EXE_EXT) test_vk_frame_context$(EXE_EXT) test_vk_submission$(EXE_EXT) test_vk_device$(EXE_EXT) test_rdp_upscaler_pass$(EXE_EXT) test_rdp_video_interface$(EXE_EXT) test_rdram_coherency$(EXE_EXT) test_vk_pipeline_cache$(EXE_EXT) test_frame_garbage$(EXE_EXT) test_release_queue$(EXE_EXT) test_gb_cart_banks$(EXE_EXT) test_dynarec_cache_pages$(EXE_EXT) \

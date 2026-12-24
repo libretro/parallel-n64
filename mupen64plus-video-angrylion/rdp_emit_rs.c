@@ -37,6 +37,7 @@
 #include "rdp_emit_f3dex2.h"
 #include "rdp_emit_rsp.h"
 #include "rdp_emit_rs.h"
+#include "rdp_emit_state.h"
 
 extern void rdp_fifo_append(RdpFifo *f, const int32_t *words, int count);
 extern void rdp_fifo_fullsync_note(void);
@@ -1564,4 +1565,31 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
 
         pc += size;
     }
+}
+
+int rs_stream_paused(void)
+{
+    return s_rs_stream_active;
+}
+
+void rs_stream_drop(void)
+{
+    s_rs_stream_active = 0;
+    s_rs_stream_stall = 0;
+}
+
+/* (what a slice sets before it reads is not here) */
+void rdp_emit_state_rs(RdpEmitState *st)
+{
+    ST_WORDS(st, s_rs_fog_block);
+    ST_WORDS(st, s_rs_stream_active);
+    ST_WORDS(st, s_rs_stream_stall);
+    ST_WORDS(st, s_rs_stream_pc);
+    ST_WORDS(st, s_rs_stream_page);
+    ST_WORDS(st, s_rs_stream_stack);
+    ST_WORDS(st, s_rs_stream_sp);
+    ST_WORDS(st, s_rs_tile_w);
+    ST_WORDS(st, s_rs_tile_h);
+    ST_BYTES(st, s_rs_stage);
+    ST_LIMIT(st, s_rs_stream_sp, 10);   /* pairs, on the walk's stack */
 }

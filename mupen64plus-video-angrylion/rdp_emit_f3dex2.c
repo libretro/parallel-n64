@@ -14,6 +14,7 @@
 #include "rdp_emit_s2dex.h"
 #include "rdp_emit_f3d.h"
 #include "rdp_emit_rsp.h"
+#include "rdp_emit_state.h"
 
 /* F3DEX2 command bytes (high byte of w0) */
 #define F3DEX2_VTX        0x01
@@ -1780,4 +1781,48 @@ int f3dex2_run_dl_streaming(GSPState *gsp, RdpFifo *fifo,
     if (!s_stream_stalled)
         s_stream_active = 0;
     return s_stream_stalled;
+}
+
+const unsigned char *f3dex2_cbfd_dmem(void)
+{
+    return s_cbfd_dmem;
+}
+
+int f3dex2_stream_paused(void)
+{
+    return s_stream_active;
+}
+
+void f3dex2_stream_drop(void)
+{
+    s_stream_active = 0;
+}
+
+void rdp_emit_state_f3dex2(RdpEmitState *st)
+{
+    ST_WORDS(st, s_seg_table);
+    ST_WORDS(st, s_half1);
+    ST_WORDS(st, s_ucode_class);
+    ST_WORDS(st, s_variant_cbfd);
+    ST_WORDS(st, s_variant_acclaim);
+    ST_WORDS(st, s_task_text);
+    /* (words of this host, as DMEM's are) */
+    ST_WORDS(st, s_cbfd_dmem);
+    ST_WORDS(st, s_textured);
+    ST_WORDS(st, s_zbuffered);
+    ST_WORDS(st, s_othermode_h);
+    ST_WORDS(st, s_othermode_l);
+    ST_WORDS(st, s_dl_stack);
+    ST_WORDS(st, s_dl_sp);
+    ST_WORDS(st, s_stream_active);
+    ST_WORDS(st, s_stream_pc);
+    ST_WORDS(st, s_dl_has_fullsync);
+    ST_LIMIT(st, s_dl_sp, DL_MAX_DEPTH);
+    if (st->load)
+    {
+        int i;
+        for (i = 0; i < DL_MAX_DEPTH; i++)
+            s_dl_stack[i] &= 0x7ffff8u;
+        s_stream_pc &= 0x7ffff8u;
+    }
 }

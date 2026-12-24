@@ -15,6 +15,7 @@
 #include <math.h>
 #include "rdp_emit_recip.h"
 #include "rdp_emit_f3dtri.h"
+#include "rdp_emit_state.h"
 #include <string.h>
 
 /* Star Wars Episode I Racer's LucasArts F3DEX2 computes no far-plane (+z)
@@ -365,6 +366,11 @@ static void store_n64_matrix(unsigned char *rdram, unsigned int addr,
 }
 
 static unsigned char *s_stack_rdram;
+
+void gsp_set_stack_rdram(unsigned char *rdram)
+{
+    s_stack_rdram = rdram;
+}
 
 void gsp_set_matrix_stack(GSPState *s, unsigned char *rdram,
                           unsigned int base, unsigned int size)
@@ -2607,4 +2613,49 @@ int gsp_triangle(GSPState *s, int32_t *cmd, int i0, int i1, int i2,
         }
         return total;
     }
+}
+
+void rdp_emit_state_frontend(RdpEmitState *st)
+{
+    ST_WORDS(st, s_legacy_lighting);
+}
+
+void rdp_emit_state_gsp(RdpEmitState *st, GSPState *s,
+                        const unsigned char *cbfd_dmem)
+{
+    int32_t pairs = s->cbfd_dmem != 0;
+    int i;
+    ST_MEMBERS(st, s, GSPState, projection, cbfd_cmod);
+    ST_WORDS(st, pairs);
+    if (st->load)
+        s->cbfd_dmem = pairs ? cbfd_dmem : 0;
+    ST_MEMBERS(st, s, GSPState, acclaim, reflect_valid);
+    ST_BYTES(st, s->reflect_lut);
+    ST_MEMBERS(st, s, GSPState, branch_z_mode, tex_h);
+    ST_BYTES(st, s->tile_mask_s);
+    ST_BYTES(st, s->tile_mask_t);
+    ST_MEMBERS(st, s, GSPState, geometry_mode, lights_valid);
+    for (i = 0; i < GSP_MAX_VERTICES; i++)
+    {
+        GSPVertex *v = &s->vtx[i];
+        ST_MEMBERS(st, v, GSPVertex, cx, t);
+        ST_HALVES(st, v->sv);
+        ST_HALVES(st, v->tv);
+        ST_MEMBERS(st, v, GSPVertex, clip, rs_outcode);
+        ST_LONG(st, v->w_raw);
+        ST_MEMBERS(st, v, GSPVertex, rsp_ok, flat2d);
+    }
+    ST_MEMBERS(st, s, GSPState, tri_dx_scale, tri_vcr_bound);
+
+    ST_LIMIT(st, s->modelview_top, GSP_MTX_STACK - 1);
+    ST_LIMIT(st, s->num_lights, GSP_MAX_LIGHTS - 1);
+    ST_LIMIT(st, s->acclaim_nlights, 8);
+    ST_LIMIT(st, s->tex_tile, 7);
+    ST_LIMIT(st, s->tex_level, 7);
+    if (st->load
+        && (s->mtx_stack_base >= 0x800000u
+            || s->mtx_stack_limit - s->mtx_stack_base > 0x1000u
+            || s->mtx_stack_ptr - s->mtx_stack_base
+               > s->mtx_stack_limit - s->mtx_stack_base))
+        s->mtx_stack_base = s->mtx_stack_ptr = s->mtx_stack_limit = 0;
 }
