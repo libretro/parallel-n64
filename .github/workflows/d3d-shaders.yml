@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q spirv-tools meson ninja-build cmake
+        run: sudo apt-get update -q && sudo apt-get install -y -q spirv-tools meson ninja-build cmake libgl-dev
 
       - name: dxbc-spirv tools (cached)
         id: cache
@@ -148,7 +148,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q build-essential nasm python3 curl cmake ninja-build mesa-vulkan-drivers libvulkan1
+          sudo apt-get install -y -q build-essential nasm python3 curl cmake ninja-build mesa-vulkan-drivers libvulkan1 libgl-dev
 
       - name: dxil-spirv (cached)
         id: dxilspv
