@@ -56,6 +56,8 @@ new_dynarec_disasm.txt
 /savestate_latch_check.tmp/
 /cpu_fallback_test
 /angrylion_vi_workers_test
+/angrylion_rsp_accumulator_test
+/angrylion_rsp_accumulator_c_test
 /cpu_fallback_check.tmp/
 
 /parallel_n64_libretro_libounce.nro

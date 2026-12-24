@@ -1101,7 +1101,7 @@ NOINLINE static void do_div(i32 data, int sqrt, int precision)
         shift = (precision == SP_DIV_PRECISION_SINGLE) ? 16 : 0;
         addr = addr << shift;
     } else {
-        for (shift = 0; addr >= 0x00000000; addr <<= 1, shift++)
+        for (shift = 0; addr >= 0x00000000; addr = (i32)((u32)addr << 1), shift++)
             ;
     }
     addr = (addr >> 22) & 0x000001FF;
@@ -1186,7 +1186,7 @@ VECTOR_OPERATION VRCPH(v16 vs, v16 vt)
     const int target = (inst_word >> 16) & 31;
     const unsigned int element = (inst_word >> 21) & 0x7;
 
-    DivIn = VR[target][element] << 16;
+    DivIn = (s32)((u32)(u16)VR[target][element] << 16);
 #ifdef ARCH_MIN_SSE2
     *(v16 *)VACC_L = vt;
 #else
@@ -1292,7 +1292,7 @@ VECTOR_OPERATION VRSQH(v16 vs, v16 vt)
     const int target = (inst_word >> 16) & 31;
     const unsigned int element = (inst_word >> 21) & 0x7;
 
-    DivIn = VR[target][element] << 16;
+    DivIn = (s32)((u32)(u16)VR[target][element] << 16);
 #ifdef ARCH_MIN_SSE2
     *(v16 *)VACC_L = vt;
 #else

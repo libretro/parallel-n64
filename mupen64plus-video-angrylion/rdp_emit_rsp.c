@@ -3000,10 +3000,10 @@ static __m128i rx_clamp_mid(const RxAcc *a)
 
 static __m128i rx_clamp_low(const RxAcc *a)
 {
-    __m128i t = rx_clamp_mid(a);
-    __m128i c = _mm_cmpeq_epi16(t, a->m);
+    __m128i c = _mm_cmpeq_epi16(a->h, _mm_srai_epi16(a->m, 15));
+    __m128i f = _mm_or_si128(c, _mm_srai_epi16(a->h, 15));
     return _mm_or_si128(_mm_and_si128(c, a->l),
-                        _mm_andnot_si128(c, _mm_xor_si128(t, RX_K8000)));
+                        _mm_andnot_si128(f, _mm_cmpeq_epi16(c, c)));
 }
 
 /* sub32 on eight lanes: the fraction borrows, the integer clamps */

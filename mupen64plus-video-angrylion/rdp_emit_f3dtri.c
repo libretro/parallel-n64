@@ -161,13 +161,14 @@ VU_OP __m128i vx_clamp_am(__m128i h, __m128i m)
     return _mm_packs_epi32(_mm_unpacklo_epi16(m, h), _mm_unpackhi_epi16(m, h));
 }
 
-/* the low slice, or 0x0000/0xffff where bits 47..16 clamp */
+/* the low slice, or 0x0000/0xffff where bits 47..16 are no signed 16-bit
+ * value: where the high slice is not the sign of the middle one */
 VU_OP __m128i vx_clamp_al(__m128i h, __m128i m, __m128i l)
 {
-    __m128i t = vx_clamp_am(h, m);
-    __m128i c = _mm_cmpeq_epi16(t, m);
-    __m128i f = _mm_xor_si128(t, _mm_set1_epi16((short)0x8000));
-    return _mm_or_si128(_mm_and_si128(c, l), _mm_andnot_si128(c, f));
+    __m128i c = _mm_cmpeq_epi16(h, _mm_srai_epi16(m, 15));
+    __m128i f = _mm_or_si128(c, _mm_srai_epi16(h, 15));
+    return _mm_or_si128(_mm_and_si128(c, l),
+                        _mm_andnot_si128(f, _mm_cmpeq_epi16(c, c)));
 }
 
 /* the 32-bit products as (hi, lo) slices: signed x signed, signed x
@@ -288,14 +289,14 @@ VU_OP void vu_clamp_am(const F3dVu *u, int16_t r[8])
     }
 }
 
-/* the low slice, or 0x0000/0xffff where bits 47..16 clamp */
+/* the low slice, or 0x0000/0xffff where bits 47..16 are no signed 16-bit
+ * value */
 VU_OP void vu_clamp_al(const F3dVu *u, int16_t r[8])
 {
-    int16_t t[8];
     int i;
-    vu_clamp_am(u, t);
     for (i = 0; i < 8; i++)
-        r[i] = (t[i] != u->accm[i]) ? (int16_t)(t[i] ^ 0x8000) : u->accl[i];
+        r[i] = (u->acch[i] == (u->accm[i] < 0 ? -1 : 0)) ? u->accl[i]
+             : (int16_t)(u->acch[i] < 0 ? 0 : -1);
 }
 
 /* accumulator = p (a 32-bit product), sign-extended */

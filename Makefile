@@ -1466,6 +1466,17 @@ angrylion_s2dex1_test$(EXE_EXT): tools/angrylion_s2dex1_test.c $(ANGRYLION_WALKE
 angrylion_divide_test$(EXE_EXT): tools/angrylion_divide_test.c $(CXD4DIR)/rsp.o $(ANGRYLION_EMIT_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(VIDEODIR_ANGRYLION) -w $< $(CXD4DIR)/rsp.o $(ANGRYLION_EMIT_OBJS) -o $@ -lm
 
+# The RSP's multiplies and accumulator against 64-bit arithmetic, with the
+# SSE2 paths and with the plain ones.
+ANGRYLION_ACC_OBJS := $(filter-out $(VIDEODIR_ANGRYLION)/rdp_emit_f3dtri.o,$(ANGRYLION_WALKER_OBJS))
+ANGRYLION_ACC_DEPS := tools/angrylion_rsp_accumulator_test.c $(VIDEODIR_ANGRYLION)/rdp_emit_f3dtri.c \
+	$(wildcard $(CXD4DIR)/*.c $(CXD4DIR)/vu/*.c) $(CORE_DIR)/src/plugin/rsp_regs.h $(ANGRYLION_ACC_OBJS)
+angrylion_rsp_accumulator_test$(EXE_EXT): $(ANGRYLION_ACC_DEPS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(VIDEODIR_ANGRYLION) -w $< $(CXD4DIR)/rsp.c $(ANGRYLION_ACC_OBJS) -o $@ -lm
+
+angrylion_rsp_accumulator_c_test$(EXE_EXT): $(ANGRYLION_ACC_DEPS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UARCH_MIN_SSE2 -DF3D_NO_SSE2 -I$(VIDEODIR_ANGRYLION) -w $< $(CXD4DIR)/rsp.c $(ANGRYLION_ACC_OBJS) -o $@ -lm
+
 # Rogue Squadron walker: the list's own SYNC_FULL is not forwarded.
 angrylion_rs_fullsync_test$(EXE_EXT): tools/angrylion_rs_fullsync_test.c $(ANGRYLION_WALKER_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(VIDEODIR_ANGRYLION) -w $< $(ANGRYLION_WALKER_OBJS) -o $@ -lm
@@ -1497,7 +1508,8 @@ ANGRYLION_CHECKS := angrylion_vemit_test$(EXE_EXT) angrylion_gen_test$(EXE_EXT) 
 	angrylion_legacy_light_test$(EXE_EXT) angrylion_s2dex1_test$(EXE_EXT) \
 	angrylion_f3dtri_test$(EXE_EXT) angrylion_f3dtri_c_test$(EXE_EXT) \
 	angrylion_tri_write_test$(EXE_EXT) angrylion_tri_write_c_test$(EXE_EXT) \
-	angrylion_vi_workers_test$(EXE_EXT)
+	angrylion_vi_workers_test$(EXE_EXT) \
+	angrylion_rsp_accumulator_test$(EXE_EXT) angrylion_rsp_accumulator_c_test$(EXE_EXT)
 
 tools: $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS)
 

@@ -6,7 +6,8 @@ only sometimes ends its commands with SYNC_FULL. What it asked for must be
 in RDRAM when a frame ends. Another starts an RSP task that keeps totals in
 its registers and pauses whenever it has polled SP_STATUS for long enough.
 After a load, in the same session or in one that has just begun, each
-frame's state must be the bytes it was before.
+frame's state must be the bytes it was before, and the task must go on from
+the same registers on another RSP plugin.
 
   python3 tools/ci/state_replay.py --core ./parallel_n64_libretro.so
 """
@@ -152,6 +153,7 @@ def rsp_task(core, kind):
     steps += [(0xa4001000 + 4 * i, word) for i, word in enumerate(TASK)]
     steps += [(0xa4000fc0, kind), (0xa4080000, 0), (0xa4040010, 0x5)]
     image = cartridge(steps, "E")
+    reached = {}
     # (the HLE plugin takes a graphics task as a display list)
     for rsp in (b"cxd4", b"parallel") + ((b"hle",) if kind == 2 else ()):
         name = f"{rsp.decode()}, a task of type {kind}"
@@ -166,6 +168,7 @@ def rsp_task(core, kind):
             totals.append(session.totals())
         counts = [struct.unpack_from("<I", t, 64)[0] for t in totals]
         assert sorted(set(counts)) == counts, (name, counts)
+        reached[rsp] = start, totals
         session.run(3)
         session.load(start)
         session.replay(f"{name}, the same session", want)
@@ -175,6 +178,17 @@ def rsp_task(core, kind):
         session.load(start)
         session.replay(f"{name}, a new session", want)
         core.core.retro_unload_game()
+    for rsp in reached:
+        core.options[b"parallel-n64-rspplugin"] = rsp
+        for other, (start, totals) in reached.items():
+            session = Session(core, image)
+            session.run(2)
+            session.load(start)
+            for frame, want in enumerate(totals, 1):
+                session.run()
+                assert session.totals() == want, (rsp, other, frame)
+            core.core.retro_unload_game()
+    print(f"tasks of type {kind} go on with any plugin: passed")
 
 
 def main():
