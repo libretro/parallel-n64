@@ -1,10 +1,12 @@
 #include "n64video.h"
+#include "n64video_state.h"
 #include "common.h"
 #include "msg.h"
 #include "vdac.h"
 #include "parallel_al.h"
 
 #include <memory.h>
+#include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -493,6 +495,10 @@ static void cmd_flush(void)
             al_batch_draws = 0;
         }
         // reset buffer by starting from the beginning
+        /* (with the part that has come of a command that has not all) */
+        if (rdp_cmd_pos > 0 && rdp_cmd_pos < rdp_cmd_len)
+            memmove(rdp_cmd_buf[0], rdp_cmd_buf[rdp_cmd_buf_pos],
+                    rdp_cmd_pos * sizeof(uint32_t));
         rdp_cmd_buf_pos = 0;
         hz.pend_valid[0] = hz.pend_valid[1] = false;
         hz.load_valid = false;
@@ -991,6 +997,8 @@ static bool ns_split_fill(const uint32_t *cmd, const struct ns_box *bx,
     return true;
 }
 
+static void rdp_saved_note(uint32_t id, const uint32_t* cmd);
+
 void n64video_process_list(void)
 {
     uint32_t** dp_reg = config.gfx.dp_reg;
@@ -1152,6 +1160,7 @@ void n64video_process_list(void)
                     rdp_cmd_id = CMD_ID_NO_OP;
                 }
             }
+            rdp_saved_note(rdp_cmd_id, cmd_buf);
             al_capture_cmd(cmd_buf, rdp_cmd_len);
 #ifdef HAVE_RDP_DUMP
             if (!rdp_dump_in_command_list)
@@ -1335,6 +1344,8 @@ void n64video_process_list(void)
      * address the CPU wrote, as it reads back on the RDP. */
     *dp_reg[DP_CURRENT] = *dp_reg[DP_END];
 }
+#include "n64video/rdp/saved.c"
+
 void n64video_close(void)
 {
 #ifdef HAVE_RDP_DUMP

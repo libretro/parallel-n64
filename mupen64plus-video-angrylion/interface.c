@@ -13,6 +13,7 @@ extern void DebugMessage(int level, const char *message, ...);
 #include "Gfx #1.3.h"
 #include "common.h"
 #include "n64video.h"
+#include "n64video_state.h"
 #include "m64p_types.h"
 #include "m64p_config.h"
 #include "vdac.h"
@@ -435,6 +436,7 @@ void angrylionProcessRDPList(void)
 
 void angrylionRomClosed (void)
 {
+  n64video_state_unused();
   n64video_close();
 }
 
@@ -470,6 +472,7 @@ int angrylionRomOpen(void)
   config.gfx.dp_reg      = plugin_get_dp_registers();
 
    n64video_init(&config); angrylion_share_hidden();
+   n64video_state_reset();
    angrylion_init        = true;
    return 1;
 }

@@ -6,9 +6,11 @@ only sometimes ends its commands with SYNC_FULL. What it asked for must be
 in RDRAM when a frame ends. Another starts an RSP task that keeps totals in
 its registers and pauses whenever it has polled SP_STATUS for long enough. A
 third reads through TLB entries that overlap, where the one written last
-counts, and writes one of them again every time. The last has the HLE plugin
+counts, and writes one of them again every time. Another has the HLE plugin
 draw a display list that goes on while it is drawn, with vertices that are
-loaded once and then gone.
+loaded once and then gone. The last sets the RDP up and loads a texture
+once, and draws with that; its commands come in halves. An interlaced
+picture must have each field on its own lines.
 After a load, in the same session or in one that has just begun, each
 frame's state must be the bytes it was before, and the task must go on from
 the same registers on another RSP plugin.
@@ -247,6 +249,101 @@ def going_on(core):
     core.core.retro_unload_game()
 
 
+TEXELS, ONCE = 0x360000, 0x370000
+
+
+def set_up_once(core):
+    steps = field(0x20d, False)
+    texels = [0x01010101 * (2 * i + 1) for i in range(32)]
+    steps += put(TEXELS, texels)
+    steps += put(ONCE, (
+        0xff100000 | WIDTH - 1, IMAGE, 0xed000000, (WIDTH * 4) << 12 | 240 * 4,
+        0xfd100000 | 31, TEXELS, 0xf5101000, 0x07000000, 0xe6000000, 0,
+        0xf4000000, 0x0707c004, 0xe7000000, 0, 0xf5101000, 0x00014150,
+        0xf2000000, 0x0007c004, 0xef200000, 0,
+        0xe9000000, 0))                 # drawn before the CPU goes on
+    steps.append(4 * 811092)        # after a new session's first frames
+    steps += [(0xa4100000, ONCE), (0xa4100004, ONCE + 88), 200000]
+    steps += [(0xa0000000 | TEXELS + 4 * i, 0) for i in range(32)]
+    loop = [
+        0x3c08a030,                 # lui   t0, 0xa030 (LIST, uncached)
+        0x3c09a410,                 # lui   t1, 0xa410 (DPC registers)
+        0x24100000,                 # li    s0, 0
+        # again:
+        0x26100001,                 # addiu s0, s0, 1
+        0x00105080,                 # sll   t2, s0, 2   a row down
+        0x3c0be407, 0x356bc000,     # li    t3, TEXTURE_RECTANGLE, to x 31
+        0x016a5825, 0xad0b0000,     # or    t3, t3, t2; sw t3, 0(t0)
+        0xad0a0004,                 # sw    t2, 4(t0)
+        0x00105d40, 0xad0b0008,     # sll   t3, s0, 21; sw t3, 8(t0)  s, t
+        0x3c0b1000, 0x356b0400,     # li    t3, 4 texels a clock, 1 a row
+        0xad0b000c,                 # sw    t3, 12(t0)
+        0x3c0d0030, 0xad2d0000,     # lui   t5, 0x0030; sw t5, DPC_START
+        0x25ad0008, 0xad2d0004,     # addiu t5, t5, 8;  sw t5, DPC_END
+    ]
+    wait = [0x3c0b0007, 0x356ba120,  # li    t3, counts to wait
+            0x400a4800, 0x014b5021,  # mfc0  t2, Count; addu t2, t2, t3
+            0x400b4800, 0x016a6023,  # mfc0  t3, Count; subu t4, t3, t2
+            0x0580fffd, 0]           # bltz  t4, back to mfc0
+    loop += wait + [0x25ad0008, 0xad2d0004] + wait  # the other half
+    loop += [0x10000000 | -(len(loop) + 1 - 3) & 0xffff, 0]
+    session = replay_cartridge(core, "set up once",
+                               cartridge(steps + [loop], "E"), 16)
+    count = session.word(LIST) >> 2 & 0x3ff
+    assert count > 10, count
+    drawn = {session.word(IMAGE + row * WIDTH * 2) for row in range(1, count)}
+    assert len(drawn - {0}) > 5, (count, [hex(word) for word in drawn])
+    core.core.retro_unload_game()
+
+
+def interlaced(core):
+    steps = field(0x20c, True)
+    steps += [(0xa4400004, IMAGE), (0xa4400008, 2 * WIDTH)]
+    steps.append([
+        0x3c08a010, 0x24090001,     # lui   t0, IMAGE; li t1, 1
+        0x3c0a0004, 0x354ab000,     # li    t2, bytes: 320 * 480 pixels
+        0x01485021,                 # addu  t2, t2, t0
+        0x00094940, 0x25290321,     # sll   t1, t1, 5; addiu t1, t1, 0x321
+        0xad090000, 0x25080004,     # sw    t1, 0(t0); addiu t0, t0, 4
+        0x150afffb, 0,              # bne   t0, t2, back
+    ])
+    # (one field from the first line and one from the second, by hand)
+    loop = [0x3c08a440]             # lui   t0, 0xa440 (VI registers)
+    for line in (0, 2 * WIDTH):
+        loop += [0x3c090010 | 0, 0x35290000 | line,
+                 0xad090004,        # sw    t1, VI_ORIGIN
+                 0x3c0b000b, 0x356be700,  # li t3, counts: about a field
+                 0x400a4800, 0x014b5021, 0x400b4800, 0x016a6023,
+                 0x0580fffd, 0]
+    loop += [0x10000000 | -(len(loop)) & 0xffff, 0]
+    image = cartridge(steps + [loop], "E")
+    pictures = []
+    seen = C.CFUNCTYPE(None, C.c_void_p, C.c_uint, C.c_uint, C.c_size_t)(
+        lambda pixels, _, height, pitch:
+            pictures.append(pixels and C.string_at(pixels, pitch * height)))
+    core.core.retro_set_video_refresh(seen)
+    session = Session(core, image)
+    session.run(20)
+    start = session.save()
+    pictures.clear()
+    session.run(FRAMES)
+    want = list(pictures)
+    assert len(set(want)) > 1, "the fields are the same"
+    for warm_up in (2, 3):
+        core.core.retro_unload_game()
+        session = Session(core, image)
+        session.run(warm_up)
+        session.load(start)
+        pictures.clear()
+        session.run(FRAMES)
+        # (the first is woven with the one before it)
+        apart = [i for i in range(1, FRAMES) if pictures[i] != want[i]]
+        assert not apart, (warm_up, apart)
+    print("interlaced fields: passed")
+    core.core.retro_unload_game()
+    core.core.retro_set_video_refresh(core.callbacks[1])
+
+
 class Session:
     def __init__(self, core, image):
         self.core = core.core
@@ -403,6 +500,8 @@ def main():
         core.core.retro_unload_game()
 
         going_on(core)
+        set_up_once(core)
+        interlaced(core)
         mapped_reads(core)
         for kind in (1, 2):
             rsp_task(core, kind)

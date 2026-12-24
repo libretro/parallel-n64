@@ -1039,6 +1039,27 @@ void vi_set_zbuffer_address(uint32_t address)
     zb_address = address;
 }
 
+/* What tells the fields apart, and the count that seeds their dither */
+static void vi_field_save(uint32_t* out)
+{
+    out[0] = vi_field_count;
+    out[1] = prevvicurrent;
+    out[2] = (uint32_t)emucontrolsvicurrent;
+    out[3] = (uint32_t)oldvstart;
+    out[4] = prevserrate;
+    out[5] = lowerfield;
+}
+
+static void vi_field_load(const uint32_t* in)
+{
+    vi_field_count       = in[0];
+    prevvicurrent        = in[1];
+    emucontrolsvicurrent = (int32_t)in[2];
+    oldvstart            = (int32_t)in[3];
+    prevserrate          = in[4] != 0;
+    lowerfield           = in[5] != 0;
+}
+
 void n64video_update_screen(void)
 {
     // check for configuration errors
