@@ -16,10 +16,12 @@ layout(location = 3) flat in vec3 vPlaneAW;
 layout(location = 4) flat in vec3 vPlaneD0;
 layout(location = 5) flat in vec3 vPlaneD1;
 layout(location = 6) flat in vec3 vPlaneDW;
-/* the low and the high 16 bits of the primitive's name as a writer */
+/* the low 16 bits of the primitive's name as a writer, and the high 8, with
+ * 256 more for one that shows what was not in the frame before */
 layout(location = 7) flat in vec2 vWriter;
 layout(location = 0) out vec2 FragMotion;
-/* how much is seen of what is not the pixel's writer */
+/* how much is seen of what is not the pixel's writer, or 1 where the frame
+ * before has nothing of what is seen: an upscaler goes by this frame there */
 layout(location = 1) out float FragTranslucent;
 
 layout(push_constant, std430) uniform Registers
@@ -63,5 +65,5 @@ void main()
 	else if (mine != writer)
 		discard;
 	FragMotion = upscaler_motion();
-	FragTranslucent = float(word >> 24u) / 255.0;
+	FragTranslucent = vWriter.y >= 256.0 ? 1.0 : float(word >> 24u) / 255.0;
 }

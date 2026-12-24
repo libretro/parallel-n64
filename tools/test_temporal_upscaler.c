@@ -1449,8 +1449,67 @@ static void test_scene(void)
    rdp_upscaler_free(u);
 }
 
+/* A sprite with a picture the frame before had not, 7 pixels right of where
+ * one of its kind was: that one, where it is as large; and where it is not,
+ * or its kind is not known, new. A wall that stays is neither. */
+static void test_new_picture(bool rect, bool known, bool other_size)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned i, sprite = 0;
+   int frame;
+   const bool found = known && !other_size;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      const int x = 100 + frame * 7, wide = frame && other_size ? 60 : 24;
+      rdp_upscaler_triangle_t t;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      rdp_upscaler_set_kind(u, 5);
+      make_triangle(&t, 20, 20, 15, 40, 25, 60);
+      rdp_upscaler_triangle(u, &t, sig(100), RDP_UPSCALER_TEXTURED, 0, SCALE);
+      rdp_upscaler_set_writer(u, 0x20001u);
+      rdp_upscaler_set_kind(u, known ? 5 : 0);
+      if (rect)
+      {
+         float window[4];
+         window[0] = window[1] = 0.0f;
+         window[2] = (float)wide;
+         window[3] = 32.0f;
+         rdp_upscaler_rectangle_image(u, (float)x, 80.0f, (float)(x + wide), 112.0f,
+               sig(110 + (uint32_t)frame), sig(120 + (uint32_t)frame), window);
+      }
+      else
+      {
+         make_triangle(&t, x, 80, x, 112, x + (frame && other_size ? 200 : wide), 112);
+         rdp_upscaler_triangle(u, &t, sig(110 + (uint32_t)frame), RDP_UPSCALER_TEXTURED, 0, SCALE);
+      }
+      rdp_upscaler_set_writer(u, 0x20002u);
+      scanout(u, FB, &g);
+   }
+   for (i = 0; i < g.num_vertices; i++)
+   {
+      if (g.vertices[i].writer_low == 1.0f)
+         CHECK(g.vertices[i].writer_high == 2.0f, "what was there is not new");
+      else
+      {
+         sprite++;
+         CHECK(g.vertices[i].writer_high == (found ? 2.0f : 258.0f), found
+               ? "another picture of its kind is known" : "one with nothing like it is new");
+         CHECK(near(g.vertices[i].motion_x, found ? -7.0 * SCALE : 0.0, 0.01)
+               && near(g.vertices[i].motion_y, 0.0, 0.01), "and went from where that was");
+      }
+   }
+   CHECK(sprite >= 6, "it is in the pass");
+   rdp_upscaler_free(u);
+}
+
 int main(void)
 {
+   unsigned i;
+   for (i = 0; i < 8; i++)
+      test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
    test_sky(false);
    test_sky(true);
    test_scene();

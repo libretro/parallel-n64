@@ -114,9 +114,10 @@ typedef struct rdp_upscaler_vertex
    float plane[18];
    /* What the renderer names its primitive where it keeps, for each
     * pixel, the primitive that last wrote it (rdp_upscaler_set_writer):
-    * the name's low and high 16 bits, each a whole number a float holds
-    * exactly, as the motion pass's shaders take them. Both 0: it has no
-    * such name. */
+    * the name's low 16 bits and its next 8, each a whole number a float
+    * holds exactly, as the motion pass's shaders take them. Both 0: it has
+    * no such name. 256 more in @writer_high: it shows a picture that was
+    * not in the frame before, and has no history. */
    float writer_low, writer_high;
 } rdp_upscaler_vertex_t;
 
@@ -211,6 +212,12 @@ bool rdp_upscaler_draw_jitter(rdp_upscaler_t *u, float *jitter_x, float *jitter_
  * signature apart. */
 void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
       const double *planes, uint64_t signature, uint32_t texels, unsigned flags);
+/* What those given from here on have in common with others that show another
+ * picture: their signature without it; 0: nothing is known of it. A sprite
+ * that turns, or that the game has in two places in memory in turns, comes
+ * with a picture the frame before had not, and is found by this. */
+void rdp_upscaler_set_kind(rdp_upscaler_t *u, uint64_t kind);
+
 /* What the triangle just given shows, for one that fills the screen: a sky
  * is drawn on the same corners every frame, and moves within them. */
 typedef struct rdp_upscaler_texture

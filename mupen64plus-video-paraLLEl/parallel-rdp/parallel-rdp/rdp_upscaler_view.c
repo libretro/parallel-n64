@@ -55,7 +55,8 @@ unsigned rdp_upscaler_view_flags(unsigned op, const rdp_static_state_t *static_s
 	return flags;
 }
 
-uint64_t rdp_upscaler_view_signature(const rdp_upscaler_view_t *view, unsigned op, unsigned tile)
+/* What it is drawn with but for the picture */
+static uint64_t upscaler_view_kind(const rdp_upscaler_view_t *view, unsigned op, unsigned tile)
 {
 	uint64_t h = rdp_upscaler_hash_init();
 	tile &= 7;
@@ -65,8 +66,12 @@ uint64_t rdp_upscaler_view_signature(const rdp_upscaler_view_t *view, unsigned o
 	h = rdp_upscaler_hash(h, view->combine[0]);
 	h = rdp_upscaler_hash(h, view->combine[1]);
 	h = rdp_upscaler_hash(h, view->tile[tile][0]);
-	h = rdp_upscaler_hash(h, view->tile[tile][1]);
-	return rdp_upscaler_hash(h, view->load_addr);
+	return rdp_upscaler_hash(h, view->tile[tile][1]);
+}
+
+uint64_t rdp_upscaler_view_signature(const rdp_upscaler_view_t *view, unsigned op, unsigned tile)
+{
+	return rdp_upscaler_hash(upscaler_view_kind(view, op, tile), view->load_addr);
 }
 
 /* Where the tile's picture starts and how often it repeats, in the units of
@@ -134,6 +139,7 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 	tri.attr_dx[6] = attr->dwdx;
 	tri.attr_dx[7] = attr->dzdx;
 
+	rdp_upscaler_set_kind(u, (op & 2) ? upscaler_view_kind(view, op, setup->tile) : 0);
 	rdp_upscaler_triangle(u, &tri, rdp_upscaler_view_signature(view, op, setup->tile),
 			rdp_upscaler_view_flags(op, static_state, depth_blend, view->prim_depth), view->prim_z, scale);
 	if (op & 2)
@@ -202,6 +208,7 @@ void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *v
 		window[2] = window[0] + window[2] * (float)(xl - xh) * 0.25f;
 		window[3] = window[1] + window[3] * (float)(yl - yh) * 0.25f;
 	}
+	rdp_upscaler_set_kind(u, attr ? upscaler_view_kind(view, op, setup->tile) : 0);
 	rdp_upscaler_rectangle_image(u, (float)xh * 0.25f, (float)yh * 0.25f, (float)xl * 0.25f, (float)yl * 0.25f,
 			h ? h : 1, attr ? image : 0, attr ? window : NULL);
 }

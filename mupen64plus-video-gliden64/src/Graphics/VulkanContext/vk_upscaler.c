@@ -378,6 +378,7 @@ static void upscaler_keep(const float *xyz, const double *planes, const gliden64
          return;
       }
    }
+   rdp_upscaler_set_kind(up_geometry, view->kind);
    rdp_upscaler_triangle_vertices(up_geometry, xyz, planes, signature, texels, flags);
    if (texture)
       rdp_upscaler_set_texture(up_geometry, texture);
@@ -580,6 +581,7 @@ void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
    }
    else
       textured = false;
+   rdp_upscaler_set_kind(up_geometry, view->kind);
    rdp_upscaler_rectangle_image(up_geometry, x0, y0, x1, y1, signature ? signature : 1,
          textured ? image : 0, textured ? window : NULL);
 

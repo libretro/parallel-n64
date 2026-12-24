@@ -1225,6 +1225,22 @@ static bool close_shaders_storage(void *_p, const struct gli_combiner_table *_co
 	return 1;
 }
 
+static bool upscaler_textured(void)
+{
+	const gli_cprog *current = gli_cmb.current;
+	return gli_texture_current[0] != NULL && current != NULL && current->ops->usesTile(current, 0);
+}
+
+/* What is drawn alike but for its texture */
+static uint64_t upscaler_kind(void)
+{
+	uint64_t signature = rdp_upscaler_hash_init();
+	signature = rdp_upscaler_hash(signature, (u32)gDP.combine.mux);
+	signature = rdp_upscaler_hash(signature, (u32)(gDP.combine.mux >> 32));
+	signature = rdp_upscaler_hash(signature, (u32)gDP.otherMode._u64);
+	return rdp_upscaler_hash(signature, (u32)(gDP.otherMode._u64 >> 32));
+}
+
 static void reset_shader_program(void *_p) { (void)_p; vkr_use(g_r, NULL); }
 
 /* For a temporal upscaler: where what is drawn now goes, when that is
@@ -1247,6 +1263,7 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	_view->screen_scale[1] = -2.0f * scaleY;
 	_view->scale = pCurrent->m_scale;
 	_view->textured = 0;
+	_view->kind = upscaler_textured() ? upscaler_kind() : 0;
 	*_state = vkr_draw_state(g_r, &_view->cull);
 	return 1;
 }
@@ -1262,21 +1279,11 @@ static void upscaler_writer(unsigned _state, bool _translucent, bool _cut)
 		vkr_writer(g_r, gliden64_upscaler_name(cutOut) | (_translucent ? VKR_WRITER_TRANSLUCENT : 0));
 }
 
-static bool upscaler_textured(void)
-{
-	const gli_cprog *current = gli_cmb.current;
-	return gli_texture_current[0] != NULL && current != NULL && current->ops->usesTile(current, 0);
-}
-
 /* What is drawn alike: the same combiner, modes and texture */
 static uint64_t upscaler_signature(void)
 {
 	const struct gli_tex *pTexture = gli_texture_current[0];
-	uint64_t signature = rdp_upscaler_hash_init();
-	signature = rdp_upscaler_hash(signature, (u32)gDP.combine.mux);
-	signature = rdp_upscaler_hash(signature, (u32)(gDP.combine.mux >> 32));
-	signature = rdp_upscaler_hash(signature, (u32)gDP.otherMode._u64);
-	signature = rdp_upscaler_hash(signature, (u32)(gDP.otherMode._u64 >> 32));
+	uint64_t signature = upscaler_kind();
 	if (upscaler_textured()) {
 		signature = rdp_upscaler_hash(signature, (u32)pTexture->crc);
 		signature = rdp_upscaler_hash(signature, (u32)(pTexture->crc >> 32));

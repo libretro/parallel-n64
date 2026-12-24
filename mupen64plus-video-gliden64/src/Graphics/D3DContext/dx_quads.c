@@ -176,11 +176,18 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
                      spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_INV_RESOLUTION, T_F2)),
                spv_vec(m, T_F2, 2.f, 2.f, 0.f, 0.f)), spv_vec(m, T_F2, 1.f, 1.f, 0.f, 0.f));
       z = spv_x(m, at, 2);
-      /* (all of it past the far plane: nothing is drawn of it) */
-      if (kind == DXQ_MOTION_SOLID_VS)
-         z = spv_add(m, z, spv_mul(m, spv_x(m, load_input(m, a_name), 1), spv_f(m, 4.f)));
-      if (writer)
-         spv_store(m, name, spv_x(m, load_input(m, a_name), 0));
+      if (kind != DXQ_MOTION_VS)
+      {
+         /* its name's high half, and in that whether it is new */
+         spv_v high  = spv_x(m, load_input(m, a_name), 1);
+         spv_v fresh = spv_floor(m, spv_mul(m, high, spv_f(m, 1.f / DXQ_FRESH)));
+         /* (all of it past the far plane: nothing is drawn of it) */
+         if (kind == DXQ_MOTION_SOLID_VS)
+            z = spv_add(m, z, spv_mul(m, spv_sub(m, high, spv_mul(m, fresh, spv_f(m, DXQ_FRESH))), spv_f(m, 4.f)));
+         else
+            spv_store(m, name, spv_add(m, spv_x(m, load_input(m, a_name), 0),
+                     spv_mul(m, fresh, spv_f(m, 65536.f))));
+      }
       spv_store(m, pos, spv_vec4(m, spv_x(m, ndc, 0), spv_x(m, ndc, 1), z, spv_f(m, 1.f)));
       spv_store(m, motion, load_input(m, a_motion));
       for (k = 0; k < 6; k++)
@@ -223,7 +230,9 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
                spv_to_int(m, spv_xy(m, load_input(m, fc))));
          spv_v have = spv_add(m, spv_floor(m, spv_add(m, spv_mul(m, spv_x(m, got, 0), spv_f(m, 255.f)), spv_f(m, 0.5f))),
                spv_mul(m, spv_floor(m, spv_add(m, spv_mul(m, spv_x(m, got, 1), spv_f(m, 255.f)), spv_f(m, 0.5f))), spv_f(m, 256.f)));
-         spv_v own  = load_input(m, in_name);
+         spv_v full  = load_input(m, in_name);
+         spv_v fresh = spv_floor(m, spv_mul(m, full, spv_f(m, 1.f / 65536.f)));
+         spv_v own   = spv_sub(m, full, spv_mul(m, fresh, spv_f(m, 65536.f)));
          /* (and seen of what is not the pixel's writer) */
          spv_c over = spv_and(m, spv_cond(spv_lt(m, have, spv_f(m, 0.5f))),
                spv_cond(spv_gt(m, spv_x(m, got, 2), spv_f(m, 0.5f / 255.f))));
@@ -234,7 +243,8 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          if (spv_if(m, &other, spv_not(m, draws)))
             spv_kill(m);
          spv_endif(m, &other);
-         mask = spv_x(m, got, 2);
+         /* (1 where the frame before has nothing of it) */
+         mask = spv_add(m, spv_x(m, got, 2), fresh);
       }
       else
          mask = spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1);
