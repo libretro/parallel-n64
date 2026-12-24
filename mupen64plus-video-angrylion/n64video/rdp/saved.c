@@ -26,6 +26,8 @@ static void rdp_saved_note(uint32_t id, const uint32_t* cmd)
         rdp_saved.sets[set][0] = cmd[0];
         rdp_saved.sets[set][1] = cmd[1];
         rdp_saved.seen |= 1u << set;
+        if (id == CMD_ID_SET_COLOR_IMAGE || id == CMD_ID_SET_SCISSOR)
+            al_target_new = true;
         return;
     }
     tile = (cmd[1] >> 24) & 7;
@@ -43,6 +45,25 @@ static void rdp_saved_note(uint32_t id, const uint32_t* cmd)
         rdp_saved.tile_size[tile][1] = cmd[1];
         rdp_saved.seen_tiles |= 0x100u << tile;
     }
+}
+
+/* What the next draw can reach: false if that is nothing to resolve */
+static bool rdp_saved_target(uint32_t* addr, uint32_t* width, uint32_t* rows, uint32_t* size)
+{
+    const uint32_t* image   = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_COLOR_IMAGE)];
+    const uint32_t* scissor = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_SCISSOR)];
+    *addr  = image[1] & 0xffffff;
+    *width = (image[0] & 0x3ff) + 1;
+    *size  = (image[0] >> 19) & 3;
+    /* The rows the scissor lets the RDP reach: its YL is exclusive, so a
+     * bound on a row boundary (480.0 for a 480-row image) reaches rows
+     * 0..479 and only a fractional one reaches the row it lies in. One row
+     * too many here makes the resolve write a row past the end of the
+     * colour image: libdragon puts its framebuffers back to back with the
+     * heap behind them, and Junk Runner 64 took a reserved-instruction
+     * exception moments after its first upscaled frame. */
+    *rows  = ((scissor[1] & 0xfff) + 3) >> 2;
+    return *size >= 2 && *rows > 0;
 }
 
 void n64video_state_reset(void)
@@ -120,7 +141,7 @@ void n64video_state_load(const struct rdp_saved_state* in)
         return;
     /* none of what was on its way is this machine's */
     rdp_cmd_buf_pos = 0;
-    al_batch_draws = 0;
+    al_target_new = true;
     ns_q_pos = ns_q_len = 0;
     rdp_pipeline_crashed = 0;
     cmd_init();

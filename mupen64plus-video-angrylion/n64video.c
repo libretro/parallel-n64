@@ -231,7 +231,9 @@ static struct
     uint32_t addr, width, rows, size;
 } al_dirty[AL_DIRTY_MAX];
 static uint32_t al_dirty_n;
-static uint32_t al_batch_draws;   /* draw commands in the buffer being filled */
+/* The next draw may go where none has since the images were last resolved:
+ * the colour image or the scissor is another, or they just were. */
+static bool al_target_new;
 
 /* The geometry of every colour image the RDP has drawn into since init
  * - base, width, rows, size - kept regardless of resolves, so the video
@@ -268,41 +270,38 @@ static void al_note_image(uint32_t addr, uint32_t width, uint32_t rows, uint32_t
     al_img[al_img_n].addr = addr; al_img[al_img_n].width = width; al_img[al_img_n].rows = rows; al_img[al_img_n].size = size; al_img_n++;
 }
 
+static void cmd_flush(void);
+static void al_resolve_all(void);
+static bool rdp_saved_target(uint32_t* addr, uint32_t* width, uint32_t* rows, uint32_t* size);
+
+/* A draw has been taken in, drawn or not. Its image is noted here, by what
+ * the commands before it set: the workers may be anywhere up to it, and
+ * there may be another image by the time they are done. */
 static void al_mark_dirty(void)
 {
-    uint32_t f = al_scale, addr, width, rows, i;
-    if (f == 1 || state[0].fb_size < 2)
+    uint32_t addr, width, rows, size, i;
+    al_target_new = false;
+    if (!rdp_saved_target(&addr, &width, &rows, &size))
         return;
-    addr  = state[0].fb_address / (f * f);
-    width = state[0].fb_width / f;
-    /* The rows the scissor lets the RDP reach: its YL is exclusive, so a
-     * bound on a row boundary (480.0 for a 480-row image) reaches rows
-     * 0..479 and only a fractional one reaches the row it lies in. One row
-     * too many here makes the resolve write a row past the end of the
-     * colour image: libdragon puts its framebuffers back to back with the
-     * heap behind them, and Junk Runner 64 took a reserved-instruction
-     * exception moments after its first upscaled frame. */
-    rows  = (state[0].clip.yl / f + 3) >> 2;
-    if (!width || !rows)
-        return;
-    al_note_image(addr, width, rows, state[0].fb_size);
+    al_note_image(addr, width, rows, size);
     for (i = 0; i < al_dirty_n; i++)
-        if (al_dirty[i].addr == addr && al_dirty[i].width == width && al_dirty[i].size == state[0].fb_size)
+        if (al_dirty[i].addr == addr && al_dirty[i].width == width && al_dirty[i].size == size)
         {
             if (rows > al_dirty[i].rows) al_dirty[i].rows = rows;
             return;
         }
     if (al_dirty_n == AL_DIRTY_MAX)
     {
-        /* full: resolve the oldest to make room, it is drawn and done */
-        n64video_resolve(al_dirty[0].addr, al_dirty[0].width, al_dirty[0].rows, al_dirty[0].size);
-        memmove(&al_dirty[0], &al_dirty[1], (AL_DIRTY_MAX - 1) * sizeof(al_dirty[0]));
-        al_dirty_n--;
+        /* full: finish them to make room */
+        if (config.parallel)
+            cmd_flush();
+        al_resolve_all();
+        al_target_new = false;
     }
     al_dirty[al_dirty_n].addr  = addr;
     al_dirty[al_dirty_n].width = width;
     al_dirty[al_dirty_n].rows  = rows;
-    al_dirty[al_dirty_n].size  = state[0].fb_size;
+    al_dirty[al_dirty_n].size  = size;
     al_dirty_n++;
 }
 
@@ -312,6 +311,7 @@ static void al_resolve_all(void)
     for (i = 0; i < al_dirty_n; i++)
         n64video_resolve(al_dirty[i].addr, al_dirty[i].width, al_dirty[i].rows, al_dirty[i].size);
     al_dirty_n = 0;
+    al_target_new = true;
 }
 
 /* The drawn image a console byte address lies within: its console base
@@ -343,6 +343,7 @@ void n64video_resolve_for_display(uint32_t origin)
             n64video_resolve(al_dirty[i].addr, al_dirty[i].width, al_dirty[i].rows, al_dirty[i].size);
             memmove(&al_dirty[i], &al_dirty[i + 1], (al_dirty_n - i - 1) * sizeof(al_dirty[0]));
             al_dirty_n--;
+            al_target_new = true;
             return;
         }
     }
@@ -489,11 +490,6 @@ static void cmd_flush(void)
     if (rdp_cmd_buf_pos) {
         // let workers run all buffered commands in parallel
         parallel_run(cmd_run_buffered);
-        if (al_scale > 1 && al_batch_draws)
-        {
-            al_mark_dirty();
-            al_batch_draws = 0;
-        }
         // reset buffer by starting from the beginning
         /* (with the part that has come of a command that has not all) */
         if (rdp_cmd_pos > 0 && rdp_cmd_pos < rdp_cmd_len)
@@ -661,7 +657,7 @@ void n64video_init(struct n64video_config* _config)
     memset(&hz, 0, sizeof(hz));
     hz.sc_rows = 240;
     al_dirty_n = 0;
-    al_batch_draws = 0;
+    al_target_new = true;
     al_img_n = 0;
     rdp_pipeline_crashed = 0;
     memset(&onetimewarnings, 0, sizeof(onetimewarnings));
@@ -1281,6 +1277,10 @@ void n64video_process_list(void)
                          * not for the state change itself. */
                         sync_state_barrier = rdp_cmd_sync[rdp_cmd_id];
                         cmd_flush();
+                        /* and the images drawn are resolved before one of
+                         * another layout is drawn over them */
+                        if (al_scale > 1)
+                            al_resolve_all();
                         /* the words of this command were parsed into the
                          * slot at the pre-flush buffer position; the
                          * flush rewinds the position to 0, so move them
@@ -1307,12 +1307,15 @@ void n64video_process_list(void)
                      * place */
                     cmd_state_barrier(cmd_buf);
                 } else {
+                    bool draws = false;
                     if (rdp_cmd_id >= CMD_ID_FILL_TRIANGLE && rdp_cmd_id <= CMD_ID_SHADE_TEXTURE_Z_BUFFER_TRIANGLE
                             || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE_FLIP
                             || rdp_cmd_id == CMD_ID_FILL_RECTANGLE)
-                        al_batch_draws++;
+                        draws = true;
                     // increment buffer position
                     rdp_cmd_buf_pos++;
+                    if (draws && al_scale > 1 && al_target_new)
+                        al_mark_dirty();
                     /* flush when the batch is full; the image commands
                      * are ordering points only where they overlap, which
                      * is handled above */
@@ -1323,7 +1326,7 @@ void n64video_process_list(void)
             } else {
                 // run command directly
                 rdp_cmd(0, cmd_buf);
-                if (al_scale > 1 && (rdp_cmd_id >= CMD_ID_FILL_TRIANGLE && rdp_cmd_id <= CMD_ID_SHADE_TEXTURE_Z_BUFFER_TRIANGLE
+                if (al_scale > 1 && al_target_new && (rdp_cmd_id >= CMD_ID_FILL_TRIANGLE && rdp_cmd_id <= CMD_ID_SHADE_TEXTURE_Z_BUFFER_TRIANGLE
                         || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE_FLIP
                         || rdp_cmd_id == CMD_ID_FILL_RECTANGLE))
                     al_mark_dirty();

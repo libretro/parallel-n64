@@ -2126,6 +2126,10 @@ static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
         if (state[wid].other_modes.cycle_type == CYCLE_TYPE_FILL || state[wid].other_modes.cycle_type == CYCLE_TYPE_COPY)
         {
             yl |= (4 << al_scale_log2) - 1;
+            /* (a rectangle's right edge is xm as far as ym, which is its
+             * last subline but for the ones added) */
+            if (xm == xl && ewdata[3] == 0 && ewdata[7] == 0)
+                xm |= (1 << (16 + al_scale_log2)) - 1;
             xl |= (1 << (16 + al_scale_log2)) - 1;
         }
     }
