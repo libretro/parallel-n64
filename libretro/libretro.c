@@ -2389,6 +2389,7 @@ void retro_deinit(void)
 extern void glide_set_filtering(unsigned value);
 #endif
 extern void angrylion_set_vi(unsigned value);
+extern void n64video_finish(void);
 extern void angrylion_set_filtering(unsigned value);
 extern void angrylion_set_dithering(unsigned value);
 extern void  angrylion_set_threads(unsigned value);
@@ -4858,6 +4859,11 @@ void retro_run (void)
       }
 
       EmuThreadStep();
+
+#ifdef HAVE_THR_AL
+      if (gfx_plugin == GFX_ANGRYLION)
+         n64video_finish();
+#endif
 
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
       /* Match this slice's bind even if it stopped emulation. */

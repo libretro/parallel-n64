@@ -1067,6 +1067,8 @@ void n64video_update_screen(void)
     if (vi_reg_ptr == NULL)
         return;
 
+    n64video_finish();
+
     al_cap_vi++;
     al_capture_vi();
 

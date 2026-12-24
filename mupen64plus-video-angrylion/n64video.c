@@ -501,6 +501,19 @@ static void cmd_flush(void)
 }
 
 
+/* Draw what is buffered. The RDP draws a command when it gets it, so none
+ * waits past the picture it belongs to, or past the end of a frame: a
+ * savestate holds none, and one left from before a load would be drawn
+ * over the loaded machine. */
+void n64video_finish(void)
+{
+    if (config.parallel)
+        cmd_flush();
+    if (al_scale > 1)
+        al_resolve_all();
+}
+
+
 uint32_t n64video_flush_count(void)
 {
     return flush_count;

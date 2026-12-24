@@ -72,9 +72,15 @@ void rdp_sync_dpc_clock(struct rdp_core* dp)
 void rdp_restore_dpc_clock(struct rdp_core* dp)
 {
     const uint32_t* cp0_regs = r4300_cp0_regs(&dp->mi->r4300->cp0);
+    uint32_t clock = dp->dpc_regs[DPC_CLOCK_REG] & UINT32_C(0x00ffffff);
+    /* It counts in fours from zero, and the counts into the next four show
+     * as 0, 1 and 2: 3 is only in states that lost them once */
+    uint32_t into  = clock & 3;
 
-    dp->clock_base   = cp0_regs[CP0_COUNT_REG];
-    dp->clock_offset = dp->dpc_regs[DPC_CLOCK_REG] & UINT32_C(0x00ffffff);
+    if (into == 3)
+        into = 0;
+    dp->clock_base   = cp0_regs[CP0_COUNT_REG] - into;
+    dp->clock_offset = clock - into;
 }
 
 static void update_dpc_status(struct rdp_core* dp, uint32_t w)

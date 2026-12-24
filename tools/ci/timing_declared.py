@@ -44,10 +44,13 @@ def sound(divider=SOUND_DIVIDER):
 
 
 def cartridge(steps, country):
-    """Steps are (address, value) writes, or a number of counts to wait."""
+    """Steps are (address, value) writes, a number of counts to wait, or a
+    list of instructions."""
     words = []
     for step in steps:
-        if isinstance(step, tuple):
+        if isinstance(step, list):
+            words += step
+        elif isinstance(step, tuple):
             address, value = step
             words += [0x3c080000 | address >> 16, 0x35080000 | address & 0xffff,
                       0x3c090000 | value >> 16, 0x35290000 | value & 0xffff,
