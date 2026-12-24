@@ -192,6 +192,16 @@ static STRICTINLINE void z_correct(uint32_t wid, int offx, int offy, int* z, uin
     (curpixel - (int)state[wid].fb_width * (i) >= 0 \
      && curpixel - (int)state[wid].fb_width * (i) < (int)state[wid].fb_width)
 
+/* The last pixel of a long enough span takes its next texel, and its level of
+ * detail, from where the next line starts. A lane then has that line as well
+ * as its own (see edgewalker_for_prims()), so it draws by stepping over its
+ * own only. */
+static STRICTINLINE int first_owned_line(uint32_t wid, int start)
+{
+    const uint32_t stride = state[wid].stride;
+    return start + (int)((state[wid].offset + stride - (uint32_t)start % stride) % stride);
+}
+
 static void render_spans_1cycle_complete(uint32_t wid, int start, int end, int tilenum, int flip)
 {
     int zb = state[wid].zb_address >> 1;
@@ -257,7 +267,7 @@ static void render_spans_1cycle_complete(uint32_t wid, int start, int end, int t
     int x, length, scdiff, lodlength;
     uint32_t fir, fig, fib;
 
-    for (i = start; i <= end; i++)
+    for (i = first_owned_line(wid, start); i <= end; i += state[wid].stride)
     {
         if (state[wid].span[i].validline)
         {
@@ -475,7 +485,7 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
     int x, length, scdiff, lodlength;
     uint32_t fir, fig, fib;
 
-    for (i = start; i <= end; i++)
+    for (i = first_owned_line(wid, start); i <= end; i += state[wid].stride)
     {
         if (state[wid].span[i].validline)
         {
@@ -858,7 +868,7 @@ static void render_spans_2cycle_complete(uint32_t wid, int start, int end, int t
     int x, length, scdiff, lodlength;
     uint32_t fir, fig, fib;
 
-    for (i = start; i <= end; i++)
+    for (i = first_owned_line(wid, start); i <= end; i += state[wid].stride)
     {
         if (state[wid].span[i].validline)
         {
@@ -2060,6 +2070,14 @@ static INLINE __m128i ew_mul32(__m128i a, __m128i b)
 }
 #endif
 
+/* pixels less one, from where the edge is and not where it is scissored */
+static STRICTINLINE int span_length(uint32_t wid, int j, int flip)
+{
+    const struct span *sp = &state[wid].span[j];
+    return flip ? (sp->lx - sp->rx) + ((sp->rx - sp->unscrx) & 0xfff)
+                : (sp->rx - sp->lx) + ((sp->unscrx - sp->rx) & 0xfff);
+}
+
 static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
 {
     state[wid].noise_seq++;
@@ -2572,6 +2590,22 @@ static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
      * mirrors by branching on ym lying at or below the sought subline. */
     const int32_t xleft0 = xleft, xright0 = xright, xleft_inc0 = xleft_inc;
     const int jcur = ycur >> 2, jfar = ylfar >> 2, jclose = yhclose >> 2;
+    /* how long a span has to be, in pixels less one, for its renderer to look
+     * at the line after it (0x7fffffff: it never does), and whether the line
+     * just walked was one like that and not followed by one of our own */
+    int look_min = 0x7fffffff, look = 0;
+    if (state[wid].stride > 1)
+    {
+        if (state[wid].other_modes.cycle_type == CYCLE_TYPE_1)
+        {
+            if (state[wid].other_modes.f.textureuselevel0 == 0
+                || (state[wid].other_modes.f.textureuselevel0 == 1 && state[wid].other_modes.f.dolod))
+                look_min = 6;
+        }
+        else if (state[wid].other_modes.cycle_type == CYCLE_TYPE_2
+                 && state[wid].other_modes.f.textureuselevel1 == 0)
+            look_min = 3;
+    }
 #define EDGE_SEEK(kk)                                                            \
 {                                                                                \
     uint32_t nk = (uint32_t)((kk) - ycur);                                       \
@@ -2596,12 +2630,14 @@ static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
     {
     for (j = jcur; j <= jfar; j++)
     {
-        if (!LANE_OWNS_LINE(j))
+        const int owned = LANE_OWNS_LINE(j);
+        if (!owned && !look)
         {
             if (j >= jclose)
                 state[wid].span[j].validline = 0;
             continue;
         }
+        look = 0;
         k = j << 2;
         EDGE_SEEK(k);
     for (spix = 0; spix < 4; spix++, k++)
@@ -2679,6 +2715,8 @@ static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
                 state[wid].span[j].lx = maxxmx;
                 state[wid].span[j].rx = minxhx;
                 state[wid].span[j].validline  = !allinval && !allover && !allunder && (!state[wid].scfield || (state[wid].scfield && !(state[wid].sckeepodd ^ (j & 1))));
+                if (owned && state[wid].span[j].validline)
+                    look = span_length(wid, j, flip) >= look_min;
 
             }
 
@@ -2695,12 +2733,14 @@ static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
     {
     for (j = jcur; j <= jfar; j++)
     {
-        if (!LANE_OWNS_LINE(j))
+        const int owned = LANE_OWNS_LINE(j);
+        if (!owned && !look)
         {
             if (j >= jclose)
                 state[wid].span[j].validline = 0;
             continue;
         }
+        look = 0;
         k = j << 2;
         EDGE_SEEK(k);
     for (spix = 0; spix < 4; spix++, k++)
@@ -2767,6 +2807,8 @@ static void edgewalker_for_prims(uint32_t wid, int32_t* ewdata)
                 state[wid].span[j].lx = minxmx;
                 state[wid].span[j].rx = maxxhx;
                 state[wid].span[j].validline  = !allinval && !allover && !allunder && (!state[wid].scfield || (state[wid].scfield && !(state[wid].sckeepodd ^ (j & 1))));
+                if (owned && state[wid].span[j].validline)
+                    look = span_length(wid, j, flip) >= look_min;
             }
 
         }

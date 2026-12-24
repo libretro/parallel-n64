@@ -58,6 +58,7 @@ new_dynarec_disasm.txt
 /cpu_fallback_test
 /angrylion_vi_workers_test
 /angrylion_state_test
+/angrylion_workers_test
 /angrylion_upscale_test
 /angrylion_rsp_accumulator_test
 /angrylion_rsp_accumulator_c_test
