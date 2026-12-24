@@ -221,7 +221,8 @@ static const struct retro_subsystem_memory_info n64_cart_memory[] = {
 
 static const struct retro_subsystem_rom_info n64_cart_disk[] = {
    { "Cartridge", "n64|z64|v64|bin", false, false, false, n64_cart_memory, 1 },
-   { "Disk",      "ndd|bin",         false, false, false, NULL, 0 },
+   /* by its path: the drive's image is read into its own memory */
+   { "Disk",      "ndd|bin",         true,  false, false, NULL, 0 },
    { NULL }
 };
 
@@ -4558,14 +4559,23 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
 
    if (game_type == SUBSYSTEM_CART_DISK && num_info == 2)
    {
-      if (!info[1].data || info[1].size == 0 || info[1].size > UINT32_MAX)
+      size_t size = info[1].size;
+
+      if (info[1].data)
+      {
+         if (size == 0 || size > UINT32_MAX || !(disk_data = malloc(size)))
+            return false;
+         memcpy(disk_data, info[1].data, size);
+      }
+      else if (!info[1].path || !load_content_path(info[1].path, NULL, 0, &disk_data, &size))
          return false;
-      
-      disk_size = info[1].size;
-      disk_data = malloc(disk_size);
-      if (!disk_data)
+      else if (size > UINT32_MAX)
+      {
+         free(disk_data);
+         disk_data = NULL;
          return false;
-      memcpy(disk_data, info[1].data, disk_size);
+      }
+      disk_size = (uint32_t)size;
 
       if (retro_load_game(&info[0]))
          return true;

@@ -192,12 +192,20 @@ def run(core_path, directory, case, cpu):
         core.retro_unload_game()
         load(cart)
         boot(0x1234)
-        assert core.retro_get_memory_size(0) < save_size
+        assert core.retro_get_memory_size(0) == save_size
     elif case == "combo":
         for _ in range(2):
             assert combo(disk), "cart + disk load failed"
             boot(0x1234)
             core.retro_unload_game()
+        # The disk by its path alone, as its slot asks for it.
+        disk_path = directory / "disk.ndd"
+        disk_path.write_bytes(disk_image())
+        assert combo(Game(str(disk_path).encode(), None, 0, None)), "cart + disk path load failed"
+        boot(0x1234)
+        core.retro_unload_game()
+        disk_path.unlink()
+        assert not combo(Game(str(disk_path).encode(), None, 0, None)), "missing disk accepted"
         load(disk)
         boot(0x9abc)
     elif case == "failure":
