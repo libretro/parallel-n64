@@ -73,6 +73,7 @@ static void make_triangle(rdp_upscaler_triangle_t *t,
 static void scanout(rdp_upscaler_t *u, uint32_t origin, rdp_upscaler_geometry_t *g)
 {
    rdp_upscaler_framebuffer_t fb;
+   memset(&fb, 0, sizeof(fb));
    fb.origin    = origin;
    fb.stride    = STRIDE;
    fb.size_log2 = 1;

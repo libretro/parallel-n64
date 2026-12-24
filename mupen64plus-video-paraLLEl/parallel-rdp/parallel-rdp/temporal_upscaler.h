@@ -93,6 +93,10 @@ typedef struct rdp_upscaler_framebuffer
    unsigned size_log2; /* bytes per pixel, log2 */
    unsigned width;     /* native pixels shown */
    unsigned height;
+   /* black beside these columns, to @shown_x1 and not with it, as the VI
+    * blanks its sides; both 0: all of it is shown */
+   unsigned shown_x0;
+   unsigned shown_x1;
 } rdp_upscaler_framebuffer_t;
 
 /* In render pixels: where the vertex is, its depth (0 near) and how far
@@ -145,6 +149,9 @@ typedef struct rdp_upscaler_geometry
    uint32_t image_addr;
    unsigned image_x;
    unsigned image_y;
+   /* the columns the framebuffer shows, in render pixels, or both 0 */
+   unsigned shown_x0;
+   unsigned shown_x1;
    /* the vertices are where the GPU reads them, not to be read here */
    bool in_place;
 } rdp_upscaler_geometry_t;

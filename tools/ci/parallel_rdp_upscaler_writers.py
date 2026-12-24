@@ -122,6 +122,9 @@ def run(core, host, alone, alpha):
         want = 2 * min(alpha, 255 - alpha)
         moved = moved_masked = behind = behind_masked = 0
         for at in range(width * height):
+            # (the VI blanks the sides: 4 columns of the N64's on the left, 3 on the right)
+            if not width // 80 <= at % width < width - width // 80:
+                continue
             if tuple(colour[4 * at:4 * at + 3]) == QUAD:
                 moved += 1
                 moved_masked += mask[at] != 0

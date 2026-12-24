@@ -2206,6 +2206,8 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
    upscaler_origin_t o;
 
    memset(out, 0, sizeof(*out));
+   out->shown_x0 = fb->shown_x0 * scale;
+   out->shown_x1 = fb->shown_x1 * scale;
    upscaler_remember_origin(u, fb);
 
    o.addr      = fb->origin;

@@ -267,6 +267,7 @@ static void to_triangle(const rdp_triangle_setup_t *s, const rdp_attribute_setup
 static void scanout(rdp_upscaler_t *u, rdp_upscaler_geometry_t *g)
 {
 	rdp_upscaler_framebuffer_t fb;
+	memset(&fb, 0, sizeof(fb));
 	fb.origin = FB;
 	fb.stride = 320;
 	fb.size_log2 = 1;

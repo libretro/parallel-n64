@@ -637,6 +637,7 @@ bool gliden64_upscaler_frame(vkr_upscaler_frame *frame)
    if (!scale)
       return false;
 
+   memset(&fb, 0, sizeof(fb));
    fb.origin    = up_shown.address;
    fb.stride    = up_shown.stride;
    fb.size_log2 = (unsigned)up_shown.size_log2;

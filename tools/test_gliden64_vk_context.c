@@ -2188,6 +2188,16 @@ static void test_draw(void)
 	check(has("colorimage") && has("uprect:4") && upRect != rectRing && strstr(log_, "uprect:4 drawrects") != NULL,
 		"the upscaler told, before it is drawn");
 	check(upRectJittered, "and moved with the frame");
+	writersKept = 1;
+	drawState = 4;
+	clear_log();
+	ops->drawRects(ctx, &rp);
+	check(has("writer:1004d"), "one blended is told to let what is behind it through");
+	drawState = 0;
+	clear_log();
+	ops->drawRects(ctx, &rp);
+	check(has("writer:4d ") && !has("writer:1004d"), "one that is not, is not");
+	writersKept = 0;
 	upscalerActive = 0;
 	clear_log();
 	ops->drawRects(ctx, &rp);

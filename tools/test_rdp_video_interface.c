@@ -199,8 +199,9 @@ static void test_known_pipelines(void)
 	new_frame();
 	rdp_vi_queue_known_pipelines(&vi, 4, true, add_known, &known_bad);
 	/* no fetch bug when upscaled; extract_vram and the upscaler's color
-	 * pass at 1x and at 4x; the upscaler's motion pass */
-	CHECK(known_graphics == (4 + 1) + 2 * 16 + 2 + 4 && known_compute == 2 * 4 + 2 * 4 && known_bad == 0,
+	 * pass at 1x and at 4x; the upscaler's motion pass by depth state,
+	 * its writers and what is over those by depth tested or not */
+	CHECK(known_graphics == (4 + 1) + 2 * 16 + 2 + 4 + 2 + 2 && known_compute == 2 * 4 + 2 * 4 && known_bad == 0,
 			"and at 4x with the temporal upscaler");
 }
 
@@ -731,6 +732,7 @@ static void test_upscaler_scanout(void)
 			"the upscaler's scanout is the framebuffer at the scaling factor, left to be sampled");
 	CHECK(fb.origin == 0x100000 && fb.stride == 320 && fb.size_log2 == 1 && fb.width == 320 && fb.height == 240,
 			"with where it is in RDRAM");
+	CHECK(fb.shown_x0 == 4 && fb.shown_x1 == 317, "and which of its columns are shown");
 	CHECK(count_events(EV_DISPATCH) == 1 && count_events(EV_PASS) == 0 && updates == 1
 			&& submits_made == frame_submits + 1 && submit_waits == frame_waits,
 			"one compute pass on the async queue");

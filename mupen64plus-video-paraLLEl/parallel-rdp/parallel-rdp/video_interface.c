@@ -1302,6 +1302,11 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 	fb->size_log2 = size_log2;
 	fb->width = (unsigned)width;
 	fb->height = (unsigned)height;
+	if (push.shown_x1 > push.shown_x0)
+	{
+		fb->shown_x0 = (unsigned)push.shown_x0 / scaling_factor;
+		fb->shown_x1 = (unsigned)push.shown_x1 / scaling_factor;
+	}
 	unref_image(&vi->prev_upscaler_image);
 	granite_image_ref(image);
 	vi->prev_upscaler_image = image;

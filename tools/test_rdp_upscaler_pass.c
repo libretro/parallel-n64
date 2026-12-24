@@ -395,6 +395,13 @@ static void VKAPI_CALL cmd_ignore_range(VkCommandBuffer cmd, uint32_t first, uin
 	(void)cmd; (void)first; (void)count; (void)data;
 }
 
+static VkRect2D scissor;
+static void VKAPI_CALL cmd_set_scissor(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkRect2D *rects)
+{
+	(void)cmd; (void)first; (void)count;
+	scissor = rects[0];
+}
+
 static unsigned vertex_binds;
 static VkBuffer bound_vertices;
 static VkDeviceSize bound_offset;
@@ -524,7 +531,7 @@ static void fill_context(void)
 	t->vkCreateGraphicsPipelines = create_graphics;
 	t->vkCmdBindPipeline = cmd_bind_pipeline;
 	t->vkCmdSetViewport = (PFN_vkCmdSetViewport)cmd_ignore_range;
-	t->vkCmdSetScissor = (PFN_vkCmdSetScissor)cmd_ignore_range;
+	t->vkCmdSetScissor = cmd_set_scissor;
 	t->vkCmdBindVertexBuffers = cmd_bind_vertex;
 	t->vkCmdPushConstants = cmd_push;
 	t->vkCmdDraw = cmd_draw;
@@ -687,6 +694,7 @@ static void test_motion_pass(void)
 			&& pipelines[0].attributes[7].format == VK_FORMAT_R32G32B32_SFLOAT,
 			"the vertex is position, motion and six planes");
 	CHECK(times_in_memory(vertices, sizeof(vertices)) == 1, "the vertices are copied, once");
+	CHECK(scissor.offset.x == 0 && scissor.extent.width == 640 && scissor.extent.height == 480, "over all of it");
 	CHECK(constant(0) == 1.0f / 640.0f && constant(4) == 1.0f / 480.0f, "the constants carry the resolution");
 	CHECK(constant(16) == 0.25f + 320.0f && constant(20) == -0.375f + 240.0f && constant(24) == 0.75f,
 			"the jittered centre and the far plane");
@@ -703,12 +711,17 @@ static void test_motion_pass(void)
 		memcpy(room, vertices, sizeof(vertices));
 		geometry.vertices = room;
 		geometry.in_place = true;
+		geometry.shown_x0 = 8;
+		geometry.shown_x1 = 634;
 		num_draws = 0;
 		rdp_upscaler_motion_pass(&dev, cb, &geometry, 640, 480, &targets);
 		CHECK(num_draws == 3 && vertex_binds > binds
 				&& bound_vertices == ((const granite_buffer_t*)cb->vbo_block.handle)->buffer
 				&& cb->vbo_block.mapped + bound_offset == (const uint8_t*)room, "drawn from where they were written");
 		CHECK(times_in_memory(vertices, sizeof(vertices)) == 1, "and not copied");
+		CHECK(scissor.offset.x == 8 && scissor.extent.width == 626 && scissor.extent.height == 480,
+				"and not over what is black at the sides");
+		geometry.shown_x0 = geometry.shown_x1 = 0;
 		geometry.in_place = false;
 		drop(&targets);
 	}

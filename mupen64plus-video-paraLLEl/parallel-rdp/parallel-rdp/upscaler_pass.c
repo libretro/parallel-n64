@@ -308,6 +308,18 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		float inv_resolution[2];
 		float planes[3];
 
+		/* what is black beside the picture stands still, whatever goes
+		 * past the picture's edge */
+		if (geometry->shown_x1 > geometry->shown_x0 && geometry->shown_x1 <= width)
+		{
+			VkRect2D shown;
+			shown.offset.x = (int32_t)geometry->shown_x0;
+			shown.offset.y = 0;
+			shown.extent.width = geometry->shown_x1 - geometry->shown_x0;
+			shown.extent.height = height;
+			granite_cb_set_scissor(cb, &shown);
+		}
+
 		if (geometry->in_place)
 			/* (what was bound before the render pass is not in it) */
 			granite_cb_set_vertex_binding(cb, 0, (const granite_buffer_t*)cb->vbo_block.handle,
