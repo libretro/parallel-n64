@@ -327,8 +327,10 @@ void gli_tex_from_bg(struct gli_tex *_tex)
 
 void gli_tex_sampler_get(const struct gli_tex *_tex, int _useLOD, gli_tex_sampler *_s)
 {
+	/* the shader filters by three points where it goes by levels of detail;
+	 * without them it reads the texture as it is */
 	const int bilinear = gDP.otherMode.textureFilter != G_TF_POINT &&
-		config.texture.bilinearMode != BILINEAR_3POINT;
+		(config.texture.bilinearMode != BILINEAR_3POINT || config.generalEmulation.enableLOD == 0);
 	const u8 level = _useLOD ? _tex->max_level : 0;
 	_s->maxLevel = level;
 	if (!_useLOD) {
