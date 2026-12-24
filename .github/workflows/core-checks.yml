@@ -6,6 +6,7 @@
 # core's bounds, exception, input and MusyX checks, parallel-RDP's
 # temporal upscaler geometry and the GLideN64/Glide64 unit tests.
 # check-dd-ipl: a 64DD disk booted through the core with no IPL ROM.
+# check-subsystem-save: a cartridge loaded beside a disk keeps its save.
 # check-savestate-latch: a savestate saved and loaded back with each CPU
 # core. check-savestate-code: cached code across a state loaded back in
 # session and under run-ahead.
@@ -60,6 +61,9 @@ jobs:
 
       - name: 64DD with no IPL ROM
         run: make platform=unix check-dd-ipl
+
+      - name: Cartridge saves in a subsystem
+        run: make platform=unix check-subsystem-save
 
       - name: Savestates with each CPU core
         run: make platform=unix check-savestate-latch

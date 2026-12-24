@@ -52,6 +52,7 @@ new_dynarec_disasm.txt
 /dynarec_long_block_test
 /dynarec_block_check.tmp/
 /savestate_latch_test
+/subsystem_save_test
 /savestate_latch_check.tmp/
 /cpu_fallback_test
 /cpu_fallback_check.tmp/
