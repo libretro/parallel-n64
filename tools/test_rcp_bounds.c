@@ -20,6 +20,7 @@
  *    wrapping at the end of RDRAM;
  *  - a CLR_BROKE/CLR_HALT write while a finished task's SP_INT is still
  *    pending does not run the task again;
+ *  - a sound task that pauses hundreds of times is over within a field;
  *  - VI_V_SYNC keeps ten bits;
  *  - an AI_LEN write with both FIFO slots taken is dropped.
  *
@@ -68,9 +69,12 @@ static uint32_t s_cp0_regs[CP0_REGS_COUNT];
 static int s_keep_events;
 static unsigned int s_ai_int, s_vi_int;
 static int s_ai_int_set, s_vi_int_set;
+static unsigned int s_sp_int_counts;
 void add_interrupt_event(struct cp0* cp0, int type, unsigned int delay)
 {
     (void)cp0;
+    if (type == SP_INT)
+        s_sp_int_counts += delay;
     if (!s_keep_events)
         return;
     if (type == AI_INT) { s_ai_int = s_cp0_regs[CP0_COUNT_REG] + delay; s_ai_int_set = 1; }
@@ -668,6 +672,55 @@ static void test_rsp_task_env(void)
     free(rdram.dram);
 }
 
+/* A sound task that hands the CPU a turn, unfinished, s_pauses times. */
+static struct rsp_core s_paused_sp;
+static unsigned s_pauses;
+static unsigned int rsp_pausing_task(unsigned int cycles)
+{
+    if (s_pauses != 0) {
+        s_pauses--;
+        return cycles;
+    }
+    s_paused_sp.regs[SP_STATUS_REG] |= SP_STATUS_HALT | SP_STATUS_BROKE;
+    s_mi.regs[MI_INTR_REG] |= MI_INTR_SP;
+    return cycles;
+}
+
+static unsigned int rsp_sound_task_counts(unsigned pauses)
+{
+    struct rsp_core* sp = &s_paused_sp;
+
+    s_pauses = pauses;
+    s_sp_int_counts = 0;
+    sp->regs[SP_STATUS_REG] = SP_STATUS_INTR_BREAK;
+    do_SP_Task(sp);
+    while (sp->rsp_task_locked)
+        rsp_interrupt_event(sp);
+    return s_sp_int_counts;
+}
+
+static void test_rsp_task_pauses(void)
+{
+    static struct rdram rdram;
+    static struct ri_controller ri;
+    static struct rdp_core dp;
+    static uint32_t sp_mem[0x2000 / 4];
+    const unsigned int field = 48681812 / 60;
+
+    ri.rdram = &rdram;
+    s_mi.r4300 = &s_r4300;
+    s_paused_sp.mem = sp_mem;
+    s_paused_sp.ri = &ri;
+    s_paused_sp.dp = &dp;
+    s_paused_sp.mi = &s_mi;
+    sp_mem[0xfc0 / 4] = 2;
+    rsp_audio.doRspCycles = rsp_pausing_task;
+
+    CHECK(rsp_sound_task_counts(0) == 4000, "RSP: a sound task that never pauses takes 4000 counts");
+    CHECK(rsp_sound_task_counts(300) < field / 2, "RSP: one that pauses 300 times leaves the picture half a field");
+    s_mi.regs[MI_INTR_REG] = 0;
+}
+
 static void test_is_viewer(void)
 {
     static struct is_viewer isv;
@@ -904,6 +957,7 @@ int main(void)
     test_si_dma();
     test_sp_dma();
     test_rsp_task_env();
+    test_rsp_task_pauses();
     test_is_viewer();
     test_device_writes();
 
