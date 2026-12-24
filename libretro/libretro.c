@@ -2002,7 +2002,12 @@ static void context_destroy(void)
    deinit_gfx_plugin();
 #ifdef HAVE_GLIDEN64
    if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan)
+   {
       gliden64_vulkan_set_interface(NULL);
+      gliden64_d3d11_set_interface(NULL);
+      gliden64_d3d12_set_interface(NULL);
+      gliden64_d3d9_set_interface(NULL);
+   }
 #endif
 }
 #endif
@@ -4843,6 +4848,11 @@ void retro_run (void)
    return;
 
 stopped:
+#if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
+   /* a slice that stopped may still hold it */
+   if (vkr_on_d3d11 || vkr_on_d3d9)
+      gliden64_renderer_end_turn();
+#endif
    frame_latched = false;
    if (!frame_hidden)
       video_cb(NULL, screen_width, screen_height, screen_pitch);
