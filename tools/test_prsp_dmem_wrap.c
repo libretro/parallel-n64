@@ -12,6 +12,9 @@
  * inside the DMEM bank, the skip falls only between rows, and the address
  * and length registers read back where the hardware leaves them.
  *
+ * Another reads and writes past 8 MiB, where there is no RDRAM: the read
+ * gives zeros, and the write leaves RDRAM alone.
+ *
  * On Win64 the case also checks that the JIT entry leaves the full
  * 128 bits of the callee-saved xmm6-xmm15 as it found them.
  *
@@ -210,6 +213,44 @@ static void run_dma_case(void)
           "DMA: both length registers read back skip and 0xff8");
 }
 
+static void run_dma_past_rdram_case(void)
+{
+    uint32_t w = 0;
+    unsigned i;
+    int ok = 1;
+
+    memset(s_sp_mem, 0x5a, 0x1000);
+    memset(s_sp_mem + 0x1000, 0, 0x1000);
+    memset(s_rdram, 0xd1, sizeof(s_rdram));
+
+    /* lui r2,0x0080; ori r3,r0,0x00f; mtc0 r0,c0; mtc0 r2,c1; mtc0 r3,c2;
+     * ori r1,r0,0x100; mtc0 r1,c0; mtc0 r2,c1; mtc0 r3,c3; break */
+    put_word(s_sp_mem + 0x1000, 0x00, (0x0fu << 26) | (2u << 16) | 0x0080u);
+    put_word(s_sp_mem + 0x1000, 0x04, (0x0du << 26) | (3u << 16) | 0x000fu);
+    put_word(s_sp_mem + 0x1000, 0x08, mtc0(0, 0));
+    put_word(s_sp_mem + 0x1000, 0x0c, mtc0(2, 1));
+    put_word(s_sp_mem + 0x1000, 0x10, mtc0(3, 2));
+    put_word(s_sp_mem + 0x1000, 0x14, (0x0du << 26) | (1u << 16) | 0x0100u);
+    put_word(s_sp_mem + 0x1000, 0x18, mtc0(1, 0));
+    put_word(s_sp_mem + 0x1000, 0x1c, mtc0(2, 1));
+    put_word(s_sp_mem + 0x1000, 0x20, mtc0(3, 3));
+    put_word(s_sp_mem + 0x1000, 0x24, 0x0000000du);
+
+    CHECK(run_task() & SP_STATUS_BROKE, "DMA past RDRAM: the task runs to its break");
+    for (i = 0; i < 16; i += 4)
+    {
+        memcpy(&w, s_sp_mem + i, 4);
+        if (w != 0)
+            ok = 0;
+    }
+    CHECK(ok, "DMA past RDRAM: a read gives zeros");
+    for (i = 0; i < sizeof(s_rdram); i++)
+        if (s_rdram[i] != 0xd1)
+            ok = 0;
+    CHECK(ok, "DMA past RDRAM: a write goes nowhere");
+    CHECK(s_regs[2] == 0x800010u, "DMA past RDRAM: the address after the transfer");
+}
+
 int main(void)
 {
     init_plugin();
@@ -221,6 +262,7 @@ int main(void)
     run_case("SFV", 0x09, 0, 0xff8u, 16, 2);
     run_case("STV", 0x0b, 0, 0xff8u, 16, 8);
     run_dma_case();
+    run_dma_past_rdram_case();
 
     if (s_failures) {
         printf("test_prsp_dmem_wrap: %d failure(s)\n", s_failures);

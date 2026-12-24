@@ -40,25 +40,23 @@ int g_rsp_task_consumes_dp;
 #endif
 #include "plugin/plugin.h"
 #include "api/callbacks.h"
+#include "sp_dma_row.h"
 
 /* An RSP DMA into RDRAM can overwrite code the CPU recompiler has already
  * translated, as a PI DMA can.  Only the part of a row inside RDRAM is
  * written. */
 static void sp_dma_invalidate(struct rsp_core* sp, uint32_t start, uint32_t length)
 {
-    uint32_t dram_size = (uint32_t)sp->ri->rdram->dram_size;
-
-    if (start >= dram_size)
+    length = sp_dma_row_inside((uint32_t)sp->ri->rdram->dram_size, start, length);
+    if (length == 0)
         return;
-    if (length > dram_size - start)
-        length = dram_size - start;
     invalidate_r4300_cached_code(sp->mi->r4300, R4300_KSEG0 + start, length);
     invalidate_r4300_cached_code(sp->mi->r4300, R4300_KSEG1 + start, length);
 }
 
 static void do_sp_dma(struct rsp_core* sp, const struct sp_dma* dma)
 {
-    unsigned int i,j;
+    unsigned int j;
 
     unsigned int l = dma->length;
 
@@ -75,21 +73,16 @@ static void do_sp_dma(struct rsp_core* sp, const struct sp_dma* dma)
     unsigned char *spmem = (unsigned char*)sp->mem + bank;
     unsigned char *dram = (unsigned char*)sp->ri->rdram->dram;
 
-    /* past the installed RDRAM reads return 0 and writes go nowhere:
-     * libdragon's IPL3 clears memory with zeros read from there */
-    unsigned int dram_size = (unsigned int)sp->ri->rdram->dram_size;
+    uint32_t dram_size = (uint32_t)sp->ri->rdram->dram_size;
 
     if (dma->dir == SP_DMA_READ)
     {
         for(j=0; j<count; j++) {
             if (j != 0)
                 dramaddr = (dramaddr + skip) & 0xfffff8;
-            for(i=0; i<length; i++) {
-                if (dramaddr < dram_size)
-                    dram[dramaddr^S8] = spmem[(memaddr^S8) & 0xfff];
-                memaddr++;
-                dramaddr++;
-            }
+            sp_dma_row_write(spmem, memaddr, dram, dram_size, dramaddr, length);
+            memaddr += length;
+            dramaddr += length;
             if (dramaddr <= 0x800000)
                 post_framebuffer_write(&sp->dp->fb, dramaddr - length, length);
             sp_dma_invalidate(sp, dramaddr - length, length);
@@ -103,11 +96,9 @@ static void do_sp_dma(struct rsp_core* sp, const struct sp_dma* dma)
             if (dramaddr < 0x800000)
                 pre_framebuffer_read(&sp->dp->fb, dramaddr);
 
-            for(i=0; i<length; i++) {
-                spmem[(memaddr^S8) & 0xfff] = (dramaddr < dram_size) ? dram[dramaddr^S8] : 0;
-                memaddr++;
-                dramaddr++;
-            }
+            sp_dma_row_read(spmem, memaddr, dram, dram_size, dramaddr, length);
+            memaddr += length;
+            dramaddr += length;
         }
     }
 

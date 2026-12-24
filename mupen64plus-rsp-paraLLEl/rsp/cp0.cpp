@@ -1,4 +1,8 @@
 #include "../state.hpp"
+#include "../../mupen64plus-core/src/device/rcp/rsp/sp_dma_row.h"
+
+/* The plugin is not told how much RDRAM is installed: 8 MiB at most */
+#define DMA_DRAM_SIZE 0x800000u
 
 #ifdef PARALLEL_INTEGRATION
 #include "../rsp_1.1.h"
@@ -167,25 +171,17 @@ extern "C"
 		for (i = 0; i < count; i++)
 		{
 			if (i != 0)
-				dram += skip;
-			for (j = 0; j < length; j += 4)
+				dram = (dram + skip) & 0xfffff8;
+			sp_dma_row_read((uint8_t *)(bank ? rsp->imem : rsp->dmem), mem, (const uint8_t *)rsp->rdram,
+			                DMA_DRAM_SIZE, dram, length);
+			if (bank)
 			{
-				uint32_t word = rsp->rdram[(dram & 0x7FFFFC) >> 2];
-				uint32_t off = mem & 0xffc;
-
-				if (bank)
-				{
-					/* invalidate IMEM */
-					unsigned block = off / CODE_BLOCK_SIZE;
-					rsp->dirty_blocks |= (0x3 << block) >> 1;
-					rsp->imem[off >> 2] = word;
-				}
-				else
-					rsp->dmem[off >> 2] = word;
-
-				mem = (mem + 4) & 0xfff;
-				dram += 4;
+				/* invalidate IMEM */
+				for (j = mem / CODE_BLOCK_SIZE; j <= (mem + length - 1) / CODE_BLOCK_SIZE; j++)
+					rsp->dirty_blocks |= (0x3 << (j & (0x1000 / CODE_BLOCK_SIZE - 1))) >> 1;
 			}
+			mem = (mem + length) & 0xfff;
+			dram += length;
 		}
 
 		rsp_dma_finish(rsp, length_reg, bank, mem, dram);
@@ -205,7 +201,7 @@ extern "C"
 		uint32_t bank = *rsp->cp0.cr[CP0_REGISTER_DMA_CACHE] & 0x1000;
 		uint32_t mem = *rsp->cp0.cr[CP0_REGISTER_DMA_CACHE] & 0xff8;
 		uint32_t dram = *rsp->cp0.cr[CP0_REGISTER_DMA_DRAM] & 0xfffff8;
-		unsigned i, j;
+		unsigned i;
 
 #ifdef INTENSE_DEBUG
 		fprintf(stderr, "DMA WRITE: (0x%x <- 0x%x) len %u, count %u, skip %u\n", dram, bank | mem,
@@ -215,14 +211,11 @@ extern "C"
 		for (i = 0; i < count; i++)
 		{
 			if (i != 0)
-				dram += skip;
-			for (j = 0; j < length; j += 4)
-			{
-				uint32_t off = mem & 0xffc;
-				rsp->rdram[(dram & 0x7FFFFC) >> 2] = bank ? rsp->imem[off >> 2] : rsp->dmem[off >> 2];
-				mem = (mem + 4) & 0xfff;
-				dram += 4;
-			}
+				dram = (dram + skip) & 0xfffff8;
+			sp_dma_row_write((const uint8_t *)(bank ? rsp->imem : rsp->dmem), mem, (uint8_t *)rsp->rdram,
+			                 DMA_DRAM_SIZE, dram, length);
+			mem = (mem + length) & 0xfff;
+			dram += length;
 		}
 
 		rsp_dma_finish(rsp, length_reg, bank, mem, dram);

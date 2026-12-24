@@ -1668,6 +1668,11 @@ test_rcp_bounds$(EXE_EXT): tools/test_rcp_bounds.c $(TEST_RCP_BOUNDS_SRCS)
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
 		$^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+TEST_SP_DMA_ROW_SRCS := $(CXD4DIR)/su.c $(wildcard $(CXD4DIR)/vu/*.c)
+test_sp_dma_row$(EXE_EXT): tools/test_sp_dma_row.c $(TEST_SP_DMA_ROW_SRCS) $(CORE_DEVICE_DIR)/rcp/rsp/sp_dma_row.h
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api -I$(LIBRETRO_COMM_DIR)/include \
+		tools/test_sp_dma_row.c $(TEST_SP_DMA_ROW_SRCS) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_memory_map$(EXE_EXT): tools/test_memory_map.c $(CORE_DEVICE_DIR)/device_memory_map.c
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
@@ -2885,6 +2890,7 @@ endif
 
 CORE_CHECKS += test_frame_reentry$(EXE_EXT)
 CORE_CHECKS += test_patch_manager$(EXE_EXT)
+CORE_CHECKS += test_sp_dma_row$(EXE_EXT)
 CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
