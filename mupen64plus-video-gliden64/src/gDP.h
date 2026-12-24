@@ -272,6 +272,9 @@ struct gDPInfo
 	 gDPLoadTileInfo loadInfo[512];
 };
 
+/* The other renderers have a gDP of their own, laid out differently: under
+ * -fcommon the two names would be one object. */
+#define gDP gli_gDP
 extern gDPInfo gDP;
 
 void gli_gDPSetOtherMode( u32 mode0, u32 mode1 );

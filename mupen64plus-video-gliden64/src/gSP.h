@@ -152,6 +152,9 @@ struct gSPInfo
 	u32 textureCoordScale[2];
 };
 
+/* The other renderers have a gSP of their own, laid out differently: under
+ * -fcommon the two names would be one object. */
+#define gSP gli_gSP
 extern gSPInfo gSP;
 
 void gli_gSPLoadUcodeEx( u32 uc_start, u32 uc_dstart, u16 uc_dsize );
