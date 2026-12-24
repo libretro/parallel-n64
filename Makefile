@@ -1514,9 +1514,10 @@ ANGRYLION_CHECKS := angrylion_vemit_test$(EXE_EXT) angrylion_gen_test$(EXE_EXT) 
 tools: $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS)
 
 # Run the angrylion self-tests: the vector emitter, the generated pipeline
-# stage, and the HLE geometry frontend's regression lanes.
+# stage, and the HLE geometry frontend's regression lanes. Built with
+# SANITIZER=address,undefined they also fail on any undefined behaviour.
 check-angrylion: $(ANGRYLION_CHECKS)
-	@set -e; for t in $(ANGRYLION_CHECKS); do echo "== $$t"; ./$$t; done
+	@set -e; for t in $(ANGRYLION_CHECKS); do echo "== $$t"; UBSAN_OPTIONS=halt_on_error=1 ./$$t; done
 
 # Built-in 64DD IPL: boot test disks through the core with no IPL ROM and
 # check the state their boot code finds against the retail IPL's (for a

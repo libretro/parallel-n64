@@ -110,7 +110,7 @@ INLINE static void do_macf(pi16 VD, pi16 VS, pi16 VT)
     for (i = 0; i < N; i++)
         product[i] = VS[i] * VT[i];
     for (i = 0; i < N; i++)
-        addend[i] = (product[i] << 1) & 0x00000000FFFF;
+        addend[i] = (i32)((u32)product[i] << 1) & 0x00000000FFFF;
     for (i = 0; i < N; i++)
         addend[i] = (u16)(VACC_L[i]) + addend[i];
     for (i = 0; i < N; i++)
@@ -138,7 +138,7 @@ INLINE static void do_macu(pi16 VD, pi16 VS, pi16 VT)
     for (i = 0; i < N; i++)
         product[i] = VS[i] * VT[i];
     for (i = 0; i < N; i++)
-        addend[i] = (product[i] << 1) & 0x00000000FFFF;
+        addend[i] = (i32)((u32)product[i] << 1) & 0x00000000FFFF;
     for (i = 0; i < N; i++)
         addend[i] = (u16)(VACC_L[i]) + addend[i];
     for (i = 0; i < N; i++)
@@ -215,7 +215,7 @@ VECTOR_OPERATION VMULF(v16 vs, v16 vt)
     for (i = 0; i < N; i++)
         product[i].W = vs[i] * vt[i];
     for (i = 0; i < N; i++)
-        product[i].W <<= 1; /* special fractional shift value */
+        product[i].W *= 2; /* special fractional shift value */
     for (i = 0; i < N; i++)
         product[i].W += 32768; /* special fractional round value */
     for (i = 0; i < N; i++)
@@ -279,7 +279,7 @@ VECTOR_OPERATION VMULU(v16 vs, v16 vt)
     for (i = 0; i < N; i++)
         product[i].W = vs[i] * vt[i];
     for (i = 0; i < N; i++)
-        product[i].W <<= 1; /* special fractional shift value */
+        product[i].W *= 2; /* special fractional shift value */
     for (i = 0; i < N; i++)
         product[i].W += 32768; /* special fractional round value */
     for (i = 0; i < N; i++)
@@ -307,7 +307,7 @@ VECTOR_OPERATION VMUDL(v16 vs, v16 vt)
     register unsigned int i;
 
     for (i = 0; i < N; i++)
-        product[i].UW = (u16)vs[i] * (u16)vt[i];
+        product[i].UW = (u32)(u16)vs[i] * (u16)vt[i];
     for (i = 0; i < N; i++)
         VACC_L[i] = product[i].UW >> 16; /* product[i].H[HES(0) >> 1] */
     vector_copy(V_result, VACC_L);
@@ -521,7 +521,7 @@ VECTOR_OPERATION VMADL(v16 vs, v16 vt)
     register unsigned int i;
 
     for (i = 0; i < N; i++)
-        product[i].UW = (u16)vs[i] * (u16)vt[i];
+        product[i].UW = (u32)(u16)vs[i] * (u16)vt[i];
     for (i = 0; i < N; i++)
         addend[i].UW = (u16)(product[i].UW >> 16) + (u16)VACC_L[i];
     for (i = 0; i < N; i++)

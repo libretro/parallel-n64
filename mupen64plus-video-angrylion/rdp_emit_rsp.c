@@ -311,7 +311,7 @@ static int32_t acc_clamp_low(RspAcc a)
 static RspAcc p_udl(int32_t a, int32_t b) { return (RspAcc)(((int64_t)U16(a) * (int64_t)U16(b)) >> 16); }
 static RspAcc p_udm(int32_t a, int32_t b) { return (RspAcc)((int64_t)S16(a) * (int64_t)U16(b)); }
 static RspAcc p_udn(int32_t a, int32_t b) { return (RspAcc)((int64_t)U16(a) * (int64_t)S16(b)); }
-static RspAcc p_udh(int32_t a, int32_t b) { return ((RspAcc)((int64_t)S16(a) * (int64_t)S16(b))) << 16; }
+static RspAcc p_udh(int32_t a, int32_t b) { return ((RspAcc)((int64_t)S16(a) * (int64_t)S16(b))) * 65536; }
 
 /* 32-bit (int:frac lane pair) helpers. */
 typedef struct { int32_t i, f; } Rsp32;
@@ -3793,7 +3793,7 @@ int rsp_tri_write(int32_t *ew,
              * biases this high by ~11 ulp, drifting the perspective gradient.
              * Form the quotient directly to match the LLE-emitted value. */
             {
-                int64_t pq = (int64_t)iw[vi] << 15;
+                int64_t pq = (int64_t)iw[vi] * 32768;
                 pq = (max_iw != 0) ? (pq / (int64_t)max_iw) : 0;
                 wnorm[vi].f = (int32_t)(pq & 0xffff);
                 wnorm[vi].i = (int32_t)((pq >> 16) & 0xffff);
@@ -4129,7 +4129,7 @@ int rsp_tri_write(int32_t *ew,
         ew[1] = (int32_t)((((uint32_t)vm->y & 0xffff) << 16)
               | ((uint32_t)vh->y & 0xffff));
         /* XL = M.x << 14 stored as one 32-bit word (int<<16 | frac) */
-        ew[2] = (int32_t)((uint32_t)((int32_t)S16(vm->x) << 14));
+        ew[2] = (int32_t)((uint32_t)(int32_t)S16(vm->x) << 14);
         ew[3] = (int32_t)(((uint32_t)U16(dxldy.i) << 16) | (uint32_t)U16(dxldy.f));
         ew[4] = (int32_t)(((uint32_t)U16(xh.i) << 16) | (uint32_t)U16(xh.f));
         ew[5] = (int32_t)(((uint32_t)U16(dxhdy.i) << 16) | (uint32_t)U16(dxhdy.f));

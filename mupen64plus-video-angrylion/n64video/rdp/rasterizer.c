@@ -1814,15 +1814,17 @@ static void render_fill_row_16(uint32_t wid, uint32_t fb_lo, int count)
             px_hidden[in] = hlo;
             in++; n--;
         }
-        /* 8-pixel (16-byte rdram16 + 8-byte hidden) vector body */
+        /* 8-pixel (16-byte rdram16 + 8-byte hidden) vector body, both at any
+         * even index: a row need not begin on a multiple of 8 */
         while (n >= 8)
         {
 #if defined(AL_SIMD_SSE2)
             _mm_storeu_si128((__m128i*)(px16 + in), vfc);
+            memcpy(px_hidden + in, &hpat, sizeof(hpat));
 #else
             vst1q_u16(px16 + in, vreinterpretq_u16_u32(vfc));
+            vst1_u8(px_hidden + in, vcreate_u8(hpat));
 #endif
-            *(uint64_t*)(px_hidden + in) = hpat;
             in += 8; n -= 8;
         }
         /* scalar tail */

@@ -282,8 +282,8 @@ static int test_frontend(const ClipSet *set)
             g->cx = v.cx; g->cy = v.cy; g->cz = v.cz; g->cw = v.cw;
             g->r = v.r << 16; g->g = v.g << 16; g->b = v.b << 16; g->a = v.a << 16;
             g->sv = (int16_t)v.s; g->tv = (int16_t)v.t;
-            g->scr_x = (int32_t)v.x << 14;
-            g->scr_y = (int32_t)v.y << 14;
+            g->scr_x = (int32_t)v.x * 16384;
+            g->scr_y = (int32_t)v.y * 16384;
             g->scr_z = v.z;
             g->rsp_invw = v.invw;
             g->rsp_ok = 1;

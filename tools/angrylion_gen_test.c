@@ -47,7 +47,7 @@ static void rgba_correct_c(int32_t *rgba, int offx, int offy,
         for (k = 0; k < 4; k++)
         {
             int32_t summand = offx * cd[k] + offy * ddy[k];
-            rgba[k] = ((rgba[k] << 2) + summand) >> 4;
+            rgba[k] = ((rgba[k] * 4) + summand) >> 4;
         }
     }
     for (k = 0; k < 4; k++) rgba[k] = clamp9[rgba[k] & 0x1ff];
@@ -150,7 +150,7 @@ static int test_combiner_eq(void)
         ((void (*)(int32_t*))code)(m);
         for (k = 0; k < 4; k++)
         {
-            int32_t want = (((m[k] - m[4 + k]) * m[8 + k]) + (m[12 + k] << 8) + 0x80) & 0x1ffff;
+            int32_t want = (((m[k] - m[4 + k]) * m[8 + k]) + (m[12 + k] * 256) + 0x80) & 0x1ffff;
             cases++;
             if (m[24 + k] != want)
             {

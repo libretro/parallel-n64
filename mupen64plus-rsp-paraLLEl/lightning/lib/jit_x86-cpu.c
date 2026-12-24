@@ -4881,7 +4881,7 @@ _patch_at(jit_state_t *_jit, jit_word_t instr, jit_word_t label)
     switch (code[0]) {
 	/* movi_p */
 	case 0xb8 ... 0xbf:
-	    *(jit_word_t *)instr = label;
+	    memcpy((void *)instr, &label, sizeof(label));
 	    break;
 	    /* forward pc relative address known to be in range */
 #if CAN_RIP_ADDRESS
@@ -4904,7 +4904,11 @@ _patch_at(jit_state_t *_jit, jit_word_t instr, jit_word_t label)
 #endif
 	    disp = label - (instr + 4);
 	    assert((jit_int32_t)disp == disp);
-	    *(jit_int32_t *)instr = disp;
+	    {
+		/* an instruction's operand is wherever it is */
+		jit_int32_t	disp32 = disp;
+		memcpy((void *)instr, &disp32, sizeof(disp32));
+	    }
 	    break;
 	    /* jccs */
 	case 0x70 ... 0x7f:

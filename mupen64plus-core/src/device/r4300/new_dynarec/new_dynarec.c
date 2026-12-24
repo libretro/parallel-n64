@@ -1927,11 +1927,13 @@ static void remove_hash(u_int vaddr)
 #define UPDATE_COUNT_IN \
   struct r4300_core* r4300 = &g_dev.r4300; \
   struct new_dynarec_hot_state* state = &r4300->new_dynarec_hot_state; \
-  state->cycle_count += count; \
+  /* (it goes past INT_MIN and back where the next event is 2^31 away) */ \
+  state->cycle_count = (int)((u_int)state->cycle_count + (u_int)count); \
   state->pending_exception = 0;
 
 #define UPDATE_COUNT_OUT \
-  state->cycle_count -= !state->pending_exception * count;
+  if (!state->pending_exception) \
+    state->cycle_count = (int)((u_int)state->cycle_count - (u_int)count);
 
 void* SYSCALL_new(void)
 {
@@ -4360,7 +4362,8 @@ static void wb_sx(signed char pre[],signed char entry[],uint64_t dirty,uint64_t 
       //if(pre[hr]==entry[hr]) {
         if((reg=pre[hr])>=0) {
           if((dirty>>hr)&1) {
-            if( ((is32_pre&~is32&~uu)>>reg)&1 ) {
+            // (the upper half of one is not extended)
+            if(reg<64&&(((is32_pre&~is32&~uu)>>reg)&1)) {
               emit_sarimm(hr,31,HOST_TEMPREG);
               emit_storereg(reg|64,HOST_TEMPREG);
             }
