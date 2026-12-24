@@ -191,14 +191,14 @@ uint16_t LBAToPhys(const struct dd_sys_data* sys_data, uint32_t lba)
     uint16_t track = (lba - vzone_lba) >> 1;
 
     //Get the start track from current zone
-    uint16_t track_zone_start = TrackZoneTable[0][pzone];
+    uint16_t track_zone_start = TrackZoneTable[pzone >> 3][pzone & 7];
     if (head != 0)
     {
         //If Head 1, count from the other way around
         track = -track;
         track_zone_start = OUTERCYL_TBL[disk_zone - 1];
     }
-    track += TrackZoneTable[0][pzone];
+    track += TrackZoneTable[pzone >> 3][pzone & 7];
 
     //Get the relative offset to defect tracks for the current zone (if Zone 0, then it's 0)
     uint16_t defect_offset = 0;
