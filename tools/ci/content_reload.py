@@ -6,6 +6,7 @@ import ctypes as C
 from pathlib import Path
 import struct
 import tempfile
+import zipfile
 
 
 class Game(C.Structure):
@@ -51,6 +52,11 @@ def boot_image(marker, disk_ipl=False):
                 break
         assert not remaining
     return bytes(image)
+
+
+def swapped(image, code):
+    count = len(image) // struct.calcsize(code)
+    return struct.pack(f"<{count}{code}", *struct.unpack(f">{count}{code}", image))
 
 
 def disk_image():
@@ -140,6 +146,25 @@ def run(core_path, directory, case, cpu):
         core.retro_unload_game()
         load(second)
         boot(0x5678)
+        # From disk, in each byte order and out of a zip; the image is
+        # normalized where the cartridge is mapped.
+        image = boot_image(0x5678)
+        orders = {
+            "z64": image,
+            "v64": swapped(image, "H"),
+            "n64": swapped(image, "I"),
+        }
+        for ext, data in orders.items():
+            (directory / f"disk.{ext}").write_bytes(data)
+        with zipfile.ZipFile(directory / "disk.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("member.v64", orders["v64"])
+        for name in ("disk.z64", "disk.v64", "disk.n64", "disk.zip"):
+            core.retro_unload_game()
+            load(cart)
+            boot(0x1234)
+            core.retro_unload_game()
+            load(Game(str(directory / name).encode(), None, 0, None))
+            boot(0x5678)
     elif case == "disk":
         load(disk)
         boot(0x9abc)

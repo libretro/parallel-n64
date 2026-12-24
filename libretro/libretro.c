@@ -320,7 +320,8 @@ int astick_sensitivity                    = 100;
 int first_time                            = 1;
 static bool frame_latched                 = false; /* a renderer finished a frame this slice */
 
-static uint8_t* cart_data           = NULL;
+static uint8_t* cart_data           = NULL; /* in the cartridge's own memory, the frontend's, or: */
+static bool     cart_owned          = false; /* malloc'd here */
 static uint32_t cart_size           = 0;
 static uint8_t* disk_data           = NULL;
 static uint32_t disk_size           = 0;
@@ -1089,6 +1090,27 @@ static void close_game_media(void)
    g_dd_disk = NULL;
 }
 
+static void release_cart_data(void)
+{
+   if (cart_owned)
+      free(cart_data);
+   cart_data  = NULL;
+   cart_owned = false;
+}
+
+/* The core's memory is up from the first load on */
+static bool start_core(void)
+{
+   if (!g_mem_base
+         && CoreStartup(FRONTEND_API_VERSION, ".", ".", "Core", n64DebugCallback, 0, 0) != M64ERR_SUCCESS)
+   {
+      if (log_cb)
+         log_cb(RETRO_LOG_ERROR, "mupen64plus: Failed to initialize core\n");
+      return false;
+   }
+   return true;
+}
+
 static bool emu_step_load_data(void)
 {
    const char *dir;
@@ -1099,9 +1121,6 @@ static bool emu_step_load_data(void)
    #else
       slash = '/';
    #endif
-
-   if(CoreStartup(FRONTEND_API_VERSION, ".", ".", "Core", n64DebugCallback, 0, 0) && log_cb)
-       log_cb(RETRO_LOG_ERROR, "mupen64plus: Failed to initialize core\n");
 
    if (cart_data != NULL && cart_size != 0)
    {
@@ -1128,8 +1147,7 @@ static bool emu_step_load_data(void)
       }
 #endif
 
-      free(cart_data);
-      cart_data = NULL;
+      release_cart_data();
 
       if (log_cb)
          log_cb(RETRO_LOG_INFO, "EmuThread: M64CMD_ROM_GET_HEADER\n");
@@ -1218,8 +1236,7 @@ static bool emu_step_load_data(void)
 
 load_fail:
    close_game_media();
-   free(cart_data);
-   cart_data = NULL;
+   release_cart_data();
    free(disk_data);
    disk_data = NULL;
    mupencorestop = 1;
@@ -4138,13 +4155,15 @@ static void format_saved_memory(void)
    format_disk(saved_memory.disk);
 }
 
-/* Reads the content at 'path' into one malloc'd buffer: a zip or 7z is
+/* Reads the content at 'path' into one malloc'd buffer, or a cartridge that
+ * fits into 'lend' (*out is then 'lend'): a zip or 7z is
  * opened where it lies and only the rom is pulled out of it, anything else
  * is read whole through the handle that sniffed it.  When the user picks a
  * rom inside an archive, a block_extract core is handed
  * "archive#member"; that is split only when the whole path does not open,
  * since '#' is legal in a filename. */
-static bool load_content_path(const char* path, uint8_t** out, size_t* out_size)
+static bool load_content_path(const char* path, uint8_t* lend, size_t lend_size,
+      uint8_t** out, size_t* out_size)
 {
    uint8_t     head[8];
    char*       arc_path = NULL;
@@ -4182,16 +4201,19 @@ static bool load_content_path(const char* path, uint8_t** out, size_t* out_size)
    if (kind != A64_ARCHIVE_NONE)
    {
       ret = aleck64_load_archive_file(fp, (uint64_t)size, kind, member,
-            out, out_size) > 0;
+            lend, lend_size, out, out_size) > 0;
       goto done;
    }
 
-   if (!(buf = (uint8_t*)malloc((size_t)size)))
+   if ((size_t)size <= lend_size && got >= 4 && is_cartridge_rom(head))
+      buf = lend;
+   else if (!(buf = (uint8_t*)malloc((size_t)size)))
       goto done;
    memcpy(buf, head, (size_t)got);
    if (got < size && filestream_read(fp, buf + got, size - got) != size - got)
    {
-      free(buf);
+      if (buf != lend)
+         free(buf);
       goto done;
    }
    *out      = buf;
@@ -4426,41 +4448,64 @@ bool retro_load_game(const struct retro_game_info *game)
    {
       uint8_t* rom      = NULL;
       size_t   rom_size = 0;
+      uint8_t* window;
+      bool     owned    = true;
+
+      if (!start_core())
+         return false;
+      window = (uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM);
 
       if (game->data)
       {
          int st = aleck64_load_archive((const uint8_t*)game->data, game->size,
                NULL, &rom, &rom_size);
-         if (st == 0 && (rom = (uint8_t*)malloc(game->size)))
+         /* read from where the frontend has it, until this load returns */
+         if (st == 0)
          {
-            memcpy(rom, game->data, game->size);
+            rom      = (uint8_t*)game->data;
             rom_size = game->size;
+            owned    = false;
          }
       }
       else if (game->path)
-         load_content_path(game->path, &rom, &rom_size);
+      {
+         load_content_path(game->path, window, CART_ROM_MAX_SIZE, &rom, &rom_size);
+         owned = rom != window;
+      }
 
       if (!rom || rom_size < 4 || rom_size > 0xFFFFFFFFu)
       {
          if (log_cb)
             log_cb(RETRO_LOG_ERROR, "Failed to load content: %s\n",
                   game->path ? game->path : "(in memory)");
-         free(rom);
+         if (owned)
+            free(rom);
          return false;
       }
 
       /* an archive member can be a 64DD disk as easily as a cartridge */
       if (is_cartridge_rom(rom))
       {
-         cart_data = rom;
-         cart_size = (uint32_t)rom_size;
+         cart_data  = rom;
+         cart_owned = owned;
+         cart_size  = (uint32_t)rom_size;
       }
       else
       {
          if (disk_data)
          {
-            free(rom);
+            if (owned)
+               free(rom);
             return false;
+         }
+         /* the drive keeps its image */
+         if (!owned)
+         {
+            uint8_t* image = (uint8_t*)malloc(rom_size);
+            if (!image)
+               return false;
+            memcpy(image, rom, rom_size);
+            rom = image;
          }
          disk_data = rom;
          disk_size = (uint32_t)rom_size;

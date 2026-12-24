@@ -128,9 +128,11 @@ int aleck64_load_archive(const uint8_t* data, size_t size, const char* prefer,
 
 /* The same for an archive of 'kind' read in place through 'fp' ('size'
  * bytes long): only the directory or header and the chosen member's bytes
- * are read. */
+ * are read.  A rom that fits the 'lend_size' bytes of 'lend' is put there
+ * where that saves a copy: *out is then 'lend', not to be freed. */
 int aleck64_load_archive_file(struct RFILE* fp, uint64_t size, int kind,
-                              const char* prefer, uint8_t** out, size_t* out_size);
+                              const char* prefer, uint8_t* lend, size_t lend_size,
+                              uint8_t** out, size_t* out_size);
 void aleck64_apply_dips(void);
 /* Recognises an Aleck64 program rom by its header CRCs and switches the board
  * on, for dumps that arrive as one plain rom rather than a MAME set.  Returns

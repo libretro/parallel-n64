@@ -257,6 +257,10 @@ static int pattern_is(const uint8_t* d, size_t size, unsigned seed, const uint8_
 static const uint8_t magic_v64[4] = { 0x37, 0x80, 0x40, 0x12 };
 static const uint8_t magic_z64[4] = { 0x80, 0x37, 0x12, 0x40 };
 
+/* The cartridge's memory, lent to the loader */
+static uint8_t* lend;
+static size_t   lend_size;
+
 /* What the core does with an archive on disk: sniff the head through the
  * handle, then let the loader read the rest in place. */
 static int load_file(const char* path, const uint8_t* data, size_t len,
@@ -279,7 +283,7 @@ static int load_file(const char* path, const uint8_t* data, size_t len,
     assert(got == (int64_t)sizeof(head));
     ret = aleck64_load_archive_file(fp, (uint64_t)filestream_get_size(fp),
                                     aleck64_archive_kind(head, (size_t)got),
-                                    prefer, rom, rom_size);
+                                    prefer, lend, lend_size, rom, rom_size);
     filestream_close(fp);
     filestream_delete(path);
     return ret;
@@ -427,6 +431,33 @@ int main(void)
                      &rom, &rom_size) == 1);
     assert(rom_size == 0x2000 && rom[0] == 0x80 && rom[1] == 0x37);
     free(rom);
+
+    /* and unpacked into the memory lent for it, not where it is too small */
+    lend      = (uint8_t*)malloc(0x2000);
+    lend_size = 0x2000;
+    assert(lend != NULL);
+    assert(load_file("test_aleck64_tmp.bin", z.buf, z.len, NULL, &rom, &rom_size) == 1);
+    assert(rom == lend && rom_size == 0x2000 && rom[0] == 0x80 && rom[1] == 0x37);
+    lend_size = 0x1fff;
+    assert(load_file("test_aleck64_tmp.bin", z.buf, z.len, NULL, &rom, &rom_size) == 1);
+    assert(rom != lend && rom_size == 0x2000);
+    free(rom);
+    free(lend);
+
+    /* a two-chip set too, the gap between the chips cleared */
+    lend_size = 0x1000000 + 0x2000;
+    lend      = (uint8_t*)malloc(lend_size);
+    assert(lend != NULL);
+    memset(lend, 0xa5, lend_size);
+    assert(load_file("test_aleck64_tmp.bin", a64_7z_mame, sizeof(a64_7z_mame), NULL,
+                     &rom, &rom_size) == 1);
+    assert(rom == lend && rom_size == lend_size);
+    assert(pattern_is(rom, 0x2000, 4, magic_v64));
+    assert(pattern_is(rom + 0x1000000, 0x2000, 5, magic_v64));
+    assert(rom[0x2000] == 0 && rom[0xffffff] == 0);
+    free(lend);
+    lend      = NULL;
+    lend_size = 0;
 
     /* 6: unrelated zip -> rejected */
     memset(&z, 0, sizeof(z));

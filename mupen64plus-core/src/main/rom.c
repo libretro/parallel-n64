@@ -99,7 +99,7 @@ static int is_valid_rom(const unsigned char *buffer, unsigned int size)
 
 /* Copies the source block of memory to the destination block of memory while
  * switching the endianness of .v64 and .n64 images to the .z64 format, which
- * is native to the Nintendo 64. The data extraction routines and MD5 hashing
+ * is native to the Nintendo 64. The two may be the same block. The data extraction routines and MD5 hashing
  * function may only act on the .z64 big-endian format.
  *
  * IN: src: The source block of memory. This must be a valid Nintendo 64 ROM
@@ -144,7 +144,8 @@ static void swap_copy_rom(void* dst, const void* src, size_t len, unsigned char*
     }
     else {
         *imagetype = Z64IMAGE;
-        memcpy(dst, src, len);
+        if (dst != src)
+            memcpy(dst, src, len);
     }
 }
 
@@ -166,7 +167,7 @@ m64p_error open_rom(const unsigned char* romimage, unsigned int size)
 
     /* Clear Byte-swapped flag, since ROM is now deleted. */
     g_RomWordsLittleEndian = 0;
-    /* allocate new buffer for ROM and copy into this buffer */
+    /* the image may already be where the cartridge is mapped */
     g_rom_size = size;
     swap_copy_rom((uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM), romimage, size, &imagetype);
     /* ROM is now in N64 native (big endian) byte order */

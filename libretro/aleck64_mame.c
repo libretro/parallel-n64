@@ -246,7 +246,23 @@ static void aleck64_select(const struct a64_game* game)
  * with a rom extension. Returns 1 with the image in *out, -1 when the
  * archive holds nothing loadable. Sets the g_aleck64_* game flags when the
  * archive matched a MAME set. */
+/* The member into @lend where it fits and is no disk's, else a buffer of its
+ * own.  A 7z member is decoded in the archive's buffer and handed over. */
+static uint8_t* a64_arc_take(struct a64_arc* a, uint32_t i, const char* name,
+                             uint8_t* lend, size_t lend_size, size_t* out_size)
+{
+    size_t size = a64_arc_size(a, i);
+
+    if (!lend || !a->zip || size > lend_size || name_ends_with(name, ".ndd"))
+        return a64_arc_extract(a, i, out_size);
+    if (!a64_arc_extract_into(a, i, lend, size))
+        return NULL;
+    *out_size = size;
+    return lend;
+}
+
 static int aleck64_load_arc(struct a64_arc* a, const char* prefer,
+                            uint8_t* lend, size_t lend_size,
                             uint8_t** out, size_t* out_size)
 {
     static const char* const exts[] = { ".z64", ".v64", ".n64", ".ndd", ".bin", ".u1" };
@@ -285,12 +301,18 @@ static int aleck64_load_arc(struct a64_arc* a, const char* prefer,
         if (f < files)
             continue;
 
-        /* calloc: a short first chip leaves a gap below the second */
-        if (!(rom = (uint8_t*)calloc(1, total)))
+        /* a short first chip leaves a gap below the second: cleared */
+        if (lend && total <= lend_size) {
+            rom = lend;
+            if (files == 2 && size[0] < game->files[1].offset)
+                memset(rom + size[0], 0, game->files[1].offset - size[0]);
+        }
+        else if (!(rom = (uint8_t*)calloc(1, total)))
             return -1;
         for (f = 0; f < files; ++f) {
             if (!a64_arc_extract_into(a, found[f], rom + game->files[f].offset, size[f])) {
-                free(rom);
+                if (rom != lend)
+                    free(rom);
                 return -1;
             }
         }
@@ -309,7 +331,7 @@ static int aleck64_load_arc(struct a64_arc* a, const char* prefer,
         for (i = 0; i < a->count; ++i) {
             const char* n = a64_arc_name(a, i, name);
             if (n && string_is_equal_noncase(n, prefer) && a64_arc_size(a, i) >= A64_ROM_MIN) {
-                if ((*out = a64_arc_extract(a, i, out_size)) != NULL)
+                if ((*out = a64_arc_take(a, i, n, lend, lend_size, out_size)) != NULL)
                     return 1;
                 break;
             }
@@ -322,7 +344,7 @@ static int aleck64_load_arc(struct a64_arc* a, const char* prefer,
             continue;
         for (e = 0; e < sizeof(exts) / sizeof(exts[0]); ++e) {
             if (name_ends_with(n, exts[e]))
-                return ((*out = a64_arc_extract(a, i, out_size)) != NULL) ? 1 : -1;
+                return ((*out = a64_arc_take(a, i, n, lend, lend_size, out_size)) != NULL) ? 1 : -1;
         }
     }
 
@@ -491,13 +513,14 @@ int aleck64_load_archive(const uint8_t* data, size_t size, const char* prefer,
         return 0;
     if (!a64_arc_open(&a, kind, data, size, NULL))
         return -1;
-    ret = aleck64_load_arc(&a, prefer, out, out_size);
+    ret = aleck64_load_arc(&a, prefer, NULL, 0, out, out_size);
     a64_arc_close(&a);
     return ret;
 }
 
 int aleck64_load_archive_file(struct RFILE* fp, uint64_t size, int kind,
-                              const char* prefer, uint8_t** out, size_t* out_size)
+                              const char* prefer, uint8_t* lend, size_t lend_size,
+                              uint8_t** out, size_t* out_size)
 {
     struct a64_src src;
     struct a64_arc a;
@@ -508,7 +531,7 @@ int aleck64_load_archive_file(struct RFILE* fp, uint64_t size, int kind,
     src.pos = (pos >= 0) ? (uint64_t)pos : (uint64_t)-1;
     if (!a64_arc_open(&a, kind, NULL, size, &src))
         return -1;
-    ret = aleck64_load_arc(&a, prefer, out, out_size);
+    ret = aleck64_load_arc(&a, prefer, lend, lend_size, out, out_size);
     a64_arc_close(&a);
     return ret;
 }
