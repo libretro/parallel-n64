@@ -65,29 +65,31 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const uint32_t savestate_latest_version = 0x0001000e;  /* 1.14 */
+static const uint32_t savestate_latest_version = 0x0001000f;  /* 1.15 */
 
 enum {
    SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
    SAVESTATE_CLOCK_SIZE = 20,
    SAVESTATE_RSP_REGS_SIZE = (32 + 2) * 4 + (32 * 8 + 3 * 8 + 7) * 2,
    SAVESTATE_RDP_SIZE = RDP_STATE_WORDS * 4,
+   SAVESTATE_DD_SIZE = 4 * DD_ASIC_REGS_COUNT + 0x100 + 11,
    SAVESTATE_LUTS_SIZE = 2 * 0x100000 * 4,
    SAVESTATE_TLB_RUNS_SIZE = 4 + TLB_RUNS * 16,
    /* what a state is larger than its contents, for later versions: these
     * take what they add from here, and the size stays */
-   SAVESTATE_RESERVE = 0x10000 - HLE_STATE_SIZE - SAVESTATE_RDP_SIZE
+   SAVESTATE_RESERVE = 0x10000 - HLE_STATE_SIZE - SAVESTATE_RDP_SIZE - SAVESTATE_DD_SIZE
 };
 
 static size_t savestates_m64p_payload_size(uint32_t version)
 {
    /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
     * noise phase, COP0/COP2 latches, calendar, RSP registers, the HLE
-    * plugin's tasks and the RDP. */
+    * plugin's tasks, the RDP and the 64DD drive. */
    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
       + (version >= 0x0001000b ? SAVESTATE_RSP_REGS_SIZE : 0)
       + (version >= 0x0001000d ? HLE_STATE_SIZE : 0)
       + (version >= 0x0001000e ? SAVESTATE_RDP_SIZE : 0)
+      + (version >= 0x0001000f ? SAVESTATE_DD_SIZE : 0)
       - (version >= 0x0001000c ? SAVESTATE_LUTS_SIZE - SAVESTATE_TLB_RUNS_SIZE : 0)
       + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
       + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
@@ -725,6 +727,20 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
 #endif
    }
 
+   /* The 64DD drive (since 1.15); its events are in the queue. An older
+    * state has none, and the drive stays as it is. */
+   if (version >= 0x0001000f) {
+      struct dd_controller* dd = &g_dev.dd;
+      COPYARRAY(dd->regs, curr, uint32_t, DD_ASIC_REGS_COUNT);
+      COPYARRAY(dd->ds_buf, curr, uint8_t, sizeof(dd->ds_buf));
+      dd->disk_type     = GETDATA(curr, uint8_t);
+      dd->timer_standby = GETDATA(curr, int16_t);
+      dd->timer_sleep   = GETDATA(curr, int16_t);
+      dd->bm_write      = GETDATA(curr, uint8_t);
+      dd->bm_reset_held = GETDATA(curr, uint8_t);
+      dd->bm_zone       = GETDATA(curr, uint32_t);
+   }
+
    if (version >= 0x00010001
          && (g_clock_libretro.active ? saved_calendar_active : RollbackRtcOnLoadState))
       g_dev.cart.af_rtc.control = saved_af_rtc_control;
@@ -1160,6 +1176,20 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       memset(&rdp, 0, sizeof(rdp));
 #endif
       PUTARRAY(&rdp, curr, uint32_t, RDP_STATE_WORDS);
+   }
+
+   /* The 64DD drive (since 1.15), zeros where there is none. The C2 buffer
+    * only ever holds zeros, and nothing writes the sequencer's RAM. */
+   {
+      const struct dd_controller* dd = &g_dev.dd;
+      PUTARRAY(dd->regs, curr, uint32_t, DD_ASIC_REGS_COUNT);
+      PUTARRAY(dd->ds_buf, curr, uint8_t, sizeof(dd->ds_buf));
+      PUTDATA(curr, uint8_t, dd->disk_type);
+      PUTDATA(curr, int16_t, dd->timer_standby);
+      PUTDATA(curr, int16_t, dd->timer_sleep);
+      PUTDATA(curr, uint8_t, dd->bm_write);
+      PUTDATA(curr, uint8_t, dd->bm_reset_held);
+      PUTDATA(curr, uint32_t, dd->bm_zone);
    }
 
    /* The same machine is the same state, to its last byte */
