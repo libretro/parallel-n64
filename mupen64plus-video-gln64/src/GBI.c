@@ -189,6 +189,7 @@ void GBI_Destroy(void)
 
       GBI.numMicrocodes--;
    }
+   GBI.current = NULL;
 }
 
 static INLINE bool _isDigit(char _c)

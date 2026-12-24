@@ -12,6 +12,7 @@
 #include "Debug.h"
 #include "OpenGL.h"
 #include "N64.h"
+#include "GBI.h"
 #include "RSP.h"
 #include "RDP.h"
 #include "VI.h"
@@ -60,6 +61,7 @@ void gln64RomClosed (void)
 {
     StopGL();
     gln64_vk_close();
+    GBI_Destroy();
 }
 
 int gln64RomOpen (void)
@@ -184,5 +186,6 @@ void gles2n64_reset(void)
 {
    StopGL();
    StartGL();
+   GBI_Destroy();
    RSP_Init();
 }

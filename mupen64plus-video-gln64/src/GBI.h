@@ -745,6 +745,7 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
 extern uint32_t last_good_ucode;
 void GBI_Init(void);
 void GBI_Destroy(void);
+void GBI_Destroy(void);
 
 // Allows easier setting of GBI commands
 #define GBI_SetGBI( command, value, function ) \
