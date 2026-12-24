@@ -1523,7 +1523,14 @@ check-dd-ipl: $(TARGET) lrhost$(EXE_EXT) dd_ipl_hle_test$(EXE_EXT)
 			parallel-n64-gfxplugin=angrylion parallel-n64-rspplugin=hle \
 			parallel-n64-cpucore=pure_interpreter > /dev/null ); \
 		./dd_ipl_hle_test$(EXE_EXT) check $(DD_IPL_CHECK_DIR)/ram_$$n.bin $$n; \
-	done; rm -rf $(DD_IPL_CHECK_DIR)
+	done; \
+	echo "== American disk"; \
+	./dd_ipl_hle_test$(EXE_EXT) disk $(DD_IPL_CHECK_DIR)/disk_us.ndd 8 us; \
+	( cd $(DD_IPL_CHECK_DIR) && LRHOST_RAMDUMP=ram_us.bin ../lrhost$(EXE_EXT) ../$(TARGET) disk_us.ndd 4 \
+		parallel-n64-gfxplugin=angrylion parallel-n64-rspplugin=hle \
+		parallel-n64-cpucore=pure_interpreter > /dev/null ); \
+	./dd_ipl_hle_test$(EXE_EXT) check $(DD_IPL_CHECK_DIR)/ram_us.bin us; \
+	rm -rf $(DD_IPL_CHECK_DIR)
 
 # A straight-line block longer than ari64's instruction buffer, booted
 # through the core with each CPU core. Built with SANITIZER=address,undefined
