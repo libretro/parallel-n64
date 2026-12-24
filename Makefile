@@ -2777,6 +2777,13 @@ SM3_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VID
 test_sm3_shaders$(EXE_EXT): tools/test_sm3_shaders.c tools/spv_run.h $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(filter .exe,$(EXE_EXT)),-ld3d9) -lm
 
+# And as the Switch's machine code (spv_maxwell.c), the same way
+MAXWELL_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_maxwell.c \
+	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
+test_maxwell_shaders$(EXE_EXT): tools/test_maxwell_shaders.c tools/spv_run.h tools/maxwell_run.h $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC)
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext \
+		-Itools/deko3d $(COMMAND_RING_TEST_INC) -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
+
 # parallel-RDP's compute shaders as D3D12 DXIL (spvg_dxil.c), each through
 # the checker DX_CHECK_DXIL names
 test_rdp_dxil$(EXE_EXT): tools/test_rdp_dxil.c $(RDP_DXIL_SRC)
