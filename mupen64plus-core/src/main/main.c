@@ -442,6 +442,40 @@ no_dd:
     dd_ipl_hle_set_enabled(1);
 }
 
+/* Puts what the drive can write of @filename into @disk: its RAM area, so
+ * that the rest is the disk loaded. A MAME dump has that area in pieces and
+ * takes the whole save.
+ * Returns -1 where it is not a save of this disk, else whether the file is
+ * whole and only needs what changes. */
+static int load_dd_save(const struct dd_image* disk, const char* filename)
+{
+    const int mame = disk->format == DISK_FORMAT_MAME;
+    const size_t start = mame ? 0 : disk->offset_ram;
+    const int64_t size = mame ? disk->size : disk->size_ram;
+    uint8_t region[4];
+    int64_t saved;
+    int ret = -1;
+    RFILE* f = filestream_open(filename, RETRO_VFS_FILE_ACCESS_READ,
+                               RETRO_VFS_FILE_ACCESS_HINT_NONE);
+    if (f == NULL)
+        return 0;
+
+    saved = filestream_get_size(f);
+    if (saved == 0
+     || (filestream_read(f, region, sizeof(region)) == sizeof(region)
+      && memcmp(region, disk->data, sizeof(region)) == 0))
+    {
+        /* cut short as it was first written: there was nothing before it */
+        if (saved < (int64_t)disk->size)
+            ret = 0;
+        else if (filestream_seek(f, start, RETRO_VFS_SEEK_POSITION_START) >= 0
+              && filestream_read(f, disk->data + start, size) == size)
+            ret = 1;
+    }
+    filestream_close(f);
+    return ret;
+}
+
 extern char* retro_dd_path_img;
 extern char* retro_dd_path_rom;
 static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_interface** dd_idisk)
@@ -449,6 +483,7 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
     /* the name the saves go by; no file of that name is needed */
     const char* dd_disk_filename = retro_dd_path_img;
     struct dd_image image;
+    int saved = 0;
 
     /* handle the no disk case */
     if (dd_disk_filename == NULL || g_dd_image.data == NULL)
@@ -478,23 +513,15 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
         save_format = -1;
     }
 
-    /* A *.{nd,d6}r save stands in for the whole disk (if SaveDiskFormat == 0) */
-    if (save_format == 0 && open_rom_file_storage(fstorage, save_filename) == file_ok)
-    {
-        image.size = fstorage->size;
-        image.data = scan_and_expand_disk_format(fstorage->data, &image.size, &image.format, &image.development,
-                &image.offset_sys, &image.offset_id, &image.offset_ram, &image.size_ram);
-        if (image.data == NULL) {
-            DebugMessage(M64MSG_ERROR, "Wrong disk format");
-            goto wrong_disk_format;
-        }
-        free(g_dd_image.data);
+    if (save_format == 0)
+        saved = load_dd_save(&g_dd_image, save_filename);
+    if (saved < 0) {
+        DebugMessage(M64MSG_ERROR, "Not a save of this disk: %s.", save_filename);
+        goto wrong_save;
     }
-    else
-    {
-        /* the disk loaded: the drive's from here on */
-        image = g_dd_image;
-    }
+
+    /* the disk loaded: the drive's from here on */
+    image = g_dd_image;
     g_dd_image.data = NULL;
 
     /* Force fstorage to point to save_filename, to redirect all writes to save file.
@@ -520,7 +547,7 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
         fstorage_save->filename = save_filename;
         fstorage_save->data = fstorage->data;
         fstorage_save->size = fstorage->size;
-        fstorage_save->first_access = 1;
+        fstorage_save->first_access = !saved;
         break;
     case 1: /* RAM only */
         *dd_idisk = &g_istorage_disk_ram_only;
@@ -576,9 +603,8 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
 
     return 1;
 
-wrong_disk_format:
-    /* save_filename goes with fstorage */
-    close_file_storage(fstorage);
+wrong_save:
+    free((void*)save_filename);
     free(fstorage);
     free(fstorage_save);
 no_disk:

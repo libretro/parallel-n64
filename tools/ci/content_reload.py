@@ -69,6 +69,88 @@ def disk_image():
     return bytes(image)
 
 
+DISK_BLOCK = 232 * 85  # A block of the outermost zone.
+DISK_LOAD = 0x10000    # Where the IPL loads the boot blocks.
+DISK_PROGRAM = (
+    # Read a counter off the first sector of the RAM area, step it, write it.
+    0x3c10a000,             # lui s0, 0xa000 (uncached RDRAM)
+    0x3c11a500,             # lui s1, 0xa500 (drive registers)
+    0x3c12a460,             # lui s2, 0xa460 (PI registers)
+    0x3c08a60a,             # lui t0, 0xa60a (drive ROM)
+    0x8d08ff00,             # lw t0, -0x100(t0): the region mark
+    0xae082408,             # sw t0, 0x2408(s0)
+    0x3c09006f,             # lui t1, 111
+    0xae290528,             # sw t1, 0x528(s1): bytes a sector, less one
+    0x3c095900,             # lui t1, 89 << 8
+    0xae290530,             # sw t1, 0x530(s1): sectors a block, C2 included
+    0x3c080001, 0x35080001,  # t0 = 0x00010001: seek to read
+    0x3c0ac000,             # lui t2, 0xc000: start, read
+    0x0411000e,             # bal block
+    0x240b000c,             # li t3, 0x0c: PI_WR_LEN, to RDRAM
+    0x8e082600,             # lw t0, 0x2600(s0)
+    0xae082404,             # sw t0, 0x2404(s0)
+    0x25080001,             # addiu t0, t0, 1
+    0xae082600,             # sw t0, 0x2600(s0)
+    0x3c080002, 0x35080001,  # t0 = 0x00020001: seek to write
+    0x3c0a8000,             # lui t2, 0x8000: start, write
+    0x04110005,             # bal block
+    0x240b0008,             # li t3, 0x08: PI_RD_LEN, to the drive
+    0x34089abc,             # ori t0, zero, 0x9abc
+    0xae082400,             # sw t0, 0x2400(s0): done
+    0x1000ffff, 0,          # spin
+    # block: move one through RDRAM 0x2600, keeping the first sector read
+    0x3c09148a,             # lui t1, 0x148a: head 1, track 0x48a
+    0xae290500,             # sw t1, 0x500(s1)
+    0xae280508,             # sw t0, 0x508(s1): seek
+    0x8e290508,             # lw t1, 0x508(s1)
+    0x3c0c0080,             # lui t4, 0x80
+    0x012c6024,             # and t4, t1, t4
+    0x1580fffc,             # bnez t4, -4: busy
+    0x3c090100,             # lui t1, 0x100
+    0xae290510,             # sw t1, 0x510(s1): acknowledge the seek
+    0xae2a0510,             # sw t2, 0x510(s1): start at block 0
+    0x240d0001,             # li t5, 1
+    0x8e290510,             # lw t1, 0x510(s1): sign bit set while it runs
+    0x8e2c0508,             # lw t4, 0x508(s1): acknowledges the sector
+    0x000c7682,             # srl t6, t4, 26
+    0x31ce0011,             # andi t6, t6, 0x11: a sector done, data wanted
+    0x240f0011,             # li t7, 0x11
+    0x15cf000f, 0,          # bne t6, t7, +15
+    0x11a0000d,             # beqz t5, +13
+    0x240e2600,             # li t6, 0x2600
+    0xae4e0000,             # sw t6, 0(s2): PI_DRAM_ADDR
+    0x3c0e0500, 0x35ce0400,  # t6 = 0x05000400, the sector buffer
+    0xae4e0004,             # sw t6, 4(s2): PI_CART_ADDR
+    0x024b7821,             # addu t7, s2, t3
+    0x240e006f,             # li t6, 111
+    0xadee0000,             # sw t6, 0(t7)
+    0x8e4e0010,             # lw t6, 0x10(s2)
+    0x31ce0003,             # andi t6, t6, 3
+    0x15c0fffd,             # bnez t6, -3: PI busy
+    0x396e000c,             # xori t6, t3, 0x0c
+    0x000e682b,             # sltu t5, zero, t6: keep moving when writing
+    0x0520ffea, 0,          # bltz t1, -22
+    0x03e00008, 0,          # jr ra
+)
+
+
+def counter_disk(version):
+    """A disk running DISK_PROGRAM, told apart by a word of its last boot
+    block, past what names the save."""
+    system = bytearray(232)
+    system[:4] = b"\xe8\x48\xd3\x16"
+    system[4:6] = b"\x10\x15"  # Type 5.
+    struct.pack_into(">H", system, 6, 5)  # Boot blocks.
+    struct.pack_into(">I", system, 28, 0x80000000 | DISK_LOAD)
+    struct.pack_into(">3H", system, 224, 4, 0xff8, 0xffb)  # ROM end, RAM area.
+    image = bytearray(0x200 + 5 * DISK_BLOCK + 4 * 112 * 85)
+    image[:232] = system
+    boot = 0x200
+    struct.pack_into(f">{len(DISK_PROGRAM)}I", image, boot, *DISK_PROGRAM)
+    struct.pack_into(">I", image, boot + 4 * DISK_BLOCK, version)
+    return bytes(image)
+
+
 def disk_save_name(image):
     """The save's name: FNV-1a of the image's head and its length."""
     value = 1469598103934665603
@@ -144,6 +226,27 @@ def run(core_path, directory, case, cpu):
         header = C.c_uint32.from_address(ram + 0x2404).value
         expected = 0 if marker == 0x9abc else 0x80371240
         assert header == expected, f"cartridge bus: {header:#010x}, expected {expected:#010x}"
+
+    def play(frames=120):
+        """Runs DISK_PROGRAM: the disk's version, the counter it read and
+        the drive's region mark; None where it does not finish."""
+        for _ in range(frames):
+            core.retro_run()
+            ram = core.retro_get_memory_data(2)
+            if ram and C.c_uint32.from_address(ram + 0x2400).value == 0x9abc:
+                C.c_uint32.from_address(ram + 0x2400).value = 0
+                return tuple(C.c_uint32.from_address(ram + address).value for address in
+                             (DISK_LOAD + 4 * DISK_BLOCK, 0x2404, 0x2408))
+        return None
+
+    def session(image):
+        load(game(b"counter.ndd", image))
+        result = play()
+        core.retro_unload_game()
+        return result
+
+    if case == "save":
+        (directory / "64DD_IPL.bin").unlink()  # The built-in one boots this.
 
     cart = game(b"first.z64", boot_image(0x1234))
     second = game(b"second.z64", boot_image(0x5678))
@@ -239,6 +342,27 @@ def run(core_path, directory, case, cpu):
         assert not core.retro_serialize(state, len(state)), "state saved before first run"
         boot(0x1234)
         assert core.retro_unserialize(state, len(state))
+    elif case == "save":
+        first, update = counter_disk(1), counter_disk(2)
+        save = directory / disk_save_name(first)
+        assert disk_save_name(update) == save.name
+        assert session(first) == (1, 0, 0)
+        whole = save.stat().st_size
+        result = session(update)
+        assert result == (2, 1, 0), f"an updated disk with a save: {result}"
+        # A save that is there gets what the drive writes and no more.
+        mark = 0x200 + 4 * DISK_BLOCK + 4
+        with save.open("r+b") as file:
+            file.seek(mark)
+            file.write(b"kept")
+        assert session(first) == (1, 2, 0)
+        assert save.read_bytes()[mark:mark + 4] == b"kept", "save rewritten whole"
+        for size in (whole // 2, 0):
+            with save.open("r+b") as file:
+                file.truncate(size)
+            result = session(first)
+            assert result == (1, 0, 0), f"a save cut to {size} bytes: {result}"
+            assert save.stat().st_size == whole
     elif case == "deinit":
         load(cart)
         boot(0x1234)
@@ -270,7 +394,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--core", type=Path, required=True)
     parser.add_argument("--cpu", default="cached_interpreter")
-    parser.add_argument("case", choices=("cart", "disk", "combo", "failure", "state", "deinit"))
+    parser.add_argument("case", choices=("cart", "disk", "combo", "failure", "state", "save",
+                                         "deinit"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="parallel-n64-reload-") as temp:
         directory = Path(temp)

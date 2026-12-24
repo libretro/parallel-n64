@@ -1043,8 +1043,8 @@ bool is_cartridge_rom(const uint8_t* data)
 }
 
 
-/* The core names a disk's save after this, ".disk_save" appended, and
- * prefers that save over the disk: each disk has a name of its own. */
+/* The core names a disk's save after this, ".disk_save" appended: each disk
+ * has a name of its own. */
 static void dd_save_name(char* out, size_t out_len, const char* dir,
       char slash, const uint8_t* image, size_t image_size)
 {
