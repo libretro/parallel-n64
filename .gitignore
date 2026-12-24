@@ -42,6 +42,7 @@ new_dynarec_disasm.txt
 /test_gb_cart_banks
 /test_gb_cart_clock
 /test_gb_save_batch
+/test_hle_state
 /test_dynarec_cache_pages
 /test_frame_reentry
 /test_patch_manager
@@ -55,6 +56,9 @@ new_dynarec_disasm.txt
 /subsystem_save_test
 /savestate_latch_check.tmp/
 /cpu_fallback_test
+/angrylion_vi_workers_test
+/angrylion_rsp_accumulator_test
+/angrylion_rsp_accumulator_c_test
 /cpu_fallback_check.tmp/
 
 /parallel_n64_libretro_libounce.nro

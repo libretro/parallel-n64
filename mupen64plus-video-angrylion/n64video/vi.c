@@ -215,7 +215,7 @@ static void vi_process_full_parallel(uint32_t worker_id)
 
     vi_fetch_filter_func vi_fetch_filter_ptr = ctrl.type & 1 ? vi_fetch_filter32 : vi_fetch_filter16;
 
-    uint32_t pixels = 0, nextpixels = 0, fetchbugstate = 0;
+    uint32_t pixels = 0, nextpixels = 0, fetchbugstate;
 
     int32_t xfrac = 0, yfrac = 0;
     int32_t line_x = 0, next_line_x = 0, prev_line_x = 0, far_line_x = 0;
@@ -255,10 +255,12 @@ static void vi_process_full_parallel(uint32_t worker_id)
         pixels = vi_width_low * prevy;
         nextpixels = vi_width_low + pixels;
 
+        /* 1 on the row after one that ends on the line it started on: told
+         * from the row itself, the one before may be another worker's */
         if (prevy == (nexty >> 10)) {
             fetchbugstate = 2;
         } else {
-            fetchbugstate >>= 1;
+            fetchbugstate = y > 0 && ((curry - y_add) >> 10) == prevy;
         }
 
         if (hres > 0 && !(ctrl.type & 1)) {
@@ -1064,6 +1066,8 @@ void n64video_update_screen(void)
      * ready to present yet -- skip this update rather than crash. */
     if (vi_reg_ptr == NULL)
         return;
+
+    n64video_finish();
 
     al_cap_vi++;
     al_capture_vi();

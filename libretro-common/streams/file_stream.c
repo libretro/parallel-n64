@@ -20,6 +20,8 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+#include <retro_posix_source.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,12 +42,16 @@
 #include <compat/strl.h>
 #include <string/stdstring.h>
 
+#include <retro_inline.h>
 #include <retro_miscellaneous.h>
 #include <file/file_path.h>
 #include <streams/file_stream.h>
 #define VFS_FRONTEND
 #include <vfs/vfs_implementation.h>
 #include <string/rstrtod.h>
+#ifdef HAVE_ZIP_ASSETS
+#include <file/archive_mount.h>
+#endif
 
 #if defined(VFS_DESCRIPTOR_READ_ALIGN)
 #include <malloc.h>
@@ -54,7 +60,7 @@
 #define VFS_ERROR_RETURN_VALUE -1
 
 /* Size of the per-handle sequential lookahead buffer filled by
- * filestream_gets()/filestream_getc().  Large enough that the
+ * gets/getc/getline.  Large enough that the
  * per-call cost of crossing the VFS interface (which for a core
  * running under a frontend-supplied VFS is an indirect call across
  * the libretro ABI) amortizes to nothing, small enough to be an
@@ -137,8 +143,10 @@ struct RFILE
     * seek, since the latch re-arms on the first failure and not per
     * byte; never clearing costs per-byte reads without bound. */
    bool rbuf_no_tell;
-   /* Sequential read lookahead.  Only filestream_rbuf_fill() ever
-    * puts bytes here, and only filestream_gets()/filestream_getc()
+   /* A zero read ended the current span. Reset on every new fill. */
+   bool rbuf_at_end;
+   bool scan_growth_failed;
+   /* Sequential read lookahead. Only gets/getc/getline/scanf
     * trigger a fill; every other operation on the handle either
     * serves from it (read, tell) or discards it (seek, write,
     * truncate, flush) so the logical stream position stays exact.
@@ -160,7 +168,7 @@ struct RFILE
    size_t rbuf_len;
    size_t rbuf_pos;
    int64_t rbuf_file_off;
-   /* filestream_vprintf()'s, grown to the longest line printed */
+   /* Scratch shared by formatted reads and writes */
    char *pbuf;
    size_t pbuf_cap;
    /* C89 7.9.5.3: on an update stream, output followed by input (or
@@ -180,8 +188,7 @@ static int64_t filestream_raw_read(RFILE *stream, void *s, int64_t len);
 static int64_t filestream_raw_seek(RFILE *stream,
       int64_t offset, int seek_position);
 static int64_t filestream_raw_tell(RFILE *stream);
-static void filestream_rbuf_discard(RFILE *stream);
-static int filestream_rbuf_fill(RFILE *stream);
+static INLINE bool filestream_rbuf_discard(RFILE *stream, bool writing);
 
 static retro_vfs_get_path_t filestream_get_path_cb = NULL;
 static retro_vfs_open_t filestream_open_cb         = NULL;
@@ -206,6 +213,7 @@ static retro_vfs_write_at_t filestream_write_at_cb = NULL;
 /* VFS API v7. NULL where a frontend before it owns the files: each
  * wrapper then answers "can't be told" rather than run the local _impl
  * behind the frontend's back. */
+static filestream_mapped_ptr_cb_t filestream_mapped_ptr_cb;
 static retro_vfs_view_t           filestream_view_cb           = NULL;
 static retro_vfs_map_t            filestream_map_cb            = NULL;
 static retro_vfs_identity_t       filestream_identity_cb       = NULL;
@@ -300,39 +308,35 @@ void filestream_vfs_init(const struct retro_vfs_interface_info* vfs_info)
    }
 }
 
-/* Callback wrappers */
-bool filestream_exists(const char *path)
+static INLINE int64_t filestream_backend_size(struct retro_vfs_file_handle *handle)
 {
-   RFILE *dummy           = NULL;
-
-   if (!path || !*path)
-      return false;
-   if (!(dummy = filestream_open(path,
-         RETRO_VFS_FILE_ACCESS_READ,
-         RETRO_VFS_FILE_ACCESS_HINT_NONE)))
-      return false;
-
-   filestream_close(dummy);
-
-   dummy = NULL;
-   return true;
+   if (filestream_size_cb)
+      return filestream_size_cb(handle);
+   return retro_vfs_file_size_impl((libretro_vfs_implementation_file*)handle);
 }
 
 int64_t filestream_get_size(RFILE *stream)
 {
-   int64_t output;
-
-   if (filestream_size_cb)
-      output = filestream_size_cb(stream->hfile);
-   else
-      output = retro_vfs_file_size_impl(
-            (libretro_vfs_implementation_file*)stream->hfile);
+   int64_t output = filestream_backend_size(stream->hfile);
 
    if (output == VFS_ERROR_RETURN_VALUE)
       stream->err_flag = true;
 
    return output;
 }
+
+#ifdef HAVE_ZIP_ASSETS
+bool filestream_archive_only_dir(const char *dir)
+{
+#ifdef HAVE_ASSET_MOUNTS
+   return !filestream_open_cb && dir && *dir && !strstr(dir, "://")
+         && file_archive_only_dir(dir);
+#else
+   (void)dir;
+   return false;
+#endif
+}
+#endif
 
 int64_t filestream_get_sparse_granularity(RFILE *stream)
 {
@@ -370,11 +374,14 @@ int64_t filestream_truncate(RFILE *stream, int64_t length)
 
    /* The lookahead may hold bytes past the new length; drop it and
     * restore the underlying position first. */
-   if (stream)
-      filestream_rbuf_discard(stream);
+   if (!stream || !filestream_rbuf_discard(stream, false))
+      return -1;
 
    if (filestream_truncate_cb)
       output = filestream_truncate_cb(stream->hfile, length);
+   else if (filestream_open_cb)
+      /* A frontend handle need not be a native file. */
+      output = VFS_ERROR_RETURN_VALUE;
    else
       output = retro_vfs_file_truncate_impl(
             (libretro_vfs_implementation_file*)stream->hfile, length);
@@ -390,24 +397,25 @@ int64_t filestream_truncate(RFILE *stream, int64_t length)
  * the logical position again.  Must run before anything that hands the
  * underlying position to the VFS directly (write, truncate, flush).
  *
- * If the rewind itself fails the handle is one that cannot seek, in
- * which case interleaving buffered reads with writes was never going
- * to be coherent on it; err_flag is set by the failed raw seek. */
-static void filestream_rbuf_discard(RFILE *stream)
+ * Keep the unread bytes on failure so a retry still targets the
+ * logical position. The raw seek sets err_flag. */
+static INLINE bool filestream_rbuf_discard(RFILE *stream, bool writing)
 {
-   if (stream->rbuf_len != 0)
+   bool transition = writing && stream->last_io == FILESTREAM_LAST_IO_READ;
+   if (stream->rbuf_len || transition)
    {
-      size_t unconsumed = stream->rbuf_len - stream->rbuf_pos;
-      if (unconsumed != 0)
-         filestream_raw_seek(stream, -(int64_t)unconsumed,
-               RETRO_VFS_SEEK_POSITION_CURRENT);
-      stream->rbuf_pos = 0;
-      stream->rbuf_len = 0;
+      size_t unread = stream->rbuf_len - stream->rbuf_pos;
+      if ((unread || transition) && filestream_raw_seek(stream,
+               -(int64_t)unread, RETRO_VFS_SEEK_POSITION_CURRENT)
+            == VFS_ERROR_RETURN_VALUE)
+         return false;
+      stream->rbuf_pos = stream->rbuf_len = 0;
    }
+   return true;
 }
 
 /* Refill the lookahead from the current underlying position.
- * Returns 1 with at least one byte buffered, 0 at end of file or on a
+ * Returns 1 with at least one byte read, 0 at end of file or on a
  * read error (the raw read has set err_flag for the latter, matching
  * what the old one-byte filestream_read() did), or -1 when no buffer
  * could be allocated or the handle cannot report a position - in both
@@ -417,14 +425,13 @@ static void filestream_rbuf_discard(RFILE *stream)
  *
  * The two -1 arms are not interchangeable; see rbuf_no_tell in struct
  * RFILE for why one of them is remembered and the other is not. */
-static int filestream_rbuf_fill(RFILE *stream)
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+__attribute__((noinline))
+#endif
+static int filestream_rbuf_refill(RFILE *stream, bool consume_first)
 {
    int64_t off;
    int64_t got;
-
-   /* Asked once, answered for the life of the handle. */
-   if (stream->rbuf_no_tell)
-      return -1;
 
    if (!stream->rbuf)
    {
@@ -433,11 +440,9 @@ static int filestream_rbuf_fill(RFILE *stream)
       /* Step down rather than give up: 16 KiB, then 4, then 1.  A
        * handle that gets the smallest is still a buffered handle.
        * Runs only after the allocator has refused the nominal size,
-       * which is unchanged.  Whatever is granted is kept for the life
-       * of the handle - there is no path back up to 16 KiB once a
-       * smaller buffer exists, and none is worth the bookkeeping when
-       * the worst case is still a thousandth of the VFS traffic the
-       * byte path would cost.  The cap != 0 term keeps the loop off
+       * which is unchanged. Only scanf may later need to grow a
+       * smaller buffer to fit its conversion window.
+       * The cap != 0 term keeps the loop off
        * malloc(0) for an override small enough that the floor divides
        * to zero. */
       for (cap = FILESTREAM_RBUF_LEN;
@@ -472,39 +477,35 @@ static int filestream_rbuf_fill(RFILE *stream)
                (int64_t)stream->rbuf_cap)) <= 0)
       return 0;
 
-   stream->rbuf_file_off = off;
-   stream->rbuf_pos      = 0;
-   stream->rbuf_len      = (size_t)got;
+   stream->rbuf_at_end = false;
+   /* getc takes byte zero directly. A one-byte read leaves the
+    * already empty lookahead empty, with no cursor to publish. */
+   if (got > (int64_t)consume_first)
+   {
+      stream->rbuf_file_off = off;
+      stream->rbuf_pos      = consume_first;
+      stream->rbuf_len      = (size_t)got;
+   }
    return 1;
 }
 
 #undef FILESTREAM_RBUF_MALLOC
 
-RFILE* filestream_open(const char *path, unsigned mode, unsigned hints)
+static INLINE int filestream_rbuf_fill(RFILE *stream)
 {
-   struct retro_vfs_file_handle  *fp = NULL;
-   RFILE* output                     = (RFILE*)malloc(sizeof(RFILE));
+   /* A failed tell disables lookahead until a successful seek. */
+   return stream->rbuf_no_tell ? -1 : filestream_rbuf_refill(stream, false);
+}
 
-   if (!output)
-      return NULL;
-
-   if (filestream_open_cb)
-      fp = (struct retro_vfs_file_handle*)
-         filestream_open_cb(path, mode, hints);
-   else
-      fp = (struct retro_vfs_file_handle*)
-         retro_vfs_file_open_impl(path, mode, hints);
-
-   if (!fp)
-   {
-      free(output);
-      return NULL;
-   }
-
+static INLINE void filestream_attach(RFILE *output,
+      struct retro_vfs_file_handle *fp, unsigned mode, unsigned hints)
+{
    output->err_flag      = false;
    output->map_hint      = (hints & RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS)
       && mode == RETRO_VFS_FILE_ACCESS_READ;
    output->rbuf_no_tell  = false;
+   output->rbuf_at_end   = false;
+   output->scan_growth_failed = false;
    output->hfile         = fp;
    output->rbuf          = NULL;
    output->rbuf_cap      = 0;
@@ -514,163 +515,275 @@ RFILE* filestream_open(const char *path, unsigned mode, unsigned hints)
    output->pbuf          = NULL;
    output->pbuf_cap      = 0;
    output->last_io       = FILESTREAM_LAST_IO_NONE;
+}
+
+static INLINE struct retro_vfs_file_handle *filestream_backend_open(
+      const char *path, unsigned mode, unsigned hints)
+{
+   if (filestream_open_cb)
+      return filestream_open_cb(path, mode, hints);
+   return (struct retro_vfs_file_handle*)
+      retro_vfs_file_open_impl(path, mode, hints);
+}
+
+static INLINE int filestream_backend_close(struct retro_vfs_file_handle *handle)
+{
+   if (filestream_close_cb)
+      return filestream_close_cb(handle);
+   return retro_vfs_file_close_impl((libretro_vfs_implementation_file*)handle);
+}
+
+bool filestream_uses_builtin_open(void)
+{
+   return filestream_open_cb == NULL;
+}
+
+bool filestream_exists(const char *path)
+{
+   struct retro_vfs_file_handle *handle;
+   if (!path || !*path)
+      return false;
+   handle = filestream_backend_open(path, RETRO_VFS_FILE_ACCESS_READ,
+         RETRO_VFS_FILE_ACCESS_HINT_NONE);
+   if (!handle)
+      return false;
+   /* The successful open established existence even if close fails. */
+   filestream_backend_close(handle);
+   return true;
+}
+
+static INLINE bool filestream_init(RFILE *output, const char *path,
+      unsigned mode, unsigned hints)
+{
+   struct retro_vfs_file_handle *fp = filestream_backend_open(path, mode, hints);
+   if (!fp)
+      return false;
+
+   filestream_attach(output, fp, mode, hints);
+   return true;
+}
+
+static INLINE int filestream_deinit(RFILE *stream);
+
+RFILE* filestream_open(const char *path, unsigned mode, unsigned hints)
+{
+   RFILE *output = (RFILE*)malloc(sizeof(*output));
+   if (output && !filestream_init(output, path, mode, hints))
+   {
+      free(output);
+      return NULL;
+   }
    return output;
 }
 
-char* filestream_gets(RFILE *stream, char *s, size_t len)
+RFILE *filestream_open_read_or_consume(const char *path,
+      bool (*consume)(RFILE *file, void *ud), void *ud)
 {
-   size_t done    = 0;
-   size_t want;
-   bool   hit_end = false;
-
-   /* len == 0 leaves no room even for the terminator; the previous
-    * implementation decremented the size_t straight past zero and
-    * wrote unbounded output.  fgets() with n <= 0 returns NULL on
-    * every libc worth matching, so do that. */
-   if (!stream || len == 0)
+   RFILE file;
+   RFILE *owner;
+   if (!path || !consume || !filestream_init(&file, path,
+            RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE))
       return NULL;
+   if (!consume(&file, ud) && (owner = (RFILE*)malloc(sizeof(*owner))))
+   {
+      /* Move the entire cursor, including any pending lookahead. */
+      *owner = file;
+      return owner;
+   }
+   filestream_deinit(&file);
+   return NULL;
+}
 
-   /* get max bytes or up to a newline */
-   want = len - 1;
+/* Only seek with empty lookahead here. A failed tell disables
+ * lookahead until positioning succeeds again. */
+static INLINE int64_t filestream_seek_empty(RFILE *stream,
+      int64_t offset, int seek_position)
+{
+   int64_t result = filestream_raw_seek(stream, offset, seek_position);
+   if (result != VFS_ERROR_RETURN_VALUE)
+      stream->rbuf_no_tell = false;
+   return result;
+}
 
-   /* Zero-copy path: when the handle carries a file mapping
+/* Both callers supply a nonempty span bounded by the output room. */
+static INLINE size_t filestream_gets_copy(const uint8_t *span, char *s,
+      size_t take, bool *newline)
+{
+   const uint8_t *nl;
+   *newline = *span == '\n';
+   if (*newline || take == 1)
+   {
+      s[0] = (char)*span;
+      take = 1;
+   }
+   else if (span[1] == '\n')
+   {
+      *newline = true;
+      memcpy(s, span, 2);
+      take = 2;
+   }
+   else
+   {
+      if ((nl = (const uint8_t*)memchr(span, '\n', take)))
+         take = (size_t)(nl - span) + 1;
+      *newline = nl != NULL;
+      memcpy(s, span, take);
+   }
+   return take;
+}
+
+/* Consume at most one buffered span. A short result without a newline
+ * exhausts the span, so the caller can refill without another scan. */
+static INLINE size_t filestream_gets_span(RFILE *stream, char *s, size_t want,
+      bool *newline)
+{
+   const uint8_t *span = stream->rbuf + stream->rbuf_pos;
+   size_t take = stream->rbuf_len - stream->rbuf_pos;
+   if (take > want)
+      take = want;
+   take = filestream_gets_copy(span, s, take, newline);
+   stream->rbuf_pos += take;
+   if (stream->rbuf_pos == stream->rbuf_len)
+      stream->rbuf_pos = stream->rbuf_len = 0;
+   return take;
+}
+
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+__attribute__((noinline))
+#endif
+static char *filestream_gets_refill(RFILE *stream, char *s, size_t want,
+      size_t done)
+{
+   /* Mapped path: when the handle carries a file mapping
     * (RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS, or a frontend
     * mapped-ptr callback), find the line bound with memchr() over the
     * mapping and copy exactly the bytes returned.  Only taken with an
     * empty lookahead so the two never both hold stream position. */
-   if (want != 0 && stream->rbuf_pos == stream->rbuf_len)
+   if (!done)
    {
       int64_t map_len    = 0;
       const uint8_t *map = filestream_get_mapped_ptr(stream, &map_len);
       if (map)
       {
-         int64_t pos = filestream_tell(stream);
+         int64_t pos = filestream_raw_tell(stream);
          if (pos >= 0)
          {
+            bool newline = false;
             size_t n = 0;
             if (pos < map_len)
             {
-               const uint8_t *nl;
                uint64_t avail = (uint64_t)(map_len - pos);
                n = want;
                if ((uint64_t)n > avail)
                   n = (size_t)avail;
-               if ((nl = (const uint8_t*)memchr(map + pos, '\n', n)))
-                  n = (size_t)(nl - (map + pos)) + 1;
-               memcpy(s, map + pos, n);
-               if (n != 0)
-                  filestream_seek(stream, pos + (int64_t)n,
-                        RETRO_VFS_SEEK_POSITION_START);
+               n = filestream_gets_copy(map + pos, s, n, &newline);
+               /* Copy before seeking since a seek may end the loan.
+                * Do not report a line unless its cursor advanced. */
+               if (filestream_seek_empty(stream, pos + (int64_t)n,
+                        RETRO_VFS_SEEK_POSITION_START) == VFS_ERROR_RETURN_VALUE)
+               {
+                  s[0] = '\0';
+                  return NULL;
+               }
             }
-            s[n] = '\0';
-            if (n == 0)
-               return NULL;
-            return s;
+            /* A frontend may map only a prefix. Continue the line
+             * from the advanced cursor when the loan runs out. */
+            if (newline || n == want || !filestream_read_cb
+                  || !filestream_mapped_ptr_cb)
+            {
+               s[n] = '\0';
+               return n ? s : NULL;
+            }
+            done = n;
          }
-         /* Position unknown; the buffered path below reads
-          * sequentially and does not need it. */
       }
    }
 
    while (done < want)
    {
-      const uint8_t *span;
-      const uint8_t *nl;
-      size_t take;
-      bool newline = false;
-
-      if (stream->rbuf_pos == stream->rbuf_len)
+      bool newline;
+      int filled = filestream_rbuf_fill(stream);
+      if (!filled)
+         break;
+      if (filled < 0)
       {
-         int filled = filestream_rbuf_fill(stream);
-         if (filled == 0)
+         if (stream->rbuf_no_tell)
          {
-            hit_end = true;
+            /* Without a position we cannot read past the newline. */
+            while (done < want
+                  && filestream_raw_read(stream, s + done, 1) == 1)
+               if (s[done++] == '\n')
+                  break;
             break;
          }
-         if (filled < 0)
+         /* Allocation failed. Let getc retry lookahead. */
+         while (done < want)
          {
-            /* No lookahead available on this handle; degrade to the
-             * historical byte loop for the remainder. */
-            int c = 0;
-            while (done < want)
-            {
-               if ((c = filestream_getc(stream)) == EOF)
-               {
-                  hit_end = true;
-                  break;
-               }
-               s[done++] = (char)c;
-               if (c == '\n')
-                  break;
-            }
-            break;
+            int c = filestream_getc(stream);
+            if (c == EOF)
+               break;
+            s[done++] = (char)c;
+            if (c == '\n')
+               break;
          }
+         break;
       }
-
-      span = stream->rbuf + stream->rbuf_pos;
-      take = stream->rbuf_len - stream->rbuf_pos;
-      if (take > want - done)
-         take = want - done;
-      if ((nl = (const uint8_t*)memchr(span, '\n', take)))
-      {
-         take    = (size_t)(nl - span) + 1;
-         newline = true;
-      }
-      memcpy(s + done, span, take);
-      done             += take;
-      stream->rbuf_pos += take;
-      if (stream->rbuf_pos == stream->rbuf_len)
-      {
-         stream->rbuf_pos = 0;
-         stream->rbuf_len = 0;
-      }
+      done += filestream_gets_span(stream, s + done, want - done, &newline);
       if (newline)
          break;
    }
 
    s[done] = '\0';
 
-   if (done == 0 && hit_end)
+   return done ? s : NULL;
+}
+
+char* filestream_gets(RFILE *stream, char *s, size_t len)
+{
+   bool newline = false;
+   size_t done = 0;
+   size_t want;
+   if (!stream || !len)
       return NULL;
-   return (s);
+   want = len - 1;
+   if (want && stream->rbuf_pos < stream->rbuf_len)
+      done = filestream_gets_span(stream, s, want, &newline);
+   if (done == want || newline)
+   {
+      s[done] = '\0';
+      return s;
+   }
+   return filestream_gets_refill(stream, s, want, done);
+}
+
+/* Keep the address-taken byte off both buffered paths. */
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+__attribute__((noinline))
+#endif
+static int filestream_getc_unbuffered(RFILE *stream)
+{
+   uint8_t c = 0;
+   return filestream_raw_read(stream, &c, 1) == 1 ? c : EOF;
 }
 
 int filestream_getc(RFILE *stream)
 {
-   char c = 0;
    int filled;
-
    if (!stream)
       return EOF;
-
    if (stream->rbuf_pos < stream->rbuf_len)
    {
-      int out = (int)stream->rbuf[stream->rbuf_pos++];
+      int out = stream->rbuf[stream->rbuf_pos++];
       if (stream->rbuf_pos == stream->rbuf_len)
-      {
-         stream->rbuf_pos = 0;
-         stream->rbuf_len = 0;
-      }
+         stream->rbuf_pos = stream->rbuf_len = 0;
       return out;
    }
-
-   if ((filled = filestream_rbuf_fill(stream)) > 0)
-   {
-      int out = (int)stream->rbuf[stream->rbuf_pos++];
-      if (stream->rbuf_pos == stream->rbuf_len)
-      {
-         stream->rbuf_pos = 0;
-         stream->rbuf_len = 0;
-      }
-      return out;
-   }
-   if (filled == 0)
+   filled = stream->rbuf_no_tell ? -1 : filestream_rbuf_refill(stream, true);
+   if (filled > 0)
+      return stream->rbuf[0];
+   if (!filled)
       return EOF;
-
-   /* No lookahead on this handle; historical one-byte read. */
-   if (filestream_raw_read(stream, &c, 1) == 1)
-      return (int)(unsigned char)c;
-   return EOF;
+   return filestream_getc_unbuffered(stream);
 }
 
 /* ---- internal scanf engine ----------------------------------------
@@ -1336,36 +1449,119 @@ static int fs_scan_wide(const char **pp, const fs_scan_spec_t *sp,
    return (int)(p - start);
 }
 
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static bool filestream_scan_grow(RFILE *stream)
+{
+   /* A smaller buffer needs a separate scan window and a seek per
+    * conversion. An exact fit slides almost the whole window after
+    * each token. Leave up to 1 KiB for refills in either case. */
+   if (!stream->scan_growth_failed)
+   {
+      size_t extra = stream->rbuf_cap < 1024 ? stream->rbuf_cap : 1024;
+      size_t cap = FILESTREAM_SCANF_WINDOW + extra;
+      uint8_t *grown = (uint8_t*)realloc(stream->rbuf, cap);
+      if (grown)
+      {
+         stream->rbuf = grown;
+         stream->rbuf_cap = cap;
+      }
+      else
+         stream->scan_growth_failed = true;
+   }
+   return stream->rbuf_cap >= FILESTREAM_SCANF_WINDOW;
+}
+
+/* Keep the unconsumed suffix across refills. A positive short read
+ * may have split a token, so continue until the scan window is full
+ * or the backend stops. The physical cursor stays at the span end. */
+static void filestream_scan_extend(RFILE *stream)
+{
+   size_t left = stream->rbuf_len - stream->rbuf_pos;
+   if (stream->rbuf_pos)
+   {
+      if (stream->rbuf_cap == FILESTREAM_SCANF_WINDOW)
+         filestream_scan_grow(stream);
+      memmove(stream->rbuf, stream->rbuf + stream->rbuf_pos, left);
+      stream->rbuf_file_off += (int64_t)stream->rbuf_pos;
+      stream->rbuf_pos = 0;
+      stream->rbuf_len = left;
+   }
+   while (stream->rbuf_len < FILESTREAM_SCANF_WINDOW - 1)
+   {
+      size_t space = stream->rbuf_cap - stream->rbuf_len;
+      int64_t got = filestream_raw_read(stream,
+            stream->rbuf + stream->rbuf_len, (int64_t)space);
+      if (got <= 0)
+      {
+         stream->rbuf_at_end = got == 0;
+         break;
+      }
+      stream->rbuf_len += (size_t)got;
+   }
+}
+
 int filestream_vscanf(RFILE *stream, const char *format, va_list *args)
 {
-   /* The scan window is heap rather than a local: at char buf[4096]
-    * this was a 4368-byte frame, over half of the 8 KiB a GEKKO
-    * thread gets (the GEKKO STACKSIZE in rthreads.c).  Shrinking it
-    * instead would have been the cheaper change and the wrong one -
-    * the window is how far a single conversion may reach, so a
-    * smaller one fails differently on long input rather than merely
-    * more slowly.  One allocation per call is nothing beside the read
-    * this function already performs. */
-   char       *buf       = (char*)malloc(FILESTREAM_SCANF_WINDOW);
+   char       *buf;
    va_list     args_copy;
    const char *bufiter;
    const char *fmt      = format;
    int         ret      = 0;
-   int64_t     startpos;
+   int64_t     startpos = 0;
    int64_t     maxlen;
+   char        saved    = 0;
+   bool        buffered;
 
-   if (!buf)
+   if (!stream)
       return EOF;
 
-   startpos = filestream_tell(stream);
-   maxlen   = filestream_read(stream, buf, FILESTREAM_SCANF_WINDOW - 1);
-
-   if (maxlen <= 0)
+   if (!stream->rbuf_len && !filestream_rbuf_fill(stream))
+      return EOF;
+   buffered = stream->rbuf_len && (stream->rbuf_cap >= FILESTREAM_SCANF_WINDOW
+         || filestream_scan_grow(stream));
+   if (buffered)
    {
-      free(buf);
-      return EOF;
+      size_t left = stream->rbuf_len - stream->rbuf_pos;
+      if (left < FILESTREAM_SCANF_WINDOW && !stream->rbuf_at_end)
+      {
+         filestream_scan_extend(stream);
+         left = stream->rbuf_len - stream->rbuf_pos;
+      }
+      buf = (char*)stream->rbuf + stream->rbuf_pos;
+      maxlen = FILESTREAM_SCANF_WINDOW - 1;
+      if (left < FILESTREAM_SCANF_WINDOW)
+         maxlen = (int64_t)left;
+      else
+         saved = buf[maxlen];
    }
-
+   else
+   {
+      /* Keep the 4 KiB window off small thread stacks. A preceding
+       * printf may have allocated a smaller formatting buffer. */
+      if (stream->pbuf_cap < FILESTREAM_SCANF_WINDOW)
+      {
+         if (!(buf = (char*)malloc(FILESTREAM_SCANF_WINDOW)))
+            return EOF;
+         free(stream->pbuf);
+         stream->pbuf = buf;
+         stream->pbuf_cap = FILESTREAM_SCANF_WINDOW;
+      }
+      buf = stream->pbuf;
+      startpos = filestream_tell(stream);
+      maxlen = filestream_read(stream, buf, FILESTREAM_SCANF_WINDOW - 1);
+      if (maxlen <= 0 || maxlen >= FILESTREAM_SCANF_WINDOW)
+         return EOF;
+      while (startpos >= 0 && maxlen < FILESTREAM_SCANF_WINDOW - 1)
+      {
+         int64_t want = FILESTREAM_SCANF_WINDOW - 1 - maxlen;
+         int64_t got = filestream_read(stream, buf + maxlen, want);
+         if (got <= 0 || got > want)
+            break;
+         maxlen += got;
+      }
+   }
    buf[maxlen] = '\0';
 
 #ifdef __va_copy
@@ -1483,12 +1679,17 @@ int filestream_vscanf(RFILE *stream, const char *format, va_list *args)
 
    va_end(args_copy);
 
-   /* Seek before the free: the new position is derived from how far
-    * bufiter walked into buf. */
-   filestream_seek(stream, startpos + (bufiter - buf),
-         RETRO_VFS_SEEK_POSITION_START);
+   if (buffered)
+   {
+      buf[maxlen] = saved;
+      stream->rbuf_pos += (size_t)(bufiter - buf);
+      if (stream->rbuf_pos == stream->rbuf_len)
+         stream->rbuf_pos = stream->rbuf_len = 0;
+   }
+   else
+      filestream_seek(stream, startpos + (bufiter - buf),
+            RETRO_VFS_SEEK_POSITION_START);
 
-   free(buf);
    return ret;
 }
 
@@ -1526,8 +1727,6 @@ static int64_t filestream_raw_seek(RFILE *stream,
 
 int64_t filestream_seek(RFILE *stream, int64_t offset, int seek_position)
 {
-   int64_t plain;
-
    if (stream && stream->rbuf_len != 0)
    {
       int64_t output;
@@ -1537,7 +1736,15 @@ int64_t filestream_seek(RFILE *stream, int64_t offset, int seek_position)
        * unconsumed lookahead; a relative seek must be taken from the
        * logical position. */
       if (seek_position == RETRO_VFS_SEEK_POSITION_CURRENT)
-         adjusted -= (int64_t)(stream->rbuf_len - stream->rbuf_pos);
+      {
+         int64_t unread = (int64_t)(stream->rbuf_len - stream->rbuf_pos);
+         if (offset < INT64_MIN + unread)
+         {
+            stream->err_flag = true;
+            return VFS_ERROR_RETURN_VALUE;
+         }
+         adjusted -= unread;
+      }
 
       output = filestream_raw_seek(stream, adjusted, seek_position);
 
@@ -1556,14 +1763,7 @@ int64_t filestream_seek(RFILE *stream, int64_t offset, int seek_position)
       return output;
    }
 
-   /* The latch clears here and only here: it cannot be set while a
-    * span exists, so a latched handle always has rbuf_len == 0 and
-    * always takes this path.  A clear in the branch above would be
-    * unreachable. */
-   plain = filestream_raw_seek(stream, offset, seek_position);
-   if (plain != VFS_ERROR_RETURN_VALUE)
-      stream->rbuf_no_tell = false;
-   return plain;
+   return filestream_seek_empty(stream, offset, seek_position);
 }
 
 int filestream_eof(RFILE *stream)
@@ -1604,46 +1804,72 @@ void filestream_rewind(RFILE *stream)
    stream->err_flag = false;
 }
 
+/* Keep the write state on failure so a retry (including a view
+ * falling back to a read) must still synchronize the handle. */
+static INLINE bool filestream_prepare_read(RFILE *stream)
+{
+   if (stream->last_io == FILESTREAM_LAST_IO_READ)
+      return true;
+   if (stream->last_io == FILESTREAM_LAST_IO_WRITE
+         && filestream_raw_seek(stream, 0,
+            RETRO_VFS_SEEK_POSITION_CURRENT) == VFS_ERROR_RETURN_VALUE)
+      return false;
+   stream->last_io = FILESTREAM_LAST_IO_READ;
+   return true;
+}
+
+static INLINE int64_t filestream_backend_read(
+      struct retro_vfs_file_handle *handle, void *s, int64_t len)
+{
+   if (filestream_read_cb)
+      return filestream_read_cb(handle, s, len);
+   return retro_vfs_file_read_impl(
+         (libretro_vfs_implementation_file*)handle, s, len);
+}
+
 static int64_t filestream_raw_read(RFILE *stream, void *s, int64_t len)
 {
    int64_t output;
 
-   /* Update-stream rule: input directly after output needs a
-    * positioning call between them, or stdio-backed VFS paths hand
-    * back stale bytes.  A zero-byte relative seek is the cheapest
-    * legal one. */
-   if (stream->last_io == FILESTREAM_LAST_IO_WRITE)
-      filestream_raw_seek(stream, 0, RETRO_VFS_SEEK_POSITION_CURRENT);
-   stream->last_io = FILESTREAM_LAST_IO_READ;
+   if (!filestream_prepare_read(stream))
+      return -1;
 
-   if (filestream_read_cb)
-      output = filestream_read_cb(stream->hfile, s, len);
-   else
-      output = retro_vfs_file_read_impl(
-            (libretro_vfs_implementation_file*)stream->hfile, s, len);
-
-   if (output == VFS_ERROR_RETURN_VALUE)
+   output = filestream_backend_read(stream->hfile, s, len);
+   /* Reject both negative results and counts beyond the request. */
+   if ((uint64_t)output > (uint64_t)len)
+   {
       stream->err_flag = true;
+      return -1;
+   }
 
    return output;
 }
 
 int64_t filestream_read(RFILE *stream, void *s, int64_t len)
 {
-   if (stream && stream->rbuf_pos < stream->rbuf_len && len > 0)
+   if (!stream)
+      return -1;
+   if (len <= 0)
+   {
+      if (!len)
+         return 0;
+      stream->err_flag = true;
+      return -1;
+   }
+   if (stream->rbuf_pos < stream->rbuf_len)
    {
       int64_t rest;
       size_t drained = stream->rbuf_len - stream->rbuf_pos;
+      const uint8_t *span = stream->rbuf + stream->rbuf_pos;
 
-      if ((uint64_t)len < (uint64_t)drained)
-         drained = (size_t)len;
-      memcpy(s, stream->rbuf + stream->rbuf_pos, drained);
-      stream->rbuf_pos += drained;
-      if (stream->rbuf_pos == stream->rbuf_len)
+      if ((uint64_t)len < drained)
       {
-         stream->rbuf_pos = 0;
-         stream->rbuf_len = 0;
+         memcpy(s, span, (size_t)len);
+         stream->rbuf_pos += (size_t)len;
+         return len;
       }
+      memcpy(s, span, drained);
+      stream->rbuf_pos = stream->rbuf_len = 0;
       if ((int64_t)drained == len)
          return len;
 
@@ -1664,8 +1890,8 @@ int filestream_flush(RFILE *stream)
 
    /* Match stdio fflush() on an update stream: synchronize the
     * underlying position with the logical one. */
-   if (stream)
-      filestream_rbuf_discard(stream);
+   if (!stream || !filestream_rbuf_discard(stream, false))
+      return -1;
 
    if (filestream_flush_cb)
       output = filestream_flush_cb(stream->hfile);
@@ -1698,53 +1924,160 @@ int filestream_rename(const char *old_path, const char *new_path)
    return retro_vfs_file_rename_impl(old_path, new_path);
 }
 
-/* v1-only frontends: copy through their open/read/write, a large heap
- * buffer at a time.  The destination directory is created before the
- * destination is opened. */
+static INLINE int64_t filestream_backend_write(
+      struct retro_vfs_file_handle *handle, const void *data, int64_t len)
+{
+   if (filestream_write_cb)
+      return filestream_write_cb(handle, data, len);
+   return retro_vfs_file_write_impl(
+         (libretro_vfs_implementation_file*)handle, data, len);
+}
+
+/* For fresh write-only handles or the remainder of an existing write.
+ * Only a caller retaining the stream needs its error flag updated. */
+static INLINE bool filestream_write_all(struct retro_vfs_file_handle *dst,
+      const uint8_t *p, int64_t n, bool *err_flag)
+{
+   for (;;)
+   {
+      int64_t written = filestream_backend_write(dst, p, n);
+      if (written == n)
+         return true;
+      if (written <= 0 || written > n)
+      {
+         if (err_flag && written == VFS_ERROR_RETURN_VALUE)
+            *err_flag = true;
+         return false;
+      }
+      p += written;
+      n -= written;
+   }
+}
+
+static INLINE int64_t filestream_forward_view(
+      struct retro_vfs_file_handle *handle, int64_t want, const uint8_t **ptr);
+
+/* When the VFS copy operation is unavailable, lend source spans to
+ * the destination until a regular read is needed. */
 static int filestream_copy_loop(const char *src, const char *dst)
 {
-   char   *buf                = NULL;
-   size_t  buf_len            = 256 * 1024;
-   int64_t n                  = 0;
-   int     ret                = -1;
-   RFILE  *fp_src             = NULL;
-   RFILE  *fp_dst             = NULL;
-   char   *path_dst;
+   char    stack_buf[1024];
+   char   *buf     = NULL;
+   char   *scratch = stack_buf;
+   size_t  buf_len = 256 * 1024;
+   uint64_t lent = 0;
+   int64_t n;
+   int     ret     = -1;
+   struct retro_vfs_file_handle *fp_src = NULL;
+   struct retro_vfs_file_handle *fp_dst = NULL;
+   const uint8_t *span = NULL;
+   const char *slash;
 
-   /* The copy buffer, then the destination's directory. */
-   if (!(buf = (char*)malloc(buf_len + PATH_MAX_LENGTH)))
+   /* Only the parent needs a writable copy. A bare filename already
+    * targets the current directory, even when it is a single byte. */
+   if (strlen(dst) >= PATH_MAX_LENGTH)
       return -1;
-   path_dst = buf + buf_len;
+   if ((slash = find_last_slash(dst)) != NULL)
+   {
+      size_t dir_len = (size_t)(slash - dst) + 1;
+      if (dir_len >= sizeof(stack_buf))
+      {
+         if (!(buf = (char*)malloc(dir_len + 1)))
+            return -1;
+         scratch = buf;
+      }
+      memcpy(scratch, dst, dir_len);
+      scratch[dir_len] = '\0';
+      if (!path_is_directory(scratch))
+         path_mkdir(scratch);
+   }
 
-   strlcpy(path_dst, dst, PATH_MAX_LENGTH);
-   path_basedir(path_dst);
-   if (!path_is_directory(path_dst))
-      path_mkdir(path_dst);
-
-   fp_src = filestream_open(src, RETRO_VFS_FILE_ACCESS_READ,
+   fp_src = filestream_backend_open(src, RETRO_VFS_FILE_ACCESS_READ,
          RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
    if (!fp_src)
       goto end;
-   fp_dst = filestream_open(dst, RETRO_VFS_FILE_ACCESS_WRITE,
+   fp_dst = filestream_backend_open(dst, RETRO_VFS_FILE_ACCESS_WRITE,
          RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
    if (!fp_dst)
       goto end;
 
-   while ((n = filestream_read(fp_src, buf, buf_len)) > 0)
+   /* Only touch fp_dst until it has consumed the entire span. */
+   while ((n = filestream_forward_view(fp_src, buf_len, &span)) > 0)
    {
-      if (filestream_write(fp_dst, buf, n) != n)
+      if (!span || n > (int64_t)buf_len
+            || !filestream_write_all(fp_dst, span, n, NULL))
          goto end;
+      lent += (uint64_t)n;
+      span = NULL;
+   }
+   if (n < 0)
+   {
+      /* A frontend handle need not be a native file. Use the size
+       * only to choose scratch space, never to bound the copy. */
+      int64_t size = filestream_open_cb && !filestream_size_cb
+         ? -1 : filestream_backend_size(fp_src);
+      /* After lending, probe with the stack buffer if the size is
+       * unknown or already exhausted. The stream may still have data. */
+      if (lent)
+         size = size > 0 && (uint64_t)size > lent
+              ? size - (int64_t)lent : (int64_t)sizeof(stack_buf);
+      if (size < 0)
+         size = sizeof(stack_buf);
+      else if ((uint64_t)size >= buf_len)
+         size = -1;
+      for (;;)
+      {
+         size_t capacity = size < 0 ? buf_len : (size_t)size;
+         scratch = stack_buf;
+         if (capacity <= sizeof(stack_buf))
+         {
+            /* A short read can exceed a stale hint even when the
+             * entire remainder fits in this window. */
+            capacity = sizeof(stack_buf);
+            size     = sizeof(stack_buf);
+         }
+         else
+         {
+            char *bulk = buf ? (char*)realloc(buf, capacity)
+                             : (char*)malloc(capacity);
+            if (bulk)
+               scratch = buf = bulk;
+            else
+            {
+               capacity = sizeof(stack_buf);
+               size = -1;
+            }
+         }
+
+         while ((n = filestream_backend_read(fp_src, scratch, capacity)) > 0)
+         {
+            if ((uint64_t)n > capacity
+                  || !filestream_write_all(fp_dst,
+                     (const uint8_t*)scratch, n, NULL))
+               goto end;
+            /* A negative size disables further growth. Only
+             * count down while a smaller size hint is in effect. */
+            if (size >= 0 && (size -= n) < 0)
+               break;
+         }
+         if (n <= 0)
+            break;
+      }
    }
    ret = (n < 0) ? -1 : 0;
 
 end:
-   if (fp_src)
-      filestream_close(fp_src);
+   if (fp_src && filestream_backend_close(fp_src) != 0)
+      ret = -1;
    if (fp_dst)
-      filestream_close(fp_dst);
-   if (ret != 0)
-      filestream_delete(dst);
-   free(buf);
+   {
+      if (filestream_backend_close(fp_dst) != 0)
+         ret = -1;
+      if (ret != 0)
+         filestream_delete(dst);
+   }
+   if (buf)
+      free(buf);
    return ret;
 }
 
@@ -1811,38 +2144,261 @@ int filestream_copy(const char *src, const char *dst)
    return filestream_copy_loop(src, dst);
 }
 
+static INLINE int64_t filestream_backend_view(
+      struct retro_vfs_file_handle *handle, int64_t len, const uint8_t **ptr)
+{
+   if (!filestream_read_cb)
+      return retro_vfs_file_view_impl(
+            (libretro_vfs_implementation_file*)handle, (uint64_t)len, ptr);
+   return filestream_view_cb ? filestream_view_cb(handle, (uint64_t)len, ptr) : -1;
+}
+
+static int64_t filestream_mapped_view(RFILE *stream, int64_t len,
+      const uint8_t **ptr);
+
+/* Copy and comparison inputs move forward without lookahead.
+ * Adapt a frontend mapping to the regular cursor logic on demand. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static int64_t filestream_forward_mapped(struct retro_vfs_file_handle *handle,
+      int64_t want, const uint8_t **ptr)
+{
+   RFILE cursor;
+   filestream_attach(&cursor, handle, RETRO_VFS_FILE_ACCESS_READ,
+         RETRO_VFS_FILE_ACCESS_HINT_NONE);
+   return filestream_mapped_view(&cursor, want, ptr);
+}
+
+static INLINE int64_t filestream_forward_view(
+      struct retro_vfs_file_handle *handle,
+      int64_t want, const uint8_t **ptr)
+{
+   bool frontend = filestream_read_cb != NULL;
+   int64_t got = filestream_backend_view(handle, want, ptr);
+   if (got < 0 && frontend && filestream_mapped_ptr_cb)
+      return filestream_forward_mapped(handle, want, ptr);
+   return got;
+}
+
+static INLINE int64_t filestream_compare_span(
+      struct retro_vfs_file_handle *file, int64_t want,
+      uint8_t *buf, const uint8_t **ptr)
+{
+   int64_t got;
+   if ((uint64_t)want > SIZE_MAX)
+      want = (int64_t)SIZE_MAX;
+   /* The previous span points at this side's scratch once lending
+    * stops. Keep reading that handle without probing again. */
+   got = *ptr == buf ? -1 : filestream_forward_view(file, want, ptr);
+   if (got < 0)
+   {
+      if (want > FILESTREAM_MATCHES_BUF_WINDOW)
+         want = FILESTREAM_MATCHES_BUF_WINDOW;
+      got = filestream_backend_read(file, buf, want);
+      *ptr = buf;
+   }
+   return got > 0 && got <= want && *ptr ? got : -1;
+}
+
+/* Keep both scratch windows off the stack while both files lend.
+ * A negative count means that handle already declined this loan. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static int filestream_compare_windows(
+      struct retro_vfs_file_handle *src, struct retro_vfs_file_handle *dst,
+      int64_t left,
+      const uint8_t *a, int64_t n, const uint8_t *b, int64_t m)
+{
+   uint8_t buf_src[FILESTREAM_MATCHES_BUF_WINDOW];
+   uint8_t buf_dst[FILESTREAM_MATCHES_BUF_WINDOW];
+   const uint8_t *pa, *pb;
+
+   /* Keep the original span pointers as lending state. Only refill
+    * exhausted spans, so each reader can use its entire window. */
+   if (n < 0)
+      a = buf_src;
+   if (m < 0)
+      b = buf_dst;
+   pa = a;
+   pb = b;
+   for (;;)
+   {
+      int ret;
+      size_t step;
+      if (n <= 0)
+      {
+         if ((n = filestream_compare_span(src, left, buf_src, &a)) <= 0)
+            return -1;
+         pa = a;
+      }
+      if (m <= 0)
+      {
+         if ((m = filestream_compare_span(dst, left, buf_dst, &b)) <= 0)
+            return -1;
+         pb = b;
+      }
+      step = (size_t)(n < m ? n : m);
+      ret = memcmp(pa, pb, step);
+      if (ret)
+         return ret;
+      left -= step;
+      if (!left)
+         return 0;
+      pa += step;
+      pb += step;
+      n -= step;
+      m -= step;
+   }
+}
+
+/* Keep the 1 KiB window off the fully lent path. A GEKKO thread
+ * has only 8 KiB of stack. Once lending stops, read from the first
+ * unmatched byte without probing the same backend on every read. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static int filestream_compare_read(struct retro_vfs_file_handle *handle,
+      const uint8_t *mem, size_t len, bool reverse)
+{
+   uint8_t window[FILESTREAM_MATCHES_BUF_WINDOW];
+   while (len)
+   {
+      size_t want = len < sizeof(window) ? len : sizeof(window);
+      int64_t got = filestream_backend_read(handle, window, (int64_t)want);
+      int ret;
+      if (got <= 0 || (uint64_t)got > want)
+         return -1;
+      ret = memcmp(window, mem, (size_t)got);
+      if (ret)
+         return reverse ? (ret < 0 ? 1 : -1) : ret;
+      mem += (size_t)got;
+      len -= (size_t)got;
+   }
+   return 0;
+}
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static int filestream_compare_buffered(
+      struct retro_vfs_file_handle *src, struct retro_vfs_file_handle *dst,
+      int64_t left,
+      const uint8_t *a, int64_t n, const uint8_t *b, int64_t m)
+{
+   /* At least one handle declined a loan. If the other lent the
+    * entire remainder, only the reader needs a scratch window. */
+   if (n == left)
+      return filestream_compare_read(dst, a, (size_t)n, true);
+   if (m == left)
+      return filestream_compare_read(src, b, (size_t)m, false);
+   return filestream_compare_windows(src, dst, left, a, n, b, m);
+}
+
+static int64_t filestream_compare_loan(
+      struct retro_vfs_file_handle *file, int64_t want,
+      const uint8_t **ptr)
+{
+   int64_t got;
+   if ((uint64_t)want > SIZE_MAX)
+      want = (int64_t)SIZE_MAX;
+   *ptr = NULL;
+   got = filestream_forward_view(file, want, ptr);
+   return got > want || (got > 0 && !*ptr) ? 0 : got;
+}
+
+/* Consume one longer loan with successive shorter loans. Only the
+ * short handle is touched until both have reached the same offset. */
+static int filestream_compare_uneven(
+      struct retro_vfs_file_handle *src, struct retro_vfs_file_handle *dst,
+      int64_t left,
+      const uint8_t *a, int64_t n, const uint8_t *b, int64_t m, bool reverse)
+{
+   for (;;)
+   {
+      const uint8_t *cursor = a;
+      left -= n;
+      for (;;)
+      {
+         int ret = memcmp(cursor, b, (size_t)m);
+         if (ret)
+            return reverse ? (ret < 0 ? 1 : -1) : ret;
+         if (n == m)
+            break;
+         cursor += m;
+         n -= m;
+         if ((m = filestream_compare_loan(dst, n, &b)) <= 0)
+         {
+            a = cursor;
+            left += n;
+            goto fallback;
+         }
+      }
+      if (!left)
+         return 0;
+      n = filestream_compare_loan(src, left, &a);
+      m = filestream_compare_loan(dst, n > 0 ? n : left, &b);
+      if (n <= 0 || m <= 0)
+         break;
+   }
+
+fallback:
+   if (!n || !m)
+      return -1;
+   return reverse
+      ? filestream_compare_buffered(dst, src, left, b, m, a, n)
+      : filestream_compare_buffered(src, dst, left, a, n, b, m);
+}
+
 int filestream_cmp(const char *src, const char *dst)
 {
-   int ret           = 0;
-   RFILE *fp_src     = filestream_open(src, RETRO_VFS_FILE_ACCESS_READ,
-         RETRO_VFS_FILE_ACCESS_HINT_NONE);
-   RFILE *fp_dst     = filestream_open(dst, RETRO_VFS_FILE_ACCESS_READ,
-         RETRO_VFS_FILE_ACCESS_HINT_NONE);
-
-   if (!fp_src || !fp_dst || filestream_get_size(fp_src) != filestream_get_size(fp_dst))
-      ret = -1;
-
-   if (ret >= 0)
+   int ret = -1;
+   int64_t left;
+   struct retro_vfs_file_handle *fp_dst = NULL;
+   struct retro_vfs_file_handle *fp_src = filestream_backend_open(src,
+         RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+   if (!fp_src)
+      return -1;
+   if ((left = filestream_backend_size(fp_src)) >= 0)
+      fp_dst = filestream_backend_open(dst, RETRO_VFS_FILE_ACCESS_READ,
+            RETRO_VFS_FILE_ACCESS_HINT_NONE);
+   if (fp_dst && left == filestream_backend_size(fp_dst))
    {
-      char buf_src[256] = {0};
-      char buf_dst[256] = {0};
-      while ((filestream_read(fp_src, buf_src, sizeof(buf_src))) > 0 && ret == 0)
+      ret = 0;
+      while (left)
       {
-         filestream_read(fp_dst, buf_dst, sizeof(buf_dst));
-         ret = memcmp(buf_src, buf_dst, sizeof(buf_src));
+         const uint8_t *a, *b;
+         int64_t n = filestream_compare_loan(fp_src, left, &a);
+         int64_t m = filestream_compare_loan(fp_dst, left, &b);
+         if (!n || !m)
+         {
+            ret = -1;
+            break;
+         }
+         if (n < 0 || n != m)
+         {
+            if (n < 0 || m < 0)
+               ret = filestream_compare_buffered(fp_src, fp_dst, left,
+                     a, n, b, m);
+            else if (n > m)
+               ret = filestream_compare_uneven(fp_src, fp_dst, left,
+                     a, n, b, m, false);
+            else
+               ret = filestream_compare_uneven(fp_dst, fp_src, left,
+                     b, m, a, n, true);
+            break;
+         }
+         if ((ret = memcmp(a, b, (size_t)n)) != 0)
+            break;
+         left -= n;
       }
    }
 
-   if (fp_src)
-   {
-      filestream_close(fp_src);
-      fp_src = NULL;
-   }
-   if (fp_dst)
-   {
-      filestream_close(fp_dst);
-      fp_dst = NULL;
-   }
+   if (filestream_backend_close(fp_src) != 0)
+      ret = -1;
+   if (fp_dst && filestream_backend_close(fp_dst) != 0)
+      ret = -1;
    return ret;
 }
 
@@ -1859,80 +2415,59 @@ bool filestream_matches_buf(const char *path, const void *data, size_t len)
 {
    const uint8_t *mem     = (const uint8_t*)data;
    bool           match   = false;
-   RFILE         *file;
+   RFILE          file;
+   size_t         total   = len;
 
-   if (!path || !*path || (len && !data))
+   if (!path || !*path || (len && !data) || (uint64_t)len > INT64_MAX)
       return false;
 
-   if (!(file = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ,
-               RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS)))
+   if (!filestream_init(&file, path, RETRO_VFS_FILE_ACCESS_READ,
+            RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS))
       return false;
 
    /* The cheap answer, before a byte moves.  Callers that slurped the
     * file to memcmp it were paying a full-size allocation and a
     * full-file read to learn this, and learning it last. */
-   if (filestream_get_size(file) != (int64_t)len)
+   if (filestream_get_size(&file) != (int64_t)len)
       goto done;
 
+   while (len)
    {
-      /* Compared where it lies when the stream can lend it - the
-       * mapping, which covers the whole file in one call, or a network
-       * stream's read-ahead - and through FILESTREAM_MATCHES_BUF_WINDOW
-       * otherwise.  The window is sized by the smallest thread stack in
-       * the tree rather than by throughput.  GEKKO threads get 8 KiB
-       * (STACKSIZE in rthreads.c), 3DS and PSP 32 KiB and Vita 64 KiB -
-       * and this is libretro-common API, so a caller on a spawned
-       * thread is not hypothetical.  The 8 KiB floor is GEKKO's.
-       *
-       * Bigger reads are faster, and at or above the VFS's own 64 KiB
-       * stdio buffer they skip it entirely: measured on the unchanged
-       * case, which reads every byte, 1 KiB against 4 KiB against
-       * 64 KiB is 1753 / 1432 / 1153 us on an 8 MiB file.  The
-       * platforms paying that are the ones with no memory mapping -
-       * a mapping copies nothing - which are the same
-       * ones with the 8 KiB stacks, and this runs when a save is
-       * written rather than in a frame. */
-      uint8_t window[FILESTREAM_MATCHES_BUF_WINDOW];
-      size_t  off = 0;
-
-      match = true;
-      while (off < len)
+      const uint8_t *ptr = NULL;
+      int64_t got = filestream_backend_view(file.hfile, (int64_t)len, &ptr);
+      if (got < 0)
       {
-         const uint8_t *ptr = NULL;
-         int64_t        got = filestream_view(file,
-               (int64_t)(len - off), &ptr);
-
-         if (got < 0)
+         /* This private stream closes after the comparison. A complete
+          * mapping can supply the suffix without a tell or seek. */
+         if (filestream_read_cb && filestream_mapped_ptr_cb)
          {
-            size_t want = len - off;
-            if (want > sizeof(window))
-               want = sizeof(window);
-            if ((got = filestream_read(file, window, (int64_t)want))
-                  != (int64_t)want)
+            int64_t size = 0;
+            ptr = filestream_mapped_ptr_cb(file.hfile, &size);
+            if (ptr && size == (int64_t)total)
             {
-               match = false;
-               break;
+               match = !memcmp(ptr + (total - len), mem, len);
+               goto done;
             }
-            ptr = window;
          }
-         else if (!got)
-         {
-            match = false;
-            break;
-         }
-         /* Stop at the first difference: the caller asked a yes/no
-          * question and a 'no' is final. */
-         if (memcmp(ptr, mem + off, (size_t)got) != 0)
-         {
-            match = false;
-            break;
-         }
-         off += (size_t)got;
+         match = filestream_compare_read(file.hfile, mem, len, false) == 0;
+         goto done;
       }
+      if (!got || (uint64_t)got > len || !ptr)
+         goto done;
+      if ((size_t)got == len)
+      {
+         match = !memcmp(ptr, mem, len);
+         goto done;
+      }
+      if (memcmp(ptr, mem, (size_t)got))
+         goto done;
+      mem += (size_t)got;
+      len -= (size_t)got;
    }
+   match = true;
 
 done:
-   if (filestream_close(file) != 0)
+   if (filestream_deinit(&file) != 0)
       match = false;
    return match;
 }
@@ -1942,8 +2477,6 @@ done:
  * answers per handle; NULL from the callback means unmapped, same as
  * everywhere else. Without a registration, an installed VFS keeps the
  * conservative answer below. */
-static filestream_mapped_ptr_cb_t filestream_mapped_ptr_cb;
-
 void filestream_set_mapped_ptr_cb(filestream_mapped_ptr_cb_t cb)
 {
    filestream_mapped_ptr_cb = cb;
@@ -1992,6 +2525,29 @@ const uint8_t *filestream_get_mapped_ptr(RFILE *stream, int64_t *len)
          (libretro_vfs_implementation_file*)stream->hfile, len);
 }
 
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+__attribute__((noinline))
+#endif
+static int64_t filestream_mapped_view(RFILE *stream, int64_t len,
+      const uint8_t **ptr)
+{
+   /* a frontend's mapping, which starts at the start of the file */
+   int64_t        mlen = 0;
+   int64_t        pos;
+   const uint8_t *map;
+   map = filestream_mapped_ptr_cb
+      ? filestream_mapped_ptr_cb(stream->hfile, &mlen) : NULL;
+   if (!map || (pos = filestream_raw_tell(stream)) < 0 || pos >= mlen)
+      return -1;
+   if (len > mlen - pos)
+      len = mlen - pos;
+   if (filestream_raw_seek(stream, pos + len,
+            RETRO_VFS_SEEK_POSITION_START) < 0)
+      return -1;
+   *ptr = map + pos;
+   return len;
+}
+
 int64_t filestream_view(RFILE *stream, int64_t len, const uint8_t **ptr)
 {
    if (!stream || !ptr || len < 0)
@@ -2015,65 +2571,58 @@ int64_t filestream_view(RFILE *stream, int64_t len, const uint8_t **ptr)
       return (int64_t)n;
    }
 
-   if (stream->last_io == FILESTREAM_LAST_IO_WRITE)
-      filestream_raw_seek(stream, 0, RETRO_VFS_SEEK_POSITION_CURRENT);
-   stream->last_io = FILESTREAM_LAST_IO_READ;
+   if (!filestream_prepare_read(stream))
+      return -1;
 
-   if (filestream_read_cb)
    {
-      /* a frontend's mapping, which starts at the start of the file */
-      int64_t        mlen = 0;
-      int64_t        pos;
-      const uint8_t *map;
-      /* v7: the frontend lends them itself */
-      if (filestream_view_cb)
-      {
-         int64_t got = filestream_view_cb(stream->hfile, (uint64_t)len, ptr);
-         if (got >= 0 || !filestream_mapped_ptr_cb)
-            return got;
-      }
-      map = filestream_mapped_ptr_cb
-         ? filestream_mapped_ptr_cb(stream->hfile, &mlen) : NULL;
-      if (!map || (pos = filestream_raw_tell(stream)) < 0 || pos >= mlen)
-         return -1;
-      if (len > mlen - pos)
-         len = mlen - pos;
-      if (filestream_raw_seek(stream, pos + len,
-               RETRO_VFS_SEEK_POSITION_START) < 0)
-         return -1;
-      *ptr = map + pos;
-      return len;
+      bool frontend = filestream_read_cb != NULL;
+      int64_t got = filestream_backend_view(stream->hfile, len, ptr);
+      if (!frontend || got >= 0 || !filestream_mapped_ptr_cb)
+         return got;
    }
-   return retro_vfs_file_view_impl(
-         (libretro_vfs_implementation_file*)stream->hfile,
-         (uint64_t)len, ptr);
+   return filestream_mapped_view(stream, len, ptr);
+}
+
+/* A successful rewind also satisfies the update-stream transition.
+ * Without unread bytes, a read still needs a positioning call. */
+static INLINE bool filestream_prepare_write(RFILE *stream)
+{
+   /* Only a read can populate lookahead after a successful write. */
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+   if (__builtin_expect(stream->last_io == FILESTREAM_LAST_IO_WRITE, 1))
+#else
+   if (stream->last_io == FILESTREAM_LAST_IO_WRITE)
+#endif
+      return true;
+   if (!filestream_rbuf_discard(stream, true))
+      return false;
+   stream->last_io = FILESTREAM_LAST_IO_WRITE;
+   return true;
 }
 
 int64_t filestream_write(RFILE *stream, const void *s, int64_t len)
 {
    int64_t output;
 
-   /* Reads may have run ahead of the logical position; put the
-    * underlying handle back on it before writing through it.  The
-    * discard's rewind doubles as the read-to-write transition seek;
-    * when there is nothing to discard, interpose one (update-stream
-    * rule, mirror of the one in filestream_raw_read). */
-   if (stream)
+   if (!stream)
+      return -1;
+   /* Validate before synchronizing an update stream's lookahead. */
+   if (len <= 0)
    {
-      filestream_rbuf_discard(stream);
-      if (stream->last_io == FILESTREAM_LAST_IO_READ)
-         filestream_raw_seek(stream, 0, RETRO_VFS_SEEK_POSITION_CURRENT);
-      stream->last_io = FILESTREAM_LAST_IO_WRITE;
-   }
-
-   if (filestream_write_cb)
-      output = filestream_write_cb(stream->hfile, s, len);
-   else
-      output = retro_vfs_file_write_impl(
-            (libretro_vfs_implementation_file*)stream->hfile, s, len);
-
-   if (output == VFS_ERROR_RETURN_VALUE)
+      if (!len)
+         return 0;
       stream->err_flag = true;
+      return -1;
+   }
+   if (!filestream_prepare_write(stream))
+      return -1;
+
+   output = filestream_backend_write(stream->hfile, s, len);
+   if ((uint64_t)output > (uint64_t)len)
+   {
+      stream->err_flag = true;
+      return -1;
+   }
 
    return output;
 }
@@ -2200,45 +2749,64 @@ int64_t filestream_writev(RFILE *stream,
       const struct retro_vfs_span *spans, size_t count)
 {
    int64_t output = 0;
-   size_t  i;
+   retro_vfs_write_t write_cb;
 
    if (!stream || (count && !spans))
       return -1;
 
-   /* As filestream_write: back on the logical position first */
-   filestream_rbuf_discard(stream);
-   if (stream->last_io == FILESTREAM_LAST_IO_READ)
-      filestream_raw_seek(stream, 0, RETRO_VFS_SEEK_POSITION_CURRENT);
-   stream->last_io = FILESTREAM_LAST_IO_WRITE;
+   /* Empty spans must not force a read-to-write transition. */
+   while (count && !spans->len)
+   {
+      spans++;
+      count--;
+   }
+   if (!count)
+      return 0;
 
-   if (!filestream_write_cb)
+#if SIZE_MAX > INT64_MAX
+   if (spans->len > INT64_MAX)
+      goto error;
+#endif
+   if (count == 1)
+      return filestream_write(stream, spans->data, (int64_t)spans->len);
+
+   if (!filestream_prepare_write(stream))
+      return -1;
+
+   write_cb = filestream_write_cb;
+   if (!write_cb)
+   {
       output = retro_vfs_file_writev_impl(
             (libretro_vfs_implementation_file*)stream->hfile, spans, count);
-   else
-   {
-      /* A core's VFS has no gathered write: one piece at a time */
-      for (i = 0; i < count; i++)
-      {
-         int64_t one;
-         if (!spans[i].len)
-            continue;
-         if ((one = filestream_write_cb(stream->hfile, spans[i].data,
-                     (uint64_t)spans[i].len)) < 0)
-         {
-            if (!output)
-               output = VFS_ERROR_RETURN_VALUE;
-            break;
-         }
-         output += one;
-         if ((uint64_t)one < spans[i].len)
-            break;
-      }
+      if (output == VFS_ERROR_RETURN_VALUE)
+         stream->err_flag = true;
+      return output;
    }
 
-   if (output == VFS_ERROR_RETURN_VALUE)
-      stream->err_flag = true;
-
+   /* A core's VFS has no gathered write. Stop at the first short
+    * piece and preserve the completed prefix on a backend error. */
+   for (; count; count--, spans++)
+   {
+      int64_t one;
+      size_t len = spans->len;
+      if (!len)
+         continue;
+      if (len > (uint64_t)(INT64_MAX - output))
+         goto error;
+      one = write_cb(stream->hfile, spans->data, len);
+      if ((uint64_t)one != len)
+      {
+         if ((uint64_t)one > len)
+            goto error;
+         return output + one;
+      }
+      output += one;
+   }
    return output;
+
+error:
+   stream->err_flag = true;
+   return output ? output : -1;
 }
 
 int filestream_putc(RFILE *stream, int c)
@@ -2253,10 +2821,46 @@ int filestream_putc(RFILE *stream, int c)
 
 #define FILESTREAM_PRINTF_CAP 1024
 
+/* Reformat only when a line outgrows the reusable buffer. Leave
+ * some slack for gradually increasing lines, bounded for large ones. */
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+__attribute__((noinline))
+#endif
+static int filestream_printf_grow(RFILE *stream, const char *format,
+      va_list args, int len)
+{
+   size_t cap = (size_t)len + 1;
+   size_t extra = stream->pbuf_cap / 2;
+   char *grown;
+   if (extra > 65536)
+      extra = 65536;
+   if (cap < stream->pbuf_cap + extra)
+      cap = stream->pbuf_cap + extra;
+   if (!(grown = (char*)malloc(cap)))
+      return -1;
+   free(stream->pbuf);
+   stream->pbuf = grown;
+   stream->pbuf_cap = cap;
+   return vsnprintf(grown, cap, format, args) == len ? len : -1;
+}
+
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+__attribute__((noinline))
+#endif
+static int filestream_printf_retry(RFILE *stream, int len, int64_t written)
+{
+   if (written <= 0 || written > len)
+      return -1;
+   return filestream_write_all(stream->hfile,
+         (const uint8_t*)stream->pbuf + written, len - written,
+         &stream->err_flag) ? len : -1;
+}
+
 int filestream_vprintf(RFILE *stream, const char* format, va_list args)
 {
    va_list args_copy;
    int     _len;
+   int64_t written;
 
    if (!stream)
       return -1;
@@ -2273,26 +2877,15 @@ int filestream_vprintf(RFILE *stream, const char* format, va_list args)
    va_copy(args_copy, args);
 #endif
    _len = vsnprintf(stream->pbuf, stream->pbuf_cap, format, args);
-   /* a longer line: once more, into room for it, kept for the next */
-   if (_len >= 0 && (size_t)_len >= stream->pbuf_cap)
-   {
-      char *grown = (char*)malloc((size_t)_len + 1);
-      if (grown)
-      {
-         free(stream->pbuf);
-         stream->pbuf     = grown;
-         stream->pbuf_cap = (size_t)_len + 1;
-         vsnprintf(stream->pbuf, stream->pbuf_cap, format, args_copy);
-      }
-      else
-         _len = -1;
-   }
+   if (_len > 0 && (size_t)_len >= stream->pbuf_cap)
+      _len = filestream_printf_grow(stream, format, args_copy, _len);
    va_end(args_copy);
-   if (_len < 0)
-      return -1;
-   if (_len == 0)
-      return 0;
-   return (int)filestream_write(stream, stream->pbuf, _len);
+   if (_len <= 0)
+      return _len < 0 ? -1 : 0;
+   written = filestream_write(stream, stream->pbuf, _len);
+   if (written == _len)
+      return _len;
+   return filestream_printf_retry(stream, _len, written);
 }
 
 int filestream_printf(RFILE *stream, const char* format, ...)
@@ -2310,20 +2903,21 @@ int filestream_error(RFILE *stream)
    return (stream && stream->err_flag);
 }
 
-int filestream_close(RFILE *stream)
+static INLINE int filestream_deinit(RFILE *stream)
 {
-   int output;
-   struct retro_vfs_file_handle* fp = stream->hfile;
-
-   if (filestream_close_cb)
-      output = filestream_close_cb(fp);
-   else
-      output = retro_vfs_file_close_impl(
-            (libretro_vfs_implementation_file*)fp);
+   int output = filestream_backend_close(stream->hfile);
 
    /* VFS close consumes the handle even on failure (VFS API v1). */
-   free(stream->rbuf);
-   free(stream->pbuf);
+   if (stream->rbuf)
+      free(stream->rbuf);
+   if (stream->pbuf)
+      free(stream->pbuf);
+   return output;
+}
+
+int filestream_close(RFILE *stream)
+{
+   int output = filestream_deinit(stream);
    free(stream);
 
    return output;
@@ -2348,9 +2942,10 @@ int filestream_close(RFILE *stream)
  */
 static int64_t filestream_read_file_to_eof(RFILE *file, void **buf)
 {
-   /* One page holds essentially every procfs entry this is used for,
-    * so the doubling below rarely runs at all. */
-   size_t   cap  = 4096;
+   /* Keep a cache line of slack at each growth step so a page-aligned
+    * payload can reach EOF without doubling just for the terminator. */
+   const size_t slack = 64;
+   size_t   cap  = 4096 + slack;
    size_t   used = 0;
    char    *data = (char*)malloc(cap);
 
@@ -2359,73 +2954,92 @@ static int64_t filestream_read_file_to_eof(RFILE *file, void **buf)
 
    for (;;)
    {
+      /* Read through the terminator slot. Only grow if a real byte
+       * occupies it, so a page ending at EOF needs no reallocation. */
+      size_t want = cap - used;
       int64_t got;
-
-      /* Keep a spare byte for the NUL, and grow before reading so a
-       * read is never issued with zero space. */
-      if (used + 1 >= cap)
+      if (want > FILESTREAM_BULK_READ_MAX)
+         want = FILESTREAM_BULK_READ_MAX;
+      got = filestream_backend_read(file->hfile, data + used, (int64_t)want);
+      if (got < 0 || (uint64_t)got > want)
       {
-         char  *tmp;
-         size_t want = cap * 2;
-
-         /* Refuse a doubling that would wrap, rather than allocating
-          * a smaller buffer than the offsets below assume. */
-         if (want < cap)
-         {
-            free(data);
-            return -1;
-         }
-         if (!(tmp = (char*)realloc(data, want)))
+         free(data);
+         return -1;
+      }
+      if (!got)
+         break;
+      used += (size_t)got;
+      if (used == cap)
+      {
+         char *tmp;
+         size_t next = cap < 16384 ? 16384 + slack : cap + (cap - slack);
+         if (next <= cap || (uint64_t)next > INT64_MAX
+               || !(tmp = (char*)realloc(data, next)))
          {
             free(data);
             return -1;
          }
          data = tmp;
-         cap  = want;
+         cap  = next;
       }
-
-      if ((got = filestream_read(file, data + used,
-                  (int64_t)(cap - used - 1))) < 0)
-      {
-         free(data);
-         return -1;
-      }
-      if (got == 0)
-         break;
-
-      used += (size_t)got;
    }
 
-   data[used] = '\0';
-   *buf       = data;
+   *buf = data;
    return (int64_t)used;
 }
 
 int64_t filestream_read_file(const char *path, void **buf, int64_t *len)
 {
-   int close_result;
+   /* The bytes go straight into storage the caller keeps. */
+   return filestream_read_file_or_map(path, buf, len,
+         RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK, NULL);
+}
+
+int64_t filestream_read_file_or_map(const char *path, void **buf, int64_t *len,
+      unsigned hints, RFILE **mapped)
+{
+   /* This private read-only stream never fills lookahead or changes
+    * direction. Both size paths can read directly from the backend. */
+   RFILE file;
    int64_t ret              = 0;
    int64_t content_buf_size = 0;
    void *content_buf        = NULL;
 #if defined(VFS_DESCRIPTOR_READ_ALIGN)
    size_t content_buf_cap   = 0;
 #endif
-   /* This function is the definition of a bulk sequential read: open,
-    * take the whole file in one go, close.  Saying so lets the VFS
-    * skip a read buffer that cannot be reused - the bytes are already
-    * going straight into storage the caller keeps. */
-   RFILE *file              = filestream_open(path,
-         RETRO_VFS_FILE_ACCESS_READ,
-         RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
 
-   if (!file)
+   if (mapped)
+      *mapped = NULL;
+   if (!filestream_init(&file, path, RETRO_VFS_FILE_ACCESS_READ, hints))
    {
       *buf = NULL;
       return 0;
    }
 
-   if ((content_buf_size = filestream_get_size(file)) < 0)
+   if ((content_buf_size = filestream_get_size(&file)) < 0)
       goto error;
+
+   /* Only lend a complete, nonempty view. Otherwise read the same
+    * stream, including when a loose file overrides an archive entry. */
+   if (mapped && content_buf_size > 0 && (uint64_t)content_buf_size <= SIZE_MAX)
+   {
+      int64_t size = 0;
+      const uint8_t *view = filestream_get_mapped_ptr(&file, &size);
+      if (view && size == content_buf_size)
+      {
+         /* The VFS handle owns the mapping. Transfer it to a persistent
+          * wrapper only when the loan outlives this call. */
+         RFILE *owner = (RFILE*)malloc(sizeof(*owner));
+         if (!owner)
+            goto error;
+         filestream_attach(owner, file.hfile, RETRO_VFS_FILE_ACCESS_READ, hints);
+         *mapped = owner;
+         *buf    = (void*)view;
+         if (len)
+            *len = size;
+         return 1;
+      }
+   }
 
    /* No usable size hint: read to EOF instead of trusting the zero.
     * See filestream_read_file_to_eof() above.
@@ -2443,18 +3057,10 @@ int64_t filestream_read_file(const char *path, void **buf, int64_t *len)
       if (path_is_directory(path))
          goto error;
 
-      if ((ret = filestream_read_file_to_eof(file, &content_buf)) < 0)
+      if ((ret = filestream_read_file_to_eof(&file, &content_buf)) < 0)
          goto error;
 
-      close_result = filestream_close(file);
-      file = NULL;
-      if (close_result != 0)
-         goto error;
-
-      *buf = content_buf;
-      if (len)
-         *len = ret;
-      return 1;
+      goto finish;
    }
 
    /* Reject sizes that would not survive the cast to size_t for
@@ -2531,7 +3137,9 @@ int64_t filestream_read_file(const char *path, void **buf, int64_t *len)
                - (size_t)ret);
 #endif
 
-      if ((got = filestream_read(file, (uint8_t*)content_buf + ret, want)) < 0)
+      if ((got = filestream_backend_read(file.hfile,
+                  (uint8_t*)content_buf + ret, want)) < 0
+            || got > want)
          goto error;
       if (got == 0)
          break;
@@ -2552,10 +3160,9 @@ int64_t filestream_read_file(const char *path, void **buf, int64_t *len)
    if (ret == 0)
       goto error;
 
-   close_result = filestream_close(file);
-   file = NULL;
-   if (close_result != 0)
-      goto error;
+finish:
+   if (filestream_deinit(&file) != 0)
+      goto discard;
 
    *buf    = content_buf;
 
@@ -2569,8 +3176,8 @@ int64_t filestream_read_file(const char *path, void **buf, int64_t *len)
    return 1;
 
 error:
-   if (file)
-      filestream_close(file);
+   filestream_deinit(&file);
+discard:
    if (content_buf)
       free(content_buf);
    if (len)
@@ -2579,27 +3186,55 @@ error:
    return 0;
 }
 
-bool filestream_write_file(const char *path, const void *data, int64_t size)
+/* A whole-file write never lends the stream to the caller. Keep the
+ * wrapper local, and close even after a short or failed write. */
+static INLINE bool filestream_write_and_close(RFILE *file,
+      const void *data, int64_t size)
 {
-   int64_t ret   = 0;
-   /* Everything this stream will ever write is in 'data' already, so
-    * ask for the descriptor path where one exists: one write for the
-    * whole buffer instead of a copy through a stdio buffer and a
-    * flush at close. */
-   RFILE *file   = filestream_open(path,
-         RETRO_VFS_FILE_ACCESS_WRITE,
-         RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
-   if (!file)
-      return false;
-   ret = filestream_write(file, data, size);
-   return filestream_close(file) == 0 && ret == size;
+   bool ok = !size || filestream_write_all(file->hfile,
+         (const uint8_t*)data, size, NULL);
+   return filestream_deinit(file) == 0 && ok;
 }
 
-/* <path>.tmp, the sibling an atomic write goes through; NULL on OOM */
-static char *filestream_atomic_temp_path(const char *path)
+static INLINE bool filestream_write_file_impl(const char *path,
+      const void *data, int64_t size, bool discard_partial)
+{
+   RFILE file;
+   if (size < 0 || (uint64_t)size > SIZE_MAX || (!data && size))
+      return false;
+   if (!filestream_init(&file, path, RETRO_VFS_FILE_ACCESS_WRITE,
+            RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK))
+      return false;
+   if (!filestream_write_and_close(&file, data, size))
+   {
+      if (discard_partial)
+         filestream_delete(path);
+      return false;
+   }
+   return true;
+}
+
+bool filestream_write_file(const char *path, const void *data, int64_t size)
+{
+   return filestream_write_file_impl(path, data, size, false);
+}
+
+bool filestream_write_file_staged(const char *path, const void *data,
+      int64_t size)
+{
+   return filestream_write_file_impl(path, data, size, true);
+}
+
+/* Only long sibling paths need a heap allocation. */
+#define FILESTREAM_TEMP_CAP 512
+static char *filestream_atomic_temp_path(const char *path, char *local)
 {
    size_t path_len = strlen(path);
-   char *temp_path = (char*)malloc(path_len + sizeof(".tmp"));
+   char *temp_path = local;
+   if (path_len > SIZE_MAX - sizeof(".tmp"))
+      return NULL;
+   if (path_len > FILESTREAM_TEMP_CAP - sizeof(".tmp"))
+      temp_path = (char*)malloc(path_len + sizeof(".tmp"));
    if (!temp_path)
       return NULL;
    memcpy(temp_path, path, path_len);
@@ -2610,17 +3245,19 @@ static char *filestream_atomic_temp_path(const char *path)
 RFILE *filestream_open_atomic(const char *path)
 {
    RFILE *file;
+   char  local[FILESTREAM_TEMP_CAP];
    char *temp_path;
 
    if (!path || !*path)
       return NULL;
-   if (!(temp_path = filestream_atomic_temp_path(path)))
+   if (!(temp_path = filestream_atomic_temp_path(path, local)))
       return NULL;
 
    file = filestream_open(temp_path,
          RETRO_VFS_FILE_ACCESS_WRITE,
          RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
-   free(temp_path);
+   if (temp_path != local)
+      free(temp_path);
    return file;
 }
 
@@ -2630,7 +3267,7 @@ bool filestream_atomic_temp_name(char *s, size_t len, const char *path)
    if (!s || !path || !*path)
       return false;
    path_len = strlen(path);
-   if (path_len + sizeof(".tmp") > len)
+   if (len < sizeof(".tmp") || path_len > len - sizeof(".tmp"))
       return false;
    memcpy(s, path, path_len);
    memcpy(s + path_len, ".tmp", sizeof(".tmp"));
@@ -2652,23 +3289,33 @@ int filestream_commit_atomic(RFILE *file, const char *path, bool ok)
 
 int filestream_finish_atomic(const char *path, bool ok)
 {
+   int   ret;
+   char  local[FILESTREAM_TEMP_CAP];
    char *temp_path;
 
-   if (!path || !*path || !(temp_path = filestream_atomic_temp_path(path)))
+   if (!path || !*path
+         || !(temp_path = filestream_atomic_temp_path(path, local)))
+      return -1;
+   ret = filestream_finish_atomic_temp(path, temp_path, ok);
+   if (temp_path != local)
+      free(temp_path);
+   return ret;
+}
+
+int filestream_finish_atomic_temp(const char *path, const char *temp_path,
+      bool ok)
+{
+   if (!path || !*path || !temp_path || !*temp_path)
       return -1;
 
    if (!ok)
    {
       filestream_delete(temp_path);
-      free(temp_path);
       return -1;
    }
 
    if (filestream_rename(temp_path, path) == 0)
-   {
-      free(temp_path);
       return 0;
-   }
 
    /* The built-in rename replaces the destination on every platform,
     * and puts it back when its replacement cannot be moved in, so a
@@ -2679,91 +3326,163 @@ int filestream_finish_atomic(const char *path, bool ok)
    {
       filestream_delete(path);
       if (filestream_rename(temp_path, path) == 0)
-      {
-         free(temp_path);
          return 0;
-      }
    }
 
-   free(temp_path);
    return 1;
 }
 
 bool filestream_write_file_atomic(const char *path,
       const void *data, int64_t size)
 {
-   int ret;
-   RFILE *file = filestream_open_atomic(path);
+   int    ret;
+   RFILE  file;
+   char  local[FILESTREAM_TEMP_CAP];
+   char *temp_path;
 
-   if (!file)
+   if (size < 0 || (uint64_t)size > SIZE_MAX || (!data && size))
       return false;
 
-   ret = filestream_commit_atomic(file, path,
-         filestream_write(file, data, size) == size);
-
-   /* Written but not renamed into place */
-   if (ret == 1)
+   if (!path || !*path
+         || !(temp_path = filestream_atomic_temp_path(path, local)))
+      return false;
+   ret = -1;
+   if (filestream_init(&file, temp_path, RETRO_VFS_FILE_ACCESS_WRITE,
+            RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK))
    {
-      char *temp_path = filestream_atomic_temp_path(path);
-      if (temp_path)
-      {
+      bool ok = filestream_write_and_close(&file, data, size);
+      ret = filestream_finish_atomic_temp(path, temp_path, ok);
+      if (ret == 1)
          filestream_delete(temp_path);
-         free(temp_path);
+   }
+   if (temp_path != local)
+      free(temp_path);
+   return ret == 0;
+}
+
+/* The first span was already searched, or lookahead was unavailable.
+ * Keep growth and the one-byte fallback off the complete-line path. */
+#if defined(__GNUC__) && (__GNUC__ >= 4)
+__attribute__((noinline))
+#endif
+static char *filestream_getline_slow(RFILE *stream, int filled)
+{
+   char *line = NULL;
+   size_t used = 0;
+   size_t cap  = 0;
+
+   for (;;)
+   {
+      const uint8_t *span, *nl = NULL;
+      size_t take, need;
+      uint8_t byte;
+
+      if (filled > 0)
+      {
+         span = stream->rbuf + stream->rbuf_pos;
+         take = stream->rbuf_len - stream->rbuf_pos;
+         if (used && (nl = (const uint8_t*)memchr(span, '\n', take)))
+            take = (size_t)(nl - span);
       }
+      else
+      {
+         if (stream->rbuf_no_tell && line)
+         {
+            /* Leave room for the terminator. At capacity, probe one byte
+             * before growing so a newline or EOF needs no allocation. */
+            while (used < cap - 1)
+            {
+               if (filestream_raw_read(stream, line + used, 1) != 1
+                     || line[used] == '\n')
+                  goto finish;
+               used++;
+            }
+         }
+         /* Without lookahead retry the buffer on the next byte in
+          * case allocation failed transiently. */
+         if (!filled || filestream_raw_read(stream, &byte, 1) != 1)
+            break;
+         span = &byte;
+         nl   = byte == '\n' ? span : NULL;
+         take = nl ? 0 : 1;
+      }
+
+      if (take >= SIZE_MAX - used)
+         goto error;
+      need = used + take + 1;
+      if (need > cap)
+      {
+         char *grown;
+         /* Grow geometrically for long lines and short VFS reads. */
+         cap = !nl && cap <= SIZE_MAX / 2 ? cap * 2 : need;
+         if (!nl && cap < 256)
+            cap = 256;
+         if (cap < need)
+            cap = need;
+         if (!(grown = (char*)realloc(line, cap)))
+            goto error;
+         line = grown;
+      }
+      memcpy(line + used, span, take);
+      used += take;
+      if (filled > 0)
+      {
+         stream->rbuf_pos += take + (nl != NULL);
+         if (stream->rbuf_pos == stream->rbuf_len)
+            stream->rbuf_pos = stream->rbuf_len = 0;
+      }
+      if (nl)
+         break;
+      filled = filestream_rbuf_fill(stream);
    }
 
-   return ret == 0;
+finish:
+   if (line)
+      line[used] = '\0';
+   return line;
+
+error:
+   free(line);
+   return NULL;
 }
 
 char *filestream_getline(RFILE *stream)
 {
-   char  *newline     = NULL;
-   char  *newline_tmp = NULL;
-   size_t cur_size    = 256;
-   size_t idx         = 0;
-   int    in;
+   const uint8_t *span, *nl;
+   size_t len;
+   char *line;
 
    if (!stream)
       return NULL;
-
-   newline = (char*)malloc(cur_size + 1);
-   if (!newline)
-      return NULL;
-
-   in = filestream_getc(stream);
-   if (in == EOF)
+   if (stream->rbuf_pos == stream->rbuf_len)
    {
-      free(newline);
-      return NULL;
+      int filled = filestream_rbuf_fill(stream);
+      if (filled <= 0)
+         return filled ? filestream_getline_slow(stream, filled) : NULL;
    }
 
-   while (in != EOF && in != '\n')
+   span = stream->rbuf + stream->rbuf_pos;
+   if (*span == '\n')
    {
-      newline[idx++] = (char)in;
-      if (idx == cur_size)
-      {
-         cur_size   *= 2;
-         newline_tmp = (char*)realloc(newline, cur_size + 1);
-         if (!newline_tmp)
-         {
-            free(newline);
-            return NULL;
-         }
-         newline = newline_tmp;
-      }
-      in = filestream_getc(stream);
+      len = 0;
+      if (!(line = (char*)malloc(1)))
+         return NULL;
    }
-
-   /* Shrink to fit if we overallocated significantly */
-   if (cur_size > idx + 64)
+   else
    {
-      newline_tmp = (char*)realloc(newline, idx + 1);
-      if (newline_tmp)
-         newline = newline_tmp;
+      nl = (const uint8_t*)memchr(span, '\n', stream->rbuf_len - stream->rbuf_pos);
+      if (!nl)
+         return filestream_getline_slow(stream, 1);
+      len = (size_t)(nl - span);
+      if (!(line = (char*)malloc(len + 1)))
+         return NULL;
+      memcpy(line, span, len);
    }
-
-   newline[idx] = '\0';
-   return newline;
+   line[len] = '\0';
+   stream->rbuf_pos += len + 1;
+   if (stream->rbuf_pos == stream->rbuf_len)
+      stream->rbuf_pos = stream->rbuf_len = 0;
+   return line;
 }
 
 libretro_vfs_implementation_file* filestream_get_vfs_handle(RFILE *stream)

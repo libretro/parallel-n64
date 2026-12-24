@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <encodings/crc32.h>
+
 #include "GLideNHQ/TxImage.h"
 
 static int failures;
@@ -86,6 +88,90 @@ static void none_read(const char *name, const char *what)
    free(img);
 }
 
+/* A PNG that names a colour space holds the same texels as one that names
+ * none: linear light by its gAMA, with chromaticities that are not sRGB's */
+static void tagged_png(void)
+{
+   static const unsigned chrm[8] = { 31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000 };
+   unsigned char texels[16 * 16 * 4], f[4096], tags[16 + 44];
+   uint8 *read;
+   FILE *fp;
+   size_t n;
+   unsigned i;
+   int w, h, fmt;
+
+   for (i = 0; i < sizeof(texels); i++)
+      texels[i] = (unsigned char)(i * 37 + (i >> 5));
+   check(tximage_write_png(texels, at("txtag.png"), 16, 16, 64) != 0, "a png to tag written");
+   fp = fopen(at("txtag.png"), "rb");
+   n  = fp ? fread(f, 1, sizeof(f), fp) : 0;
+   if (fp)
+      fclose(fp);
+   check(n > 33 && n < sizeof(f), "the png to tag read");
+   if (n <= 33 || n >= sizeof(f))
+      return;
+
+   memset(tags, 0, sizeof(tags));
+   tags[3] = 4;
+   memcpy(tags + 4, "gAMA", 4);
+   tags[9] = 0x01; tags[10] = 0x86; tags[11] = 0xa0; /* 100000 */
+   tags[19] = 32;
+   memcpy(tags + 20, "cHRM", 4);
+   for (i = 0; i < 8; i++)
+   {
+      tags[24 + i * 4 + 1] = (unsigned char)(chrm[i] >> 16);
+      tags[24 + i * 4 + 2] = (unsigned char)(chrm[i] >> 8);
+      tags[24 + i * 4 + 3] = (unsigned char)chrm[i];
+   }
+   {
+      const unsigned a = encoding_crc32(0, tags + 4, 8), b = encoding_crc32(0, tags + 20, 36);
+      for (i = 0; i < 4; i++)
+      {
+         tags[12 + i] = (unsigned char)(a >> (24 - i * 8));
+         tags[56 + i] = (unsigned char)(b >> (24 - i * 8));
+      }
+   }
+
+   /* after the signature and IHDR */
+   fp = fopen(at("txtag.png"), "wb");
+   if (!fp)
+      return;
+   fwrite(f, 1, 33, fp);
+   fwrite(tags, 1, sizeof(tags), fp);
+   fwrite(f + 33, 1, n - 33, fp);
+   fclose(fp);
+   read = tximage_read_png(at("txtag.png"), &w, &h, &fmt);
+   check(read && w == 16 && h == 16 && !memcmp(read, texels, sizeof(texels)),
+         "a png's texels are as stored, whatever colour space it names");
+   free(read);
+   remove(at("txtag.png"));
+}
+
+/* RGB with a transparent colour: 4 x 1, the first and last texel that colour */
+static void keyed_png(void)
+{
+   static const unsigned char png[] = {
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x02, 0x00, 0x00, 0x00, 0x76, 0x5e, 0x98, 0x9a, 0x00, 0x00, 0x00,
+      0x06, 0x74, 0x52, 0x4e, 0x53, 0x00, 0x0a, 0x00, 0x14, 0x00, 0x1e, 0xc5,
+      0x36, 0x29, 0xff, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78,
+      0x9c, 0x63, 0xe0, 0x12, 0x91, 0xe3, 0x12, 0x91, 0x3f, 0x01, 0x22, 0xe5,
+      0x00, 0x0a, 0x50, 0x01, 0xb0, 0x6c, 0x48, 0x58, 0xdc, 0x00, 0x00, 0x00,
+      0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82 };
+   static const unsigned char want[16] = {
+      10, 20, 30, 0, 10, 20, 31, 255, 200, 20, 30, 255, 10, 20, 30, 0 };
+   int w, h, fmt;
+   uint8 *read;
+
+   save("txkey.png", png, sizeof(png));
+   read = tximage_read_png(at("txkey.png"), &w, &h, &fmt);
+   check(read && w == 4 && h == 1 && !memcmp(read, want, sizeof(want)),
+         "a png's transparent colour has no alpha");
+   free(read);
+   remove(at("txkey.png"));
+}
+
 int main(int argc, char **argv)
 {
    static unsigned char file[1 << 16];
@@ -114,6 +200,9 @@ int main(int argc, char **argv)
       img = tximage_read_png(at("tximage-none.png"), &w, &h, &fmt);
       check(!img && w == 0 && h == 0 && fmt == TXI_NONE, "no PNG there, nothing read");
    }
+
+   tagged_png();
+   keyed_png();
 
    /* 24 bits, 3 x 2: rows of 9 bytes padded to 12, bottom first */
    {

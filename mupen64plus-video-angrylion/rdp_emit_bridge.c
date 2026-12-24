@@ -18,6 +18,7 @@
 #include "rdp_emit_recip.h"
 #include "rdp_emit_rsp.h"
 #include "rdp_emit_f3dtri.h"
+#include "rdp_emit_state.h"
 
 void bridge_compute_screen(const BridgeVertex *v, const BridgeViewport *vp,
                            int32_t *out_x, int32_t *out_y, int32_t *out_z,
@@ -403,4 +404,9 @@ int bridge_add_triangle(int32_t *cmd,
     cmd[0] = (int32_t)(((uint32_t)cmd[0] & 0x00ffffffu)
            | ((uint32_t)(0xc0u | (unsigned int)id) << 24));
     return n;
+}
+
+void rdp_emit_state_bridge(RdpEmitState *st)
+{
+    ST_WORDS(st, s_clip_degenerate_cull);
 }

@@ -33,6 +33,7 @@
 #include "hle_external.h"
 #include "hle_internal.h"
 #include "memory.h"
+#include "hle_state.h"
 
 struct ramp_t
 {
@@ -2906,4 +2907,15 @@ void alist_nead_s8(struct hle_t* hle, uint32_t w1, uint32_t w2,
         }
     }
     nead_s8_dma(hle, output - 32, address, 1);
+}
+
+/* The envelope mixer's accumulator and flags */
+void alist_state(RdpEmitState* st)
+{
+    ST_LONG(st, ev_acc);
+    ST_BYTES(st, ev_ne);
+    ST_BYTES(st, ev_co);
+    ST_BYTES(st, ev_comp);
+    ST_BYTES(st, ev_clip);
+    ST_BYTES(st, ev_vce);
 }

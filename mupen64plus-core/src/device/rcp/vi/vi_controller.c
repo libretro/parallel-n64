@@ -69,7 +69,7 @@ unsigned int vi_expected_refresh_rate_from_tv_standard(m64p_system_type tv_stand
  * The integer division in the first step truncates, so delay lands slightly
  * under clock/expected_refresh_rate and the emulated rate lands slightly
  * over the nominal 60 or 50 - for a standard NTSC V_SYNC of 0x20D that is
- * 48681812 / 811125 = 60.0176 Hz, not 60.
+ * 48681812 / 811092 = 60.0201 Hz, not 60.
  *
  * Returns 0 before the game has programmed V_SYNC, when there is no frame
  * period to report yet. */

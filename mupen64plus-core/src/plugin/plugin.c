@@ -41,6 +41,7 @@
 #include "main/version.h"
 #include "osal/dynamiclib.h"
 #include "plugin.h"
+#include "rsp_regs.h"
 #include "mupen64plus-next_common.h"
 
 #include <stdio.h>
@@ -377,7 +378,44 @@ static m64p_error plugin_start_rsp(void)
         break;
     }
 
+    /* the registers as at power-on, not as the last game left them */
+    {
+        struct rsp_regs regs;
+        memset(&regs, 0, sizeof(regs));
+        regs.status_polls = RSP_REGS_POLLS;
+        plugin_rsp_load_regs(&regs);
+    }
+
     return M64ERR_SUCCESS;
+}
+
+void plugin_rsp_save_regs(struct rsp_regs* regs)
+{
+#ifdef HAVE_PARALLEL_RSP
+    const rsp_plugin_functions* runs = g_dev.sp.mem[0xfc0/4] == 2 ? &rsp_audio : &rsp;
+
+    if (runs->doRspCycles == rsp_parallelRSP.doRspCycles)
+    {
+        parallelRSPSaveRegs(regs);
+        return;
+    }
+#endif
+#if HAVE_LLE
+    cxd4SaveRegs(regs);     /* the HLE plugin's too */
+#else
+    memset(regs, 0, sizeof(*regs));
+    regs->status_polls = RSP_REGS_POLLS;
+#endif
+}
+
+void plugin_rsp_load_regs(const struct rsp_regs* regs)
+{
+#ifdef HAVE_PARALLEL_RSP
+    parallelRSPLoadRegs(regs);
+#endif
+#if HAVE_LLE
+    cxd4LoadRegs(regs);
+#endif
 }
 
 m64p_error plugin_start(m64p_plugin_type type)

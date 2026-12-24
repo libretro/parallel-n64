@@ -69,6 +69,14 @@ enum
 
 /* -------- decompression (inflate) -------- */
 
+/* Allocate an idle inflater with extra storage for a stream adapter.
+ * On success *tail points to bytes of uninitialized storage aligned
+ * for pointers and uint32_t. Call rinflate_reset before first use.
+ * rinflate_free releases both, even before the first reset. */
+void *rinflate_alloc_with_tail(size_t bytes, void **tail);
+
+/* History storage is allocated on demand for dictionaries and streams
+ * that suspend after producing output. Resets retain this allocation. */
 void *rinflate_new(int window_bits);
 void  rinflate_free(void *stream);
 
@@ -80,11 +88,23 @@ void  rinflate_free(void *stream);
  * Returns @stream to its freshly-created state so it can decode an
  * unrelated stream, without freeing and reallocating. Equivalent to a
  * rinflate_free()/rinflate_new() pair, and cheaper: callers decoding
- * many independent streams (CHD hunks, for instance) would otherwise
- * pay a ~42 KiB clear per stream.
+ * many independent streams (CHD hunks, for instance) avoid repeated
+ * allocation of the window and decode tables.
  **/
 void  rinflate_reset(void *stream, int window_bits);
 void  rinflate_set_in(void *stream, const uint8_t *in, size_t in_size);
+/* Borrow the first output as history across input refills. Keep all
+ * produced bytes intact until completion or reset. No dictionary.
+ * Outputs below 65536 bytes cannot wrap. For larger buffers the same
+ * wrap rules as rinflate_use_output_ring apply. */
+int   rinflate_use_output_history(void *stream, uint32_t size);
+
+/* After binding the first output, opt into borrowing its history until
+ * reset. Requires an unchanged buffer of at least 65536 bytes, no
+ * dictionary and rebinding only after a full wrap at the same address.
+ * The final binding may be shorter. Returns zero if unavailable. */
+int   rinflate_use_output_ring(void *stream, uint32_t size);
+
 void  rinflate_set_out(void *stream, uint8_t *out, size_t out_size);
 
 /**
@@ -108,6 +128,8 @@ void  rinflate_extend_out(void *stream, size_t out_size);
  * plaintext - the indexed-gzip random access pattern. Only the last
  * 32768 bytes of @dict are used; the call replaces any existing
  * history. Raw streams (negative window_bits) only.
+ * If allocating history fails, the next rinflate_process() reports
+ * RDEFLATE_PROCESS_ERROR.
  */
 void  rinflate_set_dictionary(void *stream, const uint8_t *dict, size_t len);
 
@@ -178,6 +200,9 @@ int   rinflate64_process(void *stream, const uint8_t *in, size_t in_len,
 
 /* level: 0 (store) .. 9 (maximum). */
 void *rdeflate_new(int level, int window_bits);
+/* Start an independent stream, discarding previous buffers and history
+ * while retaining the workspace. Set input and output again before use. */
+void  rdeflate_reset(void *stream, int level, int window_bits);
 void  rdeflate_free(void *stream);
 void  rdeflate_set_in(void *stream, const uint8_t *in, size_t in_size);
 void  rdeflate_set_out(void *stream, uint8_t *out, size_t out_size);

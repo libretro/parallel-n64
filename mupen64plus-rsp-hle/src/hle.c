@@ -35,6 +35,7 @@
 #include "hle_internal.h"
 #include "memory.h"
 #include "ucodes.h"
+#include "hle_state.h"
 
 #define min(a,b) (((a) < (b)) ? (a) : (b))
 
@@ -117,10 +118,8 @@ void hle_init(struct hle_t* hle,
     hle->user_defined = user_defined;
 
     /* a streaming graphics task cannot span a plugin re-init (ROM
-     * restart, savestate load): drop any suspended walk */
-    l_streaming_gfx_running = 0;
-    l_zboss_running = 0;
-    l_rs_gfx_running = 0;
+     * restart): drop any suspended walk */
+    hle_tasks_drop();
 }
 
 void rs_set_fog_block(unsigned int rdram_addr);
@@ -896,3 +895,21 @@ static void dump_task(struct hle_t* hle, const char *const filename)
         fclose(f);
 }
 #endif
+
+void hle_tasks_drop(void)
+{
+    l_streaming_gfx_running = 0;
+    l_rs_gfx_running = 0;
+    l_naboo_gfx_running = 0;
+    l_zboss_running = 0;
+    l_zboss_wait = 0;
+}
+
+void hle_tasks_state(RdpEmitState* st)
+{
+    ST_WORDS(st, l_streaming_gfx_running);
+    ST_WORDS(st, l_rs_gfx_running);
+    ST_WORDS(st, l_naboo_gfx_running);
+    ST_WORDS(st, l_zboss_running);
+    ST_WORDS(st, l_zboss_wait);
+}

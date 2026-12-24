@@ -363,15 +363,25 @@ static bool path_copy_tree_file(const char *src, const char *dst)
    return retro_vfs_copy_close_impl(copy) == 0;
 }
 
+static bool path_mkdir_one(const char *dir)
+{
+   int ret = path_mkdir_cb(dir);
+   return ret == 0 || (ret == -2 && path_is_directory(dir));
+}
+
 /* Copies the directory in the first @src_len characters of @src into
  * the one in the first @dst_len of @dst; both grow in place. */
 static bool path_copy_tree_dir(char *src, size_t src_len,
-      char *dst, size_t dst_len)
+      char *dst, size_t dst_len, bool parent_ready)
 {
    bool ok = true;
    libretro_vfs_implementation_dir *dir;
 
-   if (!path_is_directory(dst) && !path_mkdir(dst))
+   /* Inside the walk we already created or found the parent. Recover
+    * through path_mkdir if it disappeared between entries. */
+   if (!path_is_directory(dst)
+         && !(parent_ready && path_mkdir_one(dst))
+         && !path_mkdir(dst))
       return false;
    if (!(dir = retro_vfs_opendir_impl(src, true)))
       return false;
@@ -388,7 +398,7 @@ static bool path_copy_tree_dir(char *src, size_t src_len,
          ok = false;
       else if (retro_vfs_dirent_is_dir_impl(dir))
       {
-         if (!path_copy_tree_dir(src, src_entry, dst, dst_entry))
+         if (!path_copy_tree_dir(src, src_entry, dst, dst_entry, true))
             ok = false;
       }
       else if (!path_copy_tree_file(src, dst))
@@ -417,7 +427,7 @@ bool path_copy_tree(const char *src, const char *dst)
    strlcpy(src_buf, src, PATH_MAX_LENGTH);
    strlcpy(dst_buf, dst, PATH_MAX_LENGTH);
    ok = path_copy_tree_dir(src_buf, path_tree_trim(src_buf),
-         dst_buf, path_tree_trim(dst_buf));
+         dst_buf, path_tree_trim(dst_buf), false);
    free(src_buf);
    return ok;
 }
@@ -460,71 +470,65 @@ static bool path_parent_is_device_root(const char *p)
    return *s == '\0';
 }
 
-bool path_mkdir(const char *dir)
+/* A virtual directory still needs a physical parent for loose overrides. */
+static bool path_mkdir_exists(const char *dir)
 {
-   bool norecurse     = false;
-   char     *basedir  = NULL;
+#ifdef HAVE_ZIP_ASSETS
+   if (path_stat64_cb == retro_vfs_stat_64_impl)
+      return retro_vfs_is_native_directory(dir);
+#endif
+   return path_is_directory(dir);
+}
 
-   if (!(dir && *dir))
+/* On entry, path holds the first len bytes of dir, NUL-terminated. */
+static bool path_mkdir_missing(const char *dir, size_t len, char *path)
+{
+   size_t parent_len = path_parent_dir(path, len);
+   if (!parent_len || (parent_len == len && !memcmp(path, dir, len)))
       return false;
 
-   /* Nothing to do if it is already there.
-    *
-    * Without this the common case - which for archive extraction is
-    * every member after the first in a given directory - still costs
-    * a strdup, a path_parent_dir, a strcmp, a stat of the parent, a
-    * mkdir that is guaranteed to fail with EEXIST, and then a stat of
-    * the leaf to interpret that failure.  Two directory probes and a
-    * doomed syscall to answer a question one probe answers.  On Win32
-    * each of those probes is a UTF-16 conversion allocation plus both
-    * GetFileAttributesW and _wstat64, so the saving there is larger
-    * than the syscall count suggests.
-    *
-    * This is not a shortcut around the slow path's result: the slow
-    * path already returns true for an existing directory, by way of
-    * the mkdir -> -2 -> path_is_directory sequence at the bottom.  The
-    * one behavioural difference is at a filesystem root ("/", "C:\"),
-    * where path_parent_dir empties the string and the !*basedir guard
-    * below returns false today; such a directory does exist, so
-    * reporting true for it is the correction, not a regression. */
-   if (path_is_directory(dir))
+   if (!path_mkdir_exists(path))
+   {
+      bool ok;
+      if (path_parent_is_device_root(path))
+         ok = path_mkdir_one(path);
+      else if (memcmp(path, dir, parent_len) == 0)
+         ok = path_mkdir_missing(dir, parent_len, path);
+      else
+         /* A relative name can have a synthesized "./" parent. */
+         ok = path_mkdir(path);
+      if (!ok)
+         return false;
+   }
+
+   memcpy(path, dir, len);
+   path[len] = '\0';
+   return path_mkdir_one(path);
+}
+
+bool path_mkdir(const char *dir)
+{
+   char local[256];
+   char *path;
+   size_t len;
+   bool ok;
+
+   if (!dir || !*dir)
+      return false;
+   if (path_mkdir_exists(dir))
       return true;
-
    if (path_parent_is_device_root(dir))
-      norecurse = true;
-   else
-   {
-      /* Use heap. Real chance of stack
-       * overflow if we recurse too hard. */
-      if (!(basedir = strdup(dir)))
-         return false;
+      return path_mkdir_one(dir);
 
-      path_parent_dir(basedir, strlen(basedir));
-
-      if (!*basedir || !strcmp(basedir, dir))
-      {
-         free(basedir);
-         return false;
-      }
-
-      if (     path_is_directory(basedir)
-            || path_mkdir(basedir))
-         norecurse = true;
-
-      free(basedir);
-   }
-
-   if (norecurse)
-   {
-      int ret = path_mkdir_cb(dir);
-
-      /* Don't treat this as an error. */
-      if (ret == -2 && path_is_directory(dir))
-         return true;
-      else if (ret == 0)
-         return true;
-   }
-   return false;
+   len = strlen(dir);
+   path = len < sizeof(local) ? local : (char*)malloc(len + 1);
+   if (!path)
+      return false;
+   memcpy(path, dir, len + 1);
+   ok = path_mkdir_missing(dir, len, path);
+   if (path != local)
+      free(path);
+   return ok;
 }
 
 int64_t path_get_free_space(const char *path)
@@ -578,4 +582,9 @@ int64_t path_get_free_space(const char *path)
    (void)path;
    return -1;
 #endif
+}
+
+char *path_resolve_realpath_weak(char *s, size_t len)
+{
+   return (s && retro_vfs_resolve_path_impl(s, len) == 0) ? s : NULL;
 }

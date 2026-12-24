@@ -45,6 +45,8 @@
 #include "../device/r4300/cp2.h"
 #include "../device/rcp/pi/pi_controller.h"
 #include "../plugin/plugin.h"
+#include "../plugin/rsp_regs.h"
+#include "../../../mupen64plus-rsp-hle/src/hle_state.h"
 #include "../device/r4300/r4300_core.h"
 #include "../device/rcp/rdp/rdp_core.h"
 #include "../device/rcp/ri/ri_controller.h"
@@ -62,30 +64,37 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const uint32_t savestate_latest_version = 0x0001000b;  /* 1.11 */
+static const uint32_t savestate_latest_version = 0x0001000e;  /* 1.14 */
 
 enum {
    SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
    SAVESTATE_CLOCK_SIZE = 20,
-   SAVESTATE_DD_SIZE = 4 * DD_ASIC_REGS_COUNT + 0x100 + 11
+   SAVESTATE_RSP_REGS_SIZE = (32 + 2) * 4 + (32 * 8 + 3 * 8 + 7) * 2,
+   SAVESTATE_LUTS_SIZE = 2 * 0x100000 * 4,
+   SAVESTATE_TLB_RUNS_SIZE = 4 + TLB_RUNS * 16,
+   SAVESTATE_DD_SIZE = 4 * DD_ASIC_REGS_COUNT + 0x100 + 11,
+   /* what a state is larger than its contents, for later versions: these
+    * take what they add from here, and the size stays */
+   SAVESTATE_RESERVE = 0x10000 - HLE_STATE_SIZE - SAVESTATE_DD_SIZE
 };
 
-static size_t savestates_m64p_payload_size(void)
+static size_t savestates_m64p_payload_size(uint32_t version)
 {
    /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
-    * noise phase, COP0/COP2 latches, calendar and 64DD drive. */
+    * noise phase, COP0/COP2 latches, calendar, RSP registers, the HLE
+    * plugin's tasks and the 64DD drive. */
    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
-      + SAVESTATE_DD_SIZE
+      + (version >= 0x0001000b ? SAVESTATE_RSP_REGS_SIZE : 0)
+      + (version >= 0x0001000d ? HLE_STATE_SIZE : 0)
+      + (version >= 0x0001000e ? SAVESTATE_DD_SIZE : 0)
+      - (version >= 0x0001000c ? SAVESTATE_LUTS_SIZE - SAVESTATE_TLB_RUNS_SIZE : 0)
       + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
       + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
 }
 
 size_t savestates_m64p_buffer_size(void)
 {
-   /* Keep the frontend size: the calendar and drive fit in the 1 KiB margin.
-    * Aleck64 reserves 16 bytes for the one-byte mahjong row. */
-   return savestates_m64p_payload_size() + (1024 - SAVESTATE_CLOCK_SIZE - SAVESTATE_DD_SIZE)
-      + (g_aleck64_enabled ? 15 : 0);
+   return savestates_m64p_payload_size(savestate_latest_version) + SAVESTATE_RESERVE;
 }
 
 #ifdef HAVE_THR_AL
@@ -234,6 +243,7 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    int sp_changed  = 1;
    int pif_changed = 1;
    int tlb_changed = 1;
+   struct tlb_entry tlb_entries[32];
 
    if (!data || size < SAVESTATE_HEADER_SIZE)
       return 0;
@@ -251,8 +261,7 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    if (version < 0x00010000 || version > savestate_latest_version)
       return 0;
 
-   if (version >= 0x0001000a && size < savestates_m64p_payload_size()
-         - (version < 0x0001000b ? SAVESTATE_DD_SIZE : 0))
+   if (version >= 0x0001000a && size < savestates_m64p_payload_size(version))
       return 0;
 
    /* Identity check.  New states carry the "M64H"-prefixed header
@@ -443,17 +452,19 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    g_dev.cart.flashram.mode = GETDATA(curr, int);
    g_dev.cart.flashram.status = GETDATA(curr, unsigned long long);
 
+   if (version < 0x0001000c) {
 #ifdef MSB_FIRST
-   COPYARRAY(g_dev.r4300.cp0.tlb.LUT_r, curr, unsigned int, 0x100000);
-   COPYARRAY(g_dev.r4300.cp0.tlb.LUT_w, curr, unsigned int, 0x100000);
+      COPYARRAY(g_dev.r4300.cp0.tlb.LUT_r, curr, unsigned int, 0x100000);
+      COPYARRAY(g_dev.r4300.cp0.tlb.LUT_w, curr, unsigned int, 0x100000);
 #else
-   tlb_changed  = savestates_restore_pages(g_dev.r4300.cp0.tlb.LUT_r, curr,
-         0x100000 * sizeof(unsigned int), NULL) != 0;
-   curr += 0x100000 * sizeof(unsigned int);
-   tlb_changed |= savestates_restore_pages(g_dev.r4300.cp0.tlb.LUT_w, curr,
-         0x100000 * sizeof(unsigned int), NULL) != 0;
-   curr += 0x100000 * sizeof(unsigned int);
+      tlb_changed  = savestates_restore_pages(g_dev.r4300.cp0.tlb.LUT_r, curr,
+            0x100000 * sizeof(unsigned int), NULL) != 0;
+      curr += 0x100000 * sizeof(unsigned int);
+      tlb_changed |= savestates_restore_pages(g_dev.r4300.cp0.tlb.LUT_w, curr,
+            0x100000 * sizeof(unsigned int), NULL) != 0;
+      curr += 0x100000 * sizeof(unsigned int);
 #endif
+   }
 
    *r4300_llbit(&g_dev.r4300) = GETDATA(curr, unsigned int);
    COPYARRAY(r4300_regs(&g_dev.r4300), curr, int64_t, 32);
@@ -474,33 +485,51 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
 
    for (i = 0; i < 32; i++)
    {
-      g_dev.r4300.cp0.tlb.entries[i].mask       = GETDATA(curr, short);
+      /* (with the padding of the one there, to compare them) */
+      tlb_entries[i]            = g_dev.r4300.cp0.tlb.entries[i];
+      tlb_entries[i].mask       = GETDATA(curr, short);
       curr += 2;
 
-      g_dev.r4300.cp0.tlb.entries[i].vpn2       = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].g          = GETDATA(curr, char);
-      g_dev.r4300.cp0.tlb.entries[i].asid       = GETDATA(curr, unsigned char);
+      tlb_entries[i].vpn2       = GETDATA(curr, unsigned int);
+      tlb_entries[i].g          = GETDATA(curr, char);
+      tlb_entries[i].asid       = GETDATA(curr, unsigned char);
       curr += 2;
 
-      g_dev.r4300.cp0.tlb.entries[i].pfn_even   = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].c_even     = GETDATA(curr, char);
-      g_dev.r4300.cp0.tlb.entries[i].d_even     = GETDATA(curr, char);
-      g_dev.r4300.cp0.tlb.entries[i].v_even     = GETDATA(curr, char);
+      tlb_entries[i].pfn_even   = GETDATA(curr, unsigned int);
+      tlb_entries[i].c_even     = GETDATA(curr, char);
+      tlb_entries[i].d_even     = GETDATA(curr, char);
+      tlb_entries[i].v_even     = GETDATA(curr, char);
       curr++;
 
-      g_dev.r4300.cp0.tlb.entries[i].pfn_odd    = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].c_odd      = GETDATA(curr, char);
-      g_dev.r4300.cp0.tlb.entries[i].d_odd      = GETDATA(curr, char);
-      g_dev.r4300.cp0.tlb.entries[i].v_odd      = GETDATA(curr, char);
-      g_dev.r4300.cp0.tlb.entries[i].r          = GETDATA(curr, char);
+      tlb_entries[i].pfn_odd    = GETDATA(curr, unsigned int);
+      tlb_entries[i].c_odd      = GETDATA(curr, char);
+      tlb_entries[i].d_odd      = GETDATA(curr, char);
+      tlb_entries[i].v_odd      = GETDATA(curr, char);
+      tlb_entries[i].r          = GETDATA(curr, char);
 
-      g_dev.r4300.cp0.tlb.entries[i].start_even = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].end_even   = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].phys_even  = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].start_odd  = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].end_odd    = GETDATA(curr, unsigned int);
-      g_dev.r4300.cp0.tlb.entries[i].phys_odd   = GETDATA(curr, unsigned int);
+      tlb_entries[i].start_even = GETDATA(curr, unsigned int);
+      tlb_entries[i].end_even   = GETDATA(curr, unsigned int);
+      tlb_entries[i].phys_even  = GETDATA(curr, unsigned int);
+      tlb_entries[i].start_odd  = GETDATA(curr, unsigned int);
+      tlb_entries[i].end_odd    = GETDATA(curr, unsigned int);
+      tlb_entries[i].phys_odd   = GETDATA(curr, unsigned int);
    }
+
+   /* The TLB's LUTs, 8 MiB of them before 1.12: only touched if they or
+    * the entries differ */
+   if (version >= 0x0001000c) {
+      static struct tlb_run runs[TLB_RUNS], now[TLB_RUNS];
+      uint32_t count = GETDATA(curr, uint32_t);
+      uint32_t live  = tlb_save_luts(&g_dev.r4300.cp0.tlb, now);
+      COPYARRAY(runs, curr, uint32_t, TLB_RUNS * 4);
+      tlb_changed = count != live
+            || (count <= TLB_RUNS && memcmp(runs, now, count * sizeof(runs[0])))
+            || memcmp(tlb_entries, g_dev.r4300.cp0.tlb.entries, sizeof(tlb_entries));
+      if (tlb_changed)
+         tlb_load_luts(&g_dev.r4300.cp0.tlb, tlb_entries, runs, count);
+   }
+   else
+      memcpy(g_dev.r4300.cp0.tlb.entries, tlb_entries, sizeof(tlb_entries));
 
    savestates_invalidate_code(dram_changed, sp_changed, pif_changed,
          tlb_changed || g_aleck64_enabled);
@@ -656,9 +685,38 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
          clock_libretro_restore(&g_clock_libretro, saved_calendar_sec, utc_offset, phase);
    }
 
-   /* 64DD drive (since 1.11); its events are in the queue. Older states
-    * keep the drive as it is. */
+   /* The RSP's registers (since 1.11), for a task that is paused. An older
+    * state has none, and those there are stay. */
    if (version >= 0x0001000b) {
+      struct rsp_regs regs;
+      COPYARRAY(regs.sr, curr, uint32_t, 32);
+      regs.branch_target = GETDATA(curr, uint32_t);
+      regs.status_polls  = GETDATA(curr, uint32_t);
+      COPYARRAY(regs.vr[0], curr, uint16_t, 32 * 8);
+      COPYARRAY(regs.acc[0], curr, uint16_t, 3 * 8);
+      regs.vco           = GETDATA(curr, uint16_t);
+      regs.vcc           = GETDATA(curr, uint16_t);
+      regs.vce           = GETDATA(curr, uint16_t);
+      regs.div_in        = GETDATA(curr, uint16_t);
+      regs.div_out       = GETDATA(curr, uint16_t);
+      regs.div_double    = GETDATA(curr, uint16_t);
+      regs.delay_slot    = GETDATA(curr, uint16_t);
+      if (regs.status_polls == 0 || regs.status_polls > RSP_REGS_POLLS)
+         regs.status_polls = RSP_REGS_POLLS;
+      plugin_rsp_load_regs(&regs);
+   }
+
+   /* The HLE plugin's tasks (since 1.13) */
+   if (version >= 0x0001000d) {
+      hleLoadState(curr, HLE_STATE_SIZE);
+      curr += HLE_STATE_SIZE;
+   }
+   else
+      hleLoadState(NULL, 0);
+
+   /* The 64DD drive (since 1.14); its events are in the queue. An older
+    * state has none, and the drive stays as it is. */
+   if (version >= 0x0001000e) {
       struct dd_controller* dd = &g_dev.dd;
       COPYARRAY(dd->regs, curr, uint32_t, DD_ASIC_REGS_COUNT);
       COPYARRAY(dd->ds_buf, curr, uint8_t, sizeof(dd->ds_buf));
@@ -710,7 +768,7 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    uint32_t* cp0_regs = r4300_cp0_regs(&g_dev.r4300.cp0);
    unsigned char *curr = (unsigned char*)data;
 
-   if (!curr || size < savestates_m64p_payload_size())
+   if (!curr || size < savestates_m64p_payload_size(savestate_latest_version))
    {
       /* Deliver callback to indicate failure of state saving
        * operation; without this, listeners waiting for the
@@ -888,9 +946,6 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    PUTDATA(curr, int, g_dev.cart.flashram.mode);
    PUTDATA(curr, unsigned long long, g_dev.cart.flashram.status);
 
-   PUTARRAY(g_dev.r4300.cp0.tlb.LUT_r, curr, unsigned int, 0x100000);
-   PUTARRAY(g_dev.r4300.cp0.tlb.LUT_w, curr, unsigned int, 0x100000);
-
    PUTDATA(curr, unsigned int, *r4300_llbit(&g_dev.r4300));
    PUTARRAY(r4300_regs(&g_dev.r4300), curr, int64_t, 32);
    PUTARRAY(cp0_regs, curr, uint32_t, 32);
@@ -931,6 +986,15 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       PUTDATA(curr, unsigned int, g_dev.r4300.cp0.tlb.entries[i].start_odd);
       PUTDATA(curr, unsigned int, g_dev.r4300.cp0.tlb.entries[i].end_odd);
       PUTDATA(curr, unsigned int, g_dev.r4300.cp0.tlb.entries[i].phys_odd);
+   }
+   /* The TLB's LUTs (since 1.12) */
+   {
+      static struct tlb_run runs[TLB_RUNS];
+      uint32_t count = tlb_save_luts(&g_dev.r4300.cp0.tlb, runs);
+      size_t used    = (count > TLB_RUNS) ? 0 : count;
+      memset(&runs[used], 0, (TLB_RUNS - used) * sizeof(runs[0]));
+      PUTDATA(curr, uint32_t, count);
+      PUTARRAY(runs, curr, uint32_t, TLB_RUNS * 4);
    }
    PUTDATA(curr, uint32_t, *r4300_pc(&g_dev.r4300));
 
@@ -1065,8 +1129,33 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    PUTDATA(curr, int32_t, g_clock_libretro.utc_offset);
    PUTDATA(curr, uint32_t, g_clock_libretro.phase);
 
-   /* 64DD drive (since 1.11), zeros where there is none. The C2 buffer only
-    * ever holds zeros, and nothing writes the sequencer's RAM. */
+   /* The RSP's registers (since 1.11) */
+   {
+      struct rsp_regs regs;
+      plugin_rsp_save_regs(&regs);
+      PUTARRAY(regs.sr, curr, uint32_t, 32);
+      PUTDATA(curr, uint32_t, regs.branch_target);
+      PUTDATA(curr, uint32_t, regs.status_polls);
+      PUTARRAY(regs.vr[0], curr, uint16_t, 32 * 8);
+      PUTARRAY(regs.acc[0], curr, uint16_t, 3 * 8);
+      PUTDATA(curr, uint16_t, regs.vco);
+      PUTDATA(curr, uint16_t, regs.vcc);
+      PUTDATA(curr, uint16_t, regs.vce);
+      PUTDATA(curr, uint16_t, regs.div_in);
+      PUTDATA(curr, uint16_t, regs.div_out);
+      PUTDATA(curr, uint16_t, regs.div_double);
+      PUTDATA(curr, uint16_t, regs.delay_slot);
+   }
+
+   /* The HLE plugin's tasks (since 1.13) */
+   {
+      size_t used = hleSaveState(curr, HLE_STATE_SIZE);
+      memset(curr + used, 0, HLE_STATE_SIZE - used);
+      curr += HLE_STATE_SIZE;
+   }
+
+   /* The 64DD drive (since 1.14), zeros where there is none. The C2 buffer
+    * only ever holds zeros, and nothing writes the sequencer's RAM. */
    {
       const struct dd_controller* dd = &g_dev.dd;
       PUTARRAY(dd->regs, curr, uint32_t, DD_ASIC_REGS_COUNT);
@@ -1077,6 +1166,13 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       PUTDATA(curr, uint8_t, dd->bm_write);
       PUTDATA(curr, uint8_t, dd->bm_reset_held);
       PUTDATA(curr, uint32_t, dd->bm_zone);
+   }
+
+   /* The same machine is the same state, to its last byte */
+   {
+      size_t used = curr - data;
+      size_t end  = savestates_m64p_buffer_size();
+      memset(curr, 0, (size < end ? size : end) - used);
    }
 
    /* Deliver callback to indicate completion

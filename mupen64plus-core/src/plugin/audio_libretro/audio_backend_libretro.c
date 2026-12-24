@@ -85,12 +85,14 @@ void init_audio_libretro(void)
 {
    audio_acc_frames = 0;
    current_sample_rate = 0;
+   current_sample_rate_exact = 0.0;
 }
 
 void deinit_audio_libretro(void)
 {
    audio_acc_frames = 0;
    current_sample_rate = 0;
+   current_sample_rate_exact = 0.0;
 }
 
 double get_audio_sample_rate_libretro(void)
@@ -194,7 +196,6 @@ void set_audio_format_via_libretro(unsigned int frequency,
       struct retro_system_av_info info;
       extern void retro_get_system_av_info(struct retro_system_av_info *info);
       retro_get_system_av_info(&info);
-      info.timing.sample_rate = exact;
       environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
    }
 }

@@ -35,6 +35,7 @@
 #include <stdlib.h>
 #include "rdp_emit_f3dex2.h"
 #include "rdp_emit_naboo.h"
+#include "rdp_emit_state.h"
 
 extern void rdp_fifo_append(RdpFifo *f, const int32_t *words, int count);
 
@@ -2557,4 +2558,30 @@ int naboo_clip_unit(void *fifo, unsigned int ra, unsigned int rb,
     if (r == 0 && nb.clip_active)
         r = nb_clip_fan((RdpFifo *)fifo);
     return r;
+}
+
+void naboo_drop(void)
+{
+    nb.active = 0;
+}
+
+void rdp_emit_state_naboo(RdpEmitState *st)
+{
+    ST_WORDS(st, nb.chunk);
+    ST_WORDS(st, nb.off);
+    ST_WORDS(st, nb.dl);
+    ST_WORDS(st, nb.active);
+    ST_WORDS(st, nb.sp);
+    ST_WORDS(st, nb.clip_poly);
+    ST_WORDS(st, nb.clip_n);
+    ST_WORDS(st, nb.clip_idx);
+    ST_WORDS(st, nb.clip_active);
+    ST_WORDS(st, nb.tri_phase);
+    ST_WORDS(st, nb.geom);
+    ST_WORDS(st, nb.stack);
+    /* (words of this host, as DMEM's are) */
+    ST_WORDS(st, nb.dmem);
+    ST_LIMIT(st, nb.sp, NB_DL_STACK);
+    ST_LIMIT(st, nb.clip_n, sizeof(nb.clip_poly) / sizeof(nb.clip_poly[0]));
+    ST_LIMIT(st, nb.clip_idx, nb.clip_n);
 }

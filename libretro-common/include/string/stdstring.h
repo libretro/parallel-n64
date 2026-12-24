@@ -158,11 +158,6 @@ char *string_to_lower(char *s);
 
 char *string_ucwords(char *s);
 
-char *string_replace_substring(
-      const char *in,          size_t in_len,
-      const char *pattern,     size_t pattern_len,
-      const char *replacement, size_t replacement_len);
-
 /**
  * string_trim_whitespace_left:
  *
@@ -273,28 +268,6 @@ size_t word_wrap_wideglyph(
  **/
 size_t word_wrap_offset(const char *src, size_t at,
       const char *wrapped, size_t wrapped_len);
-
-/**
- * string_tokenize:
- *
- * Splits string into tokens separated by @delim
- * > Returned token string must be free()'d
- * > Returns NULL if token is not found
- * > After each call, @str is set to the position after the
- *   last found token
- * > Tokens *include* empty strings
- * Usage example:
- *    char *str      = "1,2,3,4,5,6,7,,,10,";
- *    char **str_ptr = &str;
- *    char *token    = NULL;
- *    while ((token = string_tokenize(str_ptr, ",")))
- *    {
- *        printf("%s\n", token);
- *        free(token);
- *        token = NULL;
- *    }
- **/
-char *string_tokenize(char **str, const char *delim);
 
 /**
  * string_remove_all_chars:
@@ -462,6 +435,20 @@ void string_copy_only_ascii(char *str_stripped, const char *str);
  **/
 bool string_ext_list_find(const char *delim_str, size_t delim_len,
       const char *ext, size_t ext_len);
+
+/**
+ * string_has_token:
+ * @list  : NUL-terminated list of tokens separated by @delim, such as
+ *          a GL, EGL, GLX or WGL extension string
+ * @delim : the separator, e.g. ' '
+ * @token : the token to look for; must not contain @delim
+ *
+ * Checks whether @token is one whole token of @list, searched in
+ * place. "EGL_KHR_image" will not match "EGL_KHR_image_base".
+ *
+ * Returns: true if found, false otherwise or if either is NULL/empty.
+ **/
+bool string_has_token(const char *list, char delim, const char *token);
 
 /**
  * string_ext_list_append_dedup:

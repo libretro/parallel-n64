@@ -83,56 +83,6 @@ char *string_ucwords(char *s)
    return s;
 }
 
-char *string_replace_substring(
-      const char *in,          size_t in_len,
-      const char *pattern,     size_t pattern_len,
-      const char *replacement, size_t replacement_len)
-{
-   size_t _len;
-   size_t numhits     = 0;
-   const char *inat   = NULL;
-   const char *inprev = NULL;
-   char          *out = NULL;
-   char        *outat = NULL;
-
-   /* if either pattern or replacement is NULL,
-    * duplicate in and let caller handle it. */
-   if (!pattern || !replacement)
-      return strdup(in);
-
-   inat            = in;
-
-   while ((inat = strstr(inat, pattern)))
-   {
-      inat += pattern_len;
-      numhits++;
-   }
-
-   _len = in_len - pattern_len * numhits + replacement_len*numhits;
-
-   if (!(out = (char *)malloc(_len + 1)))
-      return NULL;
-
-   outat           = out;
-   inat            = in;
-   inprev          = in;
-
-   while ((inat = strstr(inat, pattern)))
-   {
-      memcpy(outat, inprev, inat-inprev);
-      outat += inat-inprev;
-      memcpy(outat, replacement, replacement_len);
-      outat += replacement_len;
-      inat  += pattern_len;
-      inprev = inat;
-   }
-
-   _len = (in + in_len) - inprev;
-   strlcpy(outat, inprev, _len + 1);
-
-   return out;
-}
-
 /**
  * string_trim_whitespace_left:
  *
@@ -553,23 +503,47 @@ size_t word_wrap_wideglyph(char *s, size_t len,
 size_t word_wrap_offset(const char *src, size_t at,
       const char *wrapped, size_t wrapped_len)
 {
-   size_t i = 0;
-   size_t d = 0;
+   const char *end = wrapped + wrapped_len;
+   const char *z   = NULL; /* the next '\0' of the wrap, or its end */
+   const char *nl  = NULL; /* the next '\n' */
+   size_t      i   = 0;
+   size_t      d   = 0;
    while (i < at && d < wrapped_len)
    {
-      char w = wrapped[d];
-      char c = src[i];
-      if (w == c)
-         i++;
-      else if (w == '\0' || w == '\n')
+      size_t r;
+      char   c;
+      /* Up to its next line end the wrap is the source byte for byte,
+       * so that much is compared as one run */
+      if (!z || z < wrapped + d)
+         if (!(z = (const char*)memchr(wrapped + d, '\0', wrapped_len - d)))
+            z = end;
+      if (!nl || nl < wrapped + d)
+         if (!(nl = (const char*)memchr(wrapped + d, '\n', wrapped_len - d)))
+            nl = end;
+      r = (size_t)((nl < z ? nl : z) - (wrapped + d));
+      if (r > at - i)
+         r = at - i;
+      if (r)
       {
-         /* A line end the wrap made of a space or kept, or one it put
-          * before a wide glyph, which takes no byte of src */
-         if (c == ' ' || c == '\n')
-            i++;
+         if (memcmp(wrapped + d, src + i, r))
+         {
+            /* The wrap holds a byte the source does not: stop there */
+            while (wrapped[d] == src[i])
+            {
+               i++;
+               d++;
+            }
+            break;
+         }
+         i += r;
+         d += r;
+         continue;
       }
-      else
-         break;
+      /* A line end: one the wrap made of a space or kept, or one it put
+       * before a wide glyph, which takes no byte of src */
+      c = src[i];
+      if (c == wrapped[d] || c == ' ' || c == '\n')
+         i++;
       d++;
    }
    /* At a glyph a line end was put before: the glyph, not the end */
@@ -577,70 +551,6 @@ size_t word_wrap_offset(const char *src, size_t at,
       while (d < wrapped_len && (wrapped[d] == '\0' || wrapped[d] == '\n'))
          d++;
    return d;
-}
-
-/**
- * string_tokenize:
- *
- * Splits string into tokens separated by @delim
- * > Returned token string must be free()'d
- * > Returns NULL if token is not found
- * > After each call, @str is set to the position after the
- *   last found token
- * > Tokens *include* empty strings
- * Usage example:
- *    char *str      = "1,2,3,4,5,6,7,,,10,";
- *    char **str_ptr = &str;
- *    char *token    = NULL;
- *    while ((token = string_tokenize(str_ptr, ",")))
- *    {
- *        printf("%s\n", token);
- *        free(token);
- *        token = NULL;
- *    }
- **/
-char* string_tokenize(char **str, const char *delim)
-{
-   /* Taken from https://codereview.stackexchange.com/questions/216956/strtok-function-thread-safe-supports-empty-tokens-doesnt-change-string# */
-   char *str_ptr    = NULL;
-   char *delim_ptr  = NULL;
-   char *token      = NULL;
-   size_t _len      = 0;
-   size_t delim_len = 0;
-
-   /* Sanity checks */
-   if (!str || !delim || !*delim)
-      return NULL;
-
-   /* Note: we don't check if string is empty here,
-    * empty strings are valid */
-   if (!(str_ptr = *str))
-      return NULL;
-
-   delim_len = strlen(delim);
-
-   /* Search for delimiter */
-   if ((delim_ptr = strstr(str_ptr, delim)))
-      _len = delim_ptr - str_ptr;
-   else
-      _len = strlen(str_ptr);
-
-   /* Allocate token string */
-   if (!(token = (char *)malloc((_len + 1) * sizeof(char))))
-      return NULL;
-
-   /* Copy token.  strlcpy already NUL-terminates within the
-    * `_len + 1` byte limit -- _len is bounded above by
-    * strlen(str_ptr) (computed at lines 489-492), so the
-    * terminator lands exactly at token[_len] without needing
-    * a separate write here.  The redundant token[_len] = '\0'
-    * also tripped -Wstringop-overflow under some gcc
-    * configurations (the analyser couldn't constrain _len
-    * relative to the malloc'd size). */
-   strlcpy(token, str_ptr, (_len + 1) * sizeof(char));
-   /* Update input string pointer */
-   *str = delim_ptr ? delim_ptr + delim_len : NULL;
-   return token;
 }
 
 /**
@@ -961,20 +871,44 @@ bool string_ext_list_find(const char *delim_str, size_t delim_len,
    const char *p   = delim_str;
    const char *end = delim_str + delim_len;
 
+   /* Search for possible starts instead of visiting every delimiter.
+    * An empty token starts at a leading or repeated separator. */
+   if (ext_len > delim_len)
+      return false;
    while (p < end)
    {
-      const char *tok_end = (const char*)memchr(p, '|', end - p);
-      size_t tok_len;
+      p = (const char*)memchr(p, ext_len ? *ext : '|', end - p);
+      if (!p || (size_t)(end - p) < ext_len)
+         return false;
+      if ((p == delim_str || p[-1] == '|')
+            && (p + ext_len == end || p[ext_len] == '|')
+            && (!ext_len || !memcmp(p, ext, ext_len)))
+         return !ext_len || !memchr(ext, '|', ext_len);
+      p++;
+   }
+   return false;
+}
 
-      if (!tok_end)
-         tok_end = end;
+/**
+ * string_has_token:
+ *
+ * Every occurrence is tried, so a longer token earlier in the list
+ * that starts with @token does not hide @token itself.
+ **/
+bool string_has_token(const char *list, char delim, const char *token)
+{
+   size_t tok_len;
+   const char *pos;
 
-      tok_len = tok_end - p;
+   if (!list || !token || !*token)
+      return false;
 
-      if (tok_len == ext_len && memcmp(p, ext, ext_len) == 0)
+   tok_len = strlen(token);
+   for (pos = list; (pos = strstr(pos, token)); pos += tok_len)
+   {
+      if (     (pos == list || pos[-1] == delim)
+            && (pos[tok_len] == delim || pos[tok_len] == '\0'))
          return true;
-
-      p = tok_end + 1;
    }
 
    return false;
@@ -1014,27 +948,17 @@ void string_ext_list_merge_dedup(char *dst, size_t *dst_len,
       size_t dst_size, const char *src)
 {
    const char *p;
-   const char *end;
-
-   if (!src || !*src)
+   if (!src)
       return;
 
-   end = src + strlen(src);
-   p   = src;
-
-   while (p < end)
+   for (p = src; *p; )
    {
-      const char *tok_end = (const char*)memchr(p, '|', end - p);
-      size_t tok_len;
-
-      if (!tok_end)
-         tok_end = end;
-
-      tok_len = tok_end - p;
-
-      if (tok_len > 0)
-         string_ext_list_append_dedup(dst, dst_len, dst_size, p, tok_len);
-
-      p = tok_end + 1;
+      const char *start = p;
+      while (*p && *p != '|')
+         p++;
+      if (p != start)
+         string_ext_list_append_dedup(dst, dst_len, dst_size, start, p - start);
+      if (*p)
+         p++;
    }
 }

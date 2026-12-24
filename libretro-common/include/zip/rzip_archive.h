@@ -25,6 +25,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <boolean.h>
 
 #include <retro_common_api.h>
 
@@ -59,6 +60,8 @@ typedef struct rzip_entry
    uint32_t    crc;
    uint32_t    method;    /* RZIP_METHOD_* or another the format allows */
    uint32_t    is_dir;
+   uint32_t    flags;     /* general purpose bit flags */
+   uint64_t    local_off; /* start of the local header */
 } rzip_entry_t;
 
 typedef struct rzip_archive rzip_archive_t;
@@ -86,9 +89,42 @@ typedef int64_t (*rzip_read_t)(void *ud, uint64_t off, void *dst,
 int rzip_archive_open(rzip_archive_t **out, const uint8_t *data,
       uint64_t len, rzip_read_t read_cb, void *ud);
 
+/* Parse directory metadata from a proper suffix of a ZIP. Offsets
+ * remain relative to the complete archive. The suffix may be released
+ * on return. Extraction and local header access are unavailable. */
+int rzip_archive_open_tail(rzip_archive_t **out, const uint8_t *tail,
+      size_t size, uint64_t total);
+
+/* Memory-backed open that only reads the directory. Local headers are
+ * resolved on first data access, including concurrent readers. */
+int rzip_archive_open_lazy(rzip_archive_t **out, const uint8_t *data,
+      uint64_t len);
+
+/* A segmented memory source. view_cb returns an immutable span valid
+ * until close, or NULL for a split range. read_cb must handle all ranges.
+ * Both callbacks can be used concurrently and share ud. */
+typedef const uint8_t *(*rzip_view_t)(void *ud, uint64_t off, size_t len);
+int rzip_archive_open_segmented(rzip_archive_t **out, uint64_t len,
+      rzip_read_t read_cb, rzip_view_t view_cb, void *ud);
+
+/* Directory metadata without reading the local header. Entries form a
+ * contiguous array in central directory order until close. Do not access
+ * data_off through this pointer. Use rzip_archive_entry() for that. */
+const rzip_entry_t *rzip_archive_metadata(const rzip_archive_t *a,
+      uint32_t index);
+
 void rzip_archive_close(rzip_archive_t *a);
 
 uint32_t rzip_archive_num_entries(const rzip_archive_t *a);
+
+/* Offset of a completely parsed central directory, UINT64_MAX if
+ * the parser recovered only a prefix of its declared entries. */
+uint64_t rzip_archive_directory_offset(const rzip_archive_t *a);
+
+/* True for a self-contained local record matching its directory entry,
+ * without encryption, descriptors or Zip64 sizes. */
+bool rzip_archive_record_matches(const rzip_archive_t *a, uint32_t index,
+      uint64_t end);
 
 const rzip_entry_t *rzip_archive_entry(const rzip_archive_t *a,
       uint32_t index);
@@ -99,10 +135,8 @@ int rzip_archive_find(const rzip_archive_t *a, const char *name);
 /**
  * rzip_archive_entry_view:
  *
- * A stored member of an in-memory archive, in place: a pointer into
- * @data, valid as long as @data is. NULL for a deflated member, a
- * member of an archive read through a callback, or one whose data lies
- * outside the archive.
+ * Borrow a contiguous stored member until close. NULL for deflated
+ * members, split or out-of-range data, and plain read callbacks.
  */
 const uint8_t *rzip_archive_entry_view(const rzip_archive_t *a,
       uint32_t index, size_t *len);
@@ -121,6 +155,12 @@ const uint8_t *rzip_archive_entry_view(const rzip_archive_t *a,
 int rzip_archive_extract(rzip_archive_t *a, uint32_t index,
       uint8_t **out, size_t *out_len);
 
+/* Like extract, with an optional exclusive inflater slot. Initialize
+ * the slot to NULL and call rinflate_free on its final value, even
+ * after a failed extraction. No output storage is shared. */
+int rzip_archive_extract_reuse(rzip_archive_t *a, uint32_t index,
+      uint8_t **out, size_t *out_len, void **inflater);
+
 /**
  * rzip_archive_extract_into:
  * @dst        : where the member goes
@@ -135,6 +175,11 @@ int rzip_archive_extract(rzip_archive_t *a, uint32_t index,
  */
 int rzip_archive_extract_into(rzip_archive_t *a, uint32_t index,
       uint8_t *dst, size_t dst_size, size_t *out_len);
+
+/* Caller-provided output with the same exclusive inflater slot and
+ * cleanup rules as rzip_archive_extract_reuse(). */
+int rzip_archive_extract_into_reuse(rzip_archive_t *a, uint32_t index,
+      uint8_t *dst, size_t dst_size, size_t *out_len, void **inflater);
 
 /* ---- a deflated member read at any offset, without decoding it whole ----
  *

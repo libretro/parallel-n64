@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "rdp_emit_rsp.h"
+#include "rdp_emit_state.h"
 /* RSP_NO_SSE2 selects the scalar attribute loop (the tests build both) */
 #if !defined(RSP_NO_SSE2) && (defined(__SSE2__) || defined(_M_X64) \
     || defined(_M_AMD64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
@@ -3000,10 +3001,10 @@ static __m128i rx_clamp_mid(const RxAcc *a)
 
 static __m128i rx_clamp_low(const RxAcc *a)
 {
-    __m128i t = rx_clamp_mid(a);
-    __m128i c = _mm_cmpeq_epi16(t, a->m);
+    __m128i c = _mm_cmpeq_epi16(a->h, _mm_srai_epi16(a->m, 15));
+    __m128i f = _mm_or_si128(c, _mm_srai_epi16(a->h, 15));
     return _mm_or_si128(_mm_and_si128(c, a->l),
-                        _mm_andnot_si128(c, _mm_xor_si128(t, RX_K8000)));
+                        _mm_andnot_si128(f, _mm_cmpeq_epi16(c, c)));
 }
 
 /* sub32 on eight lanes: the fraction borrows, the integer clamps */
@@ -4354,4 +4355,37 @@ int rsp_tri_write(int32_t *ew,
         }
     }
     return nw;
+}
+
+void rdp_emit_state_rsp(RdpEmitState *st)
+{
+    ST_WORDS(st, s_clip_lerp_l3dex);
+    ST_WORDS(st, s_clip_lerp_seed3);
+    ST_WORDS(st, s_clip_lerp_204h);
+    ST_WORDS(st, s_vtx_invw_2rd);
+    ST_WORDS(st, s_vtx_invw_raw);
+    ST_WORDS(st, s_tri_attr_rs);
+    ST_WORDS(st, s_tri_attr_zboss);
+    ST_WORDS(st, s_rs_stale_w_i);
+    ST_WORDS(st, s_rs_stale_w_f);
+    ST_WORDS(st, s_rs_stale_l_sf);
+    ST_WORDS(st, s_rs_stale_l_tf);
+    ST_WORDS(st, s_vtx_f3d);
+    ST_WORDS(st, s_vtx_f3d_lo);
+    ST_WORDS(st, s_vtx_f3d_hi);
+    ST_WORDS(st, s_vtx_y_round);
+    ST_WORDS(st, s_vtx_x_round);
+    ST_WORDS(st, s_vtx_z_quant);
+    ST_WORDS(st, s_keep_degenerate);
+    ST_WORDS(st, s_attr_lowp);
+    ST_WORDS(st, s_affine_tex);
+    ST_WORDS(st, s_persp_skip);
+    ST_WORDS(st, s_rs_last_ndc2z);
+    ST_WORDS(st, s_rs_last_pw);
+    ST_WORDS(st, s_rs_last_outcode);
+    ST_WORDS(st, s_rs_lut_sort);
+    ST_WORDS(st, s_d64_lut_sort);
+    ST_WORDS(st, s_texrecip);
+    if (st->load)
+        s_fogz_ok = 0;      /* worked out again from what it is keyed on */
 }

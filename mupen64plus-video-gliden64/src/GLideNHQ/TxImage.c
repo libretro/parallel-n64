@@ -70,6 +70,8 @@ uint8 *tximage_read_png(const char *path, int *width, int *height, int *format)
 		return NULL;
 	}
 
+	/* texels are data: no colour space the file names is applied */
+	rpng_set_raw_colour(rpng, true);
 	if (!rpng_set_buf_ptr(rpng, filebuf, (size_t)filelen) || !rpng_start(rpng)) {
 		rpng_free(rpng);
 		free(filebuf);

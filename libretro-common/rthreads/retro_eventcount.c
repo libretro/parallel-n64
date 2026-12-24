@@ -198,7 +198,13 @@ static unsigned           ec_linux_spin;
  * version at startup, and this is asked once per object at init. */
 static bool ec_switch_has_arbiter(void)
 {
+#ifdef __SWITCH2__
+   /* Switch 2 parks on the condition variable: a wake through the
+    * address arbiter can arrive a frame or more late there */
+   return false;
+#else
    return hosversionAtLeast(4, 0, 0);
+#endif
 }
 
 /* Waits while the epoch still reads @key, for @timeout_ns (negative:
@@ -1276,18 +1282,34 @@ static void ec_wake_all(retro_eventcount_t *ec)
 
 #if defined(RETRO_EC_ADDR_WIN32)
 /* returns false only when a bounded wait expired */
+/* A waker took @w off the list after it committed (ASLEEP): its wake
+ * is in flight and has to be consumed - on the event, where the block
+ * sleeps on one for its timer - and the block may only go once it is
+ * WOKEN. */
+static void ec_win32_consume(struct ec_waiter *w, HANDLE timer)
+{
+   if (timer)
+      WaitForSingleObject(w->event, INFINITE);
+   else
+   {
+      do
+      {
+         ec_sleep(w, NULL);
+      } while (!(retro_atomic_load_acquire_int(&w->flags) & EC_W_WOKEN));
+   }
+}
+
 static bool ec_win32_park(retro_eventcount_t *ec, int key, bool bounded,
-      int64_t timeout_us)
+      int64_t timeout_us, bool spin)
 {
    struct ec_waiter w;
    LARGE_INTEGER    timeout;
    HANDLE           timer = NULL;
-   bool             woken = true;
    unsigned         i;
 
    /* Short handoffs need no waiter publication or per-thread handles.
     * Once listed, the epoch re-check below closes the park race. */
-   for (i = 0; i < ec_g.spin; i++)
+   for (i = spin ? ec_g.spin : 0; i > 0; i--)
    {
       if (retro_atomic_load_acquire_int(&ec->epoch) != key)
          return true;
@@ -1334,13 +1356,19 @@ static bool ec_win32_park(retro_eventcount_t *ec, int key, bool bounded,
        * publishes WOKEN once it is done reading -- after it has taken
        * the next pointer and the wake-up details.  So when the unlink
        * finds nothing, wait for that flag before the frame goes away.
-       * No wake is in flight to consume: ASLEEP is not set yet, so the
-       * waker issued none. */
-      if (!unlinked)
-      {
-         while (!(retro_atomic_load_acquire_int(&w.flags) & EC_W_WOKEN))
-            retro_cpu_relax();
-      }
+       *
+       * Not by spinning on it: the waker may have been taken off its
+       * core between the unlink and the flag, and this thread would
+       * burn its own until it ran again.  Commit instead, as a park
+       * does.  The waker's WOKEN and this ASLEEP are both atomic
+       * read-modify-writes, so exactly one sees the other: WOKEN
+       * already there, the waker is done with the block and sent no
+       * wake; not there, the waker will find ASLEEP when it sets it
+       * and sends one, which is slept for and consumed. */
+      if (     !unlinked
+            && !(retro_atomic_fetch_or_int(&w.flags, EC_W_ASLEEP)
+               & EC_W_WOKEN))
+         ec_win32_consume(&w, timer);
       return true;
    }
 
@@ -1351,25 +1379,42 @@ static bool ec_win32_park(retro_eventcount_t *ec, int key, bool bounded,
    if (bounded)
       timeout.QuadPart = -(LONGLONG)timeout_us * 10;
 
-   if (timer ? !ec_sleep_hires(&w, timer, timeout_us)
-             : !ec_sleep(&w, bounded ? &timeout : NULL))
+   for (;;)
    {
-      /* timed out, unless a waker already took the block, in which case
-       * its wake is in flight and has to be consumed - on the event,
-       * where the block slept on one */
-      ec_list_lock(ec);
-      woken = !ec_list_unlink(ec, &w);
-      ec_list_unlock(ec);
-      if (woken)
-      {
-         if (timer)
-            WaitForSingleObject(w.event, INFINITE);
-         else
-            ec_sleep(&w, NULL);
-      }
-   }
+      bool slept = timer ? ec_sleep_hires(&w, timer, timeout_us)
+                         : ec_sleep(&w, bounded ? &timeout : NULL);
+      bool unlinked;
 
-   return woken;
+      /* Woken by a waker: it took the block off the list first */
+      if (slept && (retro_atomic_load_acquire_int(&w.flags) & EC_W_WOKEN))
+         return true;
+
+      /* Back without WOKEN: an alert this thread did not get from a
+       * waker of ours.  Alert-by-thread-id is the thread's one alert,
+       * shared with everything else that parks on it - ntdll's own SRW
+       * locks, condition variables and WaitOnAddress among them, whose
+       * wakers may alert a thread that has already left their wait.
+       * The block is still listed, and leaving now would leave it there
+       * on a stack frame that is about to be reused: the next notify
+       * would walk it, lose the waiters linked after it, and write its
+       * WOKEN into whatever the frame has become.  Unbounded, sleep on. */
+      if (slept && !bounded)
+         continue;
+
+      /* Timed out, or a stray alert on a bounded wait: off the list.
+       * Unlinked: returned as the timeout, or for a stray alert as a
+       * spurious wake-up, which the caller re-checks.  Not found: a
+       * waker already took the block, its wake is in flight and has to
+       * be consumed - on the event, where the block slept on one - and
+       * the block may only go once it is WOKEN. */
+      ec_list_lock(ec);
+      unlinked = ec_list_unlink(ec, &w);
+      ec_list_unlock(ec);
+      if (unlinked)
+         return slept;
+      ec_win32_consume(&w, timer);
+      return true;
+   }
 }
 #endif
 
@@ -1409,12 +1454,18 @@ static bool ec_sem_park(retro_eventcount_t *ec, int key, bool bounded,
 
       /* This block lives on this thread's stack: a waker that has
        * taken it off the list is reading it now and publishes WOKEN
-       * once done, so the frame stays until then.  No signal is in
-       * flight to consume: ASLEEP was never set. */
+       * once done, so the frame stays until then.  Slept for, not
+       * spun on - the waker may be off its core: commit, as a park
+       * does.  WOKEN already there, the waker is done and signalled
+       * nothing; not there, it finds ASLEEP when it sets it and
+       * signals, and that signal is consumed here so the semaphore
+       * goes back with nothing counted on it. */
       if (!unlinked)
       {
-         while (!(retro_atomic_load_acquire_int(&w.flags) & EC_W_WOKEN))
-            retro_cpu_relax();
+         if (!(retro_atomic_fetch_or_int(&w.flags, EC_W_ASLEEP)
+                  & EC_W_WOKEN))
+            ec_sem_sleep(w.sem, false, 0);
+         (void)retro_atomic_load_acquire_int(&w.flags);
       }
       ec_sem_put(w.sem);
       return true;
@@ -1865,7 +1916,7 @@ void retro_eventcount_commit_wait(retro_eventcount_t *ec, int key)
    if (!ec->cond)
    {
       if (retro_atomic_load_acquire_int(&ec->epoch) == key)
-         ec_win32_park(ec, key, false, 0);
+         ec_win32_park(ec, key, false, 0, true);
       retro_atomic_fetch_sub_int(&ec->waiters, 1);
       return;
    }
@@ -1892,10 +1943,13 @@ void retro_eventcount_commit_wait(retro_eventcount_t *ec, int key)
 }
 
 #ifndef RETRO_DISABLE_HOST_CLOCK
-bool retro_eventcount_commit_wait_timeout(retro_eventcount_t *ec,
-      int key, int64_t timeout_us)
+/* The bounded wait, with or without the spin before the kernel. */
+static bool ec_commit_wait_timeout(retro_eventcount_t *ec,
+      int key, int64_t timeout_us, bool spin)
 {
    bool signalled = true;
+
+   (void)spin; /* unused where the backend has no spin */
 
    if (timeout_us <= 0)
    {
@@ -1913,7 +1967,9 @@ bool retro_eventcount_commit_wait_timeout(retro_eventcount_t *ec,
 #if defined(RETRO_EC_ADDR_LINUX)
    {
       struct timespec start, ts;
-      bool clock_ok = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
+      /* Without the spin nothing comes between here and the kernel's
+       * wait, so the bound goes to it as it is and no clock is read */
+      bool clock_ok = spin && clock_gettime(CLOCK_MONOTONIC, &start) == 0;
       int expect = key;
       if (!(clock_ok ? ec_linux_spun(ec, key, &start, timeout_us)
                : retro_atomic_load_acquire_int(&ec->epoch) != key))
@@ -1975,7 +2031,7 @@ bool retro_eventcount_commit_wait_timeout(retro_eventcount_t *ec,
    if (!ec->cond)
    {
       if (retro_atomic_load_acquire_int(&ec->epoch) == key)
-         signalled = ec_win32_park(ec, key, true, timeout_us);
+         signalled = ec_win32_park(ec, key, true, timeout_us, spin);
       retro_atomic_fetch_sub_int(&ec->waiters, 1);
       return signalled;
    }
@@ -1998,7 +2054,74 @@ bool retro_eventcount_commit_wait_timeout(retro_eventcount_t *ec,
 
    return signalled;
 }
+
+bool retro_eventcount_commit_wait_timeout(retro_eventcount_t *ec,
+      int key, int64_t timeout_us)
+{
+   return ec_commit_wait_timeout(ec, key, timeout_us, true);
+}
+
+bool retro_eventcount_commit_wait_deadline(retro_eventcount_t *ec,
+      int key, int64_t timeout_us)
+{
+   return ec_commit_wait_timeout(ec, key, timeout_us, false);
+}
+
+bool retro_eventcount_commit_wait_until(retro_eventcount_t *ec,
+      int key, int64_t deadline_us, int64_t remaining_us)
+{
+#if defined(RETRO_EC_ADDR_LINUX) && defined(FUTEX_WAIT_BITSET_PRIVATE) && LONG_MAX > 2147483647L
+   /* Native 64-bit timespec matches SYS_futex here. Preserve the
+    * relative backend on systems with a different kernel time ABI. */
+   if (remaining_us > 0 && deadline_us > 0)
+   {
+      struct timespec ts;
+      int rc;
+      if (retro_atomic_load_acquire_int(&ec->epoch) != key)
+      {
+         retro_eventcount_cancel_wait(ec);
+         return true;
+      }
+      ts.tv_sec  = (time_t)(deadline_us / 1000000);
+      ts.tv_nsec = (long)((deadline_us % 1000000) * 1000);
+      rc = syscall(SYS_futex, (void*)&ec->epoch, FUTEX_WAIT_BITSET_PRIVATE,
+            key, &ts, NULL, FUTEX_BITSET_MATCH_ANY);
+      if (rc == 0 || (errno != ENOSYS && errno != EPERM))
+      {
+         bool signalled = rc == 0 || errno != ETIMEDOUT;
+         retro_atomic_fetch_sub_int(&ec->waiters, 1);
+         return signalled;
+      }
+      /* The kernel or syscall policy may allow only the relative
+       * operation. Account for time elapsed before retrying it. */
+      if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+      {
+         int64_t left = deadline_us - (int64_t)ts.tv_sec * 1000000
+               - ts.tv_nsec / 1000;
+         if (left < remaining_us)
+            remaining_us = left;
+      }
+   }
+#else
+   (void)deadline_us;
+#endif
+   return ec_commit_wait_timeout(ec, key, remaining_us, false);
+}
 #endif /* RETRO_DISABLE_HOST_CLOCK */
+
+#ifndef RETRO_DISABLE_HOST_CLOCK
+bool retro_eventcount_timeout_precise(void)
+{
+#if defined(RETRO_EC_ADDR_WIN32)
+   ec_win32_init();
+   /* Without a sleep tier the object waits on a condition variable,
+    * and without the timer on the kernel timeout: both end on a tick */
+   return ec_g.sleep && ec_g.hires;
+#else
+   return true;
+#endif
+}
+#endif
 
 unsigned retro_eventcount_spin_iters(void)
 {
@@ -2019,6 +2142,8 @@ const char *retro_eventcount_backend_name(void)
 {
 #if defined(RETRO_EC_ADDR_LINUX)
    return "futex";
+#elif defined(RETRO_EC_ADDR_SWITCH) && defined(__SWITCH2__)
+   return "scond";
 #elif defined(RETRO_EC_ADDR_SWITCH)
    return ec_switch_has_arbiter()
       ? "horizon address arbiter" : "scond (firmware before 4.0.0)";

@@ -57,6 +57,7 @@ bool glsm_ctl(enum glsm_state_ctl state, void *data) { return false; }
 #include "../mupen64plus-rsp-cxd4/config.h"
 #include "plugin/audio_libretro/audio_plugin.h"
 #include "device/rcp/ai/ai_controller.h"
+#include "device/rcp/vi/vi_pace.h"
 #include "../mupen64plus-rsp-hle/src/resample_hq.h"
 #include "../Graphics/plugin.h"
 
@@ -1780,38 +1781,25 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    if (VRMode != VR_MODE_OFF)
       info->geometry.aspect_ratio *= 2.0f; /* both eyes side by side */
 #endif
-   /* Report the rate the VI is actually emulated at, not a constant.
-    *
-    * This was 60.13 for every NTSC title, with a "TODO: Actual timing" on
-    * it.  Nothing in the core runs at that rate: the frame period is
-    * vi->delay VI-clock counts, and for a standard NTSC V_SYNC of 0x20D
-    * that is 48681812 / 811125 = 60.0176 Hz.  Declaring 60.13 overstates it
-    * by 0.19%, which the frontend has to absorb somewhere - as a resampling
-    * ratio it holds against the real production rate, or as frame pacing
-    * that never quite lands.  PAL comes out at 50.0003 Hz against a
-    * declared 50.
-    *
-    * Before the game programs V_SYNC there is no period to read, so fall
-    * back to the rate a standard V_SYNC would give for the region rather
-    * than to the nominal integer - that is what the title will almost
-    * always settle on, and it keeps the value the frontend sees at load
-    * consistent with the one it sees a frame later. */
+   /* The rate the VI is emulated at is no round 60 or 50, and depends a
+    * little on V_SYNC: 60.0201 Hz for a field of 526 half lines, 60.0176
+    * for one of 525. The usual field's is declared, before the game has
+    * set V_SYNC too, and the rest goes into the sample rate, so that
+    * video need not start over when sound does (see vi_pace.h). */
    {
-      double fps = vi_actual_refresh_rate(&g_dev.vi);
+      const unsigned int clock = vi_clock_from_tv_standard(region);
+      const unsigned int rr    = vi_expected_refresh_rate_from_tv_standard(region);
+      const double standard    = vi_pace_standard_rate(clock, rr,
+            (region == SYSTEM_PAL) ? 0x271 : 0x20D,
+            g_dev.vi.pace_rate, g_dev.vi.pace_cpu);
+      const double actual      = g_dev.vi.regs[VI_V_SYNC_REG]
+            ? vi_actual_refresh_rate(&g_dev.vi) : 0.0;
 
-      if (fps <= 0.0)
-      {
-         const unsigned int clock = vi_clock_from_tv_standard(region);
-         const unsigned int rr    = vi_expected_refresh_rate_from_tv_standard(region);
-         const unsigned int vsync = (region == SYSTEM_PAL) ? 625u : 525u;
-         const unsigned int delay = vsync * ((clock / rr) / vsync);
-
-         fps = (delay != 0) ? (double)clock / (double)delay : (double)rr;
-      }
-
-      info->timing.fps = fps;
+      info->timing.fps         = vi_pace_declared_rate(actual, standard);
+      info->timing.sample_rate = get_audio_sample_rate_libretro();
+      if (actual > 0.0)
+         info->timing.sample_rate *= info->timing.fps / actual;
    }
-   info->timing.sample_rate = get_audio_sample_rate_libretro();
 }
 
 unsigned retro_get_region (void)
@@ -2401,6 +2389,7 @@ void retro_deinit(void)
 extern void glide_set_filtering(unsigned value);
 #endif
 extern void angrylion_set_vi(unsigned value);
+extern void n64video_finish(void);
 extern void angrylion_set_filtering(unsigned value);
 extern void angrylion_set_dithering(unsigned value);
 extern void  angrylion_set_threads(unsigned value);
@@ -2904,6 +2893,12 @@ void update_variables(bool startup)
       }
       else
          r4300_emumode = 2; /* default: dynamic recompiler */
+#ifndef DYNAREC
+      /* None is built in: a value kept from a build that had one, or no
+       * value at all, is the cached interpreter */
+      if (r4300_emumode > 1)
+         r4300_emumode = 1;
+#endif
    }
    /* NOTE: the CPU core / JIT backend is applied at startup only. Changing it in
     * the Quick Menu while content is running must NOT switch dynarecs on the fly
@@ -4630,6 +4625,12 @@ void retro_unload_game(void)
     }
     patch_manager_timing_dirty = false;
 
+    /* The next game's timing is asked for before it powers these on */
+    poweron_vi(&g_dev.vi);
+    g_dev.vi.pace_rate = 60;
+    g_dev.vi.pace_cpu  = 100;
+    init_audio_libretro();
+
 #ifdef HAVE_GLIDEN64
     /* The frontend clears the views map when content unloads */
     vr_views_sent     = false;
@@ -4858,6 +4859,11 @@ void retro_run (void)
       }
 
       EmuThreadStep();
+
+#ifdef HAVE_THR_AL
+      if (gfx_plugin == GFX_ANGRYLION)
+         n64video_finish();
+#endif
 
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
       /* Match this slice's bind even if it stopped emulation. */

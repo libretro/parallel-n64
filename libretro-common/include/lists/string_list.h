@@ -36,6 +36,7 @@ union string_list_elem_attr
    bool  b;
    int   i;
    void *p;
+   const char *str;
 };
 
 struct string_list_elem
@@ -88,13 +89,20 @@ bool string_list_find_elem_prefix(const struct string_list *list,
  */
 struct string_list *string_split(const char *str, const char *delim);
 
+/* Allocate a fixed list and its string storage together. The caller
+ * initializes all count elements and fills the bytes at *storage.
+ * Release the whole block with string_list_free(). */
+struct string_list *string_list_new_packed(size_t count, size_t bytes,
+      char **storage);
+
 /**
  * string_split_packed:
  * @str              : string to split
  * @delim            : delimiter characters
  *
  * Like string_split(), in one allocation holding the list, its
- * elements and the tokens. The list is read-only: it cannot grow,
+ * elements and the tokens. Only the non-owning element attributes
+ * may be set after creation. The list cannot grow,
  * and string_list_deinitialize() refuses it. Free it with
  * string_list_free(). A packed list has cap 0 and non-NULL elems.
  *
@@ -133,6 +141,12 @@ struct string_list *string_list_new(void);
  * @return true if successful, otherwise false.
  **/
 bool string_list_append(struct string_list *list, const char *elem,
+      union string_list_elem_attr attr);
+
+/* Append an empty, list-owned string with room for len bytes plus
+ * a terminator. The caller may fill bytes [0, len) directly. Returns
+ * NULL without adding an element on failure. */
+char *string_list_append_alloc(struct string_list *list, size_t len,
       union string_list_elem_attr attr);
 
 /**
@@ -184,8 +198,7 @@ void string_list_join_concat(char *s, size_t len,
  * @list             : pointer to string list.
  * @delim            : delimiter character for @list.
  *
- * Specialized version of string_list_join_concat
- * without the bounds check.
+ * Compatibility entry point with the same bounds as string_list_join_concat.
  *
  * A string list will be joined/concatenated as a
  * string to @s, delimited by @delim.

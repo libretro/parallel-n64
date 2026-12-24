@@ -67,35 +67,39 @@ static INLINE void SIGNED_CLAMP_AM(pi16 VD)
 
 static INLINE void UNSIGNED_CLAMP(pi16 VD)
 { /* sign-zero hybrid clamp of accumulator-mid (bits 31:16) */
-    ALIGNED i16 temp[N];
-    i16 cond[N];
     register int i;
 
-    SIGNED_CLAMP_AM(temp); /* no direct map in SSE, but closely based on this */
     for (i = 0; i < N; i++)
-        cond[i] = -(temp[i] >  VACC_M[i]); /* VD |= -(ACC47..16 > +32767) */
-    for (i = 0; i < N; i++)
-        VD[i] = temp[i] & ~(temp[i] >> 15); /* Only this clamp is unsigned. */
-    for (i = 0; i < N; i++)
-        VD[i] = VD[i] | cond[i];
+        VD[i] = (VACC_H[i] < 0) ? 0 : (VACC_H[i] > 0 || VACC_M[i] < 0) ? ~0 : VACC_M[i];
     return;
 }
 
+/*
+ * The low slice, or 0x0000 or 0xFFFF where bits 47..16 are no signed 16-bit
+ * value.  They are one if the high slice is the sign of the middle one:  a
+ * middle slice of 0x7FFF is the same clamped, whatever lies above it.
+ */
+#ifdef ARCH_MIN_SSE2
+static INLINE v16 signed_clamp_al(v16 acc_hi, v16 acc_md, v16 acc_lo)
+{
+    v16 fits, high;
+
+    fits = _mm_cmpeq_epi16(acc_hi, _mm_srai_epi16(acc_md, 15));
+    high = _mm_or_si128(fits, _mm_srai_epi16(acc_hi, 15));
+    high = _mm_andnot_si128(high, _mm_cmpeq_epi16(fits, fits));
+    return _mm_or_si128(_mm_and_si128(acc_lo, fits), high);
+}
+#else
 static INLINE void SIGNED_CLAMP_AL(pi16 VD)
-{ /* sign-clamp accumulator-low (bits 15:0) */
-    ALIGNED i16 temp[N];
-    i16 cond[N];
+{
     register int i;
 
-    SIGNED_CLAMP_AM(temp); /* no direct map in SSE, but closely based on this */
     for (i = 0; i < N; i++)
-        cond[i] = (temp[i] != VACC_M[i]); /* result_clamped != result_raw ? */
-    for (i = 0; i < N; i++)
-        temp[i] ^= 0x8000; /* clamps 0x0000:0xFFFF instead of -0x8000:+0x7FFF */
-    for (i = 0; i < N; i++)
-        VD[i] = (cond[i] ? temp[i] : VACC_L[i]);
+        VD[i] = (VACC_H[i] == ((VACC_M[i] < 0) ? ~0 : 0)) ? VACC_L[i]
+              : (VACC_H[i] < 0) ? 0 : ~0;
     return;
 }
+#endif
 
 INLINE static void do_macf(pi16 VD, pi16 VS, pi16 VT)
 {
@@ -511,28 +515,7 @@ VECTOR_OPERATION VMADL(v16 vs, v16 vt)
     acc_hi = _mm_sub_epi16(acc_hi, overflow);
     *(v16 *)VACC_H = acc_hi;
 
-/*
- * Do a signed clamp...sort of (VM?DM, VM?DH:  middle; VM?DL, VM?DN:  low).
- *     if (acc_47..16 < -32768) result = -32768 ^ 0x8000;      # 0000
- *     else if (acc_47..16 > +32767) result = +32767 ^ 0x8000; # FFFF
- *     else { result = acc_15..0 & 0xFFFF; }
- * So it is based on the standard signed clamping logic for VM?DM, VM?DH,
- * except that extra steps must be concatenated to that definition.
- */
-    vt = _mm_unpackhi_epi16(acc_md, acc_hi);
-    vs = _mm_unpacklo_epi16(acc_md, acc_hi);
-    vs = _mm_packs_epi32(vs, vt);
-
-    acc_md = _mm_cmpeq_epi16(acc_md, vs); /* (unclamped == clamped) ... */
-    acc_lo = _mm_and_si128(acc_lo, acc_md); /* ... ? low : mid */
-    vt = _mm_cmpeq_epi16(vt, vt);
-    acc_md = _mm_xor_si128(acc_md, vt); /* (unclamped != clamped) ... */
-
-    vs = _mm_and_si128(vs, acc_md); /* ... ? VS_clamped : 0x0000 */
-    vs = _mm_or_si128(vs, acc_lo); /*                   : acc_lo */
-    acc_md = _mm_slli_epi16(acc_md, 15); /* ... ? ^ 0x8000 : ^ 0x0000 */
-    vs = _mm_xor_si128(vs, acc_md); /* Stupid unsigned-clamp-ish adjustment. */
-    return (vs);
+    return signed_clamp_al(acc_hi, acc_md, acc_lo);
 #else
     word_32 product[N], addend[N];
     register unsigned int i;
@@ -655,28 +638,7 @@ VECTOR_OPERATION VMADN(v16 vs, v16 vt)
     acc_hi = _mm_sub_epi16(acc_hi, overflow);
     *(v16 *)VACC_H = acc_hi;
 
-/*
- * Do a signed clamp...sort of (VM?DM, VM?DH:  middle; VM?DL, VM?DN:  low).
- *     if (acc_47..16 < -32768) result = -32768 ^ 0x8000;      # 0000
- *     else if (acc_47..16 > +32767) result = +32767 ^ 0x8000; # FFFF
- *     else { result = acc_15..0 & 0xFFFF; }
- * So it is based on the standard signed clamping logic for VM?DM, VM?DH,
- * except that extra steps must be concatenated to that definition.
- */
-    vt = _mm_unpackhi_epi16(acc_md, acc_hi);
-    vs = _mm_unpacklo_epi16(acc_md, acc_hi);
-    vs = _mm_packs_epi32(vs, vt);
-
-    acc_md = _mm_cmpeq_epi16(acc_md, vs); /* (unclamped == clamped) ... */
-    acc_lo = _mm_and_si128(acc_lo, acc_md); /* ... ? low : mid */
-    vt = _mm_cmpeq_epi16(vt, vt);
-    acc_md = _mm_xor_si128(acc_md, vt); /* (unclamped != clamped) ... */
-
-    vs = _mm_and_si128(vs, acc_md); /* ... ? VS_clamped : 0x0000 */
-    vs = _mm_or_si128(vs, acc_lo); /*                   : acc_lo */
-    acc_md = _mm_slli_epi16(acc_md, 15); /* ... ? ^ 0x8000 : ^ 0x0000 */
-    vs = _mm_xor_si128(vs, acc_md); /* Stupid unsigned-clamp-ish adjustment. */
-    return (vs);
+    return signed_clamp_al(acc_hi, acc_md, acc_lo);
 #else
     word_32 product[N], addend[N];
     register unsigned int i;

@@ -20,6 +20,14 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+/*
+ * What it implements: ZIP/ZIP64 central-directory reads and
+ * stored/deflated member extraction from memory or positioned reads.
+ *
+ * What it does not implement: ZIP writing, encrypted members, multi-
+ * disk archives or compression methods other than stored/deflate.
+ */
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -36,40 +44,57 @@
 
 #define EOCD_LEN         22
 #define EOCD_MAX_TAIL    (EOCD_LEN + 0xffff)   /* a comment may follow */
+/* Read first through the callback, on the stack: an archive with no
+ * comment, or a short one, ends its record within it, and only a
+ * longer comment costs the read of the whole possible tail. */
+#define EOCD_PROBE_TAIL  1024
 #define CENTRAL_LEN      46
 #define LOCAL_LEN        30
 #define EXTRA_ZIP64      0x0001
+/* In data_off of a member of an archive read through the callback
+ * whose local header has not been read yet: data_off then holds the
+ * local header's offset. Only the metadata accessor skips location. */
+#define RZIP_UNLOCATED   ((uint64_t)1 << 63)
 
 /* Compressed input is pulled in pieces of this size when the archive is
  * read through the callback; it is the inflater's window, not a limit
  * on member size. */
 #define READ_CHUNK       (64 * 1024)
+/* A member compressed to no more than this is inflated from the stack
+ * when read through the callback, in one read. rzip_inflate() is
+ * reached from task threads, which have 8 KiB of stack on PSP and GX:
+ * its frame stays under tools/stack_budget.py's 2048 bytes. */
+#define READ_CHUNK_STACK 1536
 
 struct rzip_archive
 {
    const uint8_t *data;
    rzip_read_t    read_cb;
+   rzip_view_t    view_cb;
    void          *ud;
    rzip_entry_t  *entries;
+   retro_atomic_int_t *located;
    char          *names;
    uint64_t       len;
    uint32_t       num_entries;
+   uint64_t       directory_offset;
+   uint64_t       data_start; /* absolute start of the supplied bytes */
 };
 
-static uint32_t rd16(const uint8_t *p)
+static uint32_t rzip_rd16(const uint8_t *p)
 {
    return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
 }
 
-static uint32_t rd32(const uint8_t *p)
+static uint32_t rzip_rd32(const uint8_t *p)
 {
    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static uint64_t rd64(const uint8_t *p)
+static uint64_t rzip_rd64(const uint8_t *p)
 {
-   return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32);
+   return (uint64_t)rzip_rd32(p) | ((uint64_t)rzip_rd32(p + 4) << 32);
 }
 
 /* [off, off + n) of the archive: in place from memory, or read into
@@ -77,54 +102,48 @@ static uint64_t rd64(const uint8_t *p)
 static const uint8_t *rzip_bytes(const rzip_archive_t *a, uint64_t off,
       size_t n, uint8_t *buf)
 {
-   if (off > a->len || n > a->len - off)
+   if (off < a->data_start || off > a->len || n > a->len - off)
       return NULL;
    if (a->data)
-      return a->data + (size_t)off;
-   if (a->read_cb(a->ud, off, buf, n) != (int64_t)n)
+      return a->data + (size_t)(off - a->data_start);
+   if (a->view_cb)
+   {
+      const uint8_t *view = a->view_cb(a->ud, off, n);
+      if (view)
+         return view;
+   }
+   if (!buf || !a->read_cb || a->read_cb(a->ud, off, buf, n) != (int64_t)n)
       return NULL;
    return buf;
 }
 
-/* Finds the end-of-central-directory record, honouring the zip64
- * record when the 32-bit one defers to it. */
-static int rzip_find_directory(rzip_archive_t *a, uint64_t *cd_off,
-      uint64_t *cd_size, uint64_t *cd_count)
+/* Looks for the end-of-central-directory record in @tail, the last
+ * @tail_len bytes of the archive, honouring the zip64 record when the
+ * 32-bit one defers to it. RZIP_ERROR_DATA when @tail holds none. The
+ * scan runs from the end, so a shorter tail finds the record a longer
+ * one would, when it holds it. */
+static int rzip_scan_tail(rzip_archive_t *a, const uint8_t *tail,
+      size_t tail_len, uint64_t *cd_off, uint64_t *cd_size,
+      uint64_t *cd_count)
 {
-   uint8_t       *tail_buf = NULL;
-   const uint8_t *tail;
-   uint64_t       tail_off;
-   size_t         tail_len, i;
-   int            res = RZIP_ERROR_DATA;
-
-   if (a->len < EOCD_LEN)
-      return RZIP_ERROR_DATA;
-   tail_len = a->len < EOCD_MAX_TAIL ? (size_t)a->len : EOCD_MAX_TAIL;
-   tail_off = a->len - tail_len;
-
-   if (!a->data && !(tail_buf = (uint8_t*)malloc(tail_len)))
-      return RZIP_ERROR_MEM;
-   if (!(tail = rzip_bytes(a, tail_off, tail_len, tail_buf)))
-   {
-      free(tail_buf);
-      return RZIP_ERROR_IO;
-   }
+   uint64_t tail_off = a->len - tail_len;
+   size_t   i;
 
    for (i = tail_len - EOCD_LEN + 1; i-- > 0; )
    {
       const uint8_t *e = tail + i;
       uint64_t       eocd_off;
 
-      if (rd32(e) != SIG_EOCD)
+      if (rzip_rd32(e) != SIG_EOCD)
          continue;
       /* the comment must fit between the record and the end */
-      if (rd16(e + 20) > tail_len - EOCD_LEN - i)
+      if (rzip_rd16(e + 20) > tail_len - EOCD_LEN - i)
          continue;
 
       eocd_off  = tail_off + i;
-      *cd_count = rd16(e + 10);
-      *cd_size  = rd32(e + 12);
-      *cd_off   = rd32(e + 16);
+      *cd_count = rzip_rd16(e + 10);
+      *cd_size  = rzip_rd32(e + 12);
+      *cd_off   = rzip_rd32(e + 16);
 
       if ((*cd_count == 0xffff || *cd_size == 0xffffffffu
                || *cd_off == 0xffffffffu) && eocd_off >= 20)
@@ -135,20 +154,62 @@ static int rzip_find_directory(rzip_archive_t *a, uint64_t *cd_off,
          const uint8_t *rec;
 
          if (!(loc = rzip_bytes(a, eocd_off - 20, 20, loc_buf))
-               || rd32(loc) != SIG_EOCD64_LOC)
-            break;
-         if (!(rec = rzip_bytes(a, rd64(loc + 8), 56, rec_buf))
-               || rd32(rec) != SIG_EOCD64)
-            break;
-         *cd_count = rd64(rec + 32);
-         *cd_size  = rd64(rec + 40);
-         *cd_off   = rd64(rec + 48);
+               || rzip_rd32(loc) != SIG_EOCD64_LOC)
+            return RZIP_OK;
+         if (!(rec = rzip_bytes(a, rzip_rd64(loc + 8), 56, rec_buf))
+               || rzip_rd32(rec) != SIG_EOCD64)
+            return RZIP_OK;
+         *cd_count = rzip_rd64(rec + 32);
+         *cd_size  = rzip_rd64(rec + 40);
+         *cd_off   = rzip_rd64(rec + 48);
       }
-      res = RZIP_OK;
-      break;
+      return RZIP_OK;
    }
+   return RZIP_ERROR_DATA;
+}
 
-   free(tail_buf);
+/* Finds the end-of-central-directory record. In memory the whole
+ * possible tail is scanned in place; through the callback a short
+ * probe is read first, and the whole tail only when it falls short. */
+static int rzip_find_directory(rzip_archive_t *a, uint64_t *cd_off,
+      uint64_t *cd_size, uint64_t *cd_count)
+{
+   uint8_t        probe_buf[EOCD_PROBE_TAIL];
+   uint8_t       *tail_buf = NULL;
+   const uint8_t *tail;
+   size_t         tail_len;
+   uint64_t       available = a->len - a->data_start;
+   int            res;
+
+   if (available < EOCD_LEN)
+      return RZIP_ERROR_DATA;
+   tail_len = available < EOCD_MAX_TAIL
+         ? (size_t)available : EOCD_MAX_TAIL;
+
+   if (a->data)
+      return rzip_scan_tail(a, a->data + (size_t)(available - tail_len),
+            tail_len, cd_off, cd_size, cd_count);
+
+   if (tail_len > EOCD_PROBE_TAIL)
+   {
+      if (!(tail = rzip_bytes(a, a->len - EOCD_PROBE_TAIL,
+                  EOCD_PROBE_TAIL, probe_buf)))
+         return RZIP_ERROR_IO;
+      if ((res = rzip_scan_tail(a, tail, EOCD_PROBE_TAIL,
+                  cd_off, cd_size, cd_count)) == RZIP_OK)
+         return RZIP_OK;
+   }
+   else
+      tail_buf = probe_buf;
+
+   if (!tail_buf && !(tail_buf = (uint8_t*)malloc(tail_len)))
+      return RZIP_ERROR_MEM;
+   if (!(tail = rzip_bytes(a, a->len - tail_len, tail_len, tail_buf)))
+      res = RZIP_ERROR_IO;
+   else
+      res = rzip_scan_tail(a, tail, tail_len, cd_off, cd_size, cd_count);
+   if (tail_buf != probe_buf)
+      free(tail_buf);
    return res;
 }
 
@@ -159,27 +220,27 @@ static void rzip_parse_zip64(const uint8_t *extra, size_t extra_len,
 {
    while (extra_len >= 4)
    {
-      size_t flen = rd16(extra + 2);
+      size_t flen = rzip_rd16(extra + 2);
 
       if (flen > extra_len - 4)
          return;
-      if (rd16(extra) == EXTRA_ZIP64)
+      if (rzip_rd16(extra) == EXTRA_ZIP64)
       {
          const uint8_t *q   = extra + 4;
          const uint8_t *end = q + flen;
 
          if (*size == 0xffffffffu && end - q >= 8)
          {
-            *size = rd64(q);
+            *size = rzip_rd64(q);
             q    += 8;
          }
          if (*csize == 0xffffffffu && end - q >= 8)
          {
-            *csize = rd64(q);
+            *csize = rzip_rd64(q);
             q     += 8;
          }
          if (*local == 0xffffffffu && end - q >= 8)
-            *local = rd64(q);
+            *local = rzip_rd64(q);
          return;
       }
       extra     += 4 + flen;
@@ -197,12 +258,44 @@ static void rzip_locate(rzip_archive_t *a, rzip_entry_t *e, uint64_t local)
    const uint8_t *hdr = rzip_bytes(a, local, LOCAL_LEN, hdr_buf);
 
    e->data_off = a->len;
-   if (hdr && rd32(hdr) == SIG_LOCAL)
-      e->data_off = local + LOCAL_LEN + rd16(hdr + 26) + rd16(hdr + 28);
+   if (hdr && rzip_rd32(hdr) == SIG_LOCAL)
+      e->data_off = local + LOCAL_LEN + rzip_rd16(hdr + 26) + rzip_rd16(hdr + 28);
 }
 
-int rzip_archive_open(rzip_archive_t **out, const uint8_t *data,
-      uint64_t len, rzip_read_t read_cb, void *ud)
+/* Member @index, located. Through the callback a member's local header
+ * is read the first time the member is asked for rather than at open,
+ * so opening an archive of thousands of members to reach one reads the
+ * directory and that one header, not a header per member. */
+static rzip_entry_t *rzip_entry_at(const rzip_archive_t *a, uint32_t index)
+{
+   /* The table is the archive's own, allocated by it */
+   rzip_entry_t *e = (rzip_entry_t*)&a->entries[index];
+   if (a->located)
+   {
+      retro_atomic_int_t *state = a->located + index;
+      if (retro_atomic_load_acquire_int(state) != 2)
+      {
+         /* Resolve outside the publication step. Concurrent readers
+          * may fault the same page, but never spin on file I/O. */
+         rzip_entry_t tmp;
+         rzip_locate((rzip_archive_t*)a, &tmp, e->local_off);
+         if (retro_atomic_cas_int(state, 0, 1))
+         {
+            e->data_off = tmp.data_off;
+            retro_atomic_store_release_int(state, 2);
+         }
+         else
+            while (retro_atomic_load_acquire_int(state) != 2) {}
+      }
+   }
+   else if (e->data_off & RZIP_UNLOCATED)
+      rzip_locate((rzip_archive_t*)a, e, e->data_off & ~RZIP_UNLOCATED);
+   return e;
+}
+
+static int rzip_open_internal(rzip_archive_t **out, const uint8_t *data,
+      uint64_t len, rzip_read_t read_cb, void *ud, bool lazy, rzip_view_t view_cb,
+      uint64_t data_start)
 {
    rzip_archive_t *a;
    uint8_t        *cd_buf = NULL;
@@ -222,8 +315,10 @@ int rzip_archive_open(rzip_archive_t **out, const uint8_t *data,
       return RZIP_ERROR_MEM;
    a->data    = data;
    a->read_cb = read_cb;
+   a->view_cb = view_cb;
    a->ud      = ud;
    a->len     = len;
+   a->data_start = data_start;
 
    if ((res = rzip_find_directory(a, &cd_off, &cd_size, &cd_count)) != RZIP_OK)
       goto fail;
@@ -231,71 +326,117 @@ int rzip_archive_open(rzip_archive_t **out, const uint8_t *data,
    res = RZIP_ERROR_DATA;
    if (cd_size > (uint64_t)((size_t)-1) - 1 || cd_count > 0x7fffffffu)
       goto fail;
-   if (!a->data && !(cd_buf = (uint8_t*)malloc((size_t)cd_size + 1)))
+   cd = rzip_bytes(a, cd_off, (size_t)cd_size, NULL);
+   if (!cd && !read_cb)
+      goto fail;
+   if (!cd && !(cd_buf = (uint8_t*)malloc((size_t)cd_size + 1)))
    {
       res = RZIP_ERROR_MEM;
       goto fail;
    }
-   if (!(cd = rzip_bytes(a, cd_off, (size_t)cd_size, cd_buf)))
+   if (!cd && !(cd = rzip_bytes(a, cd_off, (size_t)cd_size, cd_buf)))
    {
       res = RZIP_ERROR_IO;
       goto fail;
    }
 
-   /* count the records that fit, and size the name pool */
-   for (p = cd; (size_t)(p - cd) + CENTRAL_LEN <= (size_t)cd_size
+   /* Count the records that fit and size the name pool. Add lengths in
+    * the directory size type so a record cannot wrap a 32-bit offset. */
+   for (p = cd; (uint64_t)(size_t)(p - cd) + CENTRAL_LEN <= cd_size
          && n < cd_count; n++)
    {
       size_t vlen;
 
-      if (rd32(p) != SIG_CENTRAL)
+      if (rzip_rd32(p) != SIG_CENTRAL)
          break;
-      vlen = rd16(p + 28) + rd16(p + 30) + rd16(p + 32);
-      if ((size_t)(p - cd) + CENTRAL_LEN + vlen > (size_t)cd_size)
+      vlen = rzip_rd16(p + 28) + rzip_rd16(p + 30) + rzip_rd16(p + 32);
+      if ((uint64_t)(size_t)(p - cd) + CENTRAL_LEN + vlen > cd_size)
          break;
-      name_bytes += rd16(p + 28) + 1;
+      name_bytes += rzip_rd16(p + 28) + 1;
       p          += CENTRAL_LEN + vlen;
    }
 
    res = RZIP_ERROR_MEM;
-   if (!(a->entries = (rzip_entry_t*)calloc(n ? n : 1, sizeof(*a->entries))))
+   /* The parse loop initializes every entry and lazy location flag. */
+   if ((n && (size_t)-1 / n < sizeof(*a->entries))
+         || !(a->entries = (rzip_entry_t*)malloc((n ? n : 1) * sizeof(*a->entries))))
       goto fail;
    if (!(a->names = (char*)malloc(name_bytes ? name_bytes : 1)))
       goto fail;
    a->num_entries = n;
+   if (lazy && n && ((size_t)-1 / n < sizeof(*a->located)
+         || !(a->located = (retro_atomic_int_t*)malloc(n * sizeof(*a->located)))))
+      goto fail;
 
    name_out = a->names;
    for (i = 0, p = cd; i < n; i++)
    {
       rzip_entry_t *e         = &a->entries[i];
-      size_t        name_len  = rd16(p + 28);
-      size_t        extra_len = rd16(p + 30);
-      uint64_t      size      = rd32(p + 24);
-      uint64_t      csize     = rd32(p + 20);
-      uint64_t      local     = rd32(p + 42);
+      size_t        name_len  = rzip_rd16(p + 28);
+      size_t        extra_len = rzip_rd16(p + 30);
+      uint64_t size, csize, local;
 
-      memcpy(name_out, p + CENTRAL_LEN, name_len);
+      /* Two fixed copies cover common asset names without reading
+       * outside the name, even when the ranges overlap. */
+      if (name_len >= 32 && name_len <= 64)
+      {
+         memcpy(name_out, p + CENTRAL_LEN, 32);
+         memcpy(name_out + name_len - 32, p + CENTRAL_LEN + name_len - 32, 32);
+      }
+      else if (name_len >= 16 && name_len < 32)
+      {
+         memcpy(name_out, p + CENTRAL_LEN, 16);
+         memcpy(name_out + name_len - 16, p + CENTRAL_LEN + name_len - 16, 16);
+      }
+      else if (name_len >= 65 && name_len <= 128)
+      {
+         memcpy(name_out, p + CENTRAL_LEN, 64);
+         memcpy(name_out + name_len - 64, p + CENTRAL_LEN + name_len - 64, 64);
+      }
+      else
+         memcpy(name_out, p + CENTRAL_LEN, name_len);
       name_out[name_len] = '\0';
       e->name            = name_out;
       name_out          += name_len + 1;
 
-      rzip_parse_zip64(p + CENTRAL_LEN + name_len, extra_len,
-            &size, &csize, &local);
+      size  = rzip_rd32(p + 24);
+      csize = rzip_rd32(p + 20);
+      local = rzip_rd32(p + 42);
+      /* A zero bit shared by all three fields rules out ZIP64 sentinels. */
+      if ((size | csize | local) == 0xffffffffu)
+         rzip_parse_zip64(p + CENTRAL_LEN + name_len, extra_len,
+               &size, &csize, &local);
 
       e->size   = size;
       e->csize  = csize;
-      e->crc    = rd32(p + 16);
-      e->method = rd16(p + 10);
+      e->crc    = rzip_rd32(p + 16);
+      e->method = rzip_rd16(p + 10);
+      e->flags  = rzip_rd16(p + 8);
+      e->local_off = local;
       e->is_dir = name_len > 0
          && (e->name[name_len - 1] == '/' || e->name[name_len - 1] == '\\');
-      if (e->is_dir)
+      if (lazy)
+      {
          e->data_off = a->len;
-      else
+         retro_atomic_int_init(a->located + i,
+               e->is_dir || local >= a->len ? 2 : 0);
+      }
+      else if (data_start || e->is_dir || local >= RZIP_UNLOCATED)
+         e->data_off = a->len;
+      else if (a->data)
          rzip_locate(a, e, local);
+      else
+         e->data_off = local | RZIP_UNLOCATED;
 
-      p += CENTRAL_LEN + name_len + extra_len + rd16(p + 32);
+      p += CENTRAL_LEN + name_len + extra_len + rzip_rd16(p + 32);
    }
 
+   a->directory_offset = n == cd_count && (uint64_t)(p - cd) == cd_size
+         ? cd_off : UINT64_MAX;
+   /* Names and directory metadata are now owned. Do not retain the
+    * network buffer or expose a partial archive as a payload source. */
+   if (data_start)
+      a->data = NULL;
    free(cd_buf);
    *out = a;
    return RZIP_OK;
@@ -306,13 +447,95 @@ fail:
    return res;
 }
 
+int rzip_archive_open(rzip_archive_t **out, const uint8_t *data,
+      uint64_t len, rzip_read_t read_cb, void *ud)
+{
+   return rzip_open_internal(out, data, len, read_cb, ud, false, NULL, 0);
+}
+
+int rzip_archive_open_tail(rzip_archive_t **out, const uint8_t *tail,
+      size_t size, uint64_t total)
+{
+   if (!out)
+      return RZIP_ERROR_PARAM;
+   *out = NULL;
+   if (!tail || !size || size >= total)
+      return RZIP_ERROR_PARAM;
+   return rzip_open_internal(out, tail, total, NULL, NULL, false, NULL,
+         total - size);
+}
+
+int rzip_archive_open_lazy(rzip_archive_t **out, const uint8_t *data,
+      uint64_t len)
+{
+   return rzip_open_internal(out, data, len, NULL, NULL, true, NULL, 0);
+}
+
+int rzip_archive_open_segmented(rzip_archive_t **out, uint64_t len,
+      rzip_read_t read_cb, rzip_view_t view_cb, void *ud)
+{
+   return rzip_open_internal(out, NULL, len, read_cb, ud, true, view_cb, 0);
+}
+
+const rzip_entry_t *rzip_archive_metadata(const rzip_archive_t *a,
+      uint32_t index)
+{
+   return a && index < a->num_entries ? a->entries + index : NULL;
+}
+
 void rzip_archive_close(rzip_archive_t *a)
 {
    if (!a)
       return;
    free(a->entries);
+   free((void*)a->located);
    free(a->names);
    free(a);
+}
+
+uint64_t rzip_archive_directory_offset(const rzip_archive_t *a)
+{
+   return a ? a->directory_offset : UINT64_MAX;
+}
+
+bool rzip_archive_record_matches(const rzip_archive_t *a, uint32_t index,
+      uint64_t end)
+{
+   const rzip_entry_t *e;
+   const uint8_t *p;
+   uint8_t hdr[LOCAL_LEN];
+   size_t n;
+   if (!a || index >= a->num_entries || end > a->len)
+      return false;
+   e = a->entries + index;
+   if (e->local_off >= end || end - e->local_off < LOCAL_LEN
+         || (e->flags & ~0x806u) || e->csize > end - e->local_off - LOCAL_LEN)
+      return false;
+   p = rzip_bytes(a, e->local_off, LOCAL_LEN, hdr);
+   if (!p || rzip_rd32(p) != SIG_LOCAL || rzip_rd16(p + 6) != e->flags
+         || rzip_rd16(p + 8) != e->method || rzip_rd32(p + 14) != e->crc
+         || rzip_rd32(p + 18) != e->csize || rzip_rd32(p + 22) != e->size)
+      return false;
+   n = rzip_rd16(p + 26);
+   if (end - e->local_off != LOCAL_LEN + n + rzip_rd16(p + 28) + e->csize
+         || strlen(e->name) != n)
+      return false;
+   if (a->data)
+      return !memcmp(p + LOCAL_LEN, e->name, n);
+   /* A delta may split even the name across two source ranges. */
+   {
+      uint8_t buf[128];
+      size_t pos = 0;
+      while (pos < n)
+      {
+         size_t take = n - pos < sizeof(buf) ? n - pos : sizeof(buf);
+         p = rzip_bytes(a, e->local_off + LOCAL_LEN + pos, take, buf);
+         if (!p || memcmp(p, e->name + pos, take))
+            return false;
+         pos += take;
+      }
+   }
+   return true;
 }
 
 uint32_t rzip_archive_num_entries(const rzip_archive_t *a)
@@ -325,7 +548,7 @@ const rzip_entry_t *rzip_archive_entry(const rzip_archive_t *a,
 {
    if (!a || index >= a->num_entries)
       return NULL;
-   return &a->entries[index];
+   return rzip_entry_at(a, index);
 }
 
 int rzip_archive_find(const rzip_archive_t *a, const char *name)
@@ -343,7 +566,8 @@ int rzip_archive_find(const rzip_archive_t *a, const char *name)
 /* True when the member's bytes lie inside the archive. */
 static int rzip_entry_in_range(const rzip_archive_t *a, const rzip_entry_t *e)
 {
-   return e->data_off <= a->len && e->csize <= a->len - e->data_off;
+   return (a->data || a->read_cb)
+      && e->data_off <= a->len && e->csize <= a->len - e->data_off;
 }
 
 const uint8_t *rzip_archive_entry_view(const rzip_archive_t *a,
@@ -351,35 +575,54 @@ const uint8_t *rzip_archive_entry_view(const rzip_archive_t *a,
 {
    const rzip_entry_t *e;
 
-   if (!a || !a->data || index >= a->num_entries)
+   if (!a || (!a->data && !a->view_cb) || index >= a->num_entries)
       return NULL;
-   e = &a->entries[index];
-   if (e->is_dir || e->method != RZIP_METHOD_STORED
+   e = rzip_entry_at(a, index);
+   if (e->is_dir || e->method != RZIP_METHOD_STORED || e->size != e->csize
          || e->size > (uint64_t)((size_t)-1) || !rzip_entry_in_range(a, e))
       return NULL;
    if (len)
       *len = (size_t)e->size;
-   return a->data + (size_t)e->data_off;
+   return a->data ? a->data + (size_t)e->data_off
+         : a->view_cb(a->ud, e->data_off, (size_t)e->size);
 }
 
 /* Inflates @e into @out, which holds @e->size bytes, from memory or in
  * chunks through the callback. */
 static int rzip_inflate(rzip_archive_t *a, const rzip_entry_t *e,
-      uint8_t *out)
+      uint8_t *out, void **inflater)
 {
+   uint8_t  chunk_stack[READ_CHUNK_STACK];
    void    *inf;
-   uint8_t *chunk   = NULL;
-   uint64_t in_off  = e->data_off;
-   uint64_t in_left = e->csize;
-   size_t   out_pos = 0;
-   int      res     = RZIP_ERROR_DATA;
+   uint8_t *chunk     = NULL;
+   uint64_t in_off    = e->data_off;
+   uint64_t in_left   = e->csize;
+   /* No bigger than the member: a small one is read whole, from the
+    * stack, and a large one in READ_CHUNK pieces */
+   size_t   chunk_len = e->csize < READ_CHUNK ? (size_t)e->csize : READ_CHUNK;
+   size_t   out_pos   = 0;
+   int      res       = RZIP_ERROR_DATA;
 
-   if (!(inf = rinflate_new(-15)))
-      return RZIP_ERROR_MEM;
-   if (!a->data && !(chunk = (uint8_t*)malloc(READ_CHUNK)))
+   const uint8_t *input = a->data ? a->data + (size_t)in_off : NULL;
+   if (!input && a->view_cb && in_left <= SIZE_MAX)
+      input = a->view_cb(a->ud, in_off, (size_t)in_left);
+   if (inflater && *inflater)
    {
-      rinflate_free(inf);
+      inf = *inflater;
+      rinflate_reset(inf, -15);
+   }
+   else if (!(inf = rinflate_new(-15)))
       return RZIP_ERROR_MEM;
+   if (!input)
+   {
+      if (chunk_len <= sizeof(chunk_stack))
+         chunk = chunk_stack;
+      else if (!(chunk = (uint8_t*)malloc(chunk_len)))
+      {
+         if (inflater) *inflater = NULL;
+         rinflate_free(inf);
+         return RZIP_ERROR_MEM;
+      }
    }
 
    rinflate_set_out(inf, out, (size_t)e->size);
@@ -388,14 +631,14 @@ static int rzip_inflate(rzip_archive_t *a, const rzip_entry_t *e,
       size_t take, rd, wr;
       int    st;
 
-      if (a->data)
+      if (input)
       {
          take = (size_t)in_left;
-         rinflate_set_in(inf, a->data + (size_t)in_off, take);
+         rinflate_set_in(inf, input, take);
       }
       else
       {
-         take = in_left < READ_CHUNK ? (size_t)in_left : READ_CHUNK;
+         take = in_left < chunk_len ? (size_t)in_left : chunk_len;
          if (take && a->read_cb(a->ud, in_off, chunk, take) != (int64_t)take)
          {
             res = RZIP_ERROR_IO;
@@ -420,20 +663,24 @@ static int rzip_inflate(rzip_archive_t *a, const rzip_entry_t *e,
          break;
    }
 
-   free(chunk);
-   rinflate_free(inf);
+   if (chunk != chunk_stack)
+      free(chunk);
+   if (inflater)
+      *inflater = inf;
+   else
+      rinflate_free(inf);
    return res;
 }
 
-int rzip_archive_extract_into(rzip_archive_t *a, uint32_t index,
-      uint8_t *dst, size_t dst_size, size_t *out_len)
+int rzip_archive_extract_into_reuse(rzip_archive_t *a, uint32_t index,
+      uint8_t *dst, size_t dst_size, size_t *out_len, void **inflater)
 {
    const rzip_entry_t *e;
    int                 res;
 
    if (!a || !dst || !out_len || index >= a->num_entries)
       return RZIP_ERROR_PARAM;
-   e        = &a->entries[index];
+   e        = rzip_entry_at(a, index);
    *out_len = 0;
 
    if (e->is_dir)
@@ -457,7 +704,7 @@ int rzip_archive_extract_into(rzip_archive_t *a, uint32_t index,
       res = RZIP_OK;
    }
    else
-      res = rzip_inflate(a, e, dst);
+      res = rzip_inflate(a, e, dst, inflater);
 
    if (res == RZIP_OK
          && encoding_crc32(0, dst, (size_t)e->size) != e->crc)
@@ -468,8 +715,20 @@ int rzip_archive_extract_into(rzip_archive_t *a, uint32_t index,
    return RZIP_OK;
 }
 
+int rzip_archive_extract_into(rzip_archive_t *a, uint32_t index,
+      uint8_t *dst, size_t dst_size, size_t *out_len)
+{
+   return rzip_archive_extract_into_reuse(a, index, dst, dst_size, out_len, NULL);
+}
+
 int rzip_archive_extract(rzip_archive_t *a, uint32_t index,
       uint8_t **out, size_t *out_len)
+{
+   return rzip_archive_extract_reuse(a, index, out, out_len, NULL);
+}
+
+int rzip_archive_extract_reuse(rzip_archive_t *a, uint32_t index,
+      uint8_t **out, size_t *out_len, void **inflater)
 {
    const rzip_entry_t *e;
    uint8_t            *buf;
@@ -478,18 +737,19 @@ int rzip_archive_extract(rzip_archive_t *a, uint32_t index,
 
    if (!a || !out || !out_len || index >= a->num_entries)
       return RZIP_ERROR_PARAM;
-   e        = &a->entries[index];
+   e        = rzip_entry_at(a, index);
    *out     = NULL;
    *out_len = 0;
 
    if (e->is_dir)
       return RZIP_ERROR_PARAM;
-   if (e->size > (uint64_t)((size_t)-1))
+   if (a->data_start || e->size > (uint64_t)((size_t)-1))
       return RZIP_ERROR_DATA;
    size = e->size ? (size_t)e->size : 1;
    if (!(buf = (uint8_t*)malloc(size)))
       return RZIP_ERROR_MEM;
-   if ((res = rzip_archive_extract_into(a, index, buf, size, out_len)) != RZIP_OK)
+   if ((res = rzip_archive_extract_into_reuse(a, index, buf, size, out_len,
+               inflater)) != RZIP_OK)
    {
       free(buf);
       return res;
@@ -565,7 +825,7 @@ rzip_seek_t *rzip_seek_new(rzip_archive_t *a, uint32_t index, uint32_t span)
 
    if (!a || index >= a->num_entries)
       return NULL;
-   e = &a->entries[index];
+   e = rzip_entry_at(a, index);
    if (     e->is_dir || e->method != RZIP_METHOD_DEFLATE
          || !rzip_entry_in_range(a, e))
       return NULL;
@@ -772,10 +1032,10 @@ int rzip_seek_build(rzip_seek_t *s, uint64_t upto)
    return 0;
 }
 
-/* The span that starts at point @p, decoded: from the cache, or decoded
- * now in place of the span used longest ago. */
+/* Use a cached span if present. A full-span read can inflate a miss
+ * directly into @dst without evicting any random-access data. */
 static int rzip_seek_span(rzip_seek_t *s, uint32_t p, uint64_t end,
-      const uint8_t **data)
+      uint8_t *dst, const uint8_t **data)
 {
    const rzip_seek_point_t *pt   = &s->points[p];
    const rzip_entry_t      *e    = s->e;
@@ -797,21 +1057,24 @@ static int rzip_seek_span(rzip_seek_t *s, uint32_t p, uint64_t end,
          slot = &s->r_span[i];
    }
 
-   slot->point = -1;
-   if (len > slot->cap)
+   if (!dst)
    {
-      free(slot->data);
-      slot->cap  = 0;
-      if (!(slot->data = (uint8_t*)malloc(len)))
-         return RZIP_ERROR_MEM;
-      slot->cap  = len;
+      slot->point = -1;
+      if (len > slot->cap)
+      {
+         free(slot->data);
+         slot->cap = 0;
+         if (!(slot->data = (uint8_t*)malloc(len)))
+            return RZIP_ERROR_MEM;
+         slot->cap = len;
+      }
    }
 
    rinflate_reset(s->r_inf, -15);
    if (pt->window_len)
       rinflate_set_dictionary(s->r_inf, pt->window, pt->window_len);
    rinflate_set_start_bit(s->r_inf, (int)(pt->in_bit & 7));
-   rinflate_set_out(s->r_inf, slot->data, len);
+   rinflate_set_out(s->r_inf, dst ? dst : slot->data, len);
    in_off = pt->in_bit >> 3;
    if (in_off > e->csize)
       return RZIP_ERROR_DATA;
@@ -848,6 +1111,11 @@ static int rzip_seek_span(rzip_seek_t *s, uint32_t p, uint64_t end,
          return RZIP_ERROR_DATA;
    }
 
+   if (dst)
+   {
+      *data = dst;
+      return RZIP_OK;
+   }
    slot->len   = len;
    slot->point = (int32_t)p;
    slot->age   = ++s->r_clock;
@@ -858,7 +1126,8 @@ static int rzip_seek_span(rzip_seek_t *s, uint32_t p, uint64_t end,
 /* The span that holds @offset, decoded: its bytes, where it starts and
  * where it ends. RZIP_ERROR_PARAM when the index has not got that far. */
 static int rzip_seek_span_at(rzip_seek_t *s, uint64_t offset,
-      const uint8_t **span, uint64_t *start, uint64_t *end)
+      uint8_t *dst, size_t room, const uint8_t **span,
+      uint64_t *start, uint64_t *end)
 {
    uint32_t lo = 0;
    uint32_t hi;
@@ -888,7 +1157,9 @@ static int rzip_seek_span_at(rzip_seek_t *s, uint64_t offset,
    else
       return RZIP_ERROR_PARAM;
    *start = s->points[lo].out_off;
-   return rzip_seek_span(s, lo, *end, span);
+   if (offset != *start || *end - offset > room)
+      dst = NULL;
+   return rzip_seek_span(s, lo, *end, dst, span);
 }
 
 int rzip_seek_read(rzip_seek_t *s, uint64_t offset, uint8_t *dst, size_t len)
@@ -905,10 +1176,12 @@ int rzip_seek_read(rzip_seek_t *s, uint64_t offset, uint8_t *dst, size_t len)
       size_t         take;
       int            res;
 
-      if ((res = rzip_seek_span_at(s, offset, &span, &start, &end)) != RZIP_OK)
+      if ((res = rzip_seek_span_at(s, offset, dst, len,
+               &span, &start, &end)) != RZIP_OK)
          return res;
       take = (size_t)(end - offset) < len ? (size_t)(end - offset) : len;
-      memcpy(dst, span + (size_t)(offset - start), take);
+      if (span != dst)
+         memcpy(dst, span + (size_t)(offset - start), take);
       dst    += take;
       offset += take;
       len    -= take;
@@ -928,7 +1201,8 @@ int rzip_seek_view(rzip_seek_t *s, uint64_t offset, size_t len,
    *data = NULL;
    if (!len || offset >= s->e->size || len > s->e->size - offset)
       return RZIP_ERROR_PARAM;
-   if ((res = rzip_seek_span_at(s, offset, &span, &start, &end)) != RZIP_OK)
+   if ((res = rzip_seek_span_at(s, offset, NULL, 0,
+            &span, &start, &end)) != RZIP_OK)
       return res;
    if (len <= end - offset)
       *data = span + (size_t)(offset - start);

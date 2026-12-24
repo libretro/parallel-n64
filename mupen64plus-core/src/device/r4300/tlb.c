@@ -40,78 +40,175 @@ void poweron_tlb(struct tlb* tlb)
     memset(tlb->LUT_w, 0, 0x100000 * sizeof(tlb->LUT_w[0]));
 }
 
+/* The page after the last one of [start, end). (Counting addresses instead
+ * would never end at the top of the address space.) */
+static uint32_t tlb_end_page(uint32_t start, uint32_t end)
+{
+    return (start < end) ? ((end - 1) >> 12) + 1 : start >> 12;
+}
+
+static void tlb_unmap_pages(struct tlb* tlb, uint32_t start, uint32_t end, int dirty)
+{
+    uint32_t page = start >> 12;
+    uint32_t last = tlb_end_page(start, end);
+    size_t size   = (last - page) * sizeof(tlb->LUT_r[0]);
+
+    memset(&tlb->LUT_r[page], 0, size);
+    if (dirty)
+        memset(&tlb->LUT_w[page], 0, size);
+}
+
 void tlb_unmap(struct tlb* tlb, size_t entry)
 {
-    unsigned int i;
     const struct tlb_entry* e;
 
     assert(entry < 32);
     e = &tlb->entries[entry];
 
     if (e->v_even)
-    {
-        for (i=e->start_even; i<e->end_even; i += 0x1000)
-            tlb->LUT_r[i>>12] = 0;
-        if (e->d_even)
-            for (i=e->start_even; i<e->end_even; i += 0x1000)
-                tlb->LUT_w[i>>12] = 0;
-    }
-
+        tlb_unmap_pages(tlb, e->start_even, e->end_even, e->d_even);
     if (e->v_odd)
+        tlb_unmap_pages(tlb, e->start_odd, e->end_odd, e->d_odd);
+}
+
+/* What a valid half of an entry has in the LUTs for its first page, 0 if
+ * it maps none.
+ *
+ * The LUT marks valid entries with bit31, which normal physicals
+ * (< 0x20000000) never carry and the callers' 0x1ffffffc mask strips.
+ * Aleck64 games TLB-map the arcade bus at real physicals >= 0x80000000
+ * (the board SDRAM aliases from 0x80000000 up), which that convention
+ * cannot represent, so mark validity with bit0 there and hand back true
+ * physical addresses. Consumers mask the entry with 0xFFFFF000, so both
+ * markers vanish; the ari64 mirror splits on the same condition (see
+ * tlb_page_host_map). */
+static uint32_t tlb_first_page(uint32_t start, uint32_t end, uint32_t phys)
+{
+    if (start >= end || (start >= 0x80000000 && end < 0xC0000000))
+        return 0;
+    /* aleck64 games map SDRAM/IO up there, and some (mayjin3) also map
+     * pages at other high physicals the real bus just lets through */
+    if (g_aleck64_enabled)
+        return UINT32_C(0x1) | (phys + 0xFFF);
+    return (phys < 0x20000000) ? UINT32_C(0x80000000) | (phys + 0xFFF) : 0;
+}
+
+static void tlb_map_pages(struct tlb* tlb, uint32_t start, uint32_t end,
+      uint32_t phys, int dirty)
+{
+    uint32_t page;
+    uint32_t last  = tlb_end_page(start, end);
+    uint32_t first = tlb_first_page(start, end, phys);
+
+    if (first == 0)
+        return;
+    for (page = start >> 12; page < last; page++, first += 0x1000)
     {
-        for (i=e->start_odd; i<e->end_odd; i += 0x1000)
-            tlb->LUT_r[i>>12] = 0;
-        if (e->d_odd)
-            for (i=e->start_odd; i<e->end_odd; i += 0x1000)
-                tlb->LUT_w[i>>12] = 0;
+        tlb->LUT_r[page] = first;
+        if (dirty)
+            tlb->LUT_w[page] = first;
     }
 }
 
 void tlb_map(struct tlb* tlb, size_t entry)
 {
-    unsigned int i;
     const struct tlb_entry* e;
 
     assert(entry < 32);
     e = &tlb->entries[entry];
 
-    /* The LUT marks valid entries with bit31, which normal physicals
-     * (< 0x20000000) never carry and the callers' 0x1ffffffc mask strips.
-     * Aleck64 games TLB-map the arcade bus at real physicals >= 0x80000000
-     * (the board SDRAM aliases from 0x80000000 up), which that convention
-     * cannot represent, so mark validity with bit0 there and hand back true
-     * physical addresses. Consumers mask the entry with 0xFFFFF000, so both
-     * markers vanish; the ari64 mirror splits on the same condition (see
-     * tlb_page_host_map). */
-    uint32_t valid = g_aleck64_enabled ? UINT32_C(0x1) : UINT32_C(0x80000000);
-
     if (e->v_even)
-    {
-        if (e->start_even < e->end_even &&
-            !(e->start_even >= 0x80000000 && e->end_even < 0xC0000000) &&
-            /* aleck64 games map SDRAM/IO up there, and some (mayjin3) also map
-             * pages at other high physicals the real bus just lets through */
-            (e->phys_even < 0x20000000 || g_aleck64_enabled))
-        {
-            for (i=e->start_even;i<e->end_even;i+=0x1000)
-                tlb->LUT_r[i>>12] = valid | (e->phys_even + (i - e->start_even) + 0xFFF);
-            if (e->d_even)
-                for (i=e->start_even;i<e->end_even;i+=0x1000)
-                    tlb->LUT_w[i>>12] = valid | (e->phys_even + (i - e->start_even) + 0xFFF);
-        }
-    }
-
+        tlb_map_pages(tlb, e->start_even, e->end_even, e->phys_even, e->d_even);
     if (e->v_odd)
+        tlb_map_pages(tlb, e->start_odd, e->end_odd, e->phys_odd, e->d_odd);
+}
+
+/* Adds the runs of the pages in [start, end). Returns whether they are the
+ * one that mapping the half gives. */
+static int tlb_save_pages(const struct tlb* tlb, uint32_t start, uint32_t end,
+      uint32_t phys, int dirty, struct tlb_run runs[TLB_RUNS], uint32_t* count)
+{
+    uint32_t page  = start >> 12;
+    uint32_t last  = tlb_end_page(start, end);
+    uint32_t first = tlb_first_page(start, end, phys);
+    int regular    = 1;
+
+    while (page < last)
     {
-        if (e->start_odd < e->end_odd &&
-            !(e->start_odd >= 0x80000000 && e->end_odd < 0xC0000000) &&
-            (e->phys_odd < 0x20000000 || g_aleck64_enabled))
+        uint32_t read  = tlb->LUT_r[page];
+        uint32_t write = tlb->LUT_w[page];
+        uint32_t n     = 1;
+
+        while (page + n < last
+                && tlb->LUT_r[page + n] == (read  ? read  + (n << 12) : 0)
+                && tlb->LUT_w[page + n] == (write ? write + (n << 12) : 0))
+            n++;
+        if (page != start >> 12 || page + n != last
+                || read != first || write != (dirty ? first : 0))
+            regular = 0;
+        if (*count < TLB_RUNS)
         {
-            for (i=e->start_odd;i<e->end_odd;i+=0x1000)
-                tlb->LUT_r[i>>12] = valid | (e->phys_odd + (i - e->start_odd) + 0xFFF);
-            if (e->d_odd)
-                for (i=e->start_odd;i<e->end_odd;i+=0x1000)
-                    tlb->LUT_w[i>>12] = valid | (e->phys_odd + (i - e->start_odd) + 0xFFF);
+            runs[*count].page  = page;
+            runs[*count].count = n;
+            runs[*count].read  = read;
+            runs[*count].write = write;
+        }
+        ++*count;
+        page += n;
+    }
+    return regular;
+}
+
+uint32_t tlb_save_luts(const struct tlb* tlb, struct tlb_run runs[TLB_RUNS])
+{
+    uint32_t count = 0;
+    int regular    = 1;
+    size_t i;
+
+    /* a page is only mapped inside an entry that is valid now */
+    for (i = 0; i < 32; i++)
+    {
+        const struct tlb_entry* e = &tlb->entries[i];
+        if (e->v_even)
+            regular &= tlb_save_pages(tlb, e->start_even, e->end_even,
+                    e->phys_even, e->d_even, runs, &count);
+        if (e->v_odd)
+            regular &= tlb_save_pages(tlb, e->start_odd, e->end_odd,
+                    e->phys_odd, e->d_odd, runs, &count);
+    }
+    /* (more runs than there is room for take entries overlapping by
+     * hundreds of holes; what the entries give is the best there is) */
+    return (regular || count > TLB_RUNS) ? TLB_RUNS_REGULAR : count;
+}
+
+void tlb_load_luts(struct tlb* tlb, const struct tlb_entry entries[32],
+      const struct tlb_run* runs, uint32_t count)
+{
+    size_t i;
+
+    for (i = 0; i < 32; i++)
+    {
+        const struct tlb_entry* e = &tlb->entries[i];
+        if (e->v_even)
+            tlb_unmap_pages(tlb, e->start_even, e->end_even, 1);
+        if (e->v_odd)
+            tlb_unmap_pages(tlb, e->start_odd, e->end_odd, 1);
+    }
+    memcpy(tlb->entries, entries, sizeof(tlb->entries));
+
+    if (count > TLB_RUNS)
+    {
+        for (i = 0; i < 32; i++)
+            tlb_map(tlb, i);
+        return;
+    }
+    for (i = 0; i < count; i++)
+    {
+        uint32_t n;
+        for (n = 0; n < runs[i].count && runs[i].page + n < 0x100000; n++)
+        {
+            tlb->LUT_r[runs[i].page + n] = runs[i].read  ? runs[i].read  + (n << 12) : 0;
+            tlb->LUT_w[runs[i].page + n] = runs[i].write ? runs[i].write + (n << 12) : 0;
         }
     }
 }

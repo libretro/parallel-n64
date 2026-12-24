@@ -35,6 +35,7 @@
 #include "m64p_frontend.h"
 #include "m64p_plugin.h"
 #include "m64p_types.h"
+#include "hle_state.h"
 
 #define CONFIG_API_VERSION       0x020100
 #define CONFIG_PARAM_VERSION     1.00
@@ -56,14 +57,10 @@ static void (*l_ShowCFB)(void) = NULL;
  * cxd4 interpreter is statically linked into the libretro core, so
  * instead of dropping an unrecognized task on the floor -- silencing a
  * custom sound driver or starving a game of data it expects the ucode
- * to compute -- it can be executed accurately. The RSP_INFO handed to hleInitiateRSP is kept so cxd4 can
- * be initiated lazily with the same register and memory pointers the
- * first time a task needs forwarding. */
+ * to compute -- it can be executed accurately. */
 extern void cxd4InitiateRSP(RSP_INFO Rsp_Info, unsigned int *CycleCount);
 extern unsigned int cxd4DoRspCycles(unsigned int Cycles);
 
-static RSP_INFO l_ForwardRspInfo;
-static int l_ForwardInfoValid = 0;
 static int l_ForwardLleReady = 0;
 #endif
 
@@ -123,22 +120,12 @@ void HleShowCFB(void* UNUSED(user_defined))
 int HleForwardTask(void* user_defined)
 {
 #ifdef HAVE_LLE
-    /* Execute the task on the statically linked cxd4 LLE RSP. cxd4's
-     * InitiateRSP resets the SP program counter as a side effect, so the
-     * current value is preserved around the one-time initialisation (a
-     * task boot expects PC as the OS left it). Once initiated, running
+    /* Execute the task on the statically linked cxd4 LLE RSP. Running
      * the interpreter to HALT performs the whole task, including its own
      * SP status signalling and MI interrupt raising, so the regular HLE
      * "unknown task" break must not run afterwards. */
-    if (!l_ForwardInfoValid)
+    if (!l_ForwardLleReady)
         return -1;
-
-    if (!l_ForwardLleReady) {
-        unsigned int saved_pc = *l_ForwardRspInfo.SP_PC_REG;
-        cxd4InitiateRSP(l_ForwardRspInfo, NULL);
-        *l_ForwardRspInfo.SP_PC_REG = saved_pc;
-        l_ForwardLleReady = 1;
-    }
 
     cxd4DoRspCycles(0xFFFFFFFF);
     return 0;
@@ -180,6 +167,7 @@ EXPORT void CALL hleInitiateRSP(RSP_INFO Rsp_Info, unsigned int* CycleCount)
              Rsp_Info.DPC_PIPEBUSY_REG,
              Rsp_Info.DPC_TMEM_REG,
              NULL);
+    rdp_emit_hle_drop();
 
     l_CheckInterrupts = Rsp_Info.CheckInterrupts;
     l_ProcessDlistList = Rsp_Info.ProcessDlistList;
@@ -188,9 +176,15 @@ EXPORT void CALL hleInitiateRSP(RSP_INFO Rsp_Info, unsigned int* CycleCount)
     l_ShowCFB = Rsp_Info.ShowCFB;
 
 #ifdef HAVE_LLE
-    l_ForwardRspInfo = Rsp_Info;
-    l_ForwardInfoValid = 1;
-    l_ForwardLleReady = 0;
+    /* cxd4 is started here, not by the first task it gets: a savestate may
+     * be loaded into it before. It resets the SP program counter, which is
+     * not its to reset. */
+    {
+        unsigned int saved_pc = *Rsp_Info.SP_PC_REG;
+        cxd4InitiateRSP(Rsp_Info, NULL);
+        *Rsp_Info.SP_PC_REG = saved_pc;
+        l_ForwardLleReady = 1;
+    }
 #endif
 
     // Is the DoCommand really needed? It's upstream
@@ -214,4 +208,84 @@ EXPORT void CALL hleRomClosed(void)
     /*if (l_RomClosed) {
         l_RomClosed();
     }*/
+}
+
+/* The audio tasks' DMEM is alist_buffer and mp3_buffer, not the RSP's own,
+ * and like it is there for the next task. */
+static void hle_state(RdpEmitState* st)
+{
+    struct alist_audio_t*  audio  = &g_hle.alist_audio;
+    struct alist_naudio_t* naudio = &g_hle.alist_naudio;
+    struct alist_nead_t*   nead   = &g_hle.alist_nead;
+
+    /* (words of this host, as DMEM's are) */
+    ST_WORDS(st, g_hle.alist_buffer);
+    ST_WORDS(st, g_hle.mp3_buffer);
+
+    ST_WORDS(st, audio->segments);
+    ST_HALVES(st, audio->in);
+    ST_HALVES(st, audio->out);
+    ST_HALVES(st, audio->count);
+    ST_HALVES(st, audio->dry_right);
+    ST_HALVES(st, audio->wet_left);
+    ST_HALVES(st, audio->wet_right);
+    ST_HALVES(st, audio->dry);
+    ST_HALVES(st, audio->wet);
+    ST_HALVES(st, audio->vol);
+    ST_HALVES(st, audio->target);
+    ST_WORDS(st, audio->rate);
+    ST_WORDS(st, audio->loop);
+    ST_HALVES(st, audio->table);
+
+    ST_HALVES(st, naudio->filter_spill);
+    ST_BYTES(st, naudio->state_scratch);
+    ST_HALVES(st, naudio->dry);
+    ST_HALVES(st, naudio->wet);
+    ST_HALVES(st, naudio->vol);
+    ST_HALVES(st, naudio->target);
+    ST_WORDS(st, naudio->rate);
+    ST_WORDS(st, naudio->loop);
+    ST_HALVES(st, naudio->table);
+
+    ST_HALVES(st, nead->in);
+    ST_HALVES(st, nead->out);
+    ST_HALVES(st, nead->count);
+    ST_HALVES(st, nead->env_values);
+    ST_HALVES(st, nead->env_steps);
+    ST_WORDS(st, nead->loop);
+    ST_HALVES(st, nead->table);
+    ST_HALVES(st, nead->filter_count);
+    ST_HALVES(st, nead->filter_table);
+
+    alist_state(st);
+    alist_nead_state(st);
+    hle_tasks_state(st);
+}
+
+size_t hleSaveState(unsigned char* state, size_t size)
+{
+    RdpEmitState st;
+    size_t used;
+    st.at   = state;
+    st.end  = state + size;
+    st.load = 0;
+    hle_state(&st);
+    used = (size_t)(st.at - state);
+    return used + rdp_emit_hle_save(state + used, size - used);
+}
+
+void hleLoadState(const unsigned char* state, size_t size)
+{
+    RdpEmitState st;
+    if (state == NULL)
+    {
+        hle_tasks_drop();
+        rdp_emit_hle_drop();
+        return;
+    }
+    st.at   = (unsigned char*)state;    /* (only read from) */
+    st.end  = st.at + size;
+    st.load = 1;
+    hle_state(&st);
+    rdp_emit_hle_load(st.at, (size_t)(st.end - st.at));
 }

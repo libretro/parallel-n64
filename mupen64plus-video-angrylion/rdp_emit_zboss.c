@@ -30,6 +30,7 @@
 #include <math.h>
 #include "rdp_emit_zboss.h"
 #include "rdp_emit_rsp.h"
+#include "rdp_emit_state.h"
 
 /* in-word byte order (see rdp_emit_frontend.c) */
 #ifdef MSB_FIRST
@@ -1076,12 +1077,6 @@ int zboss_run(unsigned char *rdram, unsigned int rdram_size,
          * IMEM 0x894 compares the object's three list pointers against
          * it), so the real cache starts cold each task and the first
          * object's lists are always re-run. */
-        static int session_init;
-        if (!session_init)
-        {
-            memset(&zb, 0, sizeof(zb));
-            session_init = 1;
-        }
         zb.rdpcmds[0] = 0;
         zb.rdpcmds[1] = 0;
         zb.rdpcmds[2] = 0;
@@ -1260,4 +1255,20 @@ int zboss_run(unsigned char *rdram, unsigned int rdram_size,
         }
     }
     return -1;
+}
+
+void zboss_drop(void)
+{
+    zb.active = 0;
+}
+
+void rdp_emit_state_zboss(RdpEmitState *st)
+{
+    ST_MEMBERS(st, &zb, ZbState, active, rdpcmds);
+    ST_HALVES(st, zb.audio_table);
+    ST_WORDS(st, zb.tri_tile);
+    ST_WORDS(st, zb.tri_level);
+    ST_LIMIT(st, zb.pci, 1);
+    ST_LIMIT(st, zb.tri_tile, 7);
+    ST_LIMIT(st, zb.tri_level, 7);
 }
