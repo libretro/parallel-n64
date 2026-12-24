@@ -25,7 +25,6 @@ struct clock_libretro
 
 extern struct clock_libretro g_clock_libretro;
 extern const struct clock_backend_interface g_iclock_libretro;
-extern const struct clock_backend_interface g_ilibretro_clock;
 
 bool clock_libretro_query(retro_environment_t cb);
 bool clock_libretro_start(struct clock_libretro* clock);

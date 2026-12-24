@@ -119,22 +119,3 @@ const struct clock_backend_interface g_iclock_libretro =
     clock_libretro_get_time,
     clock_libretro_local_time
 };
-
-static int64_t libretro_clock_get_time(void* clock)
-{
-    (void)clock;
-    return time(NULL);
-}
-
-static const struct tm* libretro_clock_local_time(void* clock, int64_t sec)
-{
-    time_t t = (time_t)sec;
-    (void)clock;
-    return localtime(&t);
-}
-
-const struct clock_backend_interface g_ilibretro_clock =
-{
-    libretro_clock_get_time,
-    libretro_clock_local_time
-};
