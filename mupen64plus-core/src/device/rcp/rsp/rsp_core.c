@@ -517,7 +517,10 @@ void do_SP_Task(struct rsp_core* sp)
 #endif
         sp->regs2[SP_PC_REG] |= save_pc;
 
-        sp_delay_time = 4000;
+        /* An unfinished slice is only a pause, not a whole task: F-Zero X
+         * Expansion Kit's sound pauses some 200 times a field. */
+        sp_delay_time = (sp->regs[SP_STATUS_REG] & (SP_STATUS_HALT | SP_STATUS_BROKE))
+                      ? 4000 : 1000;
     }
     else
     {
