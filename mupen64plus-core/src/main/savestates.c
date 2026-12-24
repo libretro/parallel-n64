@@ -62,27 +62,29 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const uint32_t savestate_latest_version = 0x0001000a;  /* 1.10 */
+static const uint32_t savestate_latest_version = 0x0001000b;  /* 1.11 */
 
 enum {
    SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
-   SAVESTATE_CLOCK_SIZE = 20
+   SAVESTATE_CLOCK_SIZE = 20,
+   SAVESTATE_DD_SIZE = 4 * DD_ASIC_REGS_COUNT + 0x100 + 11
 };
 
 static size_t savestates_m64p_payload_size(void)
 {
    /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
-    * noise phase, COP0/COP2 latches and calendar. */
+    * noise phase, COP0/COP2 latches, calendar and 64DD drive. */
    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
+      + SAVESTATE_DD_SIZE
       + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
       + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
 }
 
 size_t savestates_m64p_buffer_size(void)
 {
-   /* Keep the frontend size: the calendar fits in the 1 KiB margin.
+   /* Keep the frontend size: the calendar and drive fit in the 1 KiB margin.
     * Aleck64 reserves 16 bytes for the one-byte mahjong row. */
-   return savestates_m64p_payload_size() + (1024 - SAVESTATE_CLOCK_SIZE)
+   return savestates_m64p_payload_size() + (1024 - SAVESTATE_CLOCK_SIZE - SAVESTATE_DD_SIZE)
       + (g_aleck64_enabled ? 15 : 0);
 }
 
@@ -249,7 +251,8 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    if (version < 0x00010000 || version > savestate_latest_version)
       return 0;
 
-   if (version >= 0x0001000a && size < savestates_m64p_payload_size())
+   if (version >= 0x0001000a && size < savestates_m64p_payload_size()
+         - (version < 0x0001000b ? SAVESTATE_DD_SIZE : 0))
       return 0;
 
    /* Identity check.  New states carry the "M64H"-prefixed header
@@ -653,6 +656,20 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
          clock_libretro_restore(&g_clock_libretro, saved_calendar_sec, utc_offset, phase);
    }
 
+   /* 64DD drive (since 1.11); its events are in the queue. Older states
+    * keep the drive as it is. */
+   if (version >= 0x0001000b) {
+      struct dd_controller* dd = &g_dev.dd;
+      COPYARRAY(dd->regs, curr, uint32_t, DD_ASIC_REGS_COUNT);
+      COPYARRAY(dd->ds_buf, curr, uint8_t, sizeof(dd->ds_buf));
+      dd->disk_type     = GETDATA(curr, uint8_t);
+      dd->timer_standby = GETDATA(curr, int16_t);
+      dd->timer_sleep   = GETDATA(curr, int16_t);
+      dd->bm_write      = GETDATA(curr, uint8_t);
+      dd->bm_reset_held = GETDATA(curr, uint8_t);
+      dd->bm_zone       = GETDATA(curr, uint32_t);
+   }
+
    if (version >= 0x00010001
          && (g_clock_libretro.active ? saved_calendar_active : RollbackRtcOnLoadState))
       g_dev.cart.af_rtc.control = saved_af_rtc_control;
@@ -1047,6 +1064,20 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    PUTDATA(curr, int64_t, g_clock_libretro.sec);
    PUTDATA(curr, int32_t, g_clock_libretro.utc_offset);
    PUTDATA(curr, uint32_t, g_clock_libretro.phase);
+
+   /* 64DD drive (since 1.11), zeros where there is none. The C2 buffer only
+    * ever holds zeros, and nothing writes the sequencer's RAM. */
+   {
+      const struct dd_controller* dd = &g_dev.dd;
+      PUTARRAY(dd->regs, curr, uint32_t, DD_ASIC_REGS_COUNT);
+      PUTARRAY(dd->ds_buf, curr, uint8_t, sizeof(dd->ds_buf));
+      PUTDATA(curr, uint8_t, dd->disk_type);
+      PUTDATA(curr, int16_t, dd->timer_standby);
+      PUTDATA(curr, int16_t, dd->timer_sleep);
+      PUTDATA(curr, uint8_t, dd->bm_write);
+      PUTDATA(curr, uint8_t, dd->bm_reset_held);
+      PUTDATA(curr, uint32_t, dd->bm_zone);
+   }
 
    /* Deliver callback to indicate completion
     * of state saving operation */

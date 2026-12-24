@@ -48,7 +48,7 @@ jobs:
       - name: Cartridge and disk reloads with each CPU core
         run: |
           for cpu in pure_interpreter cached_interpreter dynamic_recompiler dynamic_recompiler_ari64; do
-            for case in cart disk combo failure state save mame deinit; do
+            for case in cart disk combo failure state save mame disk_state deinit; do
               python3 tools/ci/content_reload.py --core ./parallel_n64_libretro.so --cpu "$cpu" "$case" || exit 1
             done
           done

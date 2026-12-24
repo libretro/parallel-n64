@@ -71,6 +71,7 @@ def disk_image():
 
 DISK_BLOCK = 232 * 85  # A block of the outermost zone.
 DISK_LOAD = 0x10000    # Where the IPL loads the boot blocks.
+DISK_RAM = 0x1da240    # The RAM area of a type 5 disk, its last bytes.
 DISK_PROGRAM = (
     # Read a counter off the first sector of the RAM area, step it, write it.
     0x3c10a000,             # lui s0, 0xa000 (uncached RDRAM)
@@ -250,7 +251,7 @@ def run(core_path, directory, case, cpu):
         core.retro_unload_game()
         return result
 
-    if case in ("save", "mame"):
+    if case in ("save", "mame", "disk_state"):
         (directory / "64DD_IPL.bin").unlink()  # The built-in one boots these.
 
     cart = game(b"first.z64", boot_image(0x1234))
@@ -373,6 +374,28 @@ def run(core_path, directory, case, cpu):
         for count in range(2):
             result = session(image)
             assert result == (1, count, 0xc3000000), f"MAME disk: {result}"
+    elif case == "disk_state":
+        # Saved on each frame the drive is at work, finished in new sessions:
+        # the last sector is written whenever the state was made.
+        image = counter_disk(1)
+        save = directory / disk_save_name(image)
+        states = []
+        load(game(b"counter.ndd", image))
+        while not play(1):
+            states.append(C.create_string_buffer(core.retro_serialize_size()))
+            assert len(states) < 120 and core.retro_serialize(states[-1], len(states[-1]))
+        core.retro_unload_game()
+        for frame, state in enumerate(states):
+            save.unlink(missing_ok=True)
+            load(game(b"counter.ndd", image))
+            core.retro_run()
+            assert core.retro_unserialize(state, len(state))
+            result = play()
+            core.retro_unload_game()
+            assert result == (1, 0, 0), f"from the state of frame {frame}: {result}"
+            assert save.exists(), f"nothing written from the state of frame {frame}"
+            last = struct.unpack_from(">I", save.read_bytes(), -DISK_RAM + 84 * 112)
+            assert last == (1,), f"write not finished from the state of frame {frame}"
     elif case == "deinit":
         load(cart)
         boot(0x1234)
@@ -405,7 +428,7 @@ def main():
     parser.add_argument("--core", type=Path, required=True)
     parser.add_argument("--cpu", default="cached_interpreter")
     parser.add_argument("case", choices=("cart", "disk", "combo", "failure", "state", "save",
-                                         "mame", "deinit"))
+                                         "mame", "disk_state", "deinit"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="parallel-n64-reload-") as temp:
         directory = Path(temp)
