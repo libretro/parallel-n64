@@ -192,13 +192,6 @@ int r_cbutton, l_cbutton, d_cbutton, u_cbutton;
 char* retro_transferpak_rom_path = NULL;
 char* retro_transferpak_ram_path = NULL;
 
-/* fork 64DD: a fresh disk image is an empty (zeroed) buffer; the IPL writes
- * its own structure on first use. next has no format_disk, so define it here. */
-uint8_t* g_dd_disk;
-void format_disk(uint8_t* disk)
-{
-   if (disk) memset(disk, 0, 0x0435B0C0);
-}
 uint32_t IgnoreTLBExceptions = 0;
 
 /* Implemented in mupen64plus-core/src/plugin/audio_libretro/
@@ -217,8 +210,13 @@ struct retro_rumble_interface rumble;
 #define SUBSYSTEM_CART_DISK 0x0101
 #define SUBSYSTEM_TRANSFER_PAK 0x0102
 
+/* a subsystem's saves are only kept for the slots that declare them */
+static const struct retro_subsystem_memory_info n64_cart_memory[] = {
+   { "srm", RETRO_MEMORY_SAVE_RAM }
+};
+
 static const struct retro_subsystem_rom_info n64_cart_disk[] = {
-   { "Cartridge", "n64|z64|v64|bin", false, false, false, NULL, 0 },
+   { "Cartridge", "n64|z64|v64|bin", false, false, false, n64_cart_memory, 1 },
    { "Disk",      "ndd|bin",         false, false, false, NULL, 0 },
    { NULL }
 };
@@ -227,7 +225,7 @@ static const struct retro_subsystem_rom_info n64_cart_disk[] = {
 static const struct retro_subsystem_rom_info n64_transfer_pak[] = {
    { "Game Boy Save", "sav|srm",         true,  false, false, NULL, 0 },
    { "Game Boy ROM",  "gb|gbc",          true,  false, true,  NULL, 0 },
-   { "Cartridge",     "n64|z64|v64|bin", false, false, true,  NULL, 0 },
+   { "Cartridge",     "n64|z64|v64|bin", false, false, true,  n64_cart_memory, 1 },
    { NULL }
 };
 
@@ -1132,9 +1130,6 @@ static bool emu_step_load_data()
       loaded = true;
       if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir)
          goto load_fail;
-
-      /* connect saved_memory.disk to disk */
-      g_dd_disk = saved_memory.disk;
 
       /* The current core reads the DD disk and IPL by *filename*
        * (open_disk() for MD5/settings and load_dd_disk() for the drive both
@@ -4126,7 +4121,6 @@ static void format_saved_memory(void)
                        DEFAULT_MEMPAK_VERSION);
       }
    }
-   format_disk(saved_memory.disk);
 }
 
 /* Reads the content at 'path' into one malloc'd buffer: a zip or 7z is
@@ -4892,10 +4886,7 @@ size_t retro_get_memory_size(unsigned type)
       if (type != RETRO_MEMORY_SAVE_RAM)
             return 0;
 
-      if (g_dd_disk)
-            return sizeof(saved_memory);
-
-      return sizeof(saved_memory)-sizeof(saved_memory.disk);
+      return sizeof(saved_memory);
    }
 
    return 0;

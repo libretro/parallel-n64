@@ -1278,7 +1278,7 @@ clean: clean-tools
 
 clean-tools:
 	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
-		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
+		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
 # linked against the core's own angrylion objects: `make tools` after a
@@ -1530,6 +1530,14 @@ check-dd-ipl: $(TARGET) lrhost$(EXE_EXT) dd_ipl_hle_test$(EXE_EXT)
 		parallel-n64-cpucore=pure_interpreter > /dev/null ); \
 	./dd_ipl_hle_test$(EXE_EXT) check $(DD_IPL_CHECK_DIR)/ram_us.bin us; \
 	rm -rf $(DD_IPL_CHECK_DIR)
+
+# The cartridge's save is kept when it is loaded with a disk or a Transfer
+# Pak game. Needs the core built first.
+subsystem_save_test$(EXE_EXT): tools/subsystem_save_test.c
+	$(CC) $(CHECK_CFLAGS) -I$(LIBRETRO_COMM_DIR)/include $< -o $@ $(if $(EXE_EXT),,-ldl)
+
+check-subsystem-save: $(TARGET) subsystem_save_test$(EXE_EXT)
+	./subsystem_save_test$(EXE_EXT) ./$(TARGET)
 
 # A straight-line block longer than ari64's instruction buffer, booted
 # through the core with each CPU core. Built with SANITIZER=address,undefined
@@ -2897,7 +2905,7 @@ CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done
 
-.PHONY: clean clean-tools tools check-angrylion check-core check-dynarec-block check-savestate-latch check-savestate-code check-cpu-fallback
+.PHONY: clean clean-tools tools check-angrylion check-core check-dynarec-block check-savestate-latch check-savestate-code check-cpu-fallback check-subsystem-save
 -include $(OBJECTS:.o=.d)
 
 # A header named by an existing .d file but since deleted is not an error:
