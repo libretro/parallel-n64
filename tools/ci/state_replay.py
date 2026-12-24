@@ -4,7 +4,9 @@
 One synthetic cartridge has the RDP fill two more rows every field or so and
 only sometimes ends its commands with SYNC_FULL. What it asked for must be
 in RDRAM when a frame ends. Another starts an RSP task that keeps totals in
-its registers and pauses whenever it has polled SP_STATUS for long enough.
+its registers and pauses whenever it has polled SP_STATUS for long enough. A
+third reads through TLB entries that overlap, where the one written last
+counts, and writes one of them again every time.
 After a load, in the same session or in one that has just begun, each
 frame's state must be the bytes it was before, and the task must go on from
 the same registers on another RSP plugin.
@@ -103,6 +105,55 @@ TASK = (
 )
 
 
+def mtc0(rt, rd):
+    return 0x40800000 | rt << 16 | rd << 11
+
+
+def entry_lo(physical, valid=True):
+    return physical >> 12 << 6 | (0x1f if valid else 1)
+
+
+def tlb_write(index, virtual, even, odd):
+    words = []
+    for value, register in ((virtual, 10), (even, 2), (odd, 3), (index, 0), (0, 5)):
+        words += [0x3c090000 | value >> 16, 0x35290000 | value & 0xffff,
+                  mtc0(9, register)]        # li t1, value; mtc0 t1, register
+    return words + [0x42000002, 0, 0]       # tlbwi
+
+
+READ, NONE = 0x320000, entry_lo(0, False)
+PAGES = {0x310000: 0x100000, 0x312000: 0x1000, 0x314000: 0x10, 0x316000: 1}
+MAPPED = (
+    tlb_write(31, 0xffffe000, NONE, entry_lo(0x316000))  # the last page
+    + tlb_write(5, 0x00400000, entry_lo(0x310000), NONE)
+    + tlb_write(3, 0x00800000, entry_lo(0x316000), NONE)
+    + [
+        0x3c08a032,                 # lui   t0, 0xa032
+        0x24100000, 0x24110000,     # li    s0, 0; li s1, 0
+        # again:
+        0x26100001,                 # addiu s0, s0, 1
+        # (what the last round, or entry 5, mapped)
+        0x3c0e0040, 0x8dcf0000,     # lw    t7, 0x00400000
+        0x022f8821,                 # addu  s1, s1, t7
+        0x3c0e0080, 0x8dcf0000,     # lw    t7, 0x00800000
+        0x022f8821,                 # addu  s1, s1, t7
+        *tlb_write(2, 0x00400000, entry_lo(0x312000), NONE)[:-3],
+        0x320c0001, 0x000c61c0,     # andi  t4, s0, 1; sll t4, t4, 7
+        0x3c0d0000 | entry_lo(0x312000) >> 16,
+        0x35ad0000 | entry_lo(0x312000) & 0xffff,
+        0x01ac6821, mtc0(13, 2),    # addu  t5, t5, t4; mtc0 t5, EntryLo0
+        0x42000002, 0, 0,           # tlbwi: 0x312000 or 0x314000
+        0xad100000, 0xad110004,     # sw    s0, 0(t0); sw s1, 4(t0)
+        0x3c0b000f, 0x356b4241,     # li    t3, counts to wait
+        0x400a4800,                 # mfc0  t2, Count
+        0x014b5021,                 # addu  t2, t2, t3
+        0x400b4800,                 # mfc0  t3, Count
+        0x016a6023,                 # subu  t4, t3, t2
+        0x0580fffd, 0,              # bltz  t4, back to mfc0
+    ])
+MAPPED += [0x10000000 | -(len(MAPPED) + 1 - MAPPED.index(0x26100001)) & 0xffff, 0]
+
+
 class Session:
     def __init__(self, core, image):
         self.core = core.core
@@ -191,6 +242,39 @@ def rsp_task(core, kind):
     print(f"tasks of type {kind} go on with any plugin: passed")
 
 
+def replay_cartridge(core, name, image, before, warm_up=2):
+    """Save after so many frames, and run on again from there."""
+    session = Session(core, image)
+    session.run(before)
+    start = session.save()
+    want = []
+    for _ in range(FRAMES):
+        session.run()
+        want.append(session.save())
+    session.run(3)
+    session.load(start)
+    session.replay(f"{name}, the same session", want)
+    core.core.retro_unload_game()
+    session = Session(core, image)
+    session.run(warm_up)
+    session.load(start)
+    session.replay(f"{name}, a new session", want)
+    return session
+
+
+def mapped_reads(core):
+    steps = field(0x20d, False)
+    steps += [(0xa0000000 | page, value) for page, value in PAGES.items()]
+    session = replay_cartridge(core, "overlapping TLB entries",
+                               cartridge(steps + [6 * 811092, MAPPED], "E"), 20)
+    count, total = session.word(READ), session.word(READ + 4)
+    assert count > 10, count
+    odd = count // 2
+    assert total == (0x100000 + count + odd * 0x10
+                     + (count - 1 - odd) * 0x1000), (count, hex(total))
+    core.core.retro_unload_game()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--core", required=True)
@@ -225,6 +309,7 @@ def main():
         session.replay("a new session", want)
         core.core.retro_unload_game()
 
+        mapped_reads(core)
         for kind in (1, 2):
             rsp_task(core, kind)
         core.core.retro_deinit()

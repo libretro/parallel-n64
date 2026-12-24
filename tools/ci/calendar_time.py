@@ -38,14 +38,15 @@ def main():
         subprocess.run(command, cwd=root, check=True,
                        env=dict(env, LRHOST_CALENDAR="1", LRHOST_SAVE="saved", LRHOST_SAVE_AT="2"))
         state = bytearray((root / "saved").read_bytes())
-        # Non-Aleck64 layout: v1.6, mouse, Flash/noise, COP0/COP2, calendar
-        # (and the RSP's registers, in the same size).
-        calendar = 16789580 + 20 + 146 + 16
-        transfer = 16789580 - 32 - 4 * 50
+        # Non-Aleck64 layout: v1.6, mouse, Flash/noise, COP0/COP2, calendar,
+        # RSP registers.
+        start = 16789580 - (8 << 20) + 4 + 512 * 16  # 1.12: runs for the TLB's LUTs
+        calendar = start + 20 + 146 + 16
+        transfer = start - 32 - 4 * 50
         control = transfer - 36 + 5 * 4  # tm_year in the 1.1 block
         last = transfer + 42  # first MBC3 last_time
-        assert len(state) == calendar + 1024
-        assert struct.unpack_from(">I", state, 8)[0] == 0x1000b
+        assert len(state) == calendar + 20 + 710 + 0x10000
+        assert struct.unpack_from(">I", state, 8)[0] == 0x1000c
         assert struct.unpack_from("<IqiI", state, calendar)[:3] == (1, 946684800, 19800)
         # Year 2040, five seconds after the last MBC3 update.
         struct.pack_into("<IqiI", state, calendar, 1, 2208988800, -12600, 1470)

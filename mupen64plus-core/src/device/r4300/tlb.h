@@ -59,10 +59,31 @@ struct tlb
     uint32_t LUT_w[0x100000];
 };
 
+/* Consecutive pages of the LUTs whose translations go up by a page each;
+ * 0 where there is none. */
+struct tlb_run
+{
+    uint32_t page;
+    uint32_t count;
+    uint32_t read;
+    uint32_t write;
+};
+
+#define TLB_RUNS         512
+#define TLB_RUNS_REGULAR UINT32_C(0xffffffff)
+
 void poweron_tlb(struct tlb* tlb);
 
 void tlb_unmap(struct tlb* tlb, size_t entry);
 void tlb_map(struct tlb* tlb, size_t entry);
+
+/* The LUTs for a savestate: TLB_RUNS_REGULAR if they are what mapping the
+ * entries one after the other gives, else how many runs they are. Entries
+ * that overlap, or did, leave what depends on the order they came in. */
+uint32_t tlb_save_luts(const struct tlb* tlb, struct tlb_run runs[TLB_RUNS]);
+/* Replaces the entries, and makes the LUTs of them or of the runs. */
+void tlb_load_luts(struct tlb* tlb, const struct tlb_entry entries[32],
+      const struct tlb_run* runs, uint32_t count);
 
 uint32_t virtual_to_physical_address(struct r4300_core* r4300, uint32_t address, int w);
 
