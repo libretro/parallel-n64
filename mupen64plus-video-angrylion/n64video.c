@@ -1,5 +1,6 @@
 #include "n64video.h"
 #include "n64video_state.h"
+#include "rdp_saved_images.h"
 #include "common.h"
 #include "msg.h"
 #include "vdac.h"
@@ -239,41 +240,10 @@ static bool al_target_new;
  * - base, width, rows, size - kept regardless of resolves, so the video
  * interface can place a display origin relative to the image it lies
  * in. The pixel domain's layout is defined by where the RDP drew. */
-#define AL_IMG_MAX 16
-static struct { uint32_t addr, width, size, rows; } al_img[AL_IMG_MAX];
-static uint32_t al_img_n;
-static void al_note_image(uint32_t addr, uint32_t width, uint32_t rows, uint32_t size)
-{
-    uint32_t i, lo = addr, hi = addr + PIXELS_TO_BYTES(width * rows, size);
-    for (i = 0; i < al_img_n; i++)
-        if (al_img[i].addr == addr && al_img[i].width == width && al_img[i].size == size)
-        { if (rows > al_img[i].rows) al_img[i].rows = rows; return; }
-    /* A new image over memory an older one covered: the older one is gone -
-     * the game has reused its memory - and must stop answering for those
-     * addresses. Junk Runner 64 shows libdragon's 640x480 logo and then
-     * renders into three 320x240 buffers inside the same memory; one of
-     * them was still looked up as row N, column M of the 640-wide image,
-     * and every third frame came out shifted sideways by half a screen. */
-    for (i = 0; i < al_img_n; )
-    {
-        uint32_t olo = al_img[i].addr;
-        uint32_t ohi = olo + PIXELS_TO_BYTES(al_img[i].width * al_img[i].rows, al_img[i].size);
-        if (olo < hi && lo < ohi)
-        {
-            memmove(&al_img[i], &al_img[i + 1], (al_img_n - i - 1) * sizeof(al_img[0]));
-            al_img_n--;
-        }
-        else
-            i++;
-    }
-    if (al_img_n == AL_IMG_MAX) { memmove(&al_img[0], &al_img[1], (AL_IMG_MAX - 1) * sizeof(al_img[0])); al_img_n--; }
-    al_img[al_img_n].addr = addr; al_img[al_img_n].width = width; al_img[al_img_n].rows = rows; al_img[al_img_n].size = size; al_img_n++;
-}
+static struct rdp_saved_images al_img;
 
 static void cmd_flush(void);
 static void al_resolve_all(void);
-static void rdp_hidden_note_target(void);
-static void rdp_hidden_reset(void);
 static bool rdp_saved_target(uint32_t* addr, uint32_t* width, uint32_t* rows, uint32_t* size);
 
 /* A draw has been taken in, drawn or not. Its image is noted here, by what
@@ -283,10 +253,8 @@ static void al_mark_dirty(void)
 {
     uint32_t addr, width, rows, size, i;
     al_target_new = false;
-    rdp_hidden_note_target();
     if (!rdp_saved_target(&addr, &width, &rows, &size))
         return;
-    al_note_image(addr, width, rows, size);
     if (al_scale == 1)
         return;                 /* (it is in RDRAM, but a state names it) */
     for (i = 0; i < al_dirty_n; i++)
@@ -324,11 +292,12 @@ static void al_resolve_all(void)
 int n64video_drawn_image_for(uint32_t addr, uint32_t *base, uint32_t *width)
 {
     uint32_t i;
-    for (i = 0; i < al_img_n; i++)
+    for (i = 0; i < al_img.count; i++)
     {
-        uint32_t bytes = PIXELS_TO_BYTES(al_img[i].width * al_img[i].rows, al_img[i].size);
-        if (addr >= al_img[i].addr && addr < al_img[i].addr + bytes)
-        { *base = al_img[i].addr; *width = al_img[i].width; return 1; }
+        const uint32_t* image = al_img.image[i];
+        uint32_t bytes = rdp_image_bytes(image[1] * image[2], image[3]);
+        if (addr >= image[0] && addr < image[0] + bytes)
+        { *base = image[0]; *width = image[1]; return 1; }
     }
     return 0;
 }
@@ -654,7 +623,7 @@ void n64video_init(struct n64video_config* _config)
     config.upscale = al_scale;
 
     rdram_init();
-    rdp_hidden_reset();
+    memset(&al_img, 0, sizeof(al_img));
     vi_init();
     rdp_cmd_buf_pos = 0;
     cmd_init();
@@ -664,7 +633,6 @@ void n64video_init(struct n64video_config* _config)
     hz.sc_rows = 240;
     al_dirty_n = 0;
     al_target_new = true;
-    al_img_n = 0;
     rdp_pipeline_crashed = 0;
     memset(&onetimewarnings, 0, sizeof(onetimewarnings));
 

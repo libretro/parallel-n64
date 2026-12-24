@@ -274,17 +274,82 @@ static void test_state(void)
 
 	num_out = num_cmds = 0;
 	rdp_intake_replay_state(&in);
-	CHECK(num_cmds == 15 + 3, "replayed: each state command once, and the tiles");
-	for (i = 0; i < 15 && num_cmds == 18; i++)
+	CHECK(num_cmds == 15 + 4, "replayed: each state command once, and the tiles");
+	for (i = 0; i < 15 && num_cmds == 19; i++)
 		CHECK(out[2 * i] == order[i] << 24 && out[2 * i + 1] == 0x100 + order[i],
 				"the last of each, images first, the primitive depth last");
-	CHECK(num_cmds == 18 && out[30] == 0x35000000u && out[31] == ((3u << 24) | 0x35003u)
-			&& out[33] == ((6u << 24) | 0x35006u) && out[34] == 0x32000000u, "set tile by tile, then the tile sizes");
+	CHECK(num_cmds == 19 && out[30] == 0x35000000u && out[31] == ((3u << 24) | 0x35003u)
+			&& out[33] == ((6u << 24) | 0x35006u), "set tile by tile");
+	CHECK(num_cmds == 19 && out[34] == 0x32000000u && out[35] == 0 && out[36] == 0x32000000u
+			&& out[37] == ((3u << 24) | 0x32003u), "then the tile sizes, the loads' too");
 
 	rdp_intake_forget_state(&in);
 	num_out = num_cmds = 0;
 	rdp_intake_replay_state(&in);
 	CHECK(num_cmds == 0, "forgotten when asked");
+}
+
+static void test_saved(void)
+{
+	static struct rdp_saved_state saved, again;
+	static uint32_t replayed[MAX_OUT / 100];
+	unsigned i, at = 0x500000, first, count;
+
+	reset();
+	for (i = 0x2a; i < 0x40; i++)
+		if (i != 0x30 && i != 0x31 && i != 0x32 && i != 0x33 && i != 0x34 && i != 0x35 && i != 0x36)
+		{
+			put(at, i << 24 | 0x1234, 0x100 + i);
+			at += 8;
+		}
+	put(at, 0x35001122u, (3u << 24) | 0x35003u); at += 8;
+	put(at, 0x32000000u, (3u << 24) | 0x32003u); at += 8;
+	/* a load sets the size of its tile */
+	put(at, 0x34005007u, (3u << 24) | 0x7c004u); at += 8;
+	/* a draw, and the image it went to */
+	put(at, 0x3f10013fu, 0x100000u); at += 8;
+	put(at, 0x2d000000u, (320u * 4u) << 12 | 240u * 4u); at += 8;
+	put(at, 0x36000000u, 0); at += 8;
+	/* and the first half of a rectangle */
+	put(at, 0x24010203u, 0x04050607u); at += 8;
+	CHECK(rdp_intake_process(&in, 0x500000, at, 0, rdram, dmem), "read");
+	num_out = num_cmds = 0;
+	rdp_intake_replay_state(&in);
+	CHECK(num_out <= MAX_OUT / 100 && num_cmds == 15 + 2, "the state there is");
+	memcpy(replayed, out, num_out * 4);
+	count = num_out;
+	CHECK(out[num_out - 2] == 0x32005007u && out[num_out - 1] == ((3u << 24) | 0x7c004u), "the load's tile size in it");
+	CHECK(in.images.count == 1 && in.images.image[0][0] == 0x100000u && in.images.image[0][1] == 320
+			&& in.images.image[0][2] == 240 && in.images.image[0][3] == 2, "the image drawn to");
+	CHECK((in.images.drawn[0] >> 16 & 7) == 7 && !(in.images.drawn[0] >> 24 & 1), "and where that is");
+
+	rdp_intake_save(&in, &saved);
+	CHECK(saved.cmd_pos == 2 && saved.cmd[0] == 0x24010203u && saved.cmd[1] == 0x04050607u, "half a command saved");
+	reset();
+	num_out = num_cmds = 0;
+	rdp_intake_load(&in, &saved);
+	CHECK(num_out == count && memcmp(out, replayed, count * 4) == 0, "loaded: the same commands handed on");
+	rdp_intake_save(&in, &again);
+	CHECK(memcmp(&saved, &again, sizeof(saved)) == 0, "and saved the same again");
+	first = num_out;
+	put(0x600000, 0x08090a0bu, 0x0c0d0e0fu);
+	CHECK(rdp_intake_process(&in, 0x600000, 0x600008, 0, rdram, dmem), "the other half");
+	CHECK(num_out == first + 4 && out[first] == 0x24010203u && out[first + 3] == 0x0c0d0e0fu, "makes it whole");
+
+	/* whatever is in a state, no more than a command is kept, and only the
+	 * RDP's own opcodes are handed on */
+	for (i = 0; i < 1000; i++)
+	{
+		unsigned k;
+		static uint32_t seed = 1;
+		for (k = 0; k < sizeof(saved) / 4; k++)
+			((uint32_t *)&saved)[k] = (seed = seed * 1664525u + 1013904223u) >> (seed >> 27);
+		num_out = num_cmds = 0;
+		rdp_intake_load(&in, &saved);
+		CHECK(in.ptr >= 0 && in.ptr < 22 && num_cmds <= 31, "a state of any bytes");
+		for (k = 0; k < num_out; k += 2)
+			CHECK((out[k] >> 24) >= 0x2a && (out[k] >> 24) < 0x40, "state commands only");
+	}
 }
 
 int main(void)
@@ -296,6 +361,7 @@ int main(void)
 	test_in_place();
 	test_bounds();
 	test_state();
+	test_saved();
 	free(rdram);
 
 	if (failures)

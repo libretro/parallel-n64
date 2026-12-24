@@ -23,6 +23,7 @@
 
 #include <string.h>
 #include "rdp_intake.h"
+#include "../mupen64plus-video-angrylion/rdp_saved_images.h"
 
 #define DP_STATUS_XBUS_DMA 0x01u
 #define SYNC_FULL 0x29u
@@ -43,6 +44,7 @@ void rdp_intake_init(rdp_intake_t *in, const rdp_intake_callbacks_t *cb)
 {
 	memset(in, 0, sizeof(*in));
 	in->cb = *cb;
+	in->target_new = true;
 }
 
 void rdp_intake_forget_state(rdp_intake_t *in)
@@ -76,6 +78,21 @@ static void keep_state(rdp_intake_t *in, unsigned op, const uint32_t *w)
 		in->state_words[op][0] = w[0];
 		in->state_words[op][1] = w[1];
 		in->state_valid[op] = true;
+		if (op == 0x3f || op == 0x3e || op == 0x2d)
+			in->target_new = true;
+	}
+	else if (op == 0x30 || op == 0x33 || op == 0x34)
+	{
+		/* a load sets its tile's size as well */
+		const unsigned tile = (w[1] >> 24) & 7;
+		in->tile_state_words[1][tile][0] = (w[0] & 0xffffffu) | 0x32000000u;
+		in->tile_state_words[1][tile][1] = w[1];
+		in->tile_state_valid[1][tile] = true;
+	}
+	else if (in->target_new && ((op >= 8 && op < 16) || op == 0x24 || op == 0x25 || op == 0x36))
+	{
+		in->target_new = false;
+		rdp_images_target(&in->images, in->state_words[0x3f], in->state_words[0x3e], in->state_words[0x2d]);
 	}
 }
 
@@ -209,4 +226,95 @@ void rdp_intake_replay_state(rdp_intake_t *in)
 		for (tile = 0; tile < 8; tile++)
 			if (in->tile_state_valid[set][tile])
 				in->cb.enqueue(in->cb.user, 2, in->tile_state_words[set][tile]);
+}
+
+/* Where the state command @op is among a saved state's, or -1 */
+static int saved_set(unsigned op)
+{
+	if (op >= 0x2a && op <= 0x2f)
+		return (int)op - 0x2a;
+	if (op >= 0x37 && op <= 0x3f)
+		return (int)op - 0x37 + 6;
+	return -1;
+}
+
+void rdp_intake_save(const rdp_intake_t *in, struct rdp_saved_state *out)
+{
+	const int left = (in->ptr - in->cur) * 2;
+	unsigned op, tile;
+
+	out->seen = out->seen_tiles = 0;
+	memset(out->sets, 0, sizeof(out->sets));
+	memset(out->tile, 0, sizeof(out->tile));
+	memset(out->tile_size, 0, sizeof(out->tile_size));
+	memset(out->cmd, 0, sizeof(out->cmd));
+	for (op = 0; op < 64; op++)
+	{
+		const int set = saved_set(op);
+		if (set < 0 || !in->state_valid[op])
+			continue;
+		out->seen |= 1u << set;
+		memcpy(out->sets[set], in->state_words[op], sizeof(out->sets[set]));
+	}
+	for (tile = 0; tile < 8; tile++)
+	{
+		if (in->tile_state_valid[0][tile])
+		{
+			out->seen_tiles |= 1u << tile;
+			memcpy(out->tile[tile], in->tile_state_words[0][tile], sizeof(out->tile[tile]));
+		}
+		if (in->tile_state_valid[1][tile])
+		{
+			out->seen_tiles |= 0x100u << tile;
+			memcpy(out->tile_size[tile], in->tile_state_words[1][tile], sizeof(out->tile_size[tile]));
+		}
+	}
+	/* (never a whole one: those have run) */
+	out->cmd_pos = 0;
+	if (left > 0 && left < RDP_STATE_CMD_WORDS)
+	{
+		out->cmd_pos = (uint32_t)left;
+		memcpy(out->cmd, &in->data[2 * in->cur], (size_t)left * 4);
+	}
+}
+
+void rdp_intake_load(rdp_intake_t *in, const struct rdp_saved_state *state)
+{
+	unsigned op, tile;
+
+	rdp_intake_forget_state(in);
+	in->cur = in->ptr = 0;
+	in->target_new = true;
+	for (op = 0; op < 64; op++)
+	{
+		const int set = saved_set(op);
+		if (set < 0 || !(state->seen & (1u << set)))
+			continue;
+		in->state_valid[op] = true;
+		in->state_words[op][0] = (state->sets[set][0] & 0xffffffu) | (uint32_t)op << 24;
+		in->state_words[op][1] = state->sets[set][1];
+	}
+	for (tile = 0; tile < 8; tile++)
+	{
+		if (state->seen_tiles & (1u << tile))
+		{
+			in->tile_state_valid[0][tile] = true;
+			in->tile_state_words[0][tile][0] = (state->tile[tile][0] & 0xffffffu) | 0x35000000u;
+			in->tile_state_words[0][tile][1] = (state->tile[tile][1] & 0xf8ffffffu) | (uint32_t)tile << 24;
+		}
+		if (state->seen_tiles & (0x100u << tile))
+		{
+			in->tile_state_valid[1][tile] = true;
+			in->tile_state_words[1][tile][0] = (state->tile_size[tile][0] & 0xffffffu) | 0x32000000u;
+			in->tile_state_words[1][tile][1] = (state->tile_size[tile][1] & 0xf8ffffffu) | (uint32_t)tile << 24;
+		}
+	}
+	rdp_intake_replay_state(in);
+	/* (64 bits at a time here) */
+	if (state->cmd_pos > 0 && (state->cmd_pos & 1) == 0
+			&& state->cmd_pos < 2u * command_words[(state->cmd[0] >> 24) & 63])
+	{
+		memcpy(in->data, state->cmd, state->cmd_pos * 4);
+		in->ptr = (int)(state->cmd_pos / 2);
+	}
 }

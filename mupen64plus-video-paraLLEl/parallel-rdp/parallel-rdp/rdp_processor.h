@@ -38,12 +38,14 @@
 #include "shader_bank.h"
 #include "command_ring.h"
 #include "rdp_dump_write.h"
+#include "fence.h"
 #include "rdp_renderer.h"
 #include "rdp_commands.h"
 #include "rdp_timeline.h"
 #include "temporal_upscaler.h"
 #include "upscaler_pass.h"
 #include "video_interface.h"
+#include "../../../mupen64plus-video-angrylion/n64video_state.h"
 
 RETRO_BEGIN_DECLS
 
@@ -118,6 +120,12 @@ typedef struct rdp_processor
 	rdp_timeline_t timeline;
 	uint64_t timeline_value;
 
+	/* a savestate's TMEM and hidden RDRAM on their way, made by the first
+	 * one: from the GPU, and to it with the fence of the last time */
+	granite_buffer_t *readback;
+	granite_buffer_t *upload;
+	granite_fence_t *upload_fence;
+
 	rdp_dump_writer_t *dump_writer;
 	bool dump_in_command_list;
 } rdp_processor_t;
@@ -163,6 +171,18 @@ granite_image_t *rdp_processor_scanout(rdp_processor_t *p, const rdp_vi_scanout_
 /* After a scanout with the upscaler: its targets, with references for
  * the caller */
 void rdp_processor_upscaler_frame(rdp_processor_t *p, rdp_upscaler_targets_t *frame);
+
+/* TMEM, and hidden RDRAM packed as a savestate has it (n64video_state.h),
+ * where @images says something was drawn; the rest of @packed is cleared.
+ * What was queued before is finished: one submission that is waited for.
+ * False, and nothing written, when it cannot be read. */
+bool rdp_processor_save_memory(rdp_processor_t *p, uint32_t tmem[0x1000 / 4], uint8_t *packed,
+		const struct rdp_saved_images *images);
+/* The other way (@tmem or @packed NULL: that is left, or cleared), for the
+ * commands queued from here on. @before: where something was drawn that is
+ * replaced. */
+bool rdp_processor_load_memory(rdp_processor_t *p, const uint32_t *tmem, const uint8_t *packed,
+		const struct rdp_saved_images *images, const struct rdp_saved_images *before);
 
 void *rdp_processor_begin_read_rdram(rdp_processor_t *p);
 void *rdp_processor_begin_read_hidden_rdram(rdp_processor_t *p);

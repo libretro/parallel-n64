@@ -292,6 +292,31 @@ unsigned rdp_processor_scaling_factor(const rdp_processor_t *p) { (void)p; retur
 bool rdp_processor_super_sampled_readback(const rdp_processor_t *p) { (void)p; return false; }
 void rdp_processor_set_quirks(rdp_processor_t *p, uint32_t q) { (void)p; last_quirks = q; }
 void rdp_processor_idle(rdp_processor_t *p) { (void)p; idles++; }
+/* the GPU's TMEM: a word of it, and where hidden RDRAM is not full */
+static uint32_t tmem_word;
+static uint8_t hidden_byte;
+static unsigned memory_saves, memory_loads;
+bool rdp_processor_save_memory(rdp_processor_t *p, uint32_t tmem[0x1000 / 4], uint8_t *packed,
+		const struct rdp_saved_images *images)
+{
+	(void)p; (void)images;
+	memset(tmem, 0, 0x1000);
+	memset(packed, 0, RDP_HIDDEN_SIZE);
+	tmem[5] = tmem_word;
+	packed[0x20000] = hidden_byte;
+	memory_saves++;
+	return true;
+}
+bool rdp_processor_load_memory(rdp_processor_t *p, const uint32_t *tmem, const uint8_t *packed,
+		const struct rdp_saved_images *images, const struct rdp_saved_images *before)
+{
+	(void)p; (void)images; (void)before;
+	if (tmem)
+		tmem_word = tmem[5];
+	hidden_byte = packed ? packed[0x20000] : 0;
+	memory_loads++;
+	return true;
+}
 void rdp_processor_begin_frame_context(rdp_processor_t *p) { (void)p; }
 void rdp_processor_wait_pipelines_ahead_for_test(rdp_processor_t *p) { (void)p; }
 void rdp_processor_build_pipelines_ahead(rdp_processor_t *p, const pipeline_record_t *r, size_t n, bool up)
@@ -565,8 +590,73 @@ int main(void)
 	upscaler_wants = false;
 	for (i = 0; i < 3; i++)
 		frame();
-	CHECK(!parallel_upscaler_active() && processor_factor_given == 1 && idles >= 1 && live_images == 2 + 0,
-			"turned off: made anew at the option's factor, the last idled first, the inputs let go");
+	CHECK(!parallel_upscaler_active() && processor_factor_given == 1 && memory_saves == 1 && memory_loads == 1
+			&& live_images == 2 + 0,
+			"turned off: made anew at the option's factor with the last one's memory, the inputs let go");
+
+	/* savestates */
+	{
+		static struct rdp_saved_state rdp;
+		static struct rdp_saved_images images;
+		static uint8_t hidden[RDP_HIDDEN_SIZE];
+		GFX_INFO info;
+		memset(&info, 0, sizeof(info));
+		CHECK(!parallel_state_used(), "not asked before it is the graphics plugin");
+		parallelInitiateGFX(info);
+		CHECK(parallel_state_used(), "and from then on");
+		tmem_word = 0x1234;
+		hidden_byte = 0x56;
+		before = enqueued;
+		{
+			uint32_t w[2];
+			w[0] = 0x3b000000u; w[1] = 0xabcdef01u;
+			memcpy(rdram + 0x1000, w, sizeof(w));
+			*gfx_info.DPC_CURRENT_REG = 0x1000;
+			*gfx_info.DPC_END_REG = 0x1008;
+			parallelProcessRDPList();
+		}
+		CHECK(enqueued == before + 1, "a command");
+		before = idles;
+		parallel_state_finish();
+		parallel_state_finish();
+		CHECK(idles == before + 1, "waited for once, before RDRAM is read");
+		parallel_state_save(&rdp, hidden, &images);
+		CHECK(rdp.there == 1 && rdp.tmem[5] == 0x1234 && hidden[0x20000] == 0x56 && (rdp.seen & (1u << 10))
+				&& rdp.sets[10][1] == 0xabcdef01u, "saved: the memory and the registers");
+		tmem_word = 0;
+		hidden_byte = 0;
+		before = enqueued;
+		parallel_state_load(&rdp, hidden, &images);
+		CHECK(tmem_word == 0x1234 && hidden_byte == 0x56 && enqueued > before, "and loaded");
+		parallel_state_load(NULL, NULL, NULL);
+		CHECK(tmem_word == 0x1234 && hidden_byte == 0, "from an older state only what it has");
+
+		/* the frontend sets its video driver up again */
+		hidden_byte = 0x65;
+		parallel_deinit();
+		tmem_word = 0;
+		hidden_byte = 0;
+		memset(&rdp, 0, sizeof(rdp));
+		parallel_state_save(&rdp, hidden, &images);
+		CHECK(rdp.there == 1 && rdp.tmem[5] == 0x1234 && hidden[0x20000] == 0x65, "saved while there is no device");
+		CHECK(parallel_create_device(&fc, VK_NULL_HANDLE, gpu, VK_NULL_HANDLE, get_proc, NULL, 0, NULL, 0, NULL)
+				&& parallel_init(&vulkan), "a new device");
+		CHECK(tmem_word == 0x1234 && hidden_byte == 0x65, "goes on from the RDP there was");
+		rdp.tmem[5] = 0x4321;
+		parallel_deinit();
+		parallel_state_load(&rdp, hidden, &images);
+		CHECK(parallel_create_device(&fc, VK_NULL_HANDLE, gpu, VK_NULL_HANDLE, get_proc, NULL, 0, NULL, 0, NULL)
+				&& parallel_init(&vulkan) && tmem_word == 0x4321, "or from the state loaded in between");
+
+		/* other content does not */
+		parallelRomClosed();
+		CHECK(!parallel_state_used(), "the ROM closed");
+		parallel_deinit();
+		before = memory_loads;
+		CHECK(parallel_create_device(&fc, VK_NULL_HANDLE, gpu, VK_NULL_HANDLE, get_proc, NULL, 0, NULL, 0, NULL)
+				&& parallel_init(&vulkan) && memory_loads == before, "and nothing of it in what comes next");
+		files_saved = devices_freed = 0;
+	}
 
 	/* close */
 	parallel_deinit();

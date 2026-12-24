@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include <boolean.h>
+
 /* The RDP in a savestate: its registers, as the commands that set them, a
  * command of which only a part has come, and texture memory. And which
  * field the VI is at, as it is worked out from one picture to the next. When this has
@@ -65,6 +67,16 @@ void n64video_hidden_written(uint32_t byte_addr);
 /* the RDP as at power-on, for new content */
 void n64video_state_reset(void);
 void n64video_state_unused(void);       /* another renderer is the RDP */
+
+/* The same of ParaLLEl-RDP (mupen64plus-video-paraLLEl/parallel.c), when it
+ * is the renderer of what runs. Before RDRAM is read or replaced, the GPU
+ * has to be done with it. */
+bool parallel_state_used(void);
+void parallel_state_finish(void);
+void parallel_state_save(struct rdp_saved_state* rdp, uint8_t* packed, struct rdp_saved_images* images);
+/* (all NULL for a state that has none of it) */
+void parallel_state_load(const struct rdp_saved_state* rdp, const uint8_t* packed,
+                         const struct rdp_saved_images* images);
 
 #ifdef __cplusplus
 }

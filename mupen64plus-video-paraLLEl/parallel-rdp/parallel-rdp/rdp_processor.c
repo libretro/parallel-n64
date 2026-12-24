@@ -27,6 +27,7 @@
 #include "command_buffer.h"
 #include "fence.h"
 #include "logging.h"
+#include "../../../mupen64plus-video-angrylion/rdp_saved_images.h"
 
 /* An environment override: whether @name is set above 0, @fallback when
  * it is not set */
@@ -335,6 +336,14 @@ void rdp_processor_free(rdp_processor_t *p)
 	p->scanout_result = NULL;
 	rdp_vi_free(&p->vi);
 	rdp_renderer_free(&p->renderer);
+	if (p->upload_fence)
+		granite_fence_unref(p->upload_fence);
+	p->upload_fence = NULL;
+	if (p->readback)
+		granite_buffer_unref(p->readback);
+	if (p->upload)
+		granite_buffer_unref(p->upload);
+	p->readback = p->upload = NULL;
 	if (p->tmem)
 		granite_buffer_unref(p->tmem);
 	if (p->hidden_rdram)
@@ -706,4 +715,234 @@ void *rdp_processor_begin_read_hidden_rdram(rdp_processor_t *p)
 {
 	return granite_device_map_host_buffer(p->device, p->hidden_rdram, GRANITE_MEMORY_ACCESS_READ_BIT, 0,
 			p->hidden_rdram->info.size);
+}
+
+/* ---- a savestate's TMEM and hidden RDRAM ---- */
+#define TMEM_BYTES 0x1000u
+/* the words of a region, each an entry of a byte, or of two */
+#define REGION_WORDS (RDP_HIDDEN_BLOCKS * 64u)
+
+typedef struct memory_transfer
+{
+	rdp_processor_t *p;
+	uint32_t *tmem;
+	const uint32_t *tmem_in;
+	uint8_t *packed;
+	const uint8_t *packed_in;
+	const struct rdp_saved_images *images;
+	const struct rdp_saved_images *before;
+	bool ok;
+} memory_transfer_t;
+
+/* The staging buffer's: TMEM, then all of hidden RDRAM at its offsets */
+static granite_buffer_t *transfer_buffer(rdp_processor_t *p, granite_buffer_t **buffer, granite_buffer_domain_t domain)
+{
+	if (!*buffer)
+		*buffer = create_buffer(p->device, TMEM_BYTES + p->hidden_rdram->info.size,
+				VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, domain, 0);
+	return *buffer;
+}
+
+static void transfer_barrier(granite_command_buffer_t *cb, VkPipelineStageFlags src_stages, VkAccessFlags src_access,
+		VkPipelineStageFlags dst_stages, VkAccessFlags dst_access)
+{
+	VkMemoryBarrier barrier;
+	memset(&barrier, 0, sizeof(barrier));
+	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	barrier.srcAccessMask = src_access;
+	barrier.dstAccessMask = dst_access;
+	granite_cb_barrier(cb, src_stages, dst_stages, 1, &barrier, 0, NULL, 0, NULL);
+}
+
+/* The regions drawn in, of either, as copies between hidden RDRAM and the
+ * staging buffer: runs of them are one */
+static unsigned region_copies(const rdp_processor_t *p, const struct rdp_saved_images *a,
+		const struct rdp_saved_images *b, bool to_gpu, VkBufferCopy *copies)
+{
+	const VkDeviceSize size = REGION_WORDS * (p->no_storage_8bit ? 2u : 1u);
+	unsigned count = 0, region;
+	bool running = false;
+	for (region = 0; region < RDP_IMAGES_REGIONS; region++)
+	{
+		if (!(a && rdp_images_is_drawn(a, region)) && !(b && rdp_images_is_drawn(b, region)))
+		{
+			running = false;
+			continue;
+		}
+		if (!running)
+		{
+			copies[count].srcOffset = region * size + (to_gpu ? TMEM_BYTES : 0);
+			copies[count].dstOffset = region * size + (to_gpu ? 0 : TMEM_BYTES);
+			copies[count].size = 0;
+			count++;
+		}
+		copies[count - 1].size += size;
+		running = true;
+	}
+	return count;
+}
+
+/* Hidden RDRAM is in the console's order, as in the state; without 8-bit
+ * storage in 16 bits an entry. */
+static void pack_block(const rdp_processor_t *p, uint8_t *packed, const uint8_t *hidden, uint32_t word)
+{
+	uint8_t words[64];
+	uint32_t i;
+	if (!p->no_storage_8bit)
+	{
+		rdp_hidden_pack(packed, hidden + word);
+		return;
+	}
+	for (i = 0; i < 64; i++)
+		words[i] = (uint8_t)((const uint16_t *)(const void *)hidden)[word + i];
+	rdp_hidden_pack(packed, words);
+}
+
+/* (@packed NULL: as where nothing was drawn) */
+static void unpack_block(const rdp_processor_t *p, uint8_t *hidden, uint32_t word, const uint8_t *packed)
+{
+	uint8_t words[64];
+	uint8_t *out = p->no_storage_8bit ? words : hidden + word;
+	uint32_t i;
+	if (packed)
+		rdp_hidden_unpack(out, packed);
+	else
+		memset(out, 3, 64);
+	if (p->no_storage_8bit)
+		for (i = 0; i < 64; i++)
+			((uint16_t *)(void *)hidden)[word + i] = words[i];
+}
+
+static void save_memory_on_command_thread(void *ctx)
+{
+	memory_transfer_t *t = (memory_transfer_t *)ctx;
+	rdp_processor_t *p = t->p;
+	granite_buffer_t *staging = transfer_buffer(p, &p->readback, GRANITE_BUFFER_DOMAIN_CACHED_HOST);
+	VkBufferCopy copies[RDP_IMAGES_REGIONS], tmem;
+	granite_command_buffer_t *cb;
+	granite_fence_t *fence = NULL;
+	const uint8_t *mapped;
+	uint32_t region, block;
+	unsigned count;
+
+	rdp_renderer_flush_and_signal(&p->renderer);
+	if (!staging || !(cb = granite_device_request_command_buffer(p->device, GRANITE_QUEUE_COMPUTE)))
+		return;
+	transfer_barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+			VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+			VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+	memset(&tmem, 0, sizeof(tmem));
+	tmem.size = TMEM_BYTES;
+	granite_cb_copy_buffer(cb, staging, p->tmem, &tmem, 1);
+	count = region_copies(p, t->images, NULL, false, copies);
+	if (count)
+		granite_cb_copy_buffer(cb, staging, p->hidden_rdram, copies, count);
+	transfer_barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+			VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+	granite_device_submit(p->device, cb, &fence, 0, NULL);
+	if (!fence)
+		return;
+	t->ok = granite_fence_wait_for(fence);
+	granite_fence_unref(fence);
+	if (!t->ok)
+		return;
+
+	mapped = (const uint8_t *)granite_device_map_host_buffer(p->device, staging, GRANITE_MEMORY_ACCESS_READ_BIT, 0,
+			staging->info.size);
+	memcpy(t->tmem, mapped, TMEM_BYTES);
+	mapped += TMEM_BYTES;
+	for (region = 0; region < RDP_IMAGES_REGIONS; region++)
+	{
+		uint8_t *packed = t->packed + region * RDP_HIDDEN_BLOCKS * 16;
+		if (!rdp_images_is_drawn(t->images, region))
+		{
+			memset(packed, 0, RDP_HIDDEN_BLOCKS * 16);
+			continue;
+		}
+		for (block = 0; block < RDP_HIDDEN_BLOCKS; block++)
+			pack_block(p, packed + block * 16, mapped, region * REGION_WORDS + block * 64);
+	}
+}
+
+bool rdp_processor_save_memory(rdp_processor_t *p, uint32_t tmem[0x1000 / 4], uint8_t *packed,
+		const struct rdp_saved_images *images)
+{
+	memory_transfer_t t;
+	memset(&t, 0, sizeof(t));
+	t.p = p;
+	t.tmem = tmem;
+	t.packed = packed;
+	t.images = images;
+	rdp_processor_run_on_command_thread(p, save_memory_on_command_thread, &t);
+	return t.ok;
+}
+
+static void load_memory_on_command_thread(void *ctx)
+{
+	memory_transfer_t *t = (memory_transfer_t *)ctx;
+	rdp_processor_t *p = t->p;
+	granite_buffer_t *staging = transfer_buffer(p, &p->upload, GRANITE_BUFFER_DOMAIN_HOST);
+	VkBufferCopy copies[RDP_IMAGES_REGIONS], tmem;
+	granite_command_buffer_t *cb;
+	uint8_t *mapped;
+	uint32_t region, block;
+	unsigned count;
+
+	rdp_renderer_flush_and_signal(&p->renderer);
+	if (!staging)
+		return;
+	/* (the last one has long been taken but for a load right after it) */
+	if (p->upload_fence)
+	{
+		granite_fence_wait_for(p->upload_fence);
+		granite_fence_unref(p->upload_fence);
+		p->upload_fence = NULL;
+	}
+	mapped = (uint8_t *)granite_device_map_host_buffer(p->device, staging, GRANITE_MEMORY_ACCESS_WRITE_BIT, 0,
+			staging->info.size);
+	if (t->tmem_in)
+		memcpy(mapped, t->tmem_in, TMEM_BYTES);
+	for (region = 0; region < RDP_IMAGES_REGIONS; region++)
+	{
+		const bool drawn = t->packed_in && t->images && rdp_images_is_drawn(t->images, region);
+		if (!drawn && !(t->before && rdp_images_is_drawn(t->before, region)))
+			continue;
+		for (block = 0; block < RDP_HIDDEN_BLOCKS; block++)
+			unpack_block(p, mapped + TMEM_BYTES, region * REGION_WORDS + block * 64,
+					drawn ? t->packed_in + (region * RDP_HIDDEN_BLOCKS + block) * 16 : NULL);
+	}
+	granite_device_unmap_host_buffer(p->device, staging, GRANITE_MEMORY_ACCESS_WRITE_BIT, 0, staging->info.size);
+
+	if (!(cb = granite_device_request_command_buffer(p->device, GRANITE_QUEUE_COMPUTE)))
+		return;
+	transfer_barrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+			VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+	if (t->tmem_in)
+	{
+		memset(&tmem, 0, sizeof(tmem));
+		tmem.size = TMEM_BYTES;
+		granite_cb_copy_buffer(cb, p->tmem, staging, &tmem, 1);
+	}
+	count = region_copies(p, t->packed_in ? t->images : NULL, t->before, true, copies);
+	if (count)
+		granite_cb_copy_buffer(cb, p->hidden_rdram, staging, copies, count);
+	transfer_barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+			VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+			| VK_ACCESS_TRANSFER_READ_BIT);
+	granite_device_submit(p->device, cb, &p->upload_fence, 0, NULL);
+	t->ok = true;
+}
+
+bool rdp_processor_load_memory(rdp_processor_t *p, const uint32_t *tmem, const uint8_t *packed,
+		const struct rdp_saved_images *images, const struct rdp_saved_images *before)
+{
+	memory_transfer_t t;
+	memset(&t, 0, sizeof(t));
+	t.p = p;
+	t.tmem_in = tmem;
+	t.packed_in = packed;
+	t.images = images;
+	t.before = before;
+	rdp_processor_run_on_command_thread(p, load_memory_on_command_thread, &t);
+	return t.ok;
 }

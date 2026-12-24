@@ -40,6 +40,7 @@
 #include "parallel.h"
 #include "parallel_internal.h"
 #include "rdp_intake.h"
+#include "../mupen64plus-video-angrylion/rdp_saved_images.h"
 #include "rdp_pipeline_files.h"
 #include "rdp_upscaler_policy.h"
 #include "context.h"
@@ -113,6 +114,23 @@ static rdp_intake_t intake;
 /* The driver's pipeline cache and the list of the pipelines built
  * (rdp_pipeline_files.c) */
 static rdp_pipeline_files_t pipeline_files;
+
+/* Something was given to the device since it was last waited for */
+static bool rdp_pending;
+/* Content runs with this renderer: from when it is made the graphics
+ * plugin until the ROM is closed. The rest is the RDP while there is no
+ * device: from when the frontend took it (fullscreen) until it is back, or
+ * out of a state that was loaded in between. */
+static bool content_runs;
+static struct
+{
+	bool there;
+	struct rdp_saved_state rdp;
+	struct rdp_saved_images images;
+	uint8_t *packed;
+} parked;
+static void park(void);
+static void unpark(void);
 
 /* the options */
 static unsigned frame_width, frame_height;
@@ -288,7 +306,10 @@ static void intake_enqueue(void *user, unsigned num_words, const uint32_t *words
 		}
 	}
 	if (have_processor)
+	{
 		rdp_processor_enqueue(&processor, num_words, words);
+		rdp_pending = true;
+	}
 }
 
 static void intake_sync_full(void *user)
@@ -296,7 +317,10 @@ static void intake_sync_full(void *user)
 	(void)user;
 	/* (a synchronous RDP waits for it) */
 	if (synchronous && have_processor)
+	{
 		rdp_processor_wait_for_timeline(&processor, rdp_processor_signal_timeline(&processor));
+		rdp_pending = false;
+	}
 	else
 		parallel_async_note();
 	*gfx_info.MI_INTR_REG |= DP_INTERRUPT;
@@ -491,10 +515,9 @@ static void upscaler_poll(void)
 
 	if (d.remake)
 	{
-		if (have_processor)
-			rdp_processor_idle(&processor);
+		park();
 		if (create_processor(d.factor))
-			rdp_intake_replay_state(&intake);
+			unpark();
 		else if (!create_processor(1))
 			device_supported = false;
 		/* (only what this factor adds is new) */
@@ -617,6 +640,8 @@ bool parallel_init(const struct retro_hw_render_interface_vulkan *iface)
 	device_supported = true;
 	parallel_async_ranges = 0;
 	pi_dma_rdram_write_hook = parallel_async_dma;
+	rdp_pending = false;
+	unpark();
 	return true;
 }
 
@@ -637,6 +662,9 @@ void parallel_set_pipeline_file(const char *name)
 
 void parallel_deinit(void)
 {
+	/* (the frontend may only be making another window) */
+	if (content_runs && device_supported)
+		park();
 	pi_dma_rdram_write_hook = NULL;
 	parallel_async_ranges = 0;
 	device_supported = false;
@@ -998,6 +1026,113 @@ void parallel_set_super_sampled_read_back(bool enable) { super_sampled_read_back
 void parallel_set_super_sampled_dither(bool enable) { super_sampled_dither = enable; }
 void parallel_set_overscan_crop(unsigned pixels) { overscan = pixels; }
 
+/* ---- savestates ---- */
+void parallel_state_finish(void)
+{
+	if (!device_supported || !have_processor || !rdp_pending)
+		return;
+	rdp_processor_idle(&processor);
+	rdp_pending = false;
+	parallel_async_ranges = 0;
+}
+
+bool parallel_state_used(void)
+{
+	return content_runs;
+}
+
+static void state_clear(struct rdp_saved_state *rdp, uint8_t *packed, struct rdp_saved_images *images)
+{
+	memset(rdp, 0, sizeof(*rdp));
+	memset(packed, 0, RDP_HIDDEN_SIZE);
+	memset(images, 0, sizeof(*images));
+}
+
+void parallel_state_save(struct rdp_saved_state *rdp, uint8_t *packed, struct rdp_saved_images *images)
+{
+	if (!device_supported || !have_processor)
+	{
+		if (parked.there)
+		{
+			*rdp = parked.rdp;
+			*images = parked.images;
+			memcpy(packed, parked.packed, RDP_HIDDEN_SIZE);
+		}
+		else
+			state_clear(rdp, packed, images);
+		return;
+	}
+	memset(rdp, 0, sizeof(*rdp));
+	*images = intake.images;
+	if (!rdp_processor_save_memory(&processor, rdp->tmem, packed, images))
+	{
+		state_clear(rdp, packed, images);
+		return;
+	}
+	rdp_pending = false;
+	rdp->there = 1;
+	rdp_intake_save(&intake, rdp);
+	/* the VI here works out the field from its registers: for one that
+	 * goes by the pictures before, as before the first */
+	rdp->field[2] = (uint32_t)-1;
+	rdp->field[3] = 1337;
+}
+
+void parallel_state_load(const struct rdp_saved_state *rdp, const uint8_t *packed,
+		const struct rdp_saved_images *images)
+{
+	const struct rdp_saved_images before = intake.images;
+	const bool there = rdp && rdp->there;
+	if (!device_supported || !have_processor)
+	{
+		parked.there = false;
+		if (!there || !packed || !images)
+			return;
+		if (!parked.packed && !(parked.packed = (uint8_t *)malloc(RDP_HIDDEN_SIZE)))
+			return;
+		parked.rdp = *rdp;
+		parked.images = *images;
+		memcpy(parked.packed, packed, RDP_HIDDEN_SIZE);
+		parked.there = true;
+		return;
+	}
+	rdp_images_load(&intake.images, images);
+	rdp_processor_load_memory(&processor, there ? rdp->tmem : NULL, packed, &intake.images, &before);
+	if (there)
+		rdp_intake_load(&intake, rdp);
+	intake.target_new = true;
+}
+
+static void park(void)
+{
+	if (!have_processor)
+		return;
+	parked.there = false;
+	if (!parked.packed && !(parked.packed = (uint8_t *)malloc(RDP_HIDDEN_SIZE)))
+		return;
+	parallel_state_finish();
+	parallel_state_save(&parked.rdp, parked.packed, &parked.images);
+	parked.there = parked.rdp.there != 0;
+}
+
+static void unpark(void)
+{
+	if (!parked.there)
+	{
+		rdp_intake_replay_state(&intake);
+		return;
+	}
+	parked.there = false;
+	{
+		/* (a processor just made: nothing was drawn) */
+		const bool supported = device_supported;
+		device_supported = true;
+		memset(&intake.images, 0, sizeof(intake.images));
+		parallel_state_load(&parked.rdp, parked.packed, &parked.images);
+		device_supported = supported;
+	}
+}
+
 /* ---- the graphics plugin's entry points ---- */
 void parallelSetRenderingCallback(void (*callback)(int))
 {
@@ -1005,6 +1140,7 @@ void parallelSetRenderingCallback(void (*callback)(int))
 
 int parallelInitiateGFX(GFX_INFO Gfx_Info)
 {
+	content_runs = true;
 	return true;
 }
 
@@ -1022,6 +1158,10 @@ void parallelProcessRDPList(void)
 
 void parallelRomClosed(void)
 {
+	content_runs = false;
+	parked.there = false;
+	free(parked.packed);
+	parked.packed = NULL;
 }
 
 int parallelRomOpen(void)
@@ -1059,4 +1199,3 @@ void parallelFBRead(unsigned int addr)
 void parallelFBGetFrameBufferInfo(void *pinfo)
 {
 }
-

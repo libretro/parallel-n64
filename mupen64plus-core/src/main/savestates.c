@@ -106,6 +106,52 @@ void n64video_noise_save(uint32_t* out);
 void n64video_noise_load(const uint32_t* in);
 #endif
 
+/* The RDP of the renderer that keeps one: angrylion's or ParaLLEl's. For
+ * another, there is nothing in a state. */
+static void savestates_save_rdp(struct rdp_saved_state *rdp, unsigned char *hidden, struct rdp_saved_images *images)
+{
+#ifdef HAVE_PARALLEL
+   if (parallel_state_used()) {
+      parallel_state_save(rdp, hidden, images);
+      return;
+   }
+#endif
+#ifdef HAVE_THR_AL
+   n64video_state_save(rdp);
+   n64video_hidden_save(hidden, images);
+#else
+   memset(rdp, 0, sizeof(*rdp));
+   memset(hidden, 0, RDP_HIDDEN_SIZE);
+   memset(images, 0, sizeof(*images));
+#endif
+}
+
+/* NULL for what an older state does not have: the registers stay, and the
+ * ninth bits are as where nothing was drawn */
+static void savestates_load_rdp(const struct rdp_saved_state *rdp, const unsigned char *hidden, const struct rdp_saved_images *images)
+{
+#ifdef HAVE_PARALLEL
+   if (parallel_state_used()) {
+      parallel_state_load(rdp, hidden, images);
+      return;
+   }
+#endif
+#ifdef HAVE_THR_AL
+   if (rdp != NULL)
+      n64video_state_load(rdp);
+   n64video_hidden_load(hidden, images);
+#endif
+}
+
+/* RDRAM is about to be read, or replaced: by the CPU, and not by a GPU that
+ * is still drawing into it as well */
+static void savestates_finish_rdp(void)
+{
+#ifdef HAVE_PARALLEL
+   parallel_state_finish();
+#endif
+}
+
 #define GETARRAY(buff, type, count) \
     (to_little_endian_buffer(buff, sizeof(type),count), \
      buff += count*sizeof(type), \
@@ -408,6 +454,8 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    g_dev.dp.dps_regs[DPS_TEST_MODE_REG] = GETDATA(curr, uint32_t);
    g_dev.dp.dps_regs[DPS_BUFTEST_ADDR_REG] = GETDATA(curr, uint32_t);
    g_dev.dp.dps_regs[DPS_BUFTEST_DATA_REG] = GETDATA(curr, uint32_t);
+
+   savestates_finish_rdp();
 
    /* Run-ahead and rewind load a state every frame, nearly all of it
     * what is already there: copy only the pages that differ, so that
@@ -718,31 +766,21 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    else
       hleLoadState(NULL, 0);
 
-   /* The RDP (since 1.14). Its registers stay for an older state, or one of
-    * another renderer: that has nothing for them. */
-   if (version >= 0x0001000e) {
+   /* The RDP (since 1.14), and RDRAM's ninth bits and the images in it
+    * (since 1.15) */
+   {
       struct rdp_saved_state rdp;       /* all of it is 32-bit words */
-      COPYARRAY(&rdp, curr, uint32_t, RDP_STATE_WORDS);
-#ifdef HAVE_THR_AL
-      n64video_state_load(&rdp);
-#endif
-   }
-
-   /* RDRAM's ninth bits (since 1.15), and the images in it. In an older
-    * state they are as where nothing was drawn. */
-   if (version >= 0x0001000f) {
-      const unsigned char *hidden = curr;
       struct rdp_saved_images images;
-      curr += RDP_HIDDEN_SIZE;
-      COPYARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
-#ifdef HAVE_THR_AL
-      n64video_hidden_load(hidden, &images);
-#endif
+      const unsigned char *hidden = NULL;
+      if (version >= 0x0001000e)
+         COPYARRAY(&rdp, curr, uint32_t, RDP_STATE_WORDS);
+      if (version >= 0x0001000f) {
+         hidden = curr;
+         curr += RDP_HIDDEN_SIZE;
+         COPYARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
+      }
+      savestates_load_rdp(version >= 0x0001000e ? &rdp : NULL, hidden, hidden ? &images : NULL);
    }
-#ifdef HAVE_THR_AL
-   else
-      n64video_hidden_load(NULL, NULL);
-#endif
 
    if (version >= 0x00010001
          && (g_clock_libretro.active ? saved_calendar_active : RollbackRtcOnLoadState))
@@ -794,6 +832,8 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       StateChanged(M64CORE_STATE_SAVECOMPLETE, 0);
       return 0;
    }
+
+   savestates_finish_rdp();
 
    queuelength = save_eventqueue_infos(&g_dev.r4300.cp0, queue);
 
@@ -1170,27 +1210,15 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       curr += HLE_STATE_SIZE;
    }
 
-   /* The RDP (since 1.14) */
+   /* The RDP (since 1.14), and RDRAM's ninth bits and the images in it
+    * (since 1.15) */
    {
       struct rdp_saved_state rdp;
-#ifdef HAVE_THR_AL
-      n64video_state_save(&rdp);
-#else
-      memset(&rdp, 0, sizeof(rdp));
-#endif
-      PUTARRAY(&rdp, curr, uint32_t, RDP_STATE_WORDS);
-   }
-
-   /* RDRAM's ninth bits (since 1.15), and the images in it */
-   {
       struct rdp_saved_images images;
-#ifdef HAVE_THR_AL
-      n64video_hidden_save(curr, &images);
-#else
-      memset(curr, 0, RDP_HIDDEN_SIZE);
-      memset(&images, 0, sizeof(images));
-#endif
-      curr += RDP_HIDDEN_SIZE;
+      unsigned char *hidden = curr + RDP_STATE_WORDS * 4;
+      savestates_save_rdp(&rdp, hidden, &images);
+      PUTARRAY(&rdp, curr, uint32_t, RDP_STATE_WORDS);
+      curr = hidden + RDP_HIDDEN_SIZE;
       PUTARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
    }
 

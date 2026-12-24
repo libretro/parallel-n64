@@ -50,20 +50,14 @@ static void rdp_saved_note(uint32_t id, const uint32_t* cmd)
 /* What the next draw can reach: false if that is nothing to resolve */
 static bool rdp_saved_target(uint32_t* addr, uint32_t* width, uint32_t* rows, uint32_t* size)
 {
-    const uint32_t* image   = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_COLOR_IMAGE)];
+    const uint32_t* color   = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_COLOR_IMAGE)];
+    const uint32_t* depth   = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_MASK_IMAGE)];
     const uint32_t* scissor = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_SCISSOR)];
-    *addr  = image[1] & 0xffffff;
-    *width = (image[0] & 0x3ff) + 1;
-    *size  = (image[0] >> 19) & 3;
-    /* The rows the scissor lets the RDP reach: its YL is exclusive, so a
-     * bound on a row boundary (480.0 for a 480-row image) reaches rows
-     * 0..479 and only a fractional one reaches the row it lies in. One row
-     * too many here makes the resolve write a row past the end of the
-     * colour image: libdragon puts its framebuffers back to back with the
-     * heap behind them, and Junk Runner 64 took a reserved-instruction
-     * exception moments after its first upscaled frame. */
+    *addr  = color[1] & 0xffffff;
+    *width = (color[0] & 0x3ff) + 1;
+    *size  = (color[0] >> 19) & 3;
     *rows  = ((scissor[1] & 0xfff) + 3) >> 2;
-    return *size >= 2 && *rows > 0;
+    return rdp_images_target(&al_img, color, depth, scissor);
 }
 
 void n64video_state_reset(void)
@@ -208,110 +202,30 @@ void n64video_state_load(const struct rdp_saved_state* in)
     vi_field_load(in->field);
 }
 
-/* Almost all of it is 3 at any time: 64 words are looked at together. */
-#define RDP_HIDDEN_DEFAULT 0x0303030303030303ull
-
-static uint32_t rdp_hidden_differs(const uint8_t* hidden)
-{
-    uint64_t v[8];
-    memcpy(v, hidden, sizeof(v));
-    return ((v[0] ^ RDP_HIDDEN_DEFAULT) | (v[1] ^ RDP_HIDDEN_DEFAULT)
-          | (v[2] ^ RDP_HIDDEN_DEFAULT) | (v[3] ^ RDP_HIDDEN_DEFAULT)
-          | (v[4] ^ RDP_HIDDEN_DEFAULT) | (v[5] ^ RDP_HIDDEN_DEFAULT)
-          | (v[6] ^ RDP_HIDDEN_DEFAULT) | (v[7] ^ RDP_HIDDEN_DEFAULT)) != 0;
-}
-
-/* They change only where the RDP draws, and that is noted, so that a save
- * and a load need not go through all the rest: a bit for each 64 KiB. */
-#define RDP_HIDDEN_REGION_BITS 16
-#define RDP_HIDDEN_REGIONS     (RDRAM_MAX_SIZE >> RDP_HIDDEN_REGION_BITS)
-#define RDP_HIDDEN_BLOCKS      (RDP_HIDDEN_SIZE / RDP_HIDDEN_REGIONS / 16)
-
-static uint32_t rdp_hidden_drawn[RDP_IMAGES_REGIONS / 32];
-
-static bool rdp_hidden_is_drawn(const uint32_t* drawn, uint32_t region)
-{
-    return (drawn[region >> 5] >> (region & 31)) & 1;
-}
-
-static void rdp_hidden_note(uint32_t addr, uint32_t bytes)
-{
-    /* (a page more on both sides: a fill writes whole doublewords) */
-    const uint32_t first = (addr < 0x1000 ? 0 : addr - 0x1000) >> RDP_HIDDEN_REGION_BITS;
-    const uint32_t last  = (addr + bytes + 0x1000) >> RDP_HIDDEN_REGION_BITS;
-    uint32_t region;
-    for (region = first; region <= last; region++)
-    {
-        /* past the end is the start of the RDP's 16 MiB, or nowhere */
-        const uint32_t r = region & (2 * RDP_HIDDEN_REGIONS - 1);
-        if (r < RDP_HIDDEN_REGIONS)
-            rdp_hidden_drawn[r >> 5] |= 1u << (r & 31);
-    }
-}
-
 void n64video_hidden_written(uint32_t byte_addr)
 {
-    rdp_hidden_note(byte_addr & 0xffffff, 1);
-}
-
-/* What the next draw can change, in colour and in depth */
-static void rdp_hidden_note_target(void)
-{
-    const uint32_t* image   = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_COLOR_IMAGE)];
-    const uint32_t* depth   = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_MASK_IMAGE)];
-    const uint32_t* scissor = rdp_saved.sets[rdp_saved_set(CMD_ID_SET_SCISSOR)];
-    const uint32_t width = (image[0] & 0x3ff) + 1;
-    /* a row goes as far as the scissor, whatever the width is */
-    const uint32_t pixels = width * (((scissor[1] & 0xfff) >> 2) + 1)
-                          + ((scissor[1] >> 14) & 0x3ff) + 1;
-    rdp_hidden_note(image[1] & 0xffffff, PIXELS_TO_BYTES(pixels, (image[0] >> 19) & 3));
-    rdp_hidden_note(depth[1] & 0xffffff, pixels * 2);
-}
-
-static void rdp_hidden_reset(void)
-{
-    memset(rdp_hidden_drawn, 0, sizeof(rdp_hidden_drawn));
+    rdp_images_note_bytes(&al_img, byte_addr & 0xffffff, 1);
 }
 
 void n64video_hidden_save(uint8_t* packed, struct rdp_saved_images* images)
 {
-    uint32_t region, block, i;
-    memset(images, 0, sizeof(*images));
+    uint32_t region, block;
     if (!rdp_saved.there)
     {
+        memset(images, 0, sizeof(*images));
         memset(packed, 0, RDP_HIDDEN_SIZE);
         return;
     }
     n64video_finish();
-    for (region = 0; region < RDP_HIDDEN_REGIONS; region++)
+    *images = al_img;
+    for (region = 0; region < RDP_IMAGES_REGIONS; region++, packed += RDP_HIDDEN_BLOCKS * 16)
     {
         const uint8_t* hidden = rdram_hidden + region * RDP_HIDDEN_BLOCKS * 64;
-        if (!rdp_hidden_is_drawn(rdp_hidden_drawn, region))
-        {
+        if (!rdp_images_is_drawn(&al_img, region))
             memset(packed, 0, RDP_HIDDEN_BLOCKS * 16);
-            packed += RDP_HIDDEN_BLOCKS * 16;
-            continue;
-        }
-        for (block = 0; block < RDP_HIDDEN_BLOCKS; block++, hidden += 64, packed += 16)
-        {
-            if (!rdp_hidden_differs(hidden))
-            {
-                memset(packed, 0, 16);
-                continue;
-            }
-            for (i = 0; i < 16; i++)
-                packed[i] = (uint8_t)(~(hidden[i * 4] << 6 | (hidden[i * 4 + 1] & 3) << 4
-                                        | (hidden[i * 4 + 2] & 3) << 2 | (hidden[i * 4 + 3] & 3)));
-        }
-    }
-    memcpy(images->drawn, rdp_hidden_drawn, sizeof(images->drawn));
-    images->count = al_img_n;
-    for (i = 0; i < al_img_n; i++)
-    {
-        images->image[i][0] = al_img[i].addr;
-        images->image[i][1] = al_img[i].width;
-        images->image[i][2] = al_img[i].rows;
-        images->image[i][3] = al_img[i].size;
+        else
+            for (block = 0; block < RDP_HIDDEN_BLOCKS; block++)
+                rdp_hidden_pack(packed + block * 16, hidden + block * 64);
     }
 }
 
@@ -320,53 +234,27 @@ void n64video_hidden_load(const uint8_t* packed, const struct rdp_saved_images* 
     uint32_t region, block, i;
     if (!rdp_saved.there)
         return;
-    for (region = 0; region < RDP_HIDDEN_REGIONS; region++)
+    for (region = 0; region < RDP_IMAGES_REGIONS; region++)
     {
         uint8_t* hidden = rdram_hidden + region * RDP_HIDDEN_BLOCKS * 64;
-        const uint8_t* from;
-        if (!images || !rdp_hidden_is_drawn(images->drawn, region))
-        {
-            if (rdp_hidden_is_drawn(rdp_hidden_drawn, region))
-                memset(hidden, 3, RDP_HIDDEN_BLOCKS * 64);
-            continue;
-        }
-        from = packed + region * RDP_HIDDEN_BLOCKS * 16;
-        for (block = 0; block < RDP_HIDDEN_BLOCKS; block++, hidden += 64, from += 16)
-        {
-            uint64_t v[2];
-            memcpy(v, from, sizeof(v));
-            if ((v[0] | v[1]) == 0)
-            {
-                memset(hidden, 3, 64);
-                continue;
-            }
-            for (i = 0; i < 16; i++)
-            {
-                const uint8_t bits = (uint8_t)~from[i];
-                hidden[i * 4]     = bits >> 6;
-                hidden[i * 4 + 1] = (bits >> 4) & 3;
-                hidden[i * 4 + 2] = (bits >> 2) & 3;
-                hidden[i * 4 + 3] = bits & 3;
-            }
-        }
+        const uint8_t* from = packed + region * RDP_HIDDEN_BLOCKS * 16;
+        if (images && rdp_images_is_drawn(images, region))
+            for (block = 0; block < RDP_HIDDEN_BLOCKS; block++)
+                rdp_hidden_unpack(hidden + block * 64, from + block * 16);
+        else if (rdp_images_is_drawn(&al_img, region))
+            memset(hidden, 3, RDP_HIDDEN_BLOCKS * 64);
     }
-    rdp_hidden_reset();
+    /* (an older state names no images: those there are stay) */
     if (images)
-    {
-        memcpy(rdp_hidden_drawn, images->drawn, sizeof(images->drawn));
-        al_img_n = 0;
-        for (i = 0; i < images->count && i < RDP_HIDDEN_IMAGES; i++)
-        {
-            const uint32_t* image = images->image[i];
-            if (image[0] < 0x1000000 && image[1] >= 1 && image[1] <= 1024
-                    && image[2] >= 1 && image[2] <= 1024
-                    && (image[3] == 2 || image[3] == 3))
-                al_note_image(image[0], image[1], image[2], image[3]);
-        }
-    }
+        rdp_images_load(&al_img, images);
+    else
+        memset(al_img.drawn, 0, sizeof(al_img.drawn));
     al_dirty_n = 0;
     al_target_new = true;
     if (al_scale > 1)
-        for (i = 0; i < al_img_n; i++)
-            n64video_refresh(al_img[i].addr, al_img[i].width, al_img[i].rows, al_img[i].size);
+        for (i = 0; i < al_img.count; i++)
+        {
+            const uint32_t* image = al_img.image[i];
+            n64video_refresh(image[0], image[1], image[2], image[3]);
+        }
 }

@@ -9,7 +9,8 @@ third reads through TLB entries that overlap, where the one written last
 counts, and writes one of them again every time. Another has the HLE plugin
 draw a display list that goes on while it is drawn, with vertices that are
 loaded once and then gone. The last sets the RDP up and loads a texture
-once, and draws with that; its commands come in halves. An interlaced
+once, and draws with that; its commands come in halves. Another blends what
+covers pixels only in part over what it drew before. An interlaced
 picture must have each field on its own lines.
 After a load, in the same session or in one that has just begun, each
 frame's state must be the bytes it was before, and the task must go on from
@@ -252,7 +253,7 @@ def going_on(core):
 TEXELS, ONCE = 0x360000, 0x370000
 
 
-def set_up_once(core, scale):
+def set_up_once_cartridge():
     steps = field(0x20d, False)
     texels = [0x01010101 * (2 * i + 1) for i in range(32)]
     steps += put(TEXELS, texels)
@@ -287,12 +288,65 @@ def set_up_once(core, scale):
             0x0580fffd, 0]           # bltz  t4, back to mfc0
     loop += wait + [0x25ad0008, 0xad2d0004] + wait  # the other half
     loop += [0x10000000 | -(len(loop) + 1 - 3) & 0xffff, 0]
+    return cartridge(steps + [loop], "E")
+
+
+def set_up_once(core, scale):
     session = replay_cartridge(core, f"set up once, at {scale}",
-                               cartridge(steps + [loop], "E"), 16)
+                               set_up_once_cartridge(), 16)
     count = session.word(LIST) >> 2 & 0x3ff
     assert count > 10, count
     drawn = {session.word(IMAGE + row * WIDTH * 2) for row in range(1, count)}
     assert len(drawn - {0}) > 5, (count, [hex(word) for word in drawn])
+    core.core.retro_unload_game()
+
+
+def edges_cartridge():
+    """Blended rectangles whose edges cover pixels in part, one over another
+    and never cleared: what they become depends on the coverage there was."""
+    steps = field(0x20d, False)
+    steps += put(ONCE, (
+        0xff100000 | WIDTH - 1, IMAGE, 0xed000000, (WIDTH * 4) << 12 | 240 * 4,
+        0xef300000, 0, 0xf7000000, 0x18c718c7,
+        0xf6000000 | (128 * 4) << 12 | 80 * 4, 0, 0xe7000000, 0,
+        0xef000000, 0x005049c8, 0xfcffffff, 0xfffdf6fb, 0xe9000000, 0))
+    steps.append(4 * 811092)        # after a new session's first frames
+    steps += [(0xa4100000, ONCE), (0xa4100004, ONCE + 72)]
+    loop = [
+        0x3c08a030,                 # lui   t0, 0xa030 (LIST, uncached)
+        0x3c09a410,                 # lui   t1, 0xa410 (DPC registers)
+        0x24100000,                 # li    s0, 0
+        # again:
+        0x26100001,                 # addiu s0, s0, 1
+        0x24110035, 0x02110019,     # li    s1, 53; multu s0, s1
+        0x00005012, 0x314a00ff,     # mflo  t2; andi t2, t2, 0xff   (x, in
+        0x320b007f,                 # andi  t3, s0, 0x7f    fourths, and y)
+        0x000a6300, 0x018b6025,     # sll   t4, t2, 12; or t4, t4, t3
+        0xad0c000c,                 # sw    t4, 12(t0)
+        0x3c0df605, 0x35ad5023,     # li    t5, FILL_RECTANGLE, 21.25 by 8.75
+        0x018d6021, 0xad0c0008,     # addu  t4, t4, t5; sw t4, 8(t0)
+        0x3c0dfa00, 0xad0d0000,     # lui   t5, SET_PRIM_COLOR; sw t5, 0(t0)
+        0x00106540, 0x01906021,     # sll   t4, s0, 21; addu t4, t4, s0
+        0x000c6200, 0x358c0070,     # sll   t4, t4, 8; ori t4, t4, 0x70
+        0xad0c0004,                 # sw    t4, 4(t0)
+        0x3c0de700, 0xad0d0010,     # lui   t5, SYNC_PIPE; sw t5, 16(t0)
+        0x3c0de900, 0xad0d0018,     # lui   t5, SYNC_FULL; sw t5, 24(t0)
+        0x3c0d0030, 0xad2d0000,     # lui   t5, 0x0030; sw t5, DPC_START
+        0x25ad0020, 0xad2d0004,     # addiu t5, t5, 32; sw t5, DPC_END
+        0x3c0b0002, 0x356ba120,     # li    t3, counts to wait
+        0x400a4800, 0x014b5021,     # mfc0  t2, Count; addu t2, t2, t3
+        0x400b4800, 0x016a6023,     # mfc0  t3, Count; subu t4, t3, t2
+        0x0580fffd, 0,              # bltz  t4, back to mfc0
+    ]
+    loop += [0x10000000 | -(len(loop) + 1 - 3) & 0xffff, 0]
+    return cartridge(steps + [loop], "E")
+
+
+def edges(core):
+    session = replay_cartridge(core, "edges over edges", edges_cartridge(), 16)
+    colors = {session.word(IMAGE + 2 * (WIDTH * y + x))
+              for y in range(20, 32) for x in range(0, 60, 2)}
+    assert len(colors) > 100, len(colors)
     core.core.retro_unload_game()
 
 
@@ -504,6 +558,7 @@ def main():
             core.options[b"parallel-n64-upscaling"] = scale
             set_up_once(core, scale.decode())
         del core.options[b"parallel-n64-upscaling"]
+        edges(core)
         interlaced(core)
         mapped_reads(core)
         for kind in (1, 2):

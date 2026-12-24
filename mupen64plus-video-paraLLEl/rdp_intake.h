@@ -34,6 +34,8 @@
 #include <boolean.h>
 #include <retro_common_api.h>
 
+#include "../mupen64plus-video-angrylion/n64video_state.h"
+
 RETRO_BEGIN_DECLS
 
 /* the most 64-bit words a list kept for its end may take */
@@ -70,6 +72,11 @@ typedef struct rdp_intake
 	bool state_valid[64];
 	uint32_t tile_state_words[2][8][2];
 	bool tile_state_valid[2][8];
+
+	/* where the draws so far went, for a savestate; and whether the next
+	 * may go elsewhere */
+	struct rdp_saved_images images;
+	bool target_new;
 } rdp_intake_t;
 
 /* Nothing kept */
@@ -91,6 +98,12 @@ bool rdp_intake_process(rdp_intake_t *in, uint32_t dpc_current, uint32_t dpc_end
 /* Hands the state commands seen to the callbacks again, in an order that
  * sets each before what depends on it */
 void rdp_intake_replay_state(rdp_intake_t *in);
+
+/* The state commands seen and a command cut short, for a savestate, and
+ * from one: handed to the callbacks like any others. What else is in a
+ * saved state is left alone. */
+void rdp_intake_save(const rdp_intake_t *in, struct rdp_saved_state *out);
+void rdp_intake_load(rdp_intake_t *in, const struct rdp_saved_state *state);
 
 /* How many 64-bit words the command of @opcode is */
 unsigned rdp_intake_command_words(unsigned opcode);
