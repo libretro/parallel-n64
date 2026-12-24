@@ -21,6 +21,7 @@
 
 #include "mbc3_rtc.h"
 #include "backends/api/clock_backend.h"
+#include <retro_endianness.h>
 #include <string.h>
 
 /* TODO: halt bit is not implemented */
@@ -93,22 +94,8 @@ void poweron_mbc3_rtc(struct mbc3_rtc* rtc)
 /* 1997-01-01: SameBoy also takes an earlier time for no clock */
 #define MBC3_RTC_MIN_TIME UINT64_C(852076800)
 
-static void put_le32(uint8_t* dst, uint32_t value)
-{
-    dst[0] = (uint8_t)value;
-    dst[1] = (uint8_t)(value >> 8);
-    dst[2] = (uint8_t)(value >> 16);
-    dst[3] = (uint8_t)(value >> 24);
-}
-
-static uint32_t get_le32(const uint8_t* src)
-{
-    return src[0] | ((uint32_t)src[1] << 8) | ((uint32_t)src[2] << 16) | ((uint32_t)src[3] << 24);
-}
-
 void save_mbc3_rtc(const struct mbc3_rtc* rtc, uint8_t* dst)
 {
-    uint64_t time = (uint64_t)rtc->last_time;
     int i;
 
     for (i = 0; i < MBC3_RTC_REGS_COUNT; ++i) {
@@ -118,17 +105,16 @@ void save_mbc3_rtc(const struct mbc3_rtc* rtc, uint8_t* dst)
         if (i == MBC3_RTC_DAYS_L)
             value |= (uint32_t)(rtc->regs[MBC3_RTC_DAYS_H] & 0x01) << 8;
 
-        put_le32(dst + 4 * i, value);
-        put_le32(dst + 4 * (MBC3_RTC_REGS_COUNT + i), value);
+        retro_set_unaligned_32le(dst + 4 * i, value);
+        retro_set_unaligned_32le(dst + 4 * (MBC3_RTC_REGS_COUNT + i), value);
     }
-    put_le32(dst + 40, (uint32_t)time);
-    put_le32(dst + 44, (uint32_t)(time >> 32));
+    retro_set_unaligned_64le(dst + 40, (uint64_t)rtc->last_time);
 }
 
 int load_mbc3_rtc(struct mbc3_rtc* rtc, const uint8_t* src)
 {
     static const uint8_t mask[MBC3_RTC_REGS_COUNT] = { 0x3f, 0x3f, 0x1f, 0xff, 0xc1 };
-    uint64_t time = get_le32(src + 40) | ((uint64_t)get_le32(src + 44) << 32);
+    uint64_t time = retro_get_unaligned_64le(src + 40);
     int i;
 
     /* nothing saved, saved while the host's clock was not set, or padding */
@@ -137,7 +123,7 @@ int load_mbc3_rtc(struct mbc3_rtc* rtc, const uint8_t* src)
 
     for (i = 0; i < MBC3_RTC_REGS_COUNT; ++i)
         rtc->regs[i] = src[4 * i] & mask[i];
-    rtc->last_time = (time_t)time;
+    rtc->last_time = (int64_t)time;
     return 1;
 }
 

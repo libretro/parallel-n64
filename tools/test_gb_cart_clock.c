@@ -15,7 +15,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "backends/api/clock_backend.h"
 #include "backends/api/storage_backend.h"
@@ -38,7 +37,7 @@ static uint8_t s_ram[RAM_SIZE + CLOCK_SIZE];
 static size_t s_ram_size;
 static size_t s_save_start;
 static size_t s_save_size;
-static time_t s_now;
+static int64_t s_now;
 
 static uint8_t* mem_data(const void* storage) { return (uint8_t*)storage; }
 
@@ -59,7 +58,7 @@ static const struct storage_backend_interface s_imem =
     mem_data, mem_size, mem_save
 };
 
-static time_t clock_now(void* clock) { (void)clock; return s_now; }
+static int64_t clock_now(void* clock) { (void)clock; return s_now; }
 
 static const struct clock_backend_interface s_iclock = { clock_now };
 
@@ -130,7 +129,7 @@ static void write_reg(struct gb_cart* cart, uint8_t reg, uint8_t value)
     fill(cart, 0xa000, value);
 }
 
-static void poweron(struct gb_cart* cart, time_t now)
+static void poweron(struct gb_cart* cart, int64_t now)
 {
     s_now = now;
     poweron_gb_cart(cart);
@@ -188,7 +187,7 @@ static void test_latch(struct gb_cart* cart)
 static void test_no_saved_clock(struct gb_cart* cart)
 {
     /* 20807 days since 1970, 71 in the low byte */
-    const time_t now = (time_t)20807 * DAY + 13 * 3600 + 45 * 60 + 30;
+    const int64_t now = (int64_t)20807 * DAY + 13 * 3600 + 45 * 60 + 30;
 
     forget_clock();
     poweron(cart, now);
@@ -231,7 +230,7 @@ static void test_saved_clock(struct gb_cart* cart)
         10,0,0,0, 20,0,0,0, 3,0,0,0, 4,1,0,0, 1,0,0,0,
         0,0,0,0x6a, 0,0,0,0
     };
-    const time_t now = 0x6a000000;
+    const int64_t now = 0x6a000000;
     uint8_t before[CLOCK_SIZE];
     uint8_t block[BLOCK];
 
@@ -267,9 +266,21 @@ static void test_saved_clock(struct gb_cart* cart)
     CHECK(block[0] == 0xff, "disabled RAM read %02x, expected ff", block[0]);
 }
 
+static void test_saved_clock_after_2038(struct gb_cart* cart)
+{
+    /* 2040-01-01, past 32 bits of signed seconds */
+    const int64_t now = INT64_C(2208988800);
+
+    forget_clock();
+    poweron(cart, now);
+    set_clock(cart, 300, 1, 2, 3);
+    poweron(cart, now + DAY + 5);
+    check_clock(cart, "clock saved in 2040, a day later", 301, 1, 2, 8);
+}
+
 static void test_bad_saved_clock(struct gb_cart* cart)
 {
-    const time_t now = (time_t)20807 * DAY;
+    const int64_t now = (int64_t)20807 * DAY;
     uint8_t* clock = s_ram + RAM_SIZE;
 
     forget_clock();
@@ -309,6 +320,7 @@ int main(void)
     test_days(&cart);
     test_write(&cart);
     test_saved_clock(&cart);
+    test_saved_clock_after_2038(&cart);
     test_bad_saved_clock(&cart);
 
     if (s_failures)
