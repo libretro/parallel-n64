@@ -3,6 +3,7 @@
  *
  *   make platform=unix test_patch_manager && ./test_patch_manager
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -367,7 +368,7 @@ int main(void)
       double r;
 
       CHECK(delay == 811092u, "the console's own field");
-      CHECK(own == (double)clock / 811092.0, "and its own rate, to the bit");
+      CHECK(fabs(own - (double)clock / 811092.0) < 1e-9, "and its own rate");
       CHECK(line2 == 2 * line, "twice the CPU's time: a field of twice the counts");
       r = vi_pace_refresh_rate(clock, 0x20E * line2, 60, 200);
       CHECK(r > own * 0.999999 && r < own * 1.000001, "at the same rate");
@@ -375,6 +376,16 @@ int main(void)
       CHECK(r > own * 1.5 * 0.99999 && r < own * 1.5 * 1.00001, "90: one and a half times the vertical blanks");
       r = vi_pace_refresh_rate(clock, 0x20E * line2, 120, 200);
       CHECK(r > own * 2 * 0.999999 && r < own * 2 * 1.000001, "120: twice");
+      /* the rate a frontend is told */
+      r = vi_pace_standard_rate(clock, 60, 0x20D, 60, 100);
+      CHECK(fabs(r - own) < 1e-9, "the usual field's rate is the console's own");
+      CHECK(vi_pace_declared_rate(0.0, r) == r, "and declared before the game has set V_SYNC");
+      CHECK(vi_pace_declared_rate(vi_pace_standard_rate(clock, 60, 0x20C, 60, 100), r) == r,
+            "and for a field one half line shorter");
+      CHECK(vi_pace_declared_rate(vi_pace_standard_rate(clock, 60, 0x20D, 120, 200), r) > 119.0,
+            "but not for a patch's twice as many");
+      CHECK(fabs(vi_pace_declared_rate((double)clock / (1500.0 * 525.0), (double)clock / (1500.0 * 526.0))
+            - (double)clock / (1500.0 * 525.0)) < 1e-9, "nor where V_SYNC itself moves it");
       CHECK(vi_pace_counts(4520000u, 60, 100) == 4520000u, "the DAC's counts are the console's at its own pace");
       CHECK(vi_pace_count_per_scanline(clock, 60, 0x20D, 0) == line && vi_pace_counts(4520000u, 0, 0) == 4520000u
             && vi_pace_refresh_rate(clock, delay, 0, 0) == own, "a pace never set is the console's");

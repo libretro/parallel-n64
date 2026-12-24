@@ -44,6 +44,32 @@ VI_PACE_INLINE double vi_pace_refresh_rate(unsigned int clock, unsigned int dela
    return (double)clock * rate * cpu_percent / (6000.0 * (double)delay);
 }
 
+/* The vertical blanks a second a region's usual field gives at the pace:
+ * V_SYNC 0x20D, or 0x271 for PAL */
+VI_PACE_INLINE double vi_pace_standard_rate(unsigned int clock,
+      unsigned int expected_refresh_rate, unsigned int v_sync,
+      unsigned int rate, unsigned int cpu_percent)
+{
+   return vi_pace_refresh_rate(clock, (v_sync + 1)
+         * vi_pace_count_per_scanline(clock, expected_refresh_rate, v_sync,
+            cpu_percent), rate, cpu_percent);
+}
+
+/* The frame rate to declare: a frontend may start its video over for a new
+ * one, and between a progressive and an interlaced field all that differs
+ * is what the count of a scanline is rounded by, under a thousandth. Such
+ * a difference goes into the declared sample rate instead, so that a frame
+ * has as many samples as it is given. */
+VI_PACE_INLINE double vi_pace_declared_rate(double actual, double standard)
+{
+   double apart = actual - standard;
+   if (apart < 0.0)
+      apart = -apart;
+   if (actual <= 0.0 || apart <= standard / 1000.0)
+      return standard;
+   return actual;
+}
+
 /* A duration in counts of the console's own, at the pace: what takes so
  * long outside the machine (the DAC playing samples) takes more counts
  * while more of them go by a second */
