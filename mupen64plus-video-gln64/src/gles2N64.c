@@ -1,5 +1,5 @@
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(HAVE_LIBNX)
 #include <dlfcn.h>
 #endif
 

@@ -55,7 +55,9 @@ typedef double GLdouble;
 #undef GL_COPY_WRITE_BUFFER_BINDING
 #include <GL/glcorearb.h>
 #else
+#ifndef HAVE_LIBNX /* (glsym has its own there) */
 #include <GL/gl.h>
+#endif
 #include <GL/glcorearb.h>
 #endif
 

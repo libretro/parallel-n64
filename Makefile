@@ -149,6 +149,26 @@ ifeq ($(platform), libounce)
    LIBS += -lnx
    LIBS += -lEGL -lGLESv2
 
+# Switch (libnx): a static core, linked into the frontend's Makefile.libnx.
+# HAVE_DEKO3D has to be what the frontend is built with: the core's renderer
+# on its deko3d driver then, whose library the frontend links, else OpenGL.
+# There is no recompiler here: new_dynarec.c wants a switch/mman.h that this
+# tree has not.
+else ifeq ($(platform), libnx)
+   TARGET := $(TARGET_NAME)_libretro_$(platform).a
+   CC := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc
+   CXX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-g++
+   AR := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc-ar
+   STATIC_LINKING := 1
+   WITH_DYNAREC :=
+   HAVE_PARALLEL := 0
+   HAVE_PARALLEL_RSP := 0
+   HAVE_DEKO3D ?= 0
+   GL_LIB :=
+   CPUFLAGS += -march=armv8-a+crc+fp+simd -mtune=cortex-a57 -mtp=soft -fPIE -ffunction-sections
+   COREFLAGS += -D__SWITCH__ -DHAVE_LIBNX
+   INCFLAGS_PLATFORM += -I$(DEVKITPRO)/libnx/include -I$(DEVKITPRO)/portlibs/switch/include
+
 # Unix
 else ifneq (,$(findstring unix,$(platform)))
    TARGET := $(TARGET_NAME)_libretro.so
