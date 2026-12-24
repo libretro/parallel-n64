@@ -40,6 +40,13 @@ enum mbc3_rtc_registers
     MBC3_RTC_REGS_COUNT
 };
 
+/* A saved clock, in the layout VBA-M, mGBA and SameBoy share: the registers
+ * and the latched ones as 32-bit words, then a Unix time in 64 bits, all
+ * little-endian. The time is that of the latched half for mGBA and of the
+ * first half for the others, so both halves are saved alike. Older files end
+ * after 32 bits of the time. */
+enum { MBC3_RTC_SAVE_SIZE = 48 };
+
 struct mbc3_rtc
 {
     uint8_t regs[MBC3_RTC_REGS_COUNT];
@@ -58,6 +65,10 @@ void init_mbc3_rtc(struct mbc3_rtc* rtc,
                    const struct clock_backend_interface* iclock);
 
 void poweron_mbc3_rtc(struct mbc3_rtc* rtc);
+
+void save_mbc3_rtc(const struct mbc3_rtc* rtc, uint8_t* dst);
+/* Returns 0, and leaves the clock alone, if src holds none */
+int load_mbc3_rtc(struct mbc3_rtc* rtc, const uint8_t* src);
 
 uint8_t read_mbc3_rtc_regs(struct mbc3_rtc* rtc, unsigned int reg);
 void write_mbc3_rtc_regs(struct mbc3_rtc* rtc, unsigned int reg, uint8_t value);
