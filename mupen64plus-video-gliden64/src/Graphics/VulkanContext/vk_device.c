@@ -8,11 +8,15 @@
 #ifdef HAVE_VKR_D3D
 #include "../D3DContext/vkr_backend.h"
 #endif
+#ifdef HAVE_DEKO3D
+#include "../Deko3dContext/dk_renderer.h"
+#endif
 
 static const struct retro_hw_render_interface_vulkan *g_interface;
 static const struct retro_hw_render_interface_d3d11 *g_d3d11;
 static const struct retro_hw_render_interface_d3d12 *g_d3d12;
 static const struct retro_hw_render_interface_d3d9 *g_d3d9;
+static const struct retro_hw_render_interface_deko3d *g_deko3d;
 static int g_enabled;
 static int g_interlock;
 static int g_dynamic_blend;
@@ -50,6 +54,8 @@ void gliden64_d3d9_set_interface(const struct retro_hw_render_interface_d3d9 *d3
    g_d3d9 = d3d;
 }
 
+void gliden64_deko3d_set_interface(const struct retro_hw_render_interface_deko3d *dk) { g_deko3d = dk; }
+
 vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void *cache, size_t cache_size)
 {
 #ifdef HAVE_VKR_D3D
@@ -62,12 +68,18 @@ vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void 
       return vkr_create_d3d12(g_d3d12, cfg, cache, cache_size);
 #endif
 #endif
+#ifdef HAVE_DEKO3D
+   (void)cache;
+   (void)cache_size;
+   return vkr_create_deko3d(g_deko3d, cfg);
+#else
    return vkr_create_lent(g_interface, cfg, cache, cache_size);
+#endif
 }
 
 int gliden64_renderer_has_device(void)
 {
-   return g_interface != NULL || g_d3d11 != NULL || g_d3d12 != NULL || g_d3d9 != NULL;
+   return g_interface != NULL || g_d3d11 != NULL || g_d3d12 != NULL || g_d3d9 != NULL || g_deko3d != NULL;
 }
 
 void gliden64_renderer_end_turn(void)

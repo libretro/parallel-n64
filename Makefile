@@ -167,6 +167,12 @@ else ifneq (,$(findstring unix,$(platform)))
    # dlopen (GLideN64's GraphicBuffer loader) lives in libdl before glibc
    # 2.34; the link is --no-undefined, so it has to be named.
    LDFLAGS += -ldl
+   # deko3d here is a test's, in software: its header, and its calls found
+   # in the program that loads the core (tools/lrhost_deko3d.c)
+   ifeq ($(HAVE_DEKO3D),1)
+      INCFLAGS_PLATFORM += -Itools/deko3d
+      LDFLAGS += -Wl,-z,undefs
+   endif
 
 
 

@@ -138,6 +138,12 @@ static struct retro_hw_render_context_negotiation_interface_d3d12 d3d12_negotiat
 static bool vkr_on_d3d9 = false;
 #endif
 
+#if defined(HAVE_GLIDEN64) && defined(HAVE_DEKO3D)
+/* or, on the Switch, on its deko3d device, the only one this build has a
+ * renderer of that kind for */
+#include <libretro_deko3d.h>
+#endif
+
 #if defined(HAVE_PARALLEL)
 #include "../mupen64plus-video-paraLLEl/parallel.h"
 
@@ -1833,6 +1839,19 @@ static void context_reset(void)
       return;
    gfx_unpark();
 #if defined(HAVE_GLIDEN64)
+#ifdef HAVE_DEKO3D
+   if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan)
+   {
+      const struct retro_hw_render_interface_deko3d *dk = NULL;
+      if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &dk) && dk
+            && dk->interface_type == RETRO_HW_RENDER_INTERFACE_DEKO3D)
+         gliden64_deko3d_set_interface(dk);
+      if (gliden64_on_vulkan)
+         gliden64_upscaler_set_interface(NULL);
+      reinit_gfx_plugin();
+      return;
+   }
+#endif
 #ifdef HAVE_VKR_D3D
    if (vkr_on_d3d11 && (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan))
    {
@@ -1982,6 +2001,7 @@ static void context_destroy(void)
       gliden64_d3d11_set_interface(NULL);
       gliden64_d3d12_set_interface(NULL);
       gliden64_d3d9_set_interface(NULL);
+      gliden64_deko3d_set_interface(NULL);
    }
 #endif
 }
@@ -2005,6 +2025,9 @@ static unsigned frontend_video_context(void)
 #ifdef HAVE_VKR_D3D
 #define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_D3D11 || (preferred) == RETRO_HW_CONTEXT_D3D12 \
       || (preferred) == RETRO_HW_CONTEXT_D3D9)
+#elif defined(HAVE_DEKO3D)
+/* (or deko3d) */
+#define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_DEKO3D)
 #else
 #define VKR_D3D_PREFERRED(preferred) 0
 #endif
@@ -2143,6 +2166,27 @@ static bool retro_init_vkr_d3d9(void)
 }
 #endif
 
+#ifdef HAVE_DEKO3D
+/* The context that renderer draws with where it is built for deko3d: that
+ * one, where the frontend's driver is it. Its rows are GL's, the bottom one
+ * first (dk_renderer.h). */
+static bool retro_init_gliden64_vulkan(void)
+{
+   gliden64_deko3d_set_interface(NULL);
+   if (frontend_video_context() != RETRO_HW_CONTEXT_DEKO3D)
+      return false;
+   hw_render.context_type       = RETRO_HW_CONTEXT_DEKO3D;
+   hw_render.version_major      = 1;
+   hw_render.version_minor      = 0;
+   hw_render.bottom_left_origin = true;
+   hw_render.context_reset      = context_reset;
+   hw_render.context_destroy    = context_destroy;
+   if (environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
+      return true;
+   hw_render.bottom_left_origin = false;
+   return false;
+}
+#else
 /* The context GLideN64's renderer draws with, which Glide64, Rice and glN64
  * share: Vulkan, or D3D9, D3D11 or D3D12 where the frontend's driver is that */
 static bool retro_init_gliden64_vulkan(void)
@@ -2185,6 +2229,7 @@ static bool retro_init_gliden64_vulkan(void)
       return false;
    return true;
 }
+#endif
 #endif
 
 static bool retro_init_vulkan(void)

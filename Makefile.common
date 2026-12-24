@@ -493,7 +493,9 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/convert.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/RSP_LoadMatrix.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_spirv.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c
+ifneq ($(HAVE_DEKO3D),1)
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_renderer.c
+endif
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_device.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_upscaler.c
 # (the upscaler's motion pass, on Vulkan too)
@@ -514,6 +516,15 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/vkr_dispatch.c
 CFLAGS        += -DHAVE_VKR_D3D -DHAVE_VKR_D3D12
 CXXFLAGS      += -DHAVE_VKR_D3D -DHAVE_VKR_D3D12
 INCFLAGS      += -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext
+endif
+# Or, in the Vulkan renderer's place, on the frontend's deko3d device (the
+# Switch): its SPIR-V as Maxwell machine code. The frontend links deko3d.
+ifeq ($(HAVE_DEKO3D),1)
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_maxwell.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/dk_renderer.c
+CFLAGS        += -DHAVE_DEKO3D
+CXXFLAGS      += -DHAVE_DEKO3D
 endif
 ifneq ($(HAVE_PARALLEL),1)
 SOURCES_C     += $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/rdp_worker.c
