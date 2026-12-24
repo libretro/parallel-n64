@@ -1498,7 +1498,8 @@ ANGRYLION_CHECKS := angrylion_vemit_test$(EXE_EXT) angrylion_gen_test$(EXE_EXT) 
 	angrylion_dpc_regs_test$(EXE_EXT) angrylion_noise_frame_test$(EXE_EXT) \
 	angrylion_legacy_light_test$(EXE_EXT) angrylion_s2dex1_test$(EXE_EXT) \
 	angrylion_f3dtri_test$(EXE_EXT) angrylion_f3dtri_c_test$(EXE_EXT) \
-	angrylion_tri_write_test$(EXE_EXT) angrylion_tri_write_c_test$(EXE_EXT)
+	angrylion_tri_write_test$(EXE_EXT) angrylion_tri_write_c_test$(EXE_EXT) \
+	angrylion_vi_workers_test$(EXE_EXT)
 
 tools: $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS)
 

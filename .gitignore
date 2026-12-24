@@ -55,6 +55,7 @@ new_dynarec_disasm.txt
 /subsystem_save_test
 /savestate_latch_check.tmp/
 /cpu_fallback_test
+/angrylion_vi_workers_test
 /cpu_fallback_check.tmp/
 
 /parallel_n64_libretro_libounce.nro
