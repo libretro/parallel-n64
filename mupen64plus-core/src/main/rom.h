@@ -41,7 +41,23 @@
 m64p_error open_rom(const unsigned char* romimage, unsigned int size);
 m64p_error close_rom(void);
 
-m64p_error open_disk(void);
+/* The 64DD disk loaded, expanded to its full size: the core's from
+ * open_disk() on, until the drive takes it or close_disk() */
+struct dd_image
+{
+    uint8_t* data;
+    size_t size;
+    size_t offset_sys;
+    size_t offset_id;
+    size_t offset_ram;
+    size_t size_ram;
+    unsigned int format;
+    unsigned int development;
+};
+extern struct dd_image g_dd_image;
+
+/* Takes the malloc'd @image where it succeeds */
+m64p_error open_disk(uint8_t* image, size_t size);
 m64p_error close_disk(void);
 
 extern int g_rom_size;

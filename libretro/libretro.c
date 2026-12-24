@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -1042,14 +1043,9 @@ bool is_cartridge_rom(const uint8_t* data)
 }
 
 
-/* Every 64DD disk used to be staged to one fixed filename, and the core
- * derives the disk-save name from the staged name by appending
- * ".disk_save".  It also prefers that save over the disk file itself, so
- * once any 64DD title had been played its save stood in for whatever
- * disk was loaded next: asking for Mario Artist Talent Studio got you
- * the last disk you had played.  Give each disk its own staged name so
- * its save is its own too. */
-static void dd_staged_name(char* out, size_t out_len, const char* dir,
+/* The core names a disk's save after this, ".disk_save" appended, and
+ * prefers that save over the disk: each disk has a name of its own. */
+static void dd_save_name(char* out, size_t out_len, const char* dir,
       char slash, const uint8_t* image, size_t image_size)
 {
    /* FNV-1a over the head of the image plus its length: the system area
@@ -1167,58 +1163,33 @@ static bool emu_step_load_data(void)
       if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir || !*dir)
          goto load_fail;
 
-      /* connect saved_memory.disk to disk */
+      /* connect saved_memory.disk to disk, cleared for the content that has it */
       g_dd_disk = saved_memory.disk;
+      format_disk(g_dd_disk);
 
-      /* The current core reads the DD disk and IPL by *filename*
-       * (open_disk() for MD5/settings and load_dd_disk() for the drive both
-       * fall back to retro_dd_path_img; load_dd_rom() reads the IPL from the
-       * system dir).  The old buffer-based M64CMD_DISK_OPEN/M64CMD_DDROM_OPEN
-       * commands this block used to call are a stale API the core no longer
-       * implements, so DISK_OPEN(buffer) was rejected and 64DD never loaded.
-       * Stage the disk image to a file and point the loader at it. */
+      /* The disk's saves go by this name, in the system directory, where the
+       * IPL is read from as well (load_dd_rom()). */
       {
-         char disk_tmp_path[512];
-         char ipl_path[512];
-         RFILE* df;
+         char path[512];
 
-         dd_staged_name(disk_tmp_path, sizeof(disk_tmp_path), dir, slash,
-                        disk_data, disk_size);
-         df = filestream_open(disk_tmp_path, RETRO_VFS_FILE_ACCESS_WRITE, RETRO_VFS_FILE_ACCESS_HINT_NONE);
-         if (df == NULL)
-         {
-            if (log_cb)
-               log_cb(RETRO_LOG_ERROR, "mupen64plus: couldn't stage DD disk image\n");
-            goto load_fail;
-         }
-         if (filestream_write(df, disk_data, disk_size) != (int64_t)disk_size)
-         {
-            if (log_cb)
-               log_cb(RETRO_LOG_ERROR, "mupen64plus: short write staging DD disk image\n");
-            filestream_close(df);
-            goto load_fail;
-         }
-         filestream_close(df);
-
-         retro_dd_path_img = strdup(disk_tmp_path);
-         snprintf(ipl_path, sizeof(ipl_path), "%s%c64DD_IPL.bin", dir, slash);
-         retro_dd_path_rom = strdup(ipl_path);
+         dd_save_name(path, sizeof(path), dir, slash, disk_data, disk_size);
+         retro_dd_path_img = strdup(path);
+         snprintf(path, sizeof(path), "%s%c64DD_IPL.bin", dir, slash);
+         retro_dd_path_rom = strdup(path);
          if (!retro_dd_path_img || !retro_dd_path_rom)
             goto load_fail;
       }
 
-      free(disk_data);
-      disk_data = NULL;
-
       if (log_cb)
          log_cb(RETRO_LOG_INFO, "EmuThread: M64CMD_DISK_OPEN\n");
 
-      if(CoreDoCommand(M64CMD_DISK_OPEN, 0, NULL))
+      if (disk_size > INT_MAX || CoreDoCommand(M64CMD_DISK_OPEN, (int)disk_size, disk_data))
       {
          if (log_cb)
             log_cb(RETRO_LOG_ERROR, "mupen64plus: Failed to load DISK\n");
          goto load_fail;
       }
+      disk_data = NULL; /* the core's now */
       disk_open = true;
 
       if (log_cb)
@@ -4152,7 +4123,6 @@ static void format_saved_memory(void)
                        DEFAULT_MEMPAK_VERSION);
       }
    }
-   format_disk(saved_memory.disk);
 }
 
 /* Reads the content at 'path' into one malloc'd buffer, or a cartridge that

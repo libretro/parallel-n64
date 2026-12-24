@@ -69,6 +69,15 @@ def disk_image():
     return bytes(image)
 
 
+def disk_save_name(image):
+    """The save's name: FNV-1a of the image's head and its length."""
+    value = 1469598103934665603
+    for byte in image[:0x10000]:
+        value = (value ^ byte) * 1099511628211 & (1 << 64) - 1
+    value = (value ^ len(image)) * 1099511628211 & (1 << 64) - 1
+    return f"parallel_n64_dd_{value:016x}.ndd.disk_save"
+
+
 def run(core_path, directory, case, cpu):
     core = C.CDLL(str(core_path))
     options = {
@@ -173,6 +182,13 @@ def run(core_path, directory, case, cpu):
         load(disk)
         boot(0x9abc)
         assert core.retro_get_memory_size(0) == save_size
+        assert not list(directory.glob("*.ndd")), "disk image written out"
+        # A save stands in for the disk.
+        core.retro_unload_game()
+        save = directory / disk_save_name(disk_image())
+        save.write_bytes(disk_image())
+        load(disk)
+        boot(0x9abc)
         core.retro_unload_game()
         load(cart)
         boot(0x1234)
@@ -189,9 +205,9 @@ def run(core_path, directory, case, cpu):
         load(cart)
         core.retro_unload_game()  # A cartridge can also be closed before setup.
         load(disk)
-        # Open parsed the staged image; make device setup fail to reopen it.
-        for staged_disk in directory.glob("parallel_n64_dd_*.ndd"):
-            staged_disk.unlink()
+        # The disk is good; make device setup fail on what stands for its save.
+        save = directory / disk_save_name(disk_image())
+        save.write_bytes(bytes(128))
         core.retro_run()
         polls.clear()
         core.retro_run()  # A failed setup must not be retried here.
@@ -199,6 +215,7 @@ def run(core_path, directory, case, cpu):
         state = C.create_string_buffer(core.retro_serialize_size())
         assert not core.retro_serialize(state, len(state)), "state saved after failed setup"
         core.retro_unload_game()
+        save.unlink()
         load(cart)
         boot(0x1234)
     elif case == "state":

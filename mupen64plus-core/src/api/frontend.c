@@ -157,9 +157,9 @@ EXPORT m64p_error CALL CoreDoCommand(m64p_command Command, int ParamInt, void *P
              * be loaded, and the frontend opens the ROM before the disk. */
             if (g_EmulatorRunning || l_DiskOpen)
                 return M64ERR_INVALID_STATE;
-            if (ParamPtr != NULL)
+            if (ParamPtr == NULL || ParamInt <= 0)
                 return M64ERR_INPUT_INVALID;
-            rval = open_disk();
+            rval = open_disk((uint8_t*) ParamPtr, (size_t) ParamInt);
             if (rval == M64ERR_SUCCESS)
             {
                 l_DiskOpen = 1;
