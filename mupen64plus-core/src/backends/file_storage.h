@@ -37,8 +37,12 @@ struct file_storage
 int open_file_storage(struct file_storage* storage, size_t size, const char* filename);
 int open_rom_file_storage(struct file_storage* storage, const char* filename);
 void close_file_storage(struct file_storage* storage);
+/* Writes what g_ifile_storage_deferred has yet to write. Closing does too. */
+void file_storage_flush(void);
 
 extern const struct storage_backend_interface g_ifile_storage;
+/* Saves reach the file at the next flush, adjacent ones as one write */
+extern const struct storage_backend_interface g_ifile_storage_deferred;
 extern const struct storage_backend_interface g_ifile_storage_ro;
 extern const struct storage_backend_interface g_isubfile_storage;
 

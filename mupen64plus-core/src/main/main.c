@@ -732,7 +732,7 @@ static void init_gb_ram(void* opaque, size_t ram_size, void** storage, const str
 
     /* init GB RAM storage */
     *storage = &data->ram_fstorage;
-    *istorage = &g_ifile_storage;
+    *istorage = &g_ifile_storage_deferred;
 }
 
 static void release_gb_ram(void* opaque)
@@ -751,6 +751,8 @@ void main_change_gb_cart(int control_id)
     struct gb_cart_data* data = &l_gb_carts_data[control_id];
 
     /* reset gb_cart_data */
+    release_gb_rom(data);
+    release_gb_ram(data);
     memset(data, 0, sizeof(*data));
     data->control_id = control_id;
 
@@ -839,6 +841,7 @@ m64p_error main_run(void)
          * returns when retro_return sets them again. */
         R4300_CLEAR_FRAME_STOP(&g_dev.r4300);
         run_device(&g_dev);
+        file_storage_flush();
         return M64ERR_SUCCESS;
     }
 
@@ -1174,6 +1177,7 @@ m64p_error main_run(void)
     pif_bootrom_hle_execute(&g_dev.r4300);
 
     run_device(&g_dev);
+    file_storage_flush();
 
     /* Per-frame yield (frame_break set by retro_return at the VI interrupt):
      * the game is still running, so return WITHOUT tearing anything down. The

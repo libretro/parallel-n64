@@ -1732,6 +1732,11 @@ test_gb_cart_clock$(EXE_EXT): tools/test_gb_cart_clock.c $(TEST_GB_CART_SRCS)
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
 		$^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+test_gb_save_batch$(EXE_EXT): tools/test_gb_save_batch.c $(CORE_DIR)/src/backends/file_storage.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
+		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
+		$^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_gb_cart_banks$(EXE_EXT): tools/test_gb_cart_banks.c $(TEST_GB_CART_SRCS)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
@@ -2899,6 +2904,7 @@ CORE_CHECKS += test_calendar_time$(EXE_EXT)
 CORE_CHECKS += test_patch_manager$(EXE_EXT)
 CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
+CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done

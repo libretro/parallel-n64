@@ -31,8 +31,57 @@
 
 #include <libretro_private.h>
 
+/* The run of bytes the deferred saves have yet to write */
+static struct
+{
+    struct file_storage* storage;
+    size_t start;
+    size_t end;
+    int fresh; /* saved to since the last try: a failed write waits for more */
+} s_pending;
+
+static file_status_t file_storage_write(struct file_storage* fstorage, size_t start, size_t size)
+{
+    file_status_t err;
+
+    /* On first save access ignore start/size and write full storage content,
+     * otherwise write only updated chunk */
+    if (fstorage->first_access) {
+        err = write_to_file(fstorage->filename, fstorage->data, fstorage->size);
+        if (err == file_ok)
+            fstorage->first_access = 0;
+    }
+    else {
+        err = write_chunk_to_file(fstorage->filename, fstorage->data + start, size, start);
+    }
+
+    switch(err)
+    {
+    case file_open_error:
+        log_cb(RETRO_LOG_WARN, "Couldn't open storage file '%s' for writing\n", fstorage->filename);
+        break;
+    case file_write_error:
+        log_cb(RETRO_LOG_WARN, "Failed to write storage file '%s'\n", fstorage->filename);
+        break;
+    default:
+        break;
+    }
+
+    return err;
+}
+
+static void pending_write(void)
+{
+    s_pending.fresh = 0;
+    if (file_storage_write(s_pending.storage, s_pending.start, s_pending.end - s_pending.start) == file_ok)
+        s_pending.storage = NULL;
+}
+
 int open_file_storage(struct file_storage* fstorage, size_t size, const char* filename)
 {
+    if (s_pending.storage == fstorage)
+        s_pending.storage = NULL;
+
     /* ! Take ownership of filename ! */
     fstorage->filename = filename;
     fstorage->size = size;
@@ -49,12 +98,14 @@ int open_file_storage(struct file_storage* fstorage, size_t size, const char* fi
 
 int open_rom_file_storage(struct file_storage* fstorage, const char* filename)
 {
+    file_status_t err;
+
     fstorage->data = NULL;
     fstorage->size = 0;
     fstorage->filename = NULL;
     fstorage->first_access = 1;
 
-    file_status_t err = load_file(filename, (void**)&fstorage->data, &fstorage->size);
+    err = load_file(filename, (void**)&fstorage->data, &fstorage->size);
 
     if (err == file_ok) {
         /* ! take ownsership of filename ! */
@@ -66,6 +117,11 @@ int open_rom_file_storage(struct file_storage* fstorage, const char* filename)
 
 void close_file_storage(struct file_storage* fstorage)
 {
+    if (s_pending.storage == fstorage && fstorage != NULL) {
+        pending_write();
+        s_pending.storage = NULL;
+    }
+
     if(fstorage->data)
     {
         free((void*)fstorage->data);
@@ -94,31 +150,36 @@ static size_t file_storage_size(const void* storage)
 
 static void file_storage_save(void* storage, size_t start, size_t size)
 {
+    file_storage_write((struct file_storage*)storage, start, size);
+}
+
+/* One run for all storages: the files get every save in order, also when two
+ * storages are the same file, and only the bytes that were saved. */
+static void file_storage_save_deferred(void* storage, size_t start, size_t size)
+{
     struct file_storage* fstorage = (struct file_storage*)storage;
+    size_t end = start + size;
 
-    file_status_t err;
-
-    /* On first save access ignore start/size and write full storage content,
-     * otherwise write only updated chunk */
-    if (fstorage->first_access) {
-        fstorage->first_access = 0;
-        err = write_to_file(fstorage->filename, fstorage->data, fstorage->size);
+    if (s_pending.storage == fstorage && start <= s_pending.end && end >= s_pending.start) {
+        if (start < s_pending.start)
+            s_pending.start = start;
+        if (end > s_pending.end)
+            s_pending.end = end;
     }
     else {
-        err = write_chunk_to_file(fstorage->filename, fstorage->data + start, size, start);
+        if (s_pending.storage != NULL)
+            pending_write();
+        s_pending.storage = fstorage;
+        s_pending.start = start;
+        s_pending.end = end;
     }
+    s_pending.fresh = 1;
+}
 
-    switch(err)
-    {
-    case file_open_error:
-        log_cb(RETRO_LOG_WARN, "Couldn't open storage file '%s' for writing\n", fstorage->filename);
-        break;
-    case file_write_error:
-        log_cb(RETRO_LOG_WARN, "Failed to write storage file '%s'\n", fstorage->filename);
-        break;
-    default:
-        break;
-    }
+void file_storage_flush(void)
+{
+    if (s_pending.storage != NULL && s_pending.fresh)
+        pending_write();
 }
 
 static void file_storage_parent_save(void* storage, size_t start, size_t size)
@@ -138,6 +199,14 @@ const struct storage_backend_interface g_ifile_storage =
     file_storage_data,
     file_storage_size,
     file_storage_save
+};
+
+
+const struct storage_backend_interface g_ifile_storage_deferred =
+{
+    file_storage_data,
+    file_storage_size,
+    file_storage_save_deferred
 };
 
 
