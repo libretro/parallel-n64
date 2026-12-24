@@ -2684,7 +2684,7 @@ test_gliden64_rdram_to_color$(EXE_EXT): tools/test_gliden64_rdram_to_color.c $(V
 # -Ofast as the core itself is built: that is what turned the quotient into
 # a product with the reciprocal
 test_gliden64_window_scale$(EXE_EXT): tools/test_gliden64_window_scale.c $(VIDEODIR_GLIDEN64)/src/DisplayWindow.c
-	$(CC) $(CHECK_CFLAGS) -Ofast $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(LIBRETRO_COMM_DIR)/include -I$(CORE_DIR)/src/api tools/test_gliden64_window_scale.c $(VIDEODIR_GLIDEN64)/src/DisplayWindow.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+	$(CC) $(CHECK_CFLAGS) -Ofast $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(LIBRETRO_COMM_DIR)/include -isystem $(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include -I$(CORE_DIR)/src/api tools/test_gliden64_window_scale.c $(VIDEODIR_GLIDEN64)/src/DisplayWindow.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 test_gliden64_deferred_readback$(EXE_EXT): tools/test_gliden64_deferred_readback.c $(VIDEODIR_GLIDEN64)/src/BufferCopy/DeferredReadback.h
 	$(CC) -std=c89 $(CHECK_CFLAGS) $(CHECK_SANITIZE) -isystem $(LIBRETRO_COMM_DIR)/include $< -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)

@@ -396,8 +396,9 @@ static unsigned shownArgs[4];
 static float shownScale;
 static int shownSrc[4], shownDst[4];
 void gliden64_vulkan_shown(unsigned _address, unsigned _width, unsigned _size,
-	unsigned _height, float _scale, const int *_src, const int *_dst)
+	unsigned _height, float _scale, const int *_src, const int *_dst, unsigned _texture)
 {
+	(void)_texture;
 	shownArgs[0] = _address; shownArgs[1] = _width; shownArgs[2] = _size; shownArgs[3] = _height;
 	shownScale = _scale;
 	memcpy(shownSrc, _src, sizeof(shownSrc));
