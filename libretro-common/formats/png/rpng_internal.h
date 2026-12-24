@@ -52,8 +52,6 @@ struct rpng_ext_span
 enum rpng_pool_slot
 {
    RPNG_POOL_RING = 0,   /* the inflate ring                         */
-   RPNG_POOL_LINES,      /* the three out-of-place scanlines, one block */
-   RPNG_POOL_PASS,       /* the Adam7 pass buffer                     */
    RPNG_POOL_OUT,        /* the decoded image, given back by the caller */
    RPNG_POOL_SLOTS
 };
@@ -70,6 +68,16 @@ struct rpng_pool
    const struct trans_stream_backend *stream_backend;
 };
 
+#if defined(_WIN32) && !defined(_XBOX) && defined(HAVE_THREADS)
+#define RPNG_WORKER_POOL
+struct rpng_worker
+{
+   struct rpng_pool pool;
+   rpng_t *idle;
+};
+struct rpng_worker *rpng_swap_worker_pool(struct rpng_worker *worker);
+#endif
+
 void  rpng_set_pool(rpng_t *rpng, struct rpng_pool *pool);
 void *rpng_pool_take(struct rpng_pool *pool, int slot, size_t size);
 void  rpng_pool_give(struct rpng_pool *pool, int slot, void *p,
@@ -79,6 +87,21 @@ void  rpng_pool_release(struct rpng_pool *pool);
 /* See rpng.c. */
 bool rpng_add_idat_spans(rpng_t *rpng, const uint8_t *base,
       const struct rpng_ext_span *v, int n);
+
+struct image_cms;
+
+/* The transform to sRGB from the colour chunks before @buf's first
+ * IDAT, NULL when there is none to make (image_cms_free it) */
+struct image_cms *rpng_cms_from_png(const uint8_t *buf, size_t len);
+
+/* Rows through @cms, borrowed until the decode ends, instead of what
+ * the PNG's own chunks give; before the first rpng_process_image */
+void rpng_lend_cms(rpng_t *rpng, const struct image_cms *cms);
+
+bool rpng_chunk_ignored(const uint8_t *header);
+
+int rpng_process_slice(rpng_t *r, const uint8_t *base, size_t off,
+      uint32_t size, bool final, void **pixels, bool rgba);
 
 struct png_ihdr
 {

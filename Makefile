@@ -2001,6 +2001,7 @@ test_gliden64_txutil$(EXE_EXT): tools/test_gliden64_txutil.c $(VIDEODIR_GLIDEN64
 # rpng and the VFS it reads and writes through
 TXIMAGE_TEST_SRC := $(VIDEODIR_GLIDEN64)/src/GLideNHQ/TxImage.c \
 	$(addprefix $(LIBRETRO_COMM_DIR)/,formats/png/rpng.c formats/png/rpng_encode.c file/rpng_file.c \
+	formats/image/image_cms.c \
 	streams/file_stream.c vfs/vfs_implementation.c streams/trans_stream.c streams/trans_stream_deflate.c \
 	streams/trans_stream_pipe.c streams/interface_stream.c streams/memory_stream.c encodings/encoding_crc32.c \
 	encodings/encoding_deflate.c string/rstrtod.c string/stdstring.c compat/compat_strl.c file/file_path.c \

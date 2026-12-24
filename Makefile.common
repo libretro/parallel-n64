@@ -334,6 +334,7 @@ SOURCES_C += $(LIBRETRO_DIR)/libretro.c \
 				 $(LIBRETRO_COMM_DIR)/formats/7z/r7z_filters.c \
 				 $(LIBRETRO_COMM_DIR)/formats/rar/rrar_ppmd7.c \
 				 $(LIBRETRO_COMM_DIR)/formats/png/rpng.c \
+				 $(LIBRETRO_COMM_DIR)/formats/image/image_cms.c \
 				 $(LIBRETRO_COMM_DIR)/formats/png/rpng_encode.c \
 				 $(LIBRETRO_COMM_DIR)/file/rpng_file.c \
 				 $(LIBRETRO_COMM_DIR)/streams/interface_stream.c \
