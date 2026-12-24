@@ -162,13 +162,8 @@ static int a64_arc_extract_into(struct a64_arc* a, uint32_t i, uint8_t* dst, siz
     if (a->zip)
         return rzip_archive_extract_into(a->zip, i, dst, size, &len) == RZIP_OK
             && len == size;
-    {
-        const uint8_t* src = NULL;
-        if (r7z_archive_entry_borrow(a->sz, i, &src, &len) != R7Z_OK || len != size)
-            return 0;
-        memcpy(dst, src, size);
-        return 1;
-    }
+    return r7z_archive_extract_into(a->sz, i, dst, size, &len) == R7Z_OK
+        && len == size;
 }
 
 /* Member @i in a buffer of its own, for the caller to free(). A 7z member
@@ -247,13 +242,13 @@ static void aleck64_select(const struct a64_game* game)
  * archive holds nothing loadable. Sets the g_aleck64_* game flags when the
  * archive matched a MAME set. */
 /* The member into @lend where it fits and is no disk's, else a buffer of its
- * own.  A 7z member is decoded in the archive's buffer and handed over. */
+ * own. */
 static uint8_t* a64_arc_take(struct a64_arc* a, uint32_t i, const char* name,
                              uint8_t* lend, size_t lend_size, size_t* out_size)
 {
     size_t size = a64_arc_size(a, i);
 
-    if (!lend || !a->zip || size > lend_size || name_ends_with(name, ".ndd"))
+    if (!lend || size > lend_size || name_ends_with(name, ".ndd"))
         return a64_arc_extract(a, i, out_size);
     if (!a64_arc_extract_into(a, i, lend, size))
         return NULL;

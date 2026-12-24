@@ -329,6 +329,34 @@ static void archive_7z_checks(void)
     assert(rom[0x2000] == 0 && rom[0xffffff] == 0);
     free(rom);
 
+    /* a 7z member into memory lent for it: its folder's only one, decoded
+     * there, and one of a solid folder */
+    {
+        static const struct { const uint8_t* data; size_t len; const char* name; } arcs[2] = {
+            { a64_7z_nonsolid, sizeof(a64_7z_nonsolid), "sub/game.v64" },
+            { a64_7z_solid,    sizeof(a64_7z_solid),    "b.z64" }
+        };
+        int k;
+
+        for (k = 0; k < 2; ++k) {
+            uint8_t* got;
+            size_t   got_size;
+
+            assert(aleck64_load_archive(arcs[k].data, arcs[k].len, arcs[k].name,
+                                        &rom, &rom_size) == 1);
+            lend_size = rom_size;
+            lend      = (uint8_t*)malloc(rom_size);
+            assert(lend != NULL);
+            assert(load_file(tmp_path, arcs[k].data, arcs[k].len, arcs[k].name,
+                             &got, &got_size) == 1);
+            assert(got == lend && got_size == rom_size && memcmp(got, rom, rom_size) == 0);
+            free(rom);
+            free(lend);
+        }
+        lend      = NULL;
+        lend_size = 0;
+    }
+
     /* read in place from disk, positioned after the sniffed head */
     assert(load_file(tmp_path, a64_7z_solid, sizeof(a64_7z_solid), "b.z64",
                      &rom, &rom_size) == 1);
