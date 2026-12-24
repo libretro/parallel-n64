@@ -5,6 +5,9 @@
  * go, more of them than are kept track of, one drawn over another with
  * other dimensions, and a scissor that opens between two draws.
  *
+ * A savestate has RDRAM only. After a load the finer picture is made of it,
+ * and a rectangle drawn over a part must leave the rest as it was saved.
+ *
  * Built by `make check-angrylion` (top-level Makefile). Exit status 0 on pass.
  */
 #include "n64video.h"
@@ -120,6 +123,53 @@ static void draw(int what)
     }
 }
 
+/* The first drawing is saved, and loaded over the last or in a new session;
+ * then a part of the image is drawn. */
+static uint32_t load(uint32_t scale, uint32_t workers, int fresh)
+{
+    static uint32_t saved_rdram[RDRAM_SIZE / 4u];
+    static uint8_t packed[RDP_HIDDEN_SIZE];
+    static struct rdp_saved_state saved;
+    static struct rdp_saved_images images;
+    uint32_t i, apart = 0;
+    uint8_t *hidden;
+    size_t size;
+    begin(scale, workers);
+    draw(0);
+    run();
+    n64video_state_save(&saved);
+    n64video_hidden_save(packed, &images);
+    memcpy(saved_rdram, rdram, sizeof(rdram));
+    if (fresh)
+    {
+        n64video_close();
+        begin(scale, workers);
+    }
+    else
+    {
+        draw(3);
+        run();
+    }
+    memcpy(rdram, saved_rdram, sizeof(rdram));
+    n64video_state_load(&saved);
+    n64video_hidden_load(packed, &images);
+    words = 0;
+    fill(0x2469, 30, 12, 50, 20);
+    run();
+    hidden = n64video_hidden_store(&size);
+    if (scale == 1u && workers == 0 && !fresh)
+    {
+        memcpy(want, rdram, sizeof(want));
+        memcpy(hidden_want, hidden, size);
+    }
+    for (i = 0; i < RDRAM_SIZE / 4u; i++)
+        apart += rdram[i] != want[i];
+    for (i = 0; i < size; i++)
+        apart += hidden[i] != hidden_want[i];
+    n64video_close();
+    return apart;
+}
+
 int main(void)
 {
     uint32_t i, scale, workers, apart;
@@ -156,6 +206,19 @@ int main(void)
                     failures++;
                 }
                 n64video_close();
+            }
+    for (scale = 1; scale <= 4u; scale *= 2u)
+        for (workers = 0; workers <= 3u; workers++)
+            for (what = 0; what < 2; what++)
+            {
+                apart = load(scale, workers, what);
+                if (apart || want[(IMAGES + 64u * 2u * 10u + 24u) / 4u] == 0)
+                {
+                    printf("FAIL: loaded %s at %ux, %u workers: %u differ\n",
+                           what ? "in a new session" : "over another drawing",
+                           (unsigned)scale, (unsigned)workers, (unsigned)apart);
+                    failures++;
+                }
             }
     if (failures)
         return 1;

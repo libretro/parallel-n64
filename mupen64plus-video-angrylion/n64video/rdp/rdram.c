@@ -144,80 +144,89 @@ static struct
     uint32_t size;      /* pixel size code: 2 = 16-bit, 3 = 32-bit */
 } px_resolve_job;
 
+/* One console pixel out of its block of samples, and its hidden bits */
+static STRICTINLINE uint16_t px_average16(uint32_t block, uint32_t stride, uint8_t* hidden)
+{
+    const uint32_t f = px_scale, shift = f == 4 ? 4 : 2, half = f * f >> 1;
+    uint32_t r = 0, g = 0, b = 0, cvg = 0, sx, sy;
+    for (sy = 0; sy < f; sy++)
+        for (sx = 0; sx < f; sx++)
+        {
+            uint32_t di = (block + stride * sy + sx) & px_mask16;
+            uint16_t v = px16[di ^ WORD_ADDR_XOR];
+            r += (v >> 11) & 31; g += (v >> 6) & 31; b += (v >> 1) & 31;
+            /* three-bit coverage: the word's low bit above the
+             * two hidden bits */
+            cvg += ((v & 1) << 2) | (px_hidden[di] & 3);
+        }
+    r = (r + half) >> shift; g = (g + half) >> shift; b = (b + half) >> shift;
+    /* the block's coverage is what the video interface's edge
+     * filter keys on: the average, so a pixel whose colour is
+     * already the supersampled blend of an edge is not blurred
+     * a second time as a partly covered one */
+    cvg = (cvg + half) >> shift;
+    *hidden = (uint8_t)(cvg & 3);
+    return (uint16_t)((r << 11) | (g << 6) | (b << 1) | ((cvg >> 2) & 1));
+}
+
+static STRICTINLINE uint32_t px_average32(uint32_t block, uint32_t stride)
+{
+    const uint32_t f = px_scale, shift = f == 4 ? 4 : 2, half = f * f >> 1;
+    uint32_t r = 0, g = 0, b = 0, a = 0, sx, sy;
+    for (sy = 0; sy < f; sy++)
+        for (sx = 0; sx < f; sx++)
+        {
+            uint32_t v = px32[(block + stride * sy + sx) & px_mask32];
+            r += v >> 24; g += (v >> 16) & 0xff; b += (v >> 8) & 0xff; a += v & 0xff;
+        }
+    r = (r + half) >> shift; g = (g + half) >> shift;
+    b = (b + half) >> shift; a = (a + half) >> shift;
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
 static void px_resolve_rows(uint32_t wid)
 {
-    uint32_t f = px_scale, samples = f * f;
-    /* the factor is a power of two: so is the sample count, and the
-     * rounded average is a shift */
-    uint32_t shift = f == 4 ? 4 : (f == 2 ? 2 : 0);
-    uint32_t half = samples >> 1;
-    uint32_t width = px_resolve_job.width;
-    uint32_t stride = width * f;     /* domain pixels per domain row */
-    uint32_t nw = parallel_num_workers();
-    uint32_t y;
+    const uint32_t f = px_scale, samples = f * f;
+    const uint32_t width = px_resolve_job.width;
+    const uint32_t stride = width * f;     /* domain pixels per domain row */
+    const uint32_t nw = parallel_num_workers();
+    uint32_t x, y;
 
     if (px_resolve_job.size == 2)
     {
-        uint32_t base16 = (px_resolve_job.addr * samples) >> 1;
+        const uint32_t base16 = (px_resolve_job.addr * samples) >> 1;
         for (y = wid; y < px_resolve_job.rows; y += nw)
         {
-            uint32_t x;
             uint32_t idx16 = (px_resolve_job.addr >> 1) + y * width;
-            uint32_t row0 = base16 + stride * (y * f);
+            const uint32_t row0 = base16 + stride * (y * f);
             for (x = 0; x < width; x++, idx16++)
             {
-                uint32_t sx, sy, i;
-                uint32_t r = 0, g = 0, b = 0, cvg = 0;
-                for (sy = 0; sy < f; sy++)
-                    for (sx = 0; sx < f; sx++)
-                    {
-                        uint32_t di = (row0 + stride * sy + x * f + sx) & px_mask16;
-                        uint16_t v = px16[di ^ WORD_ADDR_XOR];
-                        r += (v >> 11) & 31; g += (v >> 6) & 31; b += (v >> 1) & 31;
-                        /* three-bit coverage: the word's low bit above the
-                         * two hidden bits */
-                        cvg += ((v & 1) << 2) | (px_hidden[di] & 3);
-                    }
-                r = (r + half) >> shift; g = (g + half) >> shift; b = (b + half) >> shift;
-                /* the block's coverage is what the video interface's edge
-                 * filter keys on: the average, so a pixel whose colour is
-                 * already the supersampled blend of an edge is not blurred
-                 * a second time as a partly covered one */
-                cvg = (cvg + half) >> shift;
-                i = idx16 & (RDRAM_MASK >> 1);
+                const uint32_t i = idx16 & (RDRAM_MASK >> 1);
+                uint8_t hidden;
+                const uint16_t v = px_average16(row0 + x * f, stride, &hidden);
                 if (i <= idxlim16)
                 {
-                    rdram16[i ^ WORD_ADDR_XOR] = (uint16_t)((r << 11) | (g << 6) | (b << 1) | ((cvg >> 2) & 1));
-                    rdram_hidden[i] = (uint8_t)(cvg & 3);
+                    rdram16[i ^ WORD_ADDR_XOR] = v;
+                    rdram_hidden[i] = hidden;
                 }
             }
         }
     }
     else if (px_resolve_job.size == 3)
     {
-        uint32_t base32 = (px_resolve_job.addr * samples) >> 2;
+        const uint32_t base32 = (px_resolve_job.addr * samples) >> 2;
         for (y = wid; y < px_resolve_job.rows; y += nw)
         {
-            uint32_t x;
             uint32_t idx32 = (px_resolve_job.addr >> 2) + y * width;
-            uint32_t row0 = base32 + stride * (y * f);
+            const uint32_t row0 = base32 + stride * (y * f);
             for (x = 0; x < width; x++, idx32++)
             {
-                uint32_t sx, sy, i;
-                uint32_t r = 0, g = 0, b = 0, a = 0;
-                uint32_t first = row0 + x * f;
-                for (sy = 0; sy < f; sy++)
-                    for (sx = 0; sx < f; sx++)
-                    {
-                        uint32_t v = px32[(first + stride * sy + sx) & px_mask32];
-                        r += v >> 24; g += (v >> 16) & 0xff; b += (v >> 8) & 0xff; a += v & 0xff;
-                    }
-                r = (r + half) >> shift; g = (g + half) >> shift;
-                b = (b + half) >> shift; a = (a + half) >> shift;
-                i = idx32 & (RDRAM_MASK >> 2);
+                const uint32_t i = idx32 & (RDRAM_MASK >> 2);
+                const uint32_t first = row0 + x * f;
+                const uint32_t v = px_average32(first, stride);
                 if (i <= idxlim32)
                 {
-                    rdram32[i] = (r << 24) | (g << 16) | (b << 8) | a;
+                    rdram32[i] = v;
                     rdram_hidden[i << 1]       = px_hidden[(first << 1) & (px_mask16)];
                     rdram_hidden[(i << 1) + 1] = px_hidden[((first << 1) + 1) & (px_mask16)];
                 }
@@ -226,7 +235,72 @@ static void px_resolve_rows(uint32_t wid)
     }
 }
 
-void n64video_resolve(uint32_t addr, uint32_t width, uint32_t rows, uint32_t size)
+/* The other way, after RDRAM was replaced by a savestate's: a pixel that
+ * is not what its samples come to gets samples that are all like it. The
+ * others keep theirs, and with them the higher resolution. */
+static void px_refresh_rows(uint32_t wid)
+{
+    const uint32_t f = px_scale, samples = f * f;
+    const uint32_t width = px_resolve_job.width;
+    const uint32_t stride = width * f;
+    const uint32_t nw = parallel_num_workers();
+    uint32_t x, y, sx, sy;
+
+    if (px_resolve_job.size == 2)
+    {
+        const uint32_t base16 = (px_resolve_job.addr * samples) >> 1;
+        for (y = wid; y < px_resolve_job.rows; y += nw)
+        {
+            uint32_t idx16 = (px_resolve_job.addr >> 1) + y * width;
+            const uint32_t row0 = base16 + stride * (y * f);
+            for (x = 0; x < width; x++, idx16++)
+            {
+                const uint32_t i = idx16 & (RDRAM_MASK >> 1);
+                const uint32_t first = row0 + x * f;
+                uint8_t hidden;
+                if (i > idxlim16 || (px_average16(first, stride, &hidden) == rdram16[i ^ WORD_ADDR_XOR]
+                                     && hidden == rdram_hidden[i]))
+                    continue;
+                for (sy = 0; sy < f; sy++)
+                    for (sx = 0; sx < f; sx++)
+                    {
+                        const uint32_t di = (first + stride * sy + sx) & px_mask16;
+                        px16[di ^ WORD_ADDR_XOR] = rdram16[i ^ WORD_ADDR_XOR];
+                        px_hidden[di] = rdram_hidden[i];
+                    }
+            }
+        }
+    }
+    else
+    {
+        const uint32_t base32 = (px_resolve_job.addr * samples) >> 2;
+        for (y = wid; y < px_resolve_job.rows; y += nw)
+        {
+            uint32_t idx32 = (px_resolve_job.addr >> 2) + y * width;
+            const uint32_t row0 = base32 + stride * (y * f);
+            for (x = 0; x < width; x++, idx32++)
+            {
+                const uint32_t i = idx32 & (RDRAM_MASK >> 2);
+                const uint32_t first = row0 + x * f;
+                if (i > idxlim32 || (px_average32(first, stride) == rdram32[i]
+                                     && px_hidden[(first << 1) & px_mask16] == rdram_hidden[i << 1]
+                                     && px_hidden[((first << 1) + 1) & px_mask16] == rdram_hidden[(i << 1) + 1]))
+                    continue;
+                for (sy = 0; sy < f; sy++)
+                    for (sx = 0; sx < f; sx++)
+                    {
+                        const uint32_t di = (first + stride * sy + sx) & px_mask32;
+                        px32[di] = rdram32[i];
+                        px_hidden[di << 1]       = rdram_hidden[i << 1];
+                        px_hidden[(di << 1) + 1] = rdram_hidden[(i << 1) + 1];
+                    }
+            }
+        }
+    }
+}
+
+static void px_run_rows(uint32_t addr, uint32_t width, uint32_t rows, uint32_t size,
+                        void (*run)(uint32_t))
 {
     if (px_scale == 1 || !width || !rows || (size != 2 && size != 3))
         return;
@@ -234,7 +308,17 @@ void n64video_resolve(uint32_t addr, uint32_t width, uint32_t rows, uint32_t siz
     px_resolve_job.width = width;
     px_resolve_job.rows  = rows;
     px_resolve_job.size  = size;
-    parallel_run(px_resolve_rows);
+    parallel_run(run);
+}
+
+void n64video_resolve(uint32_t addr, uint32_t width, uint32_t rows, uint32_t size)
+{
+    px_run_rows(addr, width, rows, size, px_resolve_rows);
+}
+
+static void n64video_refresh(uint32_t addr, uint32_t width, uint32_t rows, uint32_t size)
+{
+    px_run_rows(addr, width, rows, size, px_refresh_rows);
 }
 
 static STRICTINLINE bool px_valid_idx8(uint32_t in)

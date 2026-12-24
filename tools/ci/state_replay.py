@@ -252,7 +252,7 @@ def going_on(core):
 TEXELS, ONCE = 0x360000, 0x370000
 
 
-def set_up_once(core):
+def set_up_once(core, scale):
     steps = field(0x20d, False)
     texels = [0x01010101 * (2 * i + 1) for i in range(32)]
     steps += put(TEXELS, texels)
@@ -287,7 +287,7 @@ def set_up_once(core):
             0x0580fffd, 0]           # bltz  t4, back to mfc0
     loop += wait + [0x25ad0008, 0xad2d0004] + wait  # the other half
     loop += [0x10000000 | -(len(loop) + 1 - 3) & 0xffff, 0]
-    session = replay_cartridge(core, "set up once",
+    session = replay_cartridge(core, f"set up once, at {scale}",
                                cartridge(steps + [loop], "E"), 16)
     count = session.word(LIST) >> 2 & 0x3ff
     assert count > 10, count
@@ -500,7 +500,10 @@ def main():
         core.core.retro_unload_game()
 
         going_on(core)
-        set_up_once(core)
+        for scale in (b"1x", b"2x"):
+            core.options[b"parallel-n64-upscaling"] = scale
+            set_up_once(core, scale.decode())
+        del core.options[b"parallel-n64-upscaling"]
         interlaced(core)
         mapped_reads(core)
         for kind in (1, 2):

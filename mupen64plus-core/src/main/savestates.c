@@ -65,29 +65,32 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const uint32_t savestate_latest_version = 0x0001000e;  /* 1.14 */
+static const uint32_t savestate_latest_version = 0x0001000f;  /* 1.15 */
 
 enum {
    SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
    SAVESTATE_CLOCK_SIZE = 20,
    SAVESTATE_RSP_REGS_SIZE = (32 + 2) * 4 + (32 * 8 + 3 * 8 + 7) * 2,
    SAVESTATE_RDP_SIZE = RDP_STATE_WORDS * 4,
+   SAVESTATE_HIDDEN_SIZE = RDP_HIDDEN_SIZE + RDP_IMAGES_WORDS * 4,
    SAVESTATE_LUTS_SIZE = 2 * 0x100000 * 4,
    SAVESTATE_TLB_RUNS_SIZE = 4 + TLB_RUNS * 16,
    /* what a state is larger than its contents, for later versions: these
     * take what they add from here, and the size stays */
    SAVESTATE_RESERVE = 0x10000 - HLE_STATE_SIZE - SAVESTATE_RDP_SIZE
+         - RDP_IMAGES_WORDS * 4
 };
 
 static size_t savestates_m64p_payload_size(uint32_t version)
 {
    /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
     * noise phase, COP0/COP2 latches, calendar, RSP registers, the HLE
-    * plugin's tasks and the RDP. */
+    * plugin's tasks, the RDP and RDRAM's ninth bits. */
    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
       + (version >= 0x0001000b ? SAVESTATE_RSP_REGS_SIZE : 0)
       + (version >= 0x0001000d ? HLE_STATE_SIZE : 0)
       + (version >= 0x0001000e ? SAVESTATE_RDP_SIZE : 0)
+      + (version >= 0x0001000f ? SAVESTATE_HIDDEN_SIZE : 0)
       - (version >= 0x0001000c ? SAVESTATE_LUTS_SIZE - SAVESTATE_TLB_RUNS_SIZE : 0)
       + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
       + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
@@ -725,6 +728,22 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
 #endif
    }
 
+   /* RDRAM's ninth bits (since 1.15), and the images in it. In an older
+    * state they are as where nothing was drawn. */
+   if (version >= 0x0001000f) {
+      const unsigned char *hidden = curr;
+      struct rdp_saved_images images;
+      curr += RDP_HIDDEN_SIZE;
+      COPYARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
+#ifdef HAVE_THR_AL
+      n64video_hidden_load(hidden, &images);
+#endif
+   }
+#ifdef HAVE_THR_AL
+   else
+      n64video_hidden_load(NULL, NULL);
+#endif
+
    if (version >= 0x00010001
          && (g_clock_libretro.active ? saved_calendar_active : RollbackRtcOnLoadState))
       g_dev.cart.af_rtc.control = saved_af_rtc_control;
@@ -1160,6 +1179,19 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       memset(&rdp, 0, sizeof(rdp));
 #endif
       PUTARRAY(&rdp, curr, uint32_t, RDP_STATE_WORDS);
+   }
+
+   /* RDRAM's ninth bits (since 1.15), and the images in it */
+   {
+      struct rdp_saved_images images;
+#ifdef HAVE_THR_AL
+      n64video_hidden_save(curr, &images);
+#else
+      memset(curr, 0, RDP_HIDDEN_SIZE);
+      memset(&images, 0, sizeof(images));
+#endif
+      curr += RDP_HIDDEN_SIZE;
+      PUTARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
    }
 
    /* The same machine is the same state, to its last byte */

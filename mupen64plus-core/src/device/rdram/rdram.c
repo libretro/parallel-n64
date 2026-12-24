@@ -285,13 +285,15 @@ void write_rdram_regs(void* opaque, uint32_t address, uint32_t value, uint32_t m
 static uint8_t* g_rdram_hidden;
 static size_t   g_rdram_hidden_size;
 static uint8_t* g_rdram_hidden_own;
+static void   (*g_rdram_hidden_written)(uint32_t byte_addr);
 
 /* the second half of a 64-bit init-mode store still to come */
 static uint32_t g_mi_repeat_base, g_mi_repeat_len;
 static int      g_mi_repeat_pending;
 
-void rdram_set_hidden_store(uint8_t* store, size_t size)
+void rdram_set_hidden_store(uint8_t* store, size_t size, void (*written)(uint32_t byte_addr))
 {
+    g_rdram_hidden_written = written;
     g_rdram_hidden = store;
     g_rdram_hidden_size = size;
 }
@@ -318,7 +320,11 @@ static void rdram_hidden_set(uint32_t byte_addr, unsigned bit)
     uint32_t idx = byte_addr >> 1;
     uint8_t m = (byte_addr & 1) ? 1 : 2;
     if (idx < g_rdram_hidden_size)
+    {
         g_rdram_hidden[idx] = (uint8_t)((g_rdram_hidden[idx] & ~m) | (bit ? m : 0));
+        if (g_rdram_hidden_written != NULL)
+            g_rdram_hidden_written(byte_addr);
+    }
 }
 
 static unsigned rdram_hidden_get(uint32_t byte_addr)

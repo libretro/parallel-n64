@@ -272,6 +272,8 @@ static void al_note_image(uint32_t addr, uint32_t width, uint32_t rows, uint32_t
 
 static void cmd_flush(void);
 static void al_resolve_all(void);
+static void rdp_hidden_note_target(void);
+static void rdp_hidden_reset(void);
 static bool rdp_saved_target(uint32_t* addr, uint32_t* width, uint32_t* rows, uint32_t* size);
 
 /* A draw has been taken in, drawn or not. Its image is noted here, by what
@@ -281,9 +283,12 @@ static void al_mark_dirty(void)
 {
     uint32_t addr, width, rows, size, i;
     al_target_new = false;
+    rdp_hidden_note_target();
     if (!rdp_saved_target(&addr, &width, &rows, &size))
         return;
     al_note_image(addr, width, rows, size);
+    if (al_scale == 1)
+        return;                 /* (it is in RDRAM, but a state names it) */
     for (i = 0; i < al_dirty_n; i++)
         if (al_dirty[i].addr == addr && al_dirty[i].width == width && al_dirty[i].size == size)
         {
@@ -649,6 +654,7 @@ void n64video_init(struct n64video_config* _config)
     config.upscale = al_scale;
 
     rdram_init();
+    rdp_hidden_reset();
     vi_init();
     rdp_cmd_buf_pos = 0;
     cmd_init();
@@ -1314,7 +1320,7 @@ void n64video_process_list(void)
                         draws = true;
                     // increment buffer position
                     rdp_cmd_buf_pos++;
-                    if (draws && al_scale > 1 && al_target_new)
+                    if (draws && al_target_new)
                         al_mark_dirty();
                     /* flush when the batch is full; the image commands
                      * are ordering points only where they overlap, which
@@ -1326,7 +1332,7 @@ void n64video_process_list(void)
             } else {
                 // run command directly
                 rdp_cmd(0, cmd_buf);
-                if (al_scale > 1 && al_target_new && (rdp_cmd_id >= CMD_ID_FILL_TRIANGLE && rdp_cmd_id <= CMD_ID_SHADE_TEXTURE_Z_BUFFER_TRIANGLE
+                if (al_target_new && (rdp_cmd_id >= CMD_ID_FILL_TRIANGLE && rdp_cmd_id <= CMD_ID_SHADE_TEXTURE_Z_BUFFER_TRIANGLE
                         || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE_FLIP
                         || rdp_cmd_id == CMD_ID_FILL_RECTANGLE))
                     al_mark_dirty();

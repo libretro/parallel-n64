@@ -33,12 +33,35 @@ struct rdp_saved_state
 
 #define RDP_STATE_WORDS (sizeof(struct rdp_saved_state) / 4)
 
+/* The ninth bits of RDRAM, two to a 16-bit word: the coverage of colour
+ * images, and the rest of the depth in others. Packed with those of the
+ * first word on top, and with 3, which is what they are where nothing was
+ * drawn, as 0. After them are the images that were drawn, for a renderer
+ * at a higher resolution: address, width, rows, and size of a pixel. */
+#define RDP_HIDDEN_SIZE   0x100000
+#define RDP_HIDDEN_IMAGES 16
+#define RDP_IMAGES_REGIONS 128          /* of 64 KiB, in 8 MiB */
+
+struct rdp_saved_images
+{
+    uint32_t drawn[RDP_IMAGES_REGIONS / 32]; /* where not all of them are 3 */
+    uint32_t count;
+    uint32_t image[RDP_HIDDEN_IMAGES][4];
+};
+
+#define RDP_IMAGES_WORDS (sizeof(struct rdp_saved_images) / 4)
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 void n64video_state_save(struct rdp_saved_state* out);
 void n64video_state_load(const struct rdp_saved_state* in);
+/* packed: RDP_HIDDEN_SIZE bytes, or NULL for a state that has none */
+void n64video_hidden_save(uint8_t* packed, struct rdp_saved_images* images);
+void n64video_hidden_load(const uint8_t* packed, const struct rdp_saved_images* images);
+/* one of them was, from outside of the RDP: a save has to look there */
+void n64video_hidden_written(uint32_t byte_addr);
 /* the RDP as at power-on, for new content */
 void n64video_state_reset(void);
 void n64video_state_unused(void);       /* another renderer is the RDP */

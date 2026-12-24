@@ -45,8 +45,9 @@ def main():
         transfer = start - 32 - 4 * 50
         control = transfer - 36 + 5 * 4  # tm_year in the 1.1 block
         last = transfer + 42  # first MBC3 last_time
-        assert len(state) == calendar + 20 + 710 + 0x10000
-        assert struct.unpack_from(">I", state, 8)[0] == 0x1000e
+        # (what came later is from 0x10000 to spare, but for RDRAM's ninth bits)
+        assert len(state) == calendar + 20 + 710 + 0x10000 + 0x100000
+        assert struct.unpack_from(">I", state, 8)[0] == 0x1000f
         assert struct.unpack_from("<IqiI", state, calendar)[:3] == (1, 946684800, 19800)
         # Year 2040, five seconds after the last MBC3 update.
         struct.pack_into("<IqiI", state, calendar, 1, 2208988800, -12600, 1470)

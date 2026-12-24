@@ -6,7 +6,7 @@
  * nothing itself, must be in memory as if none of that had been:
  * rectangles, textured ones and triangles, one of them sent in two parts
  * with the save between them, and rectangles that read what was there
- * before the last.
+ * before the last. RDRAM's ninth bits must all be what they were.
  *
  * Built by `make check-angrylion` (top-level Makefile). Exit status 0 on pass.
  */
@@ -22,7 +22,7 @@ void n64video_noise_save(uint32_t* out);
 void n64video_noise_load(const uint32_t* in);
 
 #define RDRAM_SIZE (8u << 20)
-#define IMAGE      0x100000u
+#define IMAGES     0x100000u
 #define DEPTH      0x140000u
 #define TEXELS     0x180000u
 #define LIST       0x200000u
@@ -37,6 +37,9 @@ static uint8_t  dmem[4096];
 static uint32_t dp_regs[8], vi_regs[16];
 static uint32_t *dp_reg[8], *vi_reg[16];
 static uint32_t mi_intr;
+/* (across the ends of what is noted as drawn in one, too) */
+static uint32_t image_at = IMAGES;
+#define IMAGE      image_at
 static uint32_t words, seed = 0x2545f491u;
 static void intr_cb(void) {}
 
@@ -178,6 +181,8 @@ int main(void)
 {
     static const uint32_t counts[] = { 1, 3, 0, 2 };
     struct rdp_saved_state saved, again;
+    struct rdp_saved_images images, images_again;
+    static uint8_t packed[RDP_HIDDEN_SIZE], packed_again[RDP_HIDDEN_SIZE];
     uint32_t round, i, kind, half, noise[2], drew = 0, apart = 0, unloaded = 0;
     uint8_t *hidden;
     size_t size = 0;
@@ -202,6 +207,7 @@ int main(void)
             begin(counts[round >> 3 & 3u]);
         }
         words = 0;
+        image_at = IMAGES + 0x7ff8u * (any() & 3u);
         for (i = 0; i < WIDTH * HEIGHT; i++)
             rdram[IMAGE / 4u + i] = any();
         set_up();
@@ -232,6 +238,7 @@ int main(void)
         end = words;
         run(0, half);
         n64video_state_save(&saved);
+        n64video_hidden_save(packed, &images);
         n64video_noise_save(noise);
         memcpy(at_save, rdram, sizeof(rdram));
         memcpy(hidden_at_save, hidden, size);
@@ -259,13 +266,22 @@ int main(void)
                 run(0, words - (round & 1u));
             }
             memcpy(rdram, at_save, sizeof(rdram));
-            memcpy(hidden, hidden_at_save, size);
             n64video_noise_load(noise);
             if (way < 2u)
             {
                 n64video_state_load(&saved);
+                n64video_hidden_load(packed, &images);
+                if (memcmp(hidden, hidden_at_save, size) != 0)
+                {
+                    printf("FAIL: round %u, way %u: not the ninth bits there were\n",
+                           (unsigned)round, (unsigned)way);
+                    failures++;
+                }
                 n64video_state_save(&again);
-                if (memcmp(&saved, &again, sizeof(saved)) != 0)
+                n64video_hidden_save(packed_again, &images_again);
+                if (memcmp(&saved, &again, sizeof(saved)) != 0
+                    || memcmp(packed, packed_again, sizeof(packed)) != 0
+                    || memcmp(&images, &images_again, sizeof(images)) != 0)
                 {
                     printf("FAIL: round %u, way %u: not saved as it was loaded\n",
                            (unsigned)round, (unsigned)way);
@@ -301,6 +317,19 @@ int main(void)
             ((uint32_t*)&saved)[i] = any();
         n64video_state_load(&saved);
         n64video_state_save(&again);
+        for (i = 0; i < sizeof(images) / 4u; i++)
+            ((uint32_t*)&images)[i] = any() >> (any() & 31u);
+        n64video_hidden_load(packed, &images);
+        n64video_hidden_save(packed_again, &images_again);
+    }
+    /* and with none, they are as where nothing was drawn */
+    n64video_hidden_load(NULL, NULL);
+    for (i = 0, apart = 0; i < size; i++)
+        apart += hidden[i] != 3;
+    if (apart != 0)
+    {
+        printf("FAIL: %u of the ninth bits stayed\n", (unsigned)apart);
+        failures++;
     }
     n64video_close();
     if (failures)
