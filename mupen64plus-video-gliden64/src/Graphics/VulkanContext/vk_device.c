@@ -76,9 +76,7 @@ vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void 
    if (!g_deko3d)
       return vkr_create_lent(g_interface, cfg, cache, cache_size);
 #endif
-   (void)cache;
-   (void)cache_size;
-   return vkr_create_deko3d(g_deko3d, cfg);
+   return vkr_create_deko3d(g_deko3d, cfg, cache, cache_size);
 #else
    return vkr_create_lent(g_interface, cfg, cache, cache_size);
 #endif

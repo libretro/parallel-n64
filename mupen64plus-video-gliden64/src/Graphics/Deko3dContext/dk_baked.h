@@ -53,6 +53,10 @@ typedef struct dkb_group
  * without the memory to unpack its group. From any thread. */
 const dkb_entry *dkb_find(const uint32_t *words, unsigned count, const uint8_t **control);
 
+/* What names the console and its compiler, for what else is kept of theirs:
+ * the set changes with either */
+uint64_t dkb_version(void);
+
 /* Gives the unpacked groups back, with nobody asking for a shader */
 void dkb_free(void);
 

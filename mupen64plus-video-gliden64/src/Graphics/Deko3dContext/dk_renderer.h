@@ -28,9 +28,12 @@ int dkr_have_library(void);
  * and clip space's y up, as RetroArch makes it: the viewport's y is turned
  * over, so that the rows of every image are GL's, the bottom one first, the
  * window's too, which is why the core asks for bottom_left_origin. Multisampling, interlock and the
- * names of draws (vkr_writer) are not offered. */
+ * names of draws (vkr_writer) are not offered. The combiners' shaders of an
+ * earlier session lent, @cache_size bytes at @cache, for the call (NULL, 0:
+ * none); another API's or console's are none. vkr_destroy_taking_cache hands
+ * them back. */
 vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *dk,
-      const vkr_shader_config *cfg);
+      const vkr_shader_config *cfg, const void *cache, size_t cache_size);
 
 #ifdef __cplusplus
 }

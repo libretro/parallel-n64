@@ -49,6 +49,7 @@
 #endif
 #include "../D3DContext/vkr_backend.h"
 #include "dk_baked.h"
+#include "dk_kept.h"
 #include "dk_library.h"
 #include "dk_renderer.h"
 #ifdef __SWITCH2__
@@ -242,6 +243,7 @@ struct vkr_renderer
    void *scratch;                 /* the translator's, this thread's */
    void *worker_scratch;          /* the worker's */
    spv_module spv, worker_spv;
+   dkk_store kept;                /* the combiners' own shaders: the worker's */
 #ifndef __SWITCH2__
    mxw_bindings bindings;
 #endif
@@ -1670,9 +1672,12 @@ static uint32_t slot_of(const void *user, enum dk2_kind kind, uint32_t set, uint
 }
 #endif
 
-/* 0 where it does not translate either */
-static int compile_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkr_shader *out)
+/* 0 where it does not translate either. @kept: where it is kept, NULL for
+ * nowhere */
+static int compile_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkk_store *kept,
+      dkr_shader *out)
 {
+   dkk_shader about;
    int ok;
 #ifdef __SWITCH2__
    dk2_shader m;
@@ -1682,6 +1687,16 @@ static int compile_shader(vkr_renderer *r, void *scratch, const uint32_t *words,
    ok = place_shader(r, m.dk2_control, m.dk2_code, m.dk2_code_size, m.dk2_warp_scratch, out);
    out->dkr_textures = m.dk2_textures;
    out->dkr_images   = m.dk2_images;
+   if (ok && kept)
+   {
+      memset(&about, 0, sizeof(about));
+      about.dkk_control_size = m.dk2_control_size;
+      about.dkk_code_size    = m.dk2_code_size;
+      about.dkk_scratch      = m.dk2_warp_scratch;
+      about.dkk_textures     = m.dk2_textures;
+      about.dkk_images       = m.dk2_images;
+      dkk_add(kept, words, count, &about, m.dk2_control, m.dk2_code);
+   }
    dk2_free(&m);
 #else
    mxw_shader m;
@@ -1690,11 +1705,21 @@ static int compile_shader(vkr_renderer *r, void *scratch, const uint32_t *words,
    ok = place_shader(r, m.mxw_control, m.mxw_code, m.mxw_code_size, m.mxw_warp_scratch, out);
    out->dkr_textures = m.mxw_textures;
    out->dkr_images   = m.mxw_images;
+   if (ok && kept)
+   {
+      memset(&about, 0, sizeof(about));
+      about.dkk_control_size = MXW_CONTROL_SIZE;
+      about.dkk_code_size    = m.mxw_code_size;
+      about.dkk_scratch      = m.mxw_warp_scratch;
+      about.dkk_textures     = m.mxw_textures;
+      about.dkk_images       = m.mxw_images;
+      dkk_add(kept, words, count, &about, m.mxw_control, m.mxw_code);
+   }
 #endif
    return ok;
 }
 
-/* Made ahead (dk_baked.h) or, a combiner's own, now */
+/* The renderer's own, made ahead (dk_baked.h) */
 static int make_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkr_shader *out)
 {
    const uint8_t *control;
@@ -1702,7 +1727,7 @@ static int make_shader(vkr_renderer *r, void *scratch, const uint32_t *words, un
    if (!words)
       return 0;
    if (!(e = dkb_find(words, count, &control)))
-      return compile_shader(r, scratch, words, count, out);
+      return compile_shader(r, scratch, words, count, NULL, out);
    out->dkr_textures = e->dkb_textures;
    out->dkr_images   = e->dkb_images;
    return place_shader(r, control, control + e->dkb_control_size, e->dkb_code_size, e->dkb_scratch, out);
@@ -1798,6 +1823,21 @@ static int create_shaders(vkr_renderer *r)
    return 1;
 }
 
+/* A combiner's own, on the worker: as an earlier session kept it, or now */
+static int make_own_shader(vkr_renderer *r, const uint32_t *words, unsigned count, dkr_shader *out)
+{
+   const dkk_shader *e;
+   const uint8_t *control;
+   if (!words)
+      return 0;
+   if (!(e = dkk_find(&r->kept, words, count)))
+      return compile_shader(r, r->worker_scratch, words, count, &r->kept, out);
+   control           = (const uint8_t*)(e + 1);
+   out->dkr_textures = e->dkk_textures;
+   out->dkr_images   = e->dkk_images;
+   return place_shader(r, control, control + e->dkk_control_size, e->dkk_code_size, e->dkk_scratch, out);
+}
+
 /* The worker: a program's own fragment shader, published in it. */
 static void shader_work(void *user, mpsc_stack_node_t *node)
 {
@@ -1812,7 +1852,7 @@ static void shader_work(void *user, mpsc_stack_node_t *node)
       w = vkr_write_combiner(&r->worker_spv, &r->cfg, &p->desc, 0, &count);
    else if (p->write_fs)
       w = p->write_fs(&r->worker_spv, p->client_key, &count);
-   ok = make_shader(r, r->worker_scratch, w, count, &p->fs);
+   ok = make_own_shader(r, w, count, &p->fs);
    retro_atomic_store_release_int(&p->status, ok ? DKR_FS_READY : DKR_FS_FAILED);
    retro_atomic_fetch_sub_int(&r->job_count, 1);
    mpsc_stack_push(&r->job_free_returned, &job->node);
@@ -2918,7 +2958,8 @@ static int make_tables(vkr_renderer *r)
    return 1;
 }
 
-vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *dk, const vkr_shader_config *cfg)
+vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *dk, const vkr_shader_config *cfg,
+      const void *cache, size_t cache_size)
 {
    vkr_renderer *r;
    DkCmdBufMaker cm;
@@ -2932,6 +2973,7 @@ vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *d
    if (!r)
       return NULL;
    r->backend = VKR_BACKEND_DEKO3D;
+   dkk_open(&r->kept, dkb_version(), cache, cache_size);
    r->dk  = dk;
    r->dev = dk->device;
    r->cfg = *cfg;
@@ -3094,6 +3136,7 @@ void vkr_destroy(vkr_renderer *r)
    spv_free(&r->spv);
    spv_free(&r->worker_spv);
    dkb_free();
+   dkk_free(&r->kept);
    free(r->scratch);
    free(r->worker_scratch);
    free(r->images);
@@ -3109,14 +3152,21 @@ void vkr_destroy(vkr_renderer *r)
    free(r);
 }
 
-/* There is no pipeline cache to hand back: a shader is made of its key in
- * a fraction of a millisecond, and the keys are what the plugins keep */
+/* What there is of a pipeline cache: the combiners' own shaders */
 void *vkr_destroy_taking_cache(vkr_renderer *r, size_t *size, int *changed)
 {
+   void *kept;
    *size = 0;
    *changed = 0;
+   if (!r)
+      return NULL;
+   /* the worker is through with them when it is gone */
+   if (r->worker)
+      rdp_worker_free(r->worker);
+   r->worker = NULL;
+   kept = dkk_take(&r->kept, size, changed);
    vkr_destroy(r);
-   return NULL;
+   return kept;
 }
 
 #endif

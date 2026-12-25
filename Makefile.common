@@ -535,6 +535,7 @@ CFLAGS        += -DHAVE_DEKO3D_VULKAN
 CXXFLAGS      += -DHAVE_DEKO3D_VULKAN
 endif
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/dk_baked.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/dk_kept.c
 SOURCES_C     += $(LIBRETRO_COMM_DIR)/encodings/encoding_rzstd.c
 SOURCES_C     += $(LIBRETRO_COMM_DIR)/encodings/encoding_xxh64.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/dk_renderer.c

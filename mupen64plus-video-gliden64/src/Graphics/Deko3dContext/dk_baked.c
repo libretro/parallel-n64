@@ -18,6 +18,11 @@
 /* a group unpacked, from when the first of its shaders is asked for */
 static retro_atomic_ptr_t groups_[NUM_GROUPS];
 
+uint64_t dkb_version(void)
+{
+   return xxh3_64(baked_packed, sizeof(baked_packed), 0);
+}
+
 void dkb_free(void)
 {
    size_t i;
