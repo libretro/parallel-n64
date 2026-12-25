@@ -148,6 +148,9 @@ typedef struct upscaler_prim
    bool mixed;
    double start[2];
    double period[2];
+   /* native pixels it has moved by, too little at a time to be told from
+    * the RSP's rounding, since it was last given a motion */
+   double owed[2];
 } upscaler_prim_t;
 
 /* What of a triangle of the frame before a search goes by first. They are in
@@ -674,6 +677,8 @@ static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
    p->kin       = 0;
    p->stayed    = false;
    p->gone      = false;
+   p->owed[0]   = 0.0;
+   p->owed[1]   = 0.0;
    if (!(flags & RDP_UPSCALER_RECT) || signature)
    {
       if (!(count = upscaler_table_get(&rec->ordinals, signature)))
@@ -2292,6 +2297,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          unsigned perm[3];
          unsigned pick[3];
          double d[2], slid[2];
+         double owed[2] = { 0.0, 0.0 };
          double rx = 0.0, ry = 0.0;
          float pl[18];
          const upscaler_prim_t *q = NULL;
@@ -2371,8 +2377,20 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   /* (under a quarter of a pixel, the RSP's rounding as
                    * much as a move where the view stands still: so does it.
                    * In a slow pan it is one, two pixels at 8 times the
-                   * size) */
+                   * size.) What comes and goes adds up to nothing, and a
+                   * view that creeps on to a move, without which the
+                   * history falls behind by all of it */
                   moved     = planes = fabs(d[0]) >= still_under || fabs(d[1]) >= still_under;
+                  if (moved)
+                     memcpy(owed, q->owed, sizeof(owed));
+                  else
+                  {
+                     d[0] += q->owed[0];
+                     d[1] += q->owed[1];
+                     moved = fabs(d[0]) >= still_under || fabs(d[1]) >= still_under;
+                     if (!moved)
+                        memcpy(owed, d, sizeof(owed));
+                  }
                   affine[2] = (float)d[0];
                   affine[5] = (float)d[1];
                   told      = true;
@@ -2386,7 +2404,12 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                affine[5] = trail.move_y;
             }
             else if (!told)
+            {
                moved = q && !same && upscaler_affine(p, q, perm, affine);
+               if (same)
+                  memcpy(owed, q->owed, sizeof(owed));
+            }
+            memcpy(rec->prims[i].owed, owed, sizeof(owed));
             if (q && !told && !cut && (p->flags & RDP_UPSCALER_DEPTH_TEST))
             {
                if (same)

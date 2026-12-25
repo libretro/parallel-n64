@@ -1294,6 +1294,46 @@ static void test_slow_cut(void)
    }
 }
 
+/* The same where the view stands still, on and on: what goes to and fro does
+ * not move, and what creeps the same way is given all it moved by, if not in
+ * every frame, or its history is left behind */
+static void test_creep(bool to_and_fro)
+{
+   const unsigned zbuf = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE;
+   const unsigned tex  = RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE;
+   rdp_upscaler_t *u   = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   double went = 0.0;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 24; frame++)
+   {
+      rdp_upscaler_triangle_t t;
+      const rdp_upscaler_vertex_t *v;
+      const double at = (to_and_fro ? frame & 1 : frame) * 0.1;
+      double mx = 0.0, my = 0.0;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, 200, 50, 160, 100, 250, 150);
+      rdp_upscaler_triangle(u, &t, sig(1), zbuf, 0, SCALE);
+      make_triangle(&t, 0, 60, 100, 70, 10, 160 + (frame & 1));
+      set_planes(&t, at, 0.0, 0);
+      rdp_upscaler_triangle(u, &t, sig(2), tex, 0, SCALE);
+      scanout(u, FB, &g);
+      v = vertex_at(&g, 30.0 * SCALE, 90.0 * SCALE);
+      CHECK(v != NULL, "it is in the pass");
+      if (!v || !frame)
+         continue;
+      if (!plane_motion_at(v, 30.0 * SCALE, 90.0 * SCALE, &mx, &my))
+         mx = v->motion_x;
+      went -= mx / SCALE;
+      CHECK(fabs(went - (to_and_fro ? 0.0 : at)) < 0.25, "never as much as a quarter of a pixel behind");
+      if (to_and_fro)
+         CHECK(mx == 0.0, "to and fro is to stand still");
+   }
+   rdp_upscaler_free(u);
+}
+
 /* A wall that goes into the distance, all of it on the screen, seen from a
  * step to the side: its middle went where perspective has it go, not half
  * way between its corners, and running water on it is not a move */
@@ -1747,6 +1787,8 @@ static void test_all(void)
    test_cut_tiles();
    test_wall();
    test_slow_cut();
+   test_creep(false);
+   test_creep(true);
    test_scene_part();
    test_vertices();
    test_factor();
