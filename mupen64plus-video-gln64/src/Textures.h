@@ -115,6 +115,7 @@ void TextureCache_Destroy();
 void TextureCache_Update( uint32_t t );
 void TextureCache_ActivateTexture( uint32_t t, CachedTexture *texture );
 bool TextureCache_PointSampled(void);
+bool TextureCache_ThreePoint( const CachedTexture *texture );
 void TextureCache_Offset( const CachedTexture *texture, float *s, float *t );
 void TextureCache_ActivateNoise( uint32_t t );
 void TextureCache_ActivateDummy( uint32_t t );

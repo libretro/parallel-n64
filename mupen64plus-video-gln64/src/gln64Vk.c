@@ -886,7 +886,7 @@ static vkr_program *make_program(void)
    memcpy(vs, words, n * sizeof(uint32_t));
    d.vs = vs;
    d.vs_words = n;
-   d.fs = gln64_vk_fragment(&vk.spv, &d.fs_words);
+   d.fs = gln64_vk_fragment(&vk.spv, config.texture.bilinearMode == BILINEAR_3POINT, &d.fs_words);
    d.write_fs = gln64_vk_fragment_own;
    d.layout.stride = GLN64_VK_VERTEX_STRIDE;
    d.layout.count = 4;

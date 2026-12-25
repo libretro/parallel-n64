@@ -647,13 +647,13 @@ int main(int argc, char **argv)
       int key[GLN64_VK_KEY];
       for (k = 0; k < 16; k++)
          key[k] = rnd(GLN64_VK_INPUTS);
-      key[16] = rnd(1 << 8);
+      key[16] = rnd(1 << 10);
       if (i % 8 == 0)
       {
          has_ops_ = 1;
          memcpy(ops_, key, sizeof(ops_));
          flags_ = key[16];
-         words = gln64_vk_fragment(&module_, &count);
+         words = gln64_vk_fragment(&module_, flags_ & GLN64_VK_3POINT, &count);
          check(words, count, "gln64 combiner");
          has_ops_ = 0;
       }

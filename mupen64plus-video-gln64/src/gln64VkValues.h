@@ -18,7 +18,8 @@ enum
    GLN64_VK_FOG_SCALE   = 17,
    GLN64_VK_FOG_OFFSET  = 18,
    GLN64_VK_RENDER      = 19,  /* uRenderState */
-   GLN64_VK_TEX_SCALE   = 20,  /* uTexScale, then two unused */
+   GLN64_VK_TEX_SCALE   = 20,  /* uTexScale */
+   GLN64_VK_THREE_POINT = 22,  /* uThreePoint, a tile each */
    GLN64_VK_TEX_OFFSET  = 24,  /* uTexOffset[0], [1] */
    GLN64_VK_SHIFT_SCALE = 28,  /* uCacheShiftScale[0], [1] */
    GLN64_VK_CACHE_SCALE = 32,  /* uCacheScale[0], [1] */
@@ -36,7 +37,8 @@ enum
    GLN64_VK_ALPHA   = 1 << 5,   /* the alpha test */
    GLN64_VK_GREATER = 1 << 6,   /* it passes alpha >= the reference, else > */
    GLN64_VK_HACK    = 1 << 7,   /* a failed test makes alpha 0, not a discard */
-   GLN64_VK_BLENDCOLOR = 1 << 8 /* the color is uFogColor's, which holds the blender's P */
+   GLN64_VK_BLENDCOLOR = 1 << 8, /* the color is uFogColor's, which holds the blender's P */
+   GLN64_VK_3POINT  = 1 << 9    /* it can filter as the RDP does, where uThreePoint says so */
 };
 
 /* a combiner's own program: its ops (those of a stage not used ZERO),

@@ -138,8 +138,10 @@ int main(int argc, char **argv)
    validate(words, count, "gln64 vertex");
    words = gln64_vk_vertex(&module_, 1, &count);
    validate(words, count, "gln64 vertex, zhack");
-   words = gln64_vk_fragment(&module_, &count);
+   words = gln64_vk_fragment(&module_, 0, &count);
    validate(words, count, "gln64 combiner");
+   words = gln64_vk_fragment(&module_, 1, &count);
+   validate(words, count, "gln64 combiner, 3-point");
    /* combiners' own: random inputs, every flag on and off */
    for (i = 0; i < randoms; i++)
    {
@@ -161,7 +163,7 @@ int main(int argc, char **argv)
       char what[64];
       for (k = 0; k < 16; k++)
          key[k] = rnd(GLN64_VK_INPUTS);
-      key[16] = rnd(1 << 8);
+      key[16] = rnd(1 << 10);
       sprintf(what, "gln64 own combiner %d", i);
       words = gln64_vk_fragment_own(&module_, key, &count);
       validate(words, count, what);

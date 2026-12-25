@@ -826,7 +826,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
    if (tmptex->maskS > 0) {
       clampSClamp = tmptex->clampS ? tmptex->clampWidth - 1 : (tmptex->mirrorS ? (tmptex->width << 1) - 1 : tmptex->width - 1);
       maskSMask = (1 << tmptex->maskS) - 1;
-      mirrorSBit = (tmptex->mirrorS != 0 || tmptex->realWidth/ tmptex->width == 2) ? 1 << tmptex->maskS : 0;
+      mirrorSBit = tmptex->mirrorS != 0 ? 1 << tmptex->maskS : 0;
    } else {
       clampSClamp = MIN(tmptex->clampWidth, tmptex->width) - 1;
       maskSMask = 0xFFFF;
@@ -836,7 +836,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
    if (tmptex->maskT > 0) {
       clampTClamp = tmptex->clampT ? tmptex->clampHeight - 1 : (tmptex->mirrorT ? (tmptex->height << 1) - 1 : tmptex->height - 1);
       maskTMask = (1 << tmptex->maskT) - 1;
-      mirrorTBit = (tmptex->mirrorT != 0 || tmptex->realHeight / tmptex->height == 2) ? 1 << tmptex->maskT : 0;
+      mirrorTBit = tmptex->mirrorT != 0 ? 1 << tmptex->maskT : 0;
    } else {
       clampTClamp = MIN(tmptex->clampHeight, tmptex->height) - 1;
       maskTMask = 0xFFFF;
@@ -1094,6 +1094,15 @@ bool TextureCache_PointSampled(void)
    return (gDP.otherMode.textureFilter | (gSP.objRendermode&G_OBJRM_BILERP)) == 0;
 }
 
+/* Does the shader filter @_pTexture, from the RDP's three texels? Not a
+ * framebuffer's, whose texels are the GPU's, nor by levels of detail. */
+bool TextureCache_ThreePoint( const CachedTexture *_pTexture )
+{
+   return config.texture.bilinearMode == BILINEAR_3POINT && !TextureCache_PointSampled()
+      && gDP.otherMode.cycleType != G_CYC_COPY && !_pTexture->frameBufferTexture && _pTexture->max_level == 0
+      && (config.generalEmulation.enableLOD == 0 || gSP.texture.level <= gSP.texture.tile);
+}
+
 /* What is added to a triangle's texture coordinates. The half texel is where
  * the GPU has the middle of a texel, which the RDP filters from; point
  * sampled, it takes the texel a coordinate is in. A sprite's coordinates end
@@ -1111,41 +1120,20 @@ void TextureCache_ActivateTexture( uint32_t t, CachedTexture *_pTexture )
    GLN_ActiveTexture( GL_TEXTURE0 + t );
    GLN_BindTexture( GL_TEXTURE_2D, _pTexture->glName );
 
-   bUseBilinear = !TextureCache_PointSampled();
+   bUseBilinear = !TextureCache_PointSampled() && !TextureCache_ThreePoint(_pTexture);
 
-   if (config.texture.bilinearMode == BILINEAR_STANDARD)
-   {
-      if (bUseBilinear) {
-         if (_pTexture->max_level > 0)
-            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
-         else
-            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-      } else {
-         if (_pTexture->max_level > 0)
-            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
-         else
-            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-      }
-   }
-   else
-   { // 3 point filter
-      if (_pTexture->max_level > 0) { // Apply standard bilinear to mipmap textures
-         if (bUseBilinear) {
-            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
-            SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-         } else {
-            SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
-            SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-         }
-      } else if (bUseBilinear && config.generalEmulation.enableLOD != 0 && gSP.texture.level > gSP.texture.tile) { // Apply standard bilinear to first tile of mipmap texture
+   if (bUseBilinear) {
+      if (_pTexture->max_level > 0)
+         SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+      else
          SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-      } else { // Don't use texture filter. Texture will be filtered by 3 point filter shader
+      SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+   } else {
+      if (_pTexture->max_level > 0)
+         SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+      else
          SET_PARAM(MIN, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-         SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-      }
+      SET_PARAM(MAG, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
    }
 
 #ifndef HAVE_OPENGLES

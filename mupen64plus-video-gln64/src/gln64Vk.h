@@ -27,6 +27,8 @@ extern int gln64_vulkan;
  * drawing each combiner whose own is not ready (ShaderCombiner.c). Read
  * before the window opens. */
 extern int gln64_shared_shader;
+/* the option for the RDP's own texture filter, read at glN64's start */
+extern int gln64_three_point;
 
 #ifdef HAVE_GLIDEN64
 #define GLN64_ON_VK gln64_vulkan

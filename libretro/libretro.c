@@ -3222,6 +3222,10 @@ void update_variables(bool startup)
    var.value = NULL;
    gln64_shared_shader = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
       ? !strcmp(var.value, "enabled") : SHARED_SHADER_ON;
+   var.key = CORE_NAME "-gln64-BilinearMode";
+   var.value = NULL;
+   gln64_three_point = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+      && !strcmp(var.value, "3point");
 #endif
 
    if (startup)

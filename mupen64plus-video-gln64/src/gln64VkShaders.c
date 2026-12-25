@@ -169,10 +169,40 @@ static int reads(const int *key, int a, int b)
    return 0;
 }
 
+/* Tile @t's texel, as readTexel in ShaderCombiner.c has it */
+static spv_v read_texel(spv_module *m, uint32_t ubo, uint32_t tex, spv_v tc, int t, int three_point)
+{
+   uint32_t s = spv_load_sampler(m, tex, spv_sampled_image(m, 0, 0));
+   spv_var out;
+   spv_if_t b;
+   if (!three_point)
+      return spv_sample(m, s, tc);
+   out = spv_local(m, T_F4);
+   if (spv_if(m, &b, spv_cond(spv_ne(m, value(m, ubo, GLN64_VK_THREE_POINT + t), spv_f(m, 0.0f)))))
+   {
+      spv_v scale = value2(m, ubo, GLN64_VK_CACHE_SCALE + 2 * t);
+      spv_v off = spv_fract(m, spv_sub(m, spv_div(m, tc, scale), spv_vec(m, T_F2, 0.5f, 0.5f, 0, 0)));
+      spv_v x, y, c0, c1, c2;
+      off = spv_sub(m, off, spv_spread(m, spv_step(m, spv_f(m, 1.0f),
+                  spv_add(m, spv_x(m, off, 0), spv_x(m, off, 1))), 2));
+      x  = spv_x(m, off, 0);
+      y  = spv_x(m, off, 1);
+      c0 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, off, scale)));
+      c1 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, spv_vec2(m, spv_sub(m, x, spv_sign(m, x)), y), scale)));
+      c2 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, spv_vec2(m, x, spv_sub(m, y, spv_sign(m, y))), scale)));
+      spv_store(m, out, spv_add(m, spv_add(m, c0, spv_mul(m, spv_abs(m, x), spv_sub(m, c1, c0))),
+               spv_mul(m, spv_abs(m, y), spv_sub(m, c2, c0))));
+   }
+   if (spv_else(m, &b))
+      spv_store(m, out, spv_sample(m, s, tc));
+   spv_endif(m, &b);
+   return spv_load(m, out);
+}
+
 /* @key NULL: the shared program, the combiner read from what is pushed. Or
  * a combiner's own: only the arms that run, each input taken where it is,
  * computing what the shared one does step for step. */
-static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *count)
+static const uint32_t *write_fragment(spv_module *m, const int *key, int three_point, unsigned *count)
 {
    uint32_t ubo, pc, tex0, tex1;
    spv_v v_shade, v_tc0, v_tc1, v_fog;
@@ -206,9 +236,9 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
 
       /* sampled where every fragment samples: their LOD from neighbours */
       if (reads(key, TEXEL0, TEXEL0_ALPHA))
-         t0 = spv_sample(m, spv_load_sampler(m, tex0, spv_sampled_image(m, 0, 0)), load_in(m, v_tc0));
+         t0 = read_texel(m, ubo, tex0, load_in(m, v_tc0), 0, three_point);
       if (reads(key, TEXEL1, TEXEL1_ALPHA))
-         t1 = spv_sample(m, spv_load_sampler(m, tex1, spv_sampled_image(m, 0, 0)), load_in(m, v_tc1));
+         t1 = read_texel(m, ubo, tex1, load_in(m, v_tc1), 1, three_point);
 
       /* Combiner.h's inputs, each with its alpha in all four where it is
        * one: what a colour reads of it is .rgb, an alpha .a. The noise
@@ -303,12 +333,12 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
    return spv_finish(m, count);
 }
 
-const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count)
+const uint32_t *gln64_vk_fragment(spv_module *m, int three_point, unsigned *count)
 {
-   return write_fragment(m, NULL, count);
+   return write_fragment(m, NULL, three_point, count);
 }
 
 const uint32_t *gln64_vk_fragment_own(spv_module *m, const int *key, unsigned *count)
 {
-   return write_fragment(m, key, count);
+   return write_fragment(m, key, key[GLN64_VK_KEY - 1] & GLN64_VK_3POINT, count);
 }

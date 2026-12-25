@@ -73,7 +73,6 @@ static Option configOptions[] =
    {"texture max anisotropy", &config.texture.maxAnisotropy, 0},
    {"texture use IA", &config.texture.useIA, 0},
    {"texture fast CRC", &config.texture.fastCRC, 1},
-   {"bilinear mode", (int*)&config.texture.bilinearMode, 1},
    {"", NULL, 0},
 
    {"#Other Settings:", NULL, 0},
@@ -115,6 +114,8 @@ static void Config_SetDefault(void)
       Option *o = &configOptions[i];
       if (o->data) *(o->data) = o->initial;
    }
+   /* the core option's, not the file's */
+   config.texture.bilinearMode = gln64_three_point ? BILINEAR_3POINT : BILINEAR_STANDARD;
 }
 
 static void Config_SetOption(char* line, char* val)

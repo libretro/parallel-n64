@@ -577,7 +577,7 @@ int main(int argc, char **argv)
       int key[GLN64_VK_KEY];
       for (k = 0; k < 16; k++)
          key[k] = rnd(GLN64_VK_INPUTS);
-      key[16] = rnd(1 << 8);
+      key[16] = rnd(1 << 10);
       sprintf(what, "gln64 own combiner %d", i);
       words = gln64_vk_fragment_own(&module_, key, &count);
       check(words, count, what, 0, 0, 1);

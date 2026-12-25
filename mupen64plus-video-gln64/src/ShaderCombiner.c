@@ -16,6 +16,7 @@ int scProgramCount = 0;
 GLint _vertex_shader = 0;
 
 int gln64_shared_shader = 0;
+int gln64_three_point = 0;
 
 /* The shared program: every combiner read from uniforms (its stages'
  * inputs, which run, fog and the alpha test), built at load. A combiner's
@@ -63,6 +64,31 @@ const char *_frag_header = "                                \n"
 "lowp vec4 lFragColor;                                      \n";
 
 
+/* How a program reads its textures, put before its main: as GL filters them,
+ * or, the option on and uThreePoint set for the tile, from the three texels
+ * the RDP takes, the texture itself set to GL_NEAREST */
+static const char *_read_texel =
+"#define readTexel(tex, coord, t) texture2D(tex, coord)     \n";
+static const char *_read_texel_3point =
+"uniform mediump vec2 uCacheScale[2];                       \n"
+"uniform mediump vec2 uThreePoint;                          \n"
+"lowp vec4 filterTexel(sampler2D tex, mediump vec2 coord, mediump vec2 scale, mediump float on) \n"
+"{                                                          \n"
+"if (on < 0.5) return texture2D(tex, coord);                \n"
+"mediump vec2 o = fract(coord / scale - vec2(0.5));         \n"
+"o -= step(1.0, o.x + o.y);                                 \n"
+"lowp vec4 c0 = texture2D(tex, coord - o * scale);          \n"
+"lowp vec4 c1 = texture2D(tex, coord - vec2(o.x - sign(o.x), o.y) * scale); \n"
+"lowp vec4 c2 = texture2D(tex, coord - vec2(o.x, o.y - sign(o.y)) * scale); \n"
+"return c0 + abs(o.x) * (c1 - c0) + abs(o.y) * (c2 - c0);   \n"
+"}                                                          \n"
+"#define readTexel(tex, coord, t) filterTexel(tex, coord, uCacheScale[t], uThreePoint[t]) \n";
+
+static const char *read_texel_text(void)
+{
+   return config.texture.bilinearMode == BILINEAR_3POINT ? _read_texel_3point : _read_texel;
+}
+
 /* What the shared program adds before its main: the combiner, and each of
  * Combiner.h's inputs as the GL text below reads it, a colour its .rgb, an
  * alpha its .a */
@@ -100,8 +126,8 @@ static const char *_uber_inputs =
  * combiner, each choice read from the uniforms */
 static const char *_uber_body =
 "lFragColor = vec4(0.0);                                    \n"
-"lowp vec4 lTex0 = texture2D(uTex0, vTexCoord0);            \n"
-"lowp vec4 lTex1 = texture2D(uTex1, vTexCoord1);            \n"
+"lowp vec4 lTex0 = readTexel(uTex0, vTexCoord0, 0);         \n"
+"lowp vec4 lTex1 = readTexel(uTex1, vTexCoord1, 1);         \n"
 "lowp vec4 lNoise = texture2D(uTexNoise, (1.0 / 1024.0) * gl_FragCoord.st); \n"
 "if (uUsed.x > 0.5) lFragColor.rgb = " UBER_STAGE(0, "rgb")
 "if (uUsed.y > 0.5) lFragColor.a = " UBER_STAGE(1, "a")
@@ -314,6 +340,7 @@ static void place_uniforms(ShaderProgram *p)
    p->uniforms.uFogOffset.loc       = GLN64_VK_FOG_OFFSET;
    p->uniforms.uAlphaRef.loc        = GLN64_VK_ALPHA_REF;
    p->uniforms.uTexScale.loc        = GLN64_VK_TEX_SCALE;
+   p->uniforms.uThreePoint.loc      = GLN64_VK_THREE_POINT;
    p->uniforms.uTexOffset[0].loc    = GLN64_VK_TEX_OFFSET;
    p->uniforms.uTexOffset[1].loc    = GLN64_VK_TEX_OFFSET + 2;
    p->uniforms.uCacheShiftScale[0].loc = GLN64_VK_SHIFT_SCALE;
@@ -346,6 +373,8 @@ static void vk_combiner(ShaderProgram *prog, const DecodedMux *dmux, int flags)
       if (!(prog->vk_flags & (GLN64_VK_USED0 << (i >> 2))))
          prog->vk_ops[i] = ZERO;
    prog->vk_own = 0;
+   if (config.texture.bilinearMode == BILINEAR_3POINT)
+      prog->vk_flags |= GLN64_VK_3POINT;
    if (flags & SC_FOGENABLED)
       prog->vk_flags |= GLN64_VK_FOG;
    if (flags & SC_BLENDCOLOR)
@@ -377,6 +406,7 @@ static void locate_uniforms(ShaderProgram *p)
    LocateUniform(uFogOffset);
    LocateUniform(uAlphaRef);
    LocateUniform(uTexScale);
+   LocateUniform(uThreePoint);
    LocateUniform(uTexOffset[0]);
    LocateUniform(uTexOffset[1]);
    LocateUniform(uCacheShiftScale[0]);
@@ -388,6 +418,15 @@ static void locate_uniforms(ShaderProgram *p)
 }
 
 /* what uFogColor holds: with SC_BLENDCOLOR, the color drawn */
+/* uThreePoint, once the textures the program reads are set */
+void ShaderCombiner_UpdateThreePoint(void)
+{
+   if (config.texture.bilinearMode == BILINEAR_3POINT)
+      SC_ForceUniform2f(uThreePoint,
+            cache.current[0] && TextureCache_ThreePoint(cache.current[0]) ? 1.0f : 0.0f,
+            cache.current[1] && TextureCache_ThreePoint(cache.current[1]) ? 1.0f : 0.0f);
+}
+
 static const float *fog_color(void)
 {
    const float *c = Combiner_BlendColor();
@@ -411,7 +450,7 @@ static void force_uniforms(void)
    SC_ForceUniform1f(uRenderState, (float) OGL.renderState);
    SC_ForceUniform1f(uFogScale, (float) gSP.fog.multiplier / 256.0f);
    SC_ForceUniform1f(uFogOffset, (float) gSP.fog.offset / 255.0f);
-   SC_ForceUniform1f(uAlphaRef, (gDP.otherMode.cvgXAlpha) ? 0.5f : gDP.blendColor.a);
+   SC_ForceUniform1f(uAlphaRef, GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a);
    SC_ForceUniform2f(uTexScale, gSP.texture.scales, gSP.texture.scalet);
 
    if (gSP.textureTile[0])
@@ -451,6 +490,7 @@ static void force_uniforms(void)
       SC_ForceUniform2f(uCacheScale[1], 1.0f, 1.0f);
       SC_ForceUniform2f(uCacheOffset[1], 0.0f, 0.0f);
    }
+   ShaderCombiner_UpdateThreePoint();
 }
 
 static combiner_journal_t *sc_journal = NULL;
@@ -510,7 +550,8 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
 {
    int i, j;
    GLint success, len[1];
-   char frag[4096], *src[1], *buffer;
+   char frag[8192], *src[1], *buffer;
+   const char *main_at;
    ShaderProgram *prog;
 
    buffer = (char*)frag;
@@ -573,11 +614,12 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
       prog->pending = 1;
    }
 
-   buffer += sprintf(buffer, "%s", _frag_header);
+   main_at = strstr(_frag_header, "void main()");
+   buffer += sprintf(buffer, "%.*s%s%s", (int)(main_at - _frag_header), _frag_header, read_texel_text(), main_at);
    if (prog->usesT0)
-      buffer += sprintf(buffer, "lowp vec4 lTex0 = texture2D(uTex0, vTexCoord0); \n");
+      buffer += sprintf(buffer, "lowp vec4 lTex0 = readTexel(uTex0, vTexCoord0, 0); \n");
    if (prog->usesT1)
-      buffer += sprintf(buffer, "lowp vec4 lTex1 = texture2D(uTex1, vTexCoord1); \n");
+      buffer += sprintf(buffer, "lowp vec4 lTex1 = readTexel(uTex1, vTexCoord1, 1); \n");
    if (prog->usesNoise)
       buffer += sprintf(buffer, "lowp vec4 lNoise = texture2D(uTexNoise, (1.0 / 1024.0) * gl_FragCoord.st); \n");
 
@@ -630,7 +672,7 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
    //Compile:
 
    src[0] = frag;
-   len[0] = MIN(4096, strlen(frag));
+   len[0] = MIN(8192, strlen(frag));
    prog->fragment = glCreateShader(GL_FRAGMENT_SHADER);
 
    glShaderSource(prog->fragment, 1, (const char**) src, len);
@@ -662,7 +704,7 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
 
 void ShaderCombiner_UpdateBlendColor(void)
 {
-   SC_SetUniform1f(uAlphaRef, (gDP.otherMode.cvgXAlpha) ? 0.5f : gDP.blendColor.a);
+   SC_SetUniform1f(uAlphaRef, GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a);
    ShaderCombiner_UpdateFogColor();
 }
 
@@ -719,6 +761,7 @@ static void init_uber_program(void)
 
    frag[0] = '\0';
    strncat(frag, _frag_header, (size_t)(main_at - _frag_header));
+   strcat(frag, read_texel_text());
    strcat(frag, _uber_inputs);
    strcat(frag, main_at);
    strcat(frag, _uber_body);

@@ -410,7 +410,7 @@ static void _updateStates(void)
 
    if ((gDP.changed & CHANGED_RENDERMODE))
    {
-      SC_SetUniform1f(uAlphaRef, (gDP.otherMode.cvgXAlpha) ? 0.5f : gDP.blendColor.a);
+      SC_SetUniform1f(uAlphaRef, GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a);
       ShaderCombiner_UpdateFogColor();
    }
 
@@ -457,6 +457,7 @@ static void _updateStates(void)
             SC_ForceUniform2f(uCacheOffset[1], offsetS, offsetT);
          }
          //else TextureCache_ActivateDummy(1);
+         ShaderCombiner_UpdateThreePoint();
       }
    }
 

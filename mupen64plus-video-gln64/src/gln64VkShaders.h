@@ -20,8 +20,9 @@ extern "C" {
 /* NULL if it did not fit. Valid until the next call on @m. @zhack:
  * config.zHack's depth for the triangles */
 const uint32_t *gln64_vk_vertex(spv_module *m, int zhack, unsigned *count);
-/* the shared program, the combiner read from what each draw pushes */
-const uint32_t *gln64_vk_fragment(spv_module *m, unsigned *count);
+/* the shared program, the combiner read from what each draw pushes.
+ * @three_point: with the RDP's filter (GLN64_VK_3POINT) */
+const uint32_t *gln64_vk_fragment(spv_module *m, int three_point, unsigned *count);
 /* a combiner's own (GLN64_VK_KEY words): what the shared one draws with it */
 const uint32_t *gln64_vk_fragment_own(spv_module *m, const int *key, unsigned *count);
 

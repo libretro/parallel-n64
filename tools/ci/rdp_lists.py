@@ -4,11 +4,12 @@
 One list draws a cell for each: triangles in the blend color with either edge
 major, one with its base on the last line, one with shade coefficients; a
 texture whose tile has no size but that of its load; a rectangle and a flipped
-one; where texels end, point sampled; LOD_FRACTION with LOD off, which is 1; the
-depth test, for triangles with depth of their own and with the primitive's, after
-a fill of the depth image with ones, and between the two; coverage times alpha,
-which cuts texels out only where the coverage is looked at. A pixel or two of
-each is what the RDP makes it.
+one; where texels end, point sampled; a texture repeated and clamped; one filtered
+(from three texels, where the renderer does); LOD_FRACTION with LOD off, which is
+1; the depth test, for triangles with depth of their own and with the
+primitive's, after a fill of the depth image with ones, and between the two;
+coverage times alpha, which cuts texels out only where the coverage is looked at.
+A pixel or two of each is what the RDP makes it.
 
   rdp_lists.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
@@ -20,10 +21,11 @@ from cpu_fpu import image, words  # noqa: E402
 from cpu_bus import CODE  # noqa: E402
 from rdp_frames import DPC, IMAGE, LIST, kick, li, sw, ori, T0, T1  # noqa: E402
 
-DEPTH, TEXTURE, GREY, CLEAR = 0x140000, 0x80190000, 0x80191000, 0x80192000
+DEPTH, TEXTURE, GREY, CLEAR, CHECKER = 0x140000, 0x80190000, 0x80191000, 0x80192000, 0x80193000
 RED, GREEN, BLUE, WHITE, BLACK = 0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0
 SIZE = 24       # of a cell
 CHECKS = []     # (what, x, y, color)
+THREE_POINT = [] # the same, of a renderer that filters from three texels
 
 ONE_CYCLE = 0x2f0008f0
 P_BLEND, FORCE_IN_ALPHA, Z, PRIM_Z = 0x80000000, 0x00404040, 0x30, 4
@@ -88,6 +90,14 @@ def scene():
                                             ("flipped rectangle", 244, 127, 0, 2, RED, BLUE)):
         CHECKS.append((what + "'s last of a texel", x, y, first))
         CHECKS.append((what + "'s first of the next", x + dx, y + dy, then))
+    # repeated once by its mask, not mirrored, then clamped
+    out += [0x27000000, 0, 0x35100400, 0x000ccc30 | 0x200, 0x32000000, 0x0003c03c] + texrect(280, 150, 16, 16, step=0x04000400)
+    CHECKS.append(("a texture its mask repeats, clamped at twice its size", 289, 152, RED))
+    # filtered, in the middle of four texels, of which the two the RDP weighs
+    # there are blue and the other two red
+    out += [0x27000000, 0, 0x3d100007, CHECKER & 0x1fffffff, 0x35100400, 0, 0x34000000, 0x0001c01c, ONE_CYCLE | 0x2000, 0]
+    out += box(10, 240, 150, [0x00040004, 0, 0x00010000, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0])
+    THREE_POINT.append(("filtered between texels", 252, 162, BLUE))
     # an 8-bit white texture, drawn at LOD_FRACTION times its alpha
     out += [0x27000000, 0, 0x3d880007, GREY & 0x1fffffff, 0x35880200, 0, 0x34000000, 0x0001c01c]
     out += [ONE_CYCLE, FORCE_IN_ALPHA] + LOD_ALPHA + box(10, 160, 80, [0] * 16)
@@ -128,21 +138,26 @@ def main():
     data = scene()
     code = li(T0, DPC) + [ori(T1, 0, 1), sw(T1, 0xc, T0)] + kick(LIST, LIST + 4 * len(data)) + [beq(0, 0, -1), 0]
     texture = [0xf801f801, 0xf801f801, 0x003f003f, 0x003f003f] * 8
-    runs = [("sw", a.host, "angrylion")] + ([("vk", a.vk, "parallel")] if a.vk else [])
-    runs += [(api, host, gfx) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
-             for gfx in ("gliden64", "glide64", "gln64")]
+    checker = [0xf801003f, 0xf801003f, 0xf801003f, 0xf801003f, 0x003ff801, 0x003ff801, 0x003ff801, 0x003ff801] * 2
+    runs = [("sw", a.host, "angrylion", [], 1)] + ([("vk", a.vk, "parallel", [], 1)] if a.vk else [])
+    # glN64 filters as the RDP does where its option says so: with every
+    # combiner's own shader, and with the shared one
+    three = "parallel-n64-gln64-BilinearMode=3point"
+    runs += [(api, host, gfx, options, exact) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
+             for gfx, options, exact in (("gliden64", [], 0), ("glide64", [], 1), ("gln64", [], 0), ("gln64", [three], 1),
+                                         ("gln64", [three, "parallel-n64-gln64-shared-shader=disabled"], 1))]
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         rom = os.path.join(tmp, "lists.z64")
         image(rom, b"RDP LISTS", [(CODE, words(code)), (LIST, words(data)), (TEXTURE, words(texture)),
-                                  (GREY, b"\xff" * 64), (CLEAR, b"\x07\xc0" * 64)], [], CODE)
-        for api, host, gfx in runs:
+                                  (GREY, b"\xff" * 64), (CLEAR, b"\x07\xc0" * 64), (CHECKER, words(checker))], [], CODE)
+        for api, host, gfx, options, exact in runs:
             for f in os.listdir(tmp):
                 if ".raw" in f:
                     os.remove(os.path.join(tmp, f))
             p = subprocess.run([os.path.abspath(host), os.path.abspath(a.core), rom, "12",
                                 "parallel-n64-gfxplugin=" + gfx, "parallel-n64-rspplugin=cxd4",
-                                "parallel-n64-cpucore=" + CPUS[-1]],
+                                "parallel-n64-cpucore=" + CPUS[-1]] + options,
                                env=dict(os.environ, EGL_PLATFORM="surfaceless", LRHOST_SYSTEM_DIR=tmp,
                                         LRHOST_DUMPDIR=tmp, LRHOST_DUMP_FROM="1", LRHOST_DUMP_TO="12"),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
@@ -155,13 +170,13 @@ def main():
                     frame = f.read()
                 with open(os.path.join(tmp, frames[-1] + ".size")) as f:
                     w, h = (int(v) for v in f.read().split())
-                for what, x, y, want in CHECKS:
+                for what, x, y, want in CHECKS + (THREE_POINT if exact else []):
                     at = 4 * (y * h // 240 * w + x * w // 320)
                     # Vulkan's images have red first
                     got = int.from_bytes(frame[at:at + 3], "big" if api == "vk" else "little")
                     if any(abs((got >> k & 255) - (want >> k & 255)) > 16 for k in (0, 8, 16)):
                         wrong.append("%s: %06x, not %06x" % (what, got, want))
-            print("%s %-9s %s" % (api, gfx, "WRONG: " + "; ".join(wrong) if wrong else "ok"))
+            print("%s %-9s %s" % (api, gfx, " ".join([o[13:] for o in options] + ["WRONG: " + "; ".join(wrong) if wrong else "ok"])))
             failed += len(wrong)
     print("%d failed" % failed)
     return 1 if failed else 0

@@ -1216,6 +1216,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         SHARED_SHADER_DEFAULT
     },
     {
+        CORE_NAME "-gln64-BilinearMode",
+        "glN64: Bilinear Filtering Mode (Restart)",
+        NULL,
+        "Select a Bilinear filtering method. 3-point is the original system specific way and reads each filtered texture three times, which may be slow on weaker GPUs.",
+        NULL,
+        "video",
+        {
+            {"standard", "Standard"},
+            {"3point", "3-point"},
+            { NULL, NULL },
+        },
+        "standard"
+    },
+    {
         CORE_NAME "-gln64-shared-shader",
         "glN64: OpenGL Shared Shader (Restart)",
         NULL,

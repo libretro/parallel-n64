@@ -40,7 +40,7 @@ typedef struct
     struct fUniform uFogScale, uFogOffset, uAlphaRef, uPrimLODFrac, uRenderState, uK4, uK5;
     struct fv4Uniform uEnvColor, uPrimColor, uFogColor;
     struct fv2Uniform  uTexScale, uTexOffset[2], uCacheShiftScale[2],
-        uCacheScale[2], uCacheOffset[2];
+        uCacheScale[2], uCacheOffset[2], uThreePoint;
 } UniformLocation;
 
 typedef struct ShaderProgram
@@ -78,6 +78,7 @@ extern int              scProgramCount;
 void ShaderCombiner_UpdateBlendColor(void);
 void ShaderCombiner_UpdateEnvColor(void);
 void ShaderCombiner_UpdateFogColor(void);
+void ShaderCombiner_UpdateThreePoint(void);
 void ShaderCombiner_UpdatePrimColor(void);
 void ShaderCombiner_UpdateKeyColor(void);
 void ShaderCombiner_UpdateLightParameters(void);
