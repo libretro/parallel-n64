@@ -34,8 +34,8 @@
  * cut at the edge of the screen, whose corners are not its vertices,
  * where its texture (or shade) says each pixel was. A triangle without
  * a match, or one that went further than anything moves in a frame,
- * stands still. A rectangle is matched so too, and slides; one without a
- * signature stands still.
+ * stands still, and is said to have no history. A rectangle is matched so
+ * too, and slides; one without a signature stands still.
  *
  * Runs on the thread that processes RDP commands. */
 

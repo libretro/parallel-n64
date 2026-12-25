@@ -456,10 +456,10 @@ static void test_translucent(void)
 
 /* What may be seen through: a room gone dim under one flat rectangle moves
  * as the room does, a picture blended over it is marked so, and a spark
- * that is not one of before has no history */
-static void test_seen_through(void)
+ * that is not one of before has no history, nor has a wall: @kind */
+static void test_seen_through(unsigned kind)
 {
-   const unsigned spark = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_TRANSLUCENT | RDP_UPSCALER_TEXTURED;
+   const unsigned spark = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_TEXTURED | kind;
    rdp_upscaler_t *u = rdp_upscaler_new();
    rdp_upscaler_geometry_t g;
    rdp_upscaler_triangle_t t;
@@ -1480,8 +1480,8 @@ static void test_sky(bool given)
    rdp_upscaler_free(u);
 }
 
-/* Another scene, of which nothing was in the frame before */
-static void test_scene(void)
+/* Another scene, of whose 40 triangles only @stay were in the frame before */
+static void test_scene(int stay)
 {
    rdp_upscaler_t *u = rdp_upscaler_new();
    rdp_upscaler_geometry_t g;
@@ -1495,11 +1495,11 @@ static void test_scene(void)
       {
          rdp_upscaler_triangle_t t;
          make_triangle(&t, 20 + i * 5, 20 + frame, 15 + i * 5, 40 + frame, 25 + i * 5, 60 + frame);
-         rdp_upscaler_triangle(u, &t, sig(90 + (uint32_t)(frame / 2)), 0, 0, SCALE);
+         rdp_upscaler_triangle(u, &t, sig(90 + (i < stay ? 0u : (uint32_t)(frame / 2))), 0, 0, SCALE);
       }
       scanout(u, FB, &g);
       if (frame)
-         CHECK(g.reset == (frame == 2), "a cut to another scene is told, and nothing else is one");
+         CHECK(g.reset == (frame == 2 && stay < 10), "a cut to another scene is told, and nothing else is one");
    }
    rdp_upscaler_free(u);
 }
@@ -1567,10 +1567,13 @@ int main(void)
       test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
    test_sky(false);
    test_sky(true);
-   test_scene();
+   test_scene(0);
+   test_scene(9);
+   test_scene(10);
    test_rectangles();
    test_overlay();
-   test_seen_through();
+   test_seen_through(RDP_UPSCALER_TRANSLUCENT);
+   test_seen_through(RDP_UPSCALER_DEPTH_WRITE);
    test_mesh();
    test_slow();
    test_cut_tiles();

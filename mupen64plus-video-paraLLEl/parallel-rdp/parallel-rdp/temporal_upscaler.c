@@ -54,10 +54,11 @@
 /* As many of a kind are looked at for a rectangle with another picture */
 #define UPSCALER_KIN           256
 
-/* A frame of at least this many primitives, of which not one in as many was
- * in the frame before: another scene */
+/* A frame of at least this many primitives, of which not one in
+ * UPSCALER_SCENE_KNOWN was in the frame before: another scene, or another
+ * view of it, where a few are always taken for others that look the same */
 #define UPSCALER_SCENE_LEAST   16
-#define UPSCALER_SCENE_KNOWN   16
+#define UPSCALER_SCENE_KNOWN   4
 
 /* rdp_upscaler_vertex_t's writer_high for one with no history */
 #define UPSCALER_FRESH         256u
@@ -2260,8 +2261,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          }
          if (q)
             known++;
-         /* (a spark, a puff: which of those of before it was is not known) */
-         else if (!still && (p->flags & RDP_UPSCALER_TRANSLUCENT) && (p->flags & RDP_UPSCALER_TEXTURED))
+         /* Where it was is not known (which of the sparks of before it is,
+          * or how far the view turned at once): it is drawn as standing
+          * still, and no history is taken for it */
+         else if (!still && (p->flags & RDP_UPSCALER_TEXTURED))
             fresh = true;
          if (     !still && q && p->picture
                /* (its corners a line or a column within the screen's) */
