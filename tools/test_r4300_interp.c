@@ -123,6 +123,9 @@ void poweron_device(struct device* dev) { (void)dev; }
 void poweron_tlb(struct tlb* tlb) { (void)tlb; }
 void tlb_map(struct tlb* tlb, size_t entry) { (void)tlb; (void)entry; }
 void tlb_unmap(struct tlb* tlb, size_t entry) { (void)tlb; (void)entry; }
+void tlb_remove(struct r4300_core* r4300, size_t entry) { (void)r4300; (void)entry; }
+void tlb_insert(struct r4300_core* r4300, size_t entry) { (void)r4300; (void)entry; }
+void tlb_set_address_space(struct r4300_core* r4300, unsigned char asid) { r4300->cp0.tlb.asid = asid; }
 void reset_pif(struct pif* pif, unsigned int reset_type) { (void)pif; (void)reset_type; }
 savestates_job savestates_get_job(void) { return savestates_job_nothing; }
 int savestates_load(void) { return 0; }

@@ -55,6 +55,7 @@ struct tlb_entry
 struct tlb
 {
     struct tlb_entry entries[32];
+    unsigned char asid;         /* the address space the LUTs are of, EntryHi's */
     uint32_t LUT_r[0x100000];
     uint32_t LUT_w[0x100000];
 };
@@ -74,15 +75,25 @@ struct tlb_run
 
 void poweron_tlb(struct tlb* tlb);
 
+/* An entry's pages out of the LUTs and into them, if it is of every address
+ * space or of the one they are of. */
 void tlb_unmap(struct tlb* tlb, size_t entry);
 void tlb_map(struct tlb* tlb, size_t entry);
+
+/* The same, and the code that is compiled of those pages goes and comes back
+ * with them. */
+void tlb_remove(struct r4300_core* r4300, size_t entry);
+void tlb_insert(struct r4300_core* r4300, size_t entry);
+
+/* After EntryHi was given another address space */
+void tlb_set_address_space(struct r4300_core* r4300, unsigned char asid);
 
 /* The LUTs for a savestate: TLB_RUNS_REGULAR if they are what mapping the
  * entries one after the other gives, else how many runs they are. Entries
  * that overlap, or did, leave what depends on the order they came in. */
 uint32_t tlb_save_luts(const struct tlb* tlb, struct tlb_run runs[TLB_RUNS]);
 /* Replaces the entries, and makes the LUTs of them or of the runs. */
-void tlb_load_luts(struct tlb* tlb, const struct tlb_entry entries[32],
+void tlb_load_luts(struct tlb* tlb, const struct tlb_entry entries[32], unsigned char asid,
       const struct tlb_run* runs, uint32_t count);
 
 uint32_t virtual_to_physical_address(struct r4300_core* r4300, uint32_t address, int w);

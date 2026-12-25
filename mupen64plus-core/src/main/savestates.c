@@ -585,17 +585,21 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
     * the entries differ */
    if (version >= 0x0001000c) {
       static struct tlb_run runs[TLB_RUNS], now[TLB_RUNS];
+      const unsigned char tlb_asid = (unsigned char)r4300_cp0_regs(&g_dev.r4300.cp0)[CP0_ENTRYHI_REG];
       uint32_t count = GETDATA(curr, uint32_t);
       uint32_t live  = tlb_save_luts(&g_dev.r4300.cp0.tlb, now);
       COPYARRAY(runs, curr, uint32_t, TLB_RUNS * 4);
       tlb_changed = count != live
             || (count <= TLB_RUNS && memcmp(runs, now, count * sizeof(runs[0])))
+            || tlb_asid != g_dev.r4300.cp0.tlb.asid
             || memcmp(tlb_entries, g_dev.r4300.cp0.tlb.entries, sizeof(tlb_entries));
       if (tlb_changed)
-         tlb_load_luts(&g_dev.r4300.cp0.tlb, tlb_entries, runs, count);
+         tlb_load_luts(&g_dev.r4300.cp0.tlb, tlb_entries, tlb_asid, runs, count);
    }
-   else
+   else {
       memcpy(g_dev.r4300.cp0.tlb.entries, tlb_entries, sizeof(tlb_entries));
+      g_dev.r4300.cp0.tlb.asid = (unsigned char)r4300_cp0_regs(&g_dev.r4300.cp0)[CP0_ENTRYHI_REG];
+   }
 
    savestates_invalidate_code(dram_changed, sp_changed, pif_changed,
          tlb_changed || g_aleck64_enabled);

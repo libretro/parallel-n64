@@ -2229,169 +2229,61 @@ static uintptr_t tlb_page_host_map(unsigned int page, uint32_t lut)
   return ((uintptr_t)g_dev.rdram.dram + (uintptr_t)(phys - UINT32_C(0x80000000)) - (page<<12)) >> 2;
 }
 
-static void TLBWI_new(int pcaddr, int count)
+/* The pages of a TLB entry that goes: their code with them */
+void new_dynarec_unmap_pages(uint32_t start_address, uint32_t end_address)
 {
   unsigned int i;
+  for (i=start_address>>12; i<=end_address>>12; i++)
+  {
+    if(i<0x80000||i>0xBFFFF)
+    {
+      invalidate_block(i);
+      g_dev.r4300.new_dynarec_hot_state.memory_map[i]=(uintptr_t)-1;
+    }
+  }
+}
+
+/* And of one that comes. LUT_r, LUT_w and invalid_code are in a single table
+   for fast look up. */
+void new_dynarec_map_pages(uint32_t start_address, uint32_t end_address)
+{
+  struct r4300_core* r4300 = &g_dev.r4300;
+  struct new_dynarec_hot_state* state = &r4300->new_dynarec_hot_state;
+  unsigned int i;
+  for (i=start_address>>12; i<=end_address>>12; i++)
+  {
+    if(i<0x80000||i>0xBFFFF)
+    {
+      if(r4300->cp0.tlb.LUT_r[i]) {
+        state->memory_map[i]=tlb_page_host_map(i, r4300->cp0.tlb.LUT_r[i]);
+        // FIXME: should make sure the physical page is invalid too
+        if(!r4300->cp0.tlb.LUT_w[i]||!r4300->cached_interp.invalid_code[i]) {
+          state->memory_map[i]|=WRITE_PROTECT; // Write protect
+        }else{
+          assert(r4300->cp0.tlb.LUT_r[i]==r4300->cp0.tlb.LUT_w[i]);
+        }
+        if(!using_tlb) DebugMessage(M64MSG_VERBOSE, "Enabled TLB");
+        // Tell the dynamic recompiler to generate tlb lookup code
+        using_tlb=1;
+      }
+      else state->memory_map[i]=(uintptr_t)-1;
+    }
+  }
+}
+
+static void TLBWI_new(int pcaddr, int count)
+{
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr;
-
-  /* Index takes six bits; past the 32 entries there is nothing to write */
-  if ((state->cp0_regs[CP0_INDEX_REG] & 0x3F) >= 32)
-  {
-    UPDATE_COUNT_OUT
-    return;
-  }
-
-  /* Remove old entries */
-  unsigned int old_start_even=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].start_even;
-  unsigned int old_end_even=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].end_even;
-  unsigned int old_start_odd=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].start_odd;
-  unsigned int old_end_odd=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].end_odd;
-  for (i=old_start_even>>12; i<=old_end_even>>12; i++)
-  {
-    if(i<0x80000||i>0xBFFFF)
-    {
-      invalidate_block(i);
-      state->memory_map[i]=(uintptr_t)-1;
-    }
-  }
-  for (i=old_start_odd>>12; i<=old_end_odd>>12; i++)
-  {
-    if(i<0x80000||i>0xBFFFF)
-    {
-      invalidate_block(i);
-      state->memory_map[i]=(uintptr_t)-1;
-    }
-  }
   cached_interp_TLBWI();
-  //DebugMessage(M64MSG_VERBOSE, "TLBWI: index=%d",state->cp0_regs[CP0_INDEX_REG]);
-  //DebugMessage(M64MSG_VERBOSE, "TLBWI: start_even=%x end_even=%x phys_even=%x v=%d d=%d",r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].start_even,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].end_even,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].phys_even,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].v_even,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].d_even);
-  //DebugMessage(M64MSG_VERBOSE, "TLBWI: start_odd=%x end_odd=%x phys_odd=%x v=%d d=%d",r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].start_odd,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].end_odd,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].phys_odd,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].v_odd,r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].d_odd);
-  /* Combine r4300->cp0.tlb.LUT_r, r4300->cp0.tlb.LUT_w, and invalid_code into a single table
-     for fast look up. */
-  for (i=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].start_even>>12; i<=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].end_even>>12; i++)
-  {
-    //DebugMessage(M64MSG_VERBOSE, "%x: r:%8x w:%8x",i,r4300->cp0.tlb.LUT_r[i],r4300->cp0.tlb.LUT_w[i]);
-    if(i<0x80000||i>0xBFFFF)
-    {
-      if(r4300->cp0.tlb.LUT_r[i]) {
-        state->memory_map[i]=tlb_page_host_map(i, r4300->cp0.tlb.LUT_r[i]);
-        // FIXME: should make sure the physical page is invalid too
-        if(!r4300->cp0.tlb.LUT_w[i]||!r4300->cached_interp.invalid_code[i]) {
-          state->memory_map[i]|=WRITE_PROTECT; // Write protect
-        }else{
-          assert(r4300->cp0.tlb.LUT_r[i]==r4300->cp0.tlb.LUT_w[i]);
-        }
-        if(!using_tlb) DebugMessage(M64MSG_VERBOSE, "Enabled TLB");
-        // Tell the dynamic recompiler to generate tlb lookup code
-        using_tlb=1;
-      }
-      else state->memory_map[i]=(uintptr_t)-1;
-    }
-    //DebugMessage(M64MSG_VERBOSE, "memory_map[%x]: %8x (+%8x)",i,state->memory_map[i],state->memory_map[i]<<2);
-  }
-  for (i=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].start_odd>>12; i<=r4300->cp0.tlb.entries[state->cp0_regs[CP0_INDEX_REG]&0x3F].end_odd>>12; i++)
-  {
-    //DebugMessage(M64MSG_VERBOSE, "%x: r:%8x w:%8x",i,r4300->cp0.tlb.LUT_r[i],r4300->cp0.tlb.LUT_w[i]);
-    if(i<0x80000||i>0xBFFFF)
-    {
-      if(r4300->cp0.tlb.LUT_r[i]) {
-        state->memory_map[i]=tlb_page_host_map(i, r4300->cp0.tlb.LUT_r[i]);
-        // FIXME: should make sure the physical page is invalid too
-        if(!r4300->cp0.tlb.LUT_w[i]||!r4300->cached_interp.invalid_code[i]) {
-          state->memory_map[i]|=WRITE_PROTECT; // Write protect
-        }else{
-          assert(r4300->cp0.tlb.LUT_r[i]==r4300->cp0.tlb.LUT_w[i]);
-        }
-        if(!using_tlb) DebugMessage(M64MSG_VERBOSE, "Enabled TLB");
-        // Tell the dynamic recompiler to generate tlb lookup code
-        using_tlb=1;
-      }
-      else state->memory_map[i]=(uintptr_t)-1;
-    }
-    //DebugMessage(M64MSG_VERBOSE, "memory_map[%x]: %8x (+%8x)",i,state->memory_map[i],state->memory_map[i]<<2);
-  }
   UPDATE_COUNT_OUT
 }
 
 static void TLBWR_new(int pcaddr, int count)
 {
-  unsigned int i;
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr;
-  cp0_update_count(r4300);
-  state->cp0_regs[CP0_RANDOM_REG] = cp0_random_index(state->cp0_regs, r4300->cp0.count_per_op);
-  if (state->cp0_regs[CP0_RANDOM_REG] >= 32)
-  {
-    UPDATE_COUNT_OUT
-    return;
-  }
-  /* Remove old entries */
-  unsigned int old_start_even=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].start_even;
-  unsigned int old_end_even=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].end_even;
-  unsigned int old_start_odd=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].start_odd;
-  unsigned int old_end_odd=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].end_odd;
-  for (i=old_start_even>>12; i<=old_end_even>>12; i++)
-  {
-    if(i<0x80000||i>0xBFFFF)
-    {
-      invalidate_block(i);
-      state->memory_map[i]=(uintptr_t)-1;
-    }
-  }
-  for (i=old_start_odd>>12; i<=old_end_odd>>12; i++)
-  {
-    if(i<0x80000||i>0xBFFFF)
-    {
-      invalidate_block(i);
-      state->memory_map[i]=(uintptr_t)-1;
-    }
-  }
   cached_interp_TLBWR();
-  /* Combine r4300->cp0.tlb.LUT_r, r4300->cp0.tlb.LUT_w, and invalid_code into a single table
-     for fast look up. */
-  for (i=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].start_even>>12; i<=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].end_even>>12; i++)
-  {
-    //DebugMessage(M64MSG_VERBOSE, "%x: r:%8x w:%8x",i,r4300->cp0.tlb.LUT_r[i],r4300->cp0.tlb.LUT_w[i]);
-    if(i<0x80000||i>0xBFFFF)
-    {
-      if(r4300->cp0.tlb.LUT_r[i]) {
-        state->memory_map[i]=tlb_page_host_map(i, r4300->cp0.tlb.LUT_r[i]);
-        // FIXME: should make sure the physical page is invalid too
-        if(!r4300->cp0.tlb.LUT_w[i]||!r4300->cached_interp.invalid_code[i]) {
-          state->memory_map[i]|=WRITE_PROTECT; // Write protect
-        }else{
-          assert(r4300->cp0.tlb.LUT_r[i]==r4300->cp0.tlb.LUT_w[i]);
-        }
-        if(!using_tlb) DebugMessage(M64MSG_VERBOSE, "Enabled TLB");
-        // Tell the dynamic recompiler to generate tlb lookup code
-        using_tlb=1;
-      }
-      else state->memory_map[i]=(uintptr_t)-1;
-    }
-    //DebugMessage(M64MSG_VERBOSE, "memory_map[%x]: %8x (+%8x)",i,state->memory_map[i],state->memory_map[i]<<2);
-  }
-  for (i=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].start_odd>>12; i<=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].end_odd>>12; i++)
-  {
-    //DebugMessage(M64MSG_VERBOSE, "%x: r:%8x w:%8x",i,r4300->cp0.tlb.LUT_r[i],r4300->cp0.tlb.LUT_w[i]);
-    if(i<0x80000||i>0xBFFFF)
-    {
-      if(r4300->cp0.tlb.LUT_r[i]) {
-        state->memory_map[i]=tlb_page_host_map(i, r4300->cp0.tlb.LUT_r[i]);
-        // FIXME: should make sure the physical page is invalid too
-        if(!r4300->cp0.tlb.LUT_w[i]||!r4300->cached_interp.invalid_code[i]) {
-          state->memory_map[i]|=WRITE_PROTECT; // Write protect
-        }else{
-          assert(r4300->cp0.tlb.LUT_r[i]==r4300->cp0.tlb.LUT_w[i]);
-        }
-        if(!using_tlb) DebugMessage(M64MSG_VERBOSE, "Enabled TLB");
-        // Tell the dynamic recompiler to generate tlb lookup code
-        using_tlb=1;
-      }
-      else state->memory_map[i]=(uintptr_t)-1;
-    }
-    //DebugMessage(M64MSG_VERBOSE, "memory_map[%x]: %8x (+%8x)",i,state->memory_map[i],state->memory_map[i]<<2);
-  }
   UPDATE_COUNT_OUT
 }
 

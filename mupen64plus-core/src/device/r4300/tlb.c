@@ -27,6 +27,8 @@ extern unsigned int IgnoreTLBExceptions;
 #include "device/r4300/r4300_core.h"
 #include "device/rdram/rdram.h"
 
+#include <encodings/xxh3.h>
+
 #include <assert.h>
 #include <string.h>
 
@@ -36,6 +38,7 @@ void poweron_tlb(struct tlb* tlb)
 {
     /* clear TLB entries */
     memset(tlb->entries, 0, 32 * sizeof(tlb->entries[0]));
+    tlb->asid = 0;
     memset(tlb->LUT_r, 0, 0x100000 * sizeof(tlb->LUT_r[0]));
     memset(tlb->LUT_w, 0, 0x100000 * sizeof(tlb->LUT_w[0]));
 }
@@ -58,12 +61,19 @@ static void tlb_unmap_pages(struct tlb* tlb, uint32_t start, uint32_t end, int d
         memset(&tlb->LUT_w[page], 0, size);
 }
 
+static int tlb_in_address_space(const struct tlb* tlb, const struct tlb_entry* e)
+{
+    return e->g || e->asid == tlb->asid;
+}
+
 void tlb_unmap(struct tlb* tlb, size_t entry)
 {
     const struct tlb_entry* e;
 
     assert(entry < 32);
     e = &tlb->entries[entry];
+    if (!tlb_in_address_space(tlb, e))
+        return;
 
     if (e->v_even)
         tlb_unmap_pages(tlb, e->start_even, e->end_even, e->d_even);
@@ -116,11 +126,142 @@ void tlb_map(struct tlb* tlb, size_t entry)
 
     assert(entry < 32);
     e = &tlb->entries[entry];
+    if (!tlb_in_address_space(tlb, e))
+        return;
 
     if (e->v_even)
         tlb_map_pages(tlb, e->start_even, e->end_even, e->phys_even, e->d_even);
     if (e->v_odd)
         tlb_map_pages(tlb, e->start_odd, e->end_odd, e->phys_odd, e->d_odd);
+}
+
+/* The memory of a page that the LUT has, if it is any that code may be
+ * changed in */
+static const uint32_t* tlb_page_memory(struct r4300_core* r4300, uint32_t lut)
+{
+    if (lut == 0)
+        return NULL;
+    if (g_aleck64_enabled && lut >= UINT32_C(0x80000000))
+        return (lut <= UINT32_C(0xc07fffff)) ? aleck64_fast_mem(lut & UINT32_C(0xfffff000)) : NULL;
+    lut &= UINT32_C(0x1ffff000);
+    return (lut < r4300->rdram->dram_size) ? &r4300->rdram->dram[lut / 4] : NULL;
+}
+
+/* Blocks are by virtual page. One whose page goes is not valid any more, and
+ * keeps a hash of the memory it was compiled from, if it was up to date. */
+static void tlb_blocks_leave(struct r4300_core* r4300, uint32_t start, uint32_t end)
+{
+    struct cached_interp* const cinterp = &r4300->cached_interp;
+    uint32_t page;
+
+    for (page = start >> 12; page <= end >> 12; page++)
+    {
+        const uint32_t lut = r4300->cp0.tlb.LUT_r[page];
+        const uint32_t* memory;
+
+        if (cinterp->blocks[page] == NULL)
+            continue;
+        memory = tlb_page_memory(r4300, lut);
+        cinterp->blocks[page]->xxhash = (memory != NULL && !cinterp->invalid_code[page]
+                && !cinterp->invalid_code[lut >> 12] && !cinterp->invalid_code[(lut >> 12) + 0x20000])
+            ? xxh3_64(memory, 0x1000, 0)
+            : 0;
+        cinterp->invalid_code[page] = 1;
+    }
+}
+
+/* One whose page comes is valid again if that is the memory */
+static void tlb_blocks_return(struct r4300_core* r4300, uint32_t start, uint32_t end)
+{
+    struct cached_interp* const cinterp = &r4300->cached_interp;
+    uint32_t page;
+
+    for (page = start >> 12; page <= end >> 12; page++)
+    {
+        const uint32_t* memory;
+
+        if (cinterp->blocks[page] == NULL || cinterp->blocks[page]->xxhash == 0)
+            continue;
+        memory = tlb_page_memory(r4300, r4300->cp0.tlb.LUT_r[page]);
+        if (memory != NULL && cinterp->blocks[page]->xxhash == xxh3_64(memory, 0x1000, 0))
+            cinterp->invalid_code[page] = 0;
+    }
+}
+
+static int tlb_is_of_ari64(const struct r4300_core* r4300)
+{
+#ifdef NEW_DYNAREC
+    return r4300->emumode == EMUMODE_DYNAREC && r4300_jit_backend == R4300_JIT_ARI64;
+#else
+    (void)r4300;
+    return 0;
+#endif
+}
+
+void tlb_remove(struct r4300_core* r4300, size_t entry)
+{
+    struct tlb* const tlb = &r4300->cp0.tlb;
+    const struct tlb_entry* const e = &tlb->entries[entry];
+
+    if (!tlb_in_address_space(tlb, e))
+        return;
+    if (tlb_is_of_ari64(r4300))
+    {
+#ifdef NEW_DYNAREC
+        if (e->v_even)
+            new_dynarec_unmap_pages(e->start_even, e->end_even);
+        if (e->v_odd)
+            new_dynarec_unmap_pages(e->start_odd, e->end_odd);
+#endif
+    }
+    else if (r4300->emumode != EMUMODE_PURE_INTERPRETER)
+    {
+        if (e->v_even)
+            tlb_blocks_leave(r4300, e->start_even, e->end_even);
+        if (e->v_odd)
+            tlb_blocks_leave(r4300, e->start_odd, e->end_odd);
+    }
+    tlb_unmap(tlb, entry);
+}
+
+void tlb_insert(struct r4300_core* r4300, size_t entry)
+{
+    struct tlb* const tlb = &r4300->cp0.tlb;
+    const struct tlb_entry* const e = &tlb->entries[entry];
+
+    if (!tlb_in_address_space(tlb, e))
+        return;
+    tlb_map(tlb, entry);
+    if (tlb_is_of_ari64(r4300))
+    {
+#ifdef NEW_DYNAREC
+        if (e->v_even)
+            new_dynarec_map_pages(e->start_even, e->end_even);
+        if (e->v_odd)
+            new_dynarec_map_pages(e->start_odd, e->end_odd);
+#endif
+    }
+    else if (r4300->emumode != EMUMODE_PURE_INTERPRETER)
+    {
+        if (e->v_even)
+            tlb_blocks_return(r4300, e->start_even, e->end_even);
+        if (e->v_odd)
+            tlb_blocks_return(r4300, e->start_odd, e->end_odd);
+    }
+}
+
+void tlb_set_address_space(struct r4300_core* r4300, unsigned char asid)
+{
+    struct tlb* const tlb = &r4300->cp0.tlb;
+    size_t i;
+
+    for (i = 0; i < 32; i++)
+        if (!tlb->entries[i].g)
+            tlb_remove(r4300, i);
+    tlb->asid = asid;
+    for (i = 0; i < 32; i++)
+        if (!tlb->entries[i].g)
+            tlb_insert(r4300, i);
 }
 
 /* Adds the runs of the pages in [start, end). Returns whether they are the
@@ -169,6 +310,8 @@ uint32_t tlb_save_luts(const struct tlb* tlb, struct tlb_run runs[TLB_RUNS])
     for (i = 0; i < 32; i++)
     {
         const struct tlb_entry* e = &tlb->entries[i];
+        if (!tlb_in_address_space(tlb, e))
+            continue;
         if (e->v_even)
             regular &= tlb_save_pages(tlb, e->start_even, e->end_even,
                     e->phys_even, e->d_even, runs, &count);
@@ -181,7 +324,7 @@ uint32_t tlb_save_luts(const struct tlb* tlb, struct tlb_run runs[TLB_RUNS])
     return (regular || count > TLB_RUNS) ? TLB_RUNS_REGULAR : count;
 }
 
-void tlb_load_luts(struct tlb* tlb, const struct tlb_entry entries[32],
+void tlb_load_luts(struct tlb* tlb, const struct tlb_entry entries[32], unsigned char asid,
       const struct tlb_run* runs, uint32_t count)
 {
     size_t i;
@@ -195,6 +338,7 @@ void tlb_load_luts(struct tlb* tlb, const struct tlb_entry entries[32],
             tlb_unmap_pages(tlb, e->start_odd, e->end_odd, 1);
     }
     memcpy(tlb->entries, entries, sizeof(tlb->entries));
+    tlb->asid = asid;
 
     if (count > TLB_RUNS)
     {
