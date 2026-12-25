@@ -569,6 +569,23 @@ static void call_interrupt_handler(const struct cp0* cp0, size_t index)
     handler->callback(handler->opaque);
 }
 
+#if !defined(NO_ASM) && defined(HAVE_DYNAREC_HACKTARUX)
+/* Hacktarux's generated code looks at the stop flag only where it calls out
+ * of itself, so what raises the flag has to end the run: here, as this
+ * returns. That passes over the end of a jump the interpreter runs, which
+ * would clear dyna_interp. Ari64 has its own stop path. */
+static void hacktarux_check_stop(struct r4300_core* r4300)
+{
+    if (r4300_jit_backend == R4300_JIT_HACKTARUX
+            && r4300->emumode == EMUMODE_DYNAREC
+            && *r4300_stop(r4300) == 1)
+    {
+        r4300->recomp.dyna_interp = 0;
+        dyna_stop(r4300);
+    }
+}
+#endif
+
 void gen_interrupt(struct r4300_core* r4300)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
@@ -579,9 +596,7 @@ void gen_interrupt(struct r4300_core* r4300)
     {
         g_gs_vi_counter = 0; /* debug */
 #if !defined(NO_ASM) && defined(HAVE_DYNAREC_HACKTARUX)
-        /* Stop the Hacktarux generated code; ari64 has its own stop path. */
-        if (r4300_jit_backend == R4300_JIT_HACKTARUX)
-            dyna_stop(r4300);
+        hacktarux_check_stop(r4300);
 #endif
     }
 
@@ -700,6 +715,11 @@ void gen_interrupt(struct r4300_core* r4300)
             break;
     }
 
+#if !defined(NO_ASM) && defined(HAVE_DYNAREC_HACKTARUX)
+    /* The vertical interrupt ends the run whether or not the CPU takes it */
+    hacktarux_check_stop(r4300);
+#endif
+
     if (!r4300->cp0.interrupt_unsafe_state)
     {
         if (savestates_get_job() == savestates_job_save)
@@ -710,3 +730,15 @@ void gen_interrupt(struct r4300_core* r4300)
     }
 }
 
+/* The address of the next instruction is in PC. In a delay slot that is not
+ * where the CPU goes on: what is due waits for the branch, whose own check
+ * follows. */
+void mtc0_interrupt(struct r4300_core* r4300)
+{
+    if (r4300->delay_slot || *r4300_cp0_cycle_count(&r4300->cp0) < 0)
+        return;
+
+    r4300->cp0.interrupt_unsafe_state |= INTR_UNSAFE_R4300;
+    gen_interrupt(r4300);
+    r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_R4300;
+}

@@ -1445,12 +1445,16 @@ DECLARE_INSTRUCTION(MTC0)
     case CP0_BADVADDR_REG:
         break;
     case CP0_COUNT_REG:
+    {
+        /* (the operand is found through PC) */
+        uint32_t count = rrt32;
+
         cp0_update_count(r4300);
-        r4300->cp0.interrupt_unsafe_state |= INTR_UNSAFE_R4300;
-        if (*cp0_cycle_count >= 0) { gen_interrupt(r4300); }
-        r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_R4300;
-        translate_event_queue(&r4300->cp0, rrt32);
-        break;
+        ADD_TO_PC(1);
+        mtc0_interrupt(r4300);
+        translate_event_queue(&r4300->cp0, count);
+        return;
+    }
     case CP0_ENTRYHI_REG:
         cp0_regs[CP0_ENTRYHI_REG] = rrt32 & UINT32_C(0xFFFFE0FF);
         break;
@@ -1479,9 +1483,7 @@ DECLARE_INSTRUCTION(MTC0)
         ADD_TO_PC(1);
         cp0_update_count(r4300);
         r4300_check_interrupt(r4300, CP0_CAUSE_IP2, r4300->mi->regs[MI_INTR_REG] & r4300->mi->regs[MI_INTR_MASK_REG]); // ???
-        r4300->cp0.interrupt_unsafe_state |= INTR_UNSAFE_R4300;
-        if (*cp0_cycle_count >= 0) { gen_interrupt(r4300); }
-        r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_R4300;
+        mtc0_interrupt(r4300);
         return;
     case CP0_CAUSE_REG:
         cp0_regs[CP0_CAUSE_REG] &= ~(CP0_CAUSE_IP0 | CP0_CAUSE_IP1);
@@ -1492,9 +1494,7 @@ DECLARE_INSTRUCTION(MTC0)
         ADD_TO_PC(1);
         cp0_update_count(r4300);
         r4300_check_interrupt(r4300, CP0_CAUSE_IP2, r4300->mi->regs[MI_INTR_REG] & r4300->mi->regs[MI_INTR_MASK_REG]);
-        r4300->cp0.interrupt_unsafe_state |= INTR_UNSAFE_R4300;
-        if (*cp0_cycle_count >= 0) { gen_interrupt(r4300); }
-        r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_R4300;
+        mtc0_interrupt(r4300);
         return;
     case CP0_EPC_REG:
         cp0_regs[CP0_EPC_REG] = rrt32;

@@ -555,6 +555,11 @@ void generic_jump_to(struct r4300_core* r4300, uint32_t address)
 #endif
 #if !defined(NO_ASM) && defined(HAVE_DYNAREC_HACKTARUX)
         dynarec_jump_to(r4300, address);
+        /* A jump the interpreter runs goes on in generated code from here,
+         * past what would clear this. An exception in a delay slot has
+         * exception_epilog to do it. */
+        if (!r4300->delay_slot)
+            r4300->recomp.dyna_interp = 0;
 #endif
         break;
 

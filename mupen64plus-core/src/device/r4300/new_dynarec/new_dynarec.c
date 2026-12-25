@@ -2360,10 +2360,19 @@ static void MFC0_new(int copr, int count)
 static void MTC0_new(int copr, int count, int pcaddr)
 {
   UPDATE_COUNT_IN
-  state->pcaddr = pcaddr;
-  r4300->delay_slot = 0;
+  state->pcaddr = pcaddr&~1;
+  r4300->delay_slot = pcaddr & 1;
   state->fake_pc.f.r.nrd = copr;
   cached_interp_MTC0();
+  if (state->stop && !state->pending_exception && !r4300->delay_slot)
+  {
+    /* The run ends here though the CPU takes nothing: leave as for an
+     * exception, the next instruction in pcaddr. Status and Cause are
+     * charged for themselves already. */
+    state->pending_exception = 1;
+    if (copr != CP0_STATUS_REG && copr != CP0_CAUSE_REG)
+      state->cycle_count += CLOCK_DIVIDER;
+  }
   UPDATE_COUNT_OUT
 }
 
@@ -5888,7 +5897,7 @@ static void cop0_assemble(int i,struct regstat *i_regs)
     // Always update the count even if it's only necessary when (copr==CP0_COUNT_REG||copr==CP0_COMPARE_REG||copr==CP0_STATUS_REG)
     // Always update the pcaddr even if it's only necessary when (copr==CP0_COUNT_REG||copr==CP0_STATUS_REG||copr==CP0_CAUSE_REG)
 #if NEW_DYNAREC == NEW_DYNAREC_X86
-    emit_pushimm(start+i*4);
+    emit_pushimm((start+i*4)+is_delayslot);
     emit_pushimm(CLOCK_DIVIDER*(ccadj[i]+(copr==CP0_STATUS_REG||copr==CP0_CAUSE_REG)));
     emit_pushimm(copr);
     emit_call((intptr_t)MTC0_new);
@@ -5896,14 +5905,14 @@ static void cop0_assemble(int i,struct regstat *i_regs)
 #else
     emit_movimm(copr,ARG1_REG);
     emit_movimm(CLOCK_DIVIDER*(ccadj[i]+(copr==CP0_STATUS_REG||copr==CP0_CAUSE_REG)),ARG2_REG);
-    emit_movimm(start+i*4,ARG3_REG);
+    emit_movimm((start+i*4)+is_delayslot,ARG3_REG);
     emit_call((intptr_t)MTC0_new);
 #endif
 
     restore_regs(reglist);
 
-    if(copr==CP0_COUNT_REG||copr==CP0_STATUS_REG||copr==CP0_CAUSE_REG) {
-      assert(!is_delayslot);
+    // (in a delay slot nothing is taken before the branch's own check)
+    if((copr==CP0_COUNT_REG||copr==CP0_STATUS_REG||copr==CP0_CAUSE_REG)&&!is_delayslot) {
       emit_cmpmem_imm((intptr_t)&g_dev.r4300.new_dynarec_hot_state.pending_exception,0);
       intptr_t jaddr=(intptr_t)out;
       emit_jeq(0);
@@ -9337,7 +9346,9 @@ static void pagespan_ds(void)
     case STORELR:
       storelr_assemble(0,&regs[0]);break;
     case COP0:
-      cop0_assemble(0,&regs[0]);break;
+      is_delayslot=1; // for MTC0, which leaves interrupts to the check below
+      cop0_assemble(0,&regs[0]);
+      is_delayslot=0;break;
     case COP1:
       cop1_assemble(0,&regs[0]);break;
     case C1LS:

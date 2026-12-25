@@ -33,6 +33,8 @@ void init_interrupt(struct cp0* cp0);
 void raise_maskable_interrupt(struct r4300_core* r4300, uint32_t cause_ip);
 
 void gen_interrupt(struct r4300_core* r4300);
+/* takes what a write to a CP0 register makes due */
+void mtc0_interrupt(struct r4300_core* r4300);
 void r4300_check_interrupt(struct r4300_core* r4300, uint32_t cause_ip, int set_cause);
 
 void translate_event_queue(struct cp0* cp0, unsigned int base);

@@ -915,15 +915,30 @@ void dynarec_jump_to(struct r4300_core* r4300, uint32_t address)
     dyna_jump();
 }
 
+/* Both run one instruction of the block entered through the interpreter,
+ * a branch with its delay slot, where exceptions are to be taken as the
+ * interpreter's. They may be reached from a delay slot that it runs. */
 void dynarec_fin_block(void)
 {
+    struct r4300_core* r4300 = &g_dev.r4300;
+    unsigned int interp = r4300->recomp.dyna_interp;
+
+    r4300->recomp.dyna_interp = 1;
     cached_interp_FIN_BLOCK();
+    if (!interp)
+        r4300->recomp.dyna_interp = 0;
     dyna_jump();
 }
 
 void dynarec_notcompiled(void)
 {
+    struct r4300_core* r4300 = &g_dev.r4300;
+    unsigned int interp = r4300->recomp.dyna_interp;
+
+    r4300->recomp.dyna_interp = 1;
     cached_interp_NOTCOMPILED();
+    if (!interp)
+        r4300->recomp.dyna_interp = 0;
     dyna_jump();
 }
 
