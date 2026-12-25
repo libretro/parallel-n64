@@ -3032,8 +3032,8 @@ vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *d
       goto fail;
    dkQueueMakerDefaults(&qm, r->dev);
    qm.flags = DkQueueFlags_Graphics;
-   qm.perWarpScratchMemorySize = (r->warp_scratch + DK_PER_WARP_SCRATCH_MEM_ALIGNMENT - 1)
-      & ~(uint32_t)(DK_PER_WARP_SCRATCH_MEM_ALIGNMENT - 1);
+   /* (in steps of 2 KB: drako3d rounds what is between down) */
+   qm.perWarpScratchMemorySize = (r->warp_scratch + 2047u) & ~2047u;
    r->queue = dkQueueCreate(&qm);
    if (!r->queue)
       goto fail;

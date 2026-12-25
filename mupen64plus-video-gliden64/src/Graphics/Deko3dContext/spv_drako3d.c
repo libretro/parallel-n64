@@ -25,8 +25,13 @@ enum
    DK2_OP_TYPE_RUNTIME      = 29,
    DK2_OP_TYPE_STRUCT       = 30,
    DK2_OP_TYPE_POINTER      = 32,
+   DK2_OP_CONSTANT_NULL     = 46,
+   DK2_OP_FUNCTION          = 54,
    DK2_OP_VARIABLE          = 59,
    DK2_OP_DECORATE          = 71,
+   DK2_OP_COPY_OBJECT       = 83,
+   DK2_OP_IMAGE_QUERY_LOD   = 105,
+   DK2_MODEL_FRAGMENT       = 4,
    DK2_DECO_BUFFER_BLOCK    = 3,
    DK2_DECO_BINDING         = 33,
    DK2_DECO_SET             = 34,
@@ -108,6 +113,7 @@ static uint32_t least_words(uint32_t op)
       case DK2_OP_TYPE_POINTER: return 4;
       case DK2_OP_VARIABLE:     return 4;
       case DK2_OP_DECORATE:     return 3;
+      case DK2_OP_IMAGE_QUERY_LOD: return 5;
       default: break;
    }
    return 1;
@@ -116,17 +122,17 @@ static uint32_t least_words(uint32_t op)
 uint32_t *dk2_rewrite(const uint32_t *words, size_t count, dk2_slot_t slot, const void *user,
       size_t *out_count, dk2_shader *out)
 {
-   uint32_t *to = NULL, bound, push = 0;
+   uint32_t *to = NULL, bound, push = 0, model = DK2_MODEL_FRAGMENT, lod_type = 0;
    size_t at, n = 0;
    dk2_id *ids = NULL;
-   int placed = 0;
+   int placed = 0, zero = 0;
 
    memset(out, 0, sizeof(*out));
    if (count < 5 || words[0] != 0x07230203u || words[3] > 0x400000u)
       return NULL;
    bound = words[3];
    ids   = (dk2_id*)calloc((size_t)bound + 1, sizeof(*ids));
-   to    = (uint32_t*)malloc((count + 8) * sizeof(*to));
+   to    = (uint32_t*)malloc((count + 11) * sizeof(*to));
    if (!ids || !to)
       goto fail;
    for (at = 5; at < count; at += words[at] >> 16)
@@ -155,6 +161,13 @@ uint32_t *dk2_rewrite(const uint32_t *words, size_t count, dk2_slot_t slot, cons
          if (w[3] == DK2_CLASS_PUSH)
             push = id;
       }
+      else if (op == DK2_OP_ENTRY_POINT)
+         model = w[1];
+      /* The level a sample would come from is a pixel stage's to ask, the
+       * others have no neighbours. Mesa's answer there is a zero that is one
+       * component short, which stops uam2 (nir_validate): a zero of both. */
+      else if (op == DK2_OP_IMAGE_QUERY_LOD && model != DK2_MODEL_FRAGMENT && !lod_type)
+         lod_type = w[1];
       else if (op == DK2_OP_TYPE_IMAGE || op == DK2_OP_TYPE_SAMPLED || op == DK2_OP_TYPE_ARRAY
             || op == DK2_OP_TYPE_RUNTIME || op == DK2_OP_TYPE_STRUCT || op == DK2_OP_TYPE_POINTER)
          id = w[1];
@@ -165,6 +178,8 @@ uint32_t *dk2_rewrite(const uint32_t *words, size_t count, dk2_slot_t slot, cons
    }
 
    memcpy(to, words, 5 * sizeof(*to));
+   if (lod_type)
+      to[3] = bound + 1;
    n = 5;
    for (at = 5; at < count; at += words[at] >> 16)
    {
@@ -181,6 +196,21 @@ uint32_t *dk2_rewrite(const uint32_t *words, size_t count, dk2_slot_t slot, cons
          to[n++] = DK2_DECO_BINDING;
          to[n++] = slot(user, DK2_PUSH, 0, 0);
          placed  = 1;
+      }
+      if (lod_type && !zero && op == DK2_OP_FUNCTION)
+      {
+         to[n++] = 3u << 16 | DK2_OP_CONSTANT_NULL;
+         to[n++] = lod_type;
+         to[n++] = bound;
+         zero    = 1;
+      }
+      if (lod_type && op == DK2_OP_IMAGE_QUERY_LOD)
+      {
+         to[n++] = 4u << 16 | DK2_OP_COPY_OBJECT;
+         to[n++] = w[1];
+         to[n++] = w[2];
+         to[n++] = bound;
+         continue;
       }
       memcpy(to + n, w, len * sizeof(*to));
       if (op == DK2_OP_DECORATE && w[2] == DK2_DECO_SET)
