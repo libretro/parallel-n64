@@ -104,6 +104,7 @@ static void r4300_overflow(struct r4300_core* r4300)
 /* The address of a load or store, as r4300_*_aligned_* take it. Nearly every
  * one is a sign-extended 32-bit address, aligned; what else there is may be
  * an exception, and then the instruction is over. */
+#ifndef RESOLVE_ADDRESS
 #define RESOLVE_ADDRESS(address, base, offset, align_mask, store) \
     const uint64_t address##64 = (uint64_t) (base) + (uint64_t) (int64_t) (offset); \
     uint32_t address = (uint32_t) address##64; \
@@ -112,6 +113,14 @@ static void r4300_overflow(struct r4300_core* r4300)
         if (resolved < 0) { return; } \
         address = (uint32_t) resolved; \
     }
+#endif
+
+/* After what may leave kernel mode: the other modes have fewer instructions
+ * and segments, and run until there is an exception */
+#ifndef CHECK_MODE
+#define CHECK_MODE() \
+    if (cp0_outside_kernel(r4300_cp0_regs(&r4300->cp0)[CP0_STATUS_REG])) { pure_interp_run_modes(r4300); }
+#endif
 
 static unsigned int bshift(uint32_t address)
 {
@@ -1102,6 +1111,7 @@ DECLARE_INSTRUCTION(ERET)
     r4300_check_interrupt(r4300, CP0_CAUSE_IP2, r4300->mi->regs[MI_INTR_REG] & r4300->mi->regs[MI_INTR_MASK_REG]); // ???
     r4300->cp0.last_addr = PCADDR;
     if (*cp0_cycle_count >= 0) { gen_interrupt(r4300); }
+    CHECK_MODE()
 }
 
 DECLARE_INSTRUCTION(SYNC)
@@ -1499,6 +1509,7 @@ DECLARE_INSTRUCTION(MTC0)
         cp0_update_count(r4300);
         r4300_check_interrupt(r4300, CP0_CAUSE_IP2, r4300->mi->regs[MI_INTR_REG] & r4300->mi->regs[MI_INTR_MASK_REG]); // ???
         mtc0_interrupt(r4300);
+        CHECK_MODE()
         return;
     }
     case CP0_CAUSE_REG:
@@ -1569,7 +1580,9 @@ DECLARE_INSTRUCTION(DMTC0)
     /* the lower half, and what a write does */
     CALL_INSTRUCTION(MTC0);
 
-    *r4300_cp0_latch(&r4300->cp0) = value;
+    /* (a write to Status may have run what follows it) */
+    if (rd != CP0_STATUS_REG || *r4300_cp0_latch(&r4300->cp0) == (uint64_t)(int64_t)(int32_t)value)
+        *r4300_cp0_latch(&r4300->cp0) = value;
     switch (rd)
     {
     case CP0_CONTEXT_REG:

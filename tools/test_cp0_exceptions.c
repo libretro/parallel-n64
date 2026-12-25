@@ -68,6 +68,7 @@ void poweron_device(struct device* dev) { (void)dev; }
 void poweron_tlb(struct tlb* tlb) { (void)tlb; }
 void reset_pif(struct pif* pif, unsigned int reset_type) { (void)pif; (void)reset_type; }
 savestates_job savestates_get_job(void) { return savestates_job_nothing; }
+void pure_interp_run_modes(struct r4300_core* r4300) { (void)r4300; }
 int savestates_load(void) { return 0; }
 int savestates_save(void) { return 0; }
 

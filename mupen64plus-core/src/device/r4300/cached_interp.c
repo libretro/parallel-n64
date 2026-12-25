@@ -34,6 +34,7 @@
 #include "api/m64p_types.h"
 #include "device/r4300/r4300_core.h"
 #include "device/r4300/idec.h"
+#include "device/r4300/pure_interp.h"
 #include "main/main.h"
 #include "osal/preproc.h"
 
@@ -76,6 +77,7 @@ void cached_interp_##name(void) \
     const uint32_t jump_target = (destination); \
     int64_t *link_register = (link); \
     if (cop1 && check_cop1_unusable(r4300)) return; \
+    if (r4300->delay_slot && pure_interp_jump_in_slot(r4300)) return; \
     if (link_register != &r4300_regs(r4300)[0]) \
     { \
         *link_register = SE32(*r4300_pc(r4300) + 8); \
@@ -109,6 +111,7 @@ void cached_interp_##name##_OUT(void) \
     const uint32_t jump_target = (destination); \
     int64_t *link_register = (link); \
     if (cop1 && check_cop1_unusable(r4300)) return; \
+    if (r4300->delay_slot && pure_interp_jump_in_slot(r4300)) return; \
     if (link_register != &r4300_regs(r4300)[0]) \
     { \
         *link_register = SE32(*r4300_pc(r4300) + 8); \
@@ -1059,6 +1062,7 @@ void invalidate_cached_code_hacktarux(struct r4300_core* r4300, uint32_t address
 
 void run_cached_interpreter(struct r4300_core* r4300)
 {
+    pure_interp_run_modes(r4300);
     while (!*r4300_stop(r4300))
     {
 #ifdef COMPARE_CORE

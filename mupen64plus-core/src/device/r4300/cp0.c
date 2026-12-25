@@ -306,7 +306,7 @@ void cp0_bad_address(struct cp0* cp0, uint64_t address)
         (cp0_read_wide(cp0, CP0_XCONTEXT_REG) & ~UINT64_C(0x1FFFFFFFF)) | vpn);
 }
 
-/* and EntryHi for one of the TLB: the address space it was in stays */
+/* and EntryHi: the address space it was in stays */
 static void cp0_bad_page(struct cp0* cp0, uint64_t address)
 {
     cp0_bad_address(cp0, address);
@@ -320,7 +320,7 @@ void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
 
-    cp0_bad_address(&r4300->cp0, (uint64_t)(int64_t)(int32_t)address);
+    cp0_bad_page(&r4300->cp0, (uint64_t)(int64_t)(int32_t)address);
     cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c))
         | CP0_CAUSE_EXCCODE_ADEL;
     if (!(cp0_regs[CP0_STATUS_REG] & CP0_STATUS_EXL))
@@ -336,12 +336,21 @@ void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address)
     exception_epilog(r4300);
 }
 
-/* Whether KX, SX or UX is set, whichever is of the mode the CPU is in */
-static int cp0_addresses_64_bits(uint32_t status)
+int cp0_addresses_64_bits(uint32_t status)
 {
     if ((status & (CP0_STATUS_EXL | CP0_STATUS_ERL)) || !(status & UINT32_C(0x18)))
         return (status & UINT32_C(0x80)) != 0;
     return (status & ((status & UINT32_C(0x10)) ? UINT32_C(0x20) : UINT32_C(0x40))) != 0;
+}
+
+/* Whether an entry is of the page at an address, valid or not */
+static int tlb_entry_matches(const struct tlb_entry* e, uint64_t address, uint32_t asid)
+{
+    const uint32_t vpn2 = (uint32_t)(address >> 13) & UINT32_C(0x7FFFFFF);
+
+    return ((vpn2 ^ e->vpn2) & ~(uint32_t)e->mask) == 0
+        && (unsigned int)(address >> 62) == (unsigned char)e->r
+        && (e->g || e->asid == asid);
 }
 
 void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
@@ -391,14 +400,11 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
             usual_handler = 1;
         }
 
+        /* an entry for the page that is not valid, or not dirty */
         for (i = 0; i < 32; i++)
         {
-            if (/*r4300->cp0.tlb.entries[i].v_even &&*/ address >= r4300->cp0.tlb.entries[i].start_even &&
-                    address <= r4300->cp0.tlb.entries[i].end_even) {
-                usual_handler = 1;
-            }
-            if (/*r4300->cp0.tlb.entries[i].v_odd &&*/ address >= r4300->cp0.tlb.entries[i].start_odd &&
-                    address <= r4300->cp0.tlb.entries[i].end_odd) {
+            if (tlb_entry_matches(&r4300->cp0.tlb.entries[i], (uint64_t)(int64_t)(int32_t)address,
+                    cp0_regs[CP0_ENTRYHI_REG] & UINT32_C(0xff))) {
                 usual_handler = 1;
             }
         }
@@ -487,6 +493,12 @@ static int address_exception(struct r4300_core* r4300, uint32_t code, uint32_t v
     return -1;
 }
 
+int64_t cp0_address_error(struct r4300_core* r4300, uint64_t address, int store)
+{
+    cp0_bad_page(&r4300->cp0, address);
+    return address_exception(r4300, store ? CP0_CAUSE_EXCCODE_ADES : CP0_CAUSE_EXCCODE_ADEL, 0x180);
+}
+
 /* Whether the mode the CPU is in has a segment at a 64-bit address */
 static int cp0_in_a_segment(uint32_t status, uint64_t address)
 {
@@ -525,8 +537,7 @@ int64_t cp0_resolve_address(struct r4300_core* r4300, uint64_t address,
         || (!compiled && address != (uint64_t)(int64_t)(int32_t)address
             && ((!cp0_addresses_64_bits(status) && (address >> 62) != 2) || !cp0_in_a_segment(status, address))))
     {
-        cp0_bad_address(&r4300->cp0, address);
-        return address_exception(r4300, store ? CP0_CAUSE_EXCCODE_ADES : CP0_CAUSE_EXCCODE_ADEL, 0x180);
+        return cp0_address_error(r4300, address, store);
     }
 
     /* XKPHYS: bits 31:0 are the physical address outright. 64-bit-clean code
@@ -547,11 +558,9 @@ int64_t cp0_resolve_address(struct r4300_core* r4300, uint64_t address,
     {
         const struct tlb_entry* e = &r4300->cp0.tlb.entries[i];
         const uint32_t size = ((uint32_t)e->mask << 12) | UINT32_C(0xfff); /* of a page, less one */
-        const uint32_t vpn2 = (uint32_t)(address >> 13) & UINT32_C(0x7FFFFFF);
         const int odd       = (address & ((uint64_t)size + 1)) != 0;
 
-        if (((vpn2 ^ e->vpn2) & ~(uint32_t)e->mask) != 0 || (unsigned int)(address >> 62) != (unsigned char)e->r
-            || (!e->g && e->asid != asid))
+        if (!tlb_entry_matches(e, address, asid))
             continue;
 
         if (!(odd ? e->v_odd : e->v_even))
@@ -575,8 +584,7 @@ void cp0_compiled_address_error(struct r4300_core* r4300, uint32_t address, int 
     else
         --*r4300_pc_struct(r4300);
 
-    cp0_bad_address(&r4300->cp0, (uint64_t)(int64_t)(int32_t)address);
-    address_exception(r4300, store ? CP0_CAUSE_EXCCODE_ADES : CP0_CAUSE_EXCCODE_ADEL, 0x180);
+    cp0_address_error(r4300, (uint64_t)(int64_t)(int32_t)address, store);
 }
 
 uint32_t cp0_return_from_exception(struct r4300_core* r4300)

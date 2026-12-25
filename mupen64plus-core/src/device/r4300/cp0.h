@@ -259,6 +259,17 @@ void exception_general(struct r4300_core* r4300);
 int64_t cp0_resolve_address(struct r4300_core* r4300, uint64_t address,
         uint32_t align_mask, int store);
 
+/* Whether the CPU is in supervisor or user mode */
+#define cp0_outside_kernel(status) (((status) & CP0_STATUS_MODE_MASK) != 0 \
+    && ((status) & (CP0_STATUS_EXL | CP0_STATUS_ERL)) == 0)
+
+/* Whether KX, SX or UX is set, whichever is of the mode the CPU is in */
+int cp0_addresses_64_bits(uint32_t status);
+
+/* The address error of a load or store at an address that is an error whatever
+ * is there. PC is still that of the instruction. Returns less than 0. */
+int64_t cp0_address_error(struct r4300_core* r4300, uint64_t address, int store);
+
 /* The address error of a compiled load or store, whose PC is that of the
  * instruction after it. */
 void cp0_compiled_address_error(struct r4300_core* r4300, uint32_t address, int store);

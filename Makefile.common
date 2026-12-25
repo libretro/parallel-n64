@@ -134,6 +134,7 @@ SOURCES_C += \
 	$(CORE_DIR)/src/device/r4300/interrupt.c \
 	$(CORE_DIR)/src/device/rcp/mi/mi_controller.c \
 	$(CORE_DIR)/src/device/r4300/pure_interp.c \
+	$(CORE_DIR)/src/device/r4300/pure_interp_modes.c \
 	$(CORE_DIR)/src/device/r4300/r4300_core.c \
 	$(CORE_DIR)/src/device/r4300/tlb.c \
 	$(CORE_DIR)/src/device/dd/dd_controller.c \

@@ -32,6 +32,7 @@
 #include "api/m64p_types.h"
 #include "device/aleck64/aleck64.h"
 #include "device/memory/m64p_memory.h"
+#include "device/r4300/pure_interp.h"
 #include "device/r4300/r4300_core.h"
 #include "osal/preproc.h"
 
@@ -41,6 +42,25 @@
 
 
 static void InterpretOpcode(struct r4300_core* r4300);
+
+/* pure_interp_modes.c has this file once more, for supervisor and user mode */
+#ifdef PURE_INTERP_MODES
+static int64_t mode_resolve_address(struct r4300_core* r4300, uint64_t address, uint32_t align_mask, int store);
+static uint32_t* mode_fetch(struct r4300_core* r4300, uint32_t address);
+static int mode_reserves(struct r4300_core* r4300, uint32_t op);
+static int mode_jump_in_slot(struct r4300_core* r4300);
+#define JUMP_IN_SLOT(r4300) mode_jump_in_slot(r4300)
+#define FETCH(r4300, address) mode_fetch(r4300, address)
+#define CHECK_MODE()
+#define RESOLVE_ADDRESS(address, base, offset, align_mask, store) \
+    const int64_t address##64 = mode_resolve_address(r4300, \
+        (uint64_t) (base) + (uint64_t) (int64_t) (offset), (align_mask), (store)); \
+    uint32_t address = (uint32_t) address##64; \
+    if (address##64 < 0) { return; }
+#else
+#define JUMP_IN_SLOT(r4300) pure_interp_jump_in_slot(r4300)
+#define FETCH(r4300, address) fast_mem_access(r4300, address)
+#endif
 
 #define DECLARE_R4300
 #define PCADDR r4300->interp_PC.addr
@@ -54,6 +74,7 @@ static void InterpretOpcode(struct r4300_core* r4300);
       const uint32_t jump_target = (destination); \
       int64_t *link_register = (link); \
       if (cop1 && check_cop1_unusable(r4300)) return; \
+      if (r4300->delay_slot && JUMP_IN_SLOT(r4300)) return; \
       if (link_register != &r4300_regs(r4300)[0]) \
       { \
           *link_register = SE32(r4300->interp_PC.addr + 8); \
@@ -112,6 +133,10 @@ static void InterpretOpcode(struct r4300_core* r4300);
  * a TLB refill against the branch and handing back a NULL word. */
 static int idle_delay_slot_is_nop(struct r4300_core* r4300, uint32_t address)
 {
+#ifdef PURE_INTERP_MODES
+    if (r4300_cp0_regs(&r4300->cp0)[CP0_STATUS_REG] & CP0_STATUS_RE)
+        address ^= 4;
+#endif
     if ((address & UINT32_C(0xc0000000)) != UINT32_C(0x80000000))
     {
         uint32_t lut = r4300->cp0.tlb.LUT_r[address >> 12];
@@ -186,10 +211,14 @@ static int idle_delay_slot_is_nop(struct r4300_core* r4300, uint32_t address)
 
 void InterpretOpcode(struct r4300_core* r4300)
 {
-	uint32_t* op_address = fast_mem_access(r4300, *r4300_pc(r4300));
+	uint32_t* op_address = FETCH(r4300, *r4300_pc(r4300));
 	if (op_address == NULL)
 		return;
 	uint32_t op = *op_address;
+#ifdef PURE_INTERP_MODES
+	if (mode_reserves(r4300, op))
+		return;
+#endif
 
 	/* r0 reads as zero: instructions that target it still run for their
 	 * side effects (loads, SC, traps) and their result is dropped here */
@@ -754,6 +783,120 @@ void InterpretOpcode(struct r4300_core* r4300)
 	} /* switch ((op >> 26) & 0x3F) */
 }
 
+/* Whether the jump or branch @op goes anywhere, counted from its delay slot at
+ * @slot: 1 and where to, 0 if it goes on, or -1 if it goes on without its delay
+ * slot; or 2 if it is no jump. */
+static int decode_jump(struct r4300_core* r4300, uint32_t op, uint32_t slot, uint32_t* target)
+{
+    const uint32_t major = op >> 26;
+    const int64_t rs     = r4300_regs(r4300)[RS_OF(op)];
+    const int64_t rt     = r4300_regs(r4300)[RT_OF(op)];
+    int likely           = major >= 0x14;
+    int taken;
+
+    *target = slot + ((uint32_t) (int32_t) IMM16S_OF(op) << 2);
+    switch (major)
+    {
+    case 0x00:
+        *target = (uint32_t) rs;
+        return ((op & 0x3f) == 8 || (op & 0x3f) == 9) ? 1 : 2;
+    case 0x01:
+        if ((RT_OF(op) & 0x0c) != 0) { return 2; }
+        likely = (op >> 17) & 1;
+        taken  = ((op >> 16) & 1) ? rs >= 0 : rs < 0;
+        break;
+    case 0x02: case 0x03:
+        *target = (slot & UINT32_C(0xf0000000)) | (JUMP_OF(op) << 2);
+        return 1;
+    case 0x04: case 0x14: taken = rs == rt; break;
+    case 0x05: case 0x15: taken = rs != rt; break;
+    case 0x06: case 0x16: taken = rs <= 0;  break;
+    case 0x07: case 0x17: taken = rs > 0;   break;
+    case 0x11:
+        if (RS_OF(op) != 8) { return 2; }
+        likely = (op >> 17) & 1;
+        taken  = ((*r4300_cp1_fcr31(&r4300->cp1) & FCR31_CMP_BIT) != 0) == (int) ((op >> 16) & 1);
+        break;
+    default:
+        return 2;
+    }
+    return taken ? 1 : likely ? -1 : 0;
+}
+
+/* where the jump goes whose delay slot is run, if that is of one in a delay
+ * slot itself: what is before it in memory is not that jump then */
+static int l_slot_nested;
+static uint32_t l_slot_target;
+
+#ifdef PURE_INTERP_MODES
+static int mode_jump_in_slot(struct r4300_core* r4300)
+#else
+int pure_interp_jump_in_slot(struct r4300_core* r4300)
+#endif
+{
+    struct precomp_instr** pcs = r4300_pc_struct(r4300);
+    struct precomp_instr* saved = *pcs;
+    const uint32_t pc = *r4300_pc(r4300);
+    const uint32_t* opa;
+    uint32_t op, slot, target;
+    int taken;
+
+    if (r4300->emumode == EMUMODE_DYNAREC)
+        return 0;
+
+    if (l_slot_nested)
+    {
+        slot = l_slot_target;
+        l_slot_nested = 0;
+    }
+    else
+    {
+        opa = FETCH(r4300, pc - 4);
+        if (opa == NULL)
+            return 1;
+        if (decode_jump(r4300, *opa, pc, &slot) != 1)
+            return 0;
+    }
+    if (slot & 3)
+        return 0;
+    opa = FETCH(r4300, pc);
+    if (opa == NULL)
+        return 1;
+    op    = *opa;
+    taken = decode_jump(r4300, op, slot, &target);
+
+    if ((op >> 26) == 3 || ((op >> 26) == 1 && (RT_OF(op) & 0x10) != 0))
+        r4300_regs(r4300)[31] = SE32(slot + 4);
+    else if ((op >> 26) == 0 && (op & 0x3f) == 9 && RD_OF(op) != 0)
+        r4300_regs(r4300)[RD_OF(op)] = SE32(slot + 4);
+
+    /* the two jumps, and what they go to */
+    r4300->interp_PC.addr = pc + 4;
+    *pcs = &r4300->interp_PC;
+    cp0_update_count(r4300);
+    r4300->interp_PC.addr = r4300->cp0.last_addr = slot;
+    if (taken >= 0)
+    {
+        l_slot_nested = (taken == 1);
+        l_slot_target = target;
+        InterpretOpcode(r4300);
+        r4300->delay_slot = 1;
+        l_slot_nested = 0;
+        if (r4300->skip_jump)   /* an exception, or one more jump */
+            return 1;
+        cp0_update_count(r4300);
+    }
+    if (r4300->emumode != EMUMODE_PURE_INTERPRETER)
+        *pcs = saved;
+    r4300->cp0.last_addr = *r4300_pc(r4300);
+
+    r4300->skip_jump = (taken == 1) ? target : slot + 4;
+    *r4300_cp0_next_interrupt(&r4300->cp0) = 0;
+    *r4300_cp0_cycle_count(&r4300->cp0) = 0;
+    return 1;
+}
+
+#ifndef PURE_INTERP_MODES
 extern int frame_break;
 void run_pure_interpreter(struct r4300_core* r4300)
 {
@@ -774,6 +917,7 @@ void run_pure_interpreter(struct r4300_core* r4300)
       *r4300_stop(r4300) = 0;
    }
 
+   pure_interp_run_modes(r4300);
    while (!*r4300_stop(r4300))
    {
      /* Yield this frame. Leave frame_break set so main_run() takes its
@@ -885,3 +1029,4 @@ uint32_t pure_interp_run_mi_window(struct r4300_core* r4300, uint32_t pc)
     g_mi_window_active = 0;
     return pc;
 }
+#endif /* PURE_INTERP_MODES */

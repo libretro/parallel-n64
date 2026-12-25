@@ -37,6 +37,7 @@
 #include "device/r4300/cached_interp.h"
 #include "device/r4300/cp0.h"
 #include "device/r4300/new_dynarec/new_dynarec.h"
+#include "device/r4300/pure_interp.h"
 #include "device/r4300/r4300_core.h"
 #include "device/r4300/recomp.h"
 #include "device/rcp/ai/ai_controller.h"
@@ -606,6 +607,8 @@ void gen_interrupt(struct r4300_core* r4300)
         if (savestates_get_job() == savestates_job_load)
         {
             savestates_load();
+            if (cp0_outside_kernel(cp0_regs[CP0_STATUS_REG]))
+                pure_interp_run_modes(r4300);
             return;
         }
 
