@@ -275,6 +275,10 @@ static int run_spirv(void)
                values_[w[2]].w[k].i = (int)level_size(tex_[SPV_RUN_UNIT(image_unit_[w[3]])][k], level);
             break;
          }
+         case 104: /* (a multisampled image has one level) */
+            for (k = 0; k < 2; k++)
+               values_[w[2]].w[k].i = (int)tex_[SPV_RUN_UNIT(image_unit_[w[3]])][k];
+            break;
          case 148:
          {
             float f = 0.0f;
