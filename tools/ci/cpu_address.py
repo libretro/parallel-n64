@@ -5,8 +5,8 @@ Every load and store there is goes to memory through a 64-bit physical address
 (0x9000... and 0x9800...), from a base register that is and is not the one
 loaded. Then come TLB misses, pages that are not valid or not dirty, what TLBR
 reads back, and Count after branches in delay slots, and COP0's 64-bit registers,
-loads and stores of an address that is not a multiple of their size, and loads to
-r0. The
+loads and stores of an address that is not a multiple of their size, loads to
+r0, and exceptions of a delay slot in the page after its branch's. The
 interpreters also find pages at any 64-bit address and raise what those without
 a segment do; compiled code goes by the lower half. Registers, memory and
 exceptions are compared with what a console leaves (n64-systemtest has the same
@@ -28,7 +28,8 @@ INDEX, ENTRYLO0, ENTRYLO1, CONTEXT, PAGEMASK, BADVADDR, ENTRYHI, XCONTEXT, ERROR
 OLD, NEW = 0x1122334455667788, 0x99aabbccddeeff00
 PATTERN = 0xbaddecaf01234567
 KX = 0x80
-VECTOR, SEEN, BAD, TO, IN, DELAYED = 22, 23, 24, 20, 21, 19      # registers
+VECTOR, SEEN, BAD, TO, IN, DELAYED, BACK, KEEP, HOME = 22, 23, 24, 20, 21, 19, 18, 17, 30      # registers
+SPAN = 0x00230000   # where pages of code are
 
 special = lambda fn, rs=0, rt=0, rd=0, sa=0: (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | fn
 move = lambda rd, rs: special(0x25, rs, 0, rd)
@@ -83,14 +84,15 @@ class Script:
 
 def handlers():
     """at each vector: which one it is to VECTOR, Cause and BadVAddr to registers, and on after the instruction;
-    DELAYED counts those of a delay slot"""
+    DELAYED counts those of a delay slot.
+    On is BACK bytes after EPC, and register 3 has the bits of KEEP left"""
     code = []
     for at in (0x000, 0x080, 0x180):
         body = [ori(VECTOR, 0, at), mfc0(SEEN, CAUSE), mfc0(BAD, BADVADDR), mfc0(26, EPC), special(2, 0, SEEN, 27, 31),
-                special(0x21, 27, DELAYED, DELAYED), mips(0xc, SEEN, SEEN, 0x7c), addiu(26, 26, 4), mtc0(26, EPC), 0, 0, ERET, 0]
+                special(0x21, 27, DELAYED, DELAYED), mips(0xc, SEEN, SEEN, 0x7c), special(0x21, 26, BACK, 26), special(0x24, 3, KEEP, 3), mtc0(26, EPC), 0, 0, ERET, 0]
         for k, word in enumerate(body):
             code += li(8, word) + li(9, 0xa0000000 + at + 4 * k) + [sw(8, 0, 9)]
-    return code
+    return code + [ori(BACK, 0, 4), addiu(KEEP, 0, -1)]
 
 
 def misaligned(s, pages):
@@ -134,6 +136,85 @@ def misaligned(s, pages):
         li(3, 0x00500000) + [mtc0(3, ENTRYHI), 0, 0, TLBWI, 0, 0]
     for name, op, size in ops:
         s.raises("%s from a page" % name, [memory(op, 6, size - 1, 3)], 0x180, 5 if name[0] == "S" else 4, 0x00500000 + size - 1)
+    s.code += li(3, 0x80000000) + [mtc0(3, ENTRYHI), mtc0(0, ENTRYLO0), mtc0(0, ENTRYLO1), 0, 0, TLBWI, 0, 0, mtc0(0, ENTRYHI)]
+
+
+def spanning(s):
+    """a branch that is the last instruction of a page and a delay slot that is the first of the next, which is
+    not the next one of memory: what the slot raises is of the branch, which runs again after it"""
+    pages, k = [], 0
+    branches = [("BEQ", beq(0, 0, 0x10), True), ("BNE that goes on", mips(5, 0, 0, 0x10), False), ("BEQL", mips(0x14, 0, 0, 0x10), True),
+                ("JAL", None, True), ("JR", jr(28), True)]
+    # (name, instruction, register 3, vector, code; a code of 0 is for what raises nothing)
+    slots = [("ADDIU", addiu(2, 0, 9), 0, 1, 0), ("LW", memory(0x23, 2, 0, 3), 0x80000001 | DATA, 0x180, 4),
+             ("SW", memory(0x2b, 4, 0, 3), 0x80000001 | DATA, 0x180, 5), ("LL", memory(0x30, 2, 0, 3), 0x80000001 | DATA, 0x180, 4),
+             ("LWL where there is no page", memory(0x22, 2, 0, 3), 0x00f00000, 0, 2), ("SWL where there is no page", memory(0x2a, 4, 0, 3), 0x00f00000, 0, 3),
+             ("SYSCALL", 0x0000000c, 0, 0x180, 8), ("BREAK", 0x0000000d, 0, 0x180, 9), ("TEQ", special(0x34), 0, 0x180, 13),
+             ("LWC1 without CU1", memory(0x31, 6, 0, 7), 0, 0x180, 11), ("ADD.S without CU1", 0x46000000, 0, 0x180, 11), ("MFC1 without CU1", mfc1(2, 6), 0, 0x180, 11)]
+    for branch, word, taken in branches:
+        for slot, instruction, base, vector, code in slots:
+            for again in (False, True) if base & 1 and code else (False,):
+                va = 0x00600000 + k * 0x2000
+                first, second = SPAN + (k * 2 + 1) * 0x1000, SPAN + k * 2 * 0x1000    # (the second below the first)
+                to = va + 0x1040
+                jump = word if word is not None else 0x0c000000 | to >> 2 & 0x3ffffff
+                pages += [words([instruction, ori(25, 25, 1), special(8, HOME), 0]).ljust(0x40, b"\0") +
+                          words([ori(25, 25, 2), special(8, HOME), 0]), words([0, jump]).rjust(0x1000, b"\0")]
+                what = "%s and %s across pages%s" % (branch, slot, ", again" if again else "")
+                s.code += [mtc0(0, INDEX), mtc0(0, PAGEMASK)] + li(2, first >> 6 | 7) + [mtc0(2, ENTRYLO0)] + li(2, second >> 6 | 7) + \
+                    [mtc0(2, ENTRYLO1)] + li(3, va) + [mtc0(3, ENTRYHI), 0, 0, TLBWI, 0, 0]
+                s.code += li(2, FR & ~0x20000000 if "CU1" in slot else FR) + [mtc0(2, STATUS), 0, 0]
+                s.code += [ori(BACK, 0, 0 if again else 4), addiu(KEEP, 0, -4 if again else -1), ori(DELAYED, 0, 0), ori(25, 0, 0)]
+                s.code += [ori(VECTOR, 0, 1), ori(SEEN, 0, 0)] + li(28, to) + li(3, base) + li(2, va + 0xff8) + [special(9, 2, 0, HOME), 0]
+                s.out(what + ": vector", vector, VECTOR)
+                s.out(what + ": cause", code << 2, SEEN)
+                s.out(what + ": how many of a slot", 1 if code else 0, DELAYED)
+                # past a branch that ran again, or on after the slot
+                s.out(what + ": where it went", (2 if taken else 1) if again or not code else 1, 25)
+                k += 1
+    # every branch, by each register there is a case for: r0, one that is negative by its upper half alone, and one
+    # that is positive by it; what it links, and where it goes
+    minus, plus = 0xffffffff00000001, 0x0000000180000000
+    regimm = lambda kind: lambda rs: mips(1, rs, kind, 0x10)
+    ways = [("BEQ", lambda rs: mips(4, rs, 0, 0x10), lambda v: v == 0), ("BNE", lambda rs: mips(5, rs, 0, 0x10), lambda v: v != 0),
+            ("BEQ of r0 and", lambda rs: mips(4, 0, rs, 0x10), lambda v: v == 0), ("BNEL of itself", lambda rs: mips(0x15, rs, rs, 0x10), lambda v: False),
+            ("BLEZ", lambda rs: mips(6, rs, 0, 0x10), lambda v: v <= 0), ("BGTZ", lambda rs: mips(7, rs, 0, 0x10), lambda v: v > 0),
+            ("BEQL", lambda rs: mips(0x14, rs, 0, 0x10), lambda v: v == 0), ("BNEL", lambda rs: mips(0x15, rs, 0, 0x10), lambda v: v != 0),
+            ("BLEZL", lambda rs: mips(0x16, rs, 0, 0x10), lambda v: v <= 0), ("BGTZL", lambda rs: mips(0x17, rs, 0, 0x10), lambda v: v > 0),
+            ("BLTZ", regimm(0), lambda v: v < 0), ("BGEZ", regimm(1), lambda v: v >= 0), ("BLTZL", regimm(2), lambda v: v < 0),
+            ("BGEZL", regimm(3), lambda v: v >= 0), ("BLTZAL", regimm(0x10), lambda v: v < 0), ("BGEZAL", regimm(0x11), lambda v: v >= 0),
+            ("BLTZALL", regimm(0x12), lambda v: v < 0), ("BGEZALL", regimm(0x13), lambda v: v >= 0),
+            ("JAL", None, lambda v: True), ("JALR to r9", lambda rs: special(9, 28, 0, 9), lambda v: True)]
+    for name, make, takes in ways:
+        for rs, value in (0, 0), (8, 0), (8, 5), (8, minus), (8, plus), (8, (1 << 64) - 5):
+            if name[0] == "J" and value != 5:
+                continue
+            va, taken = 0x00600000 + k * 0x2000, takes(value - (value >> 63 << 64))
+            to, likely = va + 0x1040, name.split()[0] in ("BNEL", "BEQL", "BLEZL", "BGTZL", "BLTZL", "BGEZL", "BLTZALL", "BGEZALL")
+            jump = make(rs) if make else 0x0c000000 | to >> 2 & 0x3ffffff
+            pages += [words([ori(25, 25, 4), ori(25, 25, 1), special(8, HOME), 0]).ljust(0x40, b"\0") + words([ori(25, 25, 2), special(8, HOME), 0]),
+                      # (the register is one it has just made, and has been written to memory before)
+                      words([special(0x2d, 8, 0, 8), jump]).rjust(0x1000, b"\0")]
+            first, second = SPAN + (k * 2 + 1) * 0x1000, SPAN + k * 2 * 0x1000
+            s.code += [mtc0(0, INDEX), mtc0(0, PAGEMASK)] + li(2, first >> 6 | 7) + [mtc0(2, ENTRYLO0)] + li(2, second >> 6 | 7) + \
+                [mtc0(2, ENTRYLO1)] + li(3, va) + [mtc0(3, ENTRYHI), 0, 0, TLBWI, 0, 0, ori(25, 0, 0)] + li(28, to) + wide(8, value)
+            s.code += [move(9, 4), move(31, 4)] + li(2, va + 0xff8) + [special(9, 2, 0, HOME), 0]
+            what = "%s r%d, %x at the end of a page" % (name, rs, value)
+            s.out(what + ": where it went", (4 if taken or not likely else 0) | (2 if taken else 1), 25)
+            s.out(what + ": r31", va + 0x1004 if name.split()[0][-2:] == "AL" or name.endswith("ALL") else OLD, 31)
+            s.out(what + ": r9", va + 0x1004 if name.startswith("JALR") else OLD, 9)
+            k += 1
+    # there is no page for the slot: on from the call then, as nothing else could be run
+    for name, jump in ("BEQ", beq(0, 0, 0x10)), ("BNE", mips(5, 0, 0, 0x10)), ("BGEZAL", mips(1, 0, 0x11, 0x10)), ("JR", jr(28)):
+        va, first = 0x00600000 + k * 0x2000, SPAN + (k * 2 + 1) * 0x1000
+        pages += [b"", words([special(0x23, HOME, 28, BACK), jump]).rjust(0x1000, b"\0")]
+        s.code += [mtc0(0, INDEX), mtc0(0, PAGEMASK)] + li(2, first >> 6 | 7) + [mtc0(2, ENTRYLO0), mtc0(0, ENTRYLO1)] + li(3, va) + \
+            [mtc0(3, ENTRYHI)] + li(3, 0x80000000) + [0, 0, TLBWI, 0, 0, ori(DELAYED, 0, 0)] + li(28, va + 0xffc) + li(2, va + 0xff8)
+        s.raises("%s, and an invalid page for its delay slot" % name, [special(9, 2, 0, HOME), 0], 0x180, 2, va + 0x1000)
+        s.out("%s, and an invalid page for its delay slot: how many of one" % name, 1, DELAYED)
+        k += 1
+    s.pages = b"".join(page.ljust(0x1000, b"\0") for page in pages)
+    s.code += li(2, FR) + [mtc0(2, STATUS), 0, 0, ori(BACK, 0, 4), addiu(KEEP, 0, -1)]
     s.code += li(3, 0x80000000) + [mtc0(3, ENTRYHI), mtc0(0, ENTRYLO0), mtc0(0, ENTRYLO1), 0, 0, TLBWI, 0, 0, mtc0(0, ENTRYHI)]
 
 
@@ -187,6 +268,7 @@ def wide_registers(s, interpreter):
         s.out("TLBP for " + name, found)
     s.code += entry(4, 0x80000000)
     misaligned(s, True)
+    spanning(s)
     if not interpreter:
         return
 
@@ -379,14 +461,19 @@ def main():
         rom, ram = os.path.join(tmp, "address.z64"), os.path.join(tmp, "ram")
         for cpu, env in [(cpu, {}) for cpu in a.cpu or CPUS] + ([] if a.cpu else [(CPUS[1], {"LRHOST_RUNAHEAD": "1"})]):
             s = script(cpu in CPUS[:2])
-            image(rom, b"CPU ADDRESS", [(CODE, words(s.code))], [], CODE)
+            image(rom, b"CPU ADDRESS", [(CODE, words(s.code)), (0x80000000 | SPAN, s.pages)], [], CODE)
             if os.path.exists(ram):
                 os.remove(ram)
-            p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, "30",
-                                "parallel-n64-gfxplugin=angrylion", "parallel-n64-rspplugin=hle",
-                                "parallel-n64-cpucore=" + cpu],
-                               env=dict(os.environ, LRHOST_SYSTEM_DIR=tmp, LRHOST_RAMDUMP=ram, **env),
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+            try:
+                p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, "30",
+                                    "parallel-n64-gfxplugin=angrylion", "parallel-n64-rspplugin=hle",
+                                    "parallel-n64-cpucore=" + cpu],
+                                   env=dict(os.environ, LRHOST_SYSTEM_DIR=tmp, LRHOST_RAMDUMP=ram, **env),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+            except subprocess.TimeoutExpired:
+                print("%-26s does not come to an end" % cpu)
+                failed += 1
+                continue
             wrong = []
             if p.returncode:
                 wrong.append("exit %d" % p.returncode)

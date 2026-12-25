@@ -376,6 +376,7 @@ static intptr_t stub_misaligned[MAXBLOCK*3]; /* another jump to the stub, or 0 *
 static int stubcount;
 static int literalcount;
 static int is_delayslot;
+static int slot_first; // the block starts with the delay slot of a branch that ends another page
 static int cop1_usable;
 static char *copy;
 static int expirep;
@@ -1984,7 +1985,7 @@ void* ERET_new(void)
     {
         uint32_t is64 = 0;
         for(int i=0;i<32;i++)
-            is64 |= (((int)(state->regs[i]>>32)^((int)state->regs[i]>>31))!=0)<<i;
+            is64 |= (uint32_t)(((int)(state->regs[i]>>32)^((int)state->regs[i]>>31))!=0)<<i;
 
         is64 |= (((int)(state->hi>>32)^((int)state->hi>>31))!=0);
         is64 |= (((int)(state->lo>>32)^((int)state->lo>>31))!=0);
@@ -4185,7 +4186,7 @@ static void delayslot_alloc(struct regstat *current,int i)
       assem_debug("jump in the delay slot.  this shouldn't happen.");//exit(1);
       DebugMessage(M64MSG_VERBOSE, "Disabled speculative precompilation");
       stop_after_jal=1;
-      ccadj[i-1]+=1;
+      if(i>0) ccadj[i-1]+=1;
       break;
     case IMM16:
       imm16_alloc(current,i);
@@ -4247,18 +4248,9 @@ static void pagespan_alloc(struct regstat *current,int i)
   alloc_all(current,i);
   alloc_cc(current,i);
   dirty_reg(current,CCREG);
-  if(opcode[i]==3) // JAL
-  {
-    alloc_reg(current,i,31);
-    dirty_reg(current,31);
-  }
   if(opcode[i]==0&&(opcode2[i]&0x3E)==8) // JR/JALR
   {
     alloc_reg(current,i,rs1[i]);
-    if (rt1[i]!=0) {
-      alloc_reg(current,i,rt1[i]);
-      dirty_reg(current,rt1[i]);
-    }
   }
   if((opcode[i]&0x2E)==4) // BEQ/BNE/BEQL/BNEL
   {
@@ -4271,7 +4263,7 @@ static void pagespan_alloc(struct regstat *current,int i)
     }
   }
   else
-  if((opcode[i]&0x2E)==6) // BLEZ/BGTZ/BLEZL/BGTZL
+  if((opcode[i]&0x2E)==6||opcode[i]==1) // BLEZ/BGTZ/BLEZL/BGTZL and all that go by the sign
   {
     if(rs1[i]) alloc_reg(current,i,rs1[i]);
     if(!((current->is32>>rs1[i])&1))
@@ -4285,7 +4277,7 @@ static void pagespan_alloc(struct regstat *current,int i)
     alloc_reg(current,i,FSREG);
     alloc_reg(current,i,CSREG);
   }
-  //else ...
+  // The link register is written to memory, by pagespan_link
 }
 
 /**** Assembler utils ****/
@@ -5417,6 +5409,13 @@ static void do_ccstub(int n)
   emit_jmp(stubs[n][2]); // return address
 }
 
+/* Whether what is compiled with those registers is a branch's delay slot,
+ * whose exceptions are of the branch */
+static int in_delay_slot(int i,const struct regstat *i_regs)
+{
+  return i_regs!=&regs[i]||(slot_first&&i==0);
+}
+
 static void do_cop1stub(int n)
 {
   literal_pool(256);
@@ -5582,7 +5581,7 @@ static void do_readstub(int n)
   }
 
   save_regs(reglist);
-  int ds=i_regs!=&regs[i];
+  int ds=in_delay_slot(i,i_regs);
 
 #if NEW_DYNAREC == NEW_DYNAREC_X86
   emit_pushimm(CLOCK_DIVIDER*(stubs[n][6]+1));
@@ -5691,7 +5690,7 @@ static void inline_readstub(int type, int i, u_int addr_const, char addr, struct
   }
 
   save_regs(reglist);
-  int ds=i_regs!=&regs[i];
+  int ds=in_delay_slot(i,i_regs);
 
 #if NEW_DYNAREC == NEW_DYNAREC_X86
   emit_pushimm(CLOCK_DIVIDER*(adj+1));
@@ -5823,7 +5822,7 @@ static void do_writestub(int n)
   }
 
   save_regs(reglist);
-  int ds=i_regs!=&regs[i];
+  int ds=in_delay_slot(i,i_regs);
 
 #if NEW_DYNAREC == NEW_DYNAREC_X86
   emit_pushimm(CLOCK_DIVIDER*(stubs[n][6]+1));
@@ -5914,7 +5913,7 @@ static void inline_writestub(int type, int i, u_int addr_const, char addr, struc
   }
 
   save_regs(reglist);
-  int ds=i_regs!=&regs[i];
+  int ds=in_delay_slot(i,i_regs);
 
 #if NEW_DYNAREC == NEW_DYNAREC_X86
   emit_pushimm(CLOCK_DIVIDER*(adj+1));
@@ -7806,7 +7805,7 @@ static void atomic_assemble(int i,struct regstat *i_regs)
   emit_xkphys_fold(i,i_regs,t);
 
   save_regs(reglist);
-  ds=i_regs!=&regs[i];
+  ds=in_delay_slot(i,i_regs);
 #if NEW_DYNAREC == NEW_DYNAREC_X86
   emit_pushimm(CLOCK_DIVIDER*(ccadj[i]+1));
   emit_pushimm((start+(i+1)*4)+ds);
@@ -9161,6 +9160,34 @@ static void fjump_assemble(int i,struct regstat *i_regs)
   }
 }
 
+// The link register of a branch that ends a page, once nothing but the cycle
+// count and the target is in a host register
+static void pagespan_link(int i)
+{
+  int hr=0;
+  if(rt1[i]==0) return;
+  while(IS_REG_EXCLUDED(hr)||hr==HOST_CCREG||hr==HOST_BTREG) hr++;
+  emit_movimm(start+i*4+8,hr);
+  emit_storereg(rt1[i],hr);
+  emit_movimm((int)(start+i*4+8)>>31,hr);
+  emit_storereg(rt1[i]|64,hr);
+}
+
+// Whether a branch is taken whatever is in the registers: 1, or 0 if it never
+// is, or -1 if it depends
+static int branch_known(int i)
+{
+  switch(opcode[i]) {
+    case 0x02: case 0x03: return 1; // J/JAL
+    case 0x04: case 0x14: return rs1[i]==rs2[i]?1:-1; // BEQ/BEQL
+    case 0x05: case 0x15: return rs1[i]==rs2[i]?0:-1; // BNE/BNEL
+    case 0x06: case 0x16: return rs1[i]==0?1:-1; // BLEZ/BLEZL
+    case 0x07: case 0x17: return rs1[i]==0?0:-1; // BGTZ/BGTZL
+    case 0x01: return rs1[i]==0?(opcode2[i]&1):-1; // BLTZ/BGEZ and the like
+  }
+  return -1;
+}
+
 static void pagespan_assemble(int i,struct regstat *i_regs)
 {
   int s1l=get_reg(i_regs->regmap,rs1[i]);
@@ -9170,7 +9197,8 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
   intptr_t taken=0;
   intptr_t nottaken=0;
   intptr_t nottaken1=0;
-  int unconditional=0;
+  int known=branch_known(i);
+  int never=0;
   assert(!(i==(ba[i]-start)>>2 && source[i+1]==0)); //FIXME: Idle loop
   if(rs1[i]==0)
   {
@@ -9226,33 +9254,19 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
   if((opcode[i]&0x2e)==4||opcode[i]==0x11) { // BEQ/BNE/BEQL/BNEL/BC1
     load_regs(regs[i].regmap_entry,regs[i].regmap,regs[i].was32,CCREG,CCREG);
   }
-  if(opcode[i]==2) // J
-  {
-    unconditional=1;
-  }
-  if(opcode[i]==3) // JAL
-  {
-    // TODO: mini_ht
-    int rt=get_reg(i_regs->regmap,31);
-    emit_movimm(start+i*4+8,rt);
-    unconditional=1;
-  }
   if(opcode[i]==0&&(opcode2[i]&0x3E)==8) // JR/JALR
   {
     emit_mov(s1l,addr);
-    if(opcode2[i]==9) // JALR
-    {
-      int rt=get_reg(i_regs->regmap,rt1[i]);
-      emit_movimm(start+i*4+8,rt);
-    }
   }
+  if(known>=0)
+  {
+    // Nothing to compare. r0 is not in a host register either.
+    if(!known&&likely[i]) never=1;
+  }
+  else
+  {
   if((opcode[i]&0x3f)==4) // BEQ
   {
-    if(rs1[i]==rs2[i])
-    {
-      unconditional=1;
-    }
-    else
     #ifdef HAVE_CMOV_IMM
     if(s1h<0) {
       if(s2l>=0) emit_cmp(s1l,s2l);
@@ -9378,33 +9392,34 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
     else emit_jl(0);
     if(taken) set_jump_target(taken,(intptr_t)out);
   }
-  if((opcode[i]==1)&&(opcode2[i]==0)) // BLTZ
+  if((opcode[i]==1)&&((opcode2[i]&0x0f)==0)) // BLTZ/BLTZAL
   {
     emit_mov2imm_compact(ba[i],alt,start+i*4+8,addr);
     if(s1h>=0) emit_test(s1h,s1h);
     else emit_test(s1l,s1l);
     emit_cmovs_reg(alt,addr);
   }
-  if((opcode[i]==1)&&(opcode2[i]==1)) // BGEZ
+  if((opcode[i]==1)&&((opcode2[i]&0x0f)==1)) // BGEZ/BGEZAL
   {
     emit_mov2imm_compact(ba[i],addr,start+i*4+8,alt);
     if(s1h>=0) emit_test(s1h,s1h);
     else emit_test(s1l,s1l);
     emit_cmovs_reg(alt,addr);
   }
-  if((opcode[i]==1)&&(opcode2[i]==2)) // BLTZL
+  if((opcode[i]==1)&&((opcode2[i]&0x0f)==2)) // BLTZL/BLTZALL
   {
     if(s1h>=0) emit_test(s1h,s1h);
     else emit_test(s1l,s1l);
     nottaken=(intptr_t)out;
     emit_jns(0);
   }
-  if((opcode[i]==1)&&(opcode2[i]==3)) // BGEZL
+  if((opcode[i]==1)&&((opcode2[i]&0x0f)==3)) // BGEZL/BGEZALL
   {
     if(s1h>=0) emit_test(s1h,s1h);
     else emit_test(s1l,s1l);
     nottaken=(intptr_t)out;
     emit_js(0);
+  }
   }
 
   if(opcode[i]==0x11 && opcode2[i]==0x08 ) {
@@ -9445,16 +9460,18 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
   }
 
   assert(i_regs->regmap[HOST_CCREG]==CCREG);
+  if(!never) {
   emit_addimm(HOST_CCREG,CLOCK_DIVIDER*(ccadj[i]+1),HOST_CCREG);
   wb_dirtys(regs[i].regmap,regs[i].is32,regs[i].dirty);
-  if(likely[i]||unconditional)
+  if(likely[i]||known>=0)
   {
-    emit_movimm(ba[i],HOST_BTREG);
+    emit_movimm(known?ba[i]:start+i*4+8,HOST_BTREG);
   }
   else if(addr!=HOST_BTREG)
   {
     emit_mov(addr,HOST_BTREG);
   }
+  pagespan_link(i);
   void *branch_addr=out;
   emit_jmp(0);
   int target_addr=start+i*4+5;
@@ -9469,12 +9486,14 @@ static void pagespan_assemble(int i,struct regstat *i_regs)
   else
 #endif
     set_jump_target((intptr_t)branch_addr,(intptr_t)stub);
-  if(likely[i]) {
+  }
+  if(likely[i]&&known!=1) {
     // Not-taken path
     if(nottaken1) set_jump_target((intptr_t)nottaken1,(intptr_t)out);
-    set_jump_target((intptr_t)nottaken,(intptr_t)out);
+    if(nottaken) set_jump_target((intptr_t)nottaken,(intptr_t)out);
     emit_addimm(HOST_CCREG,CLOCK_DIVIDER*(ccadj[i]+2),HOST_CCREG);
     wb_dirtys(regs[i].regmap,regs[i].is32,regs[i].dirty);
+    pagespan_link(i);
     emit_test(HOST_CCREG,HOST_CCREG);
     intptr_t jaddr=(intptr_t)out;
     emit_js(0);
@@ -9517,6 +9536,13 @@ static void pagespan_ds(void)
   (void)ll_add(jump_in+page,vaddr,(void *)out,(void *)out,start,copy,slen*4);
   assert(regs[0].regmap_entry[HOST_CCREG]==CCREG);
   emit_addimm(HOST_CCREG,CLOCK_DIVIDER,HOST_CCREG);
+  if(itype[0]==SYSCALL||(itype[0]==OTHER&&((source[0]&0xfc00003f)==0x0d||IS_TRAP(source[0])))) {
+    /* Only the interpreter runs these. It runs the branch with them, which
+       comes to the same again and has been paid for. */
+    emit_movimm(start-4,0);
+    emit_jmp((intptr_t)jump_intcall);
+    return;
+  }
   if(regs[0].regmap[HOST_CCREG]!=CCREG)
     wb_register(CCREG,regs[0].regmap_entry,regs[0].wasdirty,regs[0].was32);
   if(regs[0].regmap[HOST_BTREG]!=BTREG)
@@ -9528,7 +9554,7 @@ static void pagespan_ds(void)
   if(itype[0]==STORE||itype[0]==STORELR||(opcode[0]&0x3b)==0x39)
     load_regs(regs[0].regmap_entry,regs[0].regmap,regs[0].was32,INVCP,INVCP);
   cop1_usable=0;
-  is_delayslot=0;
+  is_delayslot=1;
   switch(itype[0]) {
     case ALU:
       alu_assemble(0,&regs[0]);break;
@@ -9547,9 +9573,7 @@ static void pagespan_ds(void)
     case STORELR:
       storelr_assemble(0,&regs[0]);break;
     case COP0:
-      is_delayslot=1; // for MTC0, which leaves interrupts to the check below
-      cop0_assemble(0,&regs[0]);
-      is_delayslot=0;break;
+      cop0_assemble(0,&regs[0]);break; // MTC0 leaves interrupts to the check below
     case COP1:
       cop1_assemble(0,&regs[0]);break;
     case C1LS:
@@ -9575,6 +9599,7 @@ static void pagespan_ds(void)
     case FJUMP:
       DebugMessage(M64MSG_VERBOSE, "Jump in the delay slot.  This is probably a bug.");
   }
+  is_delayslot=0;
   int btaddr=get_reg(regs[0].regmap,BTREG);
   if(btaddr<0) {
     btaddr=get_reg(regs[0].regmap,-1);
@@ -9798,6 +9823,7 @@ int new_recompile_block(int addr)
   DebugMessage(M64MSG_VERBOSE, "notcompiledCount=%i", notcompiledCount );
 #endif
   start = (u_int)addr&~3;
+  slot_first = addr&1;
   //assert(((u_int)addr&1)==0);
   if ((int)addr >= 0xa0000000 && (int)addr < 0xa07fffff) {
     source = (u_int *)((uintptr_t)g_dev.rdram.dram+start-0xa0000000);
@@ -10597,7 +10623,7 @@ int new_recompile_block(int addr)
     #ifdef DESTRUCTIVE_WRITEBACK
     // To change a dirty register from 32 to 64 bits, we must write
     // it out during the previous cycle (for branches, 2 cycles)
-    if(i<slen-1&&bt[i+1]&&itype[i-1]!=UJUMP&&itype[i-1]!=CJUMP&&itype[i-1]!=SJUMP&&itype[i-1]!=RJUMP&&itype[i-1]!=FJUMP)
+    if(i>0&&i<slen-1&&bt[i+1]&&itype[i-1]!=UJUMP&&itype[i-1]!=CJUMP&&itype[i-1]!=SJUMP&&itype[i-1]!=RJUMP&&itype[i-1]!=FJUMP)
     {
       uint64_t temp_is32=current.is32;
       for(j=i-1;j>=0;j--)
@@ -10634,7 +10660,7 @@ int new_recompile_block(int addr)
         }
       }
     }
-    else if(i<slen-2&&bt[i+2]&&(source[i-1]>>16)!=0x1000&&(itype[i]==CJUMP||itype[i]==SJUMP||itype[i]==FJUMP))
+    else if(i>0&&i<slen-2&&bt[i+2]&&(source[i-1]>>16)!=0x1000&&(itype[i]==CJUMP||itype[i]==SJUMP||itype[i]==FJUMP))
     {
       uint64_t temp_is32=current.is32;
       for(j=i-1;j>=0;j--)
@@ -10695,7 +10721,11 @@ int new_recompile_block(int addr)
     if(ds) {
       ds=0; // Skip delay slot, already allocated as part of branch
       // ...but we need to alloc it in case something jumps here
-      if(i+1<slen) {
+      if(i==0) {
+        // The branch is in another block, which leaves everything in memory
+        current.u=0;
+        current.uu=0;
+      }else if(i+1<slen) {
         current.u=branch_unneeded_reg[i-1]&unneeded_reg[i+1];
         current.uu=branch_unneeded_reg_upper[i-1]&unneeded_reg_upper[i+1];
       }else{
@@ -10736,7 +10766,7 @@ int new_recompile_block(int addr)
                 regs[i].regmap_entry[hr]=-1;
                 regs[i].regmap[hr]=-1;
                 //Don't clear regs in the delay slot as the branch might need them
-                if(!ooo[i-1])
+                if(i==0||!ooo[i-1])
                     current.regmap[hr]=-1;
               }else
                 regs[i].regmap_entry[hr]=r;
@@ -10746,7 +10776,7 @@ int new_recompile_block(int addr)
                 regs[i].regmap_entry[hr]=-1;
                 regs[i].regmap[hr]=-1;
                 //Don't clear regs in the delay slot as the branch might need them
-                if(!ooo[i-1])
+                if(i==0||!ooo[i-1])
                     current.regmap[hr]=-1;
               }else
                 regs[i].regmap_entry[hr]=r;

@@ -219,14 +219,16 @@ Used by dynarec only, check should be unnecessary
 #endif
 Used by dynarec only, check should be unnecessary
 */
+        /* An exception, of having no page for the slot or of the slot itself,
+         * leaves skip_jump: the branch goes to the handler then, whose first
+         * instruction is not for here to run. */
+        if (!r4300->skip_jump)
+            (*r4300_pc_struct(r4300))->ops();
         if (!r4300->skip_jump)
         {
-            (*r4300_pc_struct(r4300))->ops();
             r4300->cached_interp.actual = blk;
             (*r4300_pc_struct(r4300)) = inst+1;
         }
-        else
-            (*r4300_pc_struct(r4300))->ops();
     }
 }
 
