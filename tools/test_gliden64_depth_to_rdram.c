@@ -91,6 +91,7 @@ struct gli_tex *gli_depth_resolve_texture(DepthBuffer *_d, const struct gli_fb *
 	say("resolve");
 	return NULL;
 }
+unsigned gli_core_count(void) { return 0; }
 u32 cutHeight(u32 _address, u32 _height, u32 _stride)
 {
 	if (_address > RDRAMSize)

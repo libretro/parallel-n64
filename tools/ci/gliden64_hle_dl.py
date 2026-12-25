@@ -248,15 +248,17 @@ def palette_colour(i, k):
 
 
 def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None, cull=False, prim=False, two=False,
-              ia=False, shape=None, tlut=False, vi=None, own=None):
+              ia=False, shape=None, tlut=False, vi=None, own=None, every=None):
     """@areas: what to put in RDRAM in place of this file's own, by address.
     @step: (address, value), the value added to the word there before each
     frame's task, or a list of them. @shape: (w, h), a texture of that size, its texels each
     their own colour, spread over each quad. @vi: [(frame, [(offset,
     value), ...]), ...], VI registers written before that frame's task, as
     a game changing its video mode. @own: a list for the RDP (at OWN) the
-    cartridge hands it itself after each frame's task."""
-    t0, t1, t2, t3, t4, t5 = 8, 9, 10, 11, 12, 13
+    cartridge hands it itself after each frame's task. @every: a power of two,
+    the task run in one frame of so many and the picture left as it is in the
+    others."""
+    t0, t1, t2, t3, t4, t5, s0 = 8, 9, 10, 11, 12, 13, 16
     lui = lambda rt, imm: mips(0x0f, 0, rt, imm)
     ori = lambda rt, rs, imm: mips(0x0d, rs, rt, imm)
     sw = lambda rt, off, base: mips(0x2b, base, rt, off)
@@ -318,6 +320,8 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
     prog += li(t0, 0xA4040010) + li(t2, 0xA4400010)
     if vi:
         prog += [ori(t4, 0, 0)]
+    if every:
+        prog += [ori(s0, 0, 0)]
     start = len(prog)
     prog += [lw(t1, 0, t2), ori(t3, 0, 0x200), bne(t1, t3, -3), 0]
     if vi:
@@ -327,6 +331,10 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
         for off, v in registers:
             body += li(t1, v) + [sw(t1, off, t5)]
         prog += [ori(t3, 0, at), bne(t4, t3, len(body) + 1), 0] + body
+    if every:
+        # to the end of the frame unless it is one of the task's
+        gate = len(prog) + 3
+        prog += [mips(0x09, s0, s0, 1), mips(0x0c, s0, t3, every - 1), ori(t1, 0, 1), 0, 0]
     # (t0 and t2 are the loop's: the word through t3)
     for address, value in ([step] if isinstance(step, tuple) else step or []):
         prog += li(t3, 0xA0000000 | address) + [lw(t1, 0, t3)]
@@ -338,6 +346,8 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
         # from RDRAM (XBUS cleared), DPC_START then DPC_END
         prog += li(t5, 0xA4100000) + [ori(t1, 0, 1), sw(t1, 0xC, t5)]
         prog += li(t1, OWN) + [sw(t1, 0, t5)] + li(t1, OWN + len(own)) + [sw(t1, 4, t5)]
+    if every:
+        prog[gate] = bne(t3, t1, len(prog) - gate - 1)
     prog += [lw(t1, 0, t2), ori(t3, 0, 0x200), beq(t1, t3, -3), 0]
     prog += [beq(0, 0, start - len(prog) - 1), 0]
 

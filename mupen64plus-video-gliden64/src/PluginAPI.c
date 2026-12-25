@@ -18,6 +18,7 @@
 #include "gli_framebuffer.h"
 
 extern retro_environment_t environ_cb;
+extern uint32_t core_cp0_count(void);
 
 
 void (*renderCallback)(int) = NULL;
@@ -164,6 +165,19 @@ EXPORT void CALL gliden64UpdateScreen(void)
 {
 	if (l_bRomOpen)
 		gli_VI_UpdateScreen();
+}
+
+unsigned gli_core_count(void)
+{
+	return core_cp0_count();
+}
+
+/* A state was loaded. Nothing is drawn or waited for here: the frontend's
+ * own context may be the current one. */
+void gliden64_state_loaded(void)
+{
+	if (l_bRomOpen)
+		gli_fb_state_loaded();
 }
 
 EXPORT void CALL gliden64ViStatusChanged(void)

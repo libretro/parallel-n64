@@ -196,6 +196,8 @@ void gli_fb_set_clear_params(gli_fb *_fb, u32 _fillcolor, s32 _ulx, s32 _uly, s3
 
 int gli_fb_is_valid(gli_fb *_fb, int _force, u32 _swapCount)
 {
+	if (_fb->m_stale)
+		return 0;
 	if (!_force) {
 		if (_fb->m_validityChecked == _swapCount)
 			return 1; /* already checked */

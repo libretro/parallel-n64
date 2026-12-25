@@ -17,6 +17,7 @@
 #include "Config.h"
 #include "PostProcessor.h"
 #include "FrameBufferInfo.h"
+#include "PluginAPI.h"
 #include "TexrectDrawer.h"
 #include "DisplayWindow.h"
 #include "gli_framebuffer.h"
@@ -27,6 +28,7 @@
 #include "BufferCopy/ColorBufferToRDRAM.h"
 #include "BufferCopy/DepthBufferToRDRAM.h"
 #include "BufferCopy/RDRAMtoColorBuffer.h"
+#include "BufferCopy/DeferredReadback.h"
 
 #include "Graphics/gli_context.h"
 #include "Graphics/VulkanContext/vk_device.h"
@@ -54,6 +56,8 @@ typedef struct overscan_buffer
 /* the buffers live in fixed slots; the C list keeps their order */
 static gli_fb_list s_fbs;
 static FrameBuffer s_storage[GLI_FB_MAX];
+/* the console's clock at the last vertical interrupt */
+static u32 s_viCount;
 static FrameBuffer *s_pCurrent;
 static FrameBuffer *s_pCopy;
 static overscan_buffer s_overscan = { 0, 0, 1.0f, 0, 0, 0, 0, 0, NULL };
@@ -803,6 +807,39 @@ void gli_fb_emulation_destroy(void)
 	list_destroy();
 }
 
+void gli_fb_poll_copies(void)
+{
+	s_viCount = gli_core_count();
+	gli_c2r_poll();
+	gli_d2r_poll();
+}
+
+/* The buffers copied to RDRAM are checked against it as they are used, and
+ * give way to it where it differs. One drawn and not copied yet is taken
+ * for newer than RDRAM: not so when it was drawn after the moment of the
+ * state loaded, or at quite another. With the copy off RDRAM never has the
+ * picture, and the buffers stay. */
+void gli_fb_state_loaded(void)
+{
+	/* (a state is made just after an interrupt: a quarter of a frame is
+	 * ample) */
+	const u32 now = gli_core_count(), interrupt = now - 195312;
+	const int isNear = gli_readback_is_near(s_viCount, now);
+	u32 pos;
+	if (config.frameBufferEmulation.enable == 0)
+		return;
+	gli_c2r_state_loaded();
+	gli_d2r_state_loaded();
+	if (config.frameBufferEmulation.copyToRDRAM == ctDisable)
+		return;
+	for (pos = 0; pos < s_fbs.count; ++pos) {
+		gli_fb *fb = &AT(pos)->fb;
+		if (!fb->m_cfb && !fb->m_copiedToRdram && !fb->m_isDepthBuffer && !gli_fb_is_auxiliary(fb) &&
+				(!isNear || fb->m_drawnAt - interrupt < 0x80000000u))
+			fb->m_stale = fb->m_copiedToRdram = 1;
+	}
+}
+
 void gli_fb_activate_texture(u32 t, u32 _frameBufferAddress)
 {
 	gli_tex *pTexture;
@@ -896,6 +933,8 @@ void gli_fb_set_changed(f32 _maxY)
 		cur->m_cfb = 0;
 		cur->m_changed = 1;
 		cur->m_copiedToRdram = 0;
+		cur->m_stale = 0;
+		cur->m_drawnAt = s_viCount;
 	}
 }
 

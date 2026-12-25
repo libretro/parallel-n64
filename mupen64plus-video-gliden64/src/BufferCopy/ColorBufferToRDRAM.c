@@ -17,6 +17,7 @@
 #include <GBI.h>
 #include <N64.h>
 #include <VI.h>
+#include <PluginAPI.h>
 #include <gDP.h>
 #include <Graphics/gli_context.h>
 #include <Graphics/ColorBufferReader.h>
@@ -45,7 +46,7 @@ static struct
 	gli_readback readback;
 	/* what each slot's read was for */
 	color_copy geometry[GLI_READBACK_MAX_SLOTS];
-} c2r = { 0, NULL, NULL, NULL, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, NULL, { 1, 0, { 0, 0, 0 } }, { { 0 } } };
+} c2r = { 0, NULL, NULL, NULL, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, NULL, { 1 }, { { 0 } } };
 
 static const u32 allowedRealWidths[3] = { 320, 480, 640 };
 
@@ -342,6 +343,16 @@ static void write_op(void *_ctx, u32 _slot)
 
 static const gli_readback_ops readback_ops = { ready_op, write_op, NULL };
 
+void gli_c2r_poll(void)
+{
+	gli_readback_poll(&c2r.readback, &readback_ops, gli_core_count());
+}
+
+void gli_c2r_state_loaded(void)
+{
+	gli_readback_state_loaded(&c2r.readback, gli_core_count());
+}
+
 static void copy(u32 _startAddress, u32 _endAddress, bool _sync)
 {
 	const gli_fb *cur = c2r.cur;
@@ -351,6 +362,7 @@ static void copy(u32 _startAddress, u32 _endAddress, bool _sync)
 	const u32 max_height = maxBufferHeight < cut ? maxBufferHeight : cut;
 	const u32 width = cur->m_width;
 	const s32 x0 = 0;
+	const u32 now = gli_core_count();
 	u32 numPixels = (_endAddress - _startAddress) >> (cur->m_size - 1);
 	s32 y0;
 	u32 y1, height, slot;
@@ -391,7 +403,7 @@ static void copy(u32 _startAddress, u32 _endAddress, bool _sync)
 	/* An asynchronous copy writes the reads the GPU has finished and
 	 * leaves this one in flight; a synchronous one writes those first,
 	 * waiting for them, then its own. */
-	slot = _sync ? gli_readback_drain(&c2r.readback, &readback_ops) : gli_readback_begin(&c2r.readback, &readback_ops);
+	slot = _sync ? gli_readback_drain(&c2r.readback, &readback_ops, now) : gli_readback_begin(&c2r.readback, &readback_ops, now);
 	c2r.bufferReader->ops->read_to_slot(c2r.bufferReader, slot, x0, y0, g.height, g.size);
 	gli_fb_set_current_draw_buffer();
 	if (_sync) {
@@ -399,7 +411,7 @@ static void copy(u32 _startAddress, u32 _endAddress, bool _sync)
 		write_slot(slot, &g);
 	} else {
 		c2r.geometry[slot] = g;
-		gli_readback_issued(&c2r.readback);
+		gli_readback_issued(&c2r.readback, now);
 	}
 
 	gDP.changed |= CHANGED_SCISSOR;

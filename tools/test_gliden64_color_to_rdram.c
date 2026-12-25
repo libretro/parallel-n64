@@ -98,6 +98,7 @@ void gli_fb_set_current_draw_buffer(void) { say("draw-buffer"); }
 void gli_fb_copy_rdram(struct FrameBuffer *_p) { (void)_p; rdramCopied++; say("copy-rdram"); }
 void gli_fb_resolve(struct FrameBuffer *_p) { check(_p == &buffers[0], "the copied buffer resolved"); resolved++; say("resolve"); }
 bool gli_FBInfo_supported(void) { return fbInfo != 0; }
+unsigned gli_core_count(void) { return 0; }
 u32 cutHeight(u32 _address, u32 _height, u32 _stride)
 {
 	if (_address > RDRAMSize)

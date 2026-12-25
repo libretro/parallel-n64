@@ -289,6 +289,12 @@ void gli_depth_list_destroy(void) { say("depth-list-destroy"); }
 /* ---- the copies ---- */
 
 static u32 c2rAddress;
+static unsigned coreCount;
+unsigned gli_core_count(void) { return coreCount; }
+void gli_c2r_poll(void) { say("c2r-poll"); }
+void gli_c2r_state_loaded(void) { say("c2r-loaded"); }
+void gli_d2r_poll(void) { say("d2r-poll"); }
+void gli_d2r_state_loaded(void) { say("d2r-loaded"); }
 static int c2rSync;
 void gli_c2r_init(void) { say("c2r-init"); }
 void gli_c2r_destroy(void) { say("c2r-destroy"); }
@@ -1055,6 +1061,57 @@ static void test_lookups(void)
 	check(gli_fb_current() == NULL && has("bind:draw:0"), "the current one removed: forgotten, the screen bound");
 	gli_fb_set_current_draw_buffer();
 	check(1, "nothing to bind");
+}
+
+/* a state loaded @_frames frames on from the last interrupt: whether the
+ * buffer gives way to RDRAM */
+static int loaded(struct FrameBuffer *_a, int _drawnBefore, int _frames)
+{
+	coreCount = 5000u;
+	gli_fb_poll_copies();
+	gli_fb_set_changed(10.0f);
+	for (; _drawnBefore > 0; --_drawnBefore) {
+		coreCount += 781250u;
+		gli_fb_poll_copies();
+	}
+	coreCount += (u32)_frames * 781250u + 300u;
+	gli_fb_state_loaded();
+	return _a->fb.m_stale;
+}
+
+static void test_state_loaded(void)
+{
+	struct FrameBuffer *a;
+	start();
+	a = colour(0x100000, 320);
+	gDP.colorImage.height = 20;
+	gDP.scissor.lry = 200.0f;
+	config.frameBufferEmulation.copyToRDRAM = ctDoubleBuffer;
+	clear_log();
+	check(!loaded(a, 2, 0) && has("c2r-poll") && has("d2r-poll") && has("c2r-loaded") && has("d2r-loaded"),
+		"the copies polled at an interrupt, and told of a state");
+	check(!loaded(a, 2, -1), "drawn before the state of a frame ago: kept");
+	check(loaded(a, 2, -2) && a->fb.m_copiedToRdram, "drawn after it: RDRAM's");
+	gli_fb_set_changed(10.0f);
+	check(!a->fb.m_stale, "drawn since: its own again");
+	check(loaded(a, 2, -100) && loaded(a, 2, 100), "a state of another moment: RDRAM's");
+	gli_fb_set_changed(10.0f);
+	a->fb.m_copiedToRdram = 1;
+	coreCount += 100 * 781250u;
+	gli_fb_state_loaded();
+	check(!a->fb.m_stale, "copied: RDRAM itself is compared");
+	a->fb.m_isDepthBuffer = 1;
+	check(!loaded(a, 2, 100), "not a depth buffer");
+	a->fb.m_isDepthBuffer = 0;
+	VI.width = 640;
+	check(!loaded(a, 2, 100), "nor an auxiliary one");
+	VI.width = 320;
+	config.frameBufferEmulation.copyToRDRAM = ctDisable;
+	check(!loaded(a, 2, 100), "nor any with the copy off");
+	config.frameBufferEmulation.enable = 0;
+	clear_log();
+	gli_fb_state_loaded();
+	check(!has("c2r-loaded"), "without frame buffers, nothing to tell");
 }
 
 static void test_changed_fill(void)
@@ -2026,6 +2083,7 @@ int main(void)
 	test_slots_full();
 	test_lookups();
 	test_changed_fill();
+	test_state_loaded();
 	test_check_texture();
 	test_sync();
 	test_depth_copy();

@@ -5014,6 +5014,16 @@ bool retro_serialize(void *data, size_t size)
     return false;
 }
 
+#ifdef HAVE_GLIDEN64
+extern void gliden64_state_loaded(void);
+
+/* the console's clock, for GLideN64 */
+uint32_t core_cp0_count(void)
+{
+    return r4300_cp0_regs(&g_dev.r4300.cp0)[CP0_COUNT_REG];
+}
+#endif
+
 bool retro_unserialize(const void * data, size_t size)
 {
     if (!g_EmulatorRunning)
@@ -5027,6 +5037,7 @@ bool retro_unserialize(const void * data, size_t size)
 #endif
 #ifdef HAVE_GLIDEN64
         gliden64_upscaler_reset();
+        gliden64_state_loaded();
 #endif
         /* The rumble motor is a latched on/off state driven by the game
          * writing to PAK_IO_RUMBLE; it is transient PIF/controller state and

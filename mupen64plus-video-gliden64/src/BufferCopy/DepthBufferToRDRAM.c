@@ -15,6 +15,7 @@
 #include <GBI.h>
 #include <N64.h>
 #include <VI.h>
+#include <PluginAPI.h>
 #include <gDP.h>
 #include <Graphics/gli_context.h>
 #include <Graphics/PixelBuffer.h>
@@ -36,7 +37,7 @@ static struct
 	gli_tex *pColorTexture;
 	gli_tex *pDepthTexture;
 	struct FrameBuffer *pCurFrameBuffer;
-} d2r = { 0, { NULL, NULL, NULL }, 1, 0, { 1, 0, { 0, 0, 0 } } , { { 0 } }, 0xFFFFFFFFu, NULL, NULL, NULL };
+} d2r = { 0, { NULL, NULL, NULL }, 1, 0, { 1 }, { { 0 } }, 0xFFFFFFFFu, NULL, NULL, NULL };
 
 static void init_texture(gli_tex *_t, u32 _bytes)
 {
@@ -250,6 +251,16 @@ static void write_op(void *_ctx, u32 _slot)
 
 static const gli_readback_ops readback_ops = { ready_op, write_op, NULL };
 
+void gli_d2r_poll(void)
+{
+	gli_readback_poll(&d2r.readback, &readback_ops, gli_core_count());
+}
+
+void gli_d2r_state_loaded(void)
+{
+	gli_readback_state_loaded(&d2r.readback, gli_core_count());
+}
+
 static bool copy(u32 _startAddress, u32 _endAddress, bool _sync)
 {
 	gli_fb *cur = gli_fb_of(d2r.pCurFrameBuffer);
@@ -257,6 +268,7 @@ static bool copy(u32 _startAddress, u32 _endAddress, bool _sync)
 	const u32 stride = cur->m_width << 1;
 	const u32 max_height = cutHeight(_startAddress, cur->m_height, stride);
 	const u32 width = cur->m_width;
+	const u32 now = gli_core_count();
 	u32 numPixels = (_endAddress - _startAddress) >> 1;
 	s32 x0, y0;
 	u32 y1, height, slot;
@@ -284,7 +296,7 @@ static bool copy(u32 _startAddress, u32 _endAddress, bool _sync)
 	w.size = G_IM_SIZ_16b;
 
 	/* an older read still in flight must land before this one */
-	slot = _sync ? gli_readback_drain(&d2r.readback, &readback_ops) : gli_readback_begin(&d2r.readback, &readback_ops);
+	slot = _sync ? gli_readback_drain(&d2r.readback, &readback_ops, now) : gli_readback_begin(&d2r.readback, &readback_ops, now);
 
 	gli_ctx.ops->bindFramebuffer(gli_ctx.impl, gli_ctx.readFramebuffer, d2r.FBO);
 	{
@@ -301,7 +313,7 @@ static bool copy(u32 _startAddress, u32 _endAddress, bool _sync)
 			return 0;
 	} else {
 		d2r.geometry[slot] = w;
-		gli_readback_issued(&d2r.readback);
+		gli_readback_issued(&d2r.readback, now);
 	}
 
 	pDepthBuffer->m_cleared = 0;

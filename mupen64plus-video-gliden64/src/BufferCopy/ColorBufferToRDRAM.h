@@ -22,6 +22,11 @@ void gli_c2r_destroy(void);
  * @_startAddress */
 void gli_c2r_copy_to_rdram(u32 _address, bool _sync);
 void gli_c2r_copy_chunk_to_rdram(u32 _startAddress);
+/* a vertical interrupt: a copy the one before left in flight is written if
+ * the GPU has finished it */
+void gli_c2r_poll(void);
+/* a state was loaded: the copies in flight of any other moment are dropped */
+void gli_c2r_state_loaded(void);
 
 #ifdef __cplusplus
 }

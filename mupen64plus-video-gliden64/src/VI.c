@@ -111,6 +111,7 @@ void gli_VI_UpdateScreen(void)
 	}
 
 	if (config.frameBufferEmulation.enable) {
+		gli_fb_poll_copies();
 
 		pBuffer = gli_fb_find(*REG.VI_ORIGIN);
 		if (gli_window_holds_frame(pBuffer != NULL))

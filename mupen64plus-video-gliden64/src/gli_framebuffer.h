@@ -81,6 +81,10 @@ bool gli_FBInfo_supported(void);
 /* the frame buffer list and the copies to and from RDRAM made and dropped */
 void gli_fb_emulation_init(void);
 void gli_fb_emulation_destroy(void);
+/* a vertical interrupt: what the GPU has finished of the copies to RDRAM */
+void gli_fb_poll_copies(void);
+/* a state was loaded, and RDRAM with it */
+void gli_fb_state_loaded(void);
 void gli_fb_add_address(u32 _address, u32 _size);
 bool gli_fb_is_depth(const struct FrameBuffer *_pBuffer);
 void gli_fb_copy_depth_chunk(u32 _address);

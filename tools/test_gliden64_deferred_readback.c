@@ -12,6 +12,10 @@
  * A GPU is simulated that finishes each read a number of copies after it
  * was issued, over ring sizes, lags and synchronous copies in between. The
  * checks are run on a model of the old protocol too, which must fail them.
+ *
+ * Then vertical interrupts with no copy at them, and states loaded: a
+ * picture drawn once is written by a poll, a read of another moment than
+ * the state's is not, and one the state is without is written again.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,7 +100,7 @@ static u32 oldSlots, oldCur;
 
 static void copy_current(u32 _k, int _sync)
 {
-	const u32 slot = _sync ? gli_readback_drain(&rb, &ops) : gli_readback_begin(&rb, &ops);
+	const u32 slot = _sync ? gli_readback_drain(&rb, &ops, _k) : gli_readback_begin(&rb, &ops, _k);
 	gpu.slotRead[slot] = _k;
 	gpu.issuedAt[_k] = _k;
 	if (_sync) {
@@ -104,7 +108,7 @@ static void copy_current(u32 _k, int _sync)
 		write_as(slot, _k);
 	} else {
 		gpu.geometry[slot] = _k;
-		gli_readback_issued(&rb);
+		gli_readback_issued(&rb, _k);
 	}
 }
 
@@ -177,6 +181,120 @@ static int run(int _old, u32 _slots, u32 _lag, u32 _syncEvery)
 	return 1;
 }
 
+/* ---- polls and states: the clock runs a FRAME an interrupt ---- */
+
+#define FRAME 781250u
+
+static void restart(u32 _slots, u32 _lag)
+{
+	u32 i;
+	memset(&gpu, 0, sizeof(gpu));
+	gpu.lag = _lag;
+	for (i = 0; i < GLI_READBACK_MAX_SLOTS; ++i)
+		gpu.slotRead[i] = gpu.waited[i] = NONE;
+	gli_readback_reset(&rb, _slots);
+}
+
+/* read @_id issued at @_clock */
+static void issue(u32 _id, u32 _clock)
+{
+	const u32 slot = gli_readback_begin(&rb, &ops, _clock);
+	gpu.slotRead[slot] = gpu.geometry[slot] = _id;
+	gpu.issuedAt[_id] = gpu.now;
+	gli_readback_issued(&rb, _clock);
+}
+
+/* the interrupt at @_clock, the GPU a copy further on */
+static void poll(u32 _clock)
+{
+	++gpu.now;
+	gli_readback_poll(&rb, &ops, _clock);
+}
+
+/* that the writes are of @_count reads, the last of @_last */
+static void wrote(const char *_what, u32 _count, u32 _last)
+{
+	const u32 last = gpu.numWrites ? gpu.writes[gpu.numWrites - 1].id : NONE;
+	if (gpu.numWrites != _count || (_count && last != _last) || gpu.early)
+		fail(_what, rb.slots, gpu.lag, gpu.numWrites, last);
+}
+
+static void polls_and_states(u32 _slots, u32 _start)
+{
+	const u32 half = FRAME / 2;
+	u32 i;
+
+	/* drawn once: written an interrupt later, with no wait, and once */
+	restart(_slots, 1);
+	issue(0, _start);
+	poll(_start + half);
+	wrote("a poll wrote a read of its own frame", 0, 0);
+	poll(_start + half + FRAME);
+	wrote("a picture drawn once is not written", 1, 0);
+	poll(_start + half + 2 * FRAME);
+	wrote("written twice by polls", 1, 0);
+	restart(_slots, 4);
+	issue(0, _start);
+	for (i = 0; i < 3; ++i)
+		poll(_start + half + i * FRAME);
+	wrote("a poll waited", 0, 0);
+	poll(_start + half + 3 * FRAME);
+	wrote("a slow read is not written", 1, 0);
+
+	/* a copy a frame: the copies write, the polls nothing */
+	restart(_slots, 1);
+	for (i = 0; i < 6; ++i) {
+		issue(i, _start + i * FRAME);
+		wrote("a poll wrote before the copy", i, i - 1);
+		poll(_start + i * FRAME + half);
+	}
+
+	/* a state of long ago, or of far ahead: neither polls nor copies
+	 * write what was in flight */
+	for (i = 0; i < 2; ++i) {
+		const u32 to = i ? _start + 100 * FRAME : _start - 100 * FRAME;
+		restart(_slots, 1);
+		issue(0, _start);
+		gli_readback_state_loaded(&rb, to);
+		poll(to + FRAME);
+		poll(to + 2 * FRAME);
+		issue(1, to + 3 * FRAME);
+		wrote("a read of another moment written over a state", 0, 0);
+	}
+
+	/* run-ahead: the state made after the draw, the read written in the
+	 * frame ahead, and again after the load */
+	restart(_slots, 1);
+	issue(0, _start);
+	poll(_start + half);
+	poll(_start + half + FRAME);
+	wrote("not written in the frame ahead", 1, 0);
+	gli_readback_state_loaded(&rb, _start + half);
+	poll(_start + half + FRAME);
+	wrote("the state left without its read", 2, 0);
+	gli_readback_state_loaded(&rb, _start + half + FRAME);
+	poll(_start + half + 2 * FRAME);
+	wrote("written again over a state that has it", 2, 0);
+
+	/* the frame ahead drew: not written by the polls after the load, nor
+	 * once the clock is past it */
+	restart(_slots, 1);
+	issue(0, _start + FRAME);
+	gli_readback_state_loaded(&rb, _start + half);
+	poll(_start + half);
+	poll(_start + half + FRAME);
+	poll(_start + half + 2 * FRAME);
+	wrote("a frame taken back is written by a poll", 0, 0);
+
+	/* the frame ahead drew: a copy may still write it */
+	restart(_slots, 1);
+	issue(0, _start + FRAME);
+	gli_readback_state_loaded(&rb, _start + half);
+	++gpu.now;
+	issue(1, _start + half + 1);
+	wrote("a copy does not write the frame ahead's", 1, 0);
+}
+
 int main(void)
 {
 	unsigned runs = 0;
@@ -192,6 +310,12 @@ int main(void)
 					fprintf(stderr, "  (syncEvery %u)\n", syncEvery);
 				++runs;
 			}
+	for (slots = 1; slots <= 3; ++slots) {
+		polls_and_states(slots, 1000 * FRAME);
+		polls_and_states(slots, 0);              /* the clock wraps */
+		polls_and_states(slots, 0u - FRAME / 4);
+		runs += 3;
+	}
 	current_failures = failures;
 
 	/* the checks catch what the copy did before */
@@ -214,7 +338,7 @@ int main(void)
 		fprintf(stderr, "too many slots taken as the most, none in flight\n");
 		return 1;
 	}
-	gli_readback_issued(&rb);
+	gli_readback_issued(&rb, 0);
 	if (!gli_readback_pending(&rb, 0) || gli_readback_pending(&rb, 1)) {
 		fprintf(stderr, "the read issued in flight, alone\n");
 		return 1;

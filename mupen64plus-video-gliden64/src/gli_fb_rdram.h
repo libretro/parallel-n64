@@ -52,6 +52,7 @@ typedef struct gli_fb
 	u8 m_readable;
 	u8 m_copied;
 	u8 m_resolved;
+	u8 m_stale; /* drawn, never copied to RDRAM, before a state was loaded */
 	struct
 	{
 		u32 uls, ult;
@@ -63,6 +64,9 @@ typedef struct gli_fb
 		u32 fillcolor;
 		s32 ulx, uly, lrx, lry;
 	} m_clearParams;
+	/* the console's clock at the vertical interrupt before it was last
+	 * drawn into */
+	u32 m_drawnAt;
 	/* the swap the validity was last checked in */
 	u32 m_validityChecked;
 	/* RDRAM as the buffer left it, for the validity check, as much as

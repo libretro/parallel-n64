@@ -127,6 +127,9 @@ static void frame(const char *name, u32 mode, u32 width, int depth, int drawn_si
 	}
 	/* either way RDRAM is what the buffer expects there */
 	CHECK(gli_fb_is_valid(&fb, 1, 0), "invalid after the fill");
+	fb.m_stale = 1;
+	CHECK(!gli_fb_is_valid(&fb, 1, 0), "valid, of before a state was loaded");
+	fb.m_stale = 0;
 }
 
 int main(void)

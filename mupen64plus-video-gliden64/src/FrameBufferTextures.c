@@ -159,6 +159,7 @@ void gli_fb_init(gli_fb *_fb, struct gli_fb_list *_list, u32 _address, u16 _form
 	_fb->m_cfb = (u8)(_cfb != 0);
 	_fb->m_cleared = 0;
 	_fb->m_fingerprint = 0;
+	_fb->m_stale = 0;
 	_fb->m_swapCount = g_window.buffersSwapCount;
 
 	maxHeight = gli_VI_GetMaxBufferHeight(_width);

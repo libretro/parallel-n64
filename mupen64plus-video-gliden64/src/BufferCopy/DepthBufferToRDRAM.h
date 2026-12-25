@@ -22,6 +22,9 @@ void gli_d2r_destroy(void);
  * 4K chunk at @_startAddress; whether it was copied */
 bool gli_d2r_copy_to_rdram(u32 _address);
 bool gli_d2r_copy_chunk_to_rdram(u32 _startAddress);
+/* the same as the colour copy's */
+void gli_d2r_poll(void);
+void gli_d2r_state_loaded(void);
 
 #ifdef __cplusplus
 }
