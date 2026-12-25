@@ -1574,7 +1574,8 @@ static void emit_sltiu32(int rs,int imm,int rt)
 static void emit_slti64_32(int rsh,int rsl,int imm,int rt)
 {
   assert(rsh!=rt);
-  emit_slti32(rsl,imm,rt);
+  // the lower half has no sign of its own
+  emit_sltiu32(rsl,imm,rt);
   if(imm>=0)
   {
     emit_test(rsh,rsh);
@@ -1626,7 +1627,8 @@ static void emit_set_nz32(int rs, int rt)
 static void emit_set_gz64_32(int rsh, int rsl, int rt)
 {
   //assem_debug("set_gz64");
-  emit_set_gz32(rsl,rt);
+  // the lower half has no sign of its own
+  emit_set_nz32(rsl,rt);
   emit_test(rsh,rsh);
   emit_cmovne_imm(1,rt);
   emit_cmovs_imm(0,rt);
@@ -2821,10 +2823,12 @@ static void shift_assemble_arm(int i,struct regstat *i_regs)
           emit_andimm(shift,31,HOST_TEMPREG);
           if(opcode2[i]==0x14) // DSLLV
           {
-            if(th>=0) emit_shl(sh,HOST_TEMPREG,th);
-            emit_rsbimm(HOST_TEMPREG,32,HOST_TEMPREG);
-            emit_orrshr(sl,HOST_TEMPREG,th);
-            emit_rsbimm(HOST_TEMPREG,32,HOST_TEMPREG);
+            if(th>=0) {
+              emit_shl(sh,HOST_TEMPREG,th);
+              emit_rsbimm(HOST_TEMPREG,32,HOST_TEMPREG);
+              emit_orrshr(sl,HOST_TEMPREG,th);
+              emit_rsbimm(HOST_TEMPREG,32,HOST_TEMPREG);
+            }
             emit_shl(sl,HOST_TEMPREG,tl);
             if(th>=0) emit_cmovne_reg(tl,th);
             emit_cmovne_imm(0,tl);
@@ -2847,7 +2851,7 @@ static void shift_assemble_arm(int i,struct regstat *i_regs)
             emit_rsbimm(HOST_TEMPREG,32,HOST_TEMPREG);
             if(real_th>=0) {
               assert(temp>=0);
-              emit_sarimm(th,31,temp);
+              emit_sarimm(sh,31,temp);
             }
             emit_orrshl(sh,HOST_TEMPREG,tl);
             emit_rsbimm(HOST_TEMPREG,32,HOST_TEMPREG);
@@ -3890,9 +3894,7 @@ static void multdiv_assemble_arm(int i,struct regstat *i_regs)
   }
   else
   {
-    // Multiply by zero is zero.
-    // MIPS does not have a divide by zero exception.
-    // The result is undefined, we return zero.
+    // Multiply by zero is zero. (Divisions with r0 in them are the interpreter's.)
     signed char hr=get_reg(i_regs->regmap,HIREG);
     signed char lr=get_reg(i_regs->regmap,LOREG);
     if(hr>=0) emit_zeroreg(hr);

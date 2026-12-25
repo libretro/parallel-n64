@@ -578,6 +578,19 @@ static void alloc_reg_temp(struct regstat *cur,int i,signed char reg)
   }
   DebugMessage(M64MSG_ERROR, "This shouldn't happen");exit(1);
 }
+// Forget a register that is about to be written in memory, both halves
+static void drop_reg64(struct regstat *cur,signed char reg)
+{
+  int hr;
+  for(hr=0;hr<HOST_REGS;hr++) {
+    if(hr!=EXCLUDE_REG&&cur->regmap[hr]>=0&&(cur->regmap[hr]&63)==reg) {
+      cur->regmap[hr]=-1;
+      cur->dirty&=~(1<<hr);
+      cur->isconst&=~(1<<hr);
+    }
+  }
+}
+
 // Allocate a specific x86 register.
 static void alloc_x86_reg(struct regstat *cur,int i,signed char reg,int hr)
 {
@@ -657,6 +670,7 @@ static void multdiv_alloc_x86(struct regstat *current,int i)
       {
         current->u&=~(1LL<<HIREG);
         current->uu&=~(1LL<<HIREG);
+        drop_reg64(current,LOREG);
         alloc_x86_reg(current,i,HIREG|64,EDX);
         alloc_x86_reg(current,i,HIREG,EAX);
         alloc_reg64(current,i,rs1[i]);
@@ -674,8 +688,16 @@ static void multdiv_alloc_x86(struct regstat *current,int i)
         // avoid running out of registers
         if(((current->u>>LOREG)&1)||((current->uu>>LOREG)&1))
           alloc_reg64(current,i,HIREG);
-        else
+        else {
+          // (the upper half may be there from before, and is written over)
+          int hr=get_reg(current->regmap,HIREG|64);
+          if(hr>=0) {
+            current->regmap[hr]=-1;
+            current->dirty&=~(1<<hr);
+            current->isconst&=~(1<<hr);
+          }
           alloc_reg(current,i,HIREG);
+        }
 
         alloc_reg64(current,i,LOREG);
         alloc_reg64(current,i,rs1[i]);
@@ -689,9 +711,7 @@ static void multdiv_alloc_x86(struct regstat *current,int i)
   }
   else
   {
-    // Multiply by zero is zero.
-    // MIPS does not have a divide by zero exception.
-    // The result is undefined, we return zero.
+    // Multiply by zero is zero. (Divisions with r0 in them are the interpreter's.)
     alloc_reg(current,i,HIREG);
     alloc_reg(current,i,LOREG);
     current->is32|=1LL<<HIREG;
@@ -1512,7 +1532,8 @@ static void emit_sltiu32(int rs,int imm,int rt)
 static void emit_slti64_32(int rsh,int rsl,int imm,int rt)
 {
   assert(rsh!=rt);
-  emit_slti32(rsl,imm,rt);
+  // the lower half has no sign of its own
+  emit_sltiu32(rsl,imm,rt);
   if(imm>=0)
   {
     emit_test(rsh,rsh);
@@ -1565,7 +1586,8 @@ static void emit_set_nz32(int rs, int rt)
 static void emit_set_gz64_32(int rsh, int rsl, int rt)
 {
   //assem_debug("set_gz64");
-  emit_set_gz32(rsl,rt);
+  // the lower half has no sign of its own
+  emit_set_nz32(rsl,rt);
   emit_test(rsh,rsh);
   emit_cmovne(&const_one,rt);
   emit_cmovs(&const_zero,rt);
@@ -2763,6 +2785,70 @@ static void set_rounding_mode(int s,int temp)
 
 /* Special assem */
 
+/* mov between a register and the stack, at @off(%esp) */
+static void emit_stack_word(int store,int r,int off)
+{
+  assem_debug("mov %%%s,%d(%%esp) %d",regname[r],off,store);
+  output_byte(store?0x89:0x8B);
+  output_modrm(1,4,r);
+  output_sib(0,4,4);
+  output_byte(off);
+}
+
+/* A 64-bit shift by a register, for operands that share registers with each
+   other or with ECX: done in EDX:EAX, on copies. @th is -1 when the upper half
+   of the result is not needed. */
+static void emit_shift64_apart(int op,int sl,int sh,int shift,int tl,int th)
+{
+  emit_pushreg(sh);
+  emit_pushreg(sl);
+  emit_pushreg(shift);
+  emit_pushreg(EAX);
+  emit_pushreg(ECX);
+  emit_pushreg(EDX);
+  emit_stack_word(0,ECX,12);
+  emit_stack_word(0,EAX,16);
+  emit_stack_word(0,EDX,20);
+  if(op==0x14) // DSLLV
+  {
+    emit_shldcl(EDX,EAX);
+    emit_shlcl(EAX);
+    emit_testimm(ECX,32);
+    emit_cmovne_reg(EAX,EDX);
+    emit_cmovne(&const_zero,EAX);
+  }
+  else if(op==0x16) // DSRLV
+  {
+    emit_shrdcl(EAX,EDX);
+    emit_shrcl(EDX);
+    emit_testimm(ECX,32);
+    emit_cmovne_reg(EDX,EAX);
+    emit_cmovne(&const_zero,EDX);
+  }
+  else // DSRAV
+  {
+    emit_shrdcl(EAX,EDX);
+    emit_sarcl(EDX);
+    emit_testimm(ECX,32);
+    emit_cmovne_reg(EDX,EAX);
+    emit_mov(EDX,ECX);
+    // (movs leave the flags alone, the shift does not)
+    emit_stack_word(1,EDX,20);
+    emit_jeq((intptr_t)out+6+3+4);
+    emit_sarimm(ECX,31,ECX);
+    emit_stack_word(1,ECX,20);
+  }
+  emit_stack_word(1,EAX,16);
+  if(op!=0x17) emit_stack_word(1,EDX,20);
+  emit_popreg(EDX);
+  emit_popreg(ECX);
+  emit_popreg(EAX);
+  emit_addimm(ESP,4,ESP);
+  emit_popreg(tl);
+  if(th>=0) emit_popreg(th);
+  else emit_addimm(ESP,4,ESP);
+}
+
 static void shift_assemble_x86(int i,struct regstat *i_regs)
 {
   if(rt1[i]) {
@@ -2839,90 +2925,51 @@ static void shift_assemble_x86(int i,struct regstat *i_regs)
         else
         {
           int temp=get_reg(i_regs->regmap,-1);
-          int real_tl=tl;
           int real_th=th;
           if(th<0&&opcode2[i]!=0x14) {th=temp;} // DSLLV doesn't need a temporary register
           assert(sl>=0);
           assert(sh>=0);
-          if(tl==ECX&&sl!=ECX) {
-            if(shift!=ECX) emit_mov(shift,ECX);
-            if((sl!=shift)&&(shift!=tl)) emit_mov(sl,shift);
-            if(th>=0 && sh!=th) emit_mov(sh,th);
-            if(shift==tl) {
-              emit_pushreg(sl);
-              tl=sl;
-            }
-          }
-          else if(th==ECX&&sh!=ECX) {
-            if(shift!=ECX) emit_mov(shift,ECX);
-            if(sh!=shift) emit_mov(sh,shift);
-            if((sl!=tl)&&(shift!=tl)) emit_mov(sl,tl);
-            if(shift==tl) {
-              emit_pushreg(sl);
-              tl=sl;
-            }
-          }
-          else
+          assert(shift>=0);
+          if(tl==ECX||th==ECX||temp==ECX||sl==ECX||sh==ECX||tl==shift)
           {
-            if((sl!=tl)&&(shift!=tl)) emit_mov(sl,tl);
-            if(th>=0 && sh!=th) emit_mov(sh,th);
-            if(shift!=ECX) {
-              if(shift==tl) {
-                emit_pushreg(sl);
-                tl=sl;
-              }
-              emit_xchg(shift,ECX);
-            }
+            emit_shift64_apart(opcode2[i],sl,sh,shift,tl,real_th);
+            return;
           }
+          if(sl!=tl) emit_mov(sl,tl);
+          if(th>=0&&sh!=th) emit_mov(sh,th);
+          if(shift!=ECX) emit_xchg(shift,ECX);
           if(opcode2[i]==0x14) // DSLLV
           {
-            if(th>=0) emit_shldcl(th==ECX?shift:th,tl==ECX?shift:tl);
-            emit_shlcl(tl==ECX?shift:tl);
+            if(th>=0) emit_shldcl(th,tl);
+            emit_shlcl(tl);
             emit_testimm(ECX,32);
-            if(th>=0) emit_cmovne_reg(tl==ECX?shift:tl,th==ECX?shift:th);
-            emit_cmovne(&const_zero,tl==ECX?shift:tl);
+            if(th>=0) emit_cmovne_reg(tl,th);
+            emit_cmovne(&const_zero,tl);
           }
           if(opcode2[i]==0x16) // DSRLV
           {
             assert(th>=0);
-            emit_shrdcl(tl==ECX?shift:tl,th==ECX?shift:th);
-            emit_shrcl(th==ECX?shift:th);
+            emit_shrdcl(tl,th);
+            emit_shrcl(th);
             emit_testimm(ECX,32);
-            emit_cmovne_reg(th==ECX?shift:th,tl==ECX?shift:tl);
-            if(real_th>=0) emit_cmovne(&const_zero,th==ECX?shift:th);
+            emit_cmovne_reg(th,tl);
+            if(real_th>=0) emit_cmovne(&const_zero,th);
           }
           if(opcode2[i]==0x17) // DSRAV
           {
             assert(th>=0);
-            emit_shrdcl(tl==ECX?shift:tl,th==ECX?shift:th);
+            emit_shrdcl(tl,th);
             if(real_th>=0) {
               assert(temp>=0);
-              emit_mov(th==ECX?shift:th,temp==ECX?shift:temp);
+              emit_mov(th,temp);
             }
-            emit_sarcl(th==ECX?shift:th);
-            if(real_th>=0) emit_sarimm(temp==ECX?shift:temp,31,temp==ECX?shift:temp);
+            emit_sarcl(th);
+            if(real_th>=0) emit_sarimm(temp,31,temp);
             emit_testimm(ECX,32);
-            emit_cmovne_reg(th==ECX?shift:th,tl==ECX?shift:tl);
-            if(real_th>=0) emit_cmovne_reg(temp==ECX?shift:temp,th==ECX?shift:th);
+            emit_cmovne_reg(th,tl);
+            if(real_th>=0) emit_cmovne_reg(temp,th);
           }
-          if(real_tl==ECX&&sl!=ECX&&shift==real_tl) {
-            emit_mov(sl,real_tl);
-            emit_popreg(sl);
-          }
-          else if(th==ECX&&sh!=ECX&&shift==real_tl) {
-            emit_mov(sl,real_tl);
-            emit_popreg(sl);
-          }
-          else
-          {
-            if(shift!=ECX) {
-              emit_xchg(shift,ECX);
-              if(real_tl==shift) {
-                emit_mov(sl,real_tl);
-                emit_popreg(sl);
-              }
-            }
-          }
+          if(shift!=ECX) emit_xchg(shift,ECX);
         }
       }
     }
@@ -3958,9 +4005,7 @@ static void multdiv_assemble_x86(int i,struct regstat *i_regs)
   }
   else
   {
-    // Multiply by zero is zero.
-    // MIPS does not have a divide by zero exception.
-    // The result is undefined, we return zero.
+    // Multiply by zero is zero. (Divisions with r0 in them are the interpreter's.)
     signed char hr=get_reg(i_regs->regmap,HIREG);
     signed char lr=get_reg(i_regs->regmap,LOREG);
     if(hr>=0) emit_zeroreg(hr);

@@ -875,13 +875,13 @@ DECLARE_INSTRUCTION(DMULT)
 
     if (rrs < 0)
     {
-        op2 = -rrs;
+        op2 = 0 - (uint64_t) rrs;
         sign = 1 - sign;
     }
     else { op2 = rrs; }
     if (rrt < 0)
     {
-        op4 = -rrt;
+        op4 = 0 - (uint64_t) rrt;
         sign = 1 - sign;
     }
     else { op4 = rrt; }
@@ -907,7 +907,7 @@ DECLARE_INSTRUCTION(DMULT)
     {
         *r4300_mult_hi(r4300) = ~*r4300_mult_hi(r4300);
         if (!*r4300_mult_lo(r4300)) { (*r4300_mult_hi(r4300))++; }
-        else { *r4300_mult_lo(r4300) = ~*r4300_mult_lo(r4300) + 1; }
+        else { *r4300_mult_lo(r4300) = 0 - (uint64_t) *r4300_mult_lo(r4300); }
     }
     ADD_TO_PC(1);
 }

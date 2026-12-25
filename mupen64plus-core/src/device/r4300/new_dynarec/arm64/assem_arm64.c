@@ -1916,7 +1916,8 @@ static void emit_sltiu32(int rs,int imm,int rt)
 static void emit_slti64_32(int rsh,int rsl,int imm,int rt)
 {
   assert(rsh!=rt);
-  emit_slti32(rsl,imm,rt);
+  // the lower half has no sign of its own
+  emit_sltiu32(rsl,imm,rt);
   if(imm>=0)
   {
     emit_test(rsh,rsh);
@@ -1972,7 +1973,8 @@ static void emit_set_nz32(int rs, int rt)
 static void emit_set_gz64_32(int rsh, int rsl, int rt)
 {
   //assem_debug("set_gz64");
-  emit_set_gz32(rsl,rt);
+  // the lower half has no sign of its own
+  emit_set_nz32(rsl,rt);
   emit_test(rsh,rsh);
   emit_cmovne_imm(1,rt);
   emit_cmovs_imm(0,rt);
@@ -4449,7 +4451,7 @@ static void multdiv_assemble_arm64(int i,struct regstat *i_regs)
         emit_mov(denoml,quoh);
         emit_orrshlimm64(denomh,32,quoh);
         emit_test64(quoh,quoh);
-        intptr_t jaddr=(intptr_t)out;
+        intptr_t jzero=(intptr_t)out;
         emit_jeq(0); // Division by zero
         emit_mov(numl,quol);
         emit_orrshlimm64(numh,32,quol);
@@ -4469,7 +4471,23 @@ static void multdiv_assemble_arm64(int i,struct regstat *i_regs)
         emit_shrimm64(reml,32,quoh);
         emit_mov(remh,reml);
         emit_shrimm64(remh,32,remh);
-        set_jump_target(jaddr,(intptr_t)out);
+        intptr_t jdone=(intptr_t)out;
+        emit_jmp(0);
+
+        /* x/0: HI = x, LO = -1 for DDIVU and x<0 ? 1 : -1 for DDIV */
+        set_jump_target(jzero,(intptr_t)out);
+        if(opcode2[i]==0x1E) {
+          emit_sarimm(numh,31,HOST_TEMPREG);
+          emit_shlimm(HOST_TEMPREG,1,HOST_TEMPREG);
+          emit_not(HOST_TEMPREG,quol);
+          emit_sarimm(quol,31,quoh);
+        } else {
+          emit_movimm(-1,quol);
+          emit_movimm(-1,quoh);
+        }
+        emit_mov(numl,reml);
+        emit_mov(numh,remh);
+        set_jump_target(jdone,(intptr_t)out);
       }
       else
 #endif
@@ -4525,9 +4543,7 @@ static void multdiv_assemble_arm64(int i,struct regstat *i_regs)
   }
   else
   {
-    // Multiply by zero is zero.
-    // MIPS does not have a divide by zero exception.
-    // The result is undefined, we return zero.
+    // Multiply by zero is zero. (Divisions with r0 in them are the interpreter's.)
     signed char hr=get_reg(i_regs->regmap,HIREG);
     signed char lr=get_reg(i_regs->regmap,LOREG);
     if(hr>=0) emit_zeroreg(hr);

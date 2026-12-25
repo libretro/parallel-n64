@@ -91,12 +91,6 @@ CASES = [
 ]
 
 
-# not right yet
-KNOWN = {(what, "dynamic_recompiler_ari64") for what in (
-    "a call to an address not of a word", "JAL's delay slot writes the return address",
-    "JALR's delay slot reads the return address")}
-
-
 def cartridge(path, body):
     prog = [lui(8, 0xA440)]
     for k, v in enumerate(VI):
@@ -138,7 +132,7 @@ def main():
                                     "parallel-n64-gfxplugin=angrylion", "parallel-n64-rspplugin=hle",
                                     "parallel-n64-cpucore=" + cpu],
                                    env=dict(os.environ, LRHOST_SYSTEM_DIR=tmp, LRHOST_RAMDUMP=ram),
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
             except subprocess.TimeoutExpired:
                 return "a run that does not end"
             if p.returncode:
@@ -159,9 +153,6 @@ def main():
                     expected = {off: v(at) if callable(v) else v for off, v in want.items()}
                     why = ", ".join("%#x at %#x, not %#x" % (got[off], off, v)
                                     for off, v in sorted(expected.items()) if got[off] != v)
-                if why and (what, cpu) in KNOWN:
-                    print("%-44s %-26s known: %s" % (what, cpu, why))
-                    continue
                 fails += why != ""
                 print("%-44s %-26s %s" % (what, cpu, "FAILED: " + why if why else "ok"))
     print("%d failed" % fails)

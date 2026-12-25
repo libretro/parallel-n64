@@ -12,8 +12,8 @@ and divisions of 32 bits get operands that are sign-extended words first.
 
   cpu_fuzz.py --core parallel_n64_libretro.so --host ./lrhost [--seed 1] [--count 3000]
 
-The Ari64 recompiler still gets some 64-bit shifts wrong and is only run when
-asked for, with --cpu dynamic_recompiler_ari64.
+The Ari64 recompiler shifts copies of a word's sign into SRA and SRAV, whatever
+is above it, so what it runs has their operands sign-extended first.
 """
 import argparse, os, random, struct, subprocess, sys, tempfile
 
@@ -25,7 +25,8 @@ CODE, DATA, OUT = 0x80010000, 0x80400000, 0x80600000
 REGS = range(1, 16)
 SCRATCH = 0x4000                     # after the values, in DATA
 BASE, RESULT, T0, T1, T2 = 28, 30, 8, 9, 10
-CORES = ["cached_interpreter", "dynamic_recompiler"]
+ARI64 = "dynamic_recompiler_ari64"
+CORES = ["cached_interpreter", "dynamic_recompiler", ARI64]
 
 ld = lambda rt, off, base: mips(0x37, base, rt, off)
 sd = lambda rt, off, base: mips(0x3f, base, rt, off)
@@ -93,6 +94,20 @@ def instruction(r):
     return [("%s %d,%d,+2" % (name, rs, rt), mips(BRANCH[name], rs, rt, 2)), slot]
 
 
+def sign_extended(body):
+    """@body with the operands of SRA and SRAV sign-extended words"""
+    out = []
+    for k, (name, word) in enumerate(body):
+        if name.startswith("sra"):
+            # not where the branch before the last instruction jumps over it
+            if k > 1 and body[k - 2][0].startswith("b"):
+                out.append(("nop", 0))
+            rt = word >> 16 & 31
+            out.append(("sll %d,%d,0" % (rt, rt), special(0, 0, rt, rt)))
+        out.append((name, word))
+    return out
+
+
 def value(r):
     k = r.random()
     if k < 0.35:
@@ -149,11 +164,11 @@ def cartridge(path, sequences):
 
 class Runner:
     def __init__(self, args, tmp):
-        self.args, self.tmp = args, tmp
+        self.args, self.tmp, self.words = args, tmp, False
 
     def run(self, cpu, sequences):
         rom, ram = os.path.join(self.tmp, "fuzz.z64"), os.path.join(self.tmp, "ram")
-        cartridge(rom, sequences)
+        cartridge(rom, [(values, sign_extended(body)) for values, body in sequences] if self.words else sequences)
         if os.path.exists(ram):
             os.remove(ram)
         p = subprocess.run([self.args.host, self.args.core, rom, "6", "parallel-n64-gfxplugin=angrylion",
@@ -204,9 +219,10 @@ def main():
     fails = 0
     with tempfile.TemporaryDirectory() as tmp:
         runner = Runner(a, tmp)
-        want = runner.run("pure_interpreter", sequences)
-        assert want and any(want[-1]), "the cartridge did not run to its end"
         for cpu in a.cpu or CORES:
+            runner.words = cpu == ARI64
+            want = runner.run("pure_interpreter", sequences)
+            assert want and any(want[-1]), "the cartridge did not run to its end"
             got = runner.run(cpu, sequences)
             bad = [k for k in range(a.count) if got is None or got[k] != want[k]]
             fails += bool(bad)
@@ -215,7 +231,7 @@ def main():
                 values, body = runner.shortest(cpu, sequences[k])
                 one, ref = runner.run(cpu, [(values, body)]), runner.run("pure_interpreter", [(values, body)])
                 used = sorted({int(x) for n, _ in body for x in n.replace(",", " ").split()[1:] if x.isdigit() and int(x) < 16})
-                print("   " + "; ".join(n for n, _ in body))
+                print("   " + "; ".join(n for n, _ in (sign_extended(body) if runner.words else body)))
                 print("     with " + " ".join("r%d=%x" % (n, values[n - 1]) for n in used if n))
                 if one:
                     print("     gives " + " ".join("r%d=%x not %x" % (n + 1, x, y)

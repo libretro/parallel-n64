@@ -66,6 +66,7 @@ static inline void jit_write_disable(void) { }
 #include "main/rom.h"
 #include "device/memory/m64p_memory.h"
 #include "device/r4300/cached_interp.h"
+#include "device/r4300/idec.h"
 #include "device/r4300/cp0.h"
 #include "device/r4300/cp1.h"
 #include "device/r4300/interrupt.h"
@@ -302,6 +303,14 @@ void jump_intcall(void);
 #define IS_TRAP(w) (((w)>>26)==0x00 \
     ? (((w)&0x3f)>=0x30&&((w)&0x3f)<=0x36&&((w)&0x3f)!=0x35) \
     : ((w)>>26)==0x01&&(((w)>>16)&0x1f)>=0x08&&(((w)>>16)&0x1f)<=0x0e&&(((w)>>16)&0x1f)!=0x0d)
+/* DIV, DIVU, DDIV and DDIVU with r0 written as one of the operands */
+#define IS_DIV_R0(w) (((w)&0xfc00003a)==0x1a&&((((w)>>21)&0x1f)==0||(((w)>>16)&0x1f)==0))
+/* DADD, DADDU, OR and XOR of a register and r0 into itself; DSUB, DSUBU, OR
+   and XOR with r0 second */
+#define IS_SELF_MOVE(w) (((w)>>26)==0 \
+    &&((((w)&0x7ff)>=0x2c&&((w)&0x7ff)<=0x2f)||((w)&0x7ff)==0x25||((w)&0x7ff)==0x26) \
+    &&((((w)>>16)&0x1f)==0?(((w)>>21)&0x1f)==(((w)>>11)&0x1f) \
+      :(((w)>>21)&0x1f)==0&&((w)&0x7fe)!=0x2e&&(((w)>>16)&0x1f)==(((w)>>11)&0x1f)))
 void dyna_linker(void);
 void dyna_linker_ds(void);
 void breakpoint(void);
@@ -397,6 +406,13 @@ static signed char get_reg(const signed char regmap[],int r)
   int hr;
   for (hr=0;hr<HOST_REGS;hr++) if(!IS_REG_EXCLUDED(hr)&&regmap[hr]==r) return hr;
   return -1;
+}
+
+// Whether @r is in a host register that has not been written back
+static int is_dirty(const signed char regmap[],uint64_t dirty,int r)
+{
+  int hr=get_reg(regmap,r);
+  return hr>=0&&((dirty>>hr)&1);
 }
 
 // Find a register that is available for two consecutive cycles
@@ -1818,7 +1834,7 @@ static int match_bt(signed char i_regmap[],uint64_t i_is32,uint64_t i_dirty,int 
           {
             if((i_dirty>>hr)&1)
             {
-              if(!((unneeded_reg[t]>>i_regmap[hr])&1))
+              if(!(((i_regmap[hr]<64?unneeded_reg[t]:unneeded_reg_upper[t])>>(i_regmap[hr]&63))&1))
               {
                 //DebugMessage(M64MSG_VERBOSE, "%x: dirty no match",addr);
                 return 0;
@@ -1974,6 +1990,17 @@ void* ERET_new(void)
     }
 }
 
+/* A linking jump or branch whose delay slot meets the link register: the
+   allocator has one place for it, for what it was, the return address and
+   what the slot makes of it. A slot that only reads what JAL wrote is fine. */
+static int link_in_slot(int i)
+{
+  int link=rt1[i];
+  if(link==0||(itype[i]!=UJUMP&&itype[i]!=RJUMP&&itype[i]!=SJUMP)) return 0;
+  if(rt1[i+1]==link||rt2[i+1]==link) return 1;
+  return itype[i]!=UJUMP&&(rs1[i+1]==link||rs2[i+1]==link);
+}
+
 /* Runs one instruction with no native form against fake_pc, whose rs and
    rt operands are staged from the guest registers. Returns whether it
    produced a value in state->rt for its rt register. */
@@ -2036,12 +2063,24 @@ static int intcall_run(struct new_dynarec_hot_state* state, uint32_t op)
   }
   else if ((op >> 26) == 0x10)
     cached_interp_RESERVED();
-  else if ((op >> 26) >= 0x32) /* LWC2, LDC2, SWC2, SDC2 */
+  else if (((op >> 26) & 0x33) == 0x32) /* LWC2, LDC2, SWC2, SDC2 */
     cached_interp_RESERVED_COP2();
   else if ((op & 0xfc00003f) == 0x0c)
     cached_interp_SYSCALL();
-  else
+  else if ((op & 0xfc00003f) == 0x0d)
     cached_interp_BREAK();
+  else
+  {
+    /* anything else: the decoder has its operands in the interpreters'
+       registers, which this core has no other use for */
+    struct r4300_core* r4300 = &g_dev.r4300;
+    struct precomp_instr operands = state->fake_pc;
+    memcpy(r4300->regs, state->regs, sizeof(r4300->regs));
+    r4300_decode(&state->fake_pc, r4300, r4300_get_idec(op), op, 1, NULL);
+    state->fake_pc.ops();
+    memcpy(state->regs, r4300->regs, sizeof(r4300->regs));
+    state->fake_pc = operands;
+  }
 
   return writes_rt;
 }
@@ -2113,10 +2152,11 @@ static int intcall_branch(struct r4300_core* r4300, uint32_t pc, uint32_t op, ui
 }
 
 /* BREAK, the traps, the COP2 moves and DCFC1/DCTC1 have no native form,
-   nor does a branch whose delay slot holds one of them or SYSCALL: the
-   block writes the registers back and jump_intcall arrives here with the
-   instruction's address in pcaddr and the cycle count stored. A branch
-   runs its delay slot here too, then resumes at its destination. */
+   nor does a branch whose delay slot holds one of them or SYSCALL, or meets
+   its link register: the block writes the registers back and jump_intcall
+   arrives here with the instruction's address in pcaddr and the cycle count
+   stored. A branch runs its delay slot here too, then resumes at its
+   destination. */
 void* intcall_new(void)
 {
   struct r4300_core* r4300 = &g_dev.r4300;
@@ -3510,7 +3550,7 @@ static void shiftimm_alloc(struct regstat *current,int i)
   if(opcode2[i]==0x3e) // DSRL32
   {
     if(rt1[i]) {
-      alloc_reg64(current,i,rs1[i]);
+      if(rs1[i]) alloc_reg64(current,i,rs1[i]);
       if(imm[i]==32) {
         alloc_reg64(current,i,rt1[i]);
         current->is32&=~(1LL<<rt1[i]);
@@ -3524,7 +3564,7 @@ static void shiftimm_alloc(struct regstat *current,int i)
   if(opcode2[i]==0x3f) // DSRA32
   {
     if(rt1[i]) {
-      alloc_reg64(current,i,rs1[i]);
+      if(rs1[i]) alloc_reg64(current,i,rs1[i]);
       alloc_reg(current,i,rt1[i]);
       current->is32|=1LL<<rt1[i];
       dirty_reg(current,rt1[i]);
@@ -3540,17 +3580,19 @@ static void shift_alloc(struct regstat *current,int i)
       if(rs1[i]) alloc_reg(current,i,rs1[i]);
       if(rs2[i]) alloc_reg(current,i,rs2[i]);
       alloc_reg(current,i,rt1[i]);
+#ifndef HOST_TEMPREG
       if(rt1[i]==rs2[i]) {
         alloc_reg_temp(current,i,-1);
         minimum_free_regs[i]=1;
       }
+#endif
       current->is32|=1LL<<rt1[i];
     } else { // DSLLV/DSRLV/DSRAV
       if(rs1[i]) alloc_reg64(current,i,rs1[i]);
       if(rs2[i]) alloc_reg(current,i,rs2[i]);
       alloc_reg64(current,i,rt1[i]);
       current->is32&=~(1LL<<rt1[i]);
-#if NEW_DYNAREC!=NEW_DYNAREC_ARM64
+#ifndef NATIVE_64
       if(opcode2[i]==0x16||opcode2[i]==0x17) // DSRLV and DSRAV need a temporary register
       {
         alloc_reg_temp(current,i,-1);
@@ -3673,8 +3715,10 @@ static void alu_alloc(struct regstat *current,int i)
         if((current->is32>>rs1[i])&1)
           current->is32|=1LL<<rt1[i];
       } else if(rs2[i]) {
+        int word=(current->is32>>rs2[i])&1;
         current->is32&=~(1LL<<rt1[i]);
-        if((current->is32>>rs2[i])&1)
+        // (DSUB: the negation of -0x80000000 is not a word)
+        if(word&&opcode2[i]<0x2e)
           current->is32|=1LL<<rt1[i];
       } else {
         current->is32|=1LL<<rt1[i];
@@ -4523,14 +4567,16 @@ static void load_regs_bt(signed char i_regmap[],uint64_t i_is32,uint64_t i_dirty
         }
       }
     }
-    //Load 64-bit regs
+    // Load 64-bit regs. The upper half of a 32-bit value is its sign, but only
+    // one written here is known to be that on every way here: another way may
+    // have left 64 bits in memory, where both halves are up to date.
     for(hr=0;hr<HOST_REGS;hr++) {
       if(!IS_REG_EXCLUDED(hr)&&regs[t].regmap_entry[hr]>=64&&regs[t].regmap_entry[hr]<TEMPREG+64) {
         if(i_regmap[hr]!=regs[t].regmap_entry[hr]) {
           assert(regs[t].regmap_entry[hr]!=64);
           if((i_is32>>(regs[t].regmap_entry[hr]&63))&1) {
             int lr=get_reg(regs[t].regmap_entry,regs[t].regmap_entry[hr]-64);
-            if(lr<0) {
+            if(lr<0||!is_dirty(i_regmap,i_dirty,regs[t].regmap_entry[hr]-64)) {
               emit_loadreg(regs[t].regmap_entry[hr],hr);
             }
             else
@@ -4545,7 +4591,7 @@ static void load_regs_bt(signed char i_regmap[],uint64_t i_is32,uint64_t i_dirty
         }
         else if((i_is32>>(regs[t].regmap_entry[hr]&63))&1) {
           int lr=get_reg(regs[t].regmap_entry,regs[t].regmap_entry[hr]-64);
-          if(lr<0) {
+          if(lr<0||!is_dirty(i_regmap,i_dirty,regs[t].regmap_entry[hr]-64)) {
             emit_loadreg(regs[t].regmap_entry[hr],hr);
           }
           else
@@ -4781,7 +4827,7 @@ static void load_regs_entry(int t)
 
 // Load registers prior to the start of a loop
 // so that they are not loaded within the loop
-static void loop_preload(signed char pre[],signed char entry[])
+static void loop_preload(signed char pre[],signed char entry[],uint64_t is32)
 {
   int hr;
   for(hr=0;hr<HOST_REGS;hr++) {
@@ -4800,7 +4846,13 @@ static void loop_preload(signed char pre[],signed char entry[])
             }
             else if(entry[hr]-64<TEMPREG)
             {
-              emit_loadreg(entry[hr],hr);
+              // The lower half may not have been written back yet, with
+              // its sign above it
+              int lr=get_reg(entry,entry[hr]-64);
+              if(((is32>>(entry[hr]&63))&1)&&lr>=0&&get_reg(pre,entry[hr]-64)>=0)
+                emit_sarimm(lr,31,hr);
+              else
+                emit_loadreg(entry[hr],hr);
             }
           }
         }
@@ -6216,7 +6268,9 @@ static void alu_assemble(int i,struct regstat *i_regs)
           s1h=get_reg(i_regs->regmap,rs1[i]|64);
           s2l=get_reg(i_regs->regmap,rs2[i]);
           s2h=get_reg(i_regs->regmap,rs2[i]|64);
-          if(rs2[i]==0) // rx<r0
+          if(rs1[i]==0&&rs2[i]==0)
+            emit_zeroreg(t);
+          else if(rs2[i]==0) // rx<r0
           {
             assert(s1h>=0);
             if(opcode2[i]==0x2a) // SLT
@@ -6247,7 +6301,9 @@ static void alu_assemble(int i,struct regstat *i_regs)
         if(t>=0) {
           s1l=get_reg(i_regs->regmap,rs1[i]);
           s2l=get_reg(i_regs->regmap,rs2[i]);
-          if(rs2[i]==0) // rx<r0
+          if(rs1[i]==0&&rs2[i]==0)
+            emit_zeroreg(t);
+          else if(rs2[i]==0) // rx<r0
           {
             assert(s1l>=0);
             if(opcode2[i]==0x2a) // SLT
@@ -6484,10 +6540,14 @@ static void imm16_assemble(int i,struct regstat *i_regs)
       sl=get_reg(i_regs->regmap,rs1[i]);
       if(tl>=0) {
         if(rs1[i]) {
-          assert(sh>=0);
-          assert(sl>=0);
           if(th>=0) {
+            assert(sh>=0);
+            assert(sl>=0);
             emit_addimm64_32(sh,sl,imm[i],th,tl);
+          }
+          else if(sl<0) { // only allocated when needed again
+            if(i_regs->regmap_entry[tl]!=rs1[i]) emit_loadreg(rs1[i],tl);
+            emit_addimm(tl,imm[i],tl);
           }
           else {
             emit_addimm(sl,imm[i],tl);
@@ -6707,17 +6767,16 @@ static void shiftimm_assemble(int i,struct regstat *i_regs)
       tl=get_reg(i_regs->regmap,rt1[i]);
       th=get_reg(i_regs->regmap,rt1[i]|64);
       sl=get_reg(i_regs->regmap,rs1[i]);
-      if(th>=0||tl>=0){
-        assert(tl>=0);
-        assert(th>=0);
-        assert(sl>=0);
-        emit_mov(sl,th);
-        emit_zeroreg(tl);
-        if(imm[i]>32)
-        {
-          emit_shlimm(th,imm[i]&31,th);
+      if(th>=0){
+        if(rs1[i]==0) emit_zeroreg(th);
+        else {
+          assert(sl>=0);
+          if(imm[i]>32) emit_shlimm(sl,imm[i]&31,th);
+          else if(sl!=th) emit_mov(sl,th);
         }
       }
+      // (last, it may be the source's register)
+      if(tl>=0) emit_zeroreg(tl);
     }
   }
   if(opcode2[i]==0x3e) // DSRL32
@@ -6728,10 +6787,13 @@ static void shiftimm_assemble(int i,struct regstat *i_regs)
       th=get_reg(i_regs->regmap,rt1[i]|64);
       sh=get_reg(i_regs->regmap,rs1[i]|64);
       if(tl>=0){
-        assert(sh>=0);
-        emit_mov(sh,tl);
+        if(rs1[i]) {
+          assert(sh>=0);
+          emit_mov(sh,tl);
+        }
+        else emit_zeroreg(tl);
         if(th>=0) emit_zeroreg(th);
-        if(imm[i]>32)
+        if(rs1[i]&&imm[i]>32)
         {
           emit_shrimm(tl,imm[i]&31,tl);
         }
@@ -6745,9 +6807,12 @@ static void shiftimm_assemble(int i,struct regstat *i_regs)
       tl=get_reg(i_regs->regmap,rt1[i]);
       sh=get_reg(i_regs->regmap,rs1[i]|64);
       if(tl>=0){
-        assert(sh>=0);
-        emit_mov(sh,tl);
-        if(imm[i]>32)
+        if(rs1[i]) {
+          assert(sh>=0);
+          emit_mov(sh,tl);
+        }
+        else emit_zeroreg(tl);
+        if(rs1[i]&&imm[i]>32)
         {
           emit_sarimm(tl,imm[i]&31,tl);
         }
@@ -9716,12 +9781,12 @@ int new_recompile_block(int addr)
           case 0x17: assem_strcpy(insn[i],"DSRAV"); type=SHIFT; break;
           case 0x18: assem_strcpy(insn[i],"MULT"); type=MULTDIV; break;
           case 0x19: assem_strcpy(insn[i],"MULTU"); type=MULTDIV; break;
-          case 0x1A: assem_strcpy(insn[i],"DIV"); type=MULTDIV; break;
-          case 0x1B: assem_strcpy(insn[i],"DIVU"); type=MULTDIV; break;
+          case 0x1A: assem_strcpy(insn[i],"DIV"); type=IS_DIV_R0(source[i])?SYSCALL:MULTDIV; break;
+          case 0x1B: assem_strcpy(insn[i],"DIVU"); type=IS_DIV_R0(source[i])?SYSCALL:MULTDIV; break;
           case 0x1C: assem_strcpy(insn[i],"DMULT"); type=MULTDIV; break;
           case 0x1D: assem_strcpy(insn[i],"DMULTU"); type=MULTDIV; break;
-          case 0x1E: assem_strcpy(insn[i],"DDIV"); type=MULTDIV; break;
-          case 0x1F: assem_strcpy(insn[i],"DDIVU"); type=MULTDIV; break;
+          case 0x1E: assem_strcpy(insn[i],"DDIV"); type=IS_DIV_R0(source[i])?SYSCALL:MULTDIV; break;
+          case 0x1F: assem_strcpy(insn[i],"DDIVU"); type=IS_DIV_R0(source[i])?SYSCALL:MULTDIV; break;
           case 0x20: assem_strcpy(insn[i],"ADD"); type=ALU; break;
           case 0x21: assem_strcpy(insn[i],"ADDU"); type=ALU; break;
           case 0x22: assem_strcpy(insn[i],"SUB"); type=ALU; break;
@@ -9974,6 +10039,7 @@ int new_recompile_block(int addr)
       case 0x3F: assem_strcpy(insn[i],"SD"); type=STORE; break;
       default: assem_strcpy(insn[i],"???"); type=NI; break;
     }
+    if(IS_SELF_MOVE(source[i])) type=NOP;
     itype[i]=type;
     opcode2[i]=op2;
     /* Get registers/immediates */
@@ -10272,11 +10338,11 @@ int new_recompile_block(int addr)
       done=stop_after_jal=1;
       DebugMessage(M64MSG_VERBOSE, "Disabled speculative precompilation");
     }
-    /* A delay slot only the interpreter runs takes its branch along: the
-       branch leaves through jump_intcall, which runs both, and ends the
-       block there. */
+    /* A delay slot only the interpreter runs takes its branch along, and so
+       does one that meets the branch's link register: the branch leaves
+       through jump_intcall, which runs both, and ends the block there. */
     if(i>0&&(itype[i-1]==UJUMP||itype[i-1]==RJUMP||itype[i-1]==CJUMP||itype[i-1]==SJUMP||itype[i-1]==FJUMP)
-       &&(itype[i]==SYSCALL||(itype[i]==OTHER&&((source[i]&0xfc00003f)==0x0d||IS_TRAP(source[i])))))
+       &&(itype[i]==SYSCALL||(itype[i]==OTHER&&((source[i]&0xfc00003f)==0x0d||IS_TRAP(source[i])))||link_in_slot(i-1)))
     {
       itype[i-1]=SYSCALL;
       rs1[i-1]=CCREG;
@@ -10350,14 +10416,15 @@ int new_recompile_block(int addr)
     {
       if((opcode[i-2]&0x2f)==0x05) // BNE/BNEL
       {
+        // Not taken: it is zero. An upper half still to be written back stays.
         if(rs1[i-2]==0||rs2[i-2]==0)
         {
-          if(rs1[i-2]) {
+          if(rs1[i-2]&&!is_dirty(current.regmap,current.dirty,rs1[i-2]|64)) {
             current.is32|=1LL<<rs1[i-2];
             int hr=get_reg(current.regmap,rs1[i-2]|64);
             if(hr>=0) current.regmap[hr]=-1;
           }
-          if(rs2[i-2]) {
+          if(rs2[i-2]&&!is_dirty(current.regmap,current.dirty,rs2[i-2]|64)) {
             current.is32|=1LL<<rs2[i-2];
             int hr=get_reg(current.regmap,rs2[i-2]|64);
             if(hr>=0) current.regmap[hr]=-1;
@@ -10401,6 +10468,7 @@ int new_recompile_block(int addr)
       }
     }
     regs[i].wasconst=current.isconst;
+    current.is32|=1; // r0, whatever was to be written there
     regs[i].was32=current.is32;
     regs[i].wasdirty=current.dirty;
     #ifdef DESTRUCTIVE_WRITEBACK
@@ -12476,7 +12544,7 @@ int new_recompile_block(int addr)
       {
         wb_invalidate(regmap_pre[i],regs[i].regmap_entry,regs[i].wasdirty,regs[i].was32,
                       unneeded_reg[i],unneeded_reg_upper[i]);
-        loop_preload(regmap_pre[i],regs[i].regmap_entry);
+        loop_preload(regmap_pre[i],regs[i].regmap_entry,regs[i].was32);
       }
       // branch target entry point
       instr_addr[i]=(uintptr_t)out;

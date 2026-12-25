@@ -674,8 +674,16 @@ static void multdiv_alloc_x64(struct regstat *current,int i)
       // avoid running out of registers
       if(((current->u>>LOREG)&1)||((current->uu>>LOREG)&1))
         alloc_reg64(current,i,HIREG);
-      else
+      else {
+        // (the upper half may be there from before, and is written over)
+        int hr=get_reg(current->regmap,HIREG|64);
+        if(hr>=0) {
+          current->regmap[hr]=-1;
+          current->dirty&=~(1<<hr);
+          current->isconst&=~(1<<hr);
+        }
         alloc_reg(current,i,HIREG);
+      }
 
       alloc_reg64(current,i,LOREG);
       alloc_reg64(current,i,rs1[i]);
@@ -688,9 +696,7 @@ static void multdiv_alloc_x64(struct regstat *current,int i)
   }
   else
   {
-    // Multiply by zero is zero.
-    // MIPS does not have a divide by zero exception.
-    // The result is undefined, we return zero.
+    // Multiply by zero is zero. (Divisions with r0 in them are the interpreter's.)
     alloc_reg(current,i,HIREG);
     alloc_reg(current,i,LOREG);
     current->is32|=1LL<<HIREG;
@@ -1692,7 +1698,8 @@ static void emit_sltiu32(int rs,int imm,int rt)
 static void emit_slti64_32(int rsh,int rsl,int imm,int rt)
 {
   assert(rsh!=rt);
-  emit_slti32(rsl,imm,rt);
+  // the lower half has no sign of its own
+  emit_sltiu32(rsl,imm,rt);
   if(imm>=0)
   {
     emit_test(rsh,rsh);
@@ -1745,7 +1752,8 @@ static void emit_set_nz32(int rs, int rt)
 static void emit_set_gz64_32(int rsh, int rsl, int rt)
 {
   //assem_debug("set_gz64");
-  emit_set_gz32(rsl,rt);
+  // the lower half has no sign of its own
+  emit_set_nz32(rsl,rt);
   emit_test(rsh,rsh);
   emit_cmovne(&const_one,rt);
   emit_cmovs(&const_zero,rt);
@@ -3166,78 +3174,81 @@ static void set_rounding_mode(int s,int temp)
 
 /* Special assem */
 
+/* Shifts HOST_TEMPREG, all 64 bits of it if @wide, by the register @shift, in
+   the way of the shift group's operation @op. ECX comes back as it was. */
+static void emit_shift_temp(int op,int wide,int shift,struct regstat *i_regs)
+{
+  int saved=shift!=ECX&&i_regs->regmap[ECX]>=0;
+  if(saved) {
+    assem_debug("mov %%rcx,%%r8");
+    output_rex(1,0,0,1);
+    output_byte(0x89);
+    output_modrm(3,0,ECX);
+  }
+  if(shift!=ECX) emit_mov(shift,ECX);
+  assem_debug("%s %%%s,%%cl",op==4?"shl":op==5?"shr":"sar",regname[HOST_TEMPREG]);
+  output_rex(wide,0,0,1);
+  output_byte(0xD3);
+  output_modrm(3,HOST_TEMPREG&7,op);
+  if(saved) {
+    assem_debug("mov %%r8,%%rcx");
+    output_rex(1,1,0,0);
+    output_byte(0x89);
+    output_modrm(3,ECX,0);
+  }
+}
+
+/* shl or shr of all 64 bits of HOST_TEMPREG by 32 */
+static void emit_shift_temp_32(int op)
+{
+  assem_debug("%s %%%s,32",op==4?"shl":"shr",regname[HOST_TEMPREG]);
+  output_rex(1,0,0,1);
+  output_byte(0xC1);
+  output_modrm(3,HOST_TEMPREG&7,op);
+  output_byte(32);
+}
+
+/* The sources are read before anything is written, so any of the registers
+   may be the same, or ECX */
 static void shift_assemble_x64(int i,struct regstat *i_regs)
 {
   if(rt1[i]) {
+    int op=(opcode2[i]&3)==0?4:(opcode2[i]&3)==2?5:7;
+    signed char sl=get_reg(i_regs->regmap,rs1[i]);
+    signed char tl=get_reg(i_regs->regmap,rt1[i]);
+    signed char shift=get_reg(i_regs->regmap,rs2[i]);
     if(opcode2[i]<=0x07) // SLLV/SRLV/SRAV
     {
-      signed char s,t,shift;
-      t=get_reg(i_regs->regmap,rt1[i]);
-      s=get_reg(i_regs->regmap,rs1[i]);
-      shift=get_reg(i_regs->regmap,rs2[i]);
-      if(t>=0){
+      if(tl>=0){
         if(rs1[i]==0)
         {
-          emit_zeroreg(t);
+          emit_zeroreg(tl);
         }
         else if(rs2[i]==0)
         {
-          assert(s>=0);
-          if(s!=t) emit_mov(s,t);
+          assert(sl>=0);
+          if(sl!=tl) emit_mov(sl,tl);
         }
         else
         {
-          signed char temp=get_reg(i_regs->regmap,-1);
-          assert(s>=0);
-          if(t==ECX&&s!=ECX) {
-            if(shift!=ECX) emit_mov(shift,ECX);
-            if(rt1[i]==rs2[i]) {shift=temp;}
-            if(s!=shift) emit_mov(s,shift);
+          assert(sl>=0);
+          assert(shift>=0);
+          if(shift==ECX&&tl!=ECX) {
+            if(sl!=tl) emit_mov(sl,tl);
+            if(op==4) emit_shlcl(tl);
+            else if(op==5) emit_shrcl(tl);
+            else emit_sarcl(tl);
           }
-          else
-          {
-            if(rt1[i]==rs2[i]) {emit_mov(shift,temp);shift=temp;}
-            if(s!=t) emit_mov(s,t);
-            if(shift!=ECX) {
-              if(i_regs->regmap[ECX]<0)
-                emit_mov(shift,ECX);
-              else
-              {
-                if(i_regs->regmap[ECX]>=INVCP)
-                  emit_xchg64(shift,ECX);
-                else
-                  emit_xchg(shift,ECX);
-              }
-            }
-          }
-          if(opcode2[i]==4) // SLLV
-          {
-            emit_shlcl(t==ECX?shift:t);
-          }
-          if(opcode2[i]==6) // SRLV
-          {
-            emit_shrcl(t==ECX?shift:t);
-          }
-          if(opcode2[i]==7) // SRAV
-          {
-            emit_sarcl(t==ECX?shift:t);
-          }
-          if(shift!=ECX&&i_regs->regmap[ECX]>=0)
-          {
-            if(i_regs->regmap[ECX]>=INVCP)
-              emit_xchg64(shift,ECX);
-            else
-              emit_xchg(shift,ECX);
+          else {
+            emit_mov(sl,HOST_TEMPREG);
+            emit_shift_temp(op,0,shift,i_regs);
+            emit_mov(HOST_TEMPREG,tl);
           }
         }
       }
     } else { // DSLLV/DSRLV/DSRAV
-      signed char sh,sl,th,tl,shift;
-      th=get_reg(i_regs->regmap,rt1[i]|64);
-      tl=get_reg(i_regs->regmap,rt1[i]);
-      sh=get_reg(i_regs->regmap,rs1[i]|64);
-      sl=get_reg(i_regs->regmap,rs1[i]);
-      shift=get_reg(i_regs->regmap,rs2[i]);
+      signed char th=get_reg(i_regs->regmap,rt1[i]|64);
+      signed char sh=get_reg(i_regs->regmap,rs1[i]|64);
       if(tl>=0){
         if(rs1[i]==0)
         {
@@ -3252,97 +3263,21 @@ static void shift_assemble_x64(int i,struct regstat *i_regs)
         }
         else
         {
-          int temp=get_reg(i_regs->regmap,-1);
-          int real_tl=tl;
-          int real_th=th;
-          if(th<0&&opcode2[i]!=0x14) {th=temp;} // DSLLV doesn't need a temporary register
           assert(sl>=0);
           assert(sh>=0);
-          if(tl==ECX&&sl!=ECX) {
-            if(shift!=ECX) emit_mov(shift,ECX);
-            if((sl!=shift)&&(shift!=tl)) emit_mov(sl,shift);
-            if(th>=0 && sh!=th) emit_mov(sh,th);
-            if(shift==tl) {
-              emit_pushreg(sl);
-              tl=sl;
-            }
-          }
-          else if(th==ECX&&sh!=ECX) {
-            if(shift!=ECX) emit_mov(shift,ECX);
-            if(sh!=shift) emit_mov(sh,shift);
-            if((sl!=tl)&&(shift!=tl)) emit_mov(sl,tl);
-            if(shift==tl) {
-              emit_pushreg(sl);
-              tl=sl;
-            }
-          }
-          else
-          {
-            if((sl!=tl)&&(shift!=tl)) emit_mov(sl,tl);
-            if(th>=0 && sh!=th) emit_mov(sh,th);
-            if(shift!=ECX) {
-              if(shift==tl) {
-                emit_pushreg(sl);
-                tl=sl;
-              }
-              if(i_regs->regmap[ECX]>=INVCP)
-                emit_xchg64(shift,ECX);
-              else
-                emit_xchg(shift,ECX);
-            }
-          }
-          if(opcode2[i]==0x14) // DSLLV
-          {
-            if(th>=0) emit_shldcl(th==ECX?shift:th,tl==ECX?shift:tl);
-            emit_shlcl(tl==ECX?shift:tl);
-            emit_testimm(ECX,32);
-            if(th>=0) emit_cmovne_reg(tl==ECX?shift:tl,th==ECX?shift:th);
-            emit_cmovne(&const_zero,tl==ECX?shift:tl);
-          }
-          if(opcode2[i]==0x16) // DSRLV
-          {
-            assert(th>=0);
-            emit_shrdcl(tl==ECX?shift:tl,th==ECX?shift:th);
-            emit_shrcl(th==ECX?shift:th);
-            emit_testimm(ECX,32);
-            emit_cmovne_reg(th==ECX?shift:th,tl==ECX?shift:tl);
-            if(real_th>=0) emit_cmovne(&const_zero,th==ECX?shift:th);
-          }
-          if(opcode2[i]==0x17) // DSRAV
-          {
-            assert(th>=0);
-            emit_shrdcl(tl==ECX?shift:tl,th==ECX?shift:th);
-            if(real_th>=0) {
-              assert(temp>=0);
-              emit_mov(th==ECX?shift:th,temp==ECX?shift:temp);
-            }
-            emit_sarcl(th==ECX?shift:th);
-            if(real_th>=0) emit_sarimm(temp==ECX?shift:temp,31,temp==ECX?shift:temp);
-            emit_testimm(ECX,32);
-            emit_cmovne_reg(th==ECX?shift:th,tl==ECX?shift:tl);
-            if(real_th>=0) emit_cmovne_reg(temp==ECX?shift:temp,th==ECX?shift:th);
-          }
-          if(real_tl==ECX&&sl!=ECX&&shift==real_tl) {
-            emit_mov(sl,real_tl);
-            emit_popreg(sl);
-          }
-          else if(th==ECX&&sh!=ECX&&shift==real_tl) {
-            emit_mov(sl,real_tl);
-            emit_popreg(sl);
-          }
-          else
-          {
-            if(shift!=ECX) {
-              if(i_regs->regmap[ECX]>=INVCP)
-                emit_xchg64(shift,ECX);
-              else
-                emit_xchg(shift,ECX);
-            
-              if(real_tl==shift) {
-                emit_mov(sl,real_tl);
-                emit_popreg(sl);
-              }
-            }
+          assert(shift>=0);
+          emit_mov(sh,HOST_TEMPREG);
+          emit_shift_temp_32(4);
+          emit_mov(sl,R9);
+          assem_debug("or %%r9,%%%s",regname[HOST_TEMPREG]);
+          output_rex(1,1,0,1);
+          output_byte(0x09);
+          output_modrm(3,HOST_TEMPREG&7,R9&7);
+          emit_shift_temp(op,1,shift,i_regs);
+          emit_mov(HOST_TEMPREG,tl);
+          if(th>=0) {
+            emit_shift_temp_32(5);
+            emit_mov(HOST_TEMPREG,th);
           }
         }
       }
@@ -4290,9 +4225,7 @@ static void multdiv_assemble_x64(int i,struct regstat *i_regs)
   }
   else
   {
-    // Multiply by zero is zero.
-    // MIPS does not have a divide by zero exception.
-    // The result is undefined, we return zero.
+    // Multiply by zero is zero. (Divisions with r0 in them are the interpreter's.)
     signed char hr=get_reg(i_regs->regmap,HIREG);
     signed char lr=get_reg(i_regs->regmap,LOREG);
     if(hr>=0) emit_zeroreg(hr);
