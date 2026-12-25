@@ -1906,9 +1906,12 @@ static void test_view(void)
 {
    rdp_upscaler_t *u = rdp_upscaler_new();
    rdp_upscaler_geometry_t g;
+   rdp_upscaler_bar_t bars[4];
+   const unsigned wide = 320 * SCALE, high = 240 * SCALE;
    int frame;
    rdp_upscaler_configure(u, true, 8, false);
    scanout(u, FB, &g);
+   CHECK(rdp_upscaler_bars(g.scene, wide, high, bars) == 0, "no bars without a scene");
    for (frame = 0; frame < 3; frame++)
    {
       rdp_upscaler_triangle_t t;
@@ -1927,6 +1930,20 @@ static void test_view(void)
       else
          CHECK(near(g.view[1], (frame == 1 ? 20.0 : 30.0) * SCALE, 0.01) && near(g.view[2], 300.0 * SCALE, 0.01)
                && near(g.view[3], 210.0 * SCALE, 0.01), "the edges are the frame before's");
+      if (frame == 2)
+      {
+         CHECK(rdp_upscaler_bars(g.scene, wide, high, bars) == 0, "no bars where the scene is all there is");
+         continue;
+      }
+      CHECK(rdp_upscaler_bars(g.scene, wide, high, bars) == 3, "three bars, of this frame's scene");
+      CHECK(bars[0].x0 == 0 && bars[0].x1 == (int32_t)wide && bars[0].y0 == 0
+            && bars[0].y1 == (frame ? 30 : 20) * SCALE, "above it");
+      CHECK(bars[1].x0 == 300 * SCALE && bars[1].x1 == (int32_t)wide && bars[1].y0 == 0
+            && bars[1].y1 == (int32_t)high, "right of it");
+      CHECK(bars[2].x0 == 0 && bars[2].x1 == (int32_t)wide && bars[2].y0 == 210 * SCALE
+            && bars[2].y1 == (int32_t)high, "below it");
+      scanout(u, FB, &g);
+      CHECK(rdp_upscaler_bars(g.scene, wide, high, bars) == 3, "and of the frame shown again");
    }
    rdp_upscaler_free(u);
 }

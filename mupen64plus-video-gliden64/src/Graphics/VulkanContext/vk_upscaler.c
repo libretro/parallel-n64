@@ -677,7 +677,10 @@ bool gliden64_upscaler_frame(vkr_upscaler_frame *frame)
    frame->reset        = geometry.reset;
    frame->still        = geometry.still;
    for (i = 0; i < 4; i++)
+   {
       frame->view[i]   = geometry.view[i] * up_shown.map[i & 1] + up_shown.map[2 + (i & 1)];
+      frame->scene[i]  = geometry.scene[i] * up_shown.map[i & 1] + up_shown.map[2 + (i & 1)];
+   }
    /* (its pixels are the window's: nothing scaled or moved) */
    if (     up_shown.map[0] == 1.0f && up_shown.map[1] == 1.0f
          && up_shown.map[2] == 0.0f && up_shown.map[3] == 0.0f)

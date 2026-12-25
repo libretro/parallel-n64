@@ -4553,6 +4553,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    dxq_motion_push pc;
    up_draws how;
    int names;
+   rdp_upscaler_bar_t bars[4];
+   unsigned num_bars;
    unsigned i, blended = 0;
    const vkr_frame *before = r->up_before && !u->reset ? &r->frames[r->up_before - 1] : NULL;
 
@@ -4617,6 +4619,26 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    sc.extent.height = f->up_h;
    F(CmdSetViewport)(r->cmd, 0, 1, &v);
    F(CmdSetScissor)(r->cmd, 0, 1, &sc);
+
+   /* In front of all that is drawn: the bars beside the scene */
+   num_bars = rdp_upscaler_bars(u->scene, f->up_w, f->up_h, bars);
+   if (num_bars)
+   {
+      VkClearAttachment near_;
+      VkClearRect rects[4];
+      memset(&near_, 0, sizeof(near_));
+      memset(rects, 0, sizeof(rects));
+      near_.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+      for (i = 0; i < num_bars; i++)
+      {
+         rects[i].rect.offset.x = bars[i].x0;
+         rects[i].rect.offset.y = bars[i].y0;
+         rects[i].rect.extent.width = (uint32_t)(bars[i].x1 - bars[i].x0);
+         rects[i].rect.extent.height = (uint32_t)(bars[i].y1 - bars[i].y0);
+         rects[i].layerCount = 1;
+      }
+      F(CmdClearAttachments)(r->cmd, 1, &near_, num_bars, rects);
+   }
 
    memset(&pc, 0, sizeof(pc));
    pc.inv_resolution[0] = 1.f / (float)f->up_w;

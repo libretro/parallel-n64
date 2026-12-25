@@ -3744,6 +3744,9 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    uint64_t vertices_at = 0;
    d12_motion_draws how;
    d12_tex *names;
+   rdp_upscaler_bar_t bars[4];
+   D3D12_RECT rects[4];
+   unsigned num_bars;
    const unsigned w = r->f->w, h = r->f->h;
    const d12_tex *before = r->upscaler_before && !u->reset ? r->upscaler_tex[r->upscaler_before - 1] : NULL;
    unsigned i;
@@ -3817,6 +3820,17 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, targets[0], none, 0, NULL);
    ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, targets[1], none, 0, NULL);
    ID3D12GraphicsCommandList_ClearDepthStencilView(r->list, depth, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, NULL);
+   /* In front of all that is drawn: the bars beside the scene */
+   num_bars = rdp_upscaler_bars(u->scene, w, h, bars);
+   for (i = 0; i < num_bars; i++)
+   {
+      rects[i].left = bars[i].x0;
+      rects[i].top = bars[i].y0;
+      rects[i].right = bars[i].x1;
+      rects[i].bottom = bars[i].y1;
+   }
+   if (num_bars)
+      ID3D12GraphicsCommandList_ClearDepthStencilView(r->list, depth, D3D12_CLEAR_FLAG_DEPTH, 0.f, 0, num_bars, rects);
 
    v.TopLeftX = v.TopLeftY = 0.f;
    v.Width = (float)w;

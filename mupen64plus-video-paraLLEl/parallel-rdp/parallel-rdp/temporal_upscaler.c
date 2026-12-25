@@ -520,6 +520,33 @@ void rdp_upscaler_ground(rdp_upscaler_vertex_t *v, unsigned width, unsigned heig
    v[2].y = 2.0f * (float)height;
 }
 
+unsigned rdp_upscaler_bars(const float *scene, unsigned width, unsigned height,
+      rdp_upscaler_bar_t bars[4])
+{
+   unsigned i, count = 0;
+   for (i = 0; i < 4; i++)
+   {
+      /* (a pixel some of the scene is in is the scene's) */
+      const double size = (i & 1) ? (double)height : (double)width;
+      const double edge = i < 2 ? floor(scene[i] + 1.0 / 64.0) : ceil(scene[i] - 1.0 / 64.0);
+      rdp_upscaler_bar_t *b = &bars[count];
+      b->x0 = b->y0 = 0;
+      b->x1 = (int32_t)width;
+      b->y1 = (int32_t)height;
+      if (i < 2 ? edge <= 0.0 : edge >= size)
+         continue;
+      switch (i)
+      {
+         case 0: b->x1 = (int32_t)(edge < size ? edge : size); break;
+         case 1: b->y1 = (int32_t)(edge < size ? edge : size); break;
+         case 2: b->x0 = (int32_t)(edge > 0.0 ? edge : 0.0); break;
+         default: b->y0 = (int32_t)(edge > 0.0 ? edge : 0.0); break;
+      }
+      count++;
+   }
+   return count;
+}
+
 rdp_upscaler_t *rdp_upscaler_new(void)
 {
    rdp_upscaler_t *u = (rdp_upscaler_t*)calloc(1, sizeof(*u));
@@ -3157,6 +3184,7 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
    memset(out, 0, sizeof(*out));
    out->view[0]  = out->view[1] = -UPSCALER_VIEW_OPEN;
    out->view[2]  = out->view[3] = UPSCALER_VIEW_OPEN;
+   memcpy(out->scene, out->view, sizeof(out->scene));
    out->shown_x0 = fb->shown_x0 * scale;
    out->shown_x1 = fb->shown_x1 * scale;
    upscaler_remember_origin(u, fb);
@@ -3177,16 +3205,21 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
    {
       /* shown again, unchanged: it stands still */
       bool still    = rec->serial == u->shown_serial;
+      float scene[4];
       out->jitter_x = rec->jitter_x;
       out->jitter_y = rec->jitter_y;
       upscaler_build(u, rec, fb, scale, still, outlines_of, ctx, out);
       out->still    = still;
+      upscaler_view_of(rec, fb, scene);
+      for (i = 0; i < 4; i++)
+         if (fabsf(scene[i]) < UPSCALER_VIEW_OPEN)
+            out->scene[i] = scene[i] * (float)scale;
       if (!still)
       {
          for (i = 0; i < 4; i++)
             if (u->prev && fabsf(u->view_before[i]) < UPSCALER_VIEW_OPEN)
                out->view[i] = u->view_before[i] * (float)scale;
-         upscaler_view_of(rec, fb, u->view_before);
+         memcpy(u->view_before, scene, sizeof(scene));
          upscaler_keep(u, rec);
          u->shown_serial = rec->serial;
       }

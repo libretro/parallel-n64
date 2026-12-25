@@ -185,7 +185,23 @@ typedef struct rdp_upscaler_geometry
     * in render pixels, far off where that went as far as the picture: what
     * was past them, a black bar, is no history of the scene's */
    float view[4];
+   /* and the same of this frame: rdp_upscaler_bars */
+   float scene[4];
 } rdp_upscaler_geometry_t;
+
+/* A rectangle of pixels, @x1 and @y1 not with it */
+typedef struct rdp_upscaler_bar
+{
+   int32_t x0, y0, x1, y1;
+} rdp_upscaler_bar_t;
+
+/* What is beside @scene, a rdp_upscaler_geometry_t's, of @width by @height
+ * pixels: the black bars, left, top, right and bottom, those there are; how
+ * many. Their depth is the nearest there is, before all else is drawn: an
+ * upscaler has the pixels at an edge go as the nearest thing there does, and
+ * a bar behind the scene would go along with it. */
+unsigned rdp_upscaler_bars(const float *scene, unsigned width, unsigned height,
+      rdp_upscaler_bar_t bars[4]);
 
 /* What is under a frame's triangles: @v's three vertices, a triangle over
  * all of @width by @height that stands still */

@@ -2638,7 +2638,7 @@ test_vk_device$(EXE_EXT): tools/test_vk_device.c \
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -DRETRO_ATOMIC_FORCE_GCC_NEW $(COMMAND_RING_TEST_INC) $^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lpthread
 
 # parallel-RDP's upscaler passes on the device (tools/test_rdp_upscaler_pass.c)
-test_rdp_upscaler_pass$(EXE_EXT): tools/test_rdp_upscaler_pass.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/upscaler_pass.c \
+test_rdp_upscaler_pass$(EXE_EXT): tools/test_rdp_upscaler_pass.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/upscaler_pass.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/temporal_upscaler.c \
 		$(filter-out %/context.c,$(wildcard $(VIDEODIR_PARALLEL)/parallel-rdp/vulkan/*.c)) \
 		$(VIDEODIR_PARALLEL)/parallel-rdp/util/legion_allocator.c $(VIDEODIR_PARALLEL)/parallel-rdp/util/pool.c \
 		$(VIDEODIR_PARALLEL)/parallel-rdp/util/aligned_alloc.c $(VIDEODIR_PARALLEL)/parallel-rdp/util/thread_id.c \
@@ -2647,7 +2647,7 @@ test_rdp_upscaler_pass$(EXE_EXT): tools/test_rdp_upscaler_pass.c $(VIDEODIR_PARA
 
 # parallel-RDP's video interface on the device (tools/test_rdp_video_interface.c)
 test_rdp_video_interface$(EXE_EXT): tools/test_rdp_video_interface.c tools/vk_test_device.h $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/video_interface.c \
-		$(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/vi_registers.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/vi_image_pool.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/shader_bank.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/upscaler_pass.c \
+		$(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/vi_registers.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/vi_image_pool.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/shader_bank.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/upscaler_pass.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/temporal_upscaler.c \
 		$(filter-out %/context.c,$(wildcard $(VIDEODIR_PARALLEL)/parallel-rdp/vulkan/*.c)) \
 		$(VIDEODIR_PARALLEL)/parallel-rdp/util/legion_allocator.c $(VIDEODIR_PARALLEL)/parallel-rdp/util/pool.c \
 		$(VIDEODIR_PARALLEL)/parallel-rdp/util/aligned_alloc.c $(VIDEODIR_PARALLEL)/parallel-rdp/util/thread_id.c \

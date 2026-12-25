@@ -158,8 +158,10 @@ typedef struct vkr_upscaler_frame
    float farthest;
    int reset;
    int still; /* the frame before again */
-   /* what the frame before had its scene in, as the window has it */
+   /* what the frame before had its scene in, as the window has it, and what
+    * this one has (rdp_upscaler_bars) */
    float view[4];
+   float scene[4];
    /* the texture of the framebuffer shown, whose pixels are the window's
     * one for one: who wrote each is kept beside it (vkr_writer). 0: not so. */
    unsigned shown;

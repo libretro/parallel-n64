@@ -91,7 +91,11 @@ MODELVIEW_XY_FRACTION = hle.MTX + 64 + 32 + 24
 STEP = 8
 
 
-def display_list(cut_out=False, veil=None, slides=False):
+# the scissor of a scene with black round it: left, top, right, bottom
+SCENE = (8, 16, 304, 220)
+
+
+def display_list(cut_out=False, veil=None, slides=False, bars=False):
     c = []
     cmd = lambda w0, w1=0: c.extend([w0 & 0xffffffff, w1 & 0xffffffff])
     cmd(0xFF000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB)                    # SETCIMG RGBA16
@@ -105,6 +109,11 @@ def display_list(cut_out=False, veil=None, slides=False):
     cmd(0xE7000000)
     cmd(0xFA000000, (QUAD[0] << 24) | (QUAD[1] << 16) | (QUAD[2] << 8) | 0xFF)
     cmd(0xB6000000, 0xFFFFFFFF)                                              # clear geometry mode
+    if bars:
+        cmd(0xED000000 | (SCENE[0] << 14) | (SCENE[1] << 2), (SCENE[2] << 14) | (SCENE[3] << 2))
+        cmd(0xFE000000, hle.FB + 0x40000)                                    # SETZIMG
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A4020)                   # writes depth
+        cmd(0xB7000000, 0x00000001)                                          # with a z-buffer
     cmd(0x03800010, hle.VP)                                                  # viewport
     cmd(0x01030040, hle.MTX)                                                 # projection, load
     cmd(0x01020040, hle.MTX + 64)                                            # modelview, load
@@ -136,8 +145,8 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False):
-    areas = {hle.DL: display_list(cut_out, veil, slides)}
+def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False):
+    areas = {hle.DL: display_list(cut_out, veil, slides, bars)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
         near, far = 10.0, 1000.0
@@ -320,6 +329,20 @@ def jitter_drawn(dump, log):
     return None
 
 
+def in_front(dump):
+    """What is beside the scene has the nearest depth there is and nothing in
+    it has: an upscaler has a pixel go as the nearest thing by it does."""
+    with open(os.path.join(dump, "%04d.depth.raw" % LAST), "rb") as f:
+        depth = struct.unpack("<%df" % (640 * 480), f.read(4 * 640 * 480))
+    left, top, right, bottom = (2 * v for v in SCENE)
+    for y in range(480):
+        for x in range(640):
+            bar = not (left <= x < right and top <= y < bottom)
+            if (depth[y * 640 + x] == 0.0) != bar:
+                return "depth %f at %d,%d" % (depth[y * 640 + x], x, y)
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
@@ -362,6 +385,10 @@ def main():
             failures += report("%s: with multisampling" % mode, checker(dump, log, "--moving"))
             dump, log = run(host, core, cut, tmp, "640,480", fb)
             failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
+            barred = os.path.join(tmp, "bars.z64")
+            cartridge(barred, True, bars=True)
+            dump, log = run(host, core, barred, tmp, "640,480", fb)
+            failures += report("%s: black round the scene is in front" % mode, in_front(dump))
             for alpha in (0x00, 0x40, 0xF0):
                 for slides in (False, True):
                     veil = os.path.join(tmp, "veil%02x%d.z64" % (alpha, slides))
@@ -383,7 +410,8 @@ def main():
             veil = os.path.join(tmp, "veil.z64")
             cartridge(veil, False, veil=0x40, slides=True)
             for rom, what, fb, options in ((moving, "", False, []), (moving, "", True, []),
-                                           (moving, ", multisampling", True, multisampled), (veil, ", veiled", True, [])):
+                                           (moving, ", multisampling", True, multisampled), (veil, ", veiled", True, []),
+                                           (barred, ", bars", True, [])):
                 # (a frontend's index goes round: the frame before is there to be read)
                 ENV["LRHOST_SYNC_SLOTS"] = "3,0,1"
                 dump, log, found = run(host, core, rom, tmp, "640,480", fb, validate=True, options=options)

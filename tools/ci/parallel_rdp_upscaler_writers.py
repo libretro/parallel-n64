@@ -130,9 +130,17 @@ def run(core, host, alone, alpha, slides=False):
             colour = f.read()
         with open(os.path.join(dump, "%04d.mask.raw" % moving.LAST), "rb") as f:
             mask = f.read()
+        with open(os.path.join(dump, "%04d.depth.raw" % moving.LAST), "rb") as f:
+            depth = struct.unpack("<%df" % (width * height), f.read(4 * width * height))
         # (it and the cleared frame behind it standing still, one motion is right for both)
         want = 2 * min(alpha, 255 - alpha) if slides else 0
         moved = moved_masked = behind = behind_masked = 0
+        # (what the VI blanks is in front of all else: an upscaler has a pixel
+        # go as the nearest thing by it does, and black would go with the scene)
+        blank = [depth[y * width + x] for y in range(height)
+                 for x in list(range(width // 80)) + list(range(width - 3 * width // 320, width))]
+        front = not any(blank)
+        print("what is black beside the picture is in front of it: %s" % ("ok" if front else "FAIL"))
         for at in range(width * height):
             # (the VI blanks the sides: 4 columns of the N64's on the left, 3 on the right)
             if not width // 80 <= at % width < width - width // 80:
@@ -144,7 +152,7 @@ def run(core, host, alone, alpha, slides=False):
             else:
                 behind += 1
                 behind_masked += abs(mask[at] - want) <= 1
-        ok = moved > 1000 and behind > 1000 and moved_masked * 100 < moved and behind_masked * 100 > behind * 98
+        ok = front and moved > 1000 and behind > 1000 and moved_masked * 100 < moved and behind_masked * 100 > behind * 98
         print("a %s backdrop of alpha %d has a mask of %d (%d of its %d pixels) and the triangle over it none (all but %d of %d): %s"
               % ("moving" if slides else "still", alpha, want, behind_masked, behind, moved_masked, moved, "ok" if ok else "FAIL"))
         return 0 if ok else 1

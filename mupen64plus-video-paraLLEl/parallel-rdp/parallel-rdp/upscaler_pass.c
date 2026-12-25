@@ -333,21 +333,25 @@ void rdp_upscaler_motion_pass(granite_device_t *device, granite_command_buffer_t
 	rdp_upscaler_motion_pass_writers(device, cb, geometry, width, height, NULL, targets);
 }
 
+/* What is black beside the picture stands still, whatever goes past the
+ * picture's edge */
+static void begin_scissor(granite_command_buffer_t *cb, const rdp_upscaler_geometry_t *geometry, unsigned width,
+		unsigned height)
+{
+	const bool sides = geometry->shown_x1 > geometry->shown_x0 && geometry->shown_x1 <= width;
+	VkRect2D shown;
+	shown.offset.x = sides ? (int32_t)geometry->shown_x0 : 0;
+	shown.offset.y = 0;
+	shown.extent.width = sides ? geometry->shown_x1 - geometry->shown_x0 : width;
+	shown.extent.height = height;
+	granite_cb_set_scissor(cb, &shown);
+}
+
 /* What every draw of a pass is recorded with, bound in that pass */
 static void begin_geometry(granite_command_buffer_t *cb, const rdp_upscaler_geometry_t *geometry, unsigned width,
 		unsigned height)
 {
-	/* what is black beside the picture stands still, whatever goes past the
-	 * picture's edge */
-	if (geometry->shown_x1 > geometry->shown_x0 && geometry->shown_x1 <= width)
-	{
-		VkRect2D shown;
-		shown.offset.x = (int32_t)geometry->shown_x0;
-		shown.offset.y = 0;
-		shown.extent.width = geometry->shown_x1 - geometry->shown_x0;
-		shown.extent.height = height;
-		granite_cb_set_scissor(cb, &shown);
-	}
+	begin_scissor(cb, geometry, width, height);
 
 	/* (what was bound before the render pass is not in it) */
 	granite_cb_set_vertex_binding(cb, 0, (const granite_buffer_t*)cb->vbo_block.handle,
@@ -405,8 +409,9 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 	granite_image_t *nothing = NULL;
 	granite_render_pass_info_t rp;
 	upscaler_push_t push;
+	rdp_upscaler_bar_t bars[4];
 	bool blended = false;
-	unsigned i;
+	unsigned i, count;
 
 	memset(targets, 0, sizeof(*targets));
 
@@ -472,6 +477,21 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			push.translucent = -1.0f;
 			set_push(cb, &push, true);
 			granite_cb_draw(cb, 3, 1, 0, 0);
+			/* and, in front of them all, the bars beside the scene */
+			count = rdp_upscaler_bars(geometry->scene, width, height, bars);
+			set_depth_test(cb, true, true);
+			for (i = 0; i < count; i++)
+			{
+				VkRect2D bar;
+				bar.offset.x = bars[i].x0;
+				bar.offset.y = bars[i].y0;
+				bar.extent.width = (uint32_t)(bars[i].x1 - bars[i].x0);
+				bar.extent.height = (uint32_t)(bars[i].y1 - bars[i].y0);
+				granite_cb_set_scissor(cb, &bar);
+				granite_cb_draw(cb, 3, 1, 0, 0);
+			}
+			if (count)
+				begin_scissor(cb, geometry, width, height);
 		}
 		set_motion_pipeline(device, cb);
 		for (i = 0; i < geometry->num_draws; i++)
