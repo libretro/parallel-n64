@@ -775,19 +775,30 @@ static double upscaler_cross(double x0, double y0, double dx0,
 
 /* Moves @tri by the jitter, in render pixels: moving it down by dy
  * moves each edge along its slope; the attributes, anchored at the
- * major edge, follow it */
+ * major edge, follow it. The line it bends at goes with them, by the
+ * quarter lines it can be in: the flat edge to a spike's tip went on past
+ * the tip, and drew a line there. */
 static void upscaler_jitter_triangle(rdp_upscaler_triangle_t *tri,
       float jitter_x, float jitter_y, unsigned scale)
 {
    unsigned i;
    double dx, dy;
+   int32_t down;
    if (jitter_x == 0.0f && jitter_y == 0.0f)
       return;
    dx      = (double)jitter_x / (double)scale;
    dy      = (double)jitter_y / (double)scale;
+   /* (the raster has @scale lines to one of those, from its start on: the
+    * one or the other side of the bend goes past it the less) */
+   down    = (int32_t)floor(dy * 4.0);
+   if (dy * 4.0 - (double)down > (double)(scale - 1) / (double)(2 * scale))
+      down++;
+   if (tri->ym <= tri->yh || tri->ym >= tri->yl)
+      down = 0;
+   tri->ym = tri->ym + down;
    tri->xh = upscaler_offset(tri->xh, dx * 32768.0 - 4.0 * dy * (double)tri->dxhdy);
    tri->xm = upscaler_offset(tri->xm, dx * 32768.0 - 4.0 * dy * (double)tri->dxmdy);
-   tri->xl = upscaler_offset(tri->xl, dx * 32768.0 - 4.0 * dy * (double)tri->dxldy);
+   tri->xl = upscaler_offset(tri->xl, dx * 32768.0 + ((double)down - 4.0 * dy) * (double)tri->dxldy);
    for (i = 0; i < 8; i++)
       tri->attr[i] = upscaler_offset(tri->attr[i], -dy * (double)tri->attr_de[i]);
 }

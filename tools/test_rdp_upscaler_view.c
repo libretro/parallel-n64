@@ -335,10 +335,10 @@ static bool same_as_direct(unsigned op, bool prim_depth, uint64_t sig_xor, unsig
 		same = same && setup.xh == tri.xh && setup.xm == tri.xm && setup.xl == tri.xl
 				&& attr.r == tri.attr[0] && attr.g == tri.attr[1] && attr.b == tri.attr[2] && attr.a == tri.attr[3]
 				&& attr.s == tri.attr[4] && attr.t == tri.attr[5] && attr.w == tri.attr[6] && attr.z == tri.attr[7];
-		CHECK(setup.yh == before.yh && setup.ym == before.ym && setup.yl == before.yl
+		CHECK(setup.yh == before.yh && setup.ym == tri.ym && abs(setup.ym - before.ym) <= 1 && setup.yl == before.yl
 				&& setup.dxhdy == before.dxhdy && setup.dxmdy == before.dxmdy && setup.dxldy == before.dxldy
 				&& setup.flags == before.flags && setup.tile == before.tile,
-				"the jitter leaves the slopes, heights, flags and tile");
+				"the jitter leaves the slopes, start, end, flags and tile, and the bend but for a quarter line");
 		CHECK(!memcmp(&attr.drdx, &attr_before.drdx, 12 * sizeof(int32_t))
 				&& !memcmp(&attr.dsdx, &attr_before.dsdx, 12 * sizeof(int32_t)),
 				"and the attributes' slopes");

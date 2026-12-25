@@ -1931,8 +1931,40 @@ static void test_view(void)
    rdp_upscaler_free(u);
 }
 
+/* A spike's flat edges meet at its tip however the frame moves it: of the
+ * raster's lines at twice the size, eight to a native one, none is drawn on
+ * past it for more than a quarter of what the edges make in two */
+static void test_tip(void)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   int frame, moved = 0;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 8; frame++)
+   {
+      rdp_upscaler_triangle_t t;
+      double y;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, 40, 40, 200, 46, 40, 52);
+      rdp_upscaler_triangle(u, &t, sig(1), 0, 0, 2);
+      moved += t.ym != 46 * 4;
+      for (y = (double)t.yh; y < (double)t.yl; y += 0.5)
+      {
+         const double mid = (double)t.xm + (y - (double)(t.yh & ~3)) * (double)t.dxmdy;
+         const double low = (double)t.xl + (y - (double)t.ym) * (double)t.dxldy;
+         CHECK((y < (double)t.ym ? mid - low : low - mid)
+               < 0.26 * fabs((double)t.dxmdy - (double)t.dxldy), "hardly anything is drawn past the tip");
+      }
+      scanout(u, FB, &g);
+   }
+   CHECK(moved > 0, "the bend moves with the edges");
+   rdp_upscaler_free(u);
+}
+
 static void test_all(void)
 {
+   test_tip();
    test_view();
    unsigned i;
    for (i = 0; i < 16; i++)
