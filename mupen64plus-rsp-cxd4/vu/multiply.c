@@ -714,3 +714,97 @@ VECTOR_OPERATION VMADH(v16 vs, v16 vt)
     return;
 #endif
 }
+
+/*
+ * MPEG's quantisation and rounding, used by next to nothing:  one lane at a time.
+ */
+static INLINE i16 clamp_16(s32 x)
+{
+    return (i16)((x < -32768) ? -32768 : (x > +32767) ? +32767 : x);
+}
+
+/* The lanes of a result, and the operands as arrays, either way of passing. */
+#ifdef ARCH_MIN_SSE2
+#define LANES       ALIGNED i16 VD[N], VS[N], VT[N]
+#define LOAD_LANES  { *(v16 *)VS = vs; *(v16 *)VT = vt; }
+#define RETURN_LANES { COMPILER_FENCE(); return *(v16 *)VD; }
+#else
+#define LANES       ALIGNED i16 VD[N]; const pi16 VS = vs, VT = vt
+#define LOAD_LANES  {}
+#define RETURN_LANES { vector_copy(V_result, VD); return; }
+#endif
+
+VECTOR_OPERATION VMULQ(v16 vs, v16 vt)
+{
+    LANES;
+    register int i;
+
+    LOAD_LANES;
+    for (i = 0; i < N; i++) {
+        s32 product = VS[i] * VT[i];
+
+        if (product < 0)
+            product += 31;
+        VACC_H[i] = (i16)(product >> 16);
+        VACC_M[i] = (i16)product;
+        VACC_L[i] = 0x0000;
+        VD[i] = clamp_16(product >> 1) & ~0x000F;
+    }
+    RETURN_LANES;
+}
+
+VECTOR_OPERATION VMACQ(v16 vs, v16 vt)
+{ /* takes the accumulator towards zero; the operands are not looked at */
+    LANES;
+    register int i;
+
+    LOAD_LANES;
+    for (i = 0; i < N; i++) {
+        s32 acc = (s32)((u32)(u16)VACC_H[i] << 16 | (u16)VACC_M[i]);
+
+        if (!(acc & 32))
+            acc += (acc < 0) ? +32 : (acc >= 32) ? -32 : 0;
+        VACC_H[i] = (i16)(acc >> 16);
+        VACC_M[i] = (i16)acc;
+        VD[i] = clamp_16(acc >> 1) & ~0x000F;
+    }
+    RETURN_LANES;
+}
+
+/*
+ * adds VT, to the middle of the accumulator if the number of the VS register is
+ * odd, where the accumulator is negative or where it is not
+ */
+static INLINE void round_lanes(pi16 VD, const i16* VT, int negative)
+{
+    const int middle = (inst_word >> 11) & 1;
+    register int i;
+
+    for (i = 0; i < N; i++) {
+        i64 acc = (i64)VACC_H[i] * 65536 + (u16)VACC_M[i];
+
+        acc = acc * 65536 + (u16)VACC_L[i];
+        if ((acc < 0) == negative)
+            acc += middle ? VT[i] * 65536 : VT[i];
+        VACC_H[i] = (i16)(acc >> 32);
+        VACC_M[i] = (i16)(acc >> 16);
+        VACC_L[i] = (i16)acc;
+        VD[i] = clamp_16((s32)(acc >> 16));
+    }
+}
+VECTOR_OPERATION VRNDP(v16 vs, v16 vt)
+{
+    LANES;
+
+    LOAD_LANES;
+    round_lanes(VD, VT, 0);
+    RETURN_LANES;
+}
+VECTOR_OPERATION VRNDN(v16 vs, v16 vt)
+{
+    LANES;
+
+    LOAD_LANES;
+    round_lanes(VD, VT, 1);
+    RETURN_LANES;
+}

@@ -41,47 +41,39 @@ ALIGNED i16 cf_clip[N]; /* $vcc:  high (clip tests:  VCL, VCH, VCR) */
 ALIGNED i16 cf_comp[N]; /* $vcc:  low (VEQ, VNE, VLT, VGE, VCL, VCH, VCR) */
 ALIGNED i16 cf_vce[N]; /* $vce:  vector compare extension register */
 
+/*
+ * The codes with no name of their own add into the accumulator's low lanes and
+ * write zeros, those SGI's older documents name (VSUT, VADDB, VEXTT...) too.
+ */
 VECTOR_OPERATION res_V(v16 vs, v16 vt)
 {
-    vt = vs; /* unused */
-    message("C2\nRESERVED"); /* uncertain how to handle reserved, untested */
 #ifdef ARCH_MIN_SSE2
-    vs = _mm_setzero_si128();
-    return (vt = vs); /* -Wunused-but-set-parameter */
+    *(v16 *)VACC_L = _mm_add_epi16(vs, vt);
+    return _mm_setzero_si128();
 #else
+    register int i;
+
+    for (i = 0; i < N; i++)
+        VACC_L[i] = vs[i] + vt[i];
     vector_wipe(V_result);
-    if (vt == vs)
-        return; /* -Wunused-but-set-parameter */
-    return;
-#endif
-}
-VECTOR_OPERATION res_M(v16 vs, v16 vt)
-{ /* Ultra64 OS did have these, so one could implement this ext. */
-    message("VMUL IQ");
-#ifdef ARCH_MIN_SSE2
-    vs = res_V(vs, vt);
-    return (vs);
-#else
-    res_V(vs, vt);
     return;
 #endif
 }
 
 /*
  * Op-code-accurate matrix of all the known RSP vector operations.
- * To do:  Either remove VMACQ, or add VRNDP, VRNDN, and VMULQ.
  *
  * Note that these are not our literal function names, just macro names.
  */
 VECTOR_OPERATION (*COP2_C2[8 * 8])(v16, v16) = {
-    VMULF  ,VMULU  ,res_M  ,res_M  ,VMUDL  ,VMUDM  ,VMUDN  ,VMUDH  , /* 000 */
-    VMACF  ,VMACU  ,res_M  ,res_M  ,VMADL  ,VMADM  ,VMADN  ,VMADH  , /* 001 */
+    VMULF  ,VMULU  ,VRNDP  ,VMULQ  ,VMUDL  ,VMUDM  ,VMUDN  ,VMUDH  , /* 000 */
+    VMACF  ,VMACU  ,VRNDN  ,VMACQ  ,VMADL  ,VMADM  ,VMADN  ,VMADH  , /* 001 */
     VADD   ,VSUB   ,res_V  ,VABS   ,VADDC  ,VSUBC  ,res_V  ,res_V  , /* 010 */
     res_V  ,res_V  ,res_V  ,res_V  ,res_V  ,VSAW   ,res_V  ,res_V  , /* 011 */
     VLT    ,VEQ    ,VNE    ,VGE    ,VCL    ,VCH    ,VCR    ,VMRG   , /* 100 */
     VAND   ,VNAND  ,VOR    ,VNOR   ,VXOR   ,VNXOR  ,res_V  ,res_V  , /* 101 */
     VRCP   ,VRCPL  ,VRCPH  ,VMOV   ,VRSQ   ,VRSQL  ,VRSQH  ,VNOP   , /* 110 */
-    res_V  ,res_V  ,res_V  ,res_V  ,res_V  ,res_V  ,res_V  ,res_V  , /* 111 */
+    res_V  ,res_V  ,res_V  ,res_V  ,res_V  ,res_V  ,res_V  ,VNOP   , /* 111 */
 }; /* 000     001     010     011     100     101     110     111 */
 
 #ifndef ARCH_MIN_SSE2

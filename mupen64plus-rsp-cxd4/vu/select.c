@@ -15,6 +15,7 @@
 
 #include "select.h"
 
+#ifndef ARCH_MIN_SSE2
 /*
  * vector select merge (`VMRG`) formula
  *
@@ -224,77 +225,45 @@ INLINE static void do_cl(pi16 VD, pi16 VS, pi16 VT)
 INLINE static void do_ch(pi16 VD, pi16 VS, pi16 VT)
 {
     ALIGNED i16 VC[N];
-    ALIGNED i16 eq[N], ge[N], le[N];
-    ALIGNED i16 sn[N];
-#ifndef _DEBUG
-    i16 diff[N];
-#endif
-    i16 cch[N]; /* corner case hack:  -(-32768) with undefined sign */
+    ALIGNED i16 sn[N], ge[N], le[N], ne[N], ce[N];
+    i16 diff[N], cmp[N], neg[N];
     register int i;
 
     for (i = 0; i < N; i++)
-        cch[i] = (VT[i] == -32768) ? ~0 : 0; /* -(-32768) might not be >= 0. */
-    vector_copy(VC, VT);
-    for (i = 0; i < N; i++)
         sn[i] = VS[i] ^ VT[i];
     for (i = 0; i < N; i++)
-        sn[i] = (sn[i] < 0) ? ~0 :  0; /* signed SRA (sn), 15 */
+        sn[i] = (sn[i] < 0);
     for (i = 0; i < N; i++)
-        VC[i] ^= sn[i]; /* if (sn == ~0) {VT = ~VT;} else {VT =  VT;} */
+        VC[i] = VT[i] ^ -sn[i];
     for (i = 0; i < N; i++)
-        cf_vce[i]  = (VS[i] == VC[i]); /* 2's complement:  VC = -VT - 1 = ~VT */
+        VC[i] = VC[i] + sn[i];
+    for (i = 0; i < N; i++) /* VS - VT or VS + VT:  neither can overflow */
+        diff[i] = VS[i] - VC[i];
     for (i = 0; i < N; i++)
-        cf_vce[i] &= sn[i];
-
-/*
- * if (sign flag), then converts ~(VT) into -(VT) a.k.a. ~(VT) - (-1)
- * Note that if (VT == INT16_MIN) a.k.a. cch[i], -(-32768) is undefined.
- */
+        ce[i] = (diff[i] == -1);
     for (i = 0; i < N; i++)
-        VC[i] -= sn[i] & ~cch[i]; /* converts ~(VT) into -(VT) if (sign) */
-
+        ce[i] = ce[i] & sn[i];
     for (i = 0; i < N; i++)
-        eq[i]  = (VS[i] == VC[i]) & ~cch[i]; /* VS = -(-32768) never happens. */
+        ne[i] = (diff[i] != 0);
     for (i = 0; i < N; i++)
-        eq[i] |= cf_vce[i];
-
-#ifdef _DEBUG
+        ne[i] = ne[i] & (ce[i] ^ 1);
     for (i = 0; i < N; i++)
-        le[i] = sn[i] ? (VS[i] <= VC[i]) : (VC[i] < 0);
+        neg[i] = (VT[i] < 0);
     for (i = 0; i < N; i++)
-        ge[i] = sn[i] ? (VC[i] > 0x0000) : (VS[i] >= VC[i]);
-#elif (0)
+        cmp[i] = (diff[i] <= 0);
+    merge(le, sn, cmp, neg);
     for (i = 0; i < N; i++)
-        le[i] = sn[i] ? (VT[i] <= -VS[i]) : (VT[i] <= ~0x0000);
-    for (i = 0; i < N; i++)
-        ge[i] = sn[i] ? (~0x0000 >= VT[i]) : (VS[i] >= VT[i]);
-#else
-    for (i = 0; i < N; i++)
-        diff[i] = sn[i] | VS[i];
-    for (i = 0; i < N; i++)
-        ge[i] = (diff[i] >= VT[i]);
-
-    for (i = 0; i < N; i++)
-        sn[i] = (u16)(sn[i]) >> 15; /* ~0 to 1, 0 to 0 */
-
-    for (i = 0; i < N; i++)
-        diff[i] = VC[i] - VS[i];
-    for (i = 0; i < N; i++)
-        diff[i] = (diff[i] >= 0);
-    for (i = 0; i < N; i++)
-        le[i] = (VT[i] < 0);
-    merge(le, sn, diff, le);
-#endif
-
-    merge(cf_comp, sn, le, ge);
-    merge(VACC_L, cf_comp, VC, VS);
+        cmp[i] = (diff[i] >= 0);
+    merge(ge, sn, neg, cmp);
+    merge(cmp, sn, le, ge);
+    merge(VACC_L, cmp, VC, VS);
     vector_copy(VD, VACC_L);
 
     vector_copy(cf_clip, ge);
     vector_copy(cf_comp, le);
-    for (i = 0; i < N; i++)
-        cf_ne[i] = eq[i] ^ 1;
+    vector_copy(cf_ne, ne);
     vector_copy(cf_co, sn);
+    vector_copy(cf_vce, ce);
     return;
 }
 
@@ -347,29 +316,37 @@ INLINE static void do_mrg(pi16 VD, pi16 VS, pi16 VT)
 {
     merge(VACC_L, cf_comp, VS, VT);
     vector_copy(VD, VACC_L);
+
+ /* CTC2    $0, $vco # zeroing RSP flags VCF[0] */
+    vector_wipe(cf_ne);
+    vector_wipe(cf_co);
     return;
 }
+#else
+/* CTC2    $0, $vco # zeroing RSP flags VCF[0] */
+#define wipe_vco() { \
+    *(v16 *)cf_ne = _mm_setzero_si128(); \
+    *(v16 *)cf_co = _mm_setzero_si128(); }
+#endif
 
 VECTOR_OPERATION VLT(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
+    v16 pass;
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    do_lt(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+    pass = _mm_and_si128(*(v16 *)cf_ne, *(v16 *)cf_co);
+    pass = _mm_and_si128(vector_mask(&pass), _mm_cmpeq_epi16(vs, vt));
+    pass = _mm_or_si128(pass, _mm_cmplt_epi16(vs, vt)); /* or equal, uncommonly */
+    *(v16 *)cf_comp = vector_flags(pass);
+    *(v16 *)cf_clip = _mm_setzero_si128();
+    wipe_vco();
+    vs = vector_select(pass, vs, vt);
+    *(v16 *)VACC_L = vs;
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    do_lt(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -377,24 +354,17 @@ VECTOR_OPERATION VLT(v16 vs, v16 vt)
 
 VECTOR_OPERATION VEQ(v16 vs, v16 vt)
 {
+#ifdef ARCH_MIN_SSE2
+    vs = vector_flags(_mm_cmpeq_epi16(vs, vt));
+    *(v16 *)cf_comp = _mm_andnot_si128(*(v16 *)cf_ne, vs);
+    *(v16 *)cf_clip = _mm_setzero_si128();
+    wipe_vco();
+    *(v16 *)VACC_L = vt; /* the same as VS where they are equal */
+    return (vt);
+#else
     ALIGNED i16 VD[N];
-#ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    do_eq(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
-    return (vs);
-#else
+    do_eq(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -402,24 +372,17 @@ VECTOR_OPERATION VEQ(v16 vs, v16 vt)
 
 VECTOR_OPERATION VNE(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
-
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    do_ne(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+    vt = _mm_andnot_si128(_mm_cmpeq_epi16(vs, vt), _mm_set1_epi16(1));
+    *(v16 *)cf_comp = _mm_or_si128(*(v16 *)cf_ne, vt);
+    *(v16 *)cf_clip = _mm_setzero_si128();
+    wipe_vco();
+    *(v16 *)VACC_L = vs; /* the same as VT where they are equal */
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    do_ne(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -427,24 +390,22 @@ VECTOR_OPERATION VNE(v16 vs, v16 vt)
 
 VECTOR_OPERATION VGE(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
+    v16 pass;
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    do_ge(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+    pass = _mm_and_si128(*(v16 *)cf_ne, *(v16 *)cf_co);
+    pass = _mm_andnot_si128(vector_mask(&pass), _mm_cmpeq_epi16(vs, vt));
+    pass = _mm_or_si128(pass, _mm_cmpgt_epi16(vs, vt)); /* or equal, commonly */
+    *(v16 *)cf_comp = vector_flags(pass);
+    *(v16 *)cf_clip = _mm_setzero_si128();
+    wipe_vco();
+    vs = vector_select(pass, vs, vt);
+    *(v16 *)VACC_L = vs;
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    do_ge(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -452,24 +413,37 @@ VECTOR_OPERATION VGE(v16 vs, v16 vt)
 
 VECTOR_OPERATION VCL(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
+    const v16 zero = _mm_setzero_si128();
+    const v16 ne = vector_mask(cf_ne), sn = vector_mask(cf_co);
+    const v16 ce = vector_mask(cf_vce);
+    v16 le, ge, vc, small, equal;
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
+/* no carry out of VS + VT, and VS against VT or, if (sn), -VT */
+    small = _mm_cmpeq_epi16(_mm_adds_epu16(vs, vt), _mm_add_epi16(vs, vt));
+    vc    = _mm_sub_epi16(_mm_xor_si128(vt, sn), sn);
+    equal = _mm_cmpeq_epi16(vs, vc);
+    le = vector_select(ce, _mm_or_si128(equal, small),
+                           _mm_and_si128(equal, small));
+    ge = _mm_cmpeq_epi16(_mm_subs_epu16(vc, vs), zero);
 
-    VS = vs;
-    VT = vt;
-#endif
-    do_cl(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+/* Each of the two tests is done where it applies and VCH left it open. */
+    equal = _mm_andnot_si128(ne, sn);
+    le = vector_select(equal, le, vector_mask(cf_comp));
+    equal = _mm_or_si128(ne, sn);
+    ge = vector_select(equal, vector_mask(cf_clip), ge);
+
+    vs = vector_select(vector_select(sn, le, ge), vc, vs);
+    *(v16 *)VACC_L = vs;
+    *(v16 *)cf_clip = vector_flags(ge);
+    *(v16 *)cf_comp = vector_flags(le);
+    *(v16 *)cf_vce = zero;
+    wipe_vco();
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    do_cl(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -477,24 +451,35 @@ VECTOR_OPERATION VCL(v16 vs, v16 vt)
 
 VECTOR_OPERATION VCH(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
+    const v16 zero = _mm_setzero_si128(), one = _mm_set1_epi16(1);
+    const v16 sn = _mm_srai_epi16(_mm_xor_si128(vs, vt), 15);
+    const v16 negative = _mm_srai_epi16(vt, 15);
+    v16 le, ge, vc, diff, open;
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
+/* VS - VT, or VS + VT where the signs differ:  neither can overflow. */
+    vc   = _mm_sub_epi16(_mm_xor_si128(vt, sn), sn);
+    diff = _mm_sub_epi16(vs, vc);
+    le = _mm_cmpgt_epi16(diff, zero);
+    le = vector_select(sn, _mm_xor_si128(le, _mm_cmpeq_epi16(vt, vt)), negative);
+    ge = _mm_cmplt_epi16(diff, zero);
+    ge = vector_select(sn, negative, _mm_xor_si128(ge, _mm_cmpeq_epi16(vt, vt)));
 
-    VS = vs;
-    VT = vt;
-#endif
-    do_ch(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+    vs = vector_select(vector_select(sn, le, ge), vc, vs);
+    *(v16 *)VACC_L = vs;
+    *(v16 *)cf_clip = vector_flags(ge);
+    *(v16 *)cf_comp = vector_flags(le);
+    *(v16 *)cf_co = vector_flags(sn);
+
+    vt   = _mm_and_si128(sn, _mm_cmpeq_epi16(diff, sn)); /* VS + VT == -1 */
+    open = _mm_or_si128(vt, _mm_cmpeq_epi16(diff, zero));
+    *(v16 *)cf_vce = vector_flags(vt);
+    *(v16 *)cf_ne = _mm_andnot_si128(open, one);
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    do_ch(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -502,24 +487,29 @@ VECTOR_OPERATION VCH(v16 vs, v16 vt)
 
 VECTOR_OPERATION VCR(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
+    const v16 sn = _mm_srai_epi16(_mm_xor_si128(vs, vt), 15);
+    const v16 negative = _mm_srai_epi16(vt, 15);
+    const v16 ones = _mm_cmpeq_epi16(vs, vs);
+    const v16 vc = _mm_xor_si128(vt, sn); /* ~VT where the signs differ */
+    v16 le, ge;
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
+    le = _mm_cmpgt_epi16(vs, vc);
+    le = vector_select(sn, _mm_xor_si128(le, ones), negative);
+    ge = _mm_cmplt_epi16(vs, vt);
+    ge = vector_select(sn, negative, _mm_xor_si128(ge, ones));
 
-    VS = vs;
-    VT = vt;
-#endif
-    do_cr(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+    vs = vector_select(vector_select(sn, le, ge), vc, vs);
+    *(v16 *)VACC_L = vs;
+    *(v16 *)cf_clip = vector_flags(ge);
+    *(v16 *)cf_comp = vector_flags(le);
+    *(v16 *)cf_vce = _mm_setzero_si128();
+    wipe_vco();
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    do_cr(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -527,24 +517,15 @@ VECTOR_OPERATION VCR(v16 vs, v16 vt)
 
 VECTOR_OPERATION VMRG(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
-
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    do_mrg(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+    vs = vector_select(vector_mask(cf_comp), vs, vt);
+    *(v16 *)VACC_L = vs;
+    wipe_vco();
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    do_mrg(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif

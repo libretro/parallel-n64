@@ -15,59 +15,7 @@
 
 #include "add.h"
 
-#ifdef ARCH_MIN_SSE2
-static INLINE void SIGNED_CLAMP_ADD(pi16 VD, pi16 VS, pi16 VT)
-{
-    v16 dst, src, vco;
-    v16 max, min;
-
-    src = _mm_load_si128((v16 *)VS);
-    dst = _mm_load_si128((v16 *)VT);
-    vco = _mm_load_si128((v16 *)cf_co);
-
-/*
- * Due to premature clamping in between adds, sometimes we need to add the
- * LESSER of two integers, either VS or VT, to the carry-in flag matching the
- * current vector register slice, BEFORE finally adding the greater integer.
- */
-    max = _mm_max_epi16(dst, src);
-    min = _mm_min_epi16(dst, src);
-
-    min = _mm_adds_epi16(min, vco);
-    max = _mm_adds_epi16(max, min);
-    _mm_store_si128((v16 *)VD, max);
-    return;
-}
-static INLINE void SIGNED_CLAMP_SUB(pi16 VD, pi16 VS, pi16 VT)
-{
-    v16 dst, src, vco;
-    v16 dif, res, xmm;
-
-    src = _mm_load_si128((v16 *)VS);
-    dst = _mm_load_si128((v16 *)VT);
-    vco = _mm_load_si128((v16 *)cf_co);
-
-    res = _mm_subs_epi16(src, dst);
-
-/*
- * Due to premature clamps in-between subtracting two of the three operands,
- * we must be careful not to offset the result accidentally when subtracting
- * the corresponding VCO flag AFTER the saturation from doing (VS - VT).
- */
-    dif = _mm_add_epi16(res, vco);
-    dif = _mm_xor_si128(dif, res); /* Adding one suddenly inverts the sign? */
-    dif = _mm_and_si128(dif, dst); /* Sign change due to subtracting a neg. */
-    xmm = _mm_sub_epi16(src, dst);
-    src = _mm_andnot_si128(src, dif); /* VS must be >= 0x0000 for overflow. */
-    xmm = _mm_and_si128(xmm, src); /* VS + VT != INT16_MIN; VS + VT >= +32768 */
-    xmm = _mm_srli_epi16(xmm, 15); /* src = (INT16_MAX + 1 === INT16_MIN) ? */
-
-    xmm = _mm_andnot_si128(xmm, vco); /* If it's NOT overflow, keep flag. */
-    res = _mm_subs_epi16(res, xmm);
-    _mm_store_si128((v16 *)VD, res);
-    return;
-}
-#else
+#ifndef ARCH_MIN_SSE2
 static INLINE void SIGNED_CLAMP_ADD(pi16 VD, pi16 VS, pi16 VT)
 {
     i32 sum[N];
@@ -110,7 +58,6 @@ static INLINE void SIGNED_CLAMP_SUB(pi16 VD, pi16 VS, pi16 VT)
         VD[i] ^= 0x8000 & (hi[i] | lo[i]);
     return;
 }
-#endif
 
 INLINE static void clr_ci(pi16 VD, pi16 VS, pi16 VT)
 { /* clear CARRY and carry in to accumulators */
@@ -140,40 +87,25 @@ INLINE static void clr_bi(pi16 VD, pi16 VS, pi16 VT)
     return;
 }
 
-/*
- * -1:  VT *= -1, because VS < 0 // VT ^= -2 if even, or ^= -1, += 1
- *  0:  VT *=  0, because VS = 0 // VT ^= VT
- * +1:  VT *= +1, because VS > 0 // VT ^=  0
- *      VT ^= -1, "negate" -32768 as ~+32767 (corner case hack for N64 SP)
- */
 INLINE static void do_abs(pi16 VD, pi16 VS, pi16 VT)
-{
-    i16 neg[N], pos[N];
-    i16 nez[N], cch[N]; /* corner case hack -- abs(-32768) == +32767 */
-    ALIGNED i16 res[N];
+{ /* VT with the sign of VS; the accumulator does not saturate -(-32768) */
+    i16 res[N], neg[N], nez[N], max[N];
     register int i;
 
-    vector_copy(res, VT);
     for (i = 0; i < N; i++)
-        cch[i]  = (res[i] == -32768);
-
+        neg[i] = -(VS[i] < 0);
     for (i = 0; i < N; i++)
-        neg[i]  = (VS[i] <  0x0000);
+        nez[i] = -(VS[i] != 0);
     for (i = 0; i < N; i++)
-        pos[i]  = (VS[i] >  0x0000);
-    vector_wipe(nez);
-
+        max[i] = -(VT[i] == -32768);
     for (i = 0; i < N; i++)
-        nez[i] -= neg[i];
+        res[i] = (VT[i] ^ neg[i]) - neg[i];
     for (i = 0; i < N; i++)
-        nez[i] += pos[i];
-
+        res[i] &= nez[i];
     for (i = 0; i < N; i++)
-        res[i] *= nez[i];
+        VACC_L[i] = res[i];
     for (i = 0; i < N; i++)
-        res[i] -= cch[i];
-    vector_copy(VACC_L, res);
-    vector_copy(VD, VACC_L);
+        VD[i] = res[i] + (max[i] & neg[i]);
     return;
 }
 
@@ -210,27 +142,29 @@ INLINE static void set_bo(pi16 VD, pi16 VS, pi16 VT)
     vector_copy(VD, VACC_L);
     return;
 }
+#endif
 
 VECTOR_OPERATION VADD(v16 vs, v16 vt)
 {
+#ifdef ARCH_MIN_SSE2
+    const v16 vco = *(v16 *)cf_co;
+    v16 max, min;
+
+/*
+ * Due to premature clamping in between adds, sometimes we need to add the
+ * LESSER of two integers, either VS or VT, to the carry-in flag matching the
+ * current vector register slice, BEFORE finally adding the greater integer.
+ */
+    max = _mm_max_epi16(vs, vt);
+    min = _mm_adds_epi16(_mm_min_epi16(vs, vt), vco);
+    *(v16 *)VACC_L = _mm_add_epi16(_mm_add_epi16(vs, vt), vco);
+    *(v16 *)cf_ne = _mm_setzero_si128();
+    *(v16 *)cf_co = _mm_setzero_si128();
+    return _mm_adds_epi16(max, min);
+#else
     ALIGNED i16 VD[N];
-#ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    clr_ci(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
-    return (vs);
-#else
+    clr_ci(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -238,24 +172,23 @@ VECTOR_OPERATION VADD(v16 vs, v16 vt)
 
 VECTOR_OPERATION VSUB(v16 vs, v16 vt)
 {
+#ifdef ARCH_MIN_SSE2
+    const v16 vco = *(v16 *)cf_co;
+    v16 clamped;
+
+    clamped = _mm_adds_epi16(vt, vco);
+    vt      = _mm_add_epi16(vt, vco);
+    *(v16 *)VACC_L = _mm_sub_epi16(vs, vt);
+    *(v16 *)cf_ne = _mm_setzero_si128();
+    *(v16 *)cf_co = _mm_setzero_si128();
+
+/* where VT + borrow is +32768, subtract the 1 it lost to the clamp */
+    vt = _mm_cmpgt_epi16(clamped, vt);
+    return _mm_adds_epi16(_mm_subs_epi16(vs, clamped), vt);
+#else
     ALIGNED i16 VD[N];
-#ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    clr_bi(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
-    return (vs);
-#else
+    clr_bi(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -263,24 +196,17 @@ VECTOR_OPERATION VSUB(v16 vs, v16 vt)
 
 VECTOR_OPERATION VABS(v16 vs, v16 vt)
 {
+#ifdef ARCH_MIN_SSE2
+    const v16 zero = _mm_cmpeq_epi16(vs, _mm_setzero_si128());
+
+    vs = _mm_srai_epi16(vs, 15);
+    vt = _mm_xor_si128(vt, vs);
+    *(v16 *)VACC_L = _mm_andnot_si128(zero, _mm_sub_epi16(vt, vs));
+    return _mm_andnot_si128(zero, _mm_subs_epi16(vt, vs)); /* -(-32768) */
+#else
     ALIGNED i16 VD[N];
-#ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    do_abs(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
-    return (vs);
-#else
+    do_abs(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -288,24 +214,18 @@ VECTOR_OPERATION VABS(v16 vs, v16 vt)
 
 VECTOR_OPERATION VADDC(v16 vs, v16 vt)
 {
+#ifdef ARCH_MIN_SSE2
+    const v16 sum = _mm_add_epi16(vs, vt);
+
+    vt = _mm_cmpeq_epi16(_mm_adds_epu16(vs, vt), sum); /* no carry */
+    *(v16 *)cf_ne = _mm_setzero_si128();
+    *(v16 *)cf_co = _mm_andnot_si128(vt, _mm_set1_epi16(1));
+    *(v16 *)VACC_L = sum;
+    return (sum);
+#else
     ALIGNED i16 VD[N];
-#ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    set_co(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
-    return (vs);
-#else
+    set_co(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif
@@ -313,24 +233,21 @@ VECTOR_OPERATION VADDC(v16 vs, v16 vt)
 
 VECTOR_OPERATION VSUBC(v16 vs, v16 vt)
 {
-    ALIGNED i16 VD[N];
 #ifdef ARCH_MIN_SSE2
-    ALIGNED i16 VS[N], VT[N];
+    const v16 one = _mm_set1_epi16(1);
+    v16 below;
 
-    *(v16 *)VS = vs;
-    *(v16 *)VT = vt;
-#else
-    v16 VS, VT;
-
-    VS = vs;
-    VT = vt;
-#endif
-    set_bo(VD, VS, VT);
-#ifdef ARCH_MIN_SSE2
-    COMPILER_FENCE();
-    vs = *(v16 *)VD;
+    below = _mm_subs_epu16(vt, vs); /* zero where there is no borrow */
+    below = _mm_cmpeq_epi16(below, _mm_setzero_si128());
+    *(v16 *)cf_co = _mm_andnot_si128(below, one);
+    *(v16 *)cf_ne = _mm_andnot_si128(_mm_cmpeq_epi16(vs, vt), one);
+    vs = _mm_sub_epi16(vs, vt);
+    *(v16 *)VACC_L = vs;
     return (vs);
 #else
+    ALIGNED i16 VD[N];
+
+    set_bo(VD, vs, vt);
     vector_copy(V_result, VD);
     return;
 #endif

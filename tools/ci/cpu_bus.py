@@ -2,7 +2,7 @@
 """What the CPU finds on the other side of its bus: PI transfers to RDRAM at any
 address, the cartridge after a write to it, stores of less and more than a word
 to the RSP's memory and PIF RAM, and the RSP's status when it breaks, halts
-itself or waits, with nothing to interrupt the CPU.
+itself or waits, with nothing to interrupt the CPU, for it or for the semaphore.
 
 Run on every CPU core, with each RSP that runs microcode, against what a
 console does (n64-systemtest checks the same rules there).
@@ -196,6 +196,20 @@ def script(cases):
     s.halted()
     s.out("the status after an answer the RSP waited for", 3 | SIG0 | SIG1)
     s.load("what it did then", 78, DMEM)
+    # the CPU has the semaphore, and the RSP waits for it to let go
+    s.store(SP + 0x10, CLR_BROKE | CLR_SIGS)
+    s.store(SP + 0x1c, 0)
+    s.load("the semaphore when free", 0, SP + 0x1c)
+    s.run([addiu(2, 0, SET_SIG0), sp_mtc0(2, 4), sp_mfc0(3, 7), bne(3, 0, -2), 0, sp_mfc0(4, 7),
+           addiu(1, 0, 79), sw(1, 0, 0), sw(4, 4, 0), BREAK], halts=False)
+    s.wait(SP + 0x10, SIG0, SIG0)
+    s.load("DMEM while the RSP waits for the semaphore", 78, DMEM)
+    s.store(SP + 0x1c, 0)
+    s.halted()
+    s.out("the status once it had the semaphore", 3 | SIG0)
+    s.load("what it did then", 79, DMEM)
+    s.load("the semaphore the RSP read again", 1, DMEM + 4)
+    s.load("the semaphore it left taken", 1, SP + 0x1c)
     s.store(SP + 0x10, CLR_BROKE | CLR_SIGS)
 
     s.code += li(2, DONE)
@@ -224,11 +238,16 @@ def main():
             for rsp in a.rsp or RSPS:
                 if os.path.exists(ram):
                     os.remove(ram)
-                p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, "60",
-                                    "parallel-n64-gfxplugin=angrylion", "parallel-n64-rspplugin=" + rsp,
-                                    "parallel-n64-cpucore=" + cpu],
-                                   env=dict(os.environ, LRHOST_SYSTEM_DIR=tmp, LRHOST_RAMDUMP=ram),
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+                try:
+                    p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, "60",
+                                        "parallel-n64-gfxplugin=angrylion", "parallel-n64-rspplugin=" + rsp,
+                                        "parallel-n64-cpucore=" + cpu],
+                                       env=dict(os.environ, LRHOST_SYSTEM_DIR=tmp, LRHOST_RAMDUMP=ram),
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+                except subprocess.TimeoutExpired:
+                    print("%-26s %-10s does not come to an end" % (cpu, rsp))
+                    failed += 1
+                    continue
                 wrong = []
                 if p.returncode:
                     wrong.append("exit %d" % p.returncode)

@@ -25,10 +25,10 @@ VECTOR_EXTERN
     VMULF  (v16 vs, v16 vt);
 VECTOR_EXTERN
     VMULU  (v16 vs, v16 vt);
-/*
- *  VRNDP  (v16 vs, v16 vt); # was on Ultra64 RCP but removed
- *  VMULQ  (v16 vs, v16 vt); # was on Ultra64 RCP but removed
- */
+VECTOR_EXTERN
+    VRNDP  (v16 vs, v16 vt);
+VECTOR_EXTERN
+    VMULQ  (v16 vs, v16 vt);
 
 /*
  * double-precision multiplication of fractions
@@ -49,10 +49,10 @@ VECTOR_EXTERN
     VMACF  (v16 vs, v16 vt);
 VECTOR_EXTERN
     VMACU  (v16 vs, v16 vt);
-/*
- *  VRNDN  (v16 vs, v16 vt); # was on Ultra64 RCP but removed
- *  VMACQ  (v16 vs, v16 vt); # mentioned probably by mistake in RSP manual
- */
+VECTOR_EXTERN
+    VRNDN  (v16 vs, v16 vt);
+VECTOR_EXTERN
+    VMACQ  (v16 vs, v16 vt);
 
 /*
  * double-precision accumulative multiplication

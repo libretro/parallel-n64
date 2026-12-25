@@ -1518,6 +1518,19 @@ angrylion_rsp_accumulator_test$(EXE_EXT): $(ANGRYLION_ACC_DEPS)
 angrylion_rsp_accumulator_c_test$(EXE_EXT): $(ANGRYLION_ACC_DEPS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -UARCH_MIN_SSE2 -DF3D_NO_SSE2 -I$(VIDEODIR_ANGRYLION) -w $< $(CXD4DIR)/rsp.c $(ANGRYLION_ACC_OBJS) -o $@ -lm
 
+# The interpreter's other vector instructions, its vector loads and stores and
+# the scalar ones it got wrong, a lane or a byte at a time.
+CXD4_VECTOR_DEPS := tools/cxd4_vector_test.c $(wildcard $(CXD4DIR)/*.c $(CXD4DIR)/*.h $(CXD4DIR)/vu/*.c $(CXD4DIR)/vu/*.h)
+cxd4_vector_test$(EXE_EXT): $(CXD4_VECTOR_DEPS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(CXD4DIR) -w $< -o $@ -lm
+
+cxd4_vector_c_test$(EXE_EXT): $(CXD4_VECTOR_DEPS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UARCH_MIN_SSE2 -I$(CXD4DIR) -w $< -o $@ -lm
+
+check-cxd4-vector: cxd4_vector_test$(EXE_EXT) cxd4_vector_c_test$(EXE_EXT)
+	./cxd4_vector_test$(EXE_EXT)
+	./cxd4_vector_c_test$(EXE_EXT)
+
 # Rogue Squadron walker: the list's own SYNC_FULL is not forwarded.
 angrylion_rs_fullsync_test$(EXE_EXT): tools/angrylion_rs_fullsync_test.c $(ANGRYLION_WALKER_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(VIDEODIR_ANGRYLION) -w $< $(ANGRYLION_WALKER_OBJS) -o $@ -lm
@@ -3015,7 +3028,7 @@ CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done
 
-.PHONY: clean clean-tools tools check-angrylion check-core check-dynarec-block check-savestate-latch check-savestate-code check-cpu-fallback check-subsystem-save
+.PHONY: clean clean-tools tools check-angrylion check-core check-dynarec-block check-savestate-latch check-savestate-code check-cpu-fallback check-subsystem-save check-cxd4-vector
 -include $(OBJECTS:.o=.d)
 
 # A header named by an existing .d file but since deleted is not an error:

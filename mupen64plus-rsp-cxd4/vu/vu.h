@@ -119,6 +119,13 @@ VECTOR_EXTERN (*COP2_C2[8*7 + 8])(v16, v16);
 #define vector_xor(vd, vs) { \
     *(v16 *)&(vd) = _mm_xor_si128  (*(v16 *)&(vd), *(v16 *)&(vs)); }
 
+/* lane by lane:  @a where @mask is all ones, @b where it is zero */
+#define vector_select(mask, a, b) \
+    _mm_or_si128(_mm_and_si128(mask, a), _mm_andnot_si128(mask, b))
+/* between lanes of flags, which are 0 or 1, and masks */
+#define vector_flags(mask)  _mm_srli_epi16(mask, 15)
+#define vector_mask(flags)  _mm_sub_epi16(_mm_setzero_si128(), *(v16 *)(flags))
+
 /*
  * Every competent vector unit should have at least two vector comparison
  * operations:  EQ and LT/GT.  (MMX makes us say GT; SSE's LT is just a GT.)
@@ -275,7 +282,7 @@ extern void set_VCE(u8 vce);
 
 #define VMULF       mulf_v_msp
 #define VMULU       mulu_v_msp
-#define VMULI       rndp_v_msp
+#define VRNDP       rndp_v_msp
 #define VMULQ       mulq_v_msp
 
 #define VMUDL       mudl_v_msp
@@ -285,7 +292,7 @@ extern void set_VCE(u8 vce);
 
 #define VMACF       macf_v_msp
 #define VMACU       macu_v_msp
-#define VMACI       rndn_v_msp
+#define VRNDN       rndn_v_msp
 #define VMACQ       macq_v_msp
 
 #define VMADL       madl_v_msp

@@ -49,6 +49,8 @@ new_dynarec_disasm.txt
 /test_sp_dma_row
 /test_kigold_guest
 /test_pipeline_pending
+/cxd4_vector_test
+/cxd4_vector_c_test
 /test_combiner_journal
 /dynarec_long_block_test
 /dynarec_block_check.tmp/

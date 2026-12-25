@@ -1209,14 +1209,13 @@ VECTOR_OPERATION VMOV(v16 vs, v16 vt)
 {
     const int result = (inst_word & 0x000007FF) >>  6;
     const int source = (inst_word & 0x0000FFFF) >> 11;
-    const unsigned int element = (inst_word >> 21) & 0x7;
 
 #ifdef ARCH_MIN_SSE2
     *(v16 *)VACC_L = vt;
 #else
     vector_copy(VACC_L, vt);
 #endif
-    VR[result][source & 07] = VACC_L[element];
+    VR[result][source & 07] = VACC_L[source & 07];
 #ifdef ARCH_MIN_SSE2
     COMPILER_FENCE();
     vs = *(v16 *)VR[result];
