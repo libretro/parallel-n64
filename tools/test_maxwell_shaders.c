@@ -13,6 +13,10 @@
  *   test_maxwell_shaders --dump folder [combiners]
  *      writes each shader's machine code there, for a disassembler
  *
+ * Built as test_drako3d_shaders, each goes through uam2 instead, as on the
+ * Switch 2 (spv_drako3d.c): its bindings are held to the Switch's, and what
+ * uam2 makes of it to be a module. Nothing here runs that GPU's code.
+ *
  * C89. */
 #include <math.h>
 #include <stdio.h>
@@ -24,6 +28,9 @@
 #include "spv_parse.h"
 #include "../Deko3dContext/spv_maxwell.h"
 #include "../Deko3dContext/dk_renderer.h"
+#ifdef TEST_DRAKO3D
+#include "../Deko3dContext/spv_drako3d.h"
+#endif
 #include "../CombinerValues.h"
 #include "../mupen64plus-video-glide64/src/Glitch64/glitch64_vk_shaders.h"
 #include "RiceVkShaders.h"
@@ -407,6 +414,16 @@ static int compare_runs(const uint32_t *section, unsigned bytes, char *why, unsi
    return 1;
 }
 
+#ifdef TEST_DRAKO3D
+static uint32_t slot_of(const void *user, enum dk2_kind kind, uint32_t set, uint32_t binding)
+{
+   const mxw_bindings *b = (const mxw_bindings*)user;
+   (void)set;
+   return kind == DK2_PUSH ? b->mxw_push_ubo : kind == DK2_UNIFORM ? b->mxw_ubo[binding]
+      : kind == DK2_IMAGE ? b->mxw_image[binding] : binding;
+}
+#endif
+
 static void check(const uint32_t *words, unsigned count, const char *what)
 {
    mxw_shader sh;
@@ -427,6 +444,27 @@ static void check(const uint32_t *words, unsigned count, const char *what)
       refuse(words, count, NULL, what, why);
       return;
    }
+#ifdef TEST_DRAKO3D
+   {
+      dk2_shader two;
+      char why2[200];
+      if (!dk2_from_spirv(words, count, slot_of, &bind_, &two, why2, sizeof(why2)))
+      {
+         refuse(words, count, NULL, what, why2);
+         return;
+      }
+      /* (the Switch's say what is read, which may be less than is bound) */
+      if ((sh.mxw_textures & ~two.dk2_textures) || (sh.mxw_images & ~two.dk2_images)
+            || (two.dk2_code_size & (MXW_ALIGN - 1)) || !two.dk2_code_size)
+         refuse(words, count, NULL, what, "other bindings than the Switch's, or no code");
+      if (two.dk2_warp_scratch > most_scratch_)
+         most_scratch_ = two.dk2_warp_scratch;
+      if (two.dk2_code_size > most_code_)
+         most_code_ = two.dk2_code_size;
+      dk2_free(&two);
+      return;
+   }
+#endif
    ins_sum_ += sh.mxw_instructions;
    if (sh.mxw_instructions > most_ins_)
       most_ins_ = sh.mxw_instructions;
@@ -719,6 +757,11 @@ int main(int argc, char **argv)
       printf("maxwell shaders: %u of %u failed\n", failures_, checked_);
       return 1;
    }
+#ifdef TEST_DRAKO3D
+   printf("drako3d shaders: uam2 takes all %u; %u bytes of code at most, %u of scratch a warp\n",
+         checked_, (unsigned)most_code_, most_scratch_);
+   return 0;
+#endif
    printf("maxwell shaders: %u do what their SPIR-V does (within %g); %u instructions on average, %u at most, "
          "%u registers, %u bytes of code, %u of scratch a warp\n",
          checked_, worst_, ins_sum_ / checked_, most_ins_, most_gprs_, (unsigned)most_code_, most_scratch_);

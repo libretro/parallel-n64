@@ -1,7 +1,7 @@
 /* The vkr_* renderer on the frontend's deko3d device. C89.
  *
  * The shaders are the Vulkan backend's SPIR-V, made Maxwell machine code
- * by spv_maxwell.c: GLideN64, Glide64, Rice and glN64 draw the same here
+ * by spv_maxwell.c, or the Switch 2's by uam2 (spv_drako3d.c): GLideN64, Glide64, Rice and glN64 draw the same here
  * as they do there. deko3d has no pipelines, so a draw never waits for
  * one: a combiner's own shader is made on a worker thread, straight into
  * the GPU's code memory, while the generic one draws in its place, and
@@ -42,9 +42,19 @@
 #include <queues/mpsc_stack.h>
 #include <rdp_worker.h>
 
+#ifdef HAVE_DEKO3D_VULKAN
+/* beside Vulkan's: vkr_dispatch.c calls these */
+#define VKR_NAME(n) vkr_dk_##n
+#include "../D3DContext/vkr_names.h"
+#endif
+#include "../D3DContext/vkr_backend.h"
 #include "dk_library.h"
 #include "dk_renderer.h"
+#ifdef __SWITCH2__
+#include "spv_drako3d.h"
+#else
 #include "spv_maxwell.h"
+#endif
 #include "../D3DContext/dx_quads.h"
 
 /* ---- capacity: fixed at creation ---- */
@@ -206,6 +216,7 @@ typedef struct dkr_job
 
 struct vkr_readback
 {
+   uint8_t    backend;   /* first: vkr_dispatch.c reads it */
    DkMemBlock dkr_mem;
    uint32_t   dkr_bytes;
    uint32_t   dkr_serial;    /* the submission the copy is in */
@@ -221,6 +232,7 @@ typedef struct dkr_list
 
 struct vkr_renderer
 {
+   uint8_t backend;               /* first: vkr_dispatch.c reads it */
    const struct retro_hw_render_interface_deko3d *dk;
    DkDevice dev;
    DkQueue  queue;
@@ -231,7 +243,9 @@ struct vkr_renderer
    void *scratch;                 /* the translator's, this thread's */
    void *worker_scratch;          /* the worker's */
    spv_module spv, worker_spv;
+#ifndef __SWITCH2__
    mxw_bindings bindings;
+#endif
    DkMemBlock code;
    uint8_t *code_cpu;
    retro_atomic_int_t code_at;
@@ -1474,6 +1488,7 @@ static const uint8_t dkr_blend_factors[11] = {
    DkBlendFactor_Src1Color, DkBlendFactor_InvSrc1Color, DkBlendFactor_Src1Alpha, DkBlendFactor_InvSrc1Alpha
 };
 
+#ifndef __SWITCH2__
 /* deko3d (0.5.0 and before) gives the GPU the colour's destination factor
  * for the alpha as well (dkCmdBufBindBlendStates, gpu_3d_state.cpp). Where
  * they differ the register is written again: the 3D engine's
@@ -1486,6 +1501,7 @@ static void fix_alpha_factor(DkCmdBuf cmd, unsigned factor)
    words[1] = (factor & 0x1fu) | ((factor & 0x20u) ? 0xc000u : 0u);
    dkCmdBufReplayCmds(cmd, words, 2);
 }
+#endif
 
 static void set_blend(vkr_renderer *r, DkCmdBuf cmd, int on, int rgb, int alpha)
 {
@@ -1509,8 +1525,10 @@ static void set_blend(vkr_renderer *r, DkCmdBuf cmd, int on, int rgb, int alpha)
                (DkBlendFactor)dkr_blend_factors[r->blend_dst], (DkBlendFactor)dkr_blend_factors[r->blend_src_a],
                (DkBlendFactor)dkr_blend_factors[r->blend_dst_a]);
          dkCmdBufBindBlendStates(cmd, 0, &b, 1);
+#ifndef __SWITCH2__
          if (r->blend_dst_a != r->blend_dst)
             fix_alpha_factor(cmd, dkr_blend_factors[r->blend_dst_a]);
+#endif
       }
       r->set_blend = key;
    }
@@ -1621,32 +1639,68 @@ static void set_push(vkr_renderer *r, DkCmdBuf cmd, const vkr_push *p)
 
 /* ---- shaders ---- */
 
-/* The code goes where the GPU runs it from; NULL-free, 0 where it does not
- * translate or there is no more room */
-static int make_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkr_shader *out)
+/* The code goes where the GPU runs it from; 0 where there is no more room */
+static int place_shader(vkr_renderer *r, const void *control, const void *code, uint32_t size, uint32_t warp_scratch,
+      dkr_shader *out)
 {
-   mxw_shader m;
    DkShaderMaker sm;
    int at;
-   if (!words || mxw_from_spirv(scratch, words, count, &r->bindings, &m))
-      return 0;
-   if (r->queue && m.mxw_warp_scratch > r->warp_scratch)
+   if (r->queue && warp_scratch > r->warp_scratch)
       return 0; /* (a combiner's own never needs what the generic does not) */
-   at = retro_atomic_fetch_add_int(&r->code_at, (int)m.mxw_code_size);
-   if (at < 0 || (uint32_t)at + m.mxw_code_size > DKR_CODE_BYTES - DK_SHADER_CODE_UNUSABLE_SIZE)
+   at = retro_atomic_fetch_add_int(&r->code_at, (int)size);
+   if (at < 0 || (uint32_t)at + size > DKR_CODE_BYTES - DK_SHADER_CODE_UNUSABLE_SIZE)
    {
-      retro_atomic_fetch_sub_int(&r->code_at, (int)m.mxw_code_size);
+      retro_atomic_fetch_sub_int(&r->code_at, (int)size);
       return 0;
    }
-   memcpy(r->code_cpu + at, m.mxw_code, m.mxw_code_size);
+   memcpy(r->code_cpu + at, code, size);
    dkShaderMakerDefaults(&sm, r->code, (uint32_t)at);
-   sm.control = m.mxw_control;
+   sm.control = control;
    dkShaderInitialize(&out->dkr_dk, &sm);
+   if (!r->queue && warp_scratch > r->warp_scratch)
+      r->warp_scratch = warp_scratch;
+   return 1;
+}
+
+#ifdef __SWITCH2__
+/* SPIR-V's bindings as this renderer gives them: textures keep theirs */
+static uint32_t slot_of(const void *user, enum dk2_kind kind, uint32_t set, uint32_t binding)
+{
+   (void)user;
+   (void)set;
+   switch (kind)
+   {
+      case DK2_PUSH:    return DKR_UBO_PUSH;
+      case DK2_UNIFORM: return DKR_UBO_VALUES;
+      case DK2_IMAGE:   return binding == VKR_BIND_DEPTH_Z ? 0 : 1;
+      default: break;
+   }
+   return binding;
+}
+#endif
+
+/* 0 where it does not translate either */
+static int make_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkr_shader *out)
+{
+   int ok;
+#ifdef __SWITCH2__
+   dk2_shader m;
+   (void)scratch;
+   if (!words || !dk2_from_spirv(words, count, slot_of, NULL, &m, NULL, 0))
+      return 0;
+   ok = place_shader(r, m.dk2_control, m.dk2_code, m.dk2_code_size, m.dk2_warp_scratch, out);
+   out->dkr_textures = m.dk2_textures;
+   out->dkr_images   = m.dk2_images;
+   dk2_free(&m);
+#else
+   mxw_shader m;
+   if (!words || mxw_from_spirv(scratch, words, count, &r->bindings, &m))
+      return 0;
+   ok = place_shader(r, m.mxw_control, m.mxw_code, m.mxw_code_size, m.mxw_warp_scratch, out);
    out->dkr_textures = m.mxw_textures;
    out->dkr_images   = m.mxw_images;
-   if (!r->queue && m.mxw_warp_scratch > r->warp_scratch)
-      r->warp_scratch = m.mxw_warp_scratch;
-   return 1;
+#endif
+   return ok;
 }
 
 static int attribute(dkr_layout *l, unsigned location, uint32_t vk_format, unsigned offset)
@@ -2457,6 +2511,7 @@ vkr_readback *vkr_readback_new(vkr_renderer *r, size_t bytes)
    DkMemBlockMaker m;
    if (!rb)
       return NULL;
+   rb->backend = VKR_BACKEND_DEKO3D;
    rb->dkr_bytes = (uint32_t)((bytes ? bytes : 1) + DK_MEMBLOCK_ALIGNMENT - 1) & ~(uint32_t)(DK_MEMBLOCK_ALIGNMENT - 1);
    dkMemBlockMakerDefaults(&m, r->dev, rb->dkr_bytes);
    m.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
@@ -2871,6 +2926,7 @@ vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *d
    r = (vkr_renderer*)calloc(1, sizeof(*r));
    if (!r)
       return NULL;
+   r->backend = VKR_BACKEND_DEKO3D;
    r->dk  = dk;
    r->dev = dk->device;
    r->cfg = *cfg;
@@ -2895,11 +2951,17 @@ vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *d
    r->caps.storage_images    = 1;
    r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
 
+#ifndef __SWITCH2__
    memset(&r->bindings, MXW_NONE, sizeof(r->bindings));
    r->bindings.mxw_ubo[VKR_BIND_VALUES]     = DKR_UBO_VALUES;
    r->bindings.mxw_push_ubo                 = DKR_UBO_PUSH;
    r->bindings.mxw_image[VKR_BIND_DEPTH_Z]  = 0;
    r->bindings.mxw_image[VKR_BIND_DEPTH_DZ] = 1;
+   r->scratch        = malloc(mxw_scratch_size());
+   r->worker_scratch = malloc(mxw_scratch_size());
+   if (!r->scratch || !r->worker_scratch)
+      goto fail;
+#endif
 
    r->images     = (dkr_image*)calloc(DKR_MAX_IMAGES, sizeof(dkr_image));
    r->image_free = (uint32_t*)malloc(DKR_MAX_IMAGES * sizeof(uint32_t));
@@ -2911,10 +2973,8 @@ vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *d
    r->retired    = (dkr_retired*)malloc(DKR_MAX_RETIRED * sizeof(dkr_retired));
    r->jobs       = (dkr_job*)calloc(DKR_MAX_JOBS, sizeof(dkr_job));
    r->programs   = (vkr_program*)calloc(DKR_MAX_PROGRAMS, sizeof(vkr_program));
-   r->scratch        = malloc(mxw_scratch_size());
-   r->worker_scratch = malloc(mxw_scratch_size());
    if (!r->images || !r->image_free || !r->fbos || !r->fbo_free || !r->stock || !r->extents || !r->desc_free
-         || !r->retired || !r->jobs || !r->programs || !r->scratch || !r->worker_scratch)
+         || !r->retired || !r->jobs || !r->programs)
       goto fail;
    for (i = DKR_MAX_IMAGES - 1; i > 0; i--)
       r->image_free[r->n_image_free++] = i;

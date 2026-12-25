@@ -12,8 +12,8 @@
 #include <rdp_worker.h>
 
 #include "vk_device.h"
-#ifdef HAVE_VKR_D3D
-/* beside the D3D backends: vkr_dispatch.c calls these */
+#if defined(HAVE_VKR_D3D) || defined(HAVE_DEKO3D_VULKAN)
+/* beside the D3D backends or deko3d's: vkr_dispatch.c calls these */
 #define VKR_NAME(n) vkr_vk_##n
 #include "../D3DContext/vkr_names.h"
 #endif

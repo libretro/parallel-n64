@@ -42,8 +42,8 @@ void gliden64_d3d12_set_interface(const struct retro_hw_render_interface_d3d12 *
 struct retro_hw_render_interface_d3d9;
 void gliden64_d3d9_set_interface(const struct retro_hw_render_interface_d3d9 *d3d);
 
-/* Or its deko3d device, in a build that draws with that (HAVE_DEKO3D) and so
- * with neither Vulkan nor Direct3D */
+/* Or its deko3d device, in a build that draws with that (HAVE_DEKO3D), and
+ * with Vulkan too only where it says so (HAVE_DEKO3D_VULKAN) */
 struct retro_hw_render_interface_deko3d;
 void gliden64_deko3d_set_interface(const struct retro_hw_render_interface_deko3d *dk);
 /* and whether the frontend has the deko3d library to draw with */

@@ -493,7 +493,8 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/convert.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/RSP_LoadMatrix.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_spirv.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c
-ifneq ($(HAVE_DEKO3D),1)
+# (HAVE_DEKO3D_VULKAN: both that and deko3d's)
+ifneq ($(HAVE_DEKO3D)$(HAVE_DEKO3D_VULKAN),1)
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_renderer.c
 endif
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_device.c
@@ -519,9 +520,20 @@ INCFLAGS      += -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext
 endif
 # Or, in the Vulkan renderer's place, on the frontend's deko3d device (the
 # Switch): its SPIR-V as Maxwell machine code. The frontend links deko3d.
+# On the Switch 2 it is drako3d, uam2's runtime library makes the machine
+# code, and HAVE_DEKO3D_VULKAN=1 keeps the Vulkan renderer beside it.
 ifeq ($(HAVE_DEKO3D),1)
+ifeq ($(platform),libounce)
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_drako3d.c
+else
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_maxwell.c
+endif
+ifeq ($(HAVE_DEKO3D_VULKAN),1)
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/vkr_dispatch.c
+CFLAGS        += -DHAVE_DEKO3D_VULKAN
+CXXFLAGS      += -DHAVE_DEKO3D_VULKAN
+endif
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/dk_renderer.c
 CFLAGS        += -DHAVE_DEKO3D
 CXXFLAGS      += -DHAVE_DEKO3D

@@ -149,6 +149,15 @@ ifeq ($(platform), libounce)
    LIBS += -lnx
    LIBS += -lEGL -lGLESv2
 
+   # The renderer for the frontend's deko3d driver too, drako3d here, where
+   # the SDK has its header and uam2's runtime library, which makes the
+   # shaders (github.com/ouncebrew/uam2)
+   HAVE_DEKO3D ?= $(if $(and $(wildcard $(LIBNX)/include/drako3d.h),$(wildcard $(DEVKITPRO)/portlibs/switch2/lib/libuam2rt.a)),1,0)
+   ifeq ($(HAVE_DEKO3D),1)
+      HAVE_DEKO3D_VULKAN ?= 1
+      LIBS += -L$(DEVKITPRO)/portlibs/switch2/lib -luam2rt -lstdc++
+   endif
+
 # Switch (libnx): a static core, linked into the frontend's Makefile.libnx.
 # HAVE_DEKO3D=1 has the renderer for the frontend's deko3d driver, whose
 # library the frontend links; in a frontend without either it is OpenGL.
@@ -2814,6 +2823,17 @@ MAXWELL_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $
 test_maxwell_shaders$(EXE_EXT): tools/test_maxwell_shaders.c tools/spv_run.h tools/maxwell_run.h $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext \
 		-Itools/deko3d $(COMMAND_RING_TEST_INC) -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
+
+# And through uam2, as on the Switch 2 (spv_drako3d.c). UAM2=<a checkout of
+# github.com/ouncebrew/uam2>, UAM2RT=<where libuam2rt is, built for this
+# machine with -Druntime=true>
+test_drako3d_shaders$(EXE_EXT): tools/test_maxwell_shaders.c tools/spv_run.h tools/maxwell_run.h $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC) \
+		$(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_drako3d.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -DTEST_DRAKO3D -DHAVE_THREADS -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext \
+		-I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext \
+		-Itools/deko3d $(COMMAND_RING_TEST_INC) -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include -I$(UAM2)/include \
+		$< $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_drako3d.c \
+		$(LIBRETRO_COMM_DIR)/rthreads/rthreads.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -L$(UAM2RT) -Wl,-rpath,$(UAM2RT) -luam2rt -lpthread -lm
 
 # parallel-RDP's compute shaders as D3D12 DXIL (spvg_dxil.c), each through
 # the checker DX_CHECK_DXIL names

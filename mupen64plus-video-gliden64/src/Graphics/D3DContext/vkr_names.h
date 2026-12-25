@@ -1,7 +1,8 @@
 /* Included by a renderer backend, with VKR_NAME(n) defined, before
  * vk_renderer.h: its vkr_* functions get its own names, which vkr_dispatch.c
- * calls. Only in builds with more than one backend (HAVE_VKR_D3D). No
- * include guard: each backend includes it once. C89. */
+ * calls. Only in builds with more than one backend (HAVE_VKR_D3D,
+ * HAVE_DEKO3D_VULKAN). No include guard: each backend includes it once.
+ * C89. */
 
 #define vkr_destroy VKR_NAME(destroy)
 #define vkr_destroy_taking_cache VKR_NAME(destroy_taking_cache)

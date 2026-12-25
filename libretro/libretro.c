@@ -139,9 +139,14 @@ static bool vkr_on_d3d9 = false;
 #endif
 
 #if defined(HAVE_GLIDEN64) && defined(HAVE_DEKO3D)
-/* or, on the Switch, on its deko3d device, the only one this build has a
- * renderer of that kind for */
+/* or, on the Switch, on its deko3d device, the only one the build has a
+ * renderer of that kind for there; the Switch 2's has Vulkan's as well */
 #include <libretro_deko3d.h>
+#ifndef HAVE_DEKO3D_VULKAN
+#define HAVE_DEKO3D_ALONE
+#endif
+/* and whether it is on that */
+static bool vkr_on_deko3d = false;
 #endif
 
 #if defined(HAVE_PARALLEL)
@@ -1840,7 +1845,7 @@ static void context_reset(void)
    gfx_unpark();
 #if defined(HAVE_GLIDEN64)
 #ifdef HAVE_DEKO3D
-   if (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan)
+   if (vkr_on_deko3d && (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan))
    {
       const struct retro_hw_render_interface_deko3d *dk = NULL;
       if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &dk) && dk
@@ -2167,12 +2172,12 @@ static bool retro_init_vkr_d3d9(void)
 #endif
 
 #ifdef HAVE_DEKO3D
-/* The context that renderer draws with where it is built for deko3d: that
- * one, where the frontend's driver is it. Its rows are GL's, the bottom one
- * first (dk_renderer.h). */
-static bool retro_init_gliden64_vulkan(void)
+/* The context that renderer draws with on deko3d, where the frontend's
+ * driver is that. Its rows are GL's, the bottom one first (dk_renderer.h). */
+static bool retro_init_vkr_deko3d(void)
 {
    gliden64_deko3d_set_interface(NULL);
+   hw_render.bottom_left_origin = false;
    if (!gliden64_deko3d_have_library() || frontend_video_context() != RETRO_HW_CONTEXT_DEKO3D)
       return false;
    hw_render.context_type       = RETRO_HW_CONTEXT_DEKO3D;
@@ -2186,12 +2191,26 @@ static bool retro_init_gliden64_vulkan(void)
    hw_render.bottom_left_origin = false;
    return false;
 }
+#endif
+
+#ifdef HAVE_DEKO3D_ALONE
+static bool retro_init_gliden64_vulkan(void)
+{
+   vkr_on_deko3d = retro_init_vkr_deko3d();
+   return vkr_on_deko3d;
+}
 #else
 /* The context GLideN64's renderer draws with, which Glide64, Rice and glN64
- * share: Vulkan, or D3D9, D3D11 or D3D12 where the frontend's driver is that */
+ * share: Vulkan, or D3D9, D3D11, D3D12 or deko3d where the frontend's driver
+ * is that */
 static bool retro_init_gliden64_vulkan(void)
 {
    struct retro_hw_render_context_negotiation_interface support;
+#ifdef HAVE_DEKO3D
+   vkr_on_deko3d = retro_init_vkr_deko3d();
+   if (vkr_on_deko3d)
+      return true;
+#endif
 #ifdef HAVE_VKR_D3D
    vkr_on_d3d12 = vkr_on_d3d9 = false;
    vkr_on_d3d11 = retro_init_vkr_d3d11();

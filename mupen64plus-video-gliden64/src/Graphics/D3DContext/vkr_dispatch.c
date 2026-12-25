@@ -1,10 +1,11 @@
-/* The vkr_* renderer with more than one backend behind it (HAVE_VKR_D3D):
+/* The vkr_* renderer with more than one backend behind it (HAVE_VKR_D3D, or
+ * HAVE_DEKO3D_VULKAN):
  * each call goes to the backend that made the renderer, by a switch on the
  * byte its renderer and its readbacks start with: a direct call each, no
  * table. Builds with Vulkan alone have no dispatch, its functions being
  * vkr_* themselves. C89. */
 
-#ifdef HAVE_VKR_D3D
+#if defined(HAVE_VKR_D3D) || defined(HAVE_DEKO3D_VULKAN)
 
 #include <stddef.h>
 #include <stdint.h>
@@ -17,6 +18,29 @@
 #define VKR_BACKEND_OF(first) ((first) ? *(const uint8_t*)(first) : VKR_BACKEND_VULKAN)
 
 /* each backend's own functions */
+#ifdef HAVE_DEKO3D_VULKAN
+#define VKR_DECLARE_FN(name, ret, params, args, first) \
+   ret vkr_vk_##name params; ret vkr_dk_##name params;
+#define VKR_DECLARE_PROC(name, params, args, first) \
+   void vkr_vk_##name params; void vkr_dk_##name params;
+VKR_API(VKR_DECLARE_FN, VKR_DECLARE_PROC)
+
+#define VKR_DISPATCH_FN(name, ret, params, args, first) \
+   ret vkr_##name params \
+   { \
+      if (VKR_BACKEND_OF(first) == VKR_BACKEND_DEKO3D) \
+         return vkr_dk_##name args; \
+      return vkr_vk_##name args; \
+   }
+#define VKR_DISPATCH_PROC(name, params, args, first) \
+   void vkr_##name params \
+   { \
+      if (VKR_BACKEND_OF(first) == VKR_BACKEND_DEKO3D) \
+         vkr_dk_##name args; \
+      else \
+         vkr_vk_##name args; \
+   }
+#else
 #ifdef HAVE_VKR_D3D12
 #define VKR_DECLARE_FN(name, ret, params, args, first) \
    ret vkr_vk_##name params; ret vkr_d3d9_##name params; ret vkr_d3d11_##name params; ret vkr_d3d12_##name params;
@@ -58,6 +82,7 @@ VKR_API(VKR_DECLARE_FN, VKR_DECLARE_PROC)
       } \
       vkr_vk_##name args; \
    }
+#endif
 VKR_API(VKR_DISPATCH_FN, VKR_DISPATCH_PROC)
 
 #endif
