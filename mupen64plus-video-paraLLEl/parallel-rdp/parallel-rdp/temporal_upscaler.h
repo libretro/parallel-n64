@@ -84,6 +84,10 @@ typedef struct rdp_upscaler_triangle
 #define RDP_UPSCALER_NEAR_CUT       (1 << 10)
 /* and it is the second of the two that made of the one before it */
 #define RDP_UPSCALER_SECOND_HALF    (1 << 11)
+/* Of a draw of the motion vector pass: where who wrote each pixel is
+ * known, some of what is behind it may be seen through it, whether or not
+ * it is a pixel's writer */
+#define RDP_UPSCALER_BLENDED        (1 << 12)
 
 /* The framebuffer the VI showed */
 typedef struct rdp_upscaler_framebuffer
@@ -187,6 +191,9 @@ void rdp_upscaler_triangle(rdp_upscaler_t *u, rdp_upscaler_triangle_t *tri,
  * alpha, a pixel that failed a test) then leaves that pixel's motion and
  * depth to the one that did. */
 void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer);
+/* The rectangle just given is blended over what is behind it, which may be
+ * seen through it; @flat: it has no picture of its own. */
+void rdp_upscaler_set_blended(rdp_upscaler_t *u, bool flat);
 /* Corners in 10.2 fixed point, as the command has them; @signature as
  * rdp_upscaler_rectangle_corners has it */
 void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,

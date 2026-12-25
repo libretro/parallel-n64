@@ -27,7 +27,9 @@ cut     the moving one, and over it a rectangle of the whole frame that alpha
         their alpha once had the sprite's motion and depth.)
 
 veil    the still one, and over the rectangle the same one again, white and
-        translucent. The mask must say how much is seen there of the one
+        translucent. Where both stand still one motion is right for both,
+        and there must be no mask; where the veil slides down over the
+        rectangle the mask must say how much is seen there of the one
         that is less of it, twice over: at an alpha of a quarter, a half;
         where nothing is seen of the veil, nothing; and where the veil is
         all but solid, what it lets through. (It was all of a sprite's box,
@@ -86,7 +88,7 @@ MODELVIEW_XY_FRACTION = hle.MTX + 64 + 32 + 24
 STEP = 8
 
 
-def display_list(cut_out=False, veil=None):
+def display_list(cut_out=False, veil=None, slides=False):
     c = []
     cmd = lambda w0, w1=0: c.extend([w0 & 0xffffffff, w1 & 0xffffffff])
     cmd(0xFF000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB)                    # SETCIMG RGBA16
@@ -117,6 +119,9 @@ def display_list(cut_out=False, veil=None):
         cmd(0xE7000000)
         cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x00504240)                   # over what is there, no depth
         cmd(0xFA000000, 0xFFFFFF00 | veil)                                   # PRIMITIVE, white
+        if slides:
+            cmd(0x01020040, hle.MTX + 128)                                   # its own modelview, load
+            cmd(0x04300040, hle.VTX)
         cmd(0xBF000000, (0 << 16) | (10 << 8) | 20)
         cmd(0xBF000000, (0 << 16) | (20 << 8) | 30)
     cmd(0xE9000000)                                                          # FULLSYNC
@@ -128,8 +133,8 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving, vi=None, cut_out=False, veil=None):
-    areas = {hle.DL: display_list(cut_out, veil)}
+def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False):
+    areas = {hle.DL: display_list(cut_out, veil, slides)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
         near, far = 10.0, 1000.0
@@ -148,7 +153,10 @@ def cartridge(path, moving, vi=None, cut_out=False, veil=None):
         areas[hle.VTX] = b"".join(vertex(x, y, 0) for (x, y) in ((-96, -50), (-16, -50), (-16, 53), (-96, 53)))
         areas[hle.MTX] = (hle.matrix([[1 / 128.0, 0, 0, 0], [0, 1 / 128.0, 0, 0], [0, 0, 0.5, 0], [0, 0, 0, 1]]) +
                           hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0.2, 0.6, 0, 1]]))
-        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas, vi=vi)
+        # (a unit a frame down, from 40 above to where it still covers the middle)
+        areas[hle.MTX] += hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0.2, -39.4, 0, 1]])
+        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas, vi=vi,
+                      step=(MODELVIEW_XY + 64, 1) if slides else None)
 
 
 WINE = []
@@ -203,10 +211,10 @@ def frame(dump, n):
         return w, h, f.read()
 
 
-def veiled(dump, alpha):
-    """the mask inside the rectangle is of the veil's @alpha, and none outside"""
+def veiled(dump, alpha, slides):
+    """the mask inside the rectangle is of the veil's @alpha where that slides, and none outside"""
     share = alpha / 255.0
-    seen = min(1.0, 2.0 * min(share, 1.0 - share)) * 255.0
+    seen = min(1.0, 2.0 * min(share, 1.0 - share)) * 255.0 if slides else 0.0
     want = tuple(round(c + (255 - c) * share) for c in QUAD)
     for n in range(FIRST, LAST + 1):
         w, _, px = frame(dump, n)
@@ -320,22 +328,27 @@ def main():
             dump, log = run(host, core, cut, tmp, "640,480", fb)
             failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
             for alpha in (0x00, 0x40, 0xF0):
-                veil = os.path.join(tmp, "veil%02x.z64" % alpha)
-                cartridge(veil, False, veil=alpha)
-                dump, log = run(host, core, veil, tmp, "640,480", fb)
-                failures += report("%s: under a veil of %d" % (mode, alpha), veiled(dump, alpha))
+                for slides in (False, True):
+                    veil = os.path.join(tmp, "veil%02x%d.z64" % (alpha, slides))
+                    cartridge(veil, False, veil=alpha, slides=slides)
+                    dump, log = run(host, core, veil, tmp, "640,480", fb)
+                    failures += report("%s: under a %s veil of %d" % (mode, "sliding" if slides else "still", alpha),
+                                       veiled(dump, alpha, slides))
 
         if a.d3d12:
             pass
         elif have_validation():
-            for fb, options in ((False, []), (True, []), (True, multisampled)):
-                dump, log, found = run(host, core, moving, tmp, "640,480", fb, validate=True, options=options)
+            # (and with what may be seen through, whose passes come after)
+            veil = os.path.join(tmp, "veil.z64")
+            cartridge(veil, False, veil=0x40, slides=True)
+            for rom, what, fb, options in ((moving, "", False, []), (moving, "", True, []),
+                                           (moving, ", multisampling", True, multisampled), (veil, ", veiled", True, [])):
+                dump, log, found = run(host, core, rom, tmp, "640,480", fb, validate=True, options=options)
                 frames = upscaler_check.read_log(log)
                 error = "".join(" %s:%d" % kv for kv in sorted(found.items())).strip() or None
                 if not error and not frames.get(LAST):
                     error = "no inputs under the layer"
-                failures += report("frame buffer emulation %s%s: validation" % ("on" if fb else "off",
-                                   ", multisampling" if options else ""), error)
+                failures += report("frame buffer emulation %s%s: validation" % ("on" if fb else "off", what), error)
         else:
             print("validation skipped: the Khronos validation layer is not installed")
 

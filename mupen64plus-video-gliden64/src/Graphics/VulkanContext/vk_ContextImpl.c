@@ -1412,6 +1412,8 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 		gliden64_upscaler_rect(dst, _params->verticesCount, &view, upscaler_signature(), upscaler_textured(),
 			!_params->texrect || !upscaler_shows_buffer());
 		/* (a logo's glow, a score's soft edge: what is behind is seen through) */
+		if (state & 4)
+			gliden64_upscaler_rect_blended(!upscaler_textured());
 		upscaler_writer(state, (state & 4) != 0, false);
 	}
 	if (dst != ring)

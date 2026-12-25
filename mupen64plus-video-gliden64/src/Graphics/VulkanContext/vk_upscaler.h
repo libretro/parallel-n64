@@ -62,12 +62,15 @@ void gliden64_upscaler_triangles(const struct SPVertex *vertices, unsigned num_v
 void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
       const gliden64_upscaler_view *view, uint64_t signature, bool textured, bool jittered);
 
-/* The framebuffer the frame presented next shows: the color image at
- * @address, of @width x @height native pixels, drawn at @scale; its
- * pixel (x, y) is the window's (x * map[0] + map[2], y * map[1] + map[3]). */
+/* The rectangle just given is blended over what is behind it; @flat: it has
+ * no picture (rdp_upscaler_set_blended). */
+void gliden64_upscaler_rect_blended(bool flat);
 /* The name of what was just given, for the renderer to keep on the pixels it
  * writes (vkr_writer). @cut_out: it may not write all of its outline. */
 unsigned gliden64_upscaler_name(bool cut_out);
+/* The framebuffer the frame presented next shows: the color image at
+ * @address, of @width x @height native pixels, drawn at @scale; its
+ * pixel (x, y) is the window's (x * map[0] + map[2], y * map[1] + map[3]). */
 void gliden64_upscaler_shown(uint32_t address, uint32_t stride, int size_log2,
       unsigned width, unsigned height, float scale, const float *map, unsigned texture);
 /* At present: fills @frame for vkr_present_upscaled. False when the frame

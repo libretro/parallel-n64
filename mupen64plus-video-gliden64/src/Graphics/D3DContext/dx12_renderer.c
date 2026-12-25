@@ -316,7 +316,9 @@ typedef struct d12_push
 
 /* the motion pass's shaders and pipeline states: by the primitives'
  * outlines; by those that are solid; and by who wrote each pixel */
-enum { D12_MOTION_OUTLINES = 0, D12_MOTION_SOLID, D12_MOTION_WRITER, D12_MOTION_COUNT };
+enum { D12_MOTION_OUTLINES = 0, D12_MOTION_SOLID, D12_MOTION_WRITER,
+   /* of what may be seen through: its motion, and the mask alone, the largest kept */
+   D12_MOTION_OVER, D12_MOTION_SEEN, D12_MOTION_COUNT };
 
 struct vkr_renderer
 {
@@ -3549,7 +3551,8 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
    static const DXGI_FORMAT plane = DXGI_FORMAT_R32G32B32_FLOAT;
    static const int shaders[D12_MOTION_COUNT][2] = {
       { DXQ_MOTION_VS, DXQ_MOTION_FS }, { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS },
-      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS }
+      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS }, { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS },
+      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_SEEN_FS }
    };
    d12_code *vs = &r->upscaler_vs[kind], *fs = &r->upscaler_fs[kind];
    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
@@ -3572,9 +3575,9 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
       input_element(&e[2 + k], 2 + k, plane, (unsigned)(offsetof(rdp_upscaler_vertex_t, plane) + k * 3 * sizeof(float)));
    input_element(&e[8], 8, DXGI_FORMAT_R32G32_FLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
    /* (by its number: a layout's names are pointers) */
-   shape = elements;
+   shape = elements | (uint64_t)kind << 8;
 
-   for (i = 0; i < 4; i++)
+   for (i = 0; i < (kind == D12_MOTION_SEEN ? 1u : 4u); i++)
    {
       memset(&d, 0, sizeof(d));
       d.pRootSignature = r->root;
@@ -3584,7 +3587,7 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
       d.PS.BytecodeLength = fs->size;
       d.BlendState.IndependentBlendEnable = TRUE;
       d.BlendState.RenderTarget[0].RenderTargetWriteMask = 0xf;
-      d.BlendState.RenderTarget[1].RenderTargetWriteMask = 0xf;
+      d.BlendState.RenderTarget[1].RenderTargetWriteMask = kind == D12_MOTION_OVER ? 0 : 0xf;
       d.BlendState.RenderTarget[0].LogicOp = D3D12_LOGIC_OP_NOOP;
       d.BlendState.RenderTarget[1].LogicOp = D3D12_LOGIC_OP_NOOP;
       d.SampleMask = 0xffffffffu;
@@ -3604,6 +3607,18 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
       d.RTVFormats[1] = dxgi_format(VKR_FMT_R8, 2);
       d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
       d.SampleDesc.Count = 1;
+      if (kind == D12_MOTION_SEEN)
+      {
+         D3D12_RENDER_TARGET_BLEND_DESC *most = &d.BlendState.RenderTarget[0];
+         most->BlendEnable = TRUE;
+         most->SrcBlend = most->SrcBlendAlpha = D3D12_BLEND_ONE;
+         most->DestBlend = most->DestBlendAlpha = D3D12_BLEND_ONE;
+         most->BlendOp = most->BlendOpAlpha = D3D12_BLEND_OP_MAX;
+         d.NumRenderTargets = 1;
+         d.RTVFormats[0] = d.RTVFormats[1];
+         d.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+         d.DSVFormat = DXGI_FORMAT_UNKNOWN;
+      }
       /* (no client's key names one: a state's top bits are its program's) */
       r->upscaler_pso[kind][i] = described_pipeline(r, &d, vs, fs, ~(uint64_t)i, shape);
       if (!r->upscaler_pso[kind][i])
@@ -3624,7 +3639,8 @@ int vkr_upscaler_init(vkr_renderer *r)
       return 1;
    r->upscaler_ready = upscaler_pipelines(r, D12_MOTION_OUTLINES);
    r->writers_ready = r->upscaler_ready && r->cfg.writers && upscaler_pipelines(r, D12_MOTION_SOLID)
-      && upscaler_pipelines(r, D12_MOTION_WRITER);
+      && upscaler_pipelines(r, D12_MOTION_WRITER) && upscaler_pipelines(r, D12_MOTION_OVER)
+      && upscaler_pipelines(r, D12_MOTION_SEEN);
    if (r->writers_ready)
       prewarm_writers(r);
    return r->upscaler_ready;
@@ -3665,8 +3681,11 @@ typedef struct d12_motion_draws
 {
    int      kind;               /* D12_MOTION_*: its pipeline states */
    uint32_t push_at;
-   /* of the translucent draws: left out, or the only ones; and said to be so */
-   int      skip_translucent, only_translucent, tell_translucent;
+   /* the draws of these flags only, and of none of those */
+   unsigned with, without;
+   /* over what no draw wrote, a translucent one leaves the depth be */
+   int      no_depth;
+   int      tell_translucent;   /* said to be so */
 } d12_motion_draws;
 
 static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d12_motion_draws *how)
@@ -3676,12 +3695,10 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d1
    for (i = 0; i < u->num_draws; i++)
    {
       const rdp_upscaler_draw_t *d = &u->draws[i];
-      /* (over what no draw wrote, a translucent one leaves the depth be) */
-      const int which = ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
-            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->only_translucent ? 2 : 0);
-      const int is_translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) != 0;
-      const int translucent = is_translucent && how->tell_translucent;
-      if (is_translucent ? how->skip_translucent : how->only_translucent)
+      const int which = how->kind == D12_MOTION_SEEN ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
+            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->no_depth ? 2 : 0);
+      const int translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent;
+      if ((d->flags & how->with) != how->with || (d->flags & how->without))
          continue;
       if (which != bound)
       {
@@ -3709,9 +3726,8 @@ static d12_tex *upscaler_names(vkr_renderer *r, const vkr_upscaler_frame *u)
 }
 
 /* Draws what the frame's triangles were to the frame's motion vectors,
- * translucency mask and depth: one pass, each image cleared in it and
- * left in the state it was drawn in, which is the state the frontend is
- * told. False when there is nothing to hand over. */
+ * translucency mask and depth, each image cleared and left in the state
+ * it was drawn in, which is the state the frontend is told. False when there is nothing to hand over. */
 static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *u)
 {
    static const float none[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -3816,18 +3832,37 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          /* An outline is more than what was drawn of it (vk_renderer.c):
           * first what is solid, by outline, for what is behind the pixels
           * of those that write no depth; then each primitive on the pixels
-          * it wrote; and the translucent ones where they are seen over
-          * what no draw wrote. */
+          * it wrote. */
+         unsigned blended = 0;
          set_unit(r, 0, names->slot, r->point_clamp);
          how.kind = D12_MOTION_SOLID;
-         how.skip_translucent = 1;
+         how.without = RDP_UPSCALER_BLENDED;
          upscaler_draw(r, u, &how);
          how.kind = D12_MOTION_WRITER;
-         how.skip_translucent = 0;
          upscaler_draw(r, u, &how);
-         how.only_translucent = 1;
-         how.tell_translucent = 1;
-         upscaler_draw(r, u, &how);
+         for (i = 0; i < u->num_draws; i++)
+            blended |= u->draws[i].flags & RDP_UPSCALER_BLENDED;
+         if (blended)
+         {
+            /* What may be seen through, over that: how much of the mask it
+             * is; and, where it is the pixel's writer, or is seen over what
+             * no draw wrote, its motion */
+            want_state(r, &t[D12_UP_MOTION], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 1, &targets[1], FALSE, NULL);
+            set_unit(r, 1, t[D12_UP_MOTION].slot, r->point_clamp);
+            how.without = 0;
+            how.with = RDP_UPSCALER_BLENDED;
+            how.kind = D12_MOTION_SEEN;
+            upscaler_draw(r, u, &how);
+            want_state(r, &t[D12_UP_MOTION], D3D12_RESOURCE_STATE_RENDER_TARGET);
+            ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 2, targets, FALSE, &depth);
+            how.kind = D12_MOTION_OVER;
+            upscaler_draw(r, u, &how);
+            how.with = RDP_UPSCALER_TRANSLUCENT;
+            how.no_depth = 1;
+            how.tell_translucent = 1;
+            upscaler_draw(r, u, &how);
+         }
       }
    }
    r->geo.hold = D12_NO_HOLD;

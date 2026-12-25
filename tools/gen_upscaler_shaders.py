@@ -26,7 +26,7 @@ import argparse, hashlib, os, re, shutil, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RDP = os.path.join(ROOT, "mupen64plus-video-paraLLEl", "parallel-rdp", "parallel-rdp")
 SHADERS = ["upscaler_color.comp", "upscaler_motion.vert", "upscaler_motion.frag",
-           "upscaler_writer.vert", "upscaler_writer.frag",
+           "upscaler_writer.vert", "upscaler_writer.frag", "upscaler_seen.frag",
            "vi_scale_fold.frag"]
 HEADER = os.path.join(RDP, "upscaler_shaders.h")
 D3D12 = os.path.join(ROOT, "mupen64plus-video-paraLLEl", "parallel-rdp", "d3d12")

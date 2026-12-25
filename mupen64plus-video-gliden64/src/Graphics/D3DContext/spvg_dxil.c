@@ -1225,6 +1225,16 @@ static dxil_ref int_binary(spvg_ctx *c, unsigned dx_op, dxil_ref a, dxil_ref b)
    return dxil_call(m, DXIL_FN_BINARY_I, args, 3);
 }
 
+static dxil_ref float_binary(spvg_ctx *c, unsigned dx_op, dxil_ref a, dxil_ref b)
+{
+   dxil_module *m = SPVG_MODULE(c);
+   dxil_ref args[3];
+   args[0] = dxil_i32(m, (int32_t)dx_op);
+   args[1] = a;
+   args[2] = b;
+   return dxil_call(m, DXIL_FN_BINARY_F, args, 3);
+}
+
 static dxil_ref int_bits(spvg_ctx *c, unsigned dx_op, dxil_ref a)
 {
    dxil_module *m = SPVG_MODULE(c);
@@ -1273,6 +1283,11 @@ static void ext_inst(spvg_ctx *c, const uint32_t *w, unsigned count)
             break;
          case 5: /* SAbs */
             r = dxil_select(m, dxil_cmp(m, DXIL_ICMP_SLT, a, dxil_i32(m, 0)), dxil_binop(m, DXIL_SUB, dxil_i32(m, 0), a), a);
+            break;
+         case 37: r = float_binary(c, DXIL_OP_FMIN, a, operand(c, w[6], k)); break;
+         case 40: r = float_binary(c, DXIL_OP_FMAX, a, operand(c, w[6], k)); break;
+         case 43: /* FClamp */
+            r = float_binary(c, DXIL_OP_FMIN, float_binary(c, DXIL_OP_FMAX, a, operand(c, w[6], k)), operand(c, w[7], k));
             break;
          case 38: r = int_binary(c, DXIL_OP_UMIN, a, operand(c, w[6], k)); break;
          case 39: r = int_binary(c, DXIL_OP_IMIN, a, operand(c, w[6], k)); break;

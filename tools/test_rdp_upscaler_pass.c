@@ -559,12 +559,13 @@ static void test_known_pipelines(void)
 	unsigned before = num_images;
 
 	rdp_upscaler_queue_known_pipelines(&dev, cb, add_known, &known);
-	/* (and the two of the pass for the pixels each primitive wrote, and
-	 * the two for the translucent primitives drawn after a pixel's writer) */
-	CHECK(known == 8 && known_states == 0xf && known_bad == 0,
-			"at load the pass's four depth states, the writers' two and the two after them are handed over, each ready to build");
+	/* (and the two of the pass for the pixels each primitive wrote, with the
+	 * mask and without; the two for the translucent primitives drawn after a
+	 * pixel's writer; and the one of the mask alone) */
+	CHECK(known == 11 && known_states == 0xf && known_bad == 0,
+			"at load the pass's four depth states, the writers' four, the two after them and the mask's are handed over, each ready to build");
 	CHECK(num_images == before + 3 && image_infos[before].extent.width == 1 && image_infos[before].extent.height == 1
-			&& passes_begun == 1 && passes_ended == 1 && num_pipelines == 0 && num_draws == 0,
+			&& passes_begun == 2 && passes_ended == 2 && num_pipelines == 0 && num_draws == 0,
 			"on 1x1 targets, without building or drawing anything");
 	granite_device_submit(&dev, cb, NULL, 0, NULL);
 }

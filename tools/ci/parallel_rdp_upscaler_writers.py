@@ -23,9 +23,10 @@ does about writers.
 
 --moving excuses a pixel the translucency mask has (a blend has no one
 motion), so the mask is looked at too: the moving triangle's pixels have
-none of it, and the backdrop's how much is seen there of what is less of
-the pixel, twice over: at an alpha of a quarter, half of the mask; where
-it is all but solid, what it lets through; where it is solid, nothing.
+none of it, nor have the backdrop's where it and what is behind it stand
+still; where it moves over that, how much is seen of what is less of the
+pixel, twice over: at an alpha of a quarter, half of the mask; where it is
+all but solid, what it lets through; where it is solid, nothing.
 
   parallel_rdp_upscaler_writers.py --core parallel_n64_libretro.so --host ./lrhost_vk
 """
@@ -44,11 +45,12 @@ ALPHAS = (0xFF, 0x40, 0xF0)  # the backdrop's
 STEP = 4           # pixels a frame
 
 
-def own_list(alpha):
+def own_list(alpha, slides=False):
     """The frame cleared; a triangle (0x08, the major edge on the left)
     with its corners at (40, 60), (120, 120) and (40, 180), and where the
     words its three edges begin at are; then the rectangle over the whole
-    frame that writes nothing."""
+    frame that writes nothing. @slides: the backdrop moves with the
+    triangle."""
     c = [0x3F000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB,
          0x2D000000, ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4),
          0x27000000, 0,
@@ -63,7 +65,7 @@ def own_list(alpha):
     # (over the whole frame, its slanted edges beyond the right of it: a
     # blended edge inside the frame would change with the jitter)
     c += [0x08800000 | (hle.HEIGHT * 4), ((120 * 4) << 16) | 0,
-         520 << 16, -(1 << 16) & 0xffffffff, 0, 0, 400 << 16, 1 << 16,
+         520 << 16, -(1 << 16) & 0xffffffff, (-200 << 16) & 0xffffffff if slides else 0, 0, 400 << 16, 1 << 16,
          0x27000000, 0,
          0x2F000000 | (6 << 9), 0x0F0A0000,                                  # one cycle, not blended
          0x3CFFFFFF, 0xFFFDF6FB,                                             # PRIMITIVE
@@ -78,11 +80,12 @@ def own_list(alpha):
           0x2F000000 | (6 << 9), 0x0F0A0001,                                 # one cycle, alpha compare
           0x36000000 | ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4), 0,        # the whole frame
           0x29000000, 0]
-    return struct.pack(">%dI" % len(c), *c), [hle.OWN + 4 * (edges + k) for k in (0, 2, 4)], 4 * backdrop
+    moves = [edges] + ([backdrop + 2] if slides else [])
+    return struct.pack(">%dI" % len(c), *c), [hle.OWN + 4 * (e + k) for e in moves for k in (0, 2, 4)], 4 * backdrop
 
 
-def cartridge(path, alone=False, alpha=0xFF):
-    own, edges, backdrop = own_list(alpha)
+def cartridge(path, alone=False, alpha=0xFF, slides=False):
+    own, edges, backdrop = own_list(alpha, slides)
     if alone:
         # (the backdrop's command and the rectangle's become ones that do nothing)
         own = own[:backdrop] + bytes(32) + own[backdrop + 32:-16] + bytes(8) + own[-8:]
@@ -91,11 +94,11 @@ def cartridge(path, alone=False, alpha=0xFF):
                   step=[(e, STEP << 16) for e in edges])
 
 
-def run(core, host, alone, alpha):
+def run(core, host, alone, alpha, slides=False):
     with tempfile.TemporaryDirectory() as tmp:
         rom, dump, log = os.path.join(tmp, "writers.z64"), os.path.join(tmp, "dump"), os.path.join(tmp, "upscaler.log")
         os.mkdir(dump)
-        cartridge(rom, alone, alpha)
+        cartridge(rom, alone, alpha, slides)
         env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
                    LRHOST_DUMP_FROM=str(moving.FIRST - 1), LRHOST_DUMP_TO=str(moving.LAST), LRHOST_DUMP_EVERY="1",
                    LRHOST_UPSCALER="640,480", LRHOST_UPSCALER_LOG=log)
@@ -119,7 +122,8 @@ def run(core, host, alone, alpha):
             colour = f.read()
         with open(os.path.join(dump, "%04d.mask.raw" % moving.LAST), "rb") as f:
             mask = f.read()
-        want = 2 * min(alpha, 255 - alpha)
+        # (it and the cleared frame behind it standing still, one motion is right for both)
+        want = 2 * min(alpha, 255 - alpha) if slides else 0
         moved = moved_masked = behind = behind_masked = 0
         for at in range(width * height):
             # (the VI blanks the sides: 4 columns of the N64's on the left, 3 on the right)
@@ -132,8 +136,8 @@ def run(core, host, alone, alpha):
                 behind += 1
                 behind_masked += abs(mask[at] - want) <= 1
         ok = moved > 1000 and behind > 1000 and moved_masked * 100 < moved and behind_masked * 100 > behind * 98
-        print("a backdrop of alpha %d has a mask of %d (%d of its %d pixels) and the triangle over it none (all but %d of %d): %s"
-              % (alpha, want, behind_masked, behind, moved_masked, moved, "ok" if ok else "FAIL"))
+        print("a %s backdrop of alpha %d has a mask of %d (%d of its %d pixels) and the triangle over it none (all but %d of %d): %s"
+              % ("moving" if slides else "still", alpha, want, behind_masked, behind, moved_masked, moved, "ok" if ok else "FAIL"))
         return 0 if ok else 1
 
 
@@ -143,7 +147,9 @@ def main():
     ap.add_argument("--host", required=True)
     ap.add_argument("--alone", action="store_true")
     a = ap.parse_args()
-    return max([run(a.core, a.host, a.alone, alpha) for alpha in (ALPHAS[:1] if a.alone else ALPHAS)])
+    if a.alone:
+        return run(a.core, a.host, True, ALPHAS[0])
+    return max([run(a.core, a.host, False, alpha, slides) for alpha in ALPHAS for slides in (False, True)])
 
 
 if __name__ == "__main__":

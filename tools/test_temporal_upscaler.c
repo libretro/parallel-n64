@@ -448,9 +448,63 @@ static void test_translucent(void)
    CHECK(g.num_draws == 3, "the translucent triangles run apart, together");
    CHECK(g.num_draws == 3 && g.draws[0].flags == zbuf && g.draws[2].flags == zbuf,
          "the z-buffered triangles are not translucent");
-   CHECK(g.num_draws == 3 && g.draws[1].flags == glow
+   CHECK(g.num_draws == 3 && g.draws[1].flags == (glow | RDP_UPSCALER_BLENDED)
          && g.draws[1].count == g.draws[0].count * 2,
          "the translucent ones are marked so, both in the one run");
+   rdp_upscaler_free(u);
+}
+
+/* What may be seen through: a room gone dim under one flat rectangle moves
+ * as the room does, a picture blended over it is marked so, and a spark
+ * that is not one of before has no history */
+static void test_seen_through(void)
+{
+   const unsigned spark = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_TRANSLUCENT | RDP_UPSCALER_TEXTURED;
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   rdp_upscaler_triangle_t t;
+   double mx, my, z;
+   unsigned i, sparks = 0, fresh = 0;
+   int frame;
+
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, 200 + 4 * frame, 50, 160 + 4 * frame, 100, 250 + 4 * frame, 150);
+      rdp_upscaler_triangle(u, &t, sig(1), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE, 0, SCALE);
+      rdp_upscaler_set_writer(u, 1);
+      make_triangle(&t, 40, 150, 20, 180, 60, 200);
+      rdp_upscaler_triangle(u, &t, sig(2), spark, 0, SCALE);
+      rdp_upscaler_set_writer(u, 2);
+      if (frame)
+      {
+         make_triangle(&t, 280, 20, 260, 50, 300, 70);
+         rdp_upscaler_triangle(u, &t, sig(2), spark, 0, SCALE);
+         rdp_upscaler_set_writer(u, 3);
+      }
+      rdp_upscaler_rectangle_corners(u, 0.0f, 0.0f, 320.0f, 240.0f, sig(70));
+      rdp_upscaler_set_blended(u, true);
+      rdp_upscaler_set_writer(u, 4);
+      rdp_upscaler_rectangle_corners(u, 10.0f, 10.0f, 30.0f, 30.0f, sig(71));
+      rdp_upscaler_set_blended(u, false);
+      rdp_upscaler_set_writer(u, 5);
+      scanout(u, FB, &g);
+   }
+   CHECK(motion_at(&g, 206.0 * SCALE, 100.0 * SCALE, &mx, &my, &z) && near(mx, -4.0 * SCALE, 0.01) && near(my, 0.0, 0.01),
+         "what a flat rectangle dims keeps its motion");
+   for (i = 0; i < g.num_vertices; i++)
+   {
+      CHECK(g.vertices[i].writer_low != 4.0f, "of which nothing is drawn");
+      if (g.vertices[i].writer_low == 3.0f)
+         sparks++, fresh += g.vertices[i].writer_high >= 256.0f;
+      if (g.vertices[i].writer_low == 2.0f)
+         CHECK(g.vertices[i].writer_high < 256.0f, "a spark still there has its history");
+   }
+   CHECK(sparks && fresh == sparks, "one more of them has none");
+   CHECK(g.num_draws && (g.draws[g.num_draws - 1].flags & RDP_UPSCALER_BLENDED)
+         && (g.draws[g.num_draws - 1].flags & RDP_UPSCALER_CUT_OUT), "a blended picture is marked so");
    rdp_upscaler_free(u);
 }
 
@@ -1283,7 +1337,8 @@ static void test_overlay(void)
          "a digit is not one that is still elsewhere");
    CHECK(g.num_draws == 4 && g.draws[0].flags == 0, "the backdrop is not in front");
    CHECK(g.num_draws == 4 && g.draws[1].flags == zbuf, "the scene has its depth");
-   CHECK(g.num_draws == 4 && g.draws[2].flags == (zbuf | RDP_UPSCALER_TRANSLUCENT | RDP_UPSCALER_CUT_OUT),
+   CHECK(g.num_draws == 4 && g.draws[2].flags == (zbuf | RDP_UPSCALER_TRANSLUCENT | RDP_UPSCALER_BLENDED
+            | RDP_UPSCALER_CUT_OUT),
          "a glow has its own where it is what is seen");
    CHECK(motion_at(&g, 100.0 * SCALE, 175.0 * SCALE, &mx, &my, &z) && near(z, 0.5, 0.01), "as it was given");
    CHECK(motion_at(&g, 290.0 * SCALE, 175.0 * SCALE, &mx, &my, &z) && z == 0.0,
@@ -1515,6 +1570,7 @@ int main(void)
    test_scene();
    test_rectangles();
    test_overlay();
+   test_seen_through();
    test_mesh();
    test_slow();
    test_cut_tiles();

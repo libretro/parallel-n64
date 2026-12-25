@@ -596,6 +596,12 @@ void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
    }
 }
 
+void gliden64_upscaler_rect_blended(bool flat)
+{
+   if (up_on)
+      rdp_upscaler_set_blended(up_geometry, flat);
+}
+
 unsigned gliden64_upscaler_name(bool cut_out)
 {
    /* (16 bits of it are kept a pixel: a frame has far fewer draws) */

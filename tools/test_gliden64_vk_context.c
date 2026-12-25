@@ -336,6 +336,7 @@ static unsigned shownArgs[6];
 static float shownScale;
 static unsigned shownTexture;
 static bool namedCutOut;
+void gliden64_upscaler_rect_blended(bool flat) { (void)flat; }
 unsigned gliden64_upscaler_name(bool _cutOut) { namedCutOut = _cutOut; return 77; }
 void gliden64_upscaler_shown(uint32_t _a, uint32_t _s, int _l, unsigned _w, unsigned _h, float _scale, const float *_map,
 	unsigned _texture)

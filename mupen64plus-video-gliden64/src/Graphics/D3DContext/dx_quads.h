@@ -45,16 +45,20 @@ typedef struct dxq_motion_push
  * may not have written all of its outline (DXQ_CUT_OUT in its name's high
  * half), and the WRITER pair draws each primitive where it is the pixel's
  * writer, or, a translucent one, where it is seen and nobody is. The
- * translucency is then what was kept with the names, or 1 for one that
- * shows what was not in the frame before (DXQ_FRESH in the name's high
- * half). */
+ * translucency is then 1 for one that shows what was not in the frame
+ * before (DXQ_FRESH in the name's high half). DXQ_MOTION_SEEN_FS, after
+ * the WRITER's vertex shader, is the rest of it: that alone (location 0),
+ * of a primitive that may be seen through, by how much of the pixel is
+ * mixed, which was kept with the names, and by how far apart it and what
+ * is behind it moved, VKR_BIND_TEX1 (parallel-RDP's upscaler_seen.frag). */
 enum
 {
    DXQ_MOTION_VS = 0,
    DXQ_MOTION_FS,
    DXQ_MOTION_SOLID_VS,
    DXQ_MOTION_WRITER_VS,
-   DXQ_MOTION_WRITER_FS
+   DXQ_MOTION_WRITER_FS,
+   DXQ_MOTION_SEEN_FS
 };
 #define DXQ_CUT_OUT 0x10000u
 #define DXQ_FRESH   256.f

@@ -65,7 +65,8 @@ static granite_program_t *motion_program(granite_device_t *device)
 				sizeof(upscaler_motion_frag), &frag));
 }
 
-static granite_program_t *writer_program(granite_device_t *device)
+/* @seen: upscaler_seen.frag, which draws the mask alone */
+static granite_program_t *writer_program(granite_device_t *device, bool seen)
 {
 	granite_resource_layout_t vert;
 	granite_resource_layout_t frag;
@@ -74,15 +75,21 @@ static granite_program_t *writer_program(granite_device_t *device)
 	memset(&frag, 0, sizeof(frag));
 	vert.input_mask = 0x1ff;
 	vert.push_constant_size = 8;
-	frag.output_mask = 3;
+	frag.output_mask = seen ? 1 : 3;
 	frag.sets[0].storage_buffer_mask = 1u << 0;
 	frag.sets[0].array_size[0] = 1;
+	if (seen)
+	{
+		frag.sets[0].separate_image_mask = 1u << 1;
+		frag.sets[0].fp_mask = 1u << 1;
+		frag.sets[0].array_size[1] = 1;
+	}
 	frag.push_constant_size = 48;
 	return granite_program_cache_graphics(&device->program_cache,
 			granite_program_cache_shader(&device->program_cache, upscaler_writer_vert,
 				sizeof(upscaler_writer_vert), &vert),
-			granite_program_cache_shader(&device->program_cache, upscaler_writer_frag,
-				sizeof(upscaler_writer_frag), &frag));
+			granite_program_cache_shader(&device->program_cache, seen ? upscaler_seen_frag : upscaler_writer_frag,
+				seen ? sizeof(upscaler_seen_frag) : sizeof(upscaler_writer_frag), &frag));
 }
 
 static VkFormat depth_format(granite_device_t *device)
@@ -149,13 +156,16 @@ static void set_motion_pipeline(granite_device_t *device, granite_command_buffer
 }
 
 /* The pass again for the pixels each primitive wrote: whatever is there,
- * the writer's fragment replaces it */
-static void set_writer_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
+ * the writer's fragment replaces it. @blended: of those that may be seen
+ * through, whose mask is made already */
+static void set_writer_pipeline(granite_device_t *device, granite_command_buffer_t *cb, bool blended)
 {
 	set_motion_pipeline(device, cb);
 	cb->pipeline_state.static_state.state.depth_compare = VK_COMPARE_OP_ALWAYS;
+	if (blended)
+		cb->pipeline_state.static_state.state.write_mask = 0xfu;
 	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
-	granite_cb_set_program(cb, writer_program(device));
+	granite_cb_set_program(cb, writer_program(device, false));
 	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
 }
 
@@ -165,7 +175,25 @@ static void set_writer_pipeline(granite_device_t *device, granite_command_buffer
 static void set_after_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
 {
 	set_motion_pipeline(device, cb);
-	granite_cb_set_program(cb, writer_program(device));
+	cb->pipeline_state.static_state.state.write_mask = 0xfu;
+	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
+	granite_cb_set_program(cb, writer_program(device, false));
+	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
+}
+
+/* The mask of those that may be seen through: the largest is kept */
+static void set_seen_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
+{
+	granite_pipeline_state_t *state = &cb->pipeline_state.static_state;
+	set_motion_pipeline(device, cb);
+	state->state.depth_test = 0;
+	state->state.depth_write = 0;
+	state->state.blend_enable = 1;
+	state->state.src_color_blend = state->state.src_alpha_blend = VK_BLEND_FACTOR_ONE;
+	state->state.dst_color_blend = state->state.dst_alpha_blend = VK_BLEND_FACTOR_ONE;
+	state->state.color_blend_op = state->state.alpha_blend_op = VK_BLEND_OP_MAX;
+	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
+	granite_cb_set_program(cb, writer_program(device, true));
 	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
 }
 
@@ -197,6 +225,46 @@ static void pass_info(granite_render_pass_info_t *rp, const granite_image_t *mot
 	rp->op_flags = GRANITE_RENDER_PASS_OP_CLEAR_DEPTH_STENCIL_BIT | GRANITE_RENDER_PASS_OP_STORE_DEPTH_STENCIL_BIT;
 }
 
+static void seen_pass_info(granite_render_pass_info_t *rp, const granite_image_t *translucent)
+{
+	granite_render_pass_info_init(rp);
+	rp->color_attachments[0] = translucent->view;
+	rp->num_color_attachments = 1;
+	rp->load_attachments = 1;
+	rp->store_attachments = 1;
+	rp->op_flags = 0;
+}
+
+/* The motion of what is solid, from being drawn to where the mask's
+ * primitives read it, or back */
+static void behind_barrier(granite_command_buffer_t *cb, const granite_image_t *motion, bool back)
+{
+	if (back)
+		granite_cb_image_barrier(cb, motion, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+				VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+	else
+		granite_cb_image_barrier(cb, motion, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+
+/* An attachment drawn to in one pass, for the next to go on with */
+static void again_barrier(granite_command_buffer_t *cb, const granite_image_t *image, bool depth)
+{
+	const VkImageLayout layout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+		: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	const VkPipelineStageFlags stages = depth
+		? VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+		: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	const VkAccessFlags writes = depth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+	const VkAccessFlags reads = depth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT : VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+	granite_cb_image_barrier(cb, image, layout, layout, stages, writes, stages, reads | writes);
+}
+
 void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_command_buffer_t *cb,
 		rdp_known_pipeline_fn add, void *ctx)
 {
@@ -222,11 +290,14 @@ void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_comman
 					add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 				}
 			/* (a writer's depth is written whatever is there, or not at all) */
-			set_writer_pipeline(device, cb);
-			for (write = 0; write < 2; write++)
+			for (test = 0; test < 2; test++)
 			{
-				set_depth_test(cb, write != 0, write != 0);
-				add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
+				set_writer_pipeline(device, cb, test != 0);
+				for (write = 0; write < 2; write++)
+				{
+					set_depth_test(cb, write != 0, write != 0);
+					add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
+				}
 			}
 			/* (a translucent primitive writes no depth) */
 			set_after_pipeline(device, cb);
@@ -235,6 +306,16 @@ void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_comman
 				set_depth_test(cb, test != 0, false);
 				add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 			}
+			granite_cb_end_render_pass(cb);
+		}
+		again_barrier(cb, translucent, false);
+		seen_pass_info(&rp, translucent);
+		if (granite_cb_begin_render_pass(cb, &rp))
+		{
+			granite_cb_allocate_vertex_data(cb, 0, sizeof(rdp_upscaler_vertex_t), sizeof(rdp_upscaler_vertex_t),
+					VK_VERTEX_INPUT_RATE_VERTEX);
+			set_seen_pipeline(device, cb);
+			add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 			granite_cb_end_render_pass(cb);
 		}
 	}
@@ -274,6 +355,68 @@ void rdp_upscaler_motion_pass(granite_device_t *device, granite_command_buffer_t
 	rdp_upscaler_motion_pass_writers(device, cb, geometry, width, height, NULL, targets);
 }
 
+/* What every draw of a pass is recorded with, bound in that pass */
+static void begin_geometry(granite_command_buffer_t *cb, const rdp_upscaler_geometry_t *geometry, unsigned width,
+		unsigned height)
+{
+	/* what is black beside the picture stands still, whatever goes past the
+	 * picture's edge */
+	if (geometry->shown_x1 > geometry->shown_x0 && geometry->shown_x1 <= width)
+	{
+		VkRect2D shown;
+		shown.offset.x = (int32_t)geometry->shown_x0;
+		shown.offset.y = 0;
+		shown.extent.width = geometry->shown_x1 - geometry->shown_x0;
+		shown.extent.height = height;
+		granite_cb_set_scissor(cb, &shown);
+	}
+
+	/* (what was bound before the render pass is not in it) */
+	if (geometry->in_place)
+		granite_cb_set_vertex_binding(cb, 0, (const granite_buffer_t*)cb->vbo_block.handle,
+				(VkDeviceSize)((const uint8_t*)geometry->vertices - cb->vbo_block.mapped),
+				sizeof(rdp_upscaler_vertex_t), VK_VERTEX_INPUT_RATE_VERTEX);
+	else
+	{
+		void *vertices = rdp_upscaler_pass_vertices(cb, geometry->num_vertices);
+		if (vertices)
+			memcpy(vertices, geometry->vertices, geometry->num_vertices * sizeof(rdp_upscaler_vertex_t));
+	}
+}
+
+typedef struct upscaler_push
+{
+	float inv_resolution[2];
+	float translucent;
+	float unused;
+	float origin[2];
+	float farthest;
+	float unused2;
+	int32_t image_x, image_y;
+	uint32_t writer_offset, writer_stride;
+} upscaler_push_t;
+
+/* Each primitive on the pixels it wrote: those that may be seen through, or
+ * the others */
+static void draw_writers(granite_command_buffer_t *cb, const rdp_upscaler_geometry_t *geometry, bool blended)
+{
+	unsigned i;
+	for (i = 0; i < geometry->num_draws; i++)
+	{
+		const rdp_upscaler_draw_t *draw = &geometry->draws[i];
+		const bool write = (draw->flags & RDP_UPSCALER_DEPTH_WRITE) != 0;
+		if (((draw->flags & RDP_UPSCALER_BLENDED) != 0) != blended)
+			continue;
+		set_depth_test(cb, write, write);
+		granite_cb_draw(cb, draw->count, 1, draw->first, 0);
+	}
+}
+
+static void set_push(granite_command_buffer_t *cb, const upscaler_push_t *push, bool writers)
+{
+	granite_cb_push_constants(cb, push, 0, writers ? sizeof(*push) : 28);
+}
+
 void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_buffer_t *cb,
 		const rdp_upscaler_geometry_t *geometry, unsigned width, unsigned height,
 		const rdp_upscaler_writers_t *writers, rdp_upscaler_targets_t *targets)
@@ -282,6 +425,8 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 	granite_image_t *depth = create_target(device, width, height, depth_format(device), VK_IMAGE_USAGE_SAMPLED_BIT);
 	granite_image_t *translucent = create_target(device, width, height, VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT);
 	granite_render_pass_info_t rp;
+	upscaler_push_t push;
+	bool blended = false;
 	unsigned i;
 
 	memset(targets, 0, sizeof(*targets));
@@ -303,92 +448,89 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		return;
 	}
 
+	memset(&push, 0, sizeof(push));
+	push.inv_resolution[0] = 1.0f / (float)width;
+	push.inv_resolution[1] = 1.0f / (float)height;
+	push.origin[0] = geometry->jitter_x + (float)width * 0.5f;
+	push.origin[1] = geometry->jitter_y + (float)height * 0.5f;
+	push.farthest = geometry->farthest;
+	if (writers)
+	{
+		push.image_x = (int32_t)geometry->image_x;
+		push.image_y = (int32_t)geometry->image_y;
+		push.writer_offset = writers->offset;
+		push.writer_stride = writers->stride;
+	}
+
 	if (geometry->num_vertices)
 	{
-		float inv_resolution[2];
-		float planes[3];
-
-		/* what is black beside the picture stands still, whatever goes
-		 * past the picture's edge */
-		if (geometry->shown_x1 > geometry->shown_x0 && geometry->shown_x1 <= width)
-		{
-			VkRect2D shown;
-			shown.offset.x = (int32_t)geometry->shown_x0;
-			shown.offset.y = 0;
-			shown.extent.width = geometry->shown_x1 - geometry->shown_x0;
-			shown.extent.height = height;
-			granite_cb_set_scissor(cb, &shown);
-		}
-
-		if (geometry->in_place)
-			/* (what was bound before the render pass is not in it) */
-			granite_cb_set_vertex_binding(cb, 0, (const granite_buffer_t*)cb->vbo_block.handle,
-					(VkDeviceSize)((const uint8_t*)geometry->vertices - cb->vbo_block.mapped),
-					sizeof(rdp_upscaler_vertex_t), VK_VERTEX_INPUT_RATE_VERTEX);
-		else
-		{
-			void *vertices = rdp_upscaler_pass_vertices(cb, geometry->num_vertices);
-			if (vertices)
-				memcpy(vertices, geometry->vertices, geometry->num_vertices * sizeof(rdp_upscaler_vertex_t));
-		}
+		begin_geometry(cb, geometry, width, height);
 		set_motion_pipeline(device, cb);
-		inv_resolution[0] = 1.0f / (float)width;
-		inv_resolution[1] = 1.0f / (float)height;
-		granite_cb_push_constants(cb, inv_resolution, 0, sizeof(inv_resolution));
-		planes[0] = geometry->jitter_x + (float)width * 0.5f;
-		planes[1] = geometry->jitter_y + (float)height * 0.5f;
-		planes[2] = geometry->farthest;
-		granite_cb_push_constants(cb, planes, 16, sizeof(planes));
-
 		for (i = 0; i < geometry->num_draws; i++)
 		{
 			const rdp_upscaler_draw_t *draw = &geometry->draws[i];
-			float translucency = (draw->flags & RDP_UPSCALER_TRANSLUCENT) ? 1.0f : 0.0f;
+			blended = blended || (draw->flags & RDP_UPSCALER_BLENDED) != 0;
 			/* (with the writers this is for what is behind the pixels of
 			 * those that write no depth: what is solid all over) */
-			if (writers && (draw->flags & (RDP_UPSCALER_TRANSLUCENT | RDP_UPSCALER_CUT_OUT)))
+			if (writers && (draw->flags & (RDP_UPSCALER_BLENDED | RDP_UPSCALER_CUT_OUT)))
 				continue;
 			set_depth_test(cb, (draw->flags & RDP_UPSCALER_DEPTH_TEST) != 0,
 					(draw->flags & RDP_UPSCALER_DEPTH_WRITE) != 0);
-			granite_cb_push_constants(cb, &translucency, 8, sizeof(translucency));
+			push.translucent = (draw->flags & RDP_UPSCALER_TRANSLUCENT) ? 1.0f : 0.0f;
+			set_push(cb, &push, false);
 			granite_cb_draw(cb, draw->count, 1, draw->first, 0);
 		}
+		push.translucent = 0.0f;
 
 		if (writers)
 		{
-			struct
-			{
-				int32_t image_x, image_y;
-				uint32_t offset, stride;
-			} plane;
-			float translucency = 0.0f;
-			set_writer_pipeline(device, cb);
+			set_writer_pipeline(device, cb, false);
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
-			granite_cb_push_constants(cb, inv_resolution, 0, sizeof(inv_resolution));
-			granite_cb_push_constants(cb, planes, 16, sizeof(planes));
-			plane.image_x = (int32_t)geometry->image_x;
-			plane.image_y = (int32_t)geometry->image_y;
-			plane.offset = writers->offset;
-			plane.stride = writers->stride;
-			granite_cb_push_constants(cb, &plane, 32, sizeof(plane));
-			granite_cb_push_constants(cb, &translucency, 8, sizeof(translucency));
+			set_push(cb, &push, true);
+			draw_writers(cb, geometry, false);
+		}
+	}
+
+	granite_cb_end_render_pass(cb);
+
+	/* What may be seen through, over that: how much of it is, and where it
+	 * is most of a pixel, that pixel's motion */
+	if (writers && blended)
+	{
+		behind_barrier(cb, motion, false);
+		again_barrier(cb, translucent, false);
+		again_barrier(cb, depth, true);
+		seen_pass_info(&rp, translucent);
+		if (granite_cb_begin_render_pass(cb, &rp))
+		{
+			begin_geometry(cb, geometry, width, height);
+			set_seen_pipeline(device, cb);
+			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
+			granite_cb_set_texture(cb, 0, 1, motion->view, -1);
+			set_push(cb, &push, true);
 			for (i = 0; i < geometry->num_draws; i++)
-			{
-				const rdp_upscaler_draw_t *draw = &geometry->draws[i];
-				const bool write = (draw->flags & RDP_UPSCALER_DEPTH_WRITE) != 0;
-				set_depth_test(cb, write, write);
-				granite_cb_draw(cb, draw->count, 1, draw->first, 0);
-			}
+				if (geometry->draws[i].flags & RDP_UPSCALER_BLENDED)
+					granite_cb_draw(cb, geometry->draws[i].count, 1, geometry->draws[i].first, 0);
+			granite_cb_end_render_pass(cb);
+		}
+		behind_barrier(cb, motion, true);
+		again_barrier(cb, translucent, false);
+		pass_info(&rp, motion, translucent, depth);
+		rp.load_attachments = 3;
+		rp.op_flags = GRANITE_RENDER_PASS_OP_LOAD_DEPTH_STENCIL_BIT | GRANITE_RENDER_PASS_OP_STORE_DEPTH_STENCIL_BIT;
+		if (granite_cb_begin_render_pass(cb, &rp))
+		{
+			begin_geometry(cb, geometry, width, height);
+			set_writer_pipeline(device, cb, true);
+			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
+			set_push(cb, &push, true);
+			draw_writers(cb, geometry, true);
 
 			/* The translucent ones again where no primitive is the writer:
-			 * a cloud over a cleared sky has its own motion. (How much is
-			 * seen of them elsewhere is in the mask the writer drew.) */
+			 * a cloud over a cleared sky has its own motion. */
 			set_after_pipeline(device, cb);
-			granite_cb_push_constants(cb, inv_resolution, 0, sizeof(inv_resolution));
-			granite_cb_push_constants(cb, planes, 16, sizeof(planes));
-			granite_cb_push_constants(cb, &plane, 32, sizeof(plane));
-			translucency = 1.0f;
-			granite_cb_push_constants(cb, &translucency, 8, sizeof(translucency));
+			push.translucent = 1.0f;
+			set_push(cb, &push, true);
 			for (i = 0; i < geometry->num_draws; i++)
 			{
 				const rdp_upscaler_draw_t *draw = &geometry->draws[i];
@@ -397,10 +539,9 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 				set_depth_test(cb, (draw->flags & RDP_UPSCALER_DEPTH_TEST) != 0, false);
 				granite_cb_draw(cb, draw->count, 1, draw->first, 0);
 			}
+			granite_cb_end_render_pass(cb);
 		}
 	}
-
-	granite_cb_end_render_pass(cb);
 
 	end_target(cb, motion, false);
 	end_target(cb, translucent, false);

@@ -97,6 +97,8 @@
 /* upscaler_prim_t.flags, beside RDP_UPSCALER_*: given by its vertices,
  * the first three points of its outline */
 #define UPSCALER_VERTICES  (1u << 30)
+/* and a rectangle blended over what is behind it, of one colour */
+#define UPSCALER_FLAT      (1u << 29)
 
 #define U64(hi, lo) (((uint64_t)(hi) << 32) | (uint64_t)(lo))
 
@@ -889,6 +891,14 @@ void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer)
    for (i = rec->num_named; i < rec->num_prims; i++)
       rec->prims[i].writer = writer;
    rec->num_named = rec->num_prims;
+}
+
+void rdp_upscaler_set_blended(rdp_upscaler_t *u, bool flat)
+{
+   upscaler_record_t *rec = u ? u->drawing : NULL;
+   upscaler_prim_t *p     = rec && rec->num_prims ? &rec->prims[rec->num_prims - 1] : NULL;
+   if (p && (p->flags & RDP_UPSCALER_RECT))
+      p->flags |= flat ? RDP_UPSCALER_TRANSLUCENT | UPSCALER_FLAT : RDP_UPSCALER_TRANSLUCENT;
 }
 
 void rdp_upscaler_set_kind(rdp_upscaler_t *u, uint64_t kind)
@@ -2059,7 +2069,15 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          static const unsigned char corners[6][2] = {
             { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
          unsigned perm[3];
-         const upscaler_prim_t *q = still || !p->signature ? NULL
+         const upscaler_prim_t *q;
+         /* Nothing on it shows where it is: all there is to see is behind
+          * it, a room gone dim, a menu's panel, and moves as that does */
+         if (p->flags & UPSCALER_FLAT)
+         {
+            known++;
+            continue;
+         }
+         q = still || !p->signature ? NULL
             : upscaler_match(u, p, fb, ox, oy, UPSCALER_ORDINAL_WINDOW, &trail, perm);
          double move[4];
          memset(move, 0, sizeof(move));
@@ -2100,6 +2118,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
           * the edge of a score or a map was that of what is behind it */
          flags = i >= overlay && p->writer
             ? RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT : 0;
+         if (p->flags & RDP_UPSCALER_TRANSLUCENT)
+            flags |= RDP_UPSCALER_BLENDED | RDP_UPSCALER_CUT_OUT;
       }
       else
       {
@@ -2240,6 +2260,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          }
          if (q)
             known++;
+         /* (a spark, a puff: which of those of before it was is not known) */
+         else if (!still && (p->flags & RDP_UPSCALER_TRANSLUCENT) && (p->flags & RDP_UPSCALER_TEXTURED))
+            fresh = true;
          if (     !still && q && p->picture
                /* (its corners a line or a column within the screen's) */
                && upscaler_cut(p, ox + 1.0f, oy + 1.0f, (float)fb->width - 2.0f, (float)fb->height - 2.0f) == 3
@@ -2288,6 +2311,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             front  = !(flags & RDP_UPSCALER_DEPTH_TEST);
             flags |= RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT;
          }
+         if (p->flags & RDP_UPSCALER_TRANSLUCENT)
+            flags |= RDP_UPSCALER_BLENDED;
          for (j = 0; j < count; j++)
          {
             unsigned k    = fan[j];
