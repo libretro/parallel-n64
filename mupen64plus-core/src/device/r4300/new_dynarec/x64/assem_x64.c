@@ -994,6 +994,12 @@ static void emit_testimm(int rs,int imm)
     output_modrm(3,rs,0);
     output_byte(imm);
   }
+  else if(imm>=0&&imm<128) {
+    output_rex(0,0,0,rs>>3); // the low byte of any register
+    output_byte(0xF6);
+    output_modrm(3,rs&7,0);
+    output_byte(imm);
+  }
   else
   {
     if(rs>=8) output_rex(0,0,0,1);
@@ -1980,6 +1986,14 @@ static void emit_readword_indexed(intptr_t addr, int rs, int rt)
     output_w32(addr);
   }
 }
+/* What loads go by is an entry of memory_map as it is, a quarter of what is to
+ * be added to the address: the way it is addressed takes that times four. The
+ * offset of RDRAM is not in quarters. */
+static int load_map_scale(int map)
+{
+  return (using_tlb&&map!=HOST_TEMPREG)?2:0;
+}
+
 static void emit_readword_indexed_tlb(int addr, int rs, int map, int rt)
 {
   assert(map>=0);
@@ -1996,17 +2010,17 @@ static void emit_readword_indexed_tlb(int addr, int rs, int map, int rt)
     output_byte(0x8B);
     if(addr==0&&rs!=EBP) {
       output_modrm(0,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
     }
     else if(addr<128&&addr>=-128) {
       output_modrm(1,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_byte(addr);
     }
     else
     {
       output_modrm(2,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_w32(addr);
     }
   }
@@ -2139,17 +2153,17 @@ static void emit_movsbl_indexed_tlb(int addr, int rs, int map, int rt)
     output_byte(0xBE);
     if(addr==0&&rs!=EBP) {
       output_modrm(0,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
     }
     else if(addr<128&&addr>=-128) {
       output_modrm(1,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_byte(addr);
     }
     else
     {
       output_modrm(2,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_w32(addr);
     }
   }
@@ -2189,17 +2203,17 @@ static void emit_movswl_indexed_tlb(int addr, int rs, int map, int rt)
     output_byte(0xBF);
     if(addr==0&&rs!=EBP) {
       output_modrm(0,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
     }
     else if(addr<128&&addr>=-128) {
       output_modrm(1,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_byte(addr);
     }
     else
     {
       output_modrm(2,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_w32(addr);
     }
   }
@@ -2239,17 +2253,17 @@ static void emit_movzbl_indexed_tlb(int addr, int rs, int map, int rt)
     output_byte(0xB6);
     if(addr==0&&rs!=EBP) {
       output_modrm(0,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
     }
     else if(addr<128&&addr>=-128) {
       output_modrm(1,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_byte(addr);
     }
     else
     {
       output_modrm(2,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_w32(addr);
     }
   }
@@ -2289,17 +2303,17 @@ static void emit_movzwl_indexed_tlb(int addr, int rs, int map, int rt)
     output_byte(0xB7);
     if(addr==0&&rs!=EBP) {
       output_modrm(0,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
     }
     else if(addr<128&&addr>=-128) {
       output_modrm(1,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_byte(addr);
     }
     else
     {
       output_modrm(2,4,rt);
-      output_sib(0,map&7,rs);
+      output_sib(load_map_scale(map),map&7,rs);
       output_w32(addr);
     }
   }
@@ -3121,7 +3135,6 @@ static int do_tlb_r_branch(int map, int c, u_int addr, intptr_t *jaddr)
     emit_test64(map,map);
     *jaddr=(intptr_t)out;
     emit_js(0);
-    emit_shlimm64(map,2,map);
   }
   return map;
 }

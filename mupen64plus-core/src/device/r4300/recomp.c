@@ -1050,8 +1050,18 @@ void dynarec_gen_interrupt_hacktarux(void)
     gen_interrupt(&g_dev.r4300);
 }
 
-/* Parameterless version of read_aligned_word to ease usage in dynarec. */
-int dynarec_read_aligned_word(void)
+/* Whether the address of the load or store at hand is not of a multiple of
+ * @mask + 1, which is an exception then */
+static int dynarec_misaligned(struct r4300_core* r4300, uint32_t mask, int store)
+{
+    if ((r4300->recomp.address & mask) == 0)
+        return 0;
+    cp0_compiled_address_error(r4300, r4300->recomp.address, store);
+    return 1;
+}
+
+/* The word a load of a byte, or of any part of it, is from */
+int dynarec_read_aligned_byte(void)
 {
     struct r4300_core* r4300 = &g_dev.r4300;
     uint32_t value;
@@ -1067,12 +1077,22 @@ int dynarec_read_aligned_word(void)
     return result;
 }
 
+int dynarec_read_aligned_half(void)
+{
+    return !dynarec_misaligned(&g_dev.r4300, 1, 0) && dynarec_read_aligned_byte();
+}
+
+int dynarec_read_aligned_word(void)
+{
+    return !dynarec_misaligned(&g_dev.r4300, 3, 0) && dynarec_read_aligned_byte();
+}
+
 /* The same for LWC1: to a register of 32 bits, whose other half is another's */
 int dynarec_read_aligned_float(void)
 {
     struct r4300_core* r4300 = &g_dev.r4300;
 
-    return r4300_read_aligned_word(
+    return !dynarec_misaligned(r4300, 3, 0) && r4300_read_aligned_word(
         r4300,
         r4300->recomp.address,
         (uint32_t*)r4300->recomp.rdword);
@@ -1083,7 +1103,14 @@ int dynarec_write_aligned_word(void)
 {
     struct r4300_core* r4300 = &g_dev.r4300;
 
-    int ret = r4300_write_aligned_word(
+    const uint32_t wmask = r4300->recomp.wmask;
+    int ret;
+
+    if (dynarec_misaligned(r4300, wmask == UINT32_C(0xffffffff) ? 3
+            : (wmask == UINT32_C(0xffff0000) || wmask == UINT32_C(0xffff)) ? 1 : 0, 1))
+        return 0;
+
+    ret = r4300_write_aligned_word(
         r4300,
         r4300->recomp.address,
         r4300->recomp.wword,
@@ -1115,7 +1142,7 @@ int dynarec_read_aligned_dword(void)
 {
     struct r4300_core* r4300 = &g_dev.r4300;
 
-    return r4300_read_aligned_dword(
+    return !dynarec_misaligned(r4300, 7, 0) && r4300_read_aligned_dword(
         r4300,
         r4300->recomp.address,
         (uint64_t*)r4300->recomp.rdword);
@@ -1126,7 +1153,7 @@ int dynarec_write_aligned_dword(void)
 {
     struct r4300_core* r4300 = &g_dev.r4300;
 
-    return r4300_write_aligned_dword(
+    return !dynarec_misaligned(r4300, 7, 1) && r4300_write_aligned_dword(
         r4300,
         r4300->recomp.address,
         r4300->recomp.wdword,

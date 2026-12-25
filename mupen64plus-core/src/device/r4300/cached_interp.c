@@ -512,10 +512,23 @@ enum r4300_opcode r4300_decode(struct precomp_instr* inst, struct r4300_core* r4
         inst->f.i.rt = IDEC_U53(r4300, iw, idec->u53[1], &dummy);
         inst->f.i.immediate  = (int16_t)iw;
 
-        /* optimization: nopify instruction when r0 is the destination register (rt);
-         * the interpreter still runs loads, SC and trapping adds for their
-         * side effects */
-        if (dummy == 0
+        /* loads and SC have an effect, or raise, also where r0 is the
+         * destination register (rt). Compiled loads have another place to
+         * write to, as r0 is not cleared again after them. */
+        if (dummy == 0 && !r0_side_effects
+         && (opcode == R4300_OP_LB  || opcode == R4300_OP_LBU || opcode == R4300_OP_LD
+          || opcode == R4300_OP_LDL || opcode == R4300_OP_LDR || opcode == R4300_OP_LH
+          || opcode == R4300_OP_LHU || opcode == R4300_OP_LL  || opcode == R4300_OP_LLD
+          || opcode == R4300_OP_LW  || opcode == R4300_OP_LWL || opcode == R4300_OP_LWR
+          || opcode == R4300_OP_LWU))
+        {
+            inst->f.i.rt = (int64_t*)&r4300->recomp.unused;
+            break;
+        }
+
+        /* optimization: nopify the others then; the interpreter still runs
+         * trapping adds */
+        if (dummy == 0 && opcode != R4300_OP_SC
          && !(r0_side_effects
               && opcode != R4300_OP_ADDIU && opcode != R4300_OP_ANDI
               && opcode != R4300_OP_DADDIU && opcode != R4300_OP_LUI

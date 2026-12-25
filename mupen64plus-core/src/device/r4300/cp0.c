@@ -568,6 +568,17 @@ int64_t cp0_resolve_address(struct r4300_core* r4300, uint64_t address,
     return address_exception(r4300, store ? CP0_CAUSE_EXCCODE_TLBS : CP0_CAUSE_EXCCODE_TLBL, 0x80);
 }
 
+void cp0_compiled_address_error(struct r4300_core* r4300, uint32_t address, int store)
+{
+    if (r4300_jit_backend == R4300_JIT_ARI64)
+        *r4300_pc(r4300) -= 4;
+    else
+        --*r4300_pc_struct(r4300);
+
+    cp0_bad_address(&r4300->cp0, (uint64_t)(int64_t)(int32_t)address);
+    address_exception(r4300, store ? CP0_CAUSE_EXCCODE_ADES : CP0_CAUSE_EXCCODE_ADEL, 0x180);
+}
+
 uint32_t cp0_return_from_exception(struct r4300_core* r4300)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);

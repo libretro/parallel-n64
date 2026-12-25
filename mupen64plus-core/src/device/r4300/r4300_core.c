@@ -388,17 +388,11 @@ int r4300_read_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_t
     return 1;
 }
 
-/* Read aligned dword from memory */
+/* Read aligned dword from memory. That address may not be a multiple of eight
+ * for LDL and LDR (nor for SDL and SDR below): BadVAddr is to have all of it. */
 int r4300_read_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_t* value)
 {
     uint32_t w[2];
-
-    /* XXX: unaligned dword accesses should trigger a address error,
-     * but inaccurate timing of the core can lead to unaligned address on reset
-     * so just emit a warning and keep going */
-    if ((address & 0x7) != 0) {
-        DebugMessage(M64MSG_WARNING, "Unaligned dword read %08x", address);
-    }
 
     if ((address & UINT32_C(0xc0000000)) != UINT32_C(0x80000000)) {
         address = virtual_to_physical_address(r4300, address, 0);
@@ -409,7 +403,7 @@ int r4300_read_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_
         /* Aleck64: the arcade bus answers physicals >= 0x80000000 unmasked */
         if (g_aleck64_enabled && address >= UINT32_C(0x80000000)) {
             const struct mem_handler* h = mem_get_handler(r4300->mem, address);
-            address &= ~UINT32_C(3);
+            address &= ~UINT32_C(7);
             mem_read32(h, address + 0, &w[0]);
             mem_read32(h, address + 4, &w[1]);
             *value = ((uint64_t)w[0] << 32) | w[1];
@@ -417,8 +411,7 @@ int r4300_read_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_
         }
     }
 
-    address &= UINT32_C(0x1ffffffc);
-    address &= ~UINT32_C(3);
+    address &= UINT32_C(0x1ffffff8);
 
     const struct mem_handler* handler = mem_get_handler(r4300->mem, address);
     mem_read32(handler, address + 0, &w[0]);
@@ -465,16 +458,9 @@ int r4300_write_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_
 /* Write aligned dword to memory */
 int r4300_write_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_t value, uint64_t mask)
 {
-    /* XXX: unaligned dword accesses should trigger a address error,
-     * but inaccurate timing of the core can lead to unaligned address on reset
-     * so just emit a warning and keep going */
-    if ((address & 0x7) != 0) {
-        DebugMessage(M64MSG_WARNING, "Unaligned dword write %08x", address);
-    }
-
     if ((address & UINT32_C(0xc0000000)) != UINT32_C(0x80000000)) {
 
-        invalidate_r4300_cached_code(r4300, address, 8);
+        invalidate_r4300_cached_code(r4300, address & ~UINT32_C(7), 8);
 
         address = virtual_to_physical_address(r4300, address, 1);
         if (address == 0) {
@@ -484,19 +470,19 @@ int r4300_write_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64
         /* Aleck64: the arcade bus answers physicals >= 0x80000000 unmasked */
         if (g_aleck64_enabled && address >= UINT32_C(0x80000000)) {
             const struct mem_handler* h = mem_get_handler(r4300->mem, address);
+            address &= ~UINT32_C(7);
             invalidate_r4300_cached_code(r4300, address, 8);
-            address &= ~UINT32_C(3);
             mem_write32(h, address + 0, value >> 32,      mask >> 32);
             mem_write32(h, address + 4, (uint32_t) value, (uint32_t) mask      );
             return 1;
         }
     }
 
+    address &= ~UINT32_C(7);
     invalidate_r4300_cached_code(r4300, address, 8);
     invalidate_r4300_cached_code(r4300, address ^ UINT32_C(0x20000000), 8);
 
-    address &= UINT32_C(0x1ffffffc);
-    address &= ~UINT32_C(3);
+    address &= UINT32_C(0x1ffffff8);
 
     const struct mem_handler* handler = mem_get_handler(r4300->mem, address);
     mem_write32(handler, address + 0, value >> 32,      mask >> 32);

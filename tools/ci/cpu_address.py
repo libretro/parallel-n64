@@ -4,7 +4,9 @@
 Every load and store there is goes to memory through a 64-bit physical address
 (0x9000... and 0x9800...), from a base register that is and is not the one
 loaded. Then come TLB misses, pages that are not valid or not dirty, what TLBR
-reads back, and Count after branches in delay slots, and COP0's 64-bit registers. The
+reads back, and Count after branches in delay slots, and COP0's 64-bit registers,
+loads and stores of an address that is not a multiple of their size, and loads to
+r0. The
 interpreters also find pages at any 64-bit address and raise what those without
 a segment do; compiled code goes by the lower half. Registers, memory and
 exceptions are compared with what a console leaves (n64-systemtest has the same
@@ -26,7 +28,7 @@ INDEX, ENTRYLO0, ENTRYLO1, CONTEXT, PAGEMASK, BADVADDR, ENTRYHI, XCONTEXT, ERROR
 OLD, NEW = 0x1122334455667788, 0x99aabbccddeeff00
 PATTERN = 0xbaddecaf01234567
 KX = 0x80
-VECTOR, SEEN, BAD, TO, IN = 22, 23, 24, 20, 21      # registers
+VECTOR, SEEN, BAD, TO, IN, DELAYED = 22, 23, 24, 20, 21, 19      # registers
 
 special = lambda fn, rs=0, rt=0, rd=0, sa=0: (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | fn
 move = lambda rd, rs: special(0x25, rs, 0, rd)
@@ -80,14 +82,59 @@ class Script:
 
 
 def handlers():
-    """at each vector: which one it is to VECTOR, Cause and BadVAddr to registers, and on after the instruction"""
+    """at each vector: which one it is to VECTOR, Cause and BadVAddr to registers, and on after the instruction;
+    DELAYED counts those of a delay slot"""
     code = []
     for at in (0x000, 0x080, 0x180):
-        body = [ori(VECTOR, 0, at), mfc0(SEEN, CAUSE), mfc0(BAD, BADVADDR), mfc0(26, EPC), mips(0xc, SEEN, SEEN, 0x7c),
-                addiu(26, 26, 4), mtc0(26, EPC), 0, 0, ERET, 0]
+        body = [ori(VECTOR, 0, at), mfc0(SEEN, CAUSE), mfc0(BAD, BADVADDR), mfc0(26, EPC), special(2, 0, SEEN, 27, 31),
+                special(0x21, 27, DELAYED, DELAYED), mips(0xc, SEEN, SEEN, 0x7c), addiu(26, 26, 4), mtc0(26, EPC), 0, 0, ERET, 0]
         for k, word in enumerate(body):
             code += li(8, word) + li(9, 0xa0000000 + at + 4 * k) + [sw(8, 0, 9)]
     return code
+
+
+def misaligned(s, pages):
+    """an address error, of the instruction itself, that leaves registers and memory alone"""
+    ops = [("LH", 0x21, 2), ("LHU", 0x25, 2), ("LW", 0x23, 4), ("LWU", 0x27, 4), ("LD", 0x37, 8), ("LL", 0x30, 4), ("LLD", 0x34, 8),
+           ("LWC1", 0x31, 4), ("LDC1", 0x35, 8), ("SH", 0x29, 2), ("SW", 0x2b, 4), ("SD", 0x3f, 8), ("SWC1", 0x39, 4), ("SDC1", 0x3d, 8)]
+    s.code += li(7, 0xa0000000 | DATA) + [sd(5, 0, 7), sd(5, 8, 7)]
+    # RDRAM both ways, a register, a page there is none of; the last word of RDRAM and the first past it
+    for at in 0x80000000 | DATA, 0xa0000000 | DATA, 0xa4300000, 0x00500000, 0x807ffff8, 0x80800000:
+        # a base a recompiler knows, and one it has just loaded
+        for how in "a constant", "a loaded":
+            base = li(3, at) if how == "a constant" else li(3, at) + [sw(3, 0x20, 7), memory(0x23, 3, 0x20, 7)]
+            for name, op, size in ops:
+                store = name[0] == "S"
+                for off in [o for o in (1, 2, 4, 7) if o % size]:
+                    what = "%s from %s %x + %d" % (name, how, at, off)
+                    bad = (at + off) - ((at & 0x80000000) << 1)
+                    s.code += base + [dmtc1(4, 6), ori(2, 0, 9)]
+                    s.raises(what, [memory(op, 6, off, 3)] if store or op & 0xf9 == 0x31 else [memory(op, 2, off, 3)], 0x180, 5 if store else 4, bad)
+                    s.out(KEPT, 9)
+                    if op in (0x31, 0x35):
+                        s.code += [dmfc1(2, 6)]
+                        s.out(what + ": the register", OLD)
+                off = size - 1
+                what = "%s from %s %x + %d in a delay slot" % (name, how, at, off)
+                s.code += base + [ori(DELAYED, 0, 0)]
+                s.raises(what, [beq(0, 0, 1), memory(op, 6 if store or op & 0xf9 == 0x31 else 2, off, 3)], 0x180, 5 if store else 4,
+                         (at + off) - ((at & 0x80000000) << 1))
+                s.out(what + ": how many of one", 1, DELAYED)
+            if at & 0xffffff == DATA:
+                # to the base itself, and what the stores left
+                s.code += base
+                s.raises("LW from %s %x to its base" % (how, at), [memory(0x23, 3, 1, 3)], 0x180, 4, at + 1 - (1 << 32))
+                for k in 0, 8:
+                    s.code += [ld(2, k, 7)]
+                    s.out("memory after those", PATTERN)
+    if not pages:
+        return
+    # a page there is, with nothing of RDRAM's segment about its address
+    s.code += [mtc0(0, INDEX), mtc0(0, PAGEMASK)] + li(2, PAGE >> 6 | 7) + [mtc0(2, ENTRYLO0), mtc0(2, ENTRYLO1)] + \
+        li(3, 0x00500000) + [mtc0(3, ENTRYHI), 0, 0, TLBWI, 0, 0]
+    for name, op, size in ops:
+        s.raises("%s from a page" % name, [memory(op, 6, size - 1, 3)], 0x180, 5 if name[0] == "S" else 4, 0x00500000 + size - 1)
+    s.code += li(3, 0x80000000) + [mtc0(3, ENTRYHI), mtc0(0, ENTRYLO0), mtc0(0, ENTRYLO1), 0, 0, TLBWI, 0, 0, mtc0(0, ENTRYHI)]
 
 
 def wide_registers(s, interpreter):
@@ -139,6 +186,7 @@ def wide_registers(s, interpreter):
         s.code += wide(2, probe) + [dmtc0(2, ENTRYHI), 0, 0, TLBP, 0, 0, mfc0(2, INDEX), 0]
         s.out("TLBP for " + name, found)
     s.code += entry(4, 0x80000000)
+    misaligned(s, True)
     if not interpreter:
         return
 
@@ -211,6 +259,35 @@ def script(interpreter):
             s.out("whether %s, %x" % (name, segment), 1, 8)
         s.code += [sd(5, 0, 7)]
 
+    # a linked pair, each in a delay slot
+    for name, load, store, value, left in (("LL and SC", 0x30, 0x38, 0xffffffffbaddecaf, 0xddeeff0001234567), ("LLD and SCD", 0x34, 0x3c, PATTERN, NEW)):
+        s.code += li(3, 0x80000000 | DATA) + [sd(5, 0, 7), move(8, 6), move(2, 0), beq(0, 0, 1), memory(load, 2, 0, 3),
+                                              beq(0, 0, 1), memory(store, 8, 0, 3), ld(9, 0, 7)]
+        s.out(name + " in delay slots: loaded", value)
+        s.out("whether it stored", 1, 8)
+        s.out("what it left", left, 9)
+    s.code += [sd(5, 0, 7)]
+
+    # to r0: stored as what it is, never written, and read for what reading does (the RSP's semaphore)
+    for name, load, store, left in (("SC", 0x30, 0x38, 0x01234567), ("SCD", 0x34, 0x3c, 0)):
+        s.code += li(3, 0x80000000 | DATA) + [sd(5, 0, 7), memory(load, 2, 0, 3), memory(store, 0, 0, 3), move(8, 0), ld(9, 0, 7)]
+        s.out(name + " of r0: what it left", left, 9)
+        s.out("r0 after it", 0, 8)
+    s.code += [sd(5, 0, 7)]
+    for name, op, off, left in LOADS:
+        s.code += li(3, 0x80000000 | DATA) + [memory(op, 0, off, 3), move(8, 0)]
+        s.out("r0 after %s to it" % name, 0, 8)
+        s.code += li(3, 0x00500000)
+        s.raises("%s to r0 where there is no page" % name, [memory(op, 0, off, 3)], 0, 2, 0x00500000 + off)
+        if name in ("LH", "LHU", "LW", "LWU", "LD", "LL", "LLD"):
+            s.code += li(3, 0x80000000 | DATA)
+            s.raises("%s to r0 from an odd address" % name, [memory(op, 0, 1, 3)], 0x180, 4, 0xffffffff80000001 | DATA)
+    s.code += li(3, 0xa4040000) + [sw(0, 0x1c, 3), memory(0x23, 0, 0x1c, 3), memory(0x23, 2, 0x1c, 3), sw(0, 0x1c, 3)]
+    s.out("SP_SEMAPHORE after a load of it to r0", 1)
+
+    # (before the TLB has an entry, and again when it has: Ari64 compiles RDRAM's test in two ways)
+    misaligned(s, False)
+
     # the TLB: what an entry reads back as
     for wrote, read in ((0x6000, 0x6000), (0x2000, 0), (0x4000, 0x6000), (0x1ffe000, 0x1ffe000), (0x17fc000, 0x1ffe000)):
         s.code += li(2, wrote) + [mtc0(2, PAGEMASK), ori(3, 0, 5), mtc0(3, INDEX), mtc0(0, ENTRYLO0), mtc0(0, ENTRYLO1)]
@@ -250,7 +327,8 @@ def script(interpreter):
     s.code += li(3, 0x00500000)
     for what, op, rt, off, code in (("LW", 0x23, 2, 8, 2), ("LB", 0x20, 2, 9, 2), ("LWL", 0x22, 2, 5, 2), ("LWR", 0x26, 2, 6, 2),
                                     ("LL", 0x30, 2, 8, 2), ("LLD", 0x34, 2, 8, 2), ("SW", 0x2b, 4, 8, 3),
-                                    ("SWL", 0x2a, 4, 1, 3), ("SWR", 0x2e, 4, 2, 3), ("LWC1", 0x31, 6, 8, 2)):
+                                    ("SWL", 0x2a, 4, 1, 3), ("SWR", 0x2e, 4, 2, 3), ("LDL", 0x1a, 2, 5, 2), ("LDR", 0x1b, 2, 6, 2),
+                                    ("SDL", 0x2c, 4, 1, 3), ("SDR", 0x2d, 4, 2, 3), ("LWC1", 0x31, 6, 8, 2)):
         s.raises("%s where there is no page" % what, [ori(2, 0, 9), memory(op, rt, off, 3)], 0, code, 0x00500000 + off)
         s.out(KEPT, 9)
     s.code += li(8, 0xa0000000 | DATA) + [memory(0x30, 2, 0, 8), ori(2, 0, 9)]

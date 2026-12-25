@@ -259,6 +259,10 @@ void exception_general(struct r4300_core* r4300);
 int64_t cp0_resolve_address(struct r4300_core* r4300, uint64_t address,
         uint32_t align_mask, int store);
 
+/* The address error of a compiled load or store, whose PC is that of the
+ * instruction after it. */
+void cp0_compiled_address_error(struct r4300_core* r4300, uint32_t address, int store);
+
 /* Clear ERL, or EXL when ERL is clear, and return the address ERET
  * resumes at. */
 uint32_t cp0_return_from_exception(struct r4300_core* r4300);

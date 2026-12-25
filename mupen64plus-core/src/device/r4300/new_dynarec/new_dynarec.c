@@ -372,6 +372,7 @@ static uintptr_t instr_addr[MAXBLOCK];
 static uintptr_t link_addr[MAXBLOCK][3];
 static int linkcount;
 static uintptr_t stubs[MAXBLOCK*3][8];
+static intptr_t stub_misaligned[MAXBLOCK*3]; /* another jump to the stub, or 0 */
 static int stubcount;
 static int literalcount;
 static int is_delayslot;
@@ -1922,6 +1923,7 @@ static void add_stub(int type,intptr_t addr,intptr_t retaddr,int a,intptr_t b,in
   stubs[stubcount][5]=c;
   stubs[stubcount][6]=d;
   stubs[stubcount][7]=e;
+  stub_misaligned[stubcount]=0;
   stubcount++;
 }
 
@@ -2461,6 +2463,10 @@ static void LL_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 3) {
+    cp0_compiled_address_error(r4300, state->address, 0);
+    return;
+  }
   if (r4300_read_aligned_word(r4300, state->address, &value)) {
     state->rt = (int64_t)(int32_t)value;
     cp0_load_linked(r4300, state->address);
@@ -2474,6 +2480,10 @@ static void LLD_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 7) {
+    cp0_compiled_address_error(r4300, state->address, 0);
+    return;
+  }
   if (r4300_read_aligned_dword(r4300, state->address, &value)) {
     state->rt = (int64_t)value;
     cp0_load_linked(r4300, state->address);
@@ -2486,6 +2496,10 @@ static void SC_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 3) {
+    cp0_compiled_address_error(r4300, state->address, 1);
+    return;
+  }
   if (!r4300->llbit)
     state->rt = 0;
   else if (r4300_write_aligned_word(r4300, state->address, (uint32_t)state->rt, ~UINT32_C(0))) {
@@ -2500,6 +2514,10 @@ static void SCD_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 7) {
+    cp0_compiled_address_error(r4300, state->address, 1);
+    return;
+  }
   if (!r4300->llbit)
     state->rt = 0;
   else if (r4300_write_aligned_dword(r4300, state->address, (uint64_t)state->rt, ~UINT64_C(0))) {
@@ -2528,6 +2546,10 @@ static void read_hword_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 1) {
+    cp0_compiled_address_error(r4300, state->address, 0);
+    return;
+  }
   unsigned int shift = hshift(state->address);
   if (r4300_read_aligned_word(r4300, state->address, &value)) {
     state->rdword = (uint64_t)((value >> shift) & 0xffff);
@@ -2541,6 +2563,10 @@ static void read_word_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 3) {
+    cp0_compiled_address_error(r4300, state->address, 0);
+    return;
+  }
   if (r4300_read_aligned_word(r4300, state->address, &value)) {
     state->rdword = (uint64_t)(value);
   }
@@ -2552,6 +2578,10 @@ static void read_dword_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 7) {
+    cp0_compiled_address_error(r4300, state->address, 0);
+    return;
+  }
   r4300_read_aligned_dword(r4300, state->address, (uint64_t*)&state->rdword);
   UPDATE_COUNT_OUT
 }
@@ -2572,6 +2602,10 @@ static void write_hword_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 1) {
+    cp0_compiled_address_error(r4300, state->address, 1);
+    return;
+  }
   unsigned int shift = hshift(state->address);
   state->wword <<= shift;
   r4300_write_aligned_word(r4300, state->address, state->wword, UINT32_C(0xffff) << shift);
@@ -2593,6 +2627,10 @@ static void write_word_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 3) {
+    cp0_compiled_address_error(r4300, state->address, 1);
+    return;
+  }
   r4300_write_aligned_word(r4300, state->address, state->wword, UINT32_C(0xffffffff));
   if (pure_interp_mi_window_wanted(state->address, state->wword, UINT32_C(0xffffffff))
       && (r4300->mi->regs[MI_INIT_MODE_REG] & 0x180) && !r4300->delay_slot
@@ -2609,6 +2647,10 @@ static void write_dword_new(int pcaddr, int count)
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  if (state->address & 7) {
+    cp0_compiled_address_error(r4300, state->address, 1);
+    return;
+  }
   /* NOTE: in dynarec, we only need an all-one mask */
   r4300_write_aligned_dword(r4300, state->address, state->wdword, ~UINT64_C(0));
   UPDATE_COUNT_OUT
@@ -2655,7 +2697,7 @@ static void LDL_new(int pcaddr, int count)
   unsigned int n = (state->address & 7);
   unsigned int shift = 8 * n;
   uint64_t mask = BITS_BELOW_MASK64(8 * n);
-  if(r4300_read_aligned_dword(r4300, state->address & ~UINT32_C(7), &value)) {
+  if(r4300_read_aligned_dword(r4300, state->address, &value)) {
       state->rdword = (state->wdword & mask) | (value << shift);
   }
   UPDATE_COUNT_OUT
@@ -2670,7 +2712,7 @@ static void LDR_new(int pcaddr, int count)
   unsigned int n = (state->address & 7);
   unsigned int shift = 8 * (7 - n);
   uint64_t mask = (n == 7) ? UINT64_C(0) : BITS_ABOVE_MASK64(8 * (n + 1));
-  if(r4300_read_aligned_dword(r4300, state->address & ~UINT32_C(7), &value)){
+  if(r4300_read_aligned_dword(r4300, state->address, &value)){
       state->rdword = (state->wdword & mask) | (value >> shift);
   }
   UPDATE_COUNT_OUT
@@ -2708,7 +2750,7 @@ static void SDL_new(int pcaddr, int count)
   unsigned int n = (state->address & 7);
   unsigned int shift = 8 * n;
   uint64_t mask = (n == 0) ? ~UINT64_C(0) : BITS_BELOW_MASK64(8 * (8 - n));
-  r4300_write_aligned_dword(r4300, state->address & ~UINT32_C(0x7), state->wdword >> shift, mask);
+  r4300_write_aligned_dword(r4300, state->address, state->wdword >> shift, mask);
   UPDATE_COUNT_OUT
 }
 
@@ -2720,7 +2762,7 @@ static void SDR_new(int pcaddr, int count)
   unsigned int n = (state->address & 7);
   unsigned int shift = 8 * (7 - n);
   uint64_t mask = BITS_ABOVE_MASK64(8 * (7 - n));
-  r4300_write_aligned_dword(r4300, state->address & ~UINT32_C(0x7), state->wdword << shift, mask);
+  r4300_write_aligned_dword(r4300, state->address, state->wdword << shift, mask);
   UPDATE_COUNT_OUT
 }
 
@@ -4189,6 +4231,9 @@ static void delayslot_alloc(struct regstat *current,int i)
     case FCOMP:
       fcomp_alloc(current,i);
       break;
+    case ATOMIC:
+      atomic_alloc(current,i);
+      break;
   }
 }
 
@@ -5461,11 +5506,23 @@ static void emit_xkphys_fold(int i,const struct regstat *i_regs,int addr)
 #endif
 }
 
+/* The bits that are clear in the address of an aligned load or store */
+static int alignment_mask(int i)
+{
+  switch(opcode[i]) {
+    case 0x21: case 0x25: case 0x29: return 1; // LH/LHU/SH
+    case 0x23: case 0x27: case 0x2B: case 0x31: case 0x39: return 3; // LW/LWU/SW/LWC1/SWC1
+    case 0x37: case 0x3F: case 0x35: case 0x3D: return 7; // LD/SD/LDC1/SDC1
+  }
+  return 0;
+}
+
 static void do_readstub(int n)
 {
   assem_debug("do_readstub %x",start+stubs[n][3]*4);
   literal_pool(256);
   set_jump_target(stubs[n][1],(intptr_t)out);
+  if(stub_misaligned[n]) set_jump_target(stub_misaligned[n],(intptr_t)out);
   int type=stubs[n][0];
   int i=stubs[n][3];
   int addr=stubs[n][4];
@@ -5494,34 +5551,29 @@ static void do_readstub(int n)
     ftable=(intptr_t)read_word_new;
   else if(type==LOADD_STUB)
     ftable=(intptr_t)read_dword_new;
+  /* these keep a part of the register, which r0 is not given one for */
   else if(type==LOADWL_STUB)
   {
-    assert(rt>=0);
     ftable=(intptr_t)LWL_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wword);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wword);
   }
   else if(type==LOADWR_STUB)
   {
-    assert(rt>=0);
     ftable=(intptr_t)LWR_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
     if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
   else if(type==LOADDL_STUB)
   {
-    assert(rt>=0);
-    assert(rth>=0);
     ftable=(intptr_t)LDL_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
-    emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
   else if(type==LOADDR_STUB)
   {
-    assert(rt>=0);
-    assert(rth>=0);
     ftable=(intptr_t)LDR_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
-    emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
 
   int cc=get_reg(i_regmap,CCREG);
@@ -5590,8 +5642,11 @@ static void inline_readstub(int type, int i, u_int addr_const, char addr, struct
 #endif
   {
     assert(addr>=0);
-    if(addr_const)
+    if(addr_const) {
+      /* what loads from RDRAM have there is where that is in the host's */
+      if(addr_const&alignment_mask(i)) emit_movimm(addr_const,addr);
       emit_writeword(addr,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.address);
+    }
     else
       emit_xkphys_fold(i,i_regs,addr);
   }
@@ -5605,34 +5660,29 @@ static void inline_readstub(int type, int i, u_int addr_const, char addr, struct
     ftable=(intptr_t)read_word_new;
   else if(type==LOADD_STUB)
     ftable=(intptr_t)read_dword_new;
+  /* these keep a part of the register, which r0 is not given one for */
   else if(type==LOADWL_STUB)
   {
-    assert(rt>=0);
     ftable=(intptr_t)LWL_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wword);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wword);
   }
   else if(type==LOADWR_STUB)
   {
-    assert(rt>=0);
     ftable=(intptr_t)LWR_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
     if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
   else if(type==LOADDL_STUB)
   {
-    assert(rt>=0);
-    assert(rth>=0);
     ftable=(intptr_t)LDL_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
-    emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
   else if(type==LOADDR_STUB)
   {
-    assert(rt>=0);
-    assert(rth>=0);
     ftable=(intptr_t)LDR_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
-    emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
+    if(rt>=0) emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
 
   int cc=get_reg(i_regs->regmap,CCREG);
@@ -5710,6 +5760,7 @@ static void do_writestub(int n)
   assem_debug("do_writestub %x",start+stubs[n][3]*4);
   literal_pool(256);
   set_jump_target(stubs[n][1],(intptr_t)out);
+  if(stub_misaligned[n]) set_jump_target(stub_misaligned[n],(intptr_t)out);
   int type=stubs[n][0];
   int i=stubs[n][3];
   int addr=stubs[n][4];
@@ -5878,11 +5929,9 @@ static void inline_writestub(int type, int i, u_int addr_const, char addr, struc
 
   restore_regs(reglist);
 
-  if(((signed int)addr_const>=(signed int)0xC0000000)||((addr_const>>16)==0xa430)||((addr_const>>16)==0x8430)) {
-    // Theoretically we can have a pagefault here, if the TLB has never
-    // been enabled and the address is outside the range 80000000..BFFFFFFF
-    // Write out the registers so the pagefault can be handled.  This is
-    // a very rare case and likely represents a bug.
+  /* Any address can raise: by its page, or for not being aligned. And MI_MODE
+   * has the exception's way out taken. */
+  {
     emit_cmpmem_imm((intptr_t)&g_dev.r4300.new_dynarec_hot_state.pending_exception,0);
     intptr_t jaddr=(intptr_t)out;
     emit_jeq(0);
@@ -6865,11 +6914,50 @@ void shift_assemble(int i,struct regstat *i_regs)
 }
 #endif
 
+/* A jump for an address with any bit of mask set; 0 if there are none */
+static intptr_t emit_misaligned_jump(int addr,int mask)
+{
+  intptr_t jaddr;
+  if(!mask) return 0;
+  emit_testimm(addr,mask);
+  jaddr=(intptr_t)out;
+  emit_jne(0);
+  return jaddr;
+}
+
+/* A jump for an address that is not of RDRAM through KSEG0, or that has any
+ * bit of mask set. The latter takes a jump of its own on some hosts, and
+ * *misaligned is 0 on the others. */
+static intptr_t emit_rdram_jump(int addr,int mask,intptr_t *misaligned)
+{
+  intptr_t jaddr;
+#if NEW_DYNAREC == NEW_DYNAREC_X64 || NEW_DYNAREC == NEW_DYNAREC_ARM64
+  if(mask) {
+  #if NEW_DYNAREC == NEW_DYNAREC_X64
+    emit_addimm(addr,(int)0x80000000,HOST_TEMPREG);
+  #else
+    emit_xorimm(addr,(int)0x80000000,HOST_TEMPREG);
+  #endif
+    emit_testimm(HOST_TEMPREG,(int)0xFF800000|mask);
+    jaddr=(intptr_t)out;
+    emit_jne(0);
+    *misaligned=0;
+    return jaddr;
+  }
+#endif
+  *misaligned=emit_misaligned_jump(addr,mask);
+  emit_cmpimm(addr,0x800000);
+  jaddr=(intptr_t)out;
+  emit_jno(0);
+  return jaddr;
+}
+
 static void load_assemble(int i,struct regstat *i_regs)
 {
   signed char s,th,tl,addr,map=-1,cache=-1;
   int offset,type=0,memtarget=0,c=0;
-  intptr_t jaddr=0;
+  intptr_t jaddr=0,jaddr_align=0;
+  int mask=alignment_mask(i),misaligned=0; // misaligned: the constant address is
   u_int hr,reglist=0;
   int agr=AGEN1+(i&1);
   th=get_reg(i_regs->regmap,rt1[i]|64);
@@ -6884,6 +6972,7 @@ static void load_assemble(int i,struct regstat *i_regs)
     c=(i_regs->wasconst>>s)&1;
     memtarget=c&&((signed int)(constmap[i][s]+offset))<(signed int)0x80800000;
     if(c&&using_tlb&&((signed int)(constmap[i][s]+offset))>=(signed int)0xC0000000) memtarget=1;
+    if(c&&((constmap[i][s]+offset)&mask)) misaligned=1,memtarget=0;
   }
 
   int temp=get_reg(i_regs->regmap,agr);
@@ -6914,15 +7003,7 @@ static void load_assemble(int i,struct regstat *i_regs)
       if(rs1[i]!=29||start<0x80001000||start>=0x80800000)
       #endif
       {
-        emit_cmpimm(addr,0x800000);
-        jaddr=(intptr_t)out;
-        #ifdef CORTEX_A8_BRANCH_PREDICTION_HACK
-        // Hint to branch predictor that the branch is unlikely to be taken
-        if(rs1[i]>=28)
-          emit_jno_unlikely(0);
-        else
-        #endif
-        emit_jno(0);
+        jaddr=emit_rdram_jump(addr,mask,&jaddr_align);
       }
     }
     #ifdef RAM_OFFSET
@@ -6936,7 +7017,8 @@ static void load_assemble(int i,struct regstat *i_regs)
       if(map<0) emit_loadreg(ROREG,map=HOST_TEMPREG);
     }
     #endif
-  }else{ // using tlb
+  }else if(!misaligned) { // using tlb
+    if(!c) jaddr_align=emit_misaligned_jump(addr,mask);
     int x=0;
     if (opcode[i]==0x20||opcode[i]==0x24) x=3; // LB/LBU
     if (opcode[i]==0x21||opcode[i]==0x25) x=2; // LH/LHU
@@ -7030,6 +7112,7 @@ static void load_assemble(int i,struct regstat *i_regs)
   }
   if(jaddr) {
     add_stub(type,jaddr,(intptr_t)out,i,addr,(intptr_t)i_regs,ccadj[i],reglist);
+    stub_misaligned[stubcount-1]=jaddr_align;
   } else if(c&&!memtarget) {
     inline_readstub(type,i,constmap[i][s]+offset,addr,i_regs,rt1[i],ccadj[i],reglist);
   }
@@ -7050,7 +7133,8 @@ static void store_assemble(int i,struct regstat *i_regs)
 {
   signed char s,th,tl,real_addr,addr,temp,map=-1,cache=-1;
   int offset,type=0,memtarget=0,c=0;
-  intptr_t jaddr=0;
+  intptr_t jaddr=0,jaddr_align=0;
+  int mask=alignment_mask(i),misaligned=0; // misaligned: the constant address is
   u_int hr,reglist=0;
   int agr=AGEN1+(i&1);
   th=get_reg(i_regs->regmap,rs2[i]|64);
@@ -7063,6 +7147,7 @@ static void store_assemble(int i,struct regstat *i_regs)
     c=(i_regs->wasconst>>s)&1;
     memtarget=c&&((signed int)(constmap[i][s]+offset))<(signed int)0x80800000;
     if(c&&using_tlb&&((signed int)(constmap[i][s]+offset))>=(signed int)0xC0000000) memtarget=1;
+    if(c&&((constmap[i][s]+offset)&mask)) misaligned=1,memtarget=0;
   }
   assert(tl>=0);
   assert(temp>=0);
@@ -7089,20 +7174,7 @@ static void store_assemble(int i,struct regstat *i_regs)
       memtarget=1;
       if(rs1[i]!=29||start<0x80001000||start>=0x80800000)
       #endif
-      emit_cmpimm(addr,0x800000);
-      #ifdef R29_HACK
-      if(rs1[i]!=29||start<0x80001000||start>=0x80800000)
-      #endif
-      {
-        jaddr=(intptr_t)out;
-        #ifdef CORTEX_A8_BRANCH_PREDICTION_HACK
-        // Hint to branch predictor that the branch is unlikely to be taken
-        if(rs1[i]>=28)
-          emit_jno_unlikely(0);
-        else
-        #endif
-        emit_jno(0);
-      }
+      jaddr=emit_rdram_jump(addr,mask,&jaddr_align);
       #ifdef DESTRUCTIVE_SHIFT
       if(s==addr) emit_mov(s,temp);
       #endif
@@ -7113,7 +7185,8 @@ static void store_assemble(int i,struct regstat *i_regs)
       if(map<0) emit_loadreg(ROREG,map=HOST_TEMPREG);
     }
     #endif
-  }else{ // using tlb
+  }else if(!misaligned) { // using tlb
+    if(!c) jaddr_align=emit_misaligned_jump(addr,mask);
     int x=0;
     if (opcode[i]==0x28) x=3; // SB
     if (opcode[i]==0x29) x=2; // SH
@@ -7175,6 +7248,7 @@ static void store_assemble(int i,struct regstat *i_regs)
   }
   if(jaddr) {
     add_stub(type,jaddr,(intptr_t)out,i,real_addr,(intptr_t)i_regs,ccadj[i],reglist);
+    stub_misaligned[stubcount-1]=jaddr_align;
   } else if(c&&!memtarget) {
     inline_writestub(type,i,constmap[i][s]+offset,real_addr,i_regs,rs2[i],ccadj[i],reglist);
   }
@@ -7468,7 +7542,8 @@ static void c1ls_assemble(int i,struct regstat *i_regs)
 {
   signed char s,th,tl,real_addr,addr,temp,ar,map=-1;
   int offset,type=0,memtarget=0,c=0;
-  intptr_t jaddr,jaddr2=0;
+  intptr_t jaddr,jaddr2=0,jaddr_align=0;
+  int mask=alignment_mask(i),misaligned=0; // misaligned: the constant address is
   u_int hr,reglist=0;
   int agr=AGEN1+(i&1);
   th=get_reg(i_regs->regmap,FTEMP|64);
@@ -7498,6 +7573,7 @@ static void c1ls_assemble(int i,struct regstat *i_regs)
     c=(i_regs->wasconst>>s)&1;
     memtarget=c&&((signed int)(constmap[i][s]+offset))<(signed int)0x80800000;
     if(c&&using_tlb&&((signed int)(constmap[i][s]+offset))>=(signed int)0xC0000000) memtarget=1;
+    if(c&&((constmap[i][s]+offset)&mask)) misaligned=1,memtarget=0;
   }
   if(offset||s<0||c) addr=ar;
   else addr=s;
@@ -7534,9 +7610,7 @@ static void c1ls_assemble(int i,struct regstat *i_regs)
   // Generate address + offset
   if(!using_tlb) {
     if(!c) {
-      emit_cmpimm(addr,0x800000);
-      jaddr2=(intptr_t)out;
-      emit_jno(0);
+      jaddr2=emit_rdram_jump(addr,mask,&jaddr_align);
       #ifdef DESTRUCTIVE_SHIFT
       if (opcode[i]==0x39||opcode[i]==0x3D) { // SWC1/SDC1
         if(s==addr) emit_mov(s,temp);
@@ -7555,8 +7629,9 @@ static void c1ls_assemble(int i,struct regstat *i_regs)
     }
     #endif
   }
-  else
+  else if(!misaligned)
   {
+    if(!c) jaddr_align=emit_misaligned_jump(addr,mask);
     map=get_reg(i_regs->regmap,TLREG);
     int cache=get_reg(i_regs->regmap,MMREG);
     assert(map>=0);
@@ -7619,6 +7694,7 @@ static void c1ls_assemble(int i,struct regstat *i_regs)
   }
   if(jaddr2) {
     add_stub(type,jaddr2,(intptr_t)out,i,real_addr,(intptr_t)i_regs,ccadj[i],reglist);
+    stub_misaligned[stubcount-1]=jaddr_align;
   } else if(c&&!memtarget) {
     if (opcode[i]==0x39||opcode[i]==0x3D) // SWC1/SDC1
       inline_writestub(type,i,constmap[i][s]+offset,real_addr,i_regs,FTEMP,ccadj[i],reglist);
@@ -7887,6 +7963,8 @@ static void ds_assemble(int i,struct regstat *i_regs)
       multdiv_assemble(i,i_regs);break;
     case MOV:
       mov_assemble(i,i_regs);break;
+    case ATOMIC:
+      atomic_assemble(i,i_regs);break;
     case SYSCALL:
     case SPAN:
     case UJUMP:
@@ -7951,6 +8029,8 @@ static void ds_assemble_entry(int i)
       multdiv_assemble(t,&regs[t]);break;
     case MOV:
       mov_assemble(t,&regs[t]);break;
+    case ATOMIC:
+      atomic_assemble(t,&regs[t]);break;
     case SYSCALL:
     case SPAN:
     case UJUMP:
@@ -9484,6 +9564,8 @@ static void pagespan_ds(void)
       multdiv_assemble(0,&regs[0]);break;
     case MOV:
       mov_assemble(0,&regs[0]);break;
+    case ATOMIC:
+      atomic_assemble(0,&regs[0]);break;
     case SYSCALL:
     case SPAN:
     case UJUMP:

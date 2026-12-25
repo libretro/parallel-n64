@@ -182,6 +182,7 @@ struct r4300_core
 
         /* Memory accesses variables */
         uint64_t* rdword;
+        uint64_t unused;        /* what loads to r0 are to */
         uint32_t wmask;
         uint32_t address;
         uint32_t wword;

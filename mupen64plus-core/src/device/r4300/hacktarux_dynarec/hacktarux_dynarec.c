@@ -490,7 +490,7 @@ void gen_LB(struct r4300_core* r4300)
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), gpr2);
     mov_reg64_imm64(gpr1, (unsigned long long) r4300->recomp.dst->f.i.rt);
     mov_m64rel_xreg64((unsigned long long *)(&r4300->recomp.rdword), gpr1);
-    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_word);
+    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_byte);
     call_reg64(gpr2);
     and_reg64_reg64(RAX, RAX);
     je_rj(57);
@@ -566,7 +566,7 @@ void gen_LBU(struct r4300_core* r4300)
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), gpr2);
     mov_reg64_imm64(gpr1, (unsigned long long) r4300->recomp.dst->f.i.rt);
     mov_m64rel_xreg64((unsigned long long *)(&r4300->recomp.rdword), gpr1);
-    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_word);
+    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_byte);
     call_reg64(gpr2);
     and_reg64_reg64(RAX, RAX);
     je_rj(48);
@@ -604,8 +604,8 @@ void gen_LH(struct r4300_core* r4300)
 
     ld_register_alloc2(r4300, &gpr1, &gpr2, &base1, &base2);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(gpr1, 0xDF800000);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(gpr1, 0xDF800000 | 1);
     cmp_reg32_imm32(gpr1, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -642,7 +642,7 @@ void gen_LH(struct r4300_core* r4300)
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), gpr2);
     mov_reg64_imm64(gpr1, (unsigned long long) r4300->recomp.dst->f.i.rt);
     mov_m64rel_xreg64((unsigned long long *)(&r4300->recomp.rdword), gpr1);
-    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_word);
+    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_half);
     call_reg64(gpr2);
     and_reg64_reg64(RAX, RAX);
     je_rj(58);
@@ -679,8 +679,8 @@ void gen_LHU(struct r4300_core* r4300)
 
     ld_register_alloc2(r4300, &gpr1, &gpr2, &base1, &base2);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(gpr1, 0xDF800000);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(gpr1, 0xDF800000 | 1);
     cmp_reg32_imm32(gpr1, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -717,7 +717,7 @@ void gen_LHU(struct r4300_core* r4300)
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), gpr2);
     mov_reg64_imm64(gpr1, (unsigned long long) r4300->recomp.dst->f.i.rt);
     mov_m64rel_xreg64((unsigned long long *)(&r4300->recomp.rdword), gpr1);
-    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_word);
+    mov_reg64_imm64(gpr2, (unsigned long long)dynarec_read_aligned_half);
     call_reg64(gpr2);
     and_reg64_reg64(RAX, RAX);
     je_rj(48);
@@ -761,8 +761,8 @@ void gen_LW(struct r4300_core* r4300)
 
     ld_register_alloc(r4300, &gpr1, &gpr2, &base1, &base2);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(gpr1, 0xDF800000);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(gpr1, 0xDF800000 | 3);
     cmp_reg32_imm32(gpr1, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -819,8 +819,8 @@ void gen_LWU(struct r4300_core* r4300)
 
     ld_register_alloc(r4300, &gpr1, &gpr2, &base1, &base2);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(gpr1, 0xDF800000);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(gpr1, 0xDF800000 | 3);
     cmp_reg32_imm32(gpr1, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -893,8 +893,8 @@ void gen_LD(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, 0xDF800000);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, 0xDF800000 | 7);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -1062,8 +1062,8 @@ void gen_SH(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK | 1);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -1157,8 +1157,8 @@ void gen_SW(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK | 3);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -1250,8 +1250,8 @@ void gen_SD(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK | 7);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -4676,8 +4676,8 @@ void gen_LWC1(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.lf.offset);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, 0xDF800000);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, 0xDF800000 | 3);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -4731,8 +4731,8 @@ void gen_LDC1(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.lf.offset);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, 0xDF800000);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, 0xDF800000 | 7);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -4790,8 +4790,8 @@ void gen_SWC1(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.lf.offset);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK | 3);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
@@ -4868,8 +4868,8 @@ void gen_SDC1(struct r4300_core* r4300)
     add_eax_imm32((int)r4300->recomp.dst->f.lf.offset);
     mov_reg32_reg32(EBX, EAX);
 
-    /* is address in RDRAM ? */
-    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK);
+    /* is address in RDRAM, and aligned ? */
+    and_reg32_imm32(EAX, RDRAM_STORE_DIRECT_MASK | 7);
     cmp_reg32_imm32(EAX, 0x80000000);
 
     /* when fast_memory is true, we know that there is
