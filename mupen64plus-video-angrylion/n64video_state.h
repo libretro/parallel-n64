@@ -13,6 +13,10 @@
 #define RDP_STATE_CMD_WORDS 44          /* the longest command */
 #define RDP_STATE_RECT      32
 
+/* Whether field @now is shown with what is kept of field @kept: a frame of run-
+ * ahead or a rewind is a field or two away, any other state is another picture. */
+#define RDP_FIELD_NEAR(now, kept) ((uint32_t)((now) - (kept) + 2u) <= 5u)
+
 struct rdp_saved_state
 {
     uint32_t there;                     /* 0: not this renderer's state */

@@ -11,7 +11,8 @@ draw a display list that goes on while it is drawn, with vertices that are
 loaded once and then gone. The last sets the RDP up and loads a texture
 once, and draws with that; its commands come in halves. Another blends what
 covers pixels only in part over what it drew before. An interlaced
-picture must have each field on its own lines.
+picture must have each field on its own lines, and the first after a load
+nothing of the one before it.
 After a load, in the same session or in one that has just begun, each
 frame's state must be the bytes it was before, and the task must go on from
 the same registers on another RSP plugin.
@@ -350,50 +351,96 @@ def edges(core):
     core.core.retro_unload_game()
 
 
-def interlaced(core):
+def interlaced_cartridge():
+    """Two interlaced pictures, 32 fields of the one and then of the other."""
     steps = field(0x20c, True)
     steps += [(0xa4400004, IMAGE), (0xa4400008, 2 * WIDTH)]
     steps.append([
         0x3c08a010, 0x24090001,     # lui   t0, IMAGE; li t1, 1
-        0x3c0a0004, 0x354ab000,     # li    t2, bytes: 320 * 480 pixels
+        0x3c0a000c, 0x354ab000,     # li    t2, bytes: up to the second's end
         0x01485021,                 # addu  t2, t2, t0
-        0x00094940, 0x25290321,     # sll   t1, t1, 5; addiu t1, t1, 0x321
+        0x000858c0, 0x012b4821,     # sll   t3, t0, 3; addu t1, t1, t3
         0xad090000, 0x25080004,     # sw    t1, 0(t0); addiu t0, t0, 4
         0x150afffb, 0,              # bne   t0, t2, back
+        0x24100000, 0x24110000,     # li    s0, 0; li s1, 0
     ])
-    # (one field from the first line and one from the second, by hand)
-    loop = [0x3c08a440]             # lui   t0, 0xa440 (VI registers)
-    for line in (0, 2 * WIDTH):
-        loop += [0x3c090010 | 0, 0x35290000 | line,
-                 0xad090004,        # sw    t1, VI_ORIGIN
-                 0x3c0b000b, 0x356be700,  # li t3, counts: about a field
-                 0x400a4800, 0x014b5021, 0x400b4800, 0x016a6023,
-                 0x0580fffd, 0]
-    loop += [0x10000000 | -(len(loop)) & 0xffff, 0]
-    image = cartridge(steps + [loop], "E")
+    # (each field from its own line, as the VI tells which it is at)
+    loop = [
+        0x3c08a440,                 # lui   t0, 0xa440 (VI registers)
+        # again:
+        0x8d090010,                 # lw    t1, VI_CURRENT
+        0x31290001,                 # andi  t1, t1, 1
+        0x1131fffd, 0,              # beq   t1, s1, again
+        0x01208825,                 # move  s1, t1
+        0x26100001,                 # addiu s0, s0, 1
+        0x00105942,                 # srl   t3, s0, 5
+        0x316b0001,                 # andi  t3, t3, 1
+        0x000b5cc0,                 # sll   t3, t3, 19: the other is 0x80000 on
+        0x3c0a0010,                 # lui   t2, IMAGE
+        0x014b5021,                 # addu  t2, t2, t3
+        0x00095823,                 # negu  t3, t1
+        0x316b0000 | 2 * WIDTH,     # andi  t3, t3, a line
+        0x014b5021,                 # addu  t2, t2, t3
+        0x1000fff1, 0xad0a0004,     # b     again; sw t2, VI_ORIGIN
+    ]
+    return cartridge(steps + [loop], "E")
+
+
+def field_alone(got, want, height):
+    """Whether a picture is one field of another, each line of it twice."""
+    pitch = len(want) // height
+    rows = [(got[i:i + pitch], got[i + pitch:i + 2 * pitch],
+             want[i:i + pitch], want[i + pitch:i + 2 * pitch])
+            for i in range(0, len(want), 2 * pitch)]
+    return (len(got) == len(want) and all(a == b for a, b, _, _ in rows)
+            and any(all(row[0] == row[2 + field] for row in rows) for field in (0, 1)))
+
+
+def interlaced(core, title="interlaced fields", woven=True):
+    image = interlaced_cartridge()
     pictures = []
-    seen = C.CFUNCTYPE(None, C.c_void_p, C.c_uint, C.c_uint, C.c_size_t)(
-        lambda pixels, _, height, pitch:
-            pictures.append(pixels and C.string_at(pixels, pitch * height)))
+
+    def seen(pixels, _, height, pitch):
+        # (or the one before again)
+        pictures.append((C.string_at(pixels, pitch * height), height) if pixels else pictures[-1])
+    seen = C.CFUNCTYPE(None, C.c_void_p, C.c_uint, C.c_uint, C.c_size_t)(seen)
     core.core.retro_set_video_refresh(seen)
     session = Session(core, image)
-    session.run(20)
+
+    def after(count):
+        del pictures[:-1]
+        session.run(count)
+        return pictures[1:]
+
+    session.run(16)
+    after(2)
     start = session.save()
-    pictures.clear()
-    session.run(FRAMES)
-    want = list(pictures)
-    assert len(set(want)) > 1, "the fields are the same"
-    for warm_up in (2, 3):
-        core.core.retro_unload_game()
-        session = Session(core, image)
-        session.run(warm_up)
+    want = after(1)
+    # a field drawn again, as for a frame of run-ahead: nothing is different
+    session.load(start)
+    again = after(6)
+    assert again[0] == want[0], "drawn again, the field is woven with something else"
+    want = again
+    if woven:
+        assert not field_alone(want[0][0], *want[0]), "the fields are the same"
+    # from the other picture, and in a session that has just begun
+    first = []
+    for new in (False, True):
+        if new:
+            core.core.retro_unload_game()
+            session = Session(core, image)
+            session.run(2)
+        else:
+            assert after(20)[-1] not in want, "the pictures are the same"
         session.load(start)
-        pictures.clear()
-        session.run(FRAMES)
-        # (the first is woven with the one before it)
-        apart = [i for i in range(1, FRAMES) if pictures[i] != want[i]]
-        assert not apart, (warm_up, apart)
-    print("interlaced fields: passed")
+        got = after(6)
+        if woven:
+            assert field_alone(got[0][0], *want[0]), (new, "the first picture has something else in it")
+            assert got[1:] == want[1:], new
+        first.append(got[0])
+        assert got[2:] == want[2:], new
+    assert first[0] == first[1], "the first picture depends on the one before it"
+    print(title + ": passed")
     core.core.retro_unload_game()
     core.core.retro_set_video_refresh(core.callbacks[1])
 
@@ -560,6 +607,9 @@ def main():
         del core.options[b"parallel-n64-upscaling"]
         edges(core)
         interlaced(core)
+        core.options[b"parallel-n64-angrylion-vioverlay"] = b"Unfiltered"
+        interlaced(core, "interlaced fields, unfiltered", False)
+        del core.options[b"parallel-n64-angrylion-vioverlay"]
         mapped_reads(core)
         for kind in (1, 2):
             rsp_task(core, kind)

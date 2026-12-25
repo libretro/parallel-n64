@@ -137,8 +137,7 @@ static void savestates_load_rdp(const struct rdp_saved_state *rdp, const unsigne
    }
 #endif
 #ifdef HAVE_THR_AL
-   if (rdp != NULL)
-      n64video_state_load(rdp);
+   n64video_state_load(rdp);
    n64video_hidden_load(hidden, images);
 #endif
 }

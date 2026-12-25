@@ -14,6 +14,10 @@ storage, without the RDRAM import, single-threaded, and asynchronous.
 A state is also loaded by angrylion, and one of angrylion's by ParaLLEl-RDP:
 they draw the same, so each must go on as if it had been its own.
 
+Interlaced, the pictures shown are compared: with run-ahead they must be what
+they are without, and the first after a load may have nothing of the one
+before it.
+
   parallel_rdp_state.py --core parallel_n64_libretro.so --host ./lrhost_vk \\
                         --software-host ./lrhost
 """
@@ -99,6 +103,38 @@ def main():
             run(args.software_host, rom, RUNS, ANGRYLION, LRHOST_SAVE=state, LRHOST_SAVE_AT=str(SAVED))
             check(f"{title}, a state of angrylion's in ParaLLEl-RDP",
                   run(args.host, rom, RUNS - SAVED - 1, PARALLEL, LRHOST_STATE=state), software)
+
+        def shown(first, count, options, **environment):
+            """The pictures of those runs, and their height."""
+            with tempfile.TemporaryDirectory() as frames:
+                run(args.host, rom, first + count, PARALLEL + options, LRHOST_DUMPDIR=frames,
+                    LRHOST_DUMP_FROM=str(first + 1), LRHOST_DUMP_TO=str(first + count), **environment)
+                files = [Path(frames) / f"{number:04d}.raw" for number in range(first + 1, first + count + 1)]
+                height = int(Path(f"{files[0]}.size").read_text().split()[1])
+                return [file.read_bytes() for file in files], height
+
+        def expect(name, passed):
+            nonlocal failures
+            print(f"{name}: {'passed' if passed else 'FAILED'}")
+            failures += not passed
+
+        rom.write_bytes(state_replay.interlaced_cartridge())
+        for title, options in (("1x", ()), ("2x", ("parallel-n64-upscaling=2x",)),
+                               ("2x, downscaled", ("parallel-n64-upscaling=2x",
+                                                   "parallel-n64-parallel-rdp-downscaling=1/2"))):
+            title = "interlaced, " + title
+            state = str(root / "state")
+            want, height = shown(19, 3, options, LRHOST_SAVE=state, LRHOST_SAVE_AT="18")
+            expect(f"{title}, the fields differ", not state_replay.field_alone(want[0], want[0], height))
+            expect(f"{title}, run ahead", shown(19, 3, options, LRHOST_RUNAHEAD="1")[0] == want)
+            # (run 18 is saved, and run 44 in the other picture)
+            over = shown(44, 4, options, LRHOST_SAVE=str(root / "again"), LRHOST_SAVE_AT="18", LRHOST_LOAD_AT="44")[0]
+            new = shown(1, 3, options, LRHOST_STATE=state)[0]
+            expect(f"{title}, loaded over another picture or in a new session",
+                   over[0] not in want and over[1:] == new)
+            if "downscaled" not in title:   # (there a line has some of both)
+                expect(f"{title}, the first is its field and the next as they were",
+                       state_replay.field_alone(new[0], want[0], height) and new[1:] == want[1:])
     raise SystemExit(1 if failures else 0)
 
 

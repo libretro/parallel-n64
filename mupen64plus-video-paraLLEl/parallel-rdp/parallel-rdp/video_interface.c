@@ -28,6 +28,7 @@
 #include "pipeline_record.h"
 #include "luts.h"
 #include "upscaler_shaders.h"
+#include "../../../mupen64plus-video-angrylion/n64video_state.h"
 
 /* ---- small things ---- */
 static unsigned trailing_zeroes(unsigned v)
@@ -150,6 +151,13 @@ static void unref_image(granite_image_t **image)
 	if (*image)
 		granite_image_unref(*image);
 	*image = NULL;
+}
+
+static void drop_previous_frames(rdp_vi_t *vi)
+{
+	unref_image(&vi->prev_scanout_image);
+	unref_image(&vi->other_scanout_image);
+	vi->prev_field = 0;
 }
 
 /* ---- pipeline state ---- */
@@ -281,7 +289,7 @@ void rdp_vi_free(rdp_vi_t *vi)
 
 	rdp_vi_image_pool_free(&vi->image_pool);
 	unref_image(&vi->prev_upscaler_image);
-	unref_image(&vi->prev_scanout_image);
+	drop_previous_frames(vi);
 	unref_image(&vi->no_previous_frame);
 	for (i = 0; i < RDP_VI_MAX_HORIZONTAL_BUFFERS; i++)
 	{
@@ -860,6 +868,9 @@ static granite_image_t *scale_stage(rdp_vi_t *vi, granite_command_buffer_t *cb, 
 	/* What the folded passes need: the downscaled image's height, and how
 	 * the deinterlace reads it, in quarter rows (see vi_scale_fold.frag). */
 	int deinterlace_mul = 0, deinterlace_add = 0, deinterlace_rows = 0;
+	const granite_image_t *previous = vi->prev_scanout_image;
+	uint32_t previous_field_count = vi->prev_field_count;
+	VkImageLayout *previous_layout = &vi->prev_image_layout;
 
 	target_info(&rt_info, VI_SCANOUT_WIDTH * scaling_factor,
 			((regs.is_pal ? VI_V_RES_PAL : VI_V_RES_NTSC) >> (serrate ? 0 : 1)) * scaling_factor,
@@ -929,6 +940,32 @@ static granite_image_t *scale_stage(rdp_vi_t *vi, granite_command_buffer_t *cb, 
 		}
 	}
 
+	/* the frame to blend in: the one before, of the size this one will be */
+	if (options->blend_previous_frame)
+	{
+		unsigned width = rt_info.width, height = rt_info.height;
+		if (serrate && vi->prev_field == (regs.v_current_line == 0 ? 1u : 2u))
+		{
+			previous = vi->other_scanout_image;
+			previous_field_count = vi->other_field_count;
+			previous_layout = &vi->other_image_layout;
+		}
+		if (!fold)
+		{
+			unsigned factor = scaling_factor, steps = options->downscale_steps;
+			for (; factor > 1 && steps; factor /= 2, steps--)
+			{
+				width /= 2;
+				height /= 2;
+			}
+		}
+		if (previous && (previous->info.width != width || previous->info.height != height
+				|| !RDP_FIELD_NEAR(options->field_count, previous_field_count)))
+			previous = NULL;
+	}
+	else
+		previous = NULL;
+
 	scale_image = held_image(acquire_image(vi, &rt_info, false));
 	if (!scale_image)
 		return NULL;
@@ -944,11 +981,14 @@ static granite_image_t *scale_stage(rdp_vi_t *vi, granite_command_buffer_t *cb, 
 			VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
 			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 
-	if (vi->prev_scanout_image && vi->prev_image_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-		granite_cb_image_barrier(cb, vi->prev_scanout_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+	if (previous && *previous_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+	{
+		granite_cb_image_barrier(cb, previous, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 				VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
 				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+		*previous_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	}
 
 	if (!granite_cb_begin_render_pass(cb, &rp))
 	{
@@ -964,8 +1004,12 @@ static granite_image_t *scale_stage(rdp_vi_t *vi, granite_command_buffer_t *cb, 
 		regs.v_start *= 2;
 		regs.v_res *= 2;
 		push.serrate_shift = 1;
-		push.serrate_mask = 1;
-		push.serrate_select = regs.v_current_line == 0 ? 1 : 0;
+		/* (a field to weave with none has both fields' lines) */
+		if (previous || !options->blend_previous_frame)
+		{
+			push.serrate_mask = 1;
+			push.serrate_select = regs.v_current_line == 0 ? 1 : 0;
+		}
 		push.info_y_shift++;
 	}
 
@@ -1008,9 +1052,7 @@ static granite_image_t *scale_stage(rdp_vi_t *vi, granite_command_buffer_t *cb, 
 				push.deinterlace_add = deinterlace_add;
 				push.deinterlace_rows = deinterlace_rows;
 
-				if (vi->prev_scanout_image && options->blend_previous_frame &&
-				    vi->prev_scanout_image->info.width == rt_info.width &&
-				    vi->prev_scanout_image->info.height == rt_info.height)
+				if (previous)
 				{
 					const int bottom = (int)(scale_height + crop_top);
 					const int below = bottom - (regs.v_start + regs.v_res);
@@ -1037,7 +1079,7 @@ static granite_image_t *scale_stage(rdp_vi_t *vi, granite_command_buffer_t *cb, 
 						push.blend_hi[i][0] = blend[i].offset.x + (int)blend[i].extent.width;
 						push.blend_hi[i][1] = blend[i].offset.y + (int)blend[i].extent.height;
 					}
-					prev = vi->prev_scanout_image;
+					prev = previous;
 				}
 				granite_cb_set_texture(cb, 0, 2, prev->view, -1);
 			}
@@ -1053,12 +1095,12 @@ static granite_image_t *scale_stage(rdp_vi_t *vi, granite_command_buffer_t *cb, 
 	/* To deal with weave interlacing and other "persistence effects", we
 	 * blend in previous frame's result. This is somewhat arbitrary, but
 	 * seems to work well enough in practice. */
-	if (vi->prev_scanout_image && options->blend_previous_frame && !fold)
+	if (previous && !fold)
 	{
-		const uint32_t prev_height = vi->prev_scanout_image->info.height;
+		const uint32_t prev_height = previous->info.height;
 
 		set_blend_fields_pipeline(vi, cb);
-		granite_cb_set_texture(cb, 0, 0, vi->prev_scanout_image->view, -1);
+		granite_cb_set_texture(cb, 0, 0, previous->view, -1);
 
 		if (degenerate)
 		{
@@ -1317,6 +1359,7 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 granite_image_t *rdp_vi_scanout(rdp_vi_t *vi, VkImageLayout target_layout,
 		const rdp_vi_scanout_options_t *options, unsigned scaling_factor_)
 {
+	unsigned field;
 	const unsigned downscale_steps = options->downscale_steps < 8 ? options->downscale_steps : 8;
 	const int scaling_factor = (int)scaling_factor_;
 	rdp_vi_horizontal_buffer_t *horizontal;
@@ -1345,7 +1388,7 @@ granite_image_t *rdp_vi_scanout(rdp_vi_t *vi, VkImageLayout target_layout,
 
 	if (regs.vi_offset == 0)
 	{
-		unref_image(&vi->prev_scanout_image);
+		drop_previous_frames(vi);
 		return NULL;
 	}
 
@@ -1375,12 +1418,12 @@ granite_image_t *rdp_vi_scanout(rdp_vi_t *vi, VkImageLayout target_layout,
 	if (is_blank && vi->previous_frame_blank)
 	{
 		vi->frame_count++;
-		unref_image(&vi->prev_scanout_image);
+		drop_previous_frames(vi);
 		return NULL;
 	}
 
 	if (is_blank)
-		unref_image(&vi->prev_scanout_image);
+		drop_previous_frames(vi);
 
 	regs.status |= VI_CONTROL_TYPE_RGBA5551_BIT;
 	vi->previous_frame_blank = is_blank;
@@ -1414,7 +1457,7 @@ granite_image_t *rdp_vi_scanout(rdp_vi_t *vi, VkImageLayout target_layout,
 			return scanout;
 		}
 
-		unref_image(&vi->prev_scanout_image);
+		drop_previous_frames(vi);
 		return NULL;
 	}
 
@@ -1461,7 +1504,7 @@ granite_image_t *rdp_vi_scanout(rdp_vi_t *vi, VkImageLayout target_layout,
 	if (!cb)
 	{
 		unref_image(&vram_image);
-		unref_image(&vi->prev_scanout_image);
+		drop_previous_frames(vi);
 		return NULL;
 	}
 
@@ -1561,11 +1604,26 @@ granite_image_t *rdp_vi_scanout(rdp_vi_t *vi, VkImageLayout target_layout,
 				layout_to_stage(src_layout), layout_to_access(src_layout),
 				layout_to_stage(target_layout), layout_to_access(target_layout));
 
-	vi->prev_image_layout = target_layout;
+	/* The frame before goes, but interlaced not the last of each field. */
+	field = serrate && options->blend_previous_frame && !options->upscale_deinterlacing
+		? (regs.v_current_line == 0 ? 1 : 2) : 0;
+	if (!field || !vi->prev_field)
+		unref_image(&vi->other_scanout_image);
+	else if (field != vi->prev_field)
+	{
+		unref_image(&vi->other_scanout_image);
+		vi->other_scanout_image = vi->prev_scanout_image;
+		vi->other_field_count = vi->prev_field_count;
+		vi->other_image_layout = vi->prev_image_layout;
+		vi->prev_scanout_image = NULL;
+	}
 	unref_image(&vi->prev_scanout_image);
 	if (scale_image)
 		granite_image_ref(scale_image);
 	vi->prev_scanout_image = scale_image;
+	vi->prev_image_layout = target_layout;
+	vi->prev_field_count = options->field_count;
+	vi->prev_field = scale_image ? field : 0;
 
 	granite_device_submit(vi->device, cb, NULL, 0, NULL);
 	unref_image(&vram_image);

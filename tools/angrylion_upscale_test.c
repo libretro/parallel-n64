@@ -8,6 +8,9 @@
  * A savestate has RDRAM only. After a load the finer picture is made of it,
  * and a rectangle drawn over a part must leave the rest as it was saved.
  *
+ * Interlaced and unfiltered, one field is shown twice, but not one of before
+ * a load.
+ *
  * Built by `make check-angrylion` (top-level Makefile). Exit status 0 on pass.
  */
 #include "n64video.h"
@@ -29,6 +32,7 @@ static uint8_t  dmem[4096];
 static uint32_t dp_regs[8], vi_regs[16];
 static uint32_t *dp_reg[8], *vi_reg[16];
 static uint32_t mi_intr, words;
+static struct rgba shown;                /* in the middle of the picture */
 static void intr_cb(void) {}
 
 static void emit(uint32_t w0, uint32_t w1)
@@ -170,6 +174,50 @@ static uint32_t load(uint32_t scale, uint32_t workers, int fresh)
     return apart;
 }
 
+/* a picture of one colour, and the red, green and blue of what is shown */
+static uint32_t show(uint32_t color, uint32_t field)
+{
+    words = 0;
+    image(IMAGES, 320);
+    scissor(320, 240);
+    emit(0x2f300000u, 0);
+    fill(color, 0, 0, 319, 239);
+    run();
+    vi_regs[VI_V_CURRENT_LINE] = field;
+    n64video_update_screen();
+    return (shown.r ? 4u : 0u) | (shown.g ? 2u : 0u) | (shown.b ? 1u : 0u);
+}
+
+static int fields(uint32_t scale, uint32_t workers)
+{
+    struct rdp_saved_state saved;
+    uint32_t i;
+    int failures = 0;
+    begin(scale, workers);
+    vi_regs[VI_STATUS]  = 0x342u;        /* 16 bits, interlaced, no filter */
+    vi_regs[VI_ORIGIN]  = IMAGES;
+    vi_regs[VI_WIDTH]   = 320u;
+    vi_regs[VI_V_SYNC]  = 525u;
+    vi_regs[VI_H_START] = 108u << 16 | 748u;
+    vi_regs[VI_V_START] = 34u << 16 | 514u;
+    vi_regs[VI_X_SCALE] = 512u;
+    vi_regs[VI_Y_SCALE] = 1024u;
+    failures += show(0xf801u, 1) != 4u;  /* (the first is shown whichever it is) */
+    failures += show(0xf801u, 0) != 4u;
+    n64video_state_save(&saved);
+    failures += show(0x07c1u, 1) != 4u;
+    failures += show(0x07c1u, 0) != 2u;
+    n64video_state_load(&saved);         /* a field or two back: as it goes on */
+    failures += show(0x003fu, 1) != 2u;
+    for (i = 0; i < 8u; i++)
+        show(0x07c1u, i & 1u);
+    n64video_state_load(&saved);
+    failures += show(0x003fu, 1) != 1u;
+    n64video_state_unused();
+    n64video_close();
+    return failures;
+}
+
 int main(void)
 {
     uint32_t i, scale, workers, apart;
@@ -220,13 +268,21 @@ int main(void)
                     failures++;
                 }
             }
+    for (scale = 2; scale <= 4u; scale *= 2u)
+        for (workers = 0; workers <= 3u; workers++)
+            if ((what = fields(scale, workers)) != 0)
+            {
+                printf("FAIL: %d fields shown at %ux, %u workers, are others\n",
+                       what, (unsigned)scale, (unsigned)workers);
+                failures++;
+            }
     if (failures)
         return 1;
     printf("angrylion_upscale_test: all checks passed\n");
     return 0;
 }
 
-void vdac_write(struct frame_buffer *fb) { (void)fb; }
+void vdac_write(struct frame_buffer *fb) { shown = fb->pixels[fb->pitch * (fb->height / 2u) + fb->width / 2u]; }
 void msg_error(const char *err, ...) { va_list ap; va_start(ap, err); vfprintf(stderr, err, ap); va_end(ap); fputc('\n', stderr); exit(1); }
 void msg_warning(const char *err, ...) { (void)err; }
 void msg_debug(const char *err, ...) { (void)err; }

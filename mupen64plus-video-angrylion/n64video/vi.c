@@ -131,6 +131,13 @@ static uint32_t tvfadeoutstate[PRESCALE_HEIGHT];
  * the noise varies over time but is a pure function of field and line:
  * identical for every worker count, including the synchronous mode. */
 static uint32_t vi_field_count;
+/* Which path the persistent buffers have a field of, and in what size: the
+ * next is woven with it, or it is shown again */
+enum { VI_KEPT_NONE = 0, VI_KEPT_FULL, VI_KEPT_FAST, VI_KEPT_UPSCALED };
+static uint32_t vi_kept_size;
+static int vi_kept_by;
+#define VI_IS_KEPT(by, size) (vi_kept_by == (by) && vi_kept_size == (size))
+#define VI_KEEP(by, size) { vi_kept_by = (by); vi_kept_size = (size); }
 static uint32_t zb_address;
 
 // prescale buffer
@@ -195,6 +202,7 @@ static void vi_init(void)
     zb_address = 0;
 
     vi_field_count = 0;
+    vi_kept_by = VI_KEPT_NONE;
 }
 
 static void vi_process_full_parallel(uint32_t worker_id)
@@ -467,6 +475,9 @@ static bool vi_process_full(void)
 
     prevserrate = validinterlace;
 
+    /* with no field before this one to weave it with, it has every line */
+    const bool bob = ctrl.serrate && (config.vi.bob_deinterlace || !VI_IS_KEPT(VI_KEPT_FULL, 0));
+
     bool validh = hres > 0 && h_start < PRESCALE_WIDTH;
     int32_t h_end = hres + h_start; // note: the result appears to be different to VI_H_END
     int32_t hrightblank = PRESCALE_WIDTH - h_end;
@@ -553,6 +564,7 @@ static bool vi_process_full(void)
     int32_t i;
     if (isblank) {
         // blank signal, clear entire screen buffer
+        vi_kept_by = VI_KEPT_NONE;
         memset(tvfadeoutstate, 0, PRESCALE_HEIGHT * sizeof(uint32_t));
         memset(prescale, 0, sizeof(prescale));
     } else {
@@ -650,9 +662,14 @@ static bool vi_process_full(void)
         vi_process_full_parallel(0);
     }
 
+    if (ctrl.serrate && !vi_direct)
+        VI_KEEP(VI_KEPT_FULL, 0)
+    else
+        vi_kept_by = VI_KEPT_NONE;
+
     // bob deinterlacing: overwrite the stale sibling lines with the field
     // just rendered instead of leaving the previous field woven in
-    if (ctrl.serrate && config.vi.bob_deinterlace) {
+    if (bob) {
         int32_t sibling_off = lowerfield ? -1 : 1;
         int32_t n;
         if (vi_direct) {
@@ -822,8 +839,6 @@ static void vi_process_upscaled_parallel(uint32_t worker_id)
     uint32_t base16 = vi_domain_index(frame_buffer, f, 2);
     uint32_t base32 = vi_domain_index(frame_buffer, f, 4);
 
-    if (ctrl.serrate && v_current_line)
-        return;
     if (config.parallel) {
         y_begin = worker_id;
         y_inc = parallel_num_workers();
@@ -937,13 +952,19 @@ static bool vi_process_upscaled(void)
         hres_raw = hres;
         vres_raw = vres;
     }
-    else
+    /* (every other interlaced frame is the one before) */
+    else if (!ctrl.serrate || !v_current_line
+             || !VI_IS_KEPT(VI_KEPT_UPSCALED, (uint32_t)hres_raw << 16 | (uint32_t)vres_raw))
     {
         if (config.parallel)
             parallel_run(vi_process_upscaled_parallel);
         else
             vi_process_upscaled_parallel(0);
+        if (ctrl.serrate)
+            VI_KEEP(VI_KEPT_UPSCALED, (uint32_t)hres_raw << 16 | (uint32_t)vres_raw)
     }
+    if (up_filtered || !ctrl.serrate)
+        vi_kept_by = VI_KEPT_NONE;
 
     fb.pixels = vi_up_out;
     fb.width  = hres_raw;
@@ -977,9 +998,10 @@ static bool vi_process_fast(void)
 
     // drop every other interlaced frame to avoid "wobbly" output due to the
     // vertical offset: the frame before is shown again
-    if (ctrl.serrate && v_current_line) {
+    if (ctrl.serrate && v_current_line && VI_IS_KEPT(VI_KEPT_FAST, 0)) {
         return false;
     }
+    VI_KEEP(VI_KEPT_FAST, 0)
 
     /* Into the host's buffer when it lends one, so that presenting the
      * frame copies nothing: every pixel is written each frame, except the
@@ -1050,8 +1072,26 @@ static void vi_field_save(uint32_t* out)
     out[5] = lowerfield;
 }
 
+/* The buffers have another picture than the one that comes next goes with */
+static void vi_field_lost(void)
+{
+    memset(tvfadeoutstate, 0, sizeof(tvfadeoutstate));
+    memset(prescale, 0, sizeof(prescale));
+    vi_kept_by = VI_KEPT_NONE;
+}
+
 static void vi_field_load(const uint32_t* in)
 {
+    if (!RDP_FIELD_NEAR(in[0] + 1u, vi_field_count))
+        vi_field_lost();
+    else
+    {
+        /* a field may be drawn again: the other one's lines do not fade */
+        uint32_t i;
+        for (i = 0; i < PRESCALE_HEIGHT; i++)
+            if (tvfadeoutstate[i])
+                tvfadeoutstate[i] = 2;
+    }
     vi_field_count       = in[0];
     prevvicurrent        = in[1];
     emucontrolsvicurrent = (int32_t)in[2];

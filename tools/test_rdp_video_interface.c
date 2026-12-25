@@ -704,6 +704,42 @@ static void test_upscaled(void)
 	CHECK(image && info_of(image)->extent.height == 480 && constant_at(ev, 5) == 1 && constant_at(ev, 6) == 1
 			&& constant_at(ev, 7) == 1 && constant_at(ev, 8) == 1, "woven, the frame is both fields' height");
 	drop(image);
+
+	/* with the frame before, if that is of the other field */
+	{
+		/* the register's field, the count, whether it has its own lines
+		 * only (or both fields'), and the draws: one, and one that blends */
+		static const struct { unsigned line, count, mask; const char *what; } scans[] = {
+			{ 0, 100, 0, "with no frame before, a field has both fields' lines" },
+			{ 1, 101, 1, "the next is woven with it" },
+			{ 1, 101, 1, "and drawn again too" },
+			{ 0, 102, 1, "as the one after" },
+			{ 1, 100, 1, "a rewind's is" },
+			{ 0, 500, 0, "one that does not follow is not" },
+			{ 0, 501, 0, "nor one with only its own field before it" },
+			{ 1, 502, 1, "and then they are again" }
+		};
+		unsigned i;
+		options.blend_previous_frame = true;
+		options.field_count = 0;
+		vi.registers[RDP_VI_REGISTER_ORIGIN] = 0;
+		image = scan(&options, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		CHECK(!image && !vi.prev_scanout_image && !vi.other_scanout_image, "with no origin, no frame is kept");
+		vi.registers[RDP_VI_REGISTER_ORIGIN] = 0x100000;
+		for (i = 0; i < sizeof(scans) / sizeof(scans[0]); i++)
+		{
+			vi.registers[RDP_VI_REGISTER_V_CURRENT_LINE] = scans[i].line;
+			options.field_count = scans[i].count;
+			image = scan(&options, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			ev = find_event(EV_DRAW, 1);
+			CHECK(image && constant_at(ev, 5) == 1 && constant_at(ev, 6) == scans[i].mask
+					&& (count_events(EV_DRAW) > 2) == (scans[i].mask != 0) && bad_layouts == 0, scans[i].what);
+			drop(image);
+		}
+		options.blend_previous_frame = false;
+		vi.registers[RDP_VI_REGISTER_V_CURRENT_LINE] = 0;
+	}
+
 	options.vi.serrate = false;
 	image = scan(&options, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 	CHECK(image && info_of(image)->extent.height == 240, "unless interlacing is turned off in the options");

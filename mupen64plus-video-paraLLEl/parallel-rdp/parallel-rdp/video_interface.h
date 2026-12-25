@@ -68,6 +68,10 @@ typedef struct rdp_vi_scanout_options
 	 * interlace mode. */
 	bool blend_previous_frame;
 
+	/* Which field this is. One that does not follow the previous frame's
+	 * (RDP_FIELD_NEAR), as after a state is loaded, is not woven with it. */
+	uint32_t field_count;
+
 	/* Upscale deinterlacing deinterlaces by upscaling in Y, with an Y
 	 * coordinate offset matching the field. If disabled, weave
 	 * interlacing is used. Weave deinterlacing should *not* be used,
@@ -158,7 +162,15 @@ typedef struct rdp_vi
 	uint32_t frame_count;
 	uint32_t last_valid_frame_count;
 	granite_image_t *prev_scanout_image;
+	/* Interlaced, the last frame of the other field than that one's: what
+	 * a field that is drawn again, as with run-ahead, is woven with. */
+	granite_image_t *other_scanout_image;
+	uint32_t prev_field_count;
+	uint32_t other_field_count;
 	VkImageLayout prev_image_layout;
+	VkImageLayout other_image_layout;
+	/* of the previous frame: 1 or 2 for the field it is, 0 if it is none */
+	unsigned prev_field;
 	granite_image_t *prev_upscaler_image;
 	rdp_upscaler_framebuffer_t prev_upscaler_fb;
 } rdp_vi_t;

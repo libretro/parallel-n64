@@ -122,6 +122,8 @@ static bool rdp_pending;
  * device: from when the frontend took it (fullscreen) until it is back, or
  * out of a state that was loaded in between. */
 static bool content_runs;
+/* the fields there have been: which one a state is of */
+static uint32_t field_count;
 static struct
 {
 	bool there;
@@ -843,6 +845,7 @@ static void complete_frame(void)
 	opts.vi.divot_filter = divot_filter;
 	opts.vi.gamma_dither = gamma_dither;
 	opts.blend_previous_frame = interlacing;
+	opts.field_count = ++field_count;
 	opts.upscale_deinterlacing = !interlacing;
 	opts.downscale_steps = downscaling_steps;
 	opts.crop_overscan_pixels = overscan;
@@ -1074,6 +1077,7 @@ void parallel_state_save(struct rdp_saved_state *rdp, uint8_t *packed, struct rd
 	rdp_intake_save(&intake, rdp);
 	/* the VI here works out the field from its registers: for one that
 	 * goes by the pictures before, as before the first */
+	rdp->field[0] = field_count;
 	rdp->field[2] = (uint32_t)-1;
 	rdp->field[3] = 1337;
 }
@@ -1083,6 +1087,8 @@ void parallel_state_load(const struct rdp_saved_state *rdp, const uint8_t *packe
 {
 	const struct rdp_saved_images before = intake.images;
 	const bool there = rdp && rdp->there;
+	/* (of a state that does not say, not the next one here) */
+	field_count = there ? rdp->field[0] : field_count + 0x10000;
 	if (!device_supported || !have_processor)
 	{
 		parked.there = false;
@@ -1141,6 +1147,7 @@ void parallelSetRenderingCallback(void (*callback)(int))
 int parallelInitiateGFX(GFX_INFO Gfx_Info)
 {
 	content_runs = true;
+	field_count = 0;
 	return true;
 }
 

@@ -133,8 +133,14 @@ void n64video_state_load(const struct rdp_saved_state* in)
 {
     uint32_t cmds[(RDP_STATE_SETS + 8 + 8) * 2];
     uint32_t n = 0, i, k;
-    if (!rdp_saved.there || !in->there || config.gfx.dp_reg == NULL)
+    if (!rdp_saved.there || config.gfx.dp_reg == NULL)
         return;
+    if (in == NULL || !in->there)
+    {
+        /* (it is not known which field) */
+        vi_field_lost();
+        return;
+    }
     /* none of what was on its way is this machine's */
     rdp_cmd_buf_pos = 0;
     al_target_new = true;
