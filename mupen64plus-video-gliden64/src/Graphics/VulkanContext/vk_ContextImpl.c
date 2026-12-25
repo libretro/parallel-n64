@@ -1270,11 +1270,12 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 
 /* What was just kept for the upscaler, by name on the pixels the draw to
  * come writes. It may write less than its outline where its alpha cuts
- * texels out, or, blended, shows what is behind them; or as it was @_cut.
- */
-static void upscaler_writer(unsigned _state, bool _translucent, bool _cut)
+ * texels out, or, blended, shows what is behind them. Not where the screen
+ * cut it: what is on the screen of it is drawn. That is most of the ground,
+ * and to be known behind what is seen through. */
+static void upscaler_writer(unsigned _state, bool _translucent)
 {
-	const bool cutOut = _cut || gDP.otherMode.alphaCompare != 0 || gDP.otherMode.cvgXAlpha != 0 || (_state & 4) != 0;
+	const bool cutOut = gDP.otherMode.alphaCompare != 0 || gDP.otherMode.cvgXAlpha != 0 || (_state & 4) != 0;
 	if (vkr_writers(g_r, 1))
 		vkr_writer(g_r, gliden64_upscaler_name(cutOut) | (_translucent ? VKR_WRITER_TRANSLUCENT : 0));
 }
@@ -1358,7 +1359,7 @@ static void upscaler_triangles(const gli_draw_triangles_params *_params, u32 _el
 		gliden64_upscaler_triangles(_params->vertices, _params->verticesCount, (const u16 *)_params->elements,
 			_elementsCount, _strip, &view, upscaler_signature(), flags, jitter);
 	vkr_jitter(g_r, jitter[0], jitter[1]);
-	upscaler_writer(state, (flags & RDP_UPSCALER_TRANSLUCENT) != 0, _params->whole != NULL);
+	upscaler_writer(state, (flags & RDP_UPSCALER_TRANSLUCENT) != 0);
 }
 
 static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
@@ -1416,7 +1417,7 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 		/* (a logo's glow, a score's soft edge: what is behind is seen through) */
 		if (state & 4)
 			gliden64_upscaler_rect_blended(!upscaler_textured());
-		upscaler_writer(state, (state & 4) != 0, false);
+		upscaler_writer(state, (state & 4) != 0);
 	}
 	if (dst != ring)
 		memcpy(ring, dst, _params->verticesCount * sizeof(*ring));

@@ -2148,7 +2148,12 @@ static void test_draw(void)
 		writersKept = 0;
 		check(firstTold == 1 && upTris == whole && upIndices == corners && upCounts[1] == 6 && upStrip == 0,
 			"the triangles before they were cut");
-		check(namedCutOut, "which are not drawn whole");
+		check(namedCutOut, "seen through, they are not what is behind");
+		drawState = 3;
+		writersKept = 1;
+		ops->drawTriangles(ctx, &cut);
+		writersKept = 0;
+		check(!namedCutOut, "solid ones are, though the screen cut them");
 		check(has("drawtris"), "and those cut are drawn");
 	}
 	upscalerActive = 0;
