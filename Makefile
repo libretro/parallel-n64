@@ -152,15 +152,13 @@ ifeq ($(platform), libounce)
 # Switch (libnx): a static core, linked into the frontend's Makefile.libnx.
 # HAVE_DEKO3D has to be what the frontend is built with: the core's renderer
 # on its deko3d driver then, whose library the frontend links, else OpenGL.
-# There is no recompiler here: new_dynarec.c wants a switch/mman.h that this
-# tree has not.
 else ifeq ($(platform), libnx)
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
    CC := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc
    CXX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-g++
    AR := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc-ar
    STATIC_LINKING := 1
-   WITH_DYNAREC :=
+   WITH_DYNAREC := aarch64
    HAVE_PARALLEL := 0
    HAVE_PARALLEL_RSP := 0
    HAVE_DEKO3D ?= 0
@@ -1301,7 +1299,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2804,6 +2802,11 @@ SM3_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VID
 	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
 test_sm3_shaders$(EXE_EXT): tools/test_sm3_shaders.c tools/spv_run.h $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(filter .exe,$(EXE_EXT)),-ld3d9) -lm
+
+# The Switch's code cache for the recompiler, on a libnx in software
+SWITCH_JIT_DIR := $(CORE_DIR)/src/device/r4300/new_dynarec/arm64
+test_switch_jit$(EXE_EXT): tools/test_switch_jit.c tools/libnx/switch.h $(SWITCH_JIT_DIR)/switch_jit.c $(SWITCH_JIT_DIR)/switch_jit.h
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -Itools/libnx -I$(SWITCH_JIT_DIR) $< $(SWITCH_JIT_DIR)/switch_jit.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 # And as the Switch's machine code (spv_maxwell.c), the same way
 MAXWELL_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_maxwell.c \

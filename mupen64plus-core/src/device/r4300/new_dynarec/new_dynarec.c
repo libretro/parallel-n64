@@ -76,12 +76,10 @@ static inline void jit_write_disable(void) { }
 #include "device/rcp/rsp/rsp_core.h"
 
 #if !defined(WIN32)
-#if defined(__SWITCH2__)
-#include "arm64/switch2_jit.h"
-#elif !defined(HAVE_LIBNX)
-#include <sys/mman.h>
+#if defined(HAVE_LIBNX)
+#include "arm64/switch_jit.h"
 #else
-#include "../../../../../switch/mman.h"
+#include <sys/mman.h>
 #endif // HAVE_LIBNX
 #endif
 
@@ -3289,9 +3287,9 @@ static void invalidate_all_pages(void)
       restore_candidate[((page&2047)>>3)+256]|=1<<(page&7);
     }
   }
-  #if NEW_DYNAREC >= NEW_DYNAREC_ARM && !defined(__SWITCH2__)
-  /* Switch 2 publishes every cache write as it is made; a full-range
-   * publish here would copy the whole cache on each state load. */
+  #if NEW_DYNAREC >= NEW_DYNAREC_ARM && !defined(HAVE_LIBNX)
+  /* The Switches publish every cache write as it is made; a full-range
+   * publish here would go over the whole cache on each state load. */
   cache_flush((char *)base_addr_rx,(char *)base_addr_rx+(1<<TARGET_SIZE_2));
   #endif
   #ifdef USE_MINI_HT
@@ -9401,13 +9399,10 @@ static void pagespan_ds(void)
 }
 
 /**** Recompiler ****/
-#if defined(HAVE_LIBNX) && !defined(__SWITCH2__)
-ALIGN(4096, char jit_memory[33554432]) __attribute__((section(".text")));
-#endif
-#ifdef __SWITCH2__
+#ifdef HAVE_LIBNX
 int new_dynarec_prepare(void)
 {
-  return switch2_jit_init(1U << TARGET_SIZE_2);
+  return switch_jit_init(1U << TARGET_SIZE_2);
 }
 #endif
 void new_dynarec_init(void)
@@ -9426,15 +9421,11 @@ void new_dynarec_init(void)
 #define DOUBLE_CACHE_ADDR 3   // Put the dynarec cache at random address with RW address != RX address
 
 // Default to fixed cache address
-#ifdef HAVE_LIBNX
-#define CACHE_ADDR DOUBLE_CACHE_ADDR
-#else
 #define CACHE_ADDR FIXED_CACHE_ADDR
-#endif
 
-#if defined(__SWITCH2__)
-  base_addr = switch2_jit_rw();
-  base_addr_rx = switch2_jit_rx();
+#if defined(HAVE_LIBNX)
+  base_addr = switch_jit_rw();
+  base_addr_rx = switch_jit_rx();
   assert(base_addr && base_addr_rx);
 #elif defined(__APPLE__) && defined(__aarch64__)
   {
@@ -9448,10 +9439,6 @@ void new_dynarec_init(void)
     DebugMessage(M64MSG_INFO, "dynarec MAP_JIT: addr=%p", base_addr);
   }
 #elif CACHE_ADDR==DOUBLE_CACHE_ADDR
-#ifdef HAVE_LIBNX
-  base_addr = mmap((u_char *)jit_memory, 1<<TARGET_SIZE_2, 0,0,0,0);
-  base_addr_rx = (void*)jit_memory;
-#else
   #include <unistd.h>
   #include <sys/types.h>
   #include <fcntl.h>
@@ -9472,7 +9459,6 @@ void new_dynarec_init(void)
 
   assert(base_addr_rx!=(void*)-1);
   close(fd);
-#endif // HAVE_LIBNX
 #elif CACHE_ADDR==FIXED_CACHE_ADDR
   protect_extra_memory_cache(PROT_READ | PROT_WRITE | PROT_EXEC);
   base_addr = g_dev.r4300.extra_memory;
@@ -9562,7 +9548,7 @@ void new_dynarec_cleanup(void)
   for(n=0;n<4096;n++) ll_clear(jump_dirty+n);
   assert(copy_size==0);
 #if !defined(RECOMP_DBG)
-  #if defined(__SWITCH2__)
+  #if defined(HAVE_LIBNX)
     /* The mapping belongs to content load/unload, including reset. */
   #elif defined(WIN32)
     VirtualFree(base_addr, 0, MEM_RELEASE);

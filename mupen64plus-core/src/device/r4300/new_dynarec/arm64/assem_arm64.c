@@ -268,8 +268,8 @@ static uintptr_t jump_table_symbols[] = {
 
 static void cache_flush(char* start, char* end)
 {
-#if defined(__SWITCH2__)
-    switch2_jit_publish(start, end);
+#if defined(HAVE_LIBNX)
+    switch_jit_publish(start, end);
 #elif defined(__APPLE__) && defined(__aarch64__)
     /* Apple-documented MAP_JIT pattern: switch to executable, then
        invalidate the icache. Restore the caller's W^X mode afterwards

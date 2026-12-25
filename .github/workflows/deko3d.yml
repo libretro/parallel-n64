@@ -3,7 +3,8 @@
 # code by spv_maxwell.c, is run by an interpreter of that code and held to
 # what the SPIR-V does (tools/test_maxwell_shaders.c). And the renderer
 # itself, on a deko3d in software (tools/deko3d/dk_software.c), presents the
-# frames the Vulkan one does (tools/ci/deko3d_renderers.py).
+# frames the Vulkan one does (tools/ci/deko3d_renderers.py). The recompiler's
+# code cache there is tried on a libnx in software (tools/test_switch_jit.c).
 name: deko3d
 
 on:
@@ -31,6 +32,11 @@ jobs:
         run: |
           make platform=unix test_maxwell_shaders CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
           ./test_maxwell_shaders 1500
+
+      - name: Code cache of the recompiler
+        run: |
+          make platform=unix test_switch_jit CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          ./test_switch_jit
 
       - name: Build the core for deko3d
         run: |

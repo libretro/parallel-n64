@@ -35,8 +35,8 @@ bool glsm_ctl(enum glsm_state_ctl state, void *data) { return false; }
  * g_dev). */
 #include "device/device.h"
 #include "device/r4300/r4300.h"
-#if defined(__SWITCH2__) && defined(NEW_DYNAREC)
-#include "device/r4300/new_dynarec/arm64/switch2_jit.h"
+#if defined(HAVE_LIBNX) && defined(NEW_DYNAREC)
+#include "device/r4300/new_dynarec/arm64/switch_jit.h"
 #endif
 #include "device/memory/m64p_memory.h"
 #include "main/main.h"
@@ -4562,10 +4562,10 @@ bool retro_load_game(const struct retro_game_info *game)
       patch_manager_check_variables();
    }
 
-#if defined(__SWITCH2__) && defined(NEW_DYNAREC)
+#if defined(HAVE_LIBNX) && defined(NEW_DYNAREC)
    if (r4300_emumode >= 2 && !new_dynarec_prepare())
    {
-      log_cb(RETRO_LOG_WARN, "Switch 2 JIT unavailable; using cached interpreter.\n");
+      log_cb(RETRO_LOG_WARN, "No memory for recompiled code: using the cached interpreter.\n");
       r4300_emumode = 1;
    }
 #endif
@@ -4651,8 +4651,8 @@ void retro_unload_game(void)
     close_game_media();
     set_transfer_pak_path(&retro_transferpak_rom_path, NULL);
     set_transfer_pak_path(&retro_transferpak_ram_path, NULL);
-#if defined(__SWITCH2__) && defined(NEW_DYNAREC)
-    switch2_jit_close();
+#if defined(HAVE_LIBNX) && defined(NEW_DYNAREC)
+    switch_jit_close();
 #endif
     memset(&g_clock_libretro, 0, sizeof(g_clock_libretro));
     emu_initialized = false;
