@@ -244,16 +244,22 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          own   = spv_sub(m, full, spv_mul(m, fresh, spv_f(m, 65536.f)));
          /* (and seen of what is not the pixel's writer) */
          over = spv_and(m, spv_cond(spv_lt(m, have, spv_f(m, 0.5f))),
-               spv_cond(spv_gt(m, blue, spv_f(m, 0.5f / 255.f))));
+               spv_cond(spv_gt(m, blue, spv_f(m, 0.5f))));
          translucent = spv_cond(spv_gt(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1), spv_f(m, 0.5f)));
          is_own = spv_and(m, spv_cond(spv_lt(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f))),
                spv_cond(spv_gt(m, own, spv_f(m, 0.5f))));
          if (seen)
+         {
             /* (the pixel's writer, new: all of it is) */
             mask = spv_max(m, blue, spv_mul(m, fresh, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f))));
+            /* most are hidden, or whole */
+            if (spv_if(m, &other, spv_cond(spv_lt(m, mask, spv_f(m, 0.5f / 255.f)))))
+               spv_kill(m);
+            spv_endif(m, &other);
+         }
          else
          {
-            draws = spv_or(m, spv_and(m, translucent, over), spv_and(m, spv_not(m, translucent), is_own));
+            draws = spv_or(m, is_own, spv_and(m, translucent, over));
             if (spv_if(m, &other, spv_not(m, draws)))
                spv_kill(m);
             spv_endif(m, &other);

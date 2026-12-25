@@ -58,6 +58,14 @@ def own_list(alpha, slides=False):
          0x37000000, BACK,
          0x36000000 | (((hle.WIDTH - 1) * 4) << 12) | ((hle.HEIGHT - 1) * 4), 0,
          0x27000000, 0,
+         # (a speck of the same colour: a backdrop over a cleared screen
+         # alone has nothing behind it that could move apart from it)
+         0x2F000000 | (6 << 9), 0x0F0A0000,
+         0x3CFFFFFF, 0xFFFDF6FB,
+         0x3A000000, 0x100084FF,
+         0x08800000 | (210 * 4), ((205 * 4) << 16) | (200 * 4),
+         260 << 16, -(1 << 16) & 0xffffffff, 250 << 16, 0, 250 << 16, 1 << 16,
+         0x27000000, 0,
          0x2F000000 | (6 << 9) | 0xF0, 0x00504240,                           # one cycle, blended over memory, no dither
          0x3CFFFFFF, 0xFFFDF6FB,                                             # PRIMITIVE
          0x3A000000, (BACKDROP[0] << 24) | (BACKDROP[1] << 16) | (BACKDROP[2] << 8) | alpha]

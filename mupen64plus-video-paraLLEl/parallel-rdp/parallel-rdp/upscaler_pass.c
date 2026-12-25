@@ -169,18 +169,6 @@ static void set_writer_pipeline(granite_device_t *device, granite_command_buffer
 	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
 }
 
-/* And for the translucent primitives, drawn where they are seen over what
- * none wrote: tested against the depth the writers left, as they were
- * against the first drawing's */
-static void set_after_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
-{
-	set_motion_pipeline(device, cb);
-	cb->pipeline_state.static_state.state.write_mask = 0xfu;
-	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
-	granite_cb_set_program(cb, writer_program(device, false));
-	granite_cb_set_vertex_attrib(cb, 8, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(rdp_upscaler_vertex_t, writer_low));
-}
-
 /* The mask of those that may be seen through: the largest is kept */
 static void set_seen_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
 {
@@ -298,13 +286,6 @@ void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_comman
 					set_depth_test(cb, write != 0, write != 0);
 					add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 				}
-			}
-			/* (a translucent primitive writes no depth) */
-			set_after_pipeline(device, cb);
-			for (test = 0; test < 2; test++)
-			{
-				set_depth_test(cb, test != 0, false);
-				add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 			}
 			granite_cb_end_render_pass(cb);
 		}
@@ -523,22 +504,9 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			begin_geometry(cb, geometry, width, height);
 			set_writer_pipeline(device, cb, true);
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
-			set_push(cb, &push, true);
-			draw_writers(cb, geometry, true);
-
-			/* The translucent ones again where no primitive is the writer:
-			 * a cloud over a cleared sky has its own motion. */
-			set_after_pipeline(device, cb);
 			push.translucent = 1.0f;
 			set_push(cb, &push, true);
-			for (i = 0; i < geometry->num_draws; i++)
-			{
-				const rdp_upscaler_draw_t *draw = &geometry->draws[i];
-				if (!(draw->flags & RDP_UPSCALER_TRANSLUCENT))
-					continue;
-				set_depth_test(cb, (draw->flags & RDP_UPSCALER_DEPTH_TEST) != 0, false);
-				granite_cb_draw(cb, draw->count, 1, draw->first, 0);
-			}
+			draw_writers(cb, geometry, true);
 			granite_cb_end_render_pass(cb);
 		}
 	}

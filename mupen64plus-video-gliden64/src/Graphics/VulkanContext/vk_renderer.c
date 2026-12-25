@@ -4364,9 +4364,8 @@ typedef struct up_draws
    int one;                     /* or one of them, whatever that is */
    /* the draws of these flags only, and of none of those */
    unsigned with, without;
-   /* over what no draw wrote, a translucent one leaves the depth be */
-   int no_depth;
-   int tell_translucent;        /* said to be so */
+   int tell_translucent;        /* the translucent ones said to be so */
+   int tell_blended;            /* all of them */
 } up_draws;
 
 static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up_draws *how, dxq_motion_push *pc)
@@ -4377,8 +4376,9 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
    {
       const rdp_upscaler_draw_t *d = &u->draws[i];
       const int which = how->one ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
-            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->no_depth ? 2 : 0);
-      const float translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent ? 1.f : 0.f;
+            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
+      const float translucent = how->tell_blended
+            || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent) ? 1.f : 0.f;
       if ((d->flags & how->with) != how->with || (d->flags & how->without))
          continue;
       if (which != bound)
@@ -4553,10 +4553,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
       how.one = 0;
       how.pipes = r->up_over;
-      upscaler_draw(r, u, &how, &pc);
-      how.with = RDP_UPSCALER_TRANSLUCENT;
-      how.no_depth = 1;
-      how.tell_translucent = 1;
+      how.tell_blended = 1;
       upscaler_draw(r, u, &how, &pc);
       F(CmdEndRenderPass)(r->cmd);
    }

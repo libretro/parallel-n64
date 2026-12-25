@@ -508,6 +508,50 @@ static void test_seen_through(unsigned kind)
    rdp_upscaler_free(u);
 }
 
+/* A sky of two pieces blended over the cleared screen has nothing behind it;
+ * the clouds over it have it, and so has a glow over the scene */
+static void test_first_layer(void)
+{
+   static const struct { uint32_t how; unsigned flags; bool blended; } layers[5] = {
+      { 1, RDP_UPSCALER_TRANSLUCENT, false }, { 1, RDP_UPSCALER_TRANSLUCENT, false },
+      { 2, RDP_UPSCALER_TRANSLUCENT, true },
+      { 3, RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE, false },
+      { 1, RDP_UPSCALER_TRANSLUCENT, true } };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned i, k, seen = 0;
+
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+   rdp_upscaler_rectangle_corners(u, 0.0f, 0.0f, 320.0f, 240.0f, sig(72));
+   rdp_upscaler_set_writer(u, 9);
+   for (i = 0; i < 5; i++)
+   {
+      rdp_upscaler_triangle_t t;
+      rdp_upscaler_set_kind(u, layers[i].how);
+      make_triangle(&t, 60 + 40 * (int)i, 50, 40 + 40 * (int)i, 100, 80 + 40 * (int)i, 150);
+      rdp_upscaler_triangle(u, &t, sig(20 + i), layers[i].flags | RDP_UPSCALER_TEXTURED, 0, SCALE);
+      rdp_upscaler_set_writer(u, i + 1);
+   }
+   rdp_upscaler_set_kind(u, 0);
+   scanout(u, FB, &g);
+   for (i = 0; i < g.num_draws; i++)
+      for (k = 0; k < g.draws[i].count; k++)
+      {
+         const unsigned name = (unsigned)g.vertices[g.draws[i].first + k].writer_low;
+         if (name < 1 || name > 5)
+            continue;
+         seen |= 1u << name;
+         CHECK(((g.draws[i].flags & RDP_UPSCALER_BLENDED) != 0) == layers[name - 1].blended,
+               "only what has something behind it shows it");
+         CHECK(name == 4 || layers[name - 1].blended || (g.draws[i].flags & RDP_UPSCALER_CUT_OUT),
+               "and a sky is not solid by its outline");
+      }
+   CHECK(seen == 0x3e, "each of them is there");
+   rdp_upscaler_free(u);
+}
+
 /* The pass covers the pixels the RDP fills: with coverage antialiasing
  * every pixel an edge touches, without only those whose top left corner
  * is inside (sampled at their centres, half a pixel on) */
@@ -1574,6 +1618,7 @@ int main(void)
    test_overlay();
    test_seen_through(RDP_UPSCALER_TRANSLUCENT);
    test_seen_through(RDP_UPSCALER_DEPTH_WRITE);
+   test_first_layer();
    test_mesh();
    test_slow();
    test_cut_tiles();

@@ -1987,6 +1987,23 @@ static void upscaler_planes_out(const double (*p)[3], const double (*q)[3],
       }
 }
 
+/* Whether @p, the next of its frame's primitives, may show what is behind it:
+ * not of the first layer of the frame, a sky over the cleared screen, which
+ * is all those drawn alike. @layer: how the last was drawn, 0 for none yet;
+ * @over: the first layer is done. */
+static bool upscaler_blended(const upscaler_prim_t *p, uint64_t *layer, bool *over)
+{
+   const bool blended = (p->flags & RDP_UPSCALER_TRANSLUCENT) != 0;
+   const uint64_t how = p->kind ? p->kind : p->signature;
+   /* (the screen cleared, or a flat rectangle dimmed) */
+   if ((p->flags & UPSCALER_FLAT) || ((p->flags & RDP_UPSCALER_RECT) && !p->texels && !blended))
+      return false;
+   if (!blended || (*layer && *layer != how))
+      *over = true;
+   *layer = how;
+   return blended && *over;
+}
+
 static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale, bool still,
       rdp_upscaler_vertices_fn vertices_of, void *ctx,
@@ -2005,6 +2022,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    uint64_t signature    = 0;
    unsigned wide         = UPSCALER_WIDE_MISSES;
    unsigned view_moved   = 0;
+   uint64_t layer        = 0;
+   bool over             = false;
    unsigned view_stayed  = 0;
    unsigned known        = 0;
    const double still_under = u->view_moved ? 1.0 / 32.0 : 0.25;
@@ -2055,6 +2074,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       rdp_upscaler_vertex_t *v = &vertices[num_vertices];
       unsigned count           = 3;
       bool fresh               = false;
+      bool blended;
       unsigned flags           = p->flags
          & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TRANSLUCENT
          | RDP_UPSCALER_CUT_OUT);
@@ -2065,6 +2085,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          upscaler_trail_start(u, &trail, signature);
       }
 
+      blended = upscaler_blended(p, &layer, &over);
       if (p->flags & RDP_UPSCALER_RECT)
       {
          static const unsigned char corners[6][2] = {
@@ -2120,7 +2141,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          flags = i >= overlay && p->writer
             ? RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT : 0;
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
-            flags |= RDP_UPSCALER_BLENDED | RDP_UPSCALER_CUT_OUT;
+            flags |= RDP_UPSCALER_CUT_OUT | (blended ? RDP_UPSCALER_BLENDED : 0);
       }
       else
       {
@@ -2314,8 +2335,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             front  = !(flags & RDP_UPSCALER_DEPTH_TEST);
             flags |= RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT;
          }
+         /* (a sky's clouds may still let through what cleared the screen) */
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
-            flags |= RDP_UPSCALER_BLENDED;
+            flags |= blended ? RDP_UPSCALER_BLENDED : RDP_UPSCALER_CUT_OUT;
          for (j = 0; j < count; j++)
          {
             unsigned k    = fan[j];

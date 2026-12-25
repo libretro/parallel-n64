@@ -44,7 +44,8 @@ typedef struct dxq_motion_push
  * (vkr_writer), read as VKR_BIND_TEX0: DXQ_MOTION_SOLID_VS leaves out what
  * may not have written all of its outline (DXQ_CUT_OUT in its name's high
  * half), and the WRITER pair draws each primitive where it is the pixel's
- * writer, or, a translucent one, where it is seen and nobody is. The
+ * writer, or, told that it may be seen through, where it is a good part of
+ * what is seen and nobody is. The
  * translucency is then 1 for one that shows what was not in the frame
  * before (DXQ_FRESH in the name's high half). DXQ_MOTION_SEEN_FS, after
  * the WRITER's vertex shader, is the rest of it: that alone (location 0),

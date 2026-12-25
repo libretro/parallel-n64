@@ -6,9 +6,9 @@
  * the primitive that did write them. A fragment is drawn only where the
  * renderer has its primitive as the pixel's writer.
  *
- * A translucent primitive is no pixel's writer. Its fragment is drawn
- * where it came after the pixel's writer: over what it was blended over,
- * and not over what was drawn over it. */
+ * One that may be seen through is a pixel's writer where it is most of it,
+ * and is drawn too where it is a good part of what is seen and none is the
+ * writer: a cloud over a cleared sky has its own motion. */
 layout(location = 0) in vec2 vMotion;
 layout(location = 1) flat in vec3 vPlaneA0;
 layout(location = 2) flat in vec3 vPlaneA1;
@@ -58,8 +58,8 @@ void main()
 	uint mine = (uint(vWriter.x) | (uint(vWriter.y) << 16u)) & 0xffffffu;
 	if (registers.translucent > 0.5)
 	{
-		/* a translucent primitive over what none wrote */
-		if (writer != 0u || (word >> 24u) == 0u)
+		/* one that may be seen through, over what none wrote */
+		if (mine != writer && (writer != 0u || (word >> 24u) < 128u))
 			discard;
 	}
 	else if (mine != writer)

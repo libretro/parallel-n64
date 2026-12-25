@@ -3683,9 +3683,8 @@ typedef struct d12_motion_draws
    uint32_t push_at;
    /* the draws of these flags only, and of none of those */
    unsigned with, without;
-   /* over what no draw wrote, a translucent one leaves the depth be */
-   int      no_depth;
-   int      tell_translucent;   /* said to be so */
+   int      tell_translucent;   /* the translucent ones said to be so */
+   int      tell_blended;       /* all of them */
 } d12_motion_draws;
 
 static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d12_motion_draws *how)
@@ -3696,8 +3695,8 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d1
    {
       const rdp_upscaler_draw_t *d = &u->draws[i];
       const int which = how->kind == D12_MOTION_SEEN ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
-            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->no_depth ? 2 : 0);
-      const int translucent = (d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent;
+            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
+      const int translucent = how->tell_blended || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent);
       if ((d->flags & how->with) != how->with || (d->flags & how->without))
          continue;
       if (which != bound)
@@ -3857,10 +3856,7 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
             want_state(r, &t[D12_UP_MOTION], D3D12_RESOURCE_STATE_RENDER_TARGET);
             ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 2, targets, FALSE, &depth);
             how.kind = D12_MOTION_OVER;
-            upscaler_draw(r, u, &how);
-            how.with = RDP_UPSCALER_TRANSLUCENT;
-            how.no_depth = 1;
-            how.tell_translucent = 1;
+            how.tell_blended = 1;
             upscaler_draw(r, u, &how);
          }
       }

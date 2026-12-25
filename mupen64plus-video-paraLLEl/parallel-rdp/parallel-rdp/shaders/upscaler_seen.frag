@@ -44,9 +44,13 @@ void main()
 	uint word = writers.data[registers.writer_offset + uint(at.y) * registers.writer_stride + uint(at.x)];
 	uint mine = (uint(vWriter.x) | (uint(vWriter.y) << 16u)) & 0xffffffu;
 	float seen = float(word >> 24u) / 255.0;
-	if (vWriter.y >= 256.0)
-		seen = mine == (word & 0xffffffu) ? 1.0 : seen;
-	else
+	/* (its pixel's writer, new: all of it is) */
+	if (vWriter.y >= 256.0 && mine == (word & 0xffffffu))
+		seen = 1.0;
+	/* most are hidden, or whole */
+	if (seen == 0.0)
+		discard;
+	if (vWriter.y < 256.0)
 	{
 		/* (a twentieth of a pixel is nothing, a quarter is all) */
 		vec2 apart = abs(upscaler_motion() - texelFetch(uBehind, pixel, 0).xy);
