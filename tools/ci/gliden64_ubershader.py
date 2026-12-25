@@ -157,7 +157,7 @@ def compare(a, name, rom, frames):
     with tempfile.TemporaryDirectory() as tmp:
         base = run(a, rom, os.path.join(tmp, "own"), {"GLIDEN64_UBERSHADER": "off"}, frames)
         run(a, rom, os.path.join(tmp, "count"), {"GLIDEN64_UBERSHADER": "off"}, 2, STORAGE)
-        caches = glob.glob(os.path.join(tmp, "count", "ParallelN64", "shaders", "GLideN64.*.cache"))
+        caches = glob.glob(os.path.join(tmp, "count", "parallel-n64", "shaders", "GLideN64.*.cache"))
         count = 0
         if caches:
             keys, programs, _ = records(caches[0])

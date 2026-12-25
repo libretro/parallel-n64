@@ -107,7 +107,7 @@ def main():
         print("FAILED: the two cartridges have one bit")
         return 1
     with tempfile.TemporaryDirectory() as sysdir:
-        shaders = os.path.join(sysdir, "ParallelN64", "shaders")
+        shaders = os.path.join(sysdir, "parallel-n64", "shaders")
         path = os.path.join(shaders, NAME)
 
         # the first session: the one file, this game's records
@@ -222,7 +222,7 @@ def main():
     with tempfile.TemporaryDirectory() as sysdir:
         three = ("parallel-n64-filtering=N64 3-point",)
         check(run(a, rom1, sysdir, False, three), "a session with the 3-point filter ran")
-        got = parse(os.path.join(sysdir, "ParallelN64", "shaders", NAME))
+        got = parse(os.path.join(sysdir, "parallel-n64", "shaders", NAME))
         check(got is not None and any(k[1] or k[2] for k, _, _ in got[1]), "records of the 3-point filter")
         check(run(a, rom1, sysdir, True, three), "the 3-point filter's combiners built at load")
 

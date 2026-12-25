@@ -132,7 +132,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         rom = os.path.join(tmp, "cache.z64")
         g.cartridge(rom, 0, "Perfect Dark")
-        shaders = os.path.join(tmp, "sys", "ParallelN64", "shaders")
+        shaders = os.path.join(tmp, "sys", "parallel-n64", "shaders")
 
         # Glide64: a first session writes the file, a second leaves it
         g.run(host, core, rom, tmp, "opengl", "glide64", "vulkan")
@@ -246,7 +246,7 @@ def main():
 
         # GLideN64: one file every game shares, the keys met in it; a
         # second session leaves it
-        root = os.path.join(tmp, "sys", "ParallelN64")
+        root = os.path.join(tmp, "sys", "parallel-n64")
         cache = os.path.join(shaders, "GLideN64.Vulkan.cache")
         g.run(host, core, rom, tmp, "vulkan", options=STORAGE)
         files = glob.glob(os.path.join(shaders, "GLideN64.*"))

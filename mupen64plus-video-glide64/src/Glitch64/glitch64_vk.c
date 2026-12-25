@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../../libretro/system_folder.h"
 
 #include "glide.h"
 #include "glitchmain.h"
@@ -980,7 +981,7 @@ uint32_t vk_grSstWinOpen(void)
     * game's files of before held */
    {
       const char *system = retro_get_system_directory();
-      fill_pathname_join(vk.cache_folder, system ? system : "", "ParallelN64", sizeof(vk.cache_folder));
+      fill_pathname_join(vk.cache_folder, system ? system : "", PARALLEL_N64_SYSTEM_FOLDER, sizeof(vk.cache_folder));
       fill_pathname_join(vk.cache_folder, vk.cache_folder, "shaders", sizeof(vk.cache_folder));
       path_mkdir(vk.cache_folder);
       fill_pathname_join(vk.cache_path, vk.cache_folder, VK_CACHE_NAME, sizeof(vk.cache_path));

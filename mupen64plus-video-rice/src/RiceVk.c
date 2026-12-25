@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../libretro/system_folder.h"
 
 #include "RiceVk.h"
 
@@ -1027,7 +1028,7 @@ int rice_vk_open(void)
     {
         char folder[PATH_MAX_LENGTH];
         const char *system = retro_get_system_directory();
-        fill_pathname_join(folder, system ? system : "", "ParallelN64", sizeof(folder));
+        fill_pathname_join(folder, system ? system : "", PARALLEL_N64_SYSTEM_FOLDER, sizeof(folder));
         fill_pathname_join(folder, folder, "shaders", sizeof(folder));
         path_mkdir(folder);
         fill_pathname_join(vk.cache_path, folder, VK_CACHE_NAME, sizeof(vk.cache_path));

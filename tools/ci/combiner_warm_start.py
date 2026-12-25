@@ -41,7 +41,7 @@ def journal_path(sysdir, plugin, rom):
         head = f.read(0x18)
     if head[:1] == b"\x37":  # byte-swapped
         head = bytes(head[i ^ 1] for i in range(len(head)))
-    return os.path.join(sysdir, "ParallelN64", "shaders", "%s_%s.keys" % (plugin, head[0x10:0x18].hex()))
+    return os.path.join(sysdir, "parallel-n64", "shaders", "%s_%s.keys" % (plugin, head[0x10:0x18].hex()))
 
 
 def seed(path, name):
@@ -67,7 +67,7 @@ def main():
             rom = fetch(a.roms, name)
             with tempfile.TemporaryDirectory() as sysdir:
                 first = run(a, rom, plugin, sysdir, False).returncode
-                found = glob.glob(os.path.join(sysdir, "ParallelN64", "shaders", pattern))
+                found = glob.glob(os.path.join(sysdir, "parallel-n64", "shaders", pattern))
                 keys = 0
                 if plugin in SEEDED:
                     found = [found[0] if found else journal_path(sysdir, plugin, rom)]

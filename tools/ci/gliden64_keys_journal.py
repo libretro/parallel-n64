@@ -40,7 +40,7 @@ def run(a, rom, sysdir, frames):
 
 
 def cache_file(sysdir):
-    path = os.path.join(sysdir, "ParallelN64", "shaders", "GLideN64.OpenGL.cache")
+    path = os.path.join(sysdir, "parallel-n64", "shaders", "GLideN64.OpenGL.cache")
     return path if os.path.exists(path) else None
 
 

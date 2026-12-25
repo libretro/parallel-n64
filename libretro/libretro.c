@@ -7,6 +7,7 @@
 #include <libretro.h>
 #include <streams/file_stream.h>
 #include <file/file_path.h>
+#include "system_folder.h"
 #include <retro_dirent.h>
 #include <retro_miscellaneous.h>
 
@@ -4262,6 +4263,23 @@ done:
    return ret;
 }
 
+/* The core's folder goes by its new name, with the caches, settings and
+ * texture packs that are in it. Where both are there each is left alone. */
+static void rename_system_folder(void)
+{
+   char folder[PATH_MAX_LENGTH];
+   char before[PATH_MAX_LENGTH];
+   const char *dir = NULL;
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir || !*dir)
+      return;
+   fill_pathname_join_special(folder, dir, PARALLEL_N64_SYSTEM_FOLDER, sizeof(folder));
+   if (path_is_directory(folder))
+      return;
+   fill_pathname_join_special(before, dir, PARALLEL_N64_SYSTEM_FOLDER_BEFORE, sizeof(before));
+   if (path_is_directory(before) && filestream_rename(before, folder) != 0 && log_cb)
+      log_cb(RETRO_LOG_WARN, "Could not rename %s to %s\n", before, folder);
+}
+
 bool retro_load_game(const struct retro_game_info *game)
 {
 #ifdef HAVE_GLIDEN64
@@ -4285,6 +4303,7 @@ bool retro_load_game(const struct retro_game_info *game)
    /* These describe the context negotiated for this content. The previous
     * context's destroy callback can still use them after retro_unload_game. */
    reset_render_selection();
+   rename_system_folder();
    format_saved_memory();
 
    if (!transfer_pak_from_subsystem)

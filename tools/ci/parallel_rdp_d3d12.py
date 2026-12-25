@@ -33,7 +33,7 @@ shader the D3D12 side refused: it fails the run.
 
 "from its pipeline cache" runs D3D12 again in the system folder of the
 first run, which translated its shaders, compiled its pipelines and left
-them in ParallelN64/parallel_rdp_d3d12.cache. Every session after draws the
+them in parallel-n64/parallel_rdp_d3d12.cache. Every session after draws the
 same frames with pipelines out of that file, and one of the next few must
 do so with no shader translated and no pipeline compiled (the core counts
 them under PARALLEL_RDP_TEST_PIPELINE_COUNTS).
@@ -74,7 +74,7 @@ CACHED = "from its pipeline cache"
 BOTH = ("PARALLEL_RDP_TEST_NO_FOLD", "LRHOST_UPSCALER", "LRHOST_UPSCALER_OFF")
 SESSIONS = 8
 COUNTS = re.compile(r"pipelines on D3D12: (\d+) shaders translated, (\d+) pipelines compiled, (\d+) out of the pipeline cache")
-CACHE_FILE = os.path.join("ParallelN64", "parallel_rdp_d3d12.cache")
+CACHE_FILE = os.path.join("parallel-n64", "parallel_rdp_d3d12.cache")
 
 
 def run(a, host, rom, frames, out, env_extra, options, system=None):

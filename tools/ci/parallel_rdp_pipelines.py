@@ -2,7 +2,7 @@
 """parallel-rdp pipelines-ahead lane.
 
 The core keeps a list of the pipelines it built and the driver's pipeline
-cache in one file in the system folder (ParallelN64/parallel_rdp.cache);
+cache in one file in the system folder (parallel-n64/parallel_rdp.cache);
 the next session builds the listed ones on the pipeline worker before the
 first frame needs them. lrhost_vk with
 LRHOST_COUNT_PIPELINES=1 counts the pipelines created on the frame's
@@ -55,7 +55,7 @@ MODES = {"threaded": ({}, []),
 # in the system folder, where GLideN64's files are too: a header of six
 # words (magic, version, a record's size, records, their CRC, bytes of
 # cache), the records, the driver's cache
-FILE = os.path.join("ParallelN64", "parallel_rdp.cache")
+FILE = os.path.join("parallel-n64", "parallel_rdp.cache")
 HEAD = 24
 # the two files before it
 OLD_CACHE = "parallel_rdp_pipeline_cache.bin"
@@ -193,7 +193,7 @@ def lane(args, name, mode, env_extra, options, every_case):
 
 
 def glob_old(sysdir):
-    return [p for p in (os.path.join(sysdir, "ParallelN64", OLD_CACHE), os.path.join(sysdir, "ParallelN64", OLD_LIST),
+    return [p for p in (os.path.join(sysdir, "parallel-n64", OLD_CACHE), os.path.join(sysdir, "parallel-n64", OLD_LIST),
                         os.path.join(sysdir, OLD_CACHE), os.path.join(sysdir, OLD_LIST)) if os.path.exists(p)]
 
 
@@ -322,7 +322,7 @@ def as_frontend(args):
 
 def moved_over(args):
     """The two files before the one: a list an earlier build left in the
-    system folder itself, and the driver's cache in ParallelN64, are read
+    system folder itself, and the driver's cache in parallel-n64, are read
     into the file and removed: the session builds none on the frame's
     threads that the list held, and leaves nothing behind."""
     rom = regress.fetch(args.roms, FULL_ROM)
@@ -338,7 +338,7 @@ def moved_over(args):
     old = os.path.join(sysdir, OLD_LIST)
     with open(old, "wb") as f:
         f.write(b"GRPIPELS" + struct.pack("=4I", 1, h[2], h[3], zlib.crc32(records)) + records)
-    old_cache = os.path.join(sysdir, "ParallelN64", OLD_CACHE)
+    old_cache = os.path.join(sysdir, "parallel-n64", OLD_CACHE)
     with open(old_cache, "wb") as f:
         f.write(data[HEAD + h[2] * h[3]:])
     os.remove(path)

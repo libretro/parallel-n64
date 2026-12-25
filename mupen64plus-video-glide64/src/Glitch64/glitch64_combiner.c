@@ -19,6 +19,7 @@
 */
 
 #include <stdint.h>
+#include "../../../libretro/system_folder.h"
 #ifdef _WIN32
 #include <windows.h>
 #else // _WIN32
@@ -793,7 +794,7 @@ static void combiner_cache_load(void)
       const char *system = retro_get_system_directory();
       cache_game = combiner_cache_game_bit(*(const uint32_t*)(gfx_info.HEADER + 0x10),
             *(const uint32_t*)(gfx_info.HEADER + 0x14));
-      fill_pathname_join(cache_folder, system ? system : "", "ParallelN64", sizeof(cache_folder));
+      fill_pathname_join(cache_folder, system ? system : "", PARALLEL_N64_SYSTEM_FOLDER, sizeof(cache_folder));
       fill_pathname_join(cache_folder, cache_folder, "shaders", sizeof(cache_folder));
       path_mkdir(cache_folder);
       fill_pathname_join(cache_path, cache_folder, SHADER_CACHE_NAME, sizeof(cache_path));

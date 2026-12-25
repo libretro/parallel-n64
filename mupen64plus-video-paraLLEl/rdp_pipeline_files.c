@@ -30,6 +30,7 @@
 #include <compat/strl.h>
 #include "rdp_pipeline_files.h"
 #include "pipeline_record_list.h"
+#include "../libretro/system_folder.h"
 
 bool rdp_pipeline_file_path(const char *system_dir, char *s, size_t len, const char *name)
 {
@@ -38,7 +39,7 @@ bool rdp_pipeline_file_path(const char *system_dir, char *s, size_t len, const c
 
 	if (!system_dir || !*system_dir)
 		return false;
-	fill_pathname_join_special(folder, system_dir, "ParallelN64", sizeof(folder));
+	fill_pathname_join_special(folder, system_dir, PARALLEL_N64_SYSTEM_FOLDER, sizeof(folder));
 	if (!path_mkdir(folder))
 		return false;
 	fill_pathname_join_special(s, folder, name, len);

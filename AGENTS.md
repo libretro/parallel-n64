@@ -154,7 +154,7 @@ Know which layer you are changing. Having one does not give you the next.
 | Layer | Where | Scope |
 | --- | --- | --- |
 | Prebuilt SPIR-V | `shaders/slangmosh.h` (picked by `shader_bank.c`), `upscaler_shaders.h` | every device |
-| Recipes (what to build) and the driver blob, one file (`<system>/ParallelN64/parallel_rdp.cache`) | `rdp_pipeline_files.c`, `pipeline_record.h` | portable / one device and driver |
+| Recipes (what to build) and the driver blob, one file (`<system>/parallel-n64/parallel_rdp.cache`) | `rdp_pipeline_files.c`, `pipeline_record.h` | portable / one device and driver |
 | Live `VkPipeline` | `Program::get_pipeline` | this device |
 | GL binaries / keys, one file every game shares, the binaries by the options they were built with (`shaders/GLideN64.OpenGL.cache`) | `glsl_ShaderStorage.c` | GL vendor and version / portable |
 | glN64 and Rice: keys, one journal every game shares, each session's after a line of its game (`shaders/gln64.keys`, `rice.keys`) | `CombinerKeyJournal.c` | portable |

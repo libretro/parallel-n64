@@ -91,7 +91,7 @@ def main():
     with tempfile.TemporaryDirectory() as sysdir:
         check(not run(a, rom1, "gln64", sysdir, True), "gln64: a first session under strict did not abort")
     with tempfile.TemporaryDirectory() as sysdir:
-        shaders = os.path.join(sysdir, "ParallelN64", "shaders")
+        shaders = os.path.join(sysdir, "parallel-n64", "shaders")
         path = os.path.join(shaders, "gln64.keys")
         check(run(a, rom1, "gln64", sysdir, False), "gln64: a first session ran")
         check(sorted(os.listdir(shaders)) == ["gln64.keys"], "gln64: the one journal, nothing else: %s"
@@ -127,7 +127,7 @@ def main():
 
     # Rice's files of before, written in here
     with tempfile.TemporaryDirectory() as sysdir:
-        shaders = os.path.join(sysdir, "ParallelN64", "shaders")
+        shaders = os.path.join(sysdir, "parallel-n64", "shaders")
         os.makedirs(shaders)
         seeded = {}
         for g in (g1, g2):

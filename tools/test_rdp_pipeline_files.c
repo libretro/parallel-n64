@@ -3,7 +3,7 @@
  * (mupen64plus-video-paraLLEl/rdp_pipeline_files.c), in a folder of its
  * own.
  *
- * - <system>/ParallelN64 is made; a file an earlier build left in
+ * - <system>/parallel-n64 is made; a file an earlier build left in
  *   <system> moves there, unless one is there already; no system folder,
  *   no file;
  * - nothing saved: nothing loaded, and nothing to save is not written;
@@ -119,8 +119,8 @@ static void test_path(void)
 	in_dir(old, sizeof(old), "a.bin", NULL);
 	filestream_write_file(old, "old", 3);
 	CHECK(rdp_pipeline_file_path(dir, s, sizeof(s), "a.bin"), "a path");
-	in_dir(want, sizeof(want), "ParallelN64", "a.bin");
-	CHECK(!strcmp(s, want), "in <system>/ParallelN64");
+	in_dir(want, sizeof(want), "parallel-n64", "a.bin");
+	CHECK(!strcmp(s, want), "in <system>/parallel-n64");
 	CHECK(filestream_exists(want) && !filestream_exists(old), "the earlier build's file moves there");
 
 	filestream_write_file(old, "older", 5);
@@ -525,9 +525,9 @@ int main(void)
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
 	if (system(cmd) != 0 || !path_mkdir(dir))
 		return 1;
-	in_dir(file_path, sizeof(file_path), "ParallelN64", RDP_PIPELINE_FILE);
-	in_dir(list_path, sizeof(list_path), "ParallelN64", RDP_PIPELINE_LIST_FILE);
-	in_dir(cache_path, sizeof(cache_path), "ParallelN64", RDP_PIPELINE_CACHE_FILE);
+	in_dir(file_path, sizeof(file_path), "parallel-n64", RDP_PIPELINE_FILE);
+	in_dir(list_path, sizeof(list_path), "parallel-n64", RDP_PIPELINE_LIST_FILE);
+	in_dir(cache_path, sizeof(cache_path), "parallel-n64", RDP_PIPELINE_CACHE_FILE);
 	test_path();
 	test_no_folder();
 	test_round_trip(0);

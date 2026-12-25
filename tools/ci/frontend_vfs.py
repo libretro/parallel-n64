@@ -75,7 +75,7 @@ def main():
 
         if a.gl:
             sysdir = os.path.join(tmp, "gl")
-            shaders = os.path.join(sysdir, "ParallelN64", "shaders")
+            shaders = os.path.join(sysdir, "parallel-n64", "shaders")
             os.makedirs(shaders)
             before = os.path.join(shaders, "glide64_0123456789abcdef.keys")
             with open(before, "wb") as f:

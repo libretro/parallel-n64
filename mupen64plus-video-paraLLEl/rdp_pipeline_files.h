@@ -25,7 +25,7 @@
 #define RDP_PIPELINE_FILES_H
 
 /* The list of the pipelines built and the driver's pipeline cache, in
- * one file kept in <system>/ParallelN64 from one session to the next
+ * one file kept in <system>/parallel-n64 from one session to the next
  * (parallel_rdp.cache): a header of six words (the magic, the version, a
  * record's size, how many records, their CRC-32, how many bytes of
  * pipeline cache), the records, then the pipeline cache. Host order.
@@ -64,7 +64,7 @@ RETRO_BEGIN_DECLS
 
 typedef struct rdp_pipeline_files
 {
-	/* <system>/ParallelN64/parallel_rdp.cache; empty without a system
+	/* <system>/parallel-n64/parallel_rdp.cache; empty without a system
 	 * folder */
 	char path[4096];
 	/* lent until the save or free */
@@ -80,7 +80,7 @@ typedef struct rdp_pipeline_files
 	void *before_list, *before_cache;
 } rdp_pipeline_files_t;
 
-/* <system>/ParallelN64/@name in @s, the folder made if it is not there.
+/* <system>/parallel-n64/@name in @s, the folder made if it is not there.
  * A file an earlier build left in <system> itself is moved over first,
  * so that what it holds is not built again. False without a folder. */
 bool rdp_pipeline_file_path(const char *system_dir, char *s, size_t len, const char *name);

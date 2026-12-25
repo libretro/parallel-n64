@@ -2,6 +2,7 @@
 #include <string.h>
 #include <compat/strl.h>
 #include <libretro.h>
+#include "../../libretro/system_folder.h"
 
 #include "PluginAPI.h"
 #include "mupenplus/GLideN64_mupenplus.h"
@@ -37,7 +38,7 @@ static void list_done(void)
 
 /* ---- paths ---- */
 
-/* <system>/ParallelN64, UTF-8 with forward slashes, no trailing slash */
+/* <system>/parallel-n64, UTF-8 with forward slashes, no trailing slash */
 static void _getRetroArchDir(char * _strPath, size_t _size)
 {
 	char * p;
@@ -48,7 +49,7 @@ static void _getRetroArchDir(char * _strPath, size_t _size)
 	len = strlcpy(_strPath, systemDir, _size);
 	if (len > 0 && len < _size && _strPath[len - 1] != '/' && _strPath[len - 1] != '\\')
 		strlcat(_strPath, "/", _size);
-	strlcat(_strPath, "ParallelN64", _size);
+	strlcat(_strPath, PARALLEL_N64_SYSTEM_FOLDER, _size);
 	for (p = _strPath; *p != 0; ++p)
 		if (*p == '\\')
 			*p = '/';

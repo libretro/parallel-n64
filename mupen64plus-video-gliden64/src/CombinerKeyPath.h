@@ -7,6 +7,7 @@
 #include <file/file_path.h>
 #include <retro_inline.h>
 #include <retro_miscellaneous.h>
+#include "../../libretro/system_folder.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,7 +26,7 @@ static INLINE void combiner_key_shared(char *path, char *folder, size_t size,
    char name[64];
    const char *system = retro_get_system_directory();
 
-   fill_pathname_join(folder, system ? system : "", "ParallelN64", size);
+   fill_pathname_join(folder, system ? system : "", PARALLEL_N64_SYSTEM_FOLDER, size);
    fill_pathname_join(folder, folder, "shaders", size);
    path_mkdir(folder);
    snprintf(name, sizeof(name), "%s.keys", plugin);
