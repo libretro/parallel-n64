@@ -1067,6 +1067,17 @@ int dynarec_read_aligned_word(void)
     return result;
 }
 
+/* The same for LWC1: to a register of 32 bits, whose other half is another's */
+int dynarec_read_aligned_float(void)
+{
+    struct r4300_core* r4300 = &g_dev.r4300;
+
+    return r4300_read_aligned_word(
+        r4300,
+        r4300->recomp.address,
+        (uint32_t*)r4300->recomp.rdword);
+}
+
 /* Parameterless version of write_aligned_word to ease usage in dynarec. */
 int dynarec_write_aligned_word(void)
 {

@@ -331,7 +331,10 @@ DECLARE_INSTRUCTION(LWR)
     uint32_t value;
 
     if (r4300_read_aligned_word(r4300, lsaddr, &value)) {
-        *lsrtp = SE32(((uint32_t)*lsrtp & mask) | ((uint32_t)value >> shift));
+        /* the upper half is of the word's sign once all of it is there */
+        value = ((uint32_t)*lsrtp & mask) | (value >> shift);
+        *lsrtp = (n == 3) ? SE32(value)
+            : (int64_t)(((uint64_t)*lsrtp & ~UINT64_C(0xffffffff)) | value);
     }
 }
 
@@ -489,7 +492,7 @@ DECLARE_INSTRUCTION(SWL)
         : BITS_BELOW_MASK32(8 * (4 - n));
     uint32_t value = (uint32_t)*lsrtp;
 
-    r4300_write_aligned_word(r4300, lsaddr & ~UINT32_C(0x3), value >> shift, mask);
+    r4300_write_aligned_word(r4300, lsaddr, value >> shift, mask);
 }
 
 DECLARE_INSTRUCTION(SWR)
@@ -504,7 +507,7 @@ DECLARE_INSTRUCTION(SWR)
     uint32_t mask = BITS_ABOVE_MASK32(8 * (3 - n));
     uint32_t value = (uint32_t)*lsrtp;
 
-    r4300_write_aligned_word(r4300, lsaddr & ~UINT32_C(0x3), value << shift, mask);
+    r4300_write_aligned_word(r4300, lsaddr, value << shift, mask);
 }
 
 DECLARE_INSTRUCTION(SD)
@@ -1203,6 +1206,7 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
     uint32_t pc_addr = *r4300_pc(r4300);
+    uint32_t mask;
 
     /* Index takes six bits; past the 32 entries there is nothing to write */
     if (idx >= 32)
@@ -1259,8 +1263,8 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
     tlb_unmap(&r4300->cp0.tlb, idx);
 
     r4300->cp0.tlb.entries[idx].g = (cp0_regs[CP0_ENTRYLO0_REG] & cp0_regs[CP0_ENTRYLO1_REG] & 1);
-    r4300->cp0.tlb.entries[idx].pfn_even = (cp0_regs[CP0_ENTRYLO0_REG] & UINT32_C(0x3FFFFFC0)) >> 6;
-    r4300->cp0.tlb.entries[idx].pfn_odd = (cp0_regs[CP0_ENTRYLO1_REG] & UINT32_C(0x3FFFFFC0)) >> 6;
+    r4300->cp0.tlb.entries[idx].pfn_even = (cp0_regs[CP0_ENTRYLO0_REG] & UINT32_C(0x03FFFFC0)) >> 6;
+    r4300->cp0.tlb.entries[idx].pfn_odd = (cp0_regs[CP0_ENTRYLO1_REG] & UINT32_C(0x03FFFFC0)) >> 6;
     r4300->cp0.tlb.entries[idx].c_even = (cp0_regs[CP0_ENTRYLO0_REG] & UINT32_C(0x38)) >> 3;
     r4300->cp0.tlb.entries[idx].c_odd = (cp0_regs[CP0_ENTRYLO1_REG] & UINT32_C(0x38)) >> 3;
     r4300->cp0.tlb.entries[idx].d_even = (cp0_regs[CP0_ENTRYLO0_REG] & UINT32_C(0x4)) >> 2;
@@ -1270,7 +1274,9 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
     r4300->cp0.tlb.entries[idx].asid = (cp0_regs[CP0_ENTRYHI_REG] & UINT32_C(0xFF));
     r4300->cp0.tlb.entries[idx].vpn2 = (cp0_regs[CP0_ENTRYHI_REG] & UINT32_C(0xFFFFE000)) >> 13;
     //r4300->cp0.tlb.entries[idx].r = (cp0_regs[CP0_ENTRYHI_REG] & 0xC000000000000000LL) >> 62;
-    r4300->cp0.tlb.entries[idx].mask = (cp0_regs[CP0_PAGEMASK_REG] & UINT32_C(0x1FFE000)) >> 13;
+    /* the mask is of pairs of bits, and the upper one of each is the pair */
+    mask = (cp0_regs[CP0_PAGEMASK_REG] >> 13) & UINT32_C(0xaaa);
+    r4300->cp0.tlb.entries[idx].mask = mask | (mask >> 1);
 
     r4300->cp0.tlb.entries[idx].start_even = r4300->cp0.tlb.entries[idx].vpn2 << 13;
     r4300->cp0.tlb.entries[idx].end_even = r4300->cp0.tlb.entries[idx].start_even+
@@ -1559,7 +1565,7 @@ DECLARE_INSTRUCTION(LWC1)
 {
     DECLARE_R4300
     const unsigned char lslfft = lfft;
-    const uint32_t lslfaddr = (uint32_t) r4300_regs(r4300)[lfbase] + lfoffset;
+    const uint32_t lslfaddr = r4300_effective_address((uint64_t) r4300_regs(r4300)[lfbase] + (uint64_t) (int64_t) (int16_t) lfoffset);
     if (check_cop1_unusable(r4300)) { return; }
     ADDRESS_ERROR_IF_MISALIGNED(lslfaddr, 3, 0)
     ADD_TO_PC(1);
@@ -1571,7 +1577,7 @@ DECLARE_INSTRUCTION(LDC1)
 {
     DECLARE_R4300
     const unsigned char lslfft = lfft;
-    const uint32_t lslfaddr = (uint32_t) r4300_regs(r4300)[lfbase] + lfoffset;
+    const uint32_t lslfaddr = r4300_effective_address((uint64_t) r4300_regs(r4300)[lfbase] + (uint64_t) (int64_t) (int16_t) lfoffset);
     if (check_cop1_unusable(r4300)) { return; }
     ADDRESS_ERROR_IF_MISALIGNED(lslfaddr, 7, 0)
     ADD_TO_PC(1);
@@ -1583,7 +1589,7 @@ DECLARE_INSTRUCTION(SWC1)
 {
     DECLARE_R4300
     const unsigned char lslfft = lfft;
-    const uint32_t lslfaddr = (uint32_t) r4300_regs(r4300)[lfbase] + lfoffset;
+    const uint32_t lslfaddr = r4300_effective_address((uint64_t) r4300_regs(r4300)[lfbase] + (uint64_t) (int64_t) (int16_t) lfoffset);
     if (check_cop1_unusable(r4300)) { return; }
     ADDRESS_ERROR_IF_MISALIGNED(lslfaddr, 3, 1)
     ADD_TO_PC(1);
@@ -1595,7 +1601,7 @@ DECLARE_INSTRUCTION(SDC1)
 {
     DECLARE_R4300
     const unsigned char lslfft = lfft;
-    const uint32_t lslfaddr = (uint32_t) r4300_regs(r4300)[lfbase] + lfoffset;
+    const uint32_t lslfaddr = r4300_effective_address((uint64_t) r4300_regs(r4300)[lfbase] + (uint64_t) (int64_t) (int16_t) lfoffset);
     if (check_cop1_unusable(r4300)) { return; }
     ADDRESS_ERROR_IF_MISALIGNED(lslfaddr, 7, 1)
     ADD_TO_PC(1);

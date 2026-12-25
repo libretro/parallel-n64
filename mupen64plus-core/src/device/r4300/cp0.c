@@ -187,10 +187,11 @@ uint32_t cp0_random_index(const uint32_t* cp0_regs, unsigned int count_per_op)
 {
     uint32_t wired = cp0_regs[CP0_WIRED_REG];
 
-    if (wired >= 32)
-        return 31;
     if (count_per_op == 0)
         count_per_op = 1;
+    /* it counts down to Wired: past the entries, all the way round */
+    if (wired >= 32)
+        return (cp0_regs[CP0_COUNT_REG] / count_per_op) % 64;
     return (cp0_regs[CP0_COUNT_REG] / count_per_op) % (32 - wired) + wired;
 }
 
@@ -204,10 +205,11 @@ void cp0_update_count(struct r4300_core* r4300)
      * derives it from the PC delta. */
     if (!(r4300->emumode == EMUMODE_DYNAREC && r4300_jit_backend == R4300_JIT_ARI64))
     {
-        uint32_t count = ((*r4300_pc(r4300) - cp0->last_addr) >> 2) * cp0->count_per_op;
+        /* (signed: a branch in a branch's delay slot leaves PC behind) */
+        uint32_t count = (uint32_t)((int32_t)(*r4300_pc(r4300) - cp0->last_addr) >> 2) * cp0->count_per_op;
         if (r4300->cp0.count_per_op_denom_pot) {
             count += (1 << r4300->cp0.count_per_op_denom_pot) - 1;
-            count >>= r4300->cp0.count_per_op_denom_pot;
+            count = (uint32_t)((int32_t)count >> r4300->cp0.count_per_op_denom_pot);
         }
         cp0_regs[CP0_COUNT_REG] += count;
         *r4300_cp0_cycle_count(cp0) += count;
@@ -299,19 +301,31 @@ void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address)
     exception_epilog(r4300);
 }
 
+/* Whether KX, SX or UX is set, whichever is of the mode the CPU is in */
+static int cp0_addresses_64_bits(uint32_t status)
+{
+    if ((status & (CP0_STATUS_EXL | CP0_STATUS_ERL)) || !(status & UINT32_C(0x18)))
+        return (status & UINT32_C(0x80)) != 0;
+    return (status & ((status & UINT32_C(0x10)) ? UINT32_C(0x20) : UINT32_C(0x40))) != 0;
+}
+
 void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
+    const uint32_t status = cp0_regs[CP0_STATUS_REG];
     int usual_handler = 0, i, exl;
 
     if (r4300->emumode != EMUMODE_DYNAREC && w != 2) {
         cp0_update_count(r4300);
     }
 
+    /* a store to a page that can be read is one to a page not dirty */
     cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c))
-        | ((w == 1)
-            ? CP0_CAUSE_EXCCODE_TLBS
-            : CP0_CAUSE_EXCCODE_TLBL);
+        | ((w != 1)
+            ? CP0_CAUSE_EXCCODE_TLBL
+            : r4300->cp0.tlb.LUT_r[address >> 12]
+            ? CP0_CAUSE_EXCCODE_MOD
+            : CP0_CAUSE_EXCCODE_TLBS);
 
     cp0_bad_address(cp0_regs, address);
     /* the address space the miss was in stays */
@@ -321,7 +335,7 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
     /* A miss taken inside a handler (EXL already set) goes to the general
      * vector and leaves EPC and BD alone, so the handler's own ERET still
      * returns where the first exception was taken. */
-    exl = (cp0_regs[CP0_STATUS_REG] & CP0_STATUS_EXL) != 0;
+    exl = (status & CP0_STATUS_EXL) != 0;
     if (exl)
     {
         generic_jump_to(r4300, UINT32_C(0x80000180));
@@ -359,6 +373,8 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
 
         generic_jump_to(r4300, (usual_handler)
                 ? UINT32_C(0x80000180)
+                : cp0_addresses_64_bits(status)
+                ? UINT32_C(0x80000080)
                 : UINT32_C(0x80000000));
     }
 

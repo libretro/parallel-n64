@@ -2318,6 +2318,11 @@ static void TLBWR_new(int pcaddr, int count)
   state->pcaddr = pcaddr;
   cp0_update_count(r4300);
   state->cp0_regs[CP0_RANDOM_REG] = cp0_random_index(state->cp0_regs, r4300->cp0.count_per_op);
+  if (state->cp0_regs[CP0_RANDOM_REG] >= 32)
+  {
+    UPDATE_COUNT_OUT
+    return;
+  }
   /* Remove old entries */
   unsigned int old_start_even=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].start_even;
   unsigned int old_end_even=r4300->cp0.tlb.entries[state->cp0_regs[CP0_RANDOM_REG]&0x3F].end_even;
@@ -2443,54 +2448,58 @@ static unsigned int hshift(uint32_t address)
  * unimplemented does not merely lose an optimisation - the exchange never
  * completes.  These run through the same aligned accessors the other
  * helpers use and share r4300->llbit with the interpreter. */
-static void LL_new(uint32_t address, int count)
+static void LL_new(int pcaddr, int count)
 {
   uint32_t value;
   UPDATE_COUNT_IN
-  if (r4300_read_aligned_word(r4300, address, &value)) {
+  state->pcaddr = pcaddr&~1;
+  r4300->delay_slot = pcaddr & 1;
+  if (r4300_read_aligned_word(r4300, state->address, &value)) {
     state->rt = (int64_t)(int32_t)value;
-    cp0_load_linked(r4300, address);
+    cp0_load_linked(r4300, state->address);
   }
   UPDATE_COUNT_OUT
 }
 
-static void LLD_new(uint32_t address, int count)
+static void LLD_new(int pcaddr, int count)
 {
   uint64_t value;
   UPDATE_COUNT_IN
-  if (r4300_read_aligned_dword(r4300, address, &value)) {
+  state->pcaddr = pcaddr&~1;
+  r4300->delay_slot = pcaddr & 1;
+  if (r4300_read_aligned_dword(r4300, state->address, &value)) {
     state->rt = (int64_t)value;
-    cp0_load_linked(r4300, address);
+    cp0_load_linked(r4300, state->address);
   }
   UPDATE_COUNT_OUT
 }
 
-static void SC_new(uint32_t address)
+static void SC_new(int pcaddr, int count)
 {
-  struct r4300_core* r4300 = &g_dev.r4300;
-  struct new_dynarec_hot_state* state = &r4300->new_dynarec_hot_state;
-  int64_t result = 0;
-  if (r4300->llbit) {
-    if (r4300_write_aligned_word(r4300, address, (uint32_t)state->rt, ~UINT32_C(0))) {
-      r4300->llbit = 0;
-      result = 1;
-    }
+  UPDATE_COUNT_IN
+  state->pcaddr = pcaddr&~1;
+  r4300->delay_slot = pcaddr & 1;
+  if (!r4300->llbit)
+    state->rt = 0;
+  else if (r4300_write_aligned_word(r4300, state->address, (uint32_t)state->rt, ~UINT32_C(0))) {
+    r4300->llbit = 0;
+    state->rt = 1;
   }
-  state->rt = result;
+  UPDATE_COUNT_OUT
 }
 
-static void SCD_new(uint32_t address)
+static void SCD_new(int pcaddr, int count)
 {
-  struct r4300_core* r4300 = &g_dev.r4300;
-  struct new_dynarec_hot_state* state = &r4300->new_dynarec_hot_state;
-  int64_t result = 0;
-  if (r4300->llbit) {
-    if (r4300_write_aligned_dword(r4300, address, (uint64_t)state->rt, ~UINT64_C(0))) {
-      r4300->llbit = 0;
-      result = 1;
-    }
+  UPDATE_COUNT_IN
+  state->pcaddr = pcaddr&~1;
+  r4300->delay_slot = pcaddr & 1;
+  if (!r4300->llbit)
+    state->rt = 0;
+  else if (r4300_write_aligned_dword(r4300, state->address, (uint64_t)state->rt, ~UINT64_C(0))) {
+    r4300->llbit = 0;
+    state->rt = 1;
   }
-  state->rt = result;
+  UPDATE_COUNT_OUT
 }
 
 static void read_byte_new(int pcaddr, int count)
@@ -2607,7 +2616,7 @@ static void LWL_new(int pcaddr, int count)
   unsigned int n = (state->address & 3);
   unsigned int shift = 8 * n;
   uint32_t mask = BITS_BELOW_MASK32(8 * n);
-  if (r4300_read_aligned_word(r4300, state->address & ~UINT32_C(0x3), &value)) {
+  if (r4300_read_aligned_word(r4300, state->address, &value)) {
     state->rdword = (uint64_t)((state->wword & mask) | (value << shift));
   }
   UPDATE_COUNT_OUT
@@ -2622,8 +2631,10 @@ static void LWR_new(int pcaddr, int count)
   unsigned int n = (state->address & 3);
   unsigned int shift = 8 * (3 - n);
   uint32_t mask = (n == 3) ? UINT32_C(0) : BITS_ABOVE_MASK32(8 * (n + 1));
-  if (r4300_read_aligned_word(r4300, state->address & ~UINT32_C(0x3), &value)) {
-    state->rdword = (uint64_t)((state->wword & mask) | (value >> shift));
+  if (r4300_read_aligned_word(r4300, state->address, &value)) {
+    value = ((uint32_t)state->wdword & mask) | (value >> shift);
+    state->rdword = (n == 3) ? (uint64_t)(int64_t)(int32_t)value
+      : (state->wdword & ~UINT64_C(0xffffffff)) | value;
   }
   UPDATE_COUNT_OUT
 }
@@ -2666,7 +2677,7 @@ static void SWL_new(int pcaddr, int count)
   unsigned int n = (state->address & 3);
   unsigned int shift = 8 * n;
   uint32_t mask = (n == 0) ? ~UINT32_C(0) : BITS_BELOW_MASK32(8 * (4 - n));
-  r4300_write_aligned_word(r4300, state->address & ~UINT32_C(0x3), state->wword >> shift, mask);
+  r4300_write_aligned_word(r4300, state->address, state->wword >> shift, mask);
   UPDATE_COUNT_OUT
 }
 
@@ -2678,7 +2689,7 @@ static void SWR_new(int pcaddr, int count)
   unsigned int n = (state->address & 3);
   unsigned int shift = 8 * (3 - n);
   uint32_t mask = BITS_ABOVE_MASK32(8 * (3 - n));
-  r4300_write_aligned_word(r4300, state->address & ~UINT32_C(0x3), state->wword << shift, mask);
+  r4300_write_aligned_word(r4300, state->address, state->wword << shift, mask);
   UPDATE_COUNT_OUT
 }
 
@@ -3793,7 +3804,8 @@ static void load_alloc(struct regstat *current,int i)
   if(rt1[i]&&!((current->u>>rt1[i])&1)) {
     alloc_reg(current,i,rt1[i]);
     assert(get_reg(current->regmap,rt1[i])>=0);
-    if(opcode[i]==0x27||opcode[i]==0x37||opcode[i]==0x1A||opcode[i]==0x1B) // LWU/LD/LDL/LDR
+    if(opcode[i]==0x27||opcode[i]==0x37||opcode[i]==0x1A||opcode[i]==0x1B // LWU/LD/LDL/LDR
+       ||(opcode[i]==0x26&&!((current->is32>>rt1[i])&1))) // LWR keeps the upper half it does not sign-extend
     {
       current->is32&=~(1LL<<rt1[i]);
       if(opcode[i]==0x27) current->uu&=~(1LL<<rt1[i]); // LWU: always alloc upper part in order to zero extend the destination register
@@ -4074,19 +4086,23 @@ static void atomic_alloc(struct regstat *current,int i)
   int is_sc = (opcode[i]==0x38 || opcode[i]==0x3c);
   int is_d  = (opcode[i]==0x34 || opcode[i]==0x3c);
 
-  alloc_cc(current,i);
-  dirty_reg(current,CCREG);
-
   if(rs1[i]) alloc_reg(current,i,rs1[i]);
 
   if(rt1[i]) {
     clear_const(current,rt1[i]);
+    /* it links or stores also when nothing reads the register after it */
+    current->u&=~(1LL<<rt1[i]);
+    if(is_d) current->uu&=~(1LL<<rt1[i]);
     alloc_reg(current,i,rt1[i]);
     if(is_d) alloc_reg64(current,i,rt1[i]);
     /* SC/SCD leave a 0/1 flag behind, the loads leave the value */
     if(is_sc || !is_d) current->is32|=1LL<<rt1[i];
     else               current->is32&=~(1LL<<rt1[i]);
     dirty_reg(current,rt1[i]);
+  }
+  else {
+    alloc_reg_temp(current,i,-1);
+    minimum_free_regs[i]=1;
   }
   current->isconst=0;
 }
@@ -5480,7 +5496,8 @@ static void do_readstub(int n)
   {
     assert(rt>=0);
     ftable=(intptr_t)LWR_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wword);
+    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
   else if(type==LOADDL_STUB)
   {
@@ -5542,6 +5559,7 @@ static void do_readstub(int n)
     else if(type==LOADW_STUB||type==LOADWU_STUB||type==LOADWL_STUB||type==LOADWR_STUB) {
       emit_readword((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rdword,rt);
       if(type==LOADWU_STUB) emit_zeroreg(rth);
+      if(type==LOADWR_STUB&&rth>=0) emit_readword((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rdword+4,rth);
     }
     else if(type==LOADD_STUB||type==LOADDL_STUB||type==LOADDR_STUB) {
       emit_readword((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rdword,rt);
@@ -5564,7 +5582,10 @@ static void inline_readstub(int type, int i, u_int addr_const, char addr, struct
 #endif
   {
     assert(addr>=0);
-    emit_writeword(addr,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.address);
+    if(addr_const)
+      emit_writeword(addr,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.address);
+    else
+      emit_xkphys_fold(i,i_regs,addr);
   }
 
   intptr_t ftable=0;
@@ -5586,7 +5607,8 @@ static void inline_readstub(int type, int i, u_int addr_const, char addr, struct
   {
     assert(rt>=0);
     ftable=(intptr_t)LWR_new;
-    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wword);
+    emit_writeword(rt,(intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword);
+    if(rth>=0) emit_writeword(rth,((intptr_t)&g_dev.r4300.new_dynarec_hot_state.wdword)+4);
   }
   else if(type==LOADDL_STUB)
   {
@@ -5666,6 +5688,7 @@ static void inline_readstub(int type, int i, u_int addr_const, char addr, struct
     else if(type==LOADW_STUB||type==LOADWU_STUB||type==LOADWL_STUB||type==LOADWR_STUB) {
       emit_readword((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rdword,rt);
       if(type==LOADWU_STUB) emit_zeroreg(rth);
+      if(type==LOADWR_STUB&&rth>=0) emit_readword((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rdword+4,rth);
     }
     else if(type==LOADD_STUB||type==LOADDL_STUB||type==LOADDR_STUB) {
       emit_readword((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rdword,rt);
@@ -7659,7 +7682,8 @@ static void atomic_assemble(int i,struct regstat *i_regs)
   int is_sc = (opcode[i]==0x38 || opcode[i]==0x3c);
   int is_d  = (opcode[i]==0x34 || opcode[i]==0x3c);
   signed char s,t,th;
-  int cc;
+  int cc,ds;
+  intptr_t jaddr;
 
   for(hr=0;hr<HOST_REGS;hr++)
     if(i_regs->regmap[hr]>=0) reglist|=1<<hr;
@@ -7667,57 +7691,60 @@ static void atomic_assemble(int i,struct regstat *i_regs)
   s=get_reg(i_regs->regmap,rs1[i]);
   t=get_reg(i_regs->regmap,rt1[i]);
   th=get_reg(i_regs->regmap,rt1[i]|64);
-  if(t<0) return;
+  if(!rt1[i]) {
+    t=get_reg(i_regs->regmap,-1);
+    th=-1;
+    assert(t>=0);
+    if(is_sc) emit_zeroreg(t);
+  }
+  assert(t>=0);
   reglist&=~(1<<t);
   if(th>=0) reglist&=~(1<<th);
 
   cc=get_reg(i_regs->regmap,CCREG);
   if(cc>=0) emit_storereg(CCREG,cc);
 
-  if(is_sc) {
-    /* stage the value the helper is to store; this backend keeps a
-     * doubleword as two host registers, so there is no single argument
-     * that could carry it */
-    emit_writeword(t,(uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt);
-    if(is_d)
-      emit_writeword(th>=0?th:t,((uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt)+4);
-  }
+  /* Stage the value the helper is to store; this backend keeps a doubleword
+   * as two host registers, so there is no single argument that could carry
+   * it. A load stages what an exception is to leave in the register. */
+  emit_writeword(t,(uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt);
+  if(th>=0||is_d)
+    emit_writeword(th>=0?th:t,((uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt)+4);
 
-#if NEW_DYNAREC == NEW_DYNAREC_X86
-  /* the result register is free now: the address goes there, and the
-   * arguments go on the stack */
+  /* the result register is free now: the address goes there */
   if(s>=0) emit_addimm(s,imm[i],t);
   else     emit_movimm(imm[i],t);
+  emit_xkphys_fold(i,i_regs,t);
 
   save_regs(reglist);
-  if(!is_sc) emit_pushimm(CLOCK_DIVIDER*ccadj[i]);
-  emit_pushreg(t);
+  ds=i_regs!=&regs[i];
+#if NEW_DYNAREC == NEW_DYNAREC_X86
+  emit_pushimm(CLOCK_DIVIDER*(ccadj[i]+1));
+  emit_pushimm((start+(i+1)*4)+ds);
+#else
+  emit_movimm((start+(i+1)*4)+ds,ARG1_REG);
+  emit_movimm(CLOCK_DIVIDER*(ccadj[i]+1),ARG2_REG);
+#endif
   if(is_sc)
     emit_call((intptr_t)(is_d ? (void*)SCD_new : (void*)SC_new));
   else
     emit_call((intptr_t)(is_d ? (void*)LLD_new : (void*)LL_new));
-  emit_addimm(ESP,is_sc?4:8,ESP);
-#else
-  /* the address first, so the temp is free again before the call */
-  if(s>=0) emit_addimm(s,imm[i],HOST_TEMPREG);
-  else     emit_movimm(imm[i],HOST_TEMPREG);
-
-  save_regs(reglist);
-  emit_mov(HOST_TEMPREG,ARG1_REG);
-
-  if(is_sc) {
-    emit_call((intptr_t)(is_d ? (void*)SCD_new : (void*)SC_new));
-  } else {
-    emit_movimm(CLOCK_DIVIDER*ccadj[i],ARG2_REG);
-    emit_call((intptr_t)(is_d ? (void*)LLD_new : (void*)LL_new));
-  }
+#if NEW_DYNAREC == NEW_DYNAREC_X86
+  emit_addimm(ESP,8,ESP);
 #endif
-
   restore_regs(reglist);
 
   emit_readword((uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt,t);
   if(th>=0)
     emit_readword(((uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt)+4,th);
+
+  emit_cmpmem_imm((intptr_t)&g_dev.r4300.new_dynarec_hot_state.pending_exception,0);
+  jaddr=(intptr_t)out;
+  emit_jeq(0);
+  if(!ds) load_all_consts(regs[i].regmap_entry,regs[i].was32,regs[i].wasdirty,regs[i].wasconst,i);
+  wb_exception_dirtys(i_regs);
+  emit_jmp((intptr_t)&do_interrupt);
+  set_jump_target(jaddr,(intptr_t)out);
 }
 
 static void syscall_assemble(int i,struct regstat *i_regs)

@@ -246,20 +246,21 @@ static void gendelayslot(struct r4300_core* r4300)
  *
  * The high half is read back from memory, which is sound because every
  * caller has run free_registers_move_start first, so nothing is still
- * living in a host register.  Emitted before the RDRAM range test, so the
- * hand-counted jump distances further down are unaffected. */
-static void gen_xkphys_fold(struct r4300_core* r4300, int addr_reg, int scratch_reg)
+ * living in a host register.
+ *
+ * Emitted where the access is known not to be of RDRAM through KSEG0 or
+ * KSEG1, so those pay nothing for it. An address of this kind whose low half
+ * looks like one of them is the same memory either way.
+ *
+ * Always of this many bytes, for the jumps over it. */
+#define XKPHYS_FOLD_SIZE 27
+static void gen_xkphys_fold(int addr_reg, int scratch_reg, unsigned int* base)
 {
-    mov_xreg32_m32rel(scratch_reg,
-                      ((unsigned int*)r4300->recomp.dst->f.i.rs) + 1);
-    and_reg32_imm32(scratch_reg, 0xC0000000);
-    cmp_reg32_imm32(scratch_reg, 0x80000000);
-    jne_rj(0);
-    jump_start_rel8(r4300);
-
-    or_reg32_imm32(addr_reg, 0xA0000000);
-
-    jump_end_rel8(r4300);
+    mov_xreg32_m32rel(scratch_reg, base + 1); // 7
+    and_reg32_imm32(scratch_reg, 0xC0000000); // 6
+    cmp_reg32_imm32(scratch_reg, 0x80000000); // 6
+    jne_rj(6); // 2
+    or_reg32_imm32(addr_reg, 0xA0000000); // 6
 }
 
 static void ld_register_alloc(struct r4300_core* r4300, int *pGpr1, int *pGpr2, int *pBase1, int *pBase2)
@@ -276,7 +277,6 @@ static void ld_register_alloc(struct r4300_core* r4300, int *pGpr1, int *pGpr2, 
         gpr1 = allocate_register_32_w(r4300, (unsigned int*)r4300->recomp.dst->f.r.rt); // tell regcache we will modify RT register during this instruction
         gpr2 = lock_register(r4300, lru_register(r4300));                                    // free and lock least recently used register for usage here
         add_reg32_imm32(gpr1, (int)r4300->recomp.dst->f.i.immediate);
-        gen_xkphys_fold(r4300, gpr1, gpr2);
         mov_reg32_reg32(gpr2, gpr1);
     }
     else
@@ -285,7 +285,6 @@ static void ld_register_alloc(struct r4300_core* r4300, int *pGpr1, int *pGpr2, 
         gpr1 = allocate_register_32_w(r4300, (unsigned int*)r4300->recomp.dst->f.r.rt); // tell regcache we will modify RT register during this instruction
         free_register(r4300, gpr2);                                                     // write out gpr2 if dirty because I'm going to trash it right now
         add_reg32_imm32(gpr2, (int)r4300->recomp.dst->f.i.immediate);
-        gen_xkphys_fold(r4300, gpr2, gpr1);
         mov_reg32_reg32(gpr1, gpr2);
         lock_register(r4300, gpr2);                                       // lock the freed gpr2 it so it doesn't get returned in the lru query
     }
@@ -469,9 +468,10 @@ void gen_LB(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(0);
-    jump_start_rel8(r4300);
+    je_near_rj(0);
+    jump_start_rel32(r4300);
 
+    gen_xkphys_fold(gpr2, gpr1, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(gpr1, (unsigned long long) (r4300->recomp.dst+1));
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), gpr1);
     /* if non RDRAM read,
@@ -498,7 +498,7 @@ void gen_LB(struct r4300_core* r4300)
     jmp_imm_short(24); // 2
 
     /* else (RDRAM read), read byte */
-    jump_end_rel8(r4300);
+    jump_end_rel32(r4300);
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 3); // 4
@@ -542,9 +542,10 @@ void gen_LBU(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(0);
-    jump_start_rel8(r4300);
+    je_near_rj(0);
+    jump_start_rel32(r4300);
 
+    gen_xkphys_fold(gpr2, gpr1, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(gpr1, (unsigned long long) (r4300->recomp.dst+1));
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), gpr1);
     /* if non RDRAM read,
@@ -569,7 +570,7 @@ void gen_LBU(struct r4300_core* r4300)
     jmp_imm_short(23); // 2
 
     /* else (RDRAM read), read byte */
-    jump_end_rel8(r4300);
+    jump_end_rel32(r4300);
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 3); // 4
@@ -615,9 +616,10 @@ void gen_LH(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(0);
-    jump_start_rel8(r4300);
+    je_near_rj(0);
+    jump_start_rel32(r4300);
 
+    gen_xkphys_fold(gpr2, gpr1, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(gpr1, (unsigned long long) (r4300->recomp.dst+1));
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), gpr1);
     /* if non RDRAM read,
@@ -643,7 +645,7 @@ void gen_LH(struct r4300_core* r4300)
     movsx_xreg32_m16rel(gpr1, (unsigned short *)r4300->recomp.dst->f.i.rt); // 8
     jmp_imm_short(24); // 2
 
-    jump_end_rel8(r4300);
+    jump_end_rel32(r4300);
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 2); // 4
@@ -687,9 +689,10 @@ void gen_LHU(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(0);
-    jump_start_rel8(r4300);
+    je_near_rj(0);
+    jump_start_rel32(r4300);
 
+    gen_xkphys_fold(gpr2, gpr1, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(gpr1, (unsigned long long) (r4300->recomp.dst+1));
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), gpr1);
     /* if non RDRAM read,
@@ -713,7 +716,7 @@ void gen_LHU(struct r4300_core* r4300)
     shr_reg64_cl(gpr1); // 3
     jmp_imm_short(23); // 2
 
-    jump_end_rel8(r4300);
+    jump_end_rel32(r4300);
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 2); // 4
@@ -775,6 +778,7 @@ void gen_LW(struct r4300_core* r4300)
     jmp_imm_short(0); // 2
     jump_start_rel8(r4300);
 
+    gen_xkphys_fold(gpr2, gpr1, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(gpr1, (unsigned long long) (r4300->recomp.dst+1));
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), gpr1);
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), gpr2);
@@ -827,6 +831,7 @@ void gen_LWU(struct r4300_core* r4300)
     je_rj(0);
     jump_start_rel8(r4300);
 
+    gen_xkphys_fold(gpr2, gpr1, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(gpr1, (unsigned long long) (r4300->recomp.dst+1));
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), gpr1);
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), gpr2);
@@ -874,7 +879,6 @@ void gen_LD(struct r4300_core* r4300)
 
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
-    gen_xkphys_fold(r4300, EAX, EBX);
     mov_reg32_reg32(EBX, EAX);
 
     /* is address in RDRAM ? */
@@ -898,8 +902,9 @@ void gen_LD(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(62);
+    je_rj(62 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), EBX); // 7
@@ -954,7 +959,6 @@ void gen_SB(struct r4300_core* r4300)
     /* get address in both EAX and EBX */
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
-    gen_xkphys_fold(r4300, EAX, EBX);
     mov_reg32_reg32(EBX, EAX);
 
     /* is address in RDRAM ? */
@@ -978,8 +982,9 @@ void gen_SB(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(88);
+    je_rj(88 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     /* if non RDRAM write,
@@ -1043,7 +1048,6 @@ void gen_SH(struct r4300_core* r4300)
     /* get address in both EAX and EBX */
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
-    gen_xkphys_fold(r4300, EAX, EBX);
     mov_reg32_reg32(EBX, EAX);
 
     /* is address in RDRAM ? */
@@ -1067,8 +1071,9 @@ void gen_SH(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(88);
+    je_rj(88 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     /* if non RDRAM write,
@@ -1138,7 +1143,6 @@ void gen_SW(struct r4300_core* r4300)
     mov_xreg32_m32rel(ECX, (unsigned int *)r4300->recomp.dst->f.i.rt);
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
-    gen_xkphys_fold(r4300, EAX, EBX);
     mov_reg32_reg32(EBX, EAX);
 
     /* is address in RDRAM ? */
@@ -1162,8 +1166,9 @@ void gen_SW(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(63);
+    je_rj(63 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), EBX); // 7
@@ -1231,7 +1236,6 @@ void gen_SD(struct r4300_core* r4300)
     mov_xreg32_m32rel(EDX, ((unsigned int *)r4300->recomp.dst->f.i.rt)+1);
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
-    gen_xkphys_fold(r4300, EAX, EBX);
     mov_reg32_reg32(EBX, EAX);
 
     /* is address in RDRAM ? */
@@ -1255,8 +1259,9 @@ void gen_SD(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(59);
+    je_rj(59 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), EBX); // 7
@@ -4681,14 +4686,15 @@ void gen_LWC1(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(52);
+    je_rj(52 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)(&r4300_regs(r4300)[r4300->recomp.dst->f.lf.base]));
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), EBX); // 7
     mov_xreg64_m64rel(RDX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.lf.ft])); // 7
     mov_m64rel_xreg64((unsigned long long *)(&r4300->recomp.rdword), RDX); // 7
-    mov_reg64_imm64(RBX, (unsigned long long)dynarec_read_aligned_word); // 10
+    mov_reg64_imm64(RBX, (unsigned long long)dynarec_read_aligned_float); // 10
     call_reg64(RBX); // 2
     jmp_imm_short(28); // 2
 
@@ -4735,8 +4741,9 @@ void gen_LDC1(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(52);
+    je_rj(52 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)(&r4300_regs(r4300)[r4300->recomp.dst->f.lf.base]));
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), EBX); // 7
@@ -4793,8 +4800,9 @@ void gen_SWC1(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(63);
+    je_rj(63 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)(&r4300_regs(r4300)[r4300->recomp.dst->f.lf.base]));
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), EBX); // 7
@@ -4870,8 +4878,9 @@ void gen_SDC1(struct r4300_core* r4300)
 
         jump_end_rel8(r4300);
     }
-    je_rj(59);
+    je_rj(59 + XKPHYS_FOLD_SIZE);
 
+    gen_xkphys_fold(EBX, EAX, (unsigned int *)(&r4300_regs(r4300)[r4300->recomp.dst->f.lf.base]));
     mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1)); // 10
     mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX); // 7
     mov_m32rel_xreg32((unsigned int *)(&r4300->recomp.address), EBX); // 7

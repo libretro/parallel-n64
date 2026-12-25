@@ -3408,6 +3408,12 @@ static void loadlr_assemble_arm64(int i,struct regstat *i_regs)
     case 0x1B: type=LOADDR_STUB; break;
   }
 
+  if(opcode[i]==0x26&&th>=0) {
+    /* the upper half stays, or is of the word's sign once all of it is there */
+    inline_readstub(type,i,c?(constmap[i][s]+offset):0,addr,i_regs,rt1[i],ccadj[i],reglist);
+    return;
+  }
+
 #ifndef INTERPRET_LOADLR
   int ldlr=(opcode[i]==0x1A||opcode[i]==0x1B); // LDL/LDR always do inline_readstub if non constant
   if(!using_tlb) {
@@ -3428,8 +3434,8 @@ static void loadlr_assemble_arm64(int i,struct regstat *i_regs)
     assert(map>=0);
     reglist&=~(1<<map);
     if((!c&&!ldlr)||memtarget) {
-      map=do_tlb_r(addr,temp2,map,cache,0,c,constmap[i][s]+offset);
-      do_tlb_r_branch(map,c,constmap[i][s]+offset,&jaddr);
+      map=do_tlb_r(addr,temp2,map,cache,0,c,c?(constmap[i][s]+offset):0);
+      do_tlb_r_branch(map,c,c?(constmap[i][s]+offset):0,&jaddr);
     }
   }
   if((!c||memtarget)&&!dummy) {

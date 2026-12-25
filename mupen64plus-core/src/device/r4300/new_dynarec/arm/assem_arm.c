@@ -2904,6 +2904,13 @@ static void loadlr_assemble_arm(int i,struct regstat *i_regs)
     case 0x1B: type=LOADDR_STUB; break;
   }
 
+  if(opcode[i]==0x26&&th>=0) {
+    /* the upper half stays, or is of the word's sign once all of it is there */
+    if(c) emit_movimm(constmap[i][s]+offset,addr); // it may be the host's, see address_generation
+    inline_readstub(type,i,c?(constmap[i][s]+offset):0,addr,i_regs,rt1[i],ccadj[i],reglist);
+    return;
+  }
+
 #ifndef INTERPRET_LOADLR
   if(!using_tlb) {
     if(!c) {
@@ -2922,8 +2929,8 @@ static void loadlr_assemble_arm(int i,struct regstat *i_regs)
     cache=get_reg(i_regs->regmap,MMREG);
     assert(map>=0);
     reglist&=~(1<<map);
-    map=do_tlb_r(addr,temp2,map,cache,0,c,constmap[i][s]+offset);
-    do_tlb_r_branch(map,c,constmap[i][s]+offset,&jaddr);
+    map=do_tlb_r(addr,temp2,map,cache,0,c,c?(constmap[i][s]+offset):0);
+    do_tlb_r_branch(map,c,c?(constmap[i][s]+offset):0,&jaddr);
   }
   if((!c||memtarget)&&!dummy) {
     if(opcode[i]==0x22||opcode[i]==0x26) { // LWL/LWR

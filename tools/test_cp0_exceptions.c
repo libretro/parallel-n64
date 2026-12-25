@@ -13,7 +13,7 @@
  *    unmapped and TLB-mapped addresses, and set the link bit;
  *  - poweron reports processor revision 2.2 and an all-ones LLAddr;
  *  - repeated interrupt checks queue one CHECK_INT node, not one each;
- *  - Random stays inside the TLB for every Wired value;
+ *  - Random stays from Wired to 31, and is any of 64 once Wired is past the TLB;
  *  - removing the queue's front event re-aims the next interrupt.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
@@ -167,10 +167,10 @@ static void test_random_index(void)
             regs()[CP0_WIRED_REG] = wired;
             regs()[CP0_COUNT_REG] = count;
             r = cp0_random_index(regs(), 2);
-            if (r > 31 || (wired < 32 && r < wired))
+            if (r > (wired < 32 ? 31u : 63u) || (wired < 32 && r < wired))
                 bad++;
         }
-    CHECK(bad == 0, "Random: in [Wired, 31], 31 once Wired passes the TLB");
+    CHECK(bad == 0, "Random: in [Wired, 31], in [0, 63] once Wired passes the TLB");
 
     regs()[CP0_WIRED_REG] = 0;
     regs()[CP0_COUNT_REG] = 100;
