@@ -125,10 +125,29 @@ typedef struct rdp_upscaler_vertex
    float writer_low, writer_high;
 } rdp_upscaler_vertex_t;
 
+/* The same of a whole primitive, for a GPU to make the vertices of: its
+ * outline of six points, of which some may be one, is a fan of triangles from
+ * the first (upscaler_outline.vert). A seventh of what those take. */
+typedef struct rdp_upscaler_outline
+{
+   /* the first four points, then the last two */
+   float x[4], y[4], z[4];
+   float last_x[2], last_y[2], last_z[2];
+   float writer_low, writer_high;
+   /* rdp_upscaler_vertex_t's motion_x, then motion_y, at a point: over its
+    * x, its y and 1 */
+   float motion[6];
+   float plane[18];
+} rdp_upscaler_outline_t;
+
+/* The vertices of an outline */
+#define RDP_UPSCALER_OUTLINE_VERTICES 12
+
 /* A run of triangles under one depth state (RDP_UPSCALER_DEPTH_*) and
  * translucency (RDP_UPSCALER_TRANSLUCENT) */
 typedef struct rdp_upscaler_draw
 {
+   /* vertices, or outlines */
    unsigned first;
    unsigned count;
    unsigned flags;
@@ -138,10 +157,13 @@ typedef struct rdp_upscaler_draw
 typedef struct rdp_upscaler_geometry
 {
    const rdp_upscaler_vertex_t *vertices;
+   /* or these in their stead: where the GPU reads them, not to be read here */
+   const rdp_upscaler_outline_t *outlines;
    const rdp_upscaler_draw_t *draws;
    /* farther than this, in render pixels, nothing is the same thing */
    float farthest;
    unsigned num_vertices;
+   unsigned num_outlines;
    unsigned num_draws;
    /* Render pixels the frame's triangles were moved by, x right, y down */
    float jitter_x;
@@ -157,8 +179,6 @@ typedef struct rdp_upscaler_geometry
    /* the columns the framebuffer shows, in render pixels, or both 0 */
    unsigned shown_x0;
    unsigned shown_x1;
-   /* the vertices are where the GPU reads them, not to be read here */
-   bool in_place;
 } rdp_upscaler_geometry_t;
 
 rdp_upscaler_t *rdp_upscaler_new(void);
@@ -259,14 +279,14 @@ void rdp_upscaler_rectangle_image(rdp_upscaler_t *u, float x0, float y0,
       float x1, float y1, uint64_t signature, uint64_t image,
       const float *window);
 
-/* At a scanout of @fb rendered at @scale times the native size. The
- * vertices are written to what @vertices_of gives for as many, once each and
- * in order, as what the GPU reads is best written; NULL from it: there are
- * none. Without @vertices_of they are the upscaler's own. */
-typedef rdp_upscaler_vertex_t *(*rdp_upscaler_vertices_fn)(void *ctx, unsigned count);
+/* At a scanout of @fb rendered at @scale times the native size. With
+ * @outlines_of it is outlines, written to what that gives for as many, once
+ * each and in order, as what the GPU reads is best written; NULL from it:
+ * there are none. Without, it is vertices, the upscaler's own. */
+typedef rdp_upscaler_outline_t *(*rdp_upscaler_outlines_fn)(void *ctx, unsigned count);
 void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
-      rdp_upscaler_vertices_fn vertices_of, void *ctx,
+      rdp_upscaler_outlines_fn outlines_of, void *ctx,
       rdp_upscaler_geometry_t *out);
 void rdp_upscaler_resolve(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,

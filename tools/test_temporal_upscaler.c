@@ -70,6 +70,64 @@ static void make_triangle(rdp_upscaler_triangle_t *t,
    t->xl    = (int32_t)floor(x1 * 32768.0 + 0.5);
 }
 
+/* The frames of the tests as outlines, their vertices made as
+ * upscaler_outline.vert makes them */
+static bool as_outlines;
+static rdp_upscaler_outline_t *outlines;
+static rdp_upscaler_vertex_t *outline_vertices;
+static rdp_upscaler_draw_t *outline_draws;
+
+static rdp_upscaler_outline_t *outlines_of(void *ctx, unsigned count)
+{
+   (void)ctx;
+   free(outlines);
+   outlines = (rdp_upscaler_outline_t*)malloc(count * sizeof(*outlines));
+   return outlines;
+}
+
+static void outline_vertex(const rdp_upscaler_outline_t *o, unsigned index, rdp_upscaler_vertex_t *v)
+{
+   const unsigned point = index % 3 ? index / 3 + index % 3 : 0;
+   v->x           = point < 4 ? o->x[point] : o->last_x[point - 4];
+   v->y           = point < 4 ? o->y[point] : o->last_y[point - 4];
+   v->z           = point < 4 ? o->z[point] : o->last_z[point - 4];
+   v->motion_x    = o->motion[0] * v->x + o->motion[1] * v->y + o->motion[2];
+   v->motion_y    = o->motion[3] * v->x + o->motion[4] * v->y + o->motion[5];
+   v->writer_low  = o->writer_low;
+   v->writer_high = o->writer_high;
+   memcpy(v->plane, o->plane, sizeof(v->plane));
+}
+
+static void make_vertices(rdp_upscaler_geometry_t *g)
+{
+   unsigned i, j, k, n = 0;
+   free(outline_vertices);
+   free(outline_draws);
+   outline_vertices = (rdp_upscaler_vertex_t*)malloc((g->num_outlines * RDP_UPSCALER_OUTLINE_VERTICES + 1)
+         * sizeof(*outline_vertices));
+   outline_draws    = (rdp_upscaler_draw_t*)malloc((g->num_draws + 1) * sizeof(*outline_draws));
+   for (i = 0; i < g->num_draws; i++)
+   {
+      outline_draws[i]       = g->draws[i];
+      outline_draws[i].first = n;
+      for (j = 0; j < g->draws[i].count; j++)
+         for (k = 0; k < RDP_UPSCALER_OUTLINE_VERTICES; k += 3)
+         {
+            rdp_upscaler_vertex_t *v = &outline_vertices[n];
+            outline_vertex(&g->outlines[g->draws[i].first + j], k, v);
+            outline_vertex(&g->outlines[g->draws[i].first + j], k + 1, v + 1);
+            outline_vertex(&g->outlines[g->draws[i].first + j], k + 2, v + 2);
+            /* (points given again at the end of the outline) */
+            if (!k || v[1].x != v[2].x || v[1].y != v[2].y)
+               n += 3;
+         }
+      outline_draws[i].count = n - outline_draws[i].first;
+   }
+   g->vertices     = outline_vertices;
+   g->num_vertices = n;
+   g->draws        = outline_draws;
+}
+
 static void scanout(rdp_upscaler_t *u, uint32_t origin, rdp_upscaler_geometry_t *g)
 {
    rdp_upscaler_framebuffer_t fb;
@@ -79,7 +137,13 @@ static void scanout(rdp_upscaler_t *u, uint32_t origin, rdp_upscaler_geometry_t 
    fb.size_log2 = 1;
    fb.width     = 320;
    fb.height    = 240;
-   rdp_upscaler_resolve(u, &fb, SCALE, g);
+   if (as_outlines)
+   {
+      rdp_upscaler_resolve_into(u, &fb, SCALE, outlines_of, NULL, g);
+      make_vertices(g);
+   }
+   else
+      rdp_upscaler_resolve(u, &fb, SCALE, g);
 }
 
 /* The motion at render pixel (x, y), from the triangle of @g covering it */
@@ -1388,7 +1452,7 @@ static void test_overlay(void)
    CHECK(motion_at(&g, 290.0 * SCALE, 175.0 * SCALE, &mx, &my, &z) && z == 0.0,
          "a map drawn over the scene is in front of it");
    CHECK(g.num_draws == 4 && g.draws[3].flags == (RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT)
-         && g.draws[3].count == 24, "with the score");
+         && (as_outlines ? g.draws[3].count >= 15 : g.draws[3].count == 24), "with the score");
    rdp_upscaler_free(u);
 }
 
@@ -1662,7 +1726,7 @@ static void test_new_picture(bool rect, bool known, bool other_size)
    rdp_upscaler_free(u);
 }
 
-int main(void)
+static void test_all(void)
 {
    unsigned i;
    for (i = 0; i < 8; i++)
@@ -1696,6 +1760,16 @@ int main(void)
    test_planes();
    test_translucent();
    test_history();
+}
+
+int main(void)
+{
+   test_all();
+   as_outlines = true;
+   test_all();
+   free(outlines);
+   free(outline_vertices);
+   free(outline_draws);
    if (s_failures)
    {
       printf("%d failure(s)\n", s_failures);

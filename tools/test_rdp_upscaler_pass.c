@@ -6,7 +6,8 @@
  * a translucency mask (R8_UNORM), each an attachment that can be
  * sampled. It clears them, draws the geometry's runs of triangles with
  * each run's depth test, depth write and translucency, and leaves all
- * three to be sampled. The vertices are copied once; the push constants
+ * three to be sampled. The outlines are drawn from where they were written,
+ * an instance each; the push constants
  * carry the resolution, the jitter and the far plane. Geometry without
  * vertices still clears. When an image cannot be made nothing is handed
  * out. At load the four depth states the pass can draw with are handed
@@ -356,7 +357,8 @@ static struct
 	VkCompareOp compare;
 	VkCullModeFlags cull;
 	uint32_t num_attributes, stride, color_attachments;
-	VkVertexInputAttributeDescription attributes[8];
+	bool per_instance;
+	VkVertexInputAttributeDescription attributes[16];
 } pipelines[MAX_PIPELINES];
 
 static VkResult VKAPI_CALL create_graphics(VkDevice d, VkPipelineCache cache, uint32_t count,
@@ -373,10 +375,12 @@ static VkResult VKAPI_CALL create_graphics(VkDevice d, VkPipelineCache cache, ui
 		pipelines[num_pipelines].cull = infos->pRasterizationState->cullMode;
 		pipelines[num_pipelines].color_attachments = infos->pColorBlendState->attachmentCount;
 		pipelines[num_pipelines].num_attributes = infos->pVertexInputState->vertexAttributeDescriptionCount;
+		pipelines[num_pipelines].per_instance = infos->pVertexInputState->vertexBindingDescriptionCount
+				&& infos->pVertexInputState->pVertexBindingDescriptions[0].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE;
 		pipelines[num_pipelines].stride = infos->pVertexInputState->vertexBindingDescriptionCount ?
 			infos->pVertexInputState->pVertexBindingDescriptions[0].stride : 0;
-		for (i = 0; i < infos->pVertexInputState->vertexAttributeDescriptionCount && i < 8; i++)
-			pipelines[num_pipelines].attributes[infos->pVertexInputState->pVertexAttributeDescriptions[i].location & 7] =
+		for (i = 0; i < infos->pVertexInputState->vertexAttributeDescriptionCount && i < 16; i++)
+			pipelines[num_pipelines].attributes[infos->pVertexInputState->pVertexAttributeDescriptions[i].location & 15] =
 				infos->pVertexInputState->pVertexAttributeDescriptions[i];
 	}
 	*out = GRANITE_VK_FROM_BITS(VkPipeline, 0x9000 + ++num_pipelines);
@@ -443,11 +447,11 @@ static void VKAPI_CALL cmd_draw(VkCommandBuffer cmd, uint32_t count, uint32_t in
 		uint32_t first_instance)
 {
 	(void)cmd;
-	CHECK(in_pass && instances == 1 && first_instance == 0, "one instance, inside the pass");
+	CHECK(in_pass && count == RDP_UPSCALER_OUTLINE_VERTICES && first == 0, "an outline's vertices, inside the pass");
 	if (num_draws < MAX_DRAWS)
 	{
-		draws[num_draws].count = count;
-		draws[num_draws].first = first;
+		draws[num_draws].count = instances;
+		draws[num_draws].first = first_instance;
 		draws[num_draws].pipeline = (unsigned)(GRANITE_VK_TO_BITS(bound_pipeline) - 0x9000);
 		draws[num_draws].translucency = constant(8);
 	}
@@ -606,7 +610,8 @@ static void drop(rdp_upscaler_targets_t *targets)
 
 static void test_motion_pass(void)
 {
-	static rdp_upscaler_vertex_t vertices[9];
+	static rdp_upscaler_outline_t outlines[9];
+	rdp_upscaler_outline_t *room;
 	static const rdp_upscaler_draw_t runs[3] = {
 		{ 0, 3, RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE },
 		{ 3, 3, RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_TRANSLUCENT },
@@ -620,23 +625,30 @@ static void test_motion_pass(void)
 
 	for (i = 0; i < 9; i++)
 	{
-		vertices[i].x = 100.0f + (float)i;
-		vertices[i].y = 7.0f * (float)i;
-		vertices[i].z = 0.125f;
-		vertices[i].motion_x = -1.5f;
-		vertices[i].plane[17] = 0.5f + (float)i;
+		outlines[i].x[0] = 100.0f + (float)i;
+		outlines[i].y[0] = 7.0f * (float)i;
+		outlines[i].z[0] = 0.125f;
+		outlines[i].motion[2] = -1.5f;
+		outlines[i].plane[17] = 0.5f + (float)i;
 	}
 	memset(&geometry, 0, sizeof(geometry));
-	geometry.vertices = vertices;
 	geometry.draws = runs;
-	geometry.num_vertices = 9;
+	geometry.num_outlines = 9;
 	geometry.num_draws = 3;
 	geometry.farthest = 0.75f;
 	geometry.jitter_x = 0.25f;
 	geometry.jitter_y = -0.375f;
 	geometry.reset = true;
+	geometry.shown_x0 = 8;
+	geometry.shown_x1 = 634;
 
 	cb = granite_device_request_command_buffer(&dev, GRANITE_QUEUE_GRAPHICS);
+	room = rdp_upscaler_pass_outlines(cb, 9);
+	CHECK(room != NULL, "there is room for the outlines");
+	if (!room)
+		return;
+	memcpy(room, outlines, sizeof(outlines));
+	geometry.outlines = room;
 	/* (whatever was drawn with before) */
 	cb->pipeline_state.static_state.state.blend_enable = 1;
 	cb->pipeline_state.static_state.state.depth_compare = VK_COMPARE_OP_ALWAYS;
@@ -685,49 +697,31 @@ static void test_motion_pass(void)
 			&& framebuffer_formats[2] == VK_FORMAT_D32_SFLOAT, "motion vectors are output 0, translucency output 1");
 	CHECK(pipelines[0].compare == VK_COMPARE_OP_LESS_OR_EQUAL && pipelines[0].cull == VK_CULL_MODE_NONE
 			&& pipelines[0].color_attachments == 2, "nearer or equal passes, nothing is culled, two colour outputs");
-	CHECK(pipelines[0].num_attributes == 8 && pipelines[0].stride == sizeof(rdp_upscaler_vertex_t)
-			&& pipelines[0].attributes[0].format == VK_FORMAT_R32G32B32_SFLOAT && pipelines[0].attributes[0].offset == 0
-			&& pipelines[0].attributes[1].format == VK_FORMAT_R32G32_SFLOAT
-			&& pipelines[0].attributes[1].offset == offsetof(rdp_upscaler_vertex_t, motion_x)
-			&& pipelines[0].attributes[2].offset == offsetof(rdp_upscaler_vertex_t, plane)
-			&& pipelines[0].attributes[7].offset == offsetof(rdp_upscaler_vertex_t, plane) + 15 * sizeof(float)
-			&& pipelines[0].attributes[7].format == VK_FORMAT_R32G32B32_SFLOAT,
-			"the vertex is position, motion and six planes");
-	CHECK(times_in_memory(vertices, sizeof(vertices)) == 1, "the vertices are copied, once");
-	CHECK(scissor.offset.x == 0 && scissor.extent.width == 640 && scissor.extent.height == 480, "over all of it");
+	CHECK(pipelines[0].num_attributes == 13 && pipelines[0].stride == sizeof(rdp_upscaler_outline_t)
+			&& pipelines[0].per_instance
+			&& pipelines[0].attributes[0].format == VK_FORMAT_R32G32B32A32_SFLOAT && pipelines[0].attributes[0].offset == 0
+			&& pipelines[0].attributes[2].offset == offsetof(rdp_upscaler_outline_t, z)
+			&& pipelines[0].attributes[3].offset == offsetof(rdp_upscaler_outline_t, last_x)
+			&& pipelines[0].attributes[4].offset == offsetof(rdp_upscaler_outline_t, last_z)
+			&& pipelines[0].attributes[4].format == VK_FORMAT_R32G32B32A32_SFLOAT
+			&& pipelines[0].attributes[5].offset == offsetof(rdp_upscaler_outline_t, motion)
+			&& pipelines[0].attributes[5].format == VK_FORMAT_R32G32B32_SFLOAT
+			&& pipelines[0].attributes[7].offset == offsetof(rdp_upscaler_outline_t, plane)
+			&& pipelines[0].attributes[12].offset == offsetof(rdp_upscaler_outline_t, plane) + 15 * sizeof(float),
+			"an instance is its points, its name, its motion and six planes");
+	CHECK(vertex_binds && bound_vertices == ((const granite_buffer_t*)cb->vbo_block.handle)->buffer
+			&& cb->vbo_block.mapped + bound_offset == (const uint8_t*)room, "drawn from where they were written");
+	CHECK(times_in_memory(outlines, sizeof(outlines)) == 1, "and not copied");
+	CHECK(scissor.offset.x == 8 && scissor.extent.width == 626 && scissor.extent.height == 480,
+			"and not over what is black at the sides");
 	CHECK(constant(0) == 1.0f / 640.0f && constant(4) == 1.0f / 480.0f, "the constants carry the resolution");
 	CHECK(constant(16) == 0.25f + 320.0f && constant(20) == -0.375f + 240.0f && constant(24) == 0.75f,
 			"the jittered centre and the far plane");
 	drop(&targets);
 
-	/* ---- written where the pass reads them: bound, not copied ---- */
-	{
-		rdp_upscaler_vertex_t *room = rdp_upscaler_pass_vertices(cb, 9);
-		const unsigned binds = vertex_binds;
-		CHECK(room != NULL, "there is room for the vertices");
-		if (!room)
-			return;
-		vertices[4].z = 0.625f;
-		memcpy(room, vertices, sizeof(vertices));
-		geometry.vertices = room;
-		geometry.in_place = true;
-		geometry.shown_x0 = 8;
-		geometry.shown_x1 = 634;
-		num_draws = 0;
-		rdp_upscaler_motion_pass(&dev, cb, &geometry, 640, 480, &targets);
-		CHECK(num_draws == 3 && vertex_binds > binds
-				&& bound_vertices == ((const granite_buffer_t*)cb->vbo_block.handle)->buffer
-				&& cb->vbo_block.mapped + bound_offset == (const uint8_t*)room, "drawn from where they were written");
-		CHECK(times_in_memory(vertices, sizeof(vertices)) == 1, "and not copied");
-		CHECK(scissor.offset.x == 8 && scissor.extent.width == 626 && scissor.extent.height == 480,
-				"and not over what is black at the sides");
-		geometry.shown_x0 = geometry.shown_x1 = 0;
-		geometry.in_place = false;
-		drop(&targets);
-	}
-
 	/* ---- nothing to draw: the targets are still cleared ---- */
-	geometry.num_vertices = 0;
+	geometry.shown_x0 = geometry.shown_x1 = 0;
+	geometry.num_outlines = 0;
 	geometry.num_draws = 0;
 	geometry.reset = false;
 	num_draws = 0;

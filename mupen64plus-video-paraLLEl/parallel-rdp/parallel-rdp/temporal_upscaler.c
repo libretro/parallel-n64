@@ -2091,14 +2091,50 @@ static bool upscaler_blended(const upscaler_prim_t *p, uint64_t *layer, bool *ov
    return blended && *over;
 }
 
+/* The points of a primitive, and how far what is there was: over their x,
+ * their y and 1 */
+typedef struct upscaler_shape
+{
+   float x[UPSCALER_OUTLINE], y[UPSCALER_OUTLINE], z[UPSCALER_OUTLINE];
+   double motion[6];
+} upscaler_shape_t;
+
+static void upscaler_put_outline(rdp_upscaler_outline_t *o, const upscaler_shape_t *shape,
+      const float *plane, float writer_low, float writer_high)
+{
+   unsigned k;
+   for (k = 0; k < 4; k++)
+   {
+      o->x[k] = shape->x[k];
+      o->y[k] = shape->y[k];
+      o->z[k] = shape->z[k];
+   }
+   for (k = 0; k < 2; k++)
+   {
+      o->last_x[k] = shape->x[4 + k];
+      o->last_y[k] = shape->y[4 + k];
+      o->last_z[k] = shape->z[4 + k];
+   }
+   o->writer_low  = writer_low;
+   o->writer_high = writer_high;
+   for (k = 0; k < 6; k++)
+      o->motion[k] = (float)shape->motion[k];
+   if (plane)
+      memcpy(o->plane, plane, sizeof(o->plane));
+   else
+      memset(o->plane, 0, sizeof(o->plane));
+}
+
 static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale, bool still,
-      rdp_upscaler_vertices_fn vertices_of, void *ctx,
+      rdp_upscaler_outlines_fn outlines_of, void *ctx,
       rdp_upscaler_geometry_t *out)
 {
    unsigned i, j;
    unsigned room         = 0;
-   rdp_upscaler_vertex_t *vertices;
+   rdp_upscaler_vertex_t *vertices  = NULL;
+   rdp_upscaler_outline_t *outlines = NULL;
+   /* vertices, or outlines */
    unsigned num_vertices = 0;
    unsigned num_draws    = 0;
    uint32_t offset       = (fb->origin - rec->addr) >> rec->size_log2;
@@ -2137,12 +2173,11 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       room += (flags & RDP_UPSCALER_RECT) ? 6 : (flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
    }
 
-   if (vertices_of)
-      vertices = vertices_of(ctx, room);
-   else
-      vertices = upscaler_grow((void**)&u->vertices, &u->cap_vertices, room, sizeof(*u->vertices))
-         ? u->vertices : NULL;
-   if (!vertices)
+   if (outlines_of)
+      outlines = outlines_of(ctx, rec->num_prims);
+   else if (upscaler_grow((void**)&u->vertices, &u->cap_vertices, room, sizeof(*u->vertices)))
+      vertices = u->vertices;
+   if (!vertices && !outlines)
       return;
 
    /* A digit still in a score is not the one that came to stand beside it */
@@ -2158,7 +2193,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    for (i = 0; i < rec->num_prims; i++)
    {
       const upscaler_prim_t *p = &rec->prims[i];
-      rdp_upscaler_vertex_t *v = &vertices[num_vertices];
+      rdp_upscaler_vertex_t *v = vertices ? &vertices[num_vertices] : NULL;
       unsigned count           = 3;
       bool fresh               = false;
       bool blended;
@@ -2210,7 +2245,25 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                /* (a sprite in another pose, a digit that changed) */
                fresh = true;
          }
-         for (j = 0; j < 6; j++)
+         if (outlines)
+         {
+            const double wide = p->x[1] - p->x[0], high = p->y[1] - p->y[0];
+            upscaler_shape_t shape;
+            memset(&shape, 0, sizeof(shape));
+            /* (round the corners, and at the last of them for the rest) */
+            for (j = 0; j < UPSCALER_OUTLINE; j++)
+            {
+               shape.x[j] = (p->x[j == 1 || j == 2] - ox) * s + out->jitter_x;
+               shape.y[j] = (p->y[j >= 2] - oy) * s + out->jitter_y;
+            }
+            shape.motion[0] = wide != 0.0 ? (move[1] - move[0]) / wide : 0.0;
+            shape.motion[2] = move[0] * s - shape.motion[0] * shape.x[0];
+            shape.motion[4] = high != 0.0 ? (move[3] - move[2]) / high : 0.0;
+            shape.motion[5] = move[2] * s - shape.motion[4] * shape.y[0];
+            upscaler_put_outline(&outlines[num_vertices], &shape, NULL, (float)(p->writer & 0xffffu),
+                  (float)(((p->writer >> 16) & 0xffu) | (fresh ? UPSCALER_FRESH : 0u)));
+         }
+         for (j = 0; j < 6 && v; j++)
          {
             v[j].x        = (p->x[corners[j][0]] - ox) * s + out->jitter_x;
             v[j].y        = (p->y[corners[j][1]] - oy) * s + out->jitter_y;
@@ -2221,7 +2274,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             v[j].writer_low  = (float)(p->writer & 0xffffu);
             v[j].writer_high = (float)(((p->writer >> 16) & 0xffu) | (fresh ? UPSCALER_FRESH : 0u));
          }
-         count = 6;
+         count = outlines ? 1 : 6;
          /* In front of the scene, on the pixels it wrote: an upscaler
           * takes the motion of the nearest thing around a pixel, which at
           * the edge of a score or a map was that of what is behind it */
@@ -2432,7 +2485,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
          else if (!by_corners)
             memset(pl, 0, sizeof(pl));
-         count = (p->flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
+         count = outlines ? 1 : (p->flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
          /* Where it is the pixel's writer it is what is seen there, whether
           * or not the game had it write its depth: a star, a shadow. Its own
           * then, where it was tested against the scene's; in front of the
@@ -2448,7 +2501,31 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          /* (a sky's clouds may still let through what cleared the screen) */
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
             flags |= blended ? RDP_UPSCALER_BLENDED : RDP_UPSCALER_CUT_OUT;
-         for (j = 0; j < count; j++)
+         if (outlines)
+         {
+            upscaler_shape_t shape;
+            memset(shape.motion, 0, sizeof(shape.motion));
+            for (j = 0; j < UPSCALER_OUTLINE; j++)
+            {
+               /* (one given by its vertices has three) */
+               const unsigned k = (p->flags & UPSCALER_VERTICES) && j > 2 ? 2 : j;
+               shape.x[j] = (p->x[k] - ox) * s + p->grow_x[k] + out->jitter_x;
+               shape.y[j] = (p->y[k] - oy) * s + p->grow_y[k] + out->jitter_y;
+               shape.z[j] = front ? 0.0f : p->z[k];
+            }
+            for (j = 0; j < 2 && moved; j++)
+            {
+               const float *a = &affine[3 * j];
+               double *m      = &shape.motion[3 * j];
+               /* (from native pixels of the image) */
+               m[0] = a[0] - (j ? 0.0 : 1.0);
+               m[1] = a[1] - (j ? 1.0 : 0.0);
+               m[2] = (m[0] * ox + m[1] * oy + a[2]) * s - m[0] * out->jitter_x - m[1] * out->jitter_y;
+            }
+            upscaler_put_outline(&outlines[num_vertices], &shape, pl, (float)(p->writer & 0xffffu),
+                  (float)(((p->writer >> 16) & 0xffu) | (fresh ? UPSCALER_FRESH : 0u)));
+         }
+         for (j = 0; j < count && v; j++)
          {
             unsigned k    = fan[j];
             float x       = p->x[k] + p->grow_x[k] / s;
@@ -2486,9 +2563,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    out->image_x      = (unsigned)(offset % rec->stride) * scale;
    out->image_y      = (unsigned)(offset / rec->stride) * scale;
    out->vertices     = vertices;
-   out->in_place     = vertices_of != NULL;
+   out->outlines     = outlines;
    out->draws        = u->draws;
-   out->num_vertices = num_vertices;
+   out->num_vertices = vertices ? num_vertices : 0;
+   out->num_outlines = outlines ? num_vertices : 0;
    out->num_draws    = num_draws;
 }
 
@@ -2565,7 +2643,7 @@ void rdp_upscaler_resolve(rdp_upscaler_t *u,
 
 void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
-      rdp_upscaler_vertices_fn vertices_of, void *ctx,
+      rdp_upscaler_outlines_fn outlines_of, void *ctx,
       rdp_upscaler_geometry_t *out)
 {
    unsigned i;
@@ -2595,7 +2673,7 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       bool still    = rec->serial == u->shown_serial;
       out->jitter_x = rec->jitter_x;
       out->jitter_y = rec->jitter_y;
-      upscaler_build(u, rec, fb, scale, still, vertices_of, ctx, out);
+      upscaler_build(u, rec, fb, scale, still, outlines_of, ctx, out);
       if (!still)
       {
          upscaler_keep(u, rec);

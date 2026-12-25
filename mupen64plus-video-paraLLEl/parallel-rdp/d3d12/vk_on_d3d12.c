@@ -2878,7 +2878,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateGraphicsPipelines(VkDevice dev
       vkd12_pipeline *p;
       vkd12_code vertex, pixel;
       uint64_t name;
-      uint32_t i;
+      uint32_t i, j;
       int failed = 0, missing = 0;
 
       pipelines[k] = VK_NULL_HANDLE;
@@ -2926,6 +2926,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkd12_CreateGraphicsPipelines(VkDevice dev
             elements[i].InputSlot = a->binding;
             elements[i].AlignedByteOffset = a->offset;
             elements[i].InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+            for (j = 0; j < vi->vertexBindingDescriptionCount; j++)
+               if (     vi->pVertexBindingDescriptions[j].binding == a->binding
+                     && vi->pVertexBindingDescriptions[j].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE)
+               {
+                  elements[i].InputSlotClass       = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+                  elements[i].InstanceDataStepRate = 1;
+               }
             if (!elements[i].Format)
                failed = 1;
          }

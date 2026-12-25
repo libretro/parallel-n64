@@ -101,7 +101,7 @@ int main(void)
    one(upscaler_motion_vert, (unsigned)(sizeof(upscaler_motion_vert) / 4), "upscaler_motion.vert", 0);
    one(upscaler_motion_frag, (unsigned)(sizeof(upscaler_motion_frag) / 4), "upscaler_motion.frag", 0);
    one(vi_scale_fold_frag, (unsigned)(sizeof(vi_scale_fold_frag) / 4), "vi_scale_fold.frag", 0);
-   one(upscaler_writer_vert, (unsigned)(sizeof(upscaler_writer_vert) / 4), "upscaler_writer.vert", 0);
+   one(upscaler_outline_vert, (unsigned)(sizeof(upscaler_outline_vert) / 4), "upscaler_outline.vert", 0);
    one(upscaler_writer_frag, (unsigned)(sizeof(upscaler_writer_frag) / 4), "upscaler_writer.frag", 0);
    one(upscaler_seen_frag, (unsigned)(sizeof(upscaler_seen_frag) / 4), "upscaler_seen.frag", 0);
    /* what vk_on_d3d12.c draws vkCmdBlitImage with */

@@ -52,8 +52,9 @@ static unsigned requests, submits, passes, pass_width, pass_height;
 static granite_command_buffer_t *submitted, *passed;
 static bool no_command_buffer;
 static rdp_upscaler_geometry_t pass_geometry;
-static rdp_upscaler_vertex_t pass_room[256];
+static rdp_upscaler_outline_t pass_room[256];
 static unsigned pass_room_asked;
+static const rdp_upscaler_writers_t *pass_writers;
 
 granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 		rdp_upscaler_framebuffer_t *fb, bool *repeat)
@@ -71,14 +72,14 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		const rdp_upscaler_writers_t *writers, rdp_upscaler_targets_t *targets)
 {
 	(void)device;
-	(void)writers;
+	pass_writers = writers;
 	passes++;
 	passed = cb;
 	pass_width = width;
 	pass_height = height;
 	pass_geometry = *geometry;
-	CHECK(!geometry->num_vertices || (geometry->in_place && geometry->vertices == pass_room
-			&& geometry->num_vertices == pass_room_asked), "written where the pass reads them, as many as asked for");
+	CHECK(!geometry->num_outlines || (!geometry->vertices && geometry->outlines == pass_room
+			&& geometry->num_outlines == pass_room_asked), "written where the pass reads them, as many as asked for");
 	targets->motion_vectors = (granite_image_t *)(void *)&motion_storage;
 	targets->depth = (granite_image_t *)(void *)&depth_storage;
 	targets->jitter_x = geometry->jitter_x;
@@ -86,9 +87,9 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 	targets->reset = geometry->reset;
 }
 
-rdp_upscaler_vertex_t *rdp_upscaler_pass_vertices(void *cb, unsigned count)
+rdp_upscaler_outline_t *rdp_upscaler_pass_outlines(void *cb, unsigned count)
 {
-	CHECK(cb == (void *)&cb_storage, "the vertices go in the command buffer the pass is recorded into");
+	CHECK(cb == (void *)&cb_storage, "the outlines go in the command buffer the pass is recorded into");
 	pass_room_asked = count;
 	return count <= sizeof(pass_room) / sizeof(pass_room[0]) ? pass_room : NULL;
 }
@@ -487,14 +488,25 @@ static void test_rectangle(void)
 }
 
 /* ---- the scanout ---- */
+static uint32_t writers_asked;
+static bool writers_of(void *ctx, uint32_t image_addr, rdp_upscaler_writers_t *writers)
+{
+	(void)ctx;
+	(void)writers;
+	writers_asked = image_addr;
+	return true;
+}
+
 static granite_image_t *view_scanout(rdp_upscaler_t *u, bool reset, rdp_upscaler_targets_t *targets,
 		enum rdp_upscaler_frame *frame)
 {
 	requests = submits = passes = vi_calls = 0;
 	submitted = passed = NULL;
+	pass_writers = NULL;
+	writers_asked = 0;
 	memset(targets, 0, sizeof(*targets));
 	return rdp_upscaler_view_scanout(u, (rdp_vi_t *)(void *)&vi_image_storage,
-			(granite_device_t *)(void *)&cb_storage, SCALE, 8, reset, NULL, NULL, targets, frame);
+			(granite_device_t *)(void *)&cb_storage, SCALE, 8, reset, writers_of, NULL, targets, frame);
 }
 
 static void test_scanout(void)
@@ -531,6 +543,7 @@ static void test_scanout(void)
 	CHECK(image == vi_image && frame == RDP_UPSCALER_FRAME_NEW, "a new frame");
 	CHECK(requests == 1 && passes == 1 && submits == 1 && passed == submitted && submitted != NULL,
 			"draws its motion vectors and depth in one submission");
+	CHECK(!pass_writers, "(without a primitive none is a writer)");
 	CHECK(pass_width == 320 * SCALE && pass_height == 240 * SCALE, "at the scale");
 	CHECK(targets.motion_vectors == (granite_image_t *)(void *)&motion_storage
 			&& targets.depth == (granite_image_t *)(void *)&depth_storage, "into the targets");
@@ -542,8 +555,9 @@ static void test_scanout(void)
 	make_setup(&setup, &attr, 0);
 	rdp_upscaler_view_triangle(u, &v, 0x0c, &s, &d, SCALE, &setup, &attr);
 	image = view_scanout(u, false, &targets, &frame);
-	CHECK(frame == RDP_UPSCALER_FRAME_NEW && pass_geometry.num_vertices >= 3 && !pass_geometry.reset,
+	CHECK(frame == RDP_UPSCALER_FRAME_NEW && pass_geometry.num_outlines >= 1 && !pass_geometry.reset,
 			"the frame's triangles are resolved into its pass");
+	CHECK(pass_writers && writers_asked == FB, "which goes by the writers of its image");
 	CHECK(pass_geometry.jitter_x != 0.0f || pass_geometry.jitter_y != 0.0f, "with its jitter");
 
 	/* shown again */

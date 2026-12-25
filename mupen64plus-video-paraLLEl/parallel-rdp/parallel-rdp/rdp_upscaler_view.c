@@ -258,12 +258,12 @@ granite_image_t *rdp_upscaler_view_scanout(rdp_upscaler_t *u, rdp_vi_t *vi, gran
 	*frame = RDP_UPSCALER_FRAME_NEW;
 	/* (its vertices are written where the pass's draws read them) */
 	cb = granite_device_request_command_buffer(device, GRANITE_QUEUE_GRAPHICS);
-	rdp_upscaler_resolve_into(u, &fb, scale, cb ? rdp_upscaler_pass_vertices : NULL, cb, &geometry);
+	rdp_upscaler_resolve_into(u, &fb, scale, cb ? rdp_upscaler_pass_outlines : NULL, cb, &geometry);
 	/* (out of memory: a frame without targets) */
 	if (cb)
 	{
 		/* (the plane the renderer keeps for the image the frame is in) */
-		if (writers_of && geometry.num_vertices)
+		if (writers_of && geometry.num_outlines)
 			have_writers = writers_of(writers_ctx, geometry.image_addr, &writers);
 		rdp_upscaler_motion_pass_writers(device, cb, &geometry, fb.width * scale, fb.height * scale,
 				have_writers ? &writers : NULL, targets);
