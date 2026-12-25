@@ -1264,6 +1264,10 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	_view->scale = pCurrent->m_scale;
 	_view->textured = 0;
 	_view->kind = upscaler_textured() ? upscaler_kind() : 0;
+	_view->scissor[0] = gDP.scissor.ulx;
+	_view->scissor[1] = gDP.scissor.uly;
+	_view->scissor[2] = gDP.scissor.lrx;
+	_view->scissor[3] = gDP.scissor.lry;
 	*_state = vkr_draw_state(g_r, &_view->cull);
 	return 1;
 }

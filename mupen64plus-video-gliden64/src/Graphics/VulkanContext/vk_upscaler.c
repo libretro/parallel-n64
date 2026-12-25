@@ -496,6 +496,7 @@ void gliden64_upscaler_triangles(const SPVertex *vertices, unsigned num_vertices
       return;
    if (!rdp_upscaler_draw_jitter(up_geometry, &jitter[0], &jitter[1]))
       return;
+   rdp_upscaler_set_scissor(up_geometry, view->scissor[0], view->scissor[1], view->scissor[2], view->scissor[3]);
    if (strip)
    {
       for (i = 0; i + 2 < count; i++)
@@ -636,7 +637,7 @@ bool gliden64_upscaler_frame(vkr_upscaler_frame *frame)
 {
    rdp_upscaler_framebuffer_t fb;
    rdp_upscaler_geometry_t geometry;
-   unsigned scale;
+   unsigned scale, i;
 
    memset(frame, 0, sizeof(*frame));
    if (!up_on || !up_shown.valid || up_shown.size_log2 < 1)
@@ -674,6 +675,8 @@ bool gliden64_upscaler_frame(vkr_upscaler_frame *frame)
    frame->farthest     = geometry.farthest;
    frame->reset        = geometry.reset;
    frame->still        = geometry.still;
+   for (i = 0; i < 4; i++)
+      frame->view[i]   = geometry.view[i] * up_shown.map[i & 1] + up_shown.map[2 + (i & 1)];
    /* (its pixels are the window's: nothing scaled or moved) */
    if (     up_shown.map[0] == 1.0f && up_shown.map[1] == 1.0f
          && up_shown.map[2] == 0.0f && up_shown.map[3] == 0.0f)

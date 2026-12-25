@@ -79,6 +79,8 @@
  * drawn before its turn and after */
 #define UPSCALER_SPARK         32.0f
 #define UPSCALER_TURNS         12
+/* Where a view has no edge */
+#define UPSCALER_VIEW_OPEN     1.0e9f
 /* and what the one next to it shows slid on the screen as it did, but for
  * this part of that */
 #define UPSCALER_SLIDE_APART   0.25
@@ -207,6 +209,8 @@ typedef struct upscaler_record
    uint32_t stride;
    unsigned size_log2;
    float jitter_x, jitter_y;
+   /* what the scissor left of the image for its scene, in native pixels */
+   float view[4];
    bool used;
    bool shown;
 } upscaler_record_t;
@@ -266,6 +270,10 @@ struct rdp_upscaler
    uint32_t color_addr;
    uint32_t color_stride;
    int color_size_log2;
+   /* left, top, right and bottom, in native pixels of the image */
+   float scissor[4];
+   /* the frame shown before's scene, from its own first pixel */
+   float view_before[4];
    unsigned num_origins;
    unsigned jitter_phase;
    unsigned jitter_index;
@@ -579,6 +587,16 @@ bool rdp_upscaler_is_active(const rdp_upscaler_t *u)
    return u->active;
 }
 
+void rdp_upscaler_set_scissor(rdp_upscaler_t *u, float left, float top, float right, float bottom)
+{
+   if (!u)
+      return;
+   u->scissor[0] = left;
+   u->scissor[1] = top;
+   u->scissor[2] = right;
+   u->scissor[3] = bottom;
+}
+
 void rdp_upscaler_set_color_image(rdp_upscaler_t *u, uint32_t addr,
       uint32_t stride, int size_log2)
 {
@@ -668,13 +686,29 @@ static upscaler_record_t *upscaler_record_for_draw(rdp_upscaler_t *u)
       rec->jitter_y   = upscaler_halton(j, 3) - 0.5f;
       rec->used       = true;
       rec->shown      = false;
+      rec->view[0]    = rec->view[1] = UPSCALER_VIEW_OPEN;
+      rec->view[2]    = rec->view[3] = -UPSCALER_VIEW_OPEN;
    }
 
    u->drawing = rec;
    return rec;
 }
 
-static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
+/* @view with @more in it: left, top, right, bottom; empty where it ends
+ * before it starts */
+static void upscaler_view_add(float *view, const float *more)
+{
+   unsigned i;
+   for (i = 0; i < 2; i++)
+   {
+      if (more[i] < view[i])
+         view[i] = more[i];
+      if (more[2 + i] > view[2 + i])
+         view[2 + i] = more[2 + i];
+   }
+}
+
+static upscaler_prim_t *upscaler_add_prim(const rdp_upscaler_t *u, upscaler_record_t *rec,
       uint64_t signature, uint64_t kind, unsigned flags)
 {
    upscaler_prim_t *p;
@@ -697,6 +731,9 @@ static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
    p->gone      = false;
    p->owed[0]   = 0.0;
    p->owed[1]   = 0.0;
+   /* (what depth has a say in is the scene) */
+   if (!(flags & RDP_UPSCALER_RECT) && (flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE)))
+      upscaler_view_add(rec->view, u->scissor);
    if (!(flags & RDP_UPSCALER_RECT) || signature)
    {
       if (!(count = upscaler_table_get(&rec->ordinals, signature)))
@@ -809,7 +846,7 @@ void rdp_upscaler_triangle(rdp_upscaler_t *u, rdp_upscaler_triangle_t *tri,
       return;
    }
 
-   if ((p = upscaler_add_prim(rec, signature, u->kind, flags & ~RDP_UPSCALER_RECT)))
+   if ((p = upscaler_add_prim(u, rec, signature, u->kind, flags & ~RDP_UPSCALER_RECT)))
    {
       /* the major (h) edge runs from yh to yl, the mid (m) one from yh
        * to ym, the low (l) one from ym to yl */
@@ -984,7 +1021,7 @@ void rdp_upscaler_rectangle_image(rdp_upscaler_t *u, float x0, float y0,
 {
    upscaler_prim_t *p;
    upscaler_record_t *rec = upscaler_record_for_draw(u);
-   if (!rec || !(p = upscaler_add_prim(rec, signature, u->kind, RDP_UPSCALER_RECT)))
+   if (!rec || !(p = upscaler_add_prim(u, rec, signature, u->kind, RDP_UPSCALER_RECT)))
       return;
    memset(p->x, 0, sizeof(p->x));
    memset(p->y, 0, sizeof(p->y));
@@ -1060,7 +1097,7 @@ void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
    /* (its planes are its own, as a textured triangle's texels are) */
    if (planes)
       flags |= RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE;
-   if (!rec || !(p = upscaler_add_prim(rec, signature, u->kind, flags)))
+   if (!rec || !(p = upscaler_add_prim(u, rec, signature, u->kind, flags)))
       return;
    memset(p->x, 0, sizeof(p->x));
    memset(p->y, 0, sizeof(p->y));
@@ -2835,6 +2872,35 @@ static void upscaler_keep(rdp_upscaler_t *u, upscaler_record_t *rec)
    }
 }
 
+/* The part of @fb @rec's scene was drawn in, in native pixels: open where
+ * that goes as far as the picture does, and all round without a scene */
+static void upscaler_view_of(const upscaler_record_t *rec, const rdp_upscaler_framebuffer_t *fb, float *view)
+{
+   const uint32_t offset = (fb->origin - rec->addr) >> rec->size_log2;
+   const float x         = (float)(offset % rec->stride);
+   const float y         = (float)(offset / rec->stride);
+   const bool any        = rec->view[2] > rec->view[0] && rec->view[3] > rec->view[1];
+   const float left      = fb->shown_x1 > fb->shown_x0 ? (float)fb->shown_x0 : 0.0f;
+   const float right     = fb->shown_x1 > fb->shown_x0 ? (float)fb->shown_x1 : (float)fb->width;
+   view[0] = view[1] = -UPSCALER_VIEW_OPEN;
+   view[2] = view[3] = UPSCALER_VIEW_OPEN;
+   /* (black beside the picture is no scene either) */
+   if (left > 0.0f)
+      view[0] = left;
+   if (right < (float)fb->width)
+      view[2] = right;
+   if (!any)
+      return;
+   if (rec->view[0] - x > left)
+      view[0] = rec->view[0] - x;
+   if (rec->view[1] - y > 0.0f)
+      view[1] = rec->view[1] - y;
+   if (rec->view[2] - x < right)
+      view[2] = rec->view[2] - x;
+   if (rec->view[3] - y < (float)fb->height)
+      view[3] = rec->view[3] - y;
+}
+
 void rdp_upscaler_resolve(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
       rdp_upscaler_geometry_t *out)
@@ -2852,6 +2918,8 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
    upscaler_origin_t o;
 
    memset(out, 0, sizeof(*out));
+   out->view[0]  = out->view[1] = -UPSCALER_VIEW_OPEN;
+   out->view[2]  = out->view[3] = UPSCALER_VIEW_OPEN;
    out->shown_x0 = fb->shown_x0 * scale;
    out->shown_x1 = fb->shown_x1 * scale;
    upscaler_remember_origin(u, fb);
@@ -2878,6 +2946,10 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       out->still    = still;
       if (!still)
       {
+         for (i = 0; i < 4; i++)
+            if (u->prev && fabsf(u->view_before[i]) < UPSCALER_VIEW_OPEN)
+               out->view[i] = u->view_before[i] * (float)scale;
+         upscaler_view_of(rec, fb, u->view_before);
          upscaler_keep(u, rec);
          u->shown_serial = rec->serial;
       }

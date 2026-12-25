@@ -34,6 +34,9 @@ typedef struct dxq_motion_push
    float before;
    float origin[2];
    float farthest;
+   float unused;
+   /* what the frame before had its scene in (rdp_upscaler_geometry_t) */
+   float view[4];
 } dxq_motion_push;
 
 /* The motion pass for a frontend's temporal upscaler, as parallel-RDP's
@@ -51,7 +54,8 @@ typedef struct dxq_motion_push
  * now, what it was in the frame before where the pixel was, VKR_BIND_TEX1,
  * told that there is one (before): what was mixed over it then is in its
  * history. All of it is in even levels, but that last, which goes no
- * further (parallel-RDP's upscaler_writer.frag). A frame shown again
+ * further (parallel-RDP's upscaler_writer.frag). It is whole too for what
+ * was not in the frame before's view. A frame shown again
  * (before 2) keeps the mask it had, TEX1 to both. DXQ_MOTION_SEEN_FS, after
  * the WRITER's vertex shader, is the rest of it: that alone (location 0),
  * of a primitive that may be seen through, by how much of the pixel is

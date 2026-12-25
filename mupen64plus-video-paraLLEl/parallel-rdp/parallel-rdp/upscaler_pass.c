@@ -82,7 +82,7 @@ static granite_program_t *writer_program(granite_device_t *device, bool seen)
 	frag.sets[0].separate_image_mask = 1u << 1;
 	frag.sets[0].fp_mask = 1u << 1;
 	frag.sets[0].array_size[1] = 1;
-	frag.push_constant_size = 48;
+	frag.push_constant_size = 64;
 	return granite_program_cache_graphics(&device->program_cache,
 			granite_program_cache_shader(&device->program_cache, upscaler_outline_vert,
 				sizeof(upscaler_outline_vert), &vert),
@@ -365,6 +365,7 @@ typedef struct upscaler_push
 	float unused2;
 	int32_t image_x, image_y;
 	uint32_t writer_offset, writer_stride;
+	float view[4];
 } upscaler_push_t;
 
 static void draw_outlines(granite_command_buffer_t *cb, const rdp_upscaler_draw_t *draw)
@@ -454,6 +455,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		push.image_y = (int32_t)geometry->image_y;
 		push.writer_offset = writers->offset;
 		push.writer_stride = writers->stride;
+		memcpy(push.view, geometry->view, sizeof(push.view));
 		push.before = !before ? 0.0f : geometry->still ? 2.0f : 1.0f;
 	}
 

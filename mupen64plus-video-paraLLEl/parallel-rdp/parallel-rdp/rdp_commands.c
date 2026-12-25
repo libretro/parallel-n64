@@ -58,6 +58,8 @@ static void op_triangle(rdp_commands_t *c, const uint32_t *words)
 	rdp_triangle_setup_t setup;
 	rdp_attribute_setup_t attr;
 	rdp_decode_triangle(words, decode_flags(c), &setup, &attr);
+	rdp_upscaler_set_scissor(c->upscaler, (float)c->scissor.xlo * 0.25f, (float)c->scissor.ylo * 0.25f,
+			(float)c->scissor.xhi * 0.25f, (float)c->scissor.yhi * 0.25f);
 	rdp_upscaler_view_triangle(c->upscaler, &c->upscaler_view, (words[0] >> 24) & 63, &c->static_state,
 			&c->depth_blend, rdp_renderer_scaling_factor(c->renderer), &setup, &attr);
 	rdp_renderer_draw(c->renderer, &setup, &attr);

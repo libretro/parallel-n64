@@ -181,6 +181,10 @@ typedef struct rdp_upscaler_geometry
    /* the columns the framebuffer shows, in render pixels, or both 0 */
    unsigned shown_x0;
    unsigned shown_x1;
+   /* Left, top, right and bottom of what the frame before had its scene in,
+    * in render pixels, far off where that went as far as the picture: what
+    * was past them, a black bar, is no history of the scene's */
+   float view[4];
 } rdp_upscaler_geometry_t;
 
 /* What is under a frame's triangles: @v's three vertices, a triangle over
@@ -203,6 +207,10 @@ bool rdp_upscaler_is_active(const rdp_upscaler_t *u);
 /* @size_log2: bytes per pixel, log2; -1 for 4 and 8 bit images */
 void rdp_upscaler_set_color_image(rdp_upscaler_t *u, uint32_t addr,
       uint32_t stride, int size_log2);
+
+/* The scissor the triangles to come are drawn under, in native pixels of
+ * the color image */
+void rdp_upscaler_set_scissor(rdp_upscaler_t *u, float left, float top, float right, float bottom);
 
 /* Before the triangle is drawn: keeps it and jitters @tri in place. A
  * triangle drawn into another image laid out like the framebuffer (a

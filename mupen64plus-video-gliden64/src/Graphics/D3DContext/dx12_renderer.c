@@ -3769,6 +3769,7 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
       p->inv_resolution[0] = 1.f / (float)w;
       p->inv_resolution[1] = 1.f / (float)h;
       p->translucent = i == 2 ? DXQ_GROUND : (float)i;
+      memcpy(p->view, u->view, sizeof(p->view));
       p->before = !before ? 0.f : u->still ? 2.f : 1.f;
       p->origin[0] = u->origin[0];
       p->origin[1] = u->origin[1];

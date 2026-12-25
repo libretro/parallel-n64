@@ -1899,8 +1899,41 @@ static void test_crowd(void)
    rdp_upscaler_free(u);
 }
 
+/* A frame says where the one before had its scene: what the scissor left of
+ * it for the triangles depth has a say in, a whole number of times the size;
+ * no edge where that is the picture's */
+static void test_view(void)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 3; frame++)
+   {
+      rdp_upscaler_triangle_t t;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      rdp_upscaler_set_scissor(u, 0.0f, 0.0f, 320.0f, 240.0f);
+      make_triangle(&t, 10, 5, 10, 30, 40, 30);
+      rdp_upscaler_triangle(u, &t, sig(1), 0, 0, SCALE);
+      if (frame < 2)
+         rdp_upscaler_set_scissor(u, 0.0f, frame ? 30.0f : 20.0f, 300.0f, 210.0f);
+      make_triangle(&t, 60, 50, 60, 90, 100, 90);
+      rdp_upscaler_triangle(u, &t, sig(2), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE, 0, SCALE);
+      scanout(u, FB, &g);
+      CHECK(g.view[0] < -1.0e6f, "no edge at the picture's");
+      if (!frame)
+         CHECK(g.view[1] < -1.0e6f && g.view[2] > 1.0e6f && g.view[3] > 1.0e6f, "and none without a frame before");
+      else
+         CHECK(near(g.view[1], (frame == 1 ? 20.0 : 30.0) * SCALE, 0.01) && near(g.view[2], 300.0 * SCALE, 0.01)
+               && near(g.view[3], 210.0 * SCALE, 0.01), "the edges are the frame before's");
+   }
+   rdp_upscaler_free(u);
+}
+
 static void test_all(void)
 {
+   test_view();
    unsigned i;
    for (i = 0; i < 16; i++)
       test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0);

@@ -119,7 +119,7 @@ const uint32_t *dxq_write(spv_module *m, int kind, unsigned samples, unsigned *c
 
 /* ---- the temporal upscaler's motion pass ---- */
 
-enum { MP_INV_RESOLUTION = 0, MP_TRANSLUCENT, MP_ORIGIN, MP_FARTHEST, MP_BEFORE, MP_COUNT };
+enum { MP_INV_RESOLUTION = 0, MP_TRANSLUCENT, MP_ORIGIN, MP_FARTHEST, MP_BEFORE, MP_VIEW, MP_COUNT };
 
 static uint32_t declare_motion_push(spv_module *m)
 {
@@ -130,6 +130,7 @@ static uint32_t declare_motion_push(spv_module *m)
    members[MP_ORIGIN]         = spv_type(m, T_F2);
    members[MP_FARTHEST]       = spv_type(m, T_F1);
    members[MP_BEFORE]         = spv_type(m, T_F1);
+   members[MP_VIEW]           = spv_type(m, T_F4);
    block = spv_struct(m, members, MP_COUNT);
    spv_decorate(m, block, SPV_DEC_BLOCK);
    spv_member_decorate(m, block, MP_INV_RESOLUTION, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, inv_resolution));
@@ -137,7 +138,18 @@ static uint32_t declare_motion_push(spv_module *m)
    spv_member_decorate(m, block, MP_ORIGIN, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, origin));
    spv_member_decorate(m, block, MP_FARTHEST, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, farthest));
    spv_member_decorate(m, block, MP_BEFORE, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, before));
+   spv_member_decorate(m, block, MP_VIEW, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, view));
    return spv_global(m, block, SPV_PUSH_CONSTANT);
+}
+
+/* Whether @at is in what the frame before had its scene in */
+static spv_c motion_in_view(spv_module *m, uint32_t push, spv_v at)
+{
+   const spv_v view = spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_VIEW, T_F4);
+   const spv_v x    = spv_x(m, at, 0), y = spv_x(m, at, 1);
+   return spv_and(m,
+         spv_and(m, spv_cond(spv_ge(m, x, spv_x(m, view, 0))), spv_cond(spv_ge(m, y, spv_x(m, view, 1)))),
+         spv_and(m, spv_cond(spv_le(m, x, spv_x(m, view, 2))), spv_cond(spv_le(m, y, spv_x(m, view, 3)))));
 }
 
 const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
@@ -341,7 +353,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          /* What was mixed over the pixel where it was is in its history:
           * a level more than it was, which is odd, and what is odd was not
           * in the frame before but in the one before that. */
-         spv_if_t had, inside;
+         spv_if_t had, inside, barred;
          spv_var  out = spv_local(m, T_F1);
          spv_store(m, out, mask);
          if (spv_if(m, &had, spv_cond(spv_gt(m, whole, spv_f(m, 0.5f)))))
@@ -361,6 +373,12 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
                         spv_mul(m, spv_sub(m, spv_f(m, 1.f), odd), spv_step(m, spv_f(m, 0.5f), level))));
             }
             spv_endif(m, &inside);
+            /* (what comes out from under a black bar was not there, and in
+             * the next frame it was: odd) */
+            if (spv_if(m, &barred, spv_and(m, motion_in_view(m, push, spv_xy(m, load_input(m, fc))),
+                        spv_not(m, motion_in_view(m, push, was)))))
+               spv_store(m, out, spv_f(m, 1.f));
+            spv_endif(m, &barred);
          }
          spv_endif(m, &had);
          mask = spv_load(m, out);

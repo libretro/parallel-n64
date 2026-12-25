@@ -4516,6 +4516,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    pc.origin[0] = u->origin[0];
    pc.origin[1] = u->origin[1];
    pc.farthest = u->farthest;
+   memcpy(pc.view, u->view, sizeof(pc.view));
    pc.before = !before ? 0.f : u->still ? 2.f : 1.f;
    memset(&how, 0, sizeof(how));
    if (!names)

@@ -46,6 +46,8 @@ typedef struct gliden64_upscaler_view
    bool texel_mixed;          /* with another texture's */
    /* What it is drawn with but for its texture's picture; 0: without one */
    uint64_t kind;
+   /* left, top, right and bottom, in native pixels */
+   float scissor[4];
 } gliden64_upscaler_view;
 
 /* Triangles about to be drawn, as the game has them (what the GPU is given

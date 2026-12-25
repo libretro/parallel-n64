@@ -47,6 +47,8 @@ layout(push_constant, std430) uniform Registers
 	layout(offset = 32) ivec2 image;
 	layout(offset = 40) uint writer_offset;
 	layout(offset = 44) uint writer_stride;
+	/* what the frame before had its scene in: left, top, right, bottom */
+	layout(offset = 48) vec4 view;
 } registers;
 
 /* The renderer's upscaled RDRAM buffer, which has, after RDRAM, a word
@@ -61,6 +63,12 @@ layout(set = 0, binding = 0, std430) readonly buffer Writers
 layout(set = 0, binding = 1) uniform texture2D uBefore;
 
 #include "upscaler_motion.h"
+
+bool upscaler_in_view(vec2 at)
+{
+	return at.x >= registers.view.x && at.y >= registers.view.y
+		&& at.x <= registers.view.z && at.y <= registers.view.w;
+}
 
 void main()
 {
@@ -88,12 +96,19 @@ void main()
 	else if (registers.before > 0.5 && registers.translucent < 0.5 && (word >> 24u) == 0u)
 	{
 		vec2 was = gl_FragCoord.xy + motion;
-		vec2 part = was * registers.inv_resolution;
-		if (part.x >= 0.0 && part.y >= 0.0 && part.x < 1.0 && part.y < 1.0)
+		/* What comes out from under a black bar was not in the frame
+		 * before, and the bar goes no further than this one: it is odd. */
+		if (upscaler_in_view(gl_FragCoord.xy) && !upscaler_in_view(was))
+			mask = 255.0;
+		else
 		{
-			uint level = uint(texelFetch(uBefore, ivec2(was), 0).x * 255.0 + 0.5);
-			if (level != 0u && (level & 1u) == 0u)
-				mask = float(level + 1u);
+			vec2 part = was * registers.inv_resolution;
+			if (part.x >= 0.0 && part.y >= 0.0 && part.x < 1.0 && part.y < 1.0)
+			{
+				uint level = uint(texelFetch(uBefore, ivec2(was), 0).x * 255.0 + 0.5);
+				if (level != 0u && (level & 1u) == 0u)
+					mask = float(level + 1u);
+			}
 		}
 	}
 	FragMotion = motion;
