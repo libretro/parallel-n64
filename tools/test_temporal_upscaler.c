@@ -2009,8 +2009,37 @@ static void test_turn(void)
    rdp_upscaler_free(u);
 }
 
+/* What is left of a floor cut at the edge of the view, a quarter of a line
+ * thick and as long as the screen: its corners are in quarters, and what they
+ * say of a pixel off the line through it is nothing. It went as that did. */
+static void test_thin(void)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned i;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      const double x = 3.0 * frame;
+      rdp_upscaler_triangle_t t;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, 10 + x, 60, 10 + x, frame ? 60.25 : 61, 300 + x, 90);
+      rdp_upscaler_triangle(u, &t, sig(5), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE
+            | RDP_UPSCALER_ANY_COVERAGE, 0, SCALE);
+      scanout(u, FB, &g);
+   }
+   CHECK(g.num_vertices != 0, "it is drawn");
+   for (i = 0; i < g.num_vertices; i++)
+      CHECK(near(g.vertices[i].motion_x, -3.0 * SCALE, 0.6 * SCALE)
+            && near(g.vertices[i].motion_y, 0.2 * SCALE, 0.4 * SCALE), "it went as the line through it did");
+   rdp_upscaler_free(u);
+}
+
 static void test_all(void)
 {
+   test_thin();
    test_turn();
    test_tip();
    test_view();

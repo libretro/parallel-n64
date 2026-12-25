@@ -79,6 +79,9 @@
  * drawn before its turn and after */
 #define UPSCALER_SPARK         32.0f
 #define UPSCALER_TURNS         12
+/* Thinner than this, in native pixels, a triangle's corners and texels tell
+ * what is along it and nothing of what is across */
+#define UPSCALER_THIN          1.0
 /* Where a view has no edge */
 #define UPSCALER_VIEW_OPEN     1.0e9f
 /* and what the one next to it shows slid on the screen as it did, but for
@@ -1688,6 +1691,91 @@ static bool upscaler_pick_planes(const upscaler_prim_t *p,
    return false;
 }
 
+/* @p, thin, from its sharpest corner to the middle of the side across:
+ * where that line is on screen, @from and @to. False when it is not thin, or
+ * none of it is on screen. */
+static bool upscaler_thin(const upscaler_prim_t *p, double ox, double oy, double w, double h,
+      double *from, double *to)
+{
+   const double area = fabs((double)upscaler_area(p, upscaler_perms[0]));
+   double shortest   = 0.0, longest = 0.0, t0 = 0.0, t1 = 1.0;
+   double end[2], lo[2], hi[2];
+   unsigned i, corner = 0;
+   for (i = 0; i < 3; i++)
+   {
+      const unsigned a = (i + 1) % 3, b = (i + 2) % 3;
+      const double x   = (double)p->cx[b] - p->cx[a], y = (double)p->cy[b] - p->cy[a];
+      const double l   = x * x + y * y;
+      if (!i || l < shortest)
+      {
+         shortest = l;
+         corner   = i;
+      }
+      if (l > longest)
+         longest = l;
+   }
+   if (longest < 16.0 * UPSCALER_THIN * UPSCALER_THIN || area * area >= UPSCALER_THIN * UPSCALER_THIN * longest)
+      return false;
+   i       = corner;
+   from[0] = p->cx[i];
+   from[1] = p->cy[i];
+   to[0]   = ((double)p->cx[(i + 1) % 3] + p->cx[(i + 2) % 3]) * 0.5;
+   to[1]   = ((double)p->cy[(i + 1) % 3] + p->cy[(i + 2) % 3]) * 0.5;
+   lo[0]   = ox;
+   lo[1]   = oy;
+   hi[0]   = ox + w;
+   hi[1]   = oy + h;
+   for (i = 0; i < 2; i++)
+   {
+      const double by = to[i] - from[i];
+      double a, b;
+      if (fabs(by) < 1e-6)
+      {
+         if (from[i] < lo[i] || from[i] > hi[i])
+            return false;
+         continue;
+      }
+      a = (lo[i] - from[i]) / by;
+      b = (hi[i] - from[i]) / by;
+      if (a > b)
+      {
+         const double c = a;
+         a = b;
+         b = c;
+      }
+      if (a > t0) t0 = a;
+      if (b < t1) t1 = b;
+   }
+   if (t1 <= t0)
+      return false;
+   for (i = 0; i < 2; i++)
+   {
+      const double by = to[i] - from[i];
+      end[i]   = from[i] + by * t1;
+      from[i] += by * t0;
+   }
+   to[0] = end[0];
+   to[1] = end[1];
+   return true;
+}
+
+/* The map @m of a thin triangle that at @from was @a off and at @to @b: in
+ * between by how far along, and the same across. */
+static void upscaler_along(const double *from, const double *to, const double *a, const double *b, float *m)
+{
+   const double x = to[0] - from[0], y = to[1] - from[1];
+   const double l = x * x + y * y;
+   unsigned i;
+   for (i = 0; i < 2; i++)
+   {
+      const double gx = l > 0.0 ? (b[i] - a[i]) * x / l : 0.0;
+      const double gy = l > 0.0 ? (b[i] - a[i]) * y / l : 0.0;
+      m[3 * i]     = (float)(gx + (i ? 0.0 : 1.0));
+      m[3 * i + 1] = (float)(gy + (i ? 1.0 : 0.0));
+      m[3 * i + 2] = (float)(a[i] - gx * from[0] - gy * from[1]);
+   }
+}
+
 /* Whether what @p and @q show can be told apart by their coordinates */
 static bool upscaler_same_picture(const upscaler_prim_t *p, const upscaler_prim_t *q)
 {
@@ -2831,6 +2919,30 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             if (by_corners)
                upscaler_planes_out((const double (*)[3])now, (const double (*)[3])was, own,
                      ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
+         }
+         /* (cut off a floor at the edge of the view: every pixel of it is
+          * some way across) */
+         if (moved && !backdrop && !slides && (planes || !told) && !(p->flags & UPSCALER_VERTICES))
+         {
+            double from[2], to[2], a[2], b[2];
+            if (upscaler_thin(p, ox, oy, fb->width, fb->height, from, to))
+            {
+               bool along = true;
+               if (planes)
+                  along = upscaler_plane_motion(p, q, pick, from[0], from[1], a)
+                     && upscaler_plane_motion(p, q, pick, to[0], to[1], b);
+               else
+                  for (j = 0; j < 2; j++)
+                  {
+                     const double *at = j ? to : from;
+                     double *by       = j ? b : a;
+                     by[0] = affine[0] * at[0] + affine[1] * at[1] + affine[2] - at[0];
+                     by[1] = affine[3] * at[0] + affine[4] * at[1] + affine[5] - at[1];
+                  }
+               if (along)
+                  upscaler_along(from, to, a, b, affine);
+               planes = by_corners = false;
+            }
          }
          if (backdrop || slides)
             planes = false;
