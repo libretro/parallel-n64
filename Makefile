@@ -150,8 +150,8 @@ ifeq ($(platform), libounce)
    LIBS += -lEGL -lGLESv2
 
 # Switch (libnx): a static core, linked into the frontend's Makefile.libnx.
-# HAVE_DEKO3D has to be what the frontend is built with: the core's renderer
-# on its deko3d driver then, whose library the frontend links, else OpenGL.
+# HAVE_DEKO3D=1 has the renderer for the frontend's deko3d driver, whose
+# library the frontend links; in a frontend without either it is OpenGL.
 else ifeq ($(platform), libnx)
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
    CC := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc

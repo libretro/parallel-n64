@@ -19,11 +19,15 @@ struct retro_hw_render_interface_deko3d;
  * it). A shader that needs more is refused. */
 #define DKR_CLIENT_SCRATCH 20480u
 
+/* Whether the frontend has the deko3d library: its functions are weak
+ * references here (dk_library.h), so a frontend without it links too. */
+int dkr_have_library(void);
+
 /* The frontend's device (interface version 1). NULL where there is no
- * memory for the renderer. Its device is taken to have deko3d's lower left
- * origin and clip space's y up, as RetroArch makes it: the rows of every
- * image are then GL's, the bottom one first, the window's too, which is why
- * the core asks for bottom_left_origin. Multisampling, interlock and the
+ * memory for the renderer. Its device is taken to have an upper left origin
+ * and clip space's y up, as RetroArch makes it: the viewport's y is turned
+ * over, so that the rows of every image are GL's, the bottom one first, the
+ * window's too, which is why the core asks for bottom_left_origin. Multisampling, interlock and the
  * names of draws (vkr_writer) are not offered. */
 vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *dk,
       const vkr_shader_config *cfg);

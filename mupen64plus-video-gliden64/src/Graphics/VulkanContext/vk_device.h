@@ -46,6 +46,8 @@ void gliden64_d3d9_set_interface(const struct retro_hw_render_interface_d3d9 *d3
  * with neither Vulkan nor Direct3D */
 struct retro_hw_render_interface_deko3d;
 void gliden64_deko3d_set_interface(const struct retro_hw_render_interface_deko3d *dk);
+/* and whether the frontend has the deko3d library to draw with */
+int gliden64_deko3d_have_library(void);
 
 /* The vkr_* renderer on the frontend's device, whichever API it is: its
  * pipeline cache of an earlier session lent, as vkr_create_lent takes it

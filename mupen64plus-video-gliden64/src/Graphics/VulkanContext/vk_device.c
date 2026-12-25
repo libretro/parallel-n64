@@ -55,6 +55,9 @@ void gliden64_d3d9_set_interface(const struct retro_hw_render_interface_d3d9 *d3
 }
 
 void gliden64_deko3d_set_interface(const struct retro_hw_render_interface_deko3d *dk) { g_deko3d = dk; }
+#ifdef HAVE_DEKO3D
+int gliden64_deko3d_have_library(void) { return dkr_have_library(); }
+#endif
 
 vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void *cache, size_t cache_size)
 {

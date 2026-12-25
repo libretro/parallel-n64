@@ -38,11 +38,11 @@
 
 #include <boolean.h>
 #include <libretro.h>
-#include <libretro_deko3d.h>
 #include <retro_atomic.h>
 #include <queues/mpsc_stack.h>
 #include <rdp_worker.h>
 
+#include "dk_library.h"
 #include "dk_renderer.h"
 #include "spv_maxwell.h"
 #include "../D3DContext/dx_quads.h"
@@ -65,6 +65,10 @@
 #define DKR_CMD_CHUNKS      96
 /* a submission is handed over before it has taken all command memory */
 #define DKR_CMD_CHUNKS_ONE  40
+/* and before one of its lists has more pieces than deko3d keeps the memory
+ * of: 62 of 16 bytes, two for a full barrier and one for a chunk. What is
+ * past that kilobyte dkCmdBufClear loses, until the program ends */
+#define DKR_PIECES_ONE      44
 #define DKR_BLOCK_BYTES     (16u * 1024 * 1024)
 #define DKR_VALUES_BYTES    (((unsigned)sizeof(CombinerValues) + 255u) & ~255u)
 #define DKR_PUSH_BYTES      256u
@@ -285,6 +289,7 @@ struct vkr_renderer
    DkMemBlock cmd_mem;
    uint32_t   chunk_serial[DKR_CMD_CHUNKS]; /* the submission it was for */
    unsigned   chunk_next, chunks_taken;
+   unsigned   pieces;             /* of the lists being recorded, together */
    dkr_list   draws, copies;
    dkr_submission submissions[DKR_MAX_SUBMISSIONS];
    unsigned   n_submissions, first_submission;
@@ -346,12 +351,28 @@ struct vkr_renderer
    uint32_t full_epoch;  /* and one for everything */
    int copied;           /* copies recorded among the draws, not waited for */
    int cleared;          /* and clears among the copies */
+   int uploaded;         /* and copies there, since a barrier */
    int read_by_cpu;      /* a readback is recorded */
 };
 
 #define DKR_NOTHING ((uint64_t)-1)
 
 static void submit(vkr_renderer *r);
+
+int dkr_have_library(void)
+{
+#define DKR_HAVE(name) && name
+   return 1 DKR_LIBRARY(DKR_HAVE);
+#undef DKR_HAVE
+}
+
+/* The barrier that has every engine wait for all the others: one for
+ * fragments or primitives does not have the 3D engine wait for a copy */
+static void full_barrier(vkr_renderer *r, DkCmdBuf cmd, uint32_t flags)
+{
+   dkCmdBufBarrier(cmd, DkBarrier_Full, flags);
+   r->pieces += 2;
+}
 
 /* ---- formats ---- */
 
@@ -461,6 +482,7 @@ static void add_commands(void *user, DkCmdBuf cmd, size_t least)
             r->chunk_serial[at] = r->serial;
             r->chunk_next = (at + 1) % DKR_CMD_CHUNKS;
             r->chunks_taken++;
+            r->pieces++;
             dkCmdBufAddMemory(cmd, r->cmd_mem, at * DKR_CMD_CHUNK, DKR_CMD_CHUNK);
             return;
          }
@@ -488,6 +510,7 @@ static DkCmdBuf draws(vkr_renderer *r)
    if (!r->draws.dkr_begun)
    {
       DkBufExtents push;
+      DkViewportSwizzle rows;
       list_begin(r, &r->draws);
       push.addr = r->push_gpu;
       push.size = DKR_PUSH_BYTES;
@@ -496,6 +519,13 @@ static DkCmdBuf draws(vkr_renderer *r)
       dkCmdBufBindUniformBuffers(cmd, DkStage_Vertex, DKR_UBO_PUSH, &push, 1);
       dkCmdBufBindUniformBuffers(cmd, DkStage_Fragment, DKR_UBO_PUSH, &push, 1);
       dkCmdBufSetPrimitiveRestart(cmd, false, 0);
+      /* clip space's y -1 is the first row, as GL has it: the device has it
+       * the other way (dk_renderer.h) */
+      rows.x = DkSwizzle_PositiveX;
+      rows.y = DkSwizzle_NegativeY;
+      rows.z = DkSwizzle_PositiveZ;
+      rows.w = DkSwizzle_PositiveW;
+      dkCmdBufSetViewportSwizzles(cmd, 0, &rows, 1);
       /* what the submission before drew is read by this one's, perhaps */
       dkCmdBufBarrier(cmd, DkBarrier_Fragments, DkInvalidateFlags_Image);
       r->dirty_targets = r->dirty_vp = 1;
@@ -522,8 +552,8 @@ static DkCmdBuf copies(vkr_renderer *r)
    if (!r->copies.dkr_begun)
    {
       list_begin(r, &r->copies);
-      dkCmdBufBarrier(r->copies.dkr_cmd, DkBarrier_Full, 0);
-      r->cleared = 0;
+      full_barrier(r, r->copies.dkr_cmd, 0);
+      r->cleared = r->uploaded = 0;
    }
    return r->copies.dkr_cmd;
 }
@@ -540,11 +570,17 @@ static void submit(vkr_renderer *r)
    if (r->copies.dkr_begun)
    {
       /* what is drawn after reads them */
-      dkCmdBufBarrier(r->copies.dkr_cmd, DkBarrier_Full, DkInvalidateFlags_Image);
+      full_barrier(r, r->copies.dkr_cmd, DkInvalidateFlags_Image);
       dkQueueSubmitCommands(r->queue, dkCmdBufFinishList(r->copies.dkr_cmd));
    }
    if (r->draws.dkr_begun)
+   {
+      /* the fence is the 3D engine's to signal, and the next submission's
+       * draws read what was copied: neither waits for copies by itself */
+      if (r->copied)
+         full_barrier(r, r->draws.dkr_cmd, DkInvalidateFlags_Image);
       dkQueueSubmitCommands(r->queue, dkCmdBufFinishList(r->draws.dkr_cmd));
+   }
    s = &r->submissions[(r->first_submission + r->n_submissions) % DKR_MAX_SUBMISSIONS];
    /* (the GPU's cache written out where the CPU reads what it wrote) */
    dkQueueSignalFence(r->queue, &s->dkr_fence, r->read_by_cpu != 0);
@@ -559,6 +595,7 @@ static void submit(vkr_renderer *r)
    r->n_submissions++;
    r->serial++;
    r->chunks_taken = 0;
+   r->pieces = 0;
    r->draws.dkr_begun = r->copies.dkr_begun = 0;
    r->copied = r->read_by_cpu = 0;
    r->epoch++;
@@ -821,6 +858,14 @@ static int store_make(vkr_renderer *r, dkr_store *s, int fmt, unsigned w, unsign
    return 1;
 }
 
+/* what is recorded handed over where one more barrier or two could be too
+ * many for a list's memory */
+static void pieces_room(vkr_renderer *r)
+{
+   if (r->pieces >= DKR_PIECES_ONE)
+      submit(r);
+}
+
 /* cleared ahead of the draws, as one drawn into must be before it is */
 static void store_clear(vkr_renderer *r, const dkr_store *s)
 {
@@ -832,6 +877,12 @@ static void store_clear(vkr_renderer *r, const dkr_store *s)
    if (!depth && !color_attachable(s->dkr_fmt) && s->dkr_fmt != VKR_FMT_R32F)
       return;
    cmd = copies(r);
+   if (r->uploaded)
+   {
+      /* into this very image, perhaps, before it was let go of */
+      full_barrier(r, cmd, 0);
+      r->uploaded = 0;
+   }
    view_of(&v, s);
    views[0] = &v;
    dkCmdBufBindRenderTargets(cmd, views, depth ? 0 : 1, depth ? &v : NULL);
@@ -989,6 +1040,7 @@ static void upload(vkr_renderer *r, dkr_store *s, unsigned level, unsigned x, un
    DkImageRect to;
    if (!w || !h)
       return;
+   pieces_room(r); /* (before room in the ring is taken for this one) */
    if (src >= r->ring_cpu && src < r->ring_cpu + r->ring_bytes)
       from.addr = r->ring_gpu + (uint64_t)(src - r->ring_cpu);
    else
@@ -1019,7 +1071,7 @@ static void upload(vkr_renderer *r, dkr_store *s, unsigned level, unsigned x, un
       if (s->dkr_full_epoch == r->full_epoch)
       {
          /* a draw reads what was there */
-         dkCmdBufBarrier(cmd, DkBarrier_Full, 0);
+         full_barrier(r, cmd, 0);
          r->full_epoch++;
          r->epoch++;
       }
@@ -1031,9 +1083,10 @@ static void upload(vkr_renderer *r, dkr_store *s, unsigned level, unsigned x, un
       if (r->cleared)
       {
          /* of this very image, perhaps */
-         dkCmdBufBarrier(cmd, DkBarrier_Full, 0);
+         full_barrier(r, cmd, 0);
          r->cleared = 0;
       }
+      r->uploaded = 1;
    }
    view_of(&v, s);
    v.mipLevelOffset = (uint8_t)level;
@@ -1321,7 +1374,7 @@ static void copies_wait(vkr_renderer *r, DkCmdBuf cmd)
 {
    if (!r->copied)
       return;
-   dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
+   full_barrier(r, cmd, DkInvalidateFlags_Image);
    r->copied = 0;
    r->epoch++;
    r->full_epoch++;
@@ -1421,6 +1474,19 @@ static const uint8_t dkr_blend_factors[11] = {
    DkBlendFactor_Src1Color, DkBlendFactor_InvSrc1Color, DkBlendFactor_Src1Alpha, DkBlendFactor_InvSrc1Alpha
 };
 
+/* deko3d (0.5.0 and before) gives the GPU the colour's destination factor
+ * for the alpha as well (dkCmdBufBindBlendStates, gpu_3d_state.cpp). Where
+ * they differ the register is written again: the 3D engine's
+ * IndependentBlend[0].FuncAlphaDst. A deko3d that has it right is given what
+ * it wrote already. */
+static void fix_alpha_factor(DkCmdBuf cmd, unsigned factor)
+{
+   uint32_t words[2];
+   words[0] = (1u << 29) | (1u << 16) | 0x786u;
+   words[1] = (factor & 0x1fu) | ((factor & 0x20u) ? 0xc000u : 0u);
+   dkCmdBufReplayCmds(cmd, words, 2);
+}
+
 static void set_blend(vkr_renderer *r, DkCmdBuf cmd, int on, int rgb, int alpha)
 {
    uint32_t key = on ? 1u | (uint32_t)r->blend_src << 1 | (uint32_t)r->blend_dst << 5 | (uint32_t)r->blend_src_a << 9
@@ -1443,6 +1509,8 @@ static void set_blend(vkr_renderer *r, DkCmdBuf cmd, int on, int rgb, int alpha)
                (DkBlendFactor)dkr_blend_factors[r->blend_dst], (DkBlendFactor)dkr_blend_factors[r->blend_src_a],
                (DkBlendFactor)dkr_blend_factors[r->blend_dst_a]);
          dkCmdBufBindBlendStates(cmd, 0, &b, 1);
+         if (r->blend_dst_a != r->blend_dst)
+            fix_alpha_factor(cmd, dkr_blend_factors[r->blend_dst_a]);
       }
       r->set_blend = key;
    }
@@ -1462,9 +1530,9 @@ static void set_blend(vkr_renderer *r, DkCmdBuf cmd, int on, int rgb, int alpha)
 }
 
 /* @cull: VKR_CULL_*, of faces whose front is counter-clockwise as Vulkan
- * sees them: with the first row at the top. An offscreen target has GL's
- * bottom row first there too, which turns them round; the window, which
- * Vulkan has the right way up, has it here alone. */
+ * sees them: with the first row at the top, which is how deko3d does. An
+ * offscreen target has the same rows as there; the window, which Vulkan has
+ * the right way up, has the bottom one first here, which turns them round. */
 static void set_raster(vkr_renderer *r, DkCmdBuf cmd, int cull, int clamp, float units, float factor)
 {
    static const uint8_t faces[4] = { DkFace_None, DkFace_Front, DkFace_Back, DkFace_FrontAndBack };
@@ -1475,7 +1543,7 @@ static void set_raster(vkr_renderer *r, DkCmdBuf cmd, int cull, int clamp, float
       DkRasterizerState s;
       dkRasterizerStateDefaults(&s);
       s.cullMode  = (DkFace)faces[cull & 3];
-      s.frontFace = window ? DkFrontFace_CCW : DkFrontFace_CW;
+      s.frontFace = window ? DkFrontFace_CW : DkFrontFace_CCW;
       s.depthClampEnable = clamp ? 1 : 0;
       s.depthBiasEnableMask = bias ? DkPolygonFlag_Fill : 0;
       dkCmdBufBindRasterizerState(cmd, &s);
@@ -1805,6 +1873,7 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
       return 0;
    if (r->chunks_taken >= DKR_CMD_CHUNKS_ONE)
       submit(r);
+   pieces_room(r);
 
    if (p->is_special)
    {
@@ -2436,8 +2505,9 @@ void vkr_readback_tex(vkr_renderer *r, vkr_readback *rb, unsigned tex, int x, in
    if ((uint64_t)w * hgt * bpp > rb->dkr_bytes)
       return;
    frame_begin(r);
+   pieces_room(r);
    cmd = draws(r);
-   dkCmdBufBarrier(cmd, DkBarrier_Full, 0);
+   full_barrier(r, cmd, 0);
    r->epoch++;
    r->full_epoch++;
    view_of(&v, s);

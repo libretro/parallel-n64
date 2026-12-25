@@ -26,6 +26,8 @@
 #define SW_LAG 2
 
 static unsigned sw_complaints;
+static unsigned sw_most_pieces;     /* a command buffer had */
+static int sw_list_copied;          /* the list finished last ends with copies not waited for */
 
 static void sw_complain(const char *what, unsigned long a, unsigned long b)
 {
@@ -287,7 +289,7 @@ enum
    SW_END = 0, SW_JUMP, SW_BARRIER, SW_SHADERS, SW_UNIFORMS, SW_TEXTURES, SW_IMAGES, SW_IMAGE_SET, SW_SAMPLER_SET,
    SW_TARGETS, SW_RASTER, SW_COLOR, SW_COLOR_WRITE, SW_BLEND, SW_DEPTH, SW_ATTRIBS, SW_VTX_STATE, SW_VTX, SW_IDX,
    SW_VIEWPORT, SW_SCISSOR, SW_BIAS, SW_LINE_WIDTH, SW_BLEND_CONST, SW_RESTART, SW_PUSH, SW_CLEAR_COLOR, SW_CLEAR_DEPTH,
-   SW_DRAW, SW_TO_IMAGE, SW_TO_BUFFER
+   SW_DRAW, SW_TO_IMAGE, SW_TO_BUFFER, SW_SWIZZLE, SW_REPLAY
 };
 
 typedef struct sw_cmd { uint32_t op, bytes; } sw_cmd;
@@ -298,6 +300,8 @@ struct tag_DkCmdBuf
    uint8_t *at, *end;
    sw_cmd  *first;
    int      begun;
+   unsigned pieces;    /* of deko3d's own memory, since the clear */
+   int      copied;    /* since a full barrier */
 };
 
 DkCmdBuf dkCmdBufCreate(DkCmdBufMaker const *m)
@@ -309,7 +313,7 @@ DkCmdBuf dkCmdBufCreate(DkCmdBufMaker const *m)
 
 void dkCmdBufDestroy(DkCmdBuf c) { free(c); }
 
-void dkCmdBufClear(DkCmdBuf c) { c->first = NULL; c->begun = 0; }
+void dkCmdBufClear(DkCmdBuf c) { c->first = NULL; c->begun = 0; c->pieces = 0; }
 
 void dkCmdBufAddMemory(DkCmdBuf c, DkMemBlock b, uint32_t offset, uint32_t size)
 {
@@ -321,6 +325,7 @@ void dkCmdBufAddMemory(DkCmdBuf c, DkMemBlock b, uint32_t offset, uint32_t size)
       sw_cmd *j = (sw_cmd*)c->at;
       uint8_t *to = b->mem + offset;
       j->op = SW_JUMP;
+      c->pieces++;
       j->bytes = sizeof(*j) + sizeof(to);
       memcpy(j + 1, &to, sizeof(to));
    }
@@ -361,6 +366,14 @@ DkCmdList dkCmdBufFinishList(DkCmdBuf c)
    if (!c->begun)
       return 0;
    ((sw_cmd*)c->at)->op = SW_END;
+   /* 16 bytes each, and the list's first and last */
+   c->pieces += 3;
+   if (c->pieces > sw_most_pieces)
+      sw_most_pieces = c->pieces;
+   if (c->pieces > 62)
+      sw_complain("a command buffer past the kilobyte whose memory dkCmdBufClear keeps", c->pieces, 0);
+   sw_list_copied = c->copied;
+   c->copied = 0;
    f = c->first;
    c->at += 8;
    c->first = NULL;
@@ -374,6 +387,11 @@ typedef struct sw_barrier { uint32_t mode, flags; } sw_barrier;
 void dkCmdBufBarrier(DkCmdBuf c, DkBarrier mode, uint32_t flags)
 {
    SW_REC(sw_barrier, SW_BARRIER, q);
+   if (mode == DkBarrier_Full)
+   {
+      c->copied  = 0;
+      c->pieces += 2;
+   }
    q->mode  = mode;
    q->flags = flags;
 }
@@ -486,6 +504,24 @@ void dkCmdBufBindBlendStates(DkCmdBuf c, uint32_t first, DkBlendState const s[],
    if (first || n != 1)
       sw_complain("blending of a target there is none of here", first, n);
    *q = s[0];
+   /* deko3d 0.5.0's fault: the alpha gets the colour's */
+   q->dstAlphaBlendFactor = s[0].dstColorBlendFactor;
+}
+/* Only what puts that right: the alpha's destination factor, target 0 */
+void dkCmdBufReplayCmds(DkCmdBuf c, const uint32_t *words, uint32_t n)
+{
+   SW_REC(uint32_t, SW_REPLAY, q);
+   if (n != 2 || words[0] != 0x20010786u)
+      sw_complain("commands replayed there are none of here", words[0], n);
+   *q = (words[1] & 0x1fu) | ((words[1] & 0xc000u) ? 0x20u : 0u);
+}
+void dkCmdBufSetViewportSwizzles(DkCmdBuf c, uint32_t first, DkViewportSwizzle const s[], uint32_t n)
+{
+   SW_REC(uint32_t, SW_SWIZZLE, q);
+   if (first || n != 1 || s[0].x != DkSwizzle_PositiveX || s[0].z != DkSwizzle_PositiveZ
+         || s[0].w != DkSwizzle_PositiveW)
+      sw_complain("a viewport swizzle there is none of here", first, n);
+   *q = s[0].y;
 }
 
 typedef struct sw_attribs { uint32_t n; DkVtxAttribState a[32]; } sw_attribs;
@@ -617,6 +653,7 @@ static void sw_copy_record(DkCmdBuf c, unsigned op, DkCopyBuf const *buf, DkImag
    if (!rect->width || !rect->height || rect->depth != 1 || rect->x + rect->width > sw_dim(q->image.w, q->level)
          || rect->y + rect->height > sw_dim(q->image.h, q->level))
       sw_complain("a rectangle out of its image", rect->width, rect->height);
+   c->copied = 1;
 }
 void dkCmdBufCopyBufferToImage(DkCmdBuf c, DkCopyBuf const *src, DkImageView const *v, DkImageRect const *rect, uint32_t flags)
 {
@@ -1210,13 +1247,15 @@ static float sw_inside(const sw_vertex *v, unsigned plane)
    return v->pos[3] - v->pos[2];
 }
 
+static int sw_turned;               /* the viewport swizzle turns y over */
+
 static void sw_to_corner(const sw_vertex *v, sw_corner *c)
 {
    float w = 1.0f / v->pos[3];
    unsigned k;
    double x = (double)v->pos[0] * w * gpu.vp.width * 0.5 + gpu.vp.x + gpu.vp.width * 0.5;
-   /* RetroArch's device: lower left origin, y up, so rows go as y does */
-   double y = (double)v->pos[1] * w * gpu.vp.height * 0.5 + gpu.vp.y + gpu.vp.height * 0.5;
+   /* RetroArch's device: upper left origin, y up, so rows go against y */
+   double y = (double)v->pos[1] * w * gpu.vp.height * (sw_turned ? 0.5 : -0.5) + gpu.vp.y + gpu.vp.height * 0.5;
    c->x = floor(x * 256.0 + 0.5) / 256.0;
    c->y = floor(y * 256.0 + 0.5) / 256.0;
    c->z = v->pos[2] * w * (gpu.vp.far - gpu.vp.near) + gpu.vp.near;
@@ -1261,9 +1300,9 @@ static void sw_polygon(const sw_pixel_state *ps, const sw_vertex *tri, int is_li
    area = 0.0;
    for (k = 0; k < n; k++)
       area += c[k].x * c[(k + 1) % n].y - c[(k + 1) % n].x * c[k].y;
-   /* Counter-clockwise as seen with the origin where the device has it: a
-    * lower left one, the first row at the bottom */
-   front = area > 0.0;
+   /* Counter-clockwise as seen with the origin where the device has it: an
+    * upper left one, the first row at the top */
+   front = area < 0.0;
    if (gpu.raster.frontFace == DkFrontFace_CW)
       front = !front;
    if (!is_line && ((unsigned)gpu.raster.cullMode & (front ? 1u : 2u)))
@@ -1572,6 +1611,8 @@ static void sw_execute(const sw_cmd *c)
          case SW_VTX: gpu.vtx = *(const DkBufExtents*)q; break;
          case SW_IDX: gpu.idx = *(const sw_index*)q; break;
          case SW_VIEWPORT: gpu.vp = *(const DkViewport*)q; break;
+         case SW_SWIZZLE: sw_turned = *(const uint32_t*)q == DkSwizzle_NegativeY; break;
+         case SW_REPLAY: gpu.blend.dstAlphaBlendFactor = (DkBlendFactor)*(const uint32_t*)q; break;
          case SW_SCISSOR: gpu.sc = *(const DkScissor*)q; break;
          case SW_BIAS: memcpy(gpu.bias, q, sizeof(gpu.bias)); break;
          case SW_LINE_WIDTH: memcpy(&gpu.line_width, q, 4); break;
@@ -1658,6 +1699,9 @@ void dkQueueSignalFence(DkQueue q, DkFence *f, bool flush)
 {
    sw_fence *s = (sw_fence*)f;
    (void)flush;
+   /* the fence is the 3D engine's, which does not wait for the copy engine */
+   if (sw_list_copied)
+      sw_complain("a fence behind copies with no full barrier between", q->flushes, 0);
    memset(f, 0, sizeof(*f));
    s->queue = q;
    s->flush = q->flushes + 1;
@@ -1681,6 +1725,7 @@ void dkQueueDestroy(DkQueue q)
 {
    if (q->n)
       sw_complain("a queue destroyed with work in it", q->n, 0);
+   fprintf(stderr, "[deko3d] at most %u control entries in a command buffer\n", sw_most_pieces);
    if (sw_queue == q)
       sw_queue = NULL;
    free(q);

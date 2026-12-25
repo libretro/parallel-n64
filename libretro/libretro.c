@@ -2173,7 +2173,7 @@ static bool retro_init_vkr_d3d9(void)
 static bool retro_init_gliden64_vulkan(void)
 {
    gliden64_deko3d_set_interface(NULL);
-   if (frontend_video_context() != RETRO_HW_CONTEXT_DEKO3D)
+   if (!gliden64_deko3d_have_library() || frontend_video_context() != RETRO_HW_CONTEXT_DEKO3D)
       return false;
    hw_render.context_type       = RETRO_HW_CONTEXT_DEKO3D;
    hw_render.version_major      = 1;

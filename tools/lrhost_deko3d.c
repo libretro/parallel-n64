@@ -302,9 +302,9 @@ int main(int argc, char **argv)
    if (getenv("LRHOST_RESET_AT")) reset_at = atol(getenv("LRHOST_RESET_AT"));
    mkdir(system_dir, 0777);
 
-   /* as RetroArch's: depth 0 to 1, rows from the bottom */
+   /* as RetroArch's: depth 0 to 1, rows from the top */
    dkDeviceMakerDefaults(&dm);
-   dm.flags = DkDeviceFlags_DepthZeroToOne | DkDeviceFlags_OriginLowerLeft;
+   dm.flags = DkDeviceFlags_DepthZeroToOne | DkDeviceFlags_OriginUpperLeft;
    dev = dkDeviceCreate(&dm);
 
    h = dlopen(argv[1], RTLD_NOW);

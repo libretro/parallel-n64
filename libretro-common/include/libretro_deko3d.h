@@ -28,7 +28,13 @@
 #define LIBRETRO_DEKO3D_H__
 
 #include "libretro.h"
+
+/* The Switch 2's drako3d keeps deko3d's API and names */
+#ifdef __SWITCH2__
+#include <drako3d.h>
+#else
 #include <deko3d.h>
+#endif
 
 #define RETRO_HW_RENDER_INTERFACE_DEKO3D_VERSION 1
 
@@ -64,7 +70,9 @@ struct retro_deko3d_image
  * the frontend's queue before the image is read. It must already have
  * been signalled by a processed dkQueueSubmitCommands() or
  * dkQueueSignalFence() on the core's queue: a fence still only recorded
- * in an unsubmitted command list is empty, and is not waited. */
+ * in an unsubmitted command list is empty, and is not waited. The core
+ * has to dkQueueFlush() its queue as well before the call: until then
+ * the work the fence is for may not have been handed to the GPU. */
 typedef void (*retro_deko3d_set_image_t)(void *handle,
       const struct retro_deko3d_image *image,
       const DkFence *acquire_fence);
@@ -72,7 +80,8 @@ typedef void (*retro_deko3d_set_image_t)(void *handle,
 /* Bit N of get_sync_index_mask() set means N is a valid index. The
  * frontend has waited the current index before retro_run, so a core
  * keeping per-index resources may write that index's resources without
- * waiting. */
+ * waiting. It need not move on with a frame that repeats the last
+ * image. */
 typedef uint32_t (*retro_deko3d_get_sync_index_t)(void *handle);
 typedef uint32_t (*retro_deko3d_get_sync_index_mask_t)(void *handle);
 
@@ -82,7 +91,9 @@ typedef void (*retro_deko3d_wait_sync_index_t)(void *handle);
 
 /* Query with GET_HW_RENDER_INTERFACE from context_reset after requesting
  * RETRO_HW_CONTEXT_DEKO3D. Valid until context_destroy. The core
- * creates its own DkQueue(s) on `device`; the frontend's queue is not
+ * creates its own DkQueue(s) on `device`, whose origin is upper left, on
+ * the Switch as on the Switch 2: what is rendered y-up has its top row
+ * first (bottom_left_origin false). The frontend's queue is not
  * shared. All calls are made from the thread that calls retro_run. */
 struct retro_hw_render_interface_deko3d
 {
