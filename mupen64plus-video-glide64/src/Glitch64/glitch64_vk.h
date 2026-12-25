@@ -26,12 +26,17 @@ extern int glitch64_vulkan;
 extern int glitch64_shared_shader;
 
 #ifdef HAVE_GLIDEN64
-#define GLITCH64_VK(call) do { if (glitch64_vulkan) { call; return; } } while (0)
-#define GLITCH64_VK_RETURN(call) do { if (glitch64_vulkan) return call; } while (0)
+/* (nothing is drawn, and nothing read, where the frontend's device was
+ * refused: Glide64 runs on without a picture) */
+#define GLITCH64_VK(call) do { if (glitch64_vulkan) { if (glitch64_vk_ready()) call; return; } } while (0)
+#define GLITCH64_VK_RETURN(call) do { if (glitch64_vulkan) return glitch64_vk_ready() ? call : 0; } while (0)
 #else
 #define GLITCH64_VK(call) do { } while (0)
 #define GLITCH64_VK_RETURN(call) do { } while (0)
 #endif
+
+/* whether there is a renderer: vk_grSstWinOpen() made one */
+int glitch64_vk_ready(void);
 
 /* the frame last swapped, to the frontend */
 void glitch64_vk_present(void);

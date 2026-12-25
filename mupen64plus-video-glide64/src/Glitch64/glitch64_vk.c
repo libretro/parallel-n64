@@ -1112,6 +1112,8 @@ void vk_grBufferSwap(void)
    vkr_blit(vk.r, vk.fbo, 0, 0, 0, width, height, 0, 0, width, height, 1, 0, 0);
 }
 
+int glitch64_vk_ready(void) { return vk.r != NULL; }
+
 void glitch64_vk_present(void)
 {
    if (!vk.r)

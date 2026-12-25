@@ -262,7 +262,8 @@ void grLfbWriteRegion(uint32_t dst_x, uint32_t dst_y,
    /* (depth images go through grDepthImageWrite) */
    if (glitch64_vulkan)
    {
-      vk_grLfbWriteRegion(dst_x, dst_y, src_width, src_height, src_stride, src_data);
+      if (glitch64_vk_ready())
+         vk_grLfbWriteRegion(dst_x, dst_y, src_width, src_height, src_stride, src_data);
       return;
    }
    {
