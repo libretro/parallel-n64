@@ -428,10 +428,12 @@ output:   none
 uint32_t update_screen_count = 0;
 
 int retro_return(bool a);
+static void swap_buffers(bool clear);
 
 void glide64UpdateScreen (void)
 {
    bool forced_update = false;
+   const bool frame_due = RDP_FrameDue();
    uint32_t width = (*gfx_info.VI_WIDTH_REG) << 1;
 
    if (*gfx_info.VI_ORIGIN_REG  > width)
@@ -469,6 +471,18 @@ void glide64UpdateScreen (void)
 
    if (settings.swapmode == 0 || forced_update)
       newSwapBuffers ();
+   /* The other modes swap when the next frame's color image is set. A
+    * program that draws into the one image it shows never sets another; its
+    * image stays, as it may draw only what changes. */
+   else if (frame_due && rdp_drew_what_is_shown)
+   {
+      /* the list may have swapped the frame before this one */
+      rdp.updatescreen = 1;
+      swap_buffers(false);
+   }
+
+   if (frame_due)
+      rdp_drew_what_is_shown = false;
 }
 
 uint32_t curframe = 0;
@@ -483,6 +497,11 @@ void glide_set_filtering(unsigned value)
 }
 
 void newSwapBuffers(void)
+{
+   swap_buffers(true);
+}
+
+static void swap_buffers(bool clear)
 {
    if (!rdp.updatescreen)
       return;
@@ -500,7 +519,7 @@ void newSwapBuffers(void)
    {
       grBufferSwap();
 
-      if  (settings.buff_clear || (settings.hacks & hack_PPL && settings.ucode == 6))
+      if  (clear && (settings.buff_clear || (settings.hacks & hack_PPL && settings.ucode == 6)))
       {
          grDepthMask (true);
          grBufferClear (0, 0, 0xFFFF);

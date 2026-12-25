@@ -894,6 +894,8 @@ void gln64gDPSetKeyGB(uint32_t cG, uint32_t sG, uint32_t wG, uint32_t cB, uint32
 void gln64gDPTextureRectangle( float ulx, float uly, float lrx, float lry, int32_t tile, float s, float t, float dsdx, float dtdy )
 {
    struct TexturedRectParams params;
+   /* an RDP list has the command without the top bits */
+   const bool flip = (__RSP.cmd & 0x3f) == (G_TEXRECTFLIP & 0x3f);
    float lrs, lrt;
    float tmp;
 	struct gDPTile *textureTileOrg[2];
@@ -921,7 +923,7 @@ void gln64gDPTextureRectangle( float ulx, float uly, float lrx, float lry, int32
    if (((int)(s) == 512) && (gDP.colorImage.width + gSP.textureTile[0]->uls < 512))
 		s = 0.0f;
 
-   if (__RSP.cmd == G_TEXRECTFLIP)
+   if (flip)
    {
       lrs = s + (lry - uly - 1) * dtdy;
       lrt = t + (lrx - ulx - 1) * dsdx;
@@ -943,7 +945,7 @@ void gln64gDPTextureRectangle( float ulx, float uly, float lrx, float lry, int32
    params.ult  = t;
    params.lrs  = lrs;
    params.lrt  = lrt;
-   params.flip = (__RSP.cmd == G_TEXRECTFLIP);
+   params.flip = flip;
    OGL_DrawTexturedRect(&params);
 
 	gSP.textureTile[0] = textureTileOrg[0];
@@ -1025,7 +1027,7 @@ void gln64gDPNoOp(void)
 #define SSCALE(s, _w) (PERSP_EN? (float)(PERSP(s, _w))/(1 << 10) : (float)(s)/(1<<21))
 #define TSCALE(s, w) (PERSP_EN? (float)(PERSP(s, w))/(1 << 10) : (float)(s)/(1<<21))
 
-void gln64gDPLLETriangle(uint32_t _w1, uint32_t _w2, int _shade, int _texture, int _zbuffer, uint32_t * _pRdpCmd)
+void gln64gDPLLETriangle(uint32_t _w1, uint32_t _w2, int _shade, int _texture, int _zbuffer, const uint32_t *_pRdpCmd)
 {
 	int32_t yl, ym, yh;
 	int32_t xl, xm, xh;
@@ -1038,9 +1040,9 @@ void gln64gDPLLETriangle(uint32_t _w1, uint32_t _w2, int _shade, int _texture, i
 	int drdx = 0, dgdx = 0, dbdx = 0, dadx = 0, dzdx = 0, dsdx = 0, dtdx = 0, dwdx = 0;
 	int drde = 0, dgde = 0, dbde = 0, dade = 0, dzde = 0, dsde = 0, dtde = 0, dwde = 0;
 	int flip = (_w1 & 0x8000000) ? 1 : 0;
-	uint32_t * shade_base = _pRdpCmd + 8;
-	uint32_t * texture_base = _pRdpCmd + 8;
-	uint32_t * zbuffer_base = _pRdpCmd + 8;
+	const uint32_t *shade_base = _pRdpCmd + 8;
+	const uint32_t *texture_base = _pRdpCmd + 8;
+	const uint32_t *zbuffer_base = _pRdpCmd + 8;
 	const uint32_t tile = _SHIFTR(_w1, 16, 3);
 	struct gDPTile *textureTileOrg[2];
 	textureTileOrg[0] = gSP.textureTile[0];
@@ -1309,7 +1311,7 @@ void gln64gDPLLETriangle(uint32_t _w1, uint32_t _w2, int _shade, int _texture, i
 
 static void gln64gDPTriangle(uint32_t _w1, uint32_t _w2, int shade, int texture, int zbuffer)
 {
-	gln64gDPLLETriangle(_w1, _w2, shade, texture, zbuffer, __RDP.cmd_data + __RDP.cmd_cur);
+	gln64gDPLLETriangle(_w1, _w2, shade, texture, zbuffer, __RDP.cmd);
 }
 
 void gln64gDPTriFill(uint32_t w0, uint32_t w1)

@@ -88,6 +88,22 @@ void gln64ShowCFB (void)
 
 void gln64UpdateScreen (void)
 {
+   /* a frame that came as RDP lists, from the RSP or the CPU */
+   if (RDP_FrameDue())
+   {
+      /* the RDP's modes last until a list sets others */
+      const uint32_t other_mode_l = gDP.otherMode.l;
+      const uint32_t texture_lut  = gDP.otherMode.textureLUT;
+
+      OGL.screenUpdate = true;
+      VI_UpdateScreen();
+      gDP.otherMode.l = other_mode_l;
+      gln64gDPSetTextureLUT(texture_lut);
+      OGL.frame_prevdl      = OGL.frame_dl;
+      OGL.mustRenderDlist   = false;
+      return;
+   }
+
    //has there been any display lists since last update ?
    if (OGL.frame_prevdl == OGL.frame_dl)
       return;

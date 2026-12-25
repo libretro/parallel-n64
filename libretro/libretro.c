@@ -1595,13 +1595,28 @@ static void emu_step_initialize(void)
       g_real_stop = 1;
 }
 
+#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
+static bool glsm_enter(void);
+#endif
+
 extern void gliden64RomOpen();
 static void reinit_gfx_plugin(void)
 {
     if (first_context_reset)
     {
+#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
+        /* This runs the machine up to its first VI interrupt. What is drawn
+         * until then goes into the target the frames after it use, to be
+         * shown by the first retro_run: a program may draw once and stop. */
+        const bool bound = (gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64
+              || gfx_plugin == GFX_RICE) && glsm_enter();
+#endif
         first_context_reset = false;
         emu_step_initialize();
+#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
+        if (bound)
+           glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+#endif
         return;
     }
     if (!g_EmulatorRunning)

@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include <boolean.h>
 
 #include "RDP_state.h"
@@ -436,17 +438,143 @@ void gdp_set_color_image(uint32_t w0, uint32_t w1)
    /* g_gdp.fb_address &= 0x00FFFFFF; */
 }
 
+/* the length of each command in words */
+static const uint8_t rdp_command_words[64] =
+{
+   2,  2,  2,  2,  2,  2,  2,  2,  8, 12, 24, 28, 24, 28, 40, 44,
+   2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,
+   2,  2,  2,  2,  4,  4,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,
+   2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2
+};
+
+#define RDP_CMD(word) (((word) >> 24) & 0x3f)
+#define RDP_SYNC_FULL 0x29
+
+static void rdp_run(const RDPCommand *commands, const uint32_t *cmd, unsigned words)
+{
+   __RDP.cmd = cmd;
+   __RSP.cmd = RDP_CMD(cmd[0]);
+   __RSP.w0  = cmd[0];
+   __RSP.w1  = cmd[1];
+   if (words > 2)
+   {
+      __RDP.w2 = cmd[2];
+      __RDP.w3 = cmd[3];
+   }
+   if (__RSP.cmd == RDP_SYNC_FULL)
+      __RDP.frame_synced = __RDP.frame_syncs = true;
+   commands[__RSP.cmd](cmd[0], cmd[1]);
+}
+
+/* Runs @words of a list where they are. Only a command that is not whole is
+ * copied, to be completed by what comes next. */
+static void rdp_run_words(const RDPCommand *commands, const uint32_t *list, uint32_t words)
+{
+   if (__RDP.cmd_ptr)
+   {
+      const uint32_t need = rdp_command_words[RDP_CMD(__RDP.cmd_data[0])];
+      const uint32_t left = need - __RDP.cmd_ptr;
+      const uint32_t take = words < left ? words : left;
+
+      memcpy(__RDP.cmd_data + __RDP.cmd_ptr, list, take * sizeof(*list));
+      __RDP.cmd_ptr += take;
+      if (take < left)
+         return;
+      __RDP.cmd_ptr = 0;
+      rdp_run(commands, __RDP.cmd_data, need);
+      list         += take;
+      words        -= take;
+   }
+
+   while (words)
+   {
+      const uint32_t need = rdp_command_words[RDP_CMD(list[0])];
+
+      if (words < need)
+      {
+         memcpy(__RDP.cmd_data, list, words * sizeof(*list));
+         __RDP.cmd_ptr = words;
+         return;
+      }
+      rdp_run(commands, list, need);
+      list  += need;
+      words -= need;
+   }
+}
+
+void RDP_ResetList(void)
+{
+   __RDP.w2           = 0;
+   __RDP.w3           = 0;
+   __RDP.cmd_ptr      = 0;
+   __RDP.cmd          = __RDP.cmd_data;
+   __RDP.frame_synced = false;
+   __RDP.frame_drawn  = false;
+   __RDP.frame_fed    = false;
+   __RDP.frame_syncs  = false;
+}
+
+bool RDP_ProcessList(const RDPCommand *commands)
+{
+   const uint32_t end     = *(uint32_t*)gfx_info.DPC_END_REG;
+   uint32_t current       = *(uint32_t*)gfx_info.DPC_CURRENT_REG;
+   const bool xbus        = (*(uint32_t*)gfx_info.DPC_STATUS_REG & 0x1) != 0;
+   const uint8_t *memory  = xbus ? (const uint8_t*)gfx_info.DMEM : (const uint8_t*)gfx_info.RDRAM;
+   /* The DP's address registers are 24-bit: a list given as a KSEG
+    * address (as homebrew does) reads RDRAM, as it does on hardware. */
+   const uint32_t size    = xbus ? 0x1000 : 0x800000;
+
+   /* An END at or below CURRENT, as when the pointers are reset, is no list. */
+   if (end <= current)
+      return false;
+
+   __RDP.frame_drawn = true;
+   __RDP.frame_fed   = true;
+   __RSP.bLLE        = true;
+
+   /* a list that runs over the end of the memory goes on at its start */
+   while (current < end)
+   {
+      const uint32_t offset = current & (size - 4);
+      const uint32_t length = end - current;
+      const uint32_t bytes  = length < size - offset ? length : size - offset;
+
+      rdp_run_words(commands, (const uint32_t*)(memory + offset), bytes >> 2);
+      current += bytes;
+   }
+
+   __RSP.bLLE = false;
+   *(uint32_t*)gfx_info.DPC_CURRENT_REG = end;
+   return true;
+}
+
+bool RDP_FrameDue(void)
+{
+   const bool due = __RDP.frame_synced
+      || (__RDP.frame_drawn && !(__RDP.frame_fed && __RDP.frame_syncs));
+
+   __RDP.frame_fed = false;
+   if (due)
+   {
+      __RDP.frame_synced = false;
+      __RDP.frame_drawn  = false;
+   }
+   return due;
+}
+
 bool RDP_Half1(uint32_t _c)
 {
    uint32_t cmd = _SHIFTR( _c, 24, 8 );
    if (cmd >= G_TRI_FILL && cmd <= G_TRI_SHADE_TXTR_ZBUFF) /* Triangle command */
    {
-      __RDP.cmd_ptr = 0;
-      __RDP.cmd_cur = 0;
+      unsigned words = 0;
 
       do
       {
-         __RDP.cmd_data[__RDP.cmd_ptr++] = __RSP.w1;
+         /* no triangle is this long */
+         if (words == RDP_CMD_WORDS - 1)
+            return false;
+         __RDP.cmd_data[words++] = __RSP.w1;
          RSP_CheckDLCounter();
 
          /* Load the next command and its input */
@@ -457,10 +585,12 @@ bool RDP_Half1(uint32_t _c)
          __RSP.PC[__RSP.PCi] += 8;
       }while ((__RSP.w0 >> 24) != 0xb3);
 
-      __RDP.cmd_data[__RDP.cmd_ptr++] = __RSP.w1;
-      __RSP.cmd                       = (__RDP.cmd_data[__RDP.cmd_cur] >> 24) & 0x3f;
-      __RSP.w0                        = __RDP.cmd_data[__RDP.cmd_cur+0];
-      __RSP.w1                        = __RDP.cmd_data[__RDP.cmd_cur+1];
+      __RDP.cmd_data[words] = __RSP.w1;
+      __RDP.cmd_ptr         = 0;
+      __RDP.cmd             = __RDP.cmd_data;
+      __RSP.cmd             = RDP_CMD(__RDP.cmd_data[0]);
+      __RSP.w0              = __RDP.cmd_data[0];
+      __RSP.w1              = __RDP.cmd_data[1];
 
       return true;
    }

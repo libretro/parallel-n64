@@ -64,9 +64,6 @@ extern uint32_t gfx_plugin_accuracy;
 
 #define MAX_TMU     2
 
-#define MAXCMD 0x100000
-#define MAXCMD_MASK (MAXCMD - 1)
-
 // Supported flags
 #define SUP_TEXMIRROR 0x00000001
 
@@ -510,6 +507,7 @@ static INLINE uint32_t vi_integer_sqrt(uint32_t a)
 }
 
 extern int SwapOK;
+extern bool rdp_drew_what_is_shown;
 
 // ** utility functions
 void load_palette (uint32_t addr, uint16_t start, uint16_t count);

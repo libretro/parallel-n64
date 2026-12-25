@@ -14,7 +14,8 @@ extern GFX_INFO gfx_info;
 extern "C" {
 #endif
 
-#define MAXCMD 0x100000
+/* the longest command, a shaded, textured and Z-buffered triangle, in words */
+#define RDP_CMD_WORDS 44
 
 #ifndef DP_INTERRUPT
 #define DP_INTERRUPT    0x20
@@ -26,9 +27,19 @@ typedef struct
 	uint32_t w2;
    uint32_t w3;
 
-	uint32_t cmd_ptr;
-	uint32_t cmd_cur;
-	uint32_t cmd_data[MAXCMD + 32];
+   /* The command being run, whole, wherever it is: in RDRAM or DMEM for one
+    * of a list that is read in place, or in cmd_data. */
+   const uint32_t *cmd;
+
+   /* the words of a command the last list ended in the middle of */
+   uint32_t cmd_ptr;
+   uint32_t cmd_data[RDP_CMD_WORDS];
+
+   /* what the lists have drawn since the last frame was taken */
+   bool frame_synced;   /* up to a sync full */
+   bool frame_drawn;    /* anything */
+   bool frame_fed;      /* a list came since the last VI interrupt */
+   bool frame_syncs;    /* there has been a sync full since the reset */
 } RDPInfo;
 
 extern RDPInfo __RDP;
@@ -370,16 +381,21 @@ void gdp_set_mask_image(uint32_t w0, uint32_t w1);
 
 void gdp_set_color_image(uint32_t w0, uint32_t w1);
 
-static INLINE uint32_t rdp_read_data(uint32_t address)
-{
-   if ((*(uint32_t*)gfx_info.DPC_STATUS_REG) & 0x1) /* XBUS_DMEM_DMA enabled */
-      return ((uint32_t*)gfx_info.DMEM)[(address & 0xfff) >> 2];
-   /* The DP's address registers are 24-bit: a list given as a KSEG
-    * address (as homebrew does) reads RDRAM, as it does on hardware. */
-   return ((uint32_t*)gfx_info.RDRAM)[(address & 0x007FFFFC) >> 2];
-}
-
 bool RDP_Half1(uint32_t _c);
+
+typedef void (*RDPCommand)(uint32_t w0, uint32_t w1);
+
+/* forgets a command that was not whole and what was drawn */
+void RDP_ResetList(void);
+
+/* Runs the list from CURRENT to END through @commands, one for each of the
+ * 64, and moves CURRENT there. False if there is none. */
+bool RDP_ProcessList(const RDPCommand *commands);
+
+/* At a VI interrupt: is there a frame from the lists to show? There is after
+ * a sync full, or once lists have stopped coming without one; whatever has
+ * been drawn is one for a program that never sends it. */
+bool RDP_FrameDue(void);
 
 extern struct gdp_global g_gdp;
 

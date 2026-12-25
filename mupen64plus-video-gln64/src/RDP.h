@@ -5,10 +5,6 @@
 
 #include "../../Graphics/RDP/RDP_state.h"
 
-#ifndef maxCMDMask
-#define maxCMDMask (MAXCMD - 1)
-#endif
-
 #ifdef __cplusplus
 extern "C" {
 #endif

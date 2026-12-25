@@ -11,6 +11,8 @@
 #include "Common.h"
 #include "gSP.h"
 #include "RDP.h"
+#include "VI.h"
+#include "OpenGL.h"
 
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/RDP/RDP_state.h"
@@ -519,8 +521,7 @@ void RDP_Init(void)
    GBI.cmd[G_TEXRECTFLIP]      = RDP_TexRectFlip;
    GBI.cmd[G_TEXRECT]          = RDP_TexRect;
 
-   __RDP.w2 = __RDP.w3 = 0;
-   __RDP.cmd_ptr = __RDP.cmd_cur = 0;
+   RDP_ResetList();
 }
 
 static
@@ -547,75 +548,6 @@ GBIFunc LLEcmd[64] = {
 	RDP_SetCombine,		RDP_SetTImg,		RDP_SetZImg,		RDP_SetCImg
 };
 
-static
-const uint32_t CmdLength[64] =
-{
-	8,                      // 0x00, No Op
-	8,                      // 0x01, ???
-	8,                      // 0x02, ???
-	8,                      // 0x03, ???
-	8,                      // 0x04, ???
-	8,                      // 0x05, ???
-	8,                      // 0x06, ???
-	8,                      // 0x07, ???
-	32,                     // 0x08, Non-Shaded Triangle
-	32+16,          // 0x09, Non-Shaded, Z-Buffered Triangle
-	32+64,          // 0x0a, Textured Triangle
-	32+64+16,       // 0x0b, Textured, Z-Buffered Triangle
-	32+64,          // 0x0c, Shaded Triangle
-	32+64+16,       // 0x0d, Shaded, Z-Buffered Triangle
-	32+64+64,       // 0x0e, Shaded+Textured Triangle
-	32+64+64+16,// 0x0f, Shaded+Textured, Z-Buffered Triangle
-	8,                      // 0x10, ???
-	8,                      // 0x11, ???
-	8,                      // 0x12, ???
-	8,                      // 0x13, ???
-	8,                      // 0x14, ???
-	8,                      // 0x15, ???
-	8,                      // 0x16, ???
-	8,                      // 0x17, ???
-	8,                      // 0x18, ???
-	8,                      // 0x19, ???
-	8,                      // 0x1a, ???
-	8,                      // 0x1b, ???
-	8,                      // 0x1c, ???
-	8,                      // 0x1d, ???
-	8,                      // 0x1e, ???
-	8,                      // 0x1f, ???
-	8,                      // 0x20, ???
-	8,                      // 0x21, ???
-	8,                      // 0x22, ???
-	8,                      // 0x23, ???
-	16,                     // 0x24, Texture_Rectangle
-	16,                     // 0x25, Texture_Rectangle_Flip
-	8,                      // 0x26, Sync_Load
-	8,                      // 0x27, Sync_Pipe
-	8,                      // 0x28, Sync_Tile
-	8,                      // 0x29, Sync_Full
-	8,                      // 0x2a, Set_Key_GB
-	8,                      // 0x2b, Set_Key_R
-	8,                      // 0x2c, Set_Convert
-	8,                      // 0x2d, Set_Scissor
-	8,                      // 0x2e, Set_Prim_Depth
-	8,                      // 0x2f, Set_Other_Modes
-	8,                      // 0x30, Load_TLUT
-	8,                      // 0x31, ???
-	8,                      // 0x32, Set_Tile_Size
-	8,                      // 0x33, Load_Block
-	8,                      // 0x34, Load_Tile
-	8,                      // 0x35, Set_Tile
-	8,                      // 0x36, Fill_Rectangle
-	8,                      // 0x37, Set_Fill_Color
-	8,                      // 0x38, Set_Fog_Color
-	8,                      // 0x39, Set_Blend_Color
-	8,                      // 0x3a, Set_Prim_Color
-	8,                      // 0x3b, Set_Env_Color
-	8,                      // 0x3c, Set_Combine
-	8,                      // 0x3d, Set_Texture_Image
-	8,                      // 0x3e, Set_Mask_Image
-	8                       // 0x3f, Set_Color_Image
-};
-
 void RDP_Half_1( uint32_t _c )
 {
    if (RDP_Half1(_c))
@@ -624,57 +556,9 @@ void RDP_Half_1( uint32_t _c )
 
 void gln64ProcessRDPList(void)
 {
-   uint32_t i;
-   bool set_zero = true;
-   const uint32_t dp_current = *gfx_info.DPC_CURRENT_REG;
-   const uint32_t dp_end     = *gfx_info.DPC_END_REG;
-   const uint32_t length     = dp_end - dp_current;
+   VI_UpdateSize();
+   OGL_UpdateScale();
 
-   if (dp_end <= dp_current)
-      return;
-
-   __RSP.bLLE = true;
-
-   /* load command data */
-   for (i = 0; i < length; i += 4)
-   {
-      __RDP.cmd_data[__RDP.cmd_ptr] = rdp_read_data(dp_current + i);
-      __RDP.cmd_ptr = (__RDP.cmd_ptr + 1) & maxCMDMask;
-   }
-
-   while (__RDP.cmd_cur != __RDP.cmd_ptr)
-   {
-      uint32_t w0, w1;
-      uint32_t cmd = (__RDP.cmd_data[__RDP.cmd_cur] >> 24) & 0x3f;
-
-      if ((((__RDP.cmd_ptr - __RDP.cmd_cur)&maxCMDMask) * 4) < CmdLength[cmd])
-      {
-         set_zero = false;
-         break;
-      }
-
-      if (__RDP.cmd_cur + CmdLength[cmd] / 4 > MAXCMD)
-         memcpy(__RDP.cmd_data + MAXCMD, __RDP.cmd_data, CmdLength[cmd] - (MAXCMD - __RDP.cmd_cur) * 4);
-
-      // execute the command
-      w0 = __RDP.cmd_data[__RDP.cmd_cur+0];
-      w1 = __RDP.cmd_data[__RDP.cmd_cur+1];
-      __RDP.w2 = __RDP.cmd_data[__RDP.cmd_cur+2];
-      __RDP.w3 = __RDP.cmd_data[__RDP.cmd_cur + 3];
-      __RSP.cmd = cmd;
-      LLEcmd[cmd](w0, w1);
-
-      __RDP.cmd_cur = (__RDP.cmd_cur + CmdLength[cmd] / 4) & maxCMDMask;
-   }
-
-   if (set_zero)
-   {
-      __RDP.cmd_ptr = 0;
-      __RDP.cmd_cur = 0;
-   }
-
-   __RSP.bLLE = false;
-   gSP.changed |= CHANGED_COLORBUFFER;
-
-   *gfx_info.DPC_CURRENT_REG = dp_end;
+   if (RDP_ProcessList(LLEcmd))
+      gSP.changed |= CHANGED_COLORBUFFER;
 }

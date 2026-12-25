@@ -59,7 +59,7 @@ float set_sprite_combine_mode(void)
 #define PERSP_EN  ((gDP.otherMode.texturePersp))
 #define CSCALE(c) ((uint8_t)((c) > (double)0xffc000 ? 255 : ((c) < 0.0 ? 0 : (int)((c) / 65536.0))))
 
-static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int texture, int zbuffer, uint32_t *rdp_cmd)
+static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int texture, int zbuffer, const uint32_t *rdp_cmd)
 {
    int j;
    int xleft, xright, xleft_inc, xright_inc;
@@ -85,9 +85,9 @@ static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int textu
    int drdx = 0, dgdx = 0, dbdx = 0, dadx = 0, dzdx = 0, dsdx = 0, dtdx = 0, dwdx = 0;
    int drde = 0, dgde = 0, dbde = 0, dade = 0, dzde = 0, dsde = 0, dtde = 0, dwde = 0;
    int flip = (w0 & 0x800000) ? 1 : 0;
-   uint32_t * shade_base = rdp_cmd + 8;
-   uint32_t * texture_base = rdp_cmd + 8;
-   uint32_t * zbuffer_base = rdp_cmd + 8;
+   const uint32_t *shade_base = rdp_cmd + 8;
+   const uint32_t *texture_base = rdp_cmd + 8;
+   const uint32_t *zbuffer_base = rdp_cmd + 8;
 
    gDP.otherMode.textureDetail = _SHIFTR(w1, 19, 3);
 
@@ -335,7 +335,7 @@ static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int textu
 
 void glide64gDPTriangle(uint32_t w0, uint32_t w1, int shade, int texture, int zbuffer)
 {
-   glide64gDPLLETriangle(w0, w1, shade, texture, zbuffer, __RDP.cmd_data + __RDP.cmd_cur);
+   glide64gDPLLETriangle(w0, w1, shade, texture, zbuffer, __RDP.cmd);
 }
 
 void glide64gDPSetTextureImage(int32_t fmt, int32_t siz,
