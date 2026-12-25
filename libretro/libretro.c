@@ -2386,7 +2386,11 @@ static bool context_framebuffer_lock(void *data)
 
 static bool retro_init_gl(bool core)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
+#ifdef HAVE_VKR_ALONE
+   /* a build for Metal alone: none of its GL functions is there to load */
+   (void)core;
+   return false;
+#elif defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
    glsm_ctx_params_t params     = {0};
 
    params.context_reset         = context_reset;
@@ -4540,6 +4544,16 @@ bool retro_load_game(const struct retro_game_info *game)
          }
 #endif
 #endif
+#ifdef HAVE_VKR_ALONE
+         /* A build for Metal alone (iOS, tvOS) on another driver: the software
+          * renderer needs no context, and was all such a build had */
+         else
+         {
+            if (log_cb)
+               log_cb(RETRO_LOG_WARN, "parallel-n64: the video driver is not Metal: Angrylion in this renderer's place.\n");
+            gfx_plugin = GFX_ANGRYLION;
+         }
+#else
          else
          {
             /* The frontend gave no context: running on would call into a
@@ -4552,6 +4566,7 @@ bool retro_load_game(const struct retro_game_info *game)
                log_cb(RETRO_LOG_ERROR, "%s\n", msg.msg);
             return false;
          }
+#endif
       }
    }
 

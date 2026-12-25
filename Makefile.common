@@ -12,6 +12,20 @@ RSPDIR_PARALLEL    = $(ROOT_DIR)/mupen64plus-rsp-paraLLEl
 VIDEODIR_GLIDE     = $(ROOT_DIR)/mupen64plus-video-glide64/src
 VIDEODIR_GLIDEN64  = $(ROOT_DIR)/mupen64plus-video-gliden64
 
+# Metal and no OpenGL (what iOS and tvOS get): the plugins that draw through
+# the renderer Metal is a backend of are there, and what they have for OpenGL
+# is compiled as on a desktop, where every GL function is a pointer the
+# frontend's GL context would fill in, and never called: no such context is
+# asked for. Nothing of OpenGL is linked, and the platform's headers of it
+# are not read (libretro/glsym/nogl has what is needed).
+ifeq ($(HAVE_OPENGL)$(HAVE_VKR_METAL),01)
+	HAVE_VKR_ALONE       := 1
+	override HAVE_OPENGL := 1
+	override GLES        := 0
+	override GLES3       := 0
+	GLFLAGS  += -DHAVE_VKR_ALONE
+	INCFLAGS += -I$(ROOT_DIR)/libretro/glsym/nogl
+endif
 
 ifeq ($(HAVE_OPENGL),0)
 	HAVE_GLN64    =0

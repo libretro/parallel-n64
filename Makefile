@@ -480,7 +480,14 @@ else ifneq (,$(findstring ios,$(platform)))
       CXX = clang++ -arch arm64 -isysroot $(IOSSDK)
       CFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS
       CXXFLAGS += -Wc++11-extensions -std=c++11 -stdlib=libc++ -Wc++11-long-long
-      HAVE_NEON=0
+      # The renderer for the frontend's Metal driver brings GLideN64, Glide64,
+      # Rice and glN64 here, which have no OpenGL (Makefile.common); GLideN64's
+      # NEON code is what -D__NEON_OPT above asks for.
+      HAVE_VKR_METAL ?= 1
+      HAVE_NEON=$(HAVE_VKR_METAL)
+      ifeq ($(HAVE_VKR_METAL),1)
+         LDFLAGS += -lobjc
+      endif
    else
       # -mcpu=cortex-a8 is only valid for a pure 32-bit armv7 invocation.
       # clang rejects it when arm64 is also in the target arch list (e.g. the
@@ -529,7 +536,12 @@ else ifeq ($(platform), tvos-arm64)
       FORCE_GLES=1
       CXXFLAGS += -Wc++11-extensions -std=c++11 -stdlib=libc++ -Wc++11-long-long
       CPUFLAGS += -marm -mfpu=neon -mfloat-abi=softfp
-      HAVE_NEON=0
+      # (as on iOS, above)
+      HAVE_VKR_METAL ?= 1
+      HAVE_NEON=$(HAVE_VKR_METAL)
+      ifeq ($(HAVE_VKR_METAL),1)
+         LDFLAGS += -lobjc
+      endif
    CC_AS = perl ./tools/gas-preprocessor.pl $(CC)
    MINVERSION = -miphoneos-version-min=8.0
    PLATCFLAGS += $(MINVERSION)
@@ -970,7 +982,7 @@ ifneq ($(SANITIZER),)
     LDFLAGS  += -fsanitize=$(SANITIZER)
 endif
 
-ifeq ($(HAVE_OPENGL),0)
+ifeq ($(HAVE_OPENGL)$(filter 1,$(HAVE_VKR_METAL)),0)
 	HAVE_GLIDE64=0
 	HAVE_GLN64=0
 	HAVE_GLIDEN64=0
