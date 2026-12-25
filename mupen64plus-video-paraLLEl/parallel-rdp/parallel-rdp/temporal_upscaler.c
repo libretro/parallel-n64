@@ -1346,64 +1346,6 @@ static bool upscaler_affine(const upscaler_prim_t *p, const upscaler_prim_t *q,
    return true;
 }
 
-/* The attributes whose planes tell where a pixel of @p was in @q: two
- * that vary independently over the primitive at (rx, ry), over w with
- * perspective (its texels), or the shade. The planes are indexes into
- * upscaler_prim_t.plane, the third 7 for a w of 1. */
-static bool upscaler_pick_planes(const upscaler_prim_t *p,
-      const upscaler_prim_t *q, double rx, double ry, unsigned *pick)
-{
-   /* (not alpha: a fade is not a move) */
-   static const unsigned char tries[5][3] = {
-      { 4, 5, 6 }, { 4, 5, 7 }, { 0, 1, 7 }, { 0, 2, 7 }, { 1, 2, 7 } };
-   static const double one[3] = { 1.0, 0.0, 0.0 };
-   unsigned t, k;
-   for (t = 0; t < 5; t++)
-   {
-      if (t < 2 && (!(p->flags & RDP_UPSCALER_TEXTURED)
-               || !(p->flags & RDP_UPSCALER_PERSPECTIVE) != (t == 1)))
-         continue;
-      if (t >= 2 && !(p->flags & RDP_UPSCALER_SHADED))
-         break;
-      for (k = 0; k < 2; k++)
-      {
-         const upscaler_prim_t *r = k ? q : p;
-         const double *a = r->plane[tries[t][0]];
-         const double *b = r->plane[tries[t][1]];
-         const double *w = tries[t][2] == 7 ? one : r->plane[6];
-         double wv  = w[0] + w[1] * rx + w[2] * ry;
-         double av  = a[0] + a[1] * rx + a[2] * ry;
-         double bv  = b[0] + b[1] * rx + b[2] * ry;
-         double ux, uy, vx, vy, det, nu, nv;
-         if (wv <= 0.0)
-            break;
-         /* the gradients of a / w and b / w */
-         ux  = (a[1] * wv - av * w[1]) / (wv * wv);
-         uy  = (a[2] * wv - av * w[2]) / (wv * wv);
-         vx  = (b[1] * wv - bv * w[1]) / (wv * wv);
-         vy  = (b[2] * wv - bv * w[2]) / (wv * wv);
-         det = ux * vy - uy * vx;
-         nu  = ux * ux + uy * uy;
-         nv  = vx * vx + vy * vy;
-         /* A unit of the attribute, the planes' precision, must be
-          * under a hundredth of a pixel along either, and the two
-          * must cross at an angle */
-         if (     (!(r->flags & UPSCALER_VERTICES)
-                  && (nu * wv * wv < 1e4 || nv * wv * wv < 1e4))
-               || det * det < 0.0025 * nu * nv)
-            break;
-      }
-      if (k == 2)
-      {
-         pick[0] = tries[t][0];
-         pick[1] = tries[t][1];
-         pick[2] = tries[t][2];
-         return true;
-      }
-   }
-   return false;
-}
-
 /* Where @p is looked at: the middle of its triangle's part on screen */
 static void upscaler_reference(const upscaler_prim_t *p,
       double ox, double oy, double w, double h, double *rx, double *ry)
@@ -1509,6 +1451,74 @@ static bool upscaler_plane_motion(const upscaler_prim_t *p,
       b[i] = pick[i] == 7 ? one : q->plane[pick[i]];
    }
    return upscaler_planes_motion(a, b, x, y, d);
+}
+
+/* The attributes whose planes tell where a pixel of @p was in @q: two
+ * that vary independently over the primitive at (rx, ry), over w with
+ * perspective (its texels), or the shade. The planes are indexes into
+ * upscaler_prim_t.plane, the third 7 for a w of 1. @d: how far from there
+ * it was. @q is looked at where that is: where a view turned up or down at
+ * once there may have been no more than sky at (rx, ry). */
+static bool upscaler_pick_planes(const upscaler_prim_t *p,
+      const upscaler_prim_t *q, double rx, double ry, unsigned *pick, double *d)
+{
+   /* (not alpha: a fade is not a move) */
+   static const unsigned tries[5][3] = {
+      { 4, 5, 6 }, { 4, 5, 7 }, { 0, 1, 7 }, { 0, 2, 7 }, { 1, 2, 7 } };
+   static const double one[3] = { 1.0, 0.0, 0.0 };
+   unsigned t, k;
+   for (t = 0; t < 5; t++)
+   {
+      if (t < 2 && (!(p->flags & RDP_UPSCALER_TEXTURED)
+               || !(p->flags & RDP_UPSCALER_PERSPECTIVE) != (t == 1)))
+         continue;
+      if (t >= 2 && !(p->flags & RDP_UPSCALER_SHADED))
+         break;
+      for (k = 0; k < 2; k++)
+      {
+         const upscaler_prim_t *r = k ? q : p;
+         const double *a = r->plane[tries[t][0]];
+         const double *b = r->plane[tries[t][1]];
+         const double *w = tries[t][2] == 7 ? one : r->plane[6];
+         double x = rx, y = ry;
+         double wv, av, bv, ux, uy, vx, vy, det, nu, nv;
+         if (k)
+         {
+            if (!upscaler_plane_motion(p, q, tries[t], rx, ry, d))
+               break;
+            x += d[0];
+            y += d[1];
+         }
+         wv = w[0] + w[1] * x + w[2] * y;
+         av = a[0] + a[1] * x + a[2] * y;
+         bv = b[0] + b[1] * x + b[2] * y;
+         if (wv <= 0.0)
+            break;
+         /* the gradients of a / w and b / w */
+         ux  = (a[1] * wv - av * w[1]) / (wv * wv);
+         uy  = (a[2] * wv - av * w[2]) / (wv * wv);
+         vx  = (b[1] * wv - bv * w[1]) / (wv * wv);
+         vy  = (b[2] * wv - bv * w[2]) / (wv * wv);
+         det = ux * vy - uy * vx;
+         nu  = ux * ux + uy * uy;
+         nv  = vx * vx + vy * vy;
+         /* A unit of the attribute, the planes' precision, must be
+          * under a hundredth of a pixel along either, and the two
+          * must cross at an angle */
+         if (     (!(r->flags & UPSCALER_VERTICES)
+                  && (nu * wv * wv < 1e4 || nv * wv * wv < 1e4))
+               || det * det < 0.0025 * nu * nv)
+            break;
+      }
+      if (k == 2)
+      {
+         pick[0] = tries[t][0];
+         pick[1] = tries[t][1];
+         pick[2] = tries[t][2];
+         return true;
+      }
+   }
+   return false;
 }
 
 /* Whether what @p and @q show can be told apart by their coordinates */
@@ -1704,8 +1714,7 @@ static const upscaler_prim_t *upscaler_match_cut(const rdp_upscaler_t *u,
          continue;
       q = &u->prev[place->index - 1];
       if (     (!cut && !upscaler_cut(q, ox, oy, w, h))
-            || !upscaler_pick_planes(p, q, rx, ry, planes)
-            || !upscaler_plane_motion(p, q, planes, rx, ry, at)
+            || !upscaler_pick_planes(p, q, rx, ry, planes, at)
             || !upscaler_rigid(p, q, planes, rx, ry, at,
                   window > UPSCALER_ORDINAL_WINDOW ? UPSCALER_WIDE_STRAIN : UPSCALER_STRAIN))
          continue;
@@ -2442,10 +2451,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   && perm[0] == 0 && perm[1] == 1 && perm[2] == 2)
             {
                upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
-               planes = upscaler_pick_planes(p, q, rx, ry, pick);
-               if (planes)
-                  planes = upscaler_plane_motion(p, q, pick, rx, ry, d);
-               else
+               planes = upscaler_pick_planes(p, q, rx, ry, pick, d);
+               if (!planes)
                {
                   d[0] = affine[0] * rx + affine[1] * ry + affine[2] - rx;
                   d[1] = affine[3] * rx + affine[4] * ry + affine[5] - ry;

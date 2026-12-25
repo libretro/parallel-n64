@@ -903,6 +903,9 @@ static void test_factor(void)
 /* ---- triangles given by their vertices: a renderer that transforms
  * them itself (GLideN64) ---- */
 
+/* (the line on the screen that is level with the eye) */
+static double horizon = 120.0;
+
 /* A vertex of the world through a camera at (@cx, 0, 0) looking down -z:
  * x, y in native pixels (y down), z 0 near to 1, and w */
 static void project(const double *world, double cx, double *out)
@@ -910,7 +913,7 @@ static void project(const double *world, double cx, double *out)
    const double f = 160.0;
    double w = -world[2];
    out[0] = 160.0 + f * (world[0] - cx) / w;
-   out[1] = 120.0 - f * world[1] / w;
+   out[1] = horizon - f * world[1] / w;
    out[2] = 1.0 - 1.0 / (w > 1.0 ? w : 1.0);
    out[3] = w;
 }
@@ -1162,6 +1165,44 @@ static void test_cut_tiles(void)
             : "a floor that fills the screen slides, its corners where they were");
       rdp_upscaler_free(u);
    }
+}
+
+/* The view turned down by 70 pixels at once and went to the side. Where the
+ * floor's middle is there was only sky, and it is still known where each of
+ * its pixels was: not only where its corners were, which is nowhere near
+ * for what is between them. */
+static void test_look_down(void)
+{
+   static const double floor_[3][3] = {
+      { 0.0, -50.0, -60.0 }, { 700.0, -50.0, -1200.0 }, { -700.0, -50.0, -1200.0 } };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   int frame, y, seen = 0;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   texels = 7;
+   for (frame = 0; frame < 2; frame++)
+   {
+      horizon = frame ? 50.0 : 120.0;
+      draw_world(u, floor_, frame * 20.0, 1, sig(44), RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE);
+      scanout(u, FB, &g);
+   }
+   for (y = 70; y < 160; y += 15)
+   {
+      const double px = 150.0 * SCALE + g.jitter_x, py = y * SCALE + g.jitter_y;
+      const rdp_upscaler_vertex_t *v = vertex_at(&g, px, py);
+      double mx = 0.0, my = 0.0, wx, wy;
+      if (!v)
+         continue;
+      seen++;
+      floor_was(150.0, y + 70.0, 20.0, 0.0, &wx, &wy);
+      CHECK(plane_motion_at(v, px, py, &mx, &my) && near(mx, (wx - 150.0) * SCALE, 0.1)
+            && near(my, 70.0 * SCALE, 0.1), "a floor looked down at is where it was, all of it");
+   }
+   CHECK(seen > 3, "it is in the pass");
+   horizon = 120.0;
+   texels  = 0;
+   rdp_upscaler_free(u);
 }
 
 /* A part of the scene that was drawn first is not any more: what came after
@@ -1794,6 +1835,7 @@ static void test_all(void)
    test_creep(false);
    test_creep(true);
    test_scene_part();
+   test_look_down();
    test_vertices();
    test_factor();
    test_inactive_and_offscreen();
