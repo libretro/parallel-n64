@@ -983,21 +983,6 @@ static bool ns_split_fill(const uint32_t *cmd, const struct ns_box *bx,
 
 static void rdp_saved_note(uint32_t id, const uint32_t* cmd);
 
-/* whether a cycle of the combiner has the combined colour for an input that
- * can be told from the result */
-static bool cycle_reads_combined(const uint32_t *w, int cycle, bool key)
-{
-    const uint32_t a  = cycle ? w[0] >> 5  : w[0] >> 20, b  = cycle ? w[1] >> 24 : w[1] >> 28;
-    const uint32_t c  = cycle ? w[0]       : w[0] >> 15, d  = cycle ? w[1] >> 6  : w[1] >> 15;
-    const uint32_t aa = cycle ? w[1] >> 21 : w[0] >> 12, ab = cycle ? w[1] >> 3  : w[1] >> 12;
-    const uint32_t ac = cycle ? w[1] >> 18 : w[0] >> 9,  ad = cycle ? w[1]       : w[1] >> 9;
-    if (!(d & 7) || !(ad & 7) || (key && !(a & 0xf)))
-        return true;
-    if (!(c & 0x10) && (!(a & 0xf) || !(b & 0xf) || !(c & 0x1f) || (c & 0x1f) == 7))
-        return true;
-    return (ac & 7) != 7 && (!(aa & 7) || !(ab & 7));
-}
-
 /* The combined colour there is before a pixel's first cycle is that of the
  * pixel before, and of the one before that: such a primitive is drawn from
  * its first pixel to its last. */

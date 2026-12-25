@@ -183,6 +183,42 @@ static void draw(uint32_t kind)
     }
 }
 
+/* A triangle has pixels with no coverage at its edges. They are not drawn,
+ * and the next pixel goes on from their combined colour all the same: with
+ * black from the primitive colour, texel 0 or texel 1, which are drawn by
+ * different loops, the picture is one. */
+static uint32_t edges_carry(uint32_t black)
+{
+    uint32_t i, h = 2166136261u;
+    words = 0;
+    seed = 77u;
+    for (i = 0; i < WIDTH * HEIGHT; i++)
+        rdram[IMAGE / 4u + i] = 0;
+    for (i = 0; i < 64u; i++)
+        rdram[TEXELS / 4u + i] = 0x00010001u;
+    emit(0x3f180000u | (WIDTH - 1u), IMAGE);
+    emit(0x2d000000u, (WIDTH * 4u) << 12 | HEIGHT * 4u);
+    emit(0x3d100000u, TEXELS);
+    emit(0x35100000u | 4u << 9, 7u << 24);
+    emit(0x33000000u, 7u << 24 | 63u << 12);
+    for (i = 0; i < 8u; i++)
+    {
+        emit(0x35100000u | 4u << 9, i << 24 | 3u << 14 | 3u << 4);
+        emit(0x32000000u, i << 24 | 28u << 12 | 28u);
+    }
+    emit(0x3a000000u, 0x000000ffu);
+    emit(0x2f0000f0u, 0);
+    /* shade * combined alpha + black, shade * primitive + combined */
+    emit(0x3c000000u | 4u << 5 | 7u, 8u << 24 | 4u << 21 | 3u << 18 | black << 6 | 7u << 3);
+    for (i = 0; i < 6u; i++)
+        draw(2);
+    run(words);
+    n64video_finish();
+    for (i = 0; i < WIDTH * HEIGHT; i++)
+        h = (h ^ rdram[IMAGE / 4u + i]) * 16777619u;
+    return h;
+}
+
 /* the image, the depth, and the ninth bits of both */
 static uint32_t sum(const uint8_t *hidden)
 {
@@ -271,6 +307,25 @@ int main(void)
                 printf("FAIL: at %ux, with %u workers, %u of %u pictures are not"
                        " what one draws, the first of round %u\n", (unsigned)scale,
                        (unsigned)counts[way], (unsigned)apart, ROUNDS, (unsigned)first);
+                failures++;
+            }
+        }
+    for (scale = 1; scale <= 2u; scale++)
+        for (way = 0; way < 5u; way++)
+        {
+            uint32_t sums[3];
+            for (i = 0; i < 3u; i++)
+            {
+                begin(counts[way], scale);
+                sums[i] = edges_carry(i ? i : 3u);
+                n64video_state_unused();
+                n64video_close();
+            }
+            if (sums[0] != sums[2] || sums[1] != sums[2])
+            {
+                printf("FAIL: at %ux, with %u workers, what comes after a pixel with"
+                       " no coverage is another colour\n", (unsigned)scale,
+                       (unsigned)counts[way]);
                 failures++;
             }
         }

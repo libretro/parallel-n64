@@ -470,7 +470,7 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
     int prim_tile = tilenum;
     int tile1 = tilenum;
 
-    int i, j, drew;
+    int i, j, drew, skip;
 
     int drinc, dginc, dbinc, dainc, dzinc, dsinc, dtinc, dwinc;
     int xinc;
@@ -556,6 +556,12 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
             scdiff = xendsc - xend;
             compute_cvg_flip(wid, i);
         }
+        /* What is seen of a pixel with no coverage: its combined colour, by
+         * the next one, and its word in the span buffer, where the test-mode
+         * model captures it. (Not seen: the colour of the last such pixel, by
+         * another primitive after this.) */
+        skip = !state[wid].other_modes.f.combined_carries
+            && !(state[wid].dps.cap_on && state[wid].span[i].dps_cap);
         drew = 0;
 
         if (scdiff)
@@ -598,17 +604,10 @@ static void render_spans_1cycle_notexel1(uint32_t wid, int start, int end, int t
              * takes coverage - or its bit, both zero here - as its gate
              * and returns without a colour, so the texture fetch, the
              * combiner and the framebuffer read that precede it are all
-             * discarded. Skip them. The dither noise is still drawn,
-             * because at dither level zero it advances a per-worker
-             * generator later pixels consume, and the attributes and
-             * addresses still step. These renderers carry no texel or
-             * memory colour between pixels; a combined colour that is carried
-             * is that of the last pixel with coverage. */
-            /* ...except through the span buffer, which stages a pixel's
-             * word whatever its coverage: a span the test-mode model is
-             * capturing runs every pixel in full. */
-            if (!state[wid].cvgbuf[x]
-                && !(state[wid].dps.cap_on && state[wid].span[i].dps_cap))
+             * discarded. The dither noise is still drawn, because at dither
+             * level zero it advances a per-worker generator later pixels
+             * consume, and the attributes and addresses still step. */
+            if (skip && !state[wid].cvgbuf[x])
             {
                 if (!state[wid].other_modes.f.getditherlevel)
                     get_dither_noise(wid, x, i, &cdith, &adith);
@@ -678,7 +677,7 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
     uint32_t prewrap;
     uint32_t curpixel_cvg, curpixel_cvbit, curpixel_memcvg;
 
-    int i, j, drew;
+    int i, j, drew, skip;
 
     int drinc, dginc, dbinc, dainc, dzinc;
     int xinc;
@@ -755,6 +754,12 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
             scdiff = xendsc - xend;
             compute_cvg_flip(wid, i);
         }
+        /* What is seen of a pixel with no coverage: its combined colour, by
+         * the next one, and its word in the span buffer, where the test-mode
+         * model captures it. (Not seen: the colour of the last such pixel, by
+         * another primitive after this.) */
+        skip = !state[wid].other_modes.f.combined_carries
+            && !(state[wid].dps.cap_on && state[wid].span[i].dps_cap);
         drew = 0;
 
         if (scdiff)
@@ -779,17 +784,10 @@ static void render_spans_1cycle_notex(uint32_t wid, int start, int end, int tile
              * takes coverage - or its bit, both zero here - as its gate
              * and returns without a colour, so the texture fetch, the
              * combiner and the framebuffer read that precede it are all
-             * discarded. Skip them. The dither noise is still drawn,
-             * because at dither level zero it advances a per-worker
-             * generator later pixels consume, and the attributes and
-             * addresses still step. These renderers carry no texel or
-             * memory colour between pixels; a combined colour that is carried
-             * is that of the last pixel with coverage. */
-            /* ...except through the span buffer, which stages a pixel's
-             * word whatever its coverage: a span the test-mode model is
-             * capturing runs every pixel in full. */
-            if (!state[wid].cvgbuf[x]
-                && !(state[wid].dps.cap_on && state[wid].span[i].dps_cap))
+             * discarded. The dither noise is still drawn, because at dither
+             * level zero it advances a per-worker generator later pixels
+             * consume, and the attributes and addresses still step. */
+            if (skip && !state[wid].cvgbuf[x])
             {
                 if (!state[wid].other_modes.f.getditherlevel)
                     get_dither_noise(wid, x, i, &cdith, &adith);

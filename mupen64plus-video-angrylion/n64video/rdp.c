@@ -124,6 +124,7 @@ struct other_modes
         int textureuselevel0;
         int blend0_memory;      // two cycles, and the first blends with the image
         int textureuselevel1;
+        int combined_carries;   // one cycle, which has the last pixel's combined colour
     } f;
 };
 
@@ -627,6 +628,21 @@ static uint64_t al_selector_of(uint32_t wid)
     return k;
 }
 
+/* whether a cycle of the combiner has the combined colour for an input that
+ * can be told from the result */
+static bool cycle_reads_combined(const uint32_t *w, int cycle, bool key)
+{
+    const uint32_t a  = cycle ? w[0] >> 5  : w[0] >> 20, b  = cycle ? w[1] >> 24 : w[1] >> 28;
+    const uint32_t c  = cycle ? w[0]       : w[0] >> 15, d  = cycle ? w[1] >> 6  : w[1] >> 15;
+    const uint32_t aa = cycle ? w[1] >> 21 : w[0] >> 12, ab = cycle ? w[1] >> 3  : w[1] >> 12;
+    const uint32_t ac = cycle ? w[1] >> 18 : w[0] >> 9,  ad = cycle ? w[1]       : w[1] >> 9;
+    if (!(d & 7) || !(ad & 7) || (key && !(a & 0xf)))
+        return true;
+    if (!(c & 0x10) && (!(a & 0xf) || !(b & 0xf) || !(c & 0x1f) || (c & 0x1f) == 7))
+        return true;
+    return (ac & 7) != 7 && (!(aa & 7) || !(ab & 7));
+}
+
 static void deduce_derivatives(uint32_t wid)
 {
     int special_bsel0, special_bsel1;
@@ -701,6 +717,14 @@ static void deduce_derivatives(uint32_t wid)
     else
         state[wid].other_modes.f.textureuselevel1 = 3;
 
+
+    {
+        uint32_t words[2];
+        words[0] = state[wid].combine_raw0;
+        words[1] = state[wid].combine_raw1;
+        state[wid].other_modes.f.combined_carries = state[wid].other_modes.cycle_type == CYCLE_TYPE_1
+            && cycle_reads_combined(words, 1, state[wid].other_modes.key_en != 0);
+    }
 
     int lodfracused = 0;
 
