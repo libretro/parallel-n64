@@ -66,6 +66,10 @@
 /* What a backdrop shows goes no further in a frame, in native pixels: it is
  * another part of it then */
 #define UPSCALER_BACKDROP      32.0
+/* A rectangle no wider and no higher, in native pixels, shows one thing: a
+ * digit, which is nothing like the next */
+#define UPSCALER_GLYPH_WIDE    16.0f
+#define UPSCALER_GLYPH_HIGH    32.0f
 /* What a triangle shows slid on it where its coordinates changed at the
  * corners by this many times what they changed apart from each other; and
  * counts from this far on, in native pixels, of the RDP's rounded triangles
@@ -2241,14 +2245,24 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          }
          else if (!still && p->signature && upscaler_match_image(u, p, &image_trail, move))
             known++;
-         else if (!still && p->texels
-               && !upscaler_table_find(&u->prev_texels, upscaler_texels_key(0, p->texels)))
+         else if (!still && p->texels)
          {
-            if (p->kind && upscaler_match_rect_kin(u, rec, p, &image_trail, move))
-               known++;
-            else
-               /* (a sprite in another pose, a digit that changed) */
-               fresh = true;
+            const bool glyph = p->x[1] - p->x[0] <= UPSCALER_GLYPH_WIDE
+               && p->y[1] - p->y[0] <= UPSCALER_GLYPH_HIGH;
+            /* (a digit may be one that is elsewhere too) */
+            if (glyph || !upscaler_table_find(&u->prev_texels, upscaler_texels_key(0, p->texels)))
+            {
+               /* Another picture where that of its kind was: a sprite in
+                * its next pose is much as it was before, and the most of
+                * its history holds. A digit that changed has none. */
+               if (p->kind && upscaler_match_rect_kin(u, rec, p, &image_trail, move))
+               {
+                  known++;
+                  fresh = glyph;
+               }
+               else
+                  fresh = true;
+            }
          }
          if (outlines)
          {
@@ -2320,13 +2334,15 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             q    = NULL;
             if (!(p->flags & RDP_UPSCALER_NEAR_CUT))
                q = upscaler_match(u, p, fb, ox, oy, UPSCALER_ORDINAL_WINDOW, &trail, perm);
-            /* (a picture the frame before had not) */
+            /* A picture the frame before had not. Where that of its kind
+             * was says where it went; what it shows, a kart turned
+             * further, a puff of smoke, is another. */
             if (     !q && p->signature && (p->flags & RDP_UPSCALER_TEXTURED)
                   && !upscaler_table_find(&u->prev_table, p->signature))
             {
                if (p->kind && !(p->flags & RDP_UPSCALER_NEAR_CUT))
                   q = upscaler_match_kin(u, rec, p, fb, ox, oy, &kin_trail, &kin_kind, perm);
-               fresh = !q;
+               fresh = true;
             }
             if ((p->flags & UPSCALER_VERTICES) && (!q || q->texels != p->texels))
             {

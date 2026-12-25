@@ -479,7 +479,7 @@ static void test_rectangle(void)
 	rdp_upscaler_view_rectangle(NULL, &v, 0x24, &setup, NULL, false);
 	CHECK(rectangle_motion(false, false) == -6.0f * SCALE, "a textured rectangle slides");
 	CHECK(rectangle_motion(true, false) == -6.0f * SCALE, "and a filled one");
-	CHECK(rectangle_motion(false, true) == 0.0f, "one that shows something else stands still");
+	CHECK(rectangle_motion(false, true) == -6.0f * SCALE, "and one that shows another part of its picture where it was");
 	test_picture(false, false, false);
 	test_picture(true, false, false);
 	test_picture(true, true, false);

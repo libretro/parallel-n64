@@ -1710,21 +1710,25 @@ static void test_scene(int stay)
    rdp_upscaler_free(u);
 }
 
-/* A sprite with a picture the frame before had not, 7 pixels right of where
+/* A sprite with a picture the frame before had not, to the right of where
  * one of its kind was: that one, where it is as large; and where it is not,
  * or its kind is not known, new. A wall that stays is neither. */
-static void test_new_picture(bool rect, bool known, bool other_size)
+static void test_new_picture(bool rect, bool known, bool other_size, bool digit)
 {
    rdp_upscaler_t *u = rdp_upscaler_new();
    rdp_upscaler_geometry_t g;
    unsigned i, sprite = 0;
    int frame;
+   /* (no further than half of it) */
+   const int by     = digit ? 3 : 7;
    const bool found = known && !other_size;
+   /* (a rectangle that is not small is a sprite in its next pose) */
+   const bool fresh = !found || !rect || digit;
    rdp_upscaler_configure(u, true, 8, false);
    scanout(u, FB, &g);
    for (frame = 0; frame < 2; frame++)
    {
-      const int x = 100 + frame * 7, wide = frame && other_size ? 60 : 24;
+      const int x = 100 + frame * by, wide = frame && other_size ? 60 : digit ? 8 : 24;
       rdp_upscaler_triangle_t t;
       rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
       rdp_upscaler_set_kind(u, 5);
@@ -1756,9 +1760,9 @@ static void test_new_picture(bool rect, bool known, bool other_size)
       else
       {
          sprite++;
-         CHECK(g.vertices[i].writer_high == (found ? 2.0f : 258.0f), found
-               ? "another picture of its kind is known" : "one with nothing like it is new");
-         CHECK(near(g.vertices[i].motion_x, found ? -7.0 * SCALE : 0.0, 0.01)
+         CHECK(g.vertices[i].writer_high == (fresh ? 258.0f : 2.0f), fresh
+               ? "another picture is new" : "a sprite's next pose is much as the one before");
+         CHECK(near(g.vertices[i].motion_x, found ? -(double)by * SCALE : 0.0, 0.01)
                && near(g.vertices[i].motion_y, 0.0, 0.01), "and went from where that was");
       }
    }
@@ -1769,8 +1773,8 @@ static void test_new_picture(bool rect, bool known, bool other_size)
 static void test_all(void)
 {
    unsigned i;
-   for (i = 0; i < 8; i++)
-      test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+   for (i = 0; i < 16; i++)
+      test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0);
    test_belt();
    test_sky(false);
    test_sky(true);
