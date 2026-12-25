@@ -102,6 +102,15 @@ typedef struct dkr_place
    uint32_t dkr_bytes;
 } dkr_place;
 
+/* deko3d's block and the storage it is on, from malloc(): deko3d ends the
+ * process where it can't allocate any itself */
+typedef struct dkr_memory
+{
+   struct dkr_memory *dkr_next;
+   DkMemBlock dkr_block;
+   void      *dkr_storage;
+} dkr_memory;
+
 typedef struct dkr_block
 {
    DkMemBlock dkr_mem;
@@ -236,6 +245,7 @@ struct vkr_renderer
    const struct retro_hw_render_interface_deko3d *dk;
    DkDevice dev;
    DkQueue  queue;
+   dkr_memory *memory;
    vkr_shader_config cfg;
    vkr_caps caps;
 
@@ -684,6 +694,51 @@ static void *geo_take(vkr_renderer *r, size_t bytes, size_t align, uint64_t *at)
    return p;
 }
 
+/* ---- device memory ---- */
+
+static DkMemBlock make_memory(vkr_renderer *r, uint32_t bytes, uint32_t flags)
+{
+   const size_t page = DK_MEMBLOCK_ALIGNMENT;
+   dkr_memory *m = (dkr_memory*)malloc(sizeof(*m));
+   DkMemBlockMaker mk;
+   if (!m)
+      return NULL;
+   bytes = (bytes + DK_MEMBLOCK_ALIGNMENT - 1) & ~(uint32_t)(DK_MEMBLOCK_ALIGNMENT - 1);
+   m->dkr_storage = malloc((size_t)bytes + page - 1);
+   if (!m->dkr_storage)
+   {
+      free(m);
+      return NULL;
+   }
+   dkMemBlockMakerDefaults(&mk, r->dev, bytes);
+   mk.flags   = flags;
+   mk.storage = (void*)(((size_t)m->dkr_storage + page - 1) & ~(page - 1));
+   m->dkr_block = dkMemBlockCreate(&mk);
+   if (!m->dkr_block)
+   {
+      free(m->dkr_storage);
+      free(m);
+      return NULL;
+   }
+   m->dkr_next = r->memory;
+   r->memory   = m;
+   return m->dkr_block;
+}
+
+static void drop_memory(vkr_renderer *r, DkMemBlock block)
+{
+   dkr_memory **at = &r->memory, *m;
+   while (*at && (*at)->dkr_block != block)
+      at = &(*at)->dkr_next;
+   m = *at;
+   if (!block || !m)
+      return;
+   *at = m->dkr_next;
+   dkMemBlockDestroy(block);
+   free(m->dkr_storage);
+   free(m);
+}
+
 /* ---- device memory for images ---- */
 
 /* the free extents, kept in order of their place */
@@ -730,15 +785,12 @@ static void extent_add(vkr_renderer *r, unsigned block, uint32_t offset, uint32_
 
 static int block_new(vkr_renderer *r, uint32_t bytes, int depth)
 {
-   DkMemBlockMaker m;
    dkr_block *b;
    if (r->n_blocks >= DKR_MAX_BLOCKS)
       return 0;
    b = &r->blocks[r->n_blocks];
    bytes = (bytes + DK_MEMBLOCK_ALIGNMENT - 1) & ~(uint32_t)(DK_MEMBLOCK_ALIGNMENT - 1);
-   dkMemBlockMakerDefaults(&m, r->dev, bytes);
-   m.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
-   b->dkr_mem = dkMemBlockCreate(&m);
+   b->dkr_mem = make_memory(r, bytes, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image);
    if (!b->dkr_mem)
       return 0;
    b->dkr_bytes = bytes;
@@ -2553,14 +2605,11 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
 vkr_readback *vkr_readback_new(vkr_renderer *r, size_t bytes)
 {
    vkr_readback *rb = (vkr_readback*)calloc(1, sizeof(*rb));
-   DkMemBlockMaker m;
    if (!rb)
       return NULL;
    rb->backend = VKR_BACKEND_DEKO3D;
    rb->dkr_bytes = (uint32_t)((bytes ? bytes : 1) + DK_MEMBLOCK_ALIGNMENT - 1) & ~(uint32_t)(DK_MEMBLOCK_ALIGNMENT - 1);
-   dkMemBlockMakerDefaults(&m, r->dev, rb->dkr_bytes);
-   m.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
-   rb->dkr_mem = dkMemBlockCreate(&m);
+   rb->dkr_mem = make_memory(r, rb->dkr_bytes, DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached);
    if (!rb->dkr_mem)
    {
       free(rb);
@@ -2584,7 +2633,7 @@ void vkr_readback_delete(vkr_renderer *r, vkr_readback *rb)
       return;
    if (rb->dkr_pending)
       wait_serial(r, rb->dkr_serial);
-   dkMemBlockDestroy(rb->dkr_mem);
+   drop_memory(r, rb->dkr_mem);
    free(rb);
 }
 
@@ -2916,14 +2965,6 @@ static unsigned make_dummy(vkr_renderer *r, int fmt)
    return h;
 }
 
-static DkMemBlock make_memory(vkr_renderer *r, uint32_t bytes, uint32_t flags)
-{
-   DkMemBlockMaker m;
-   dkMemBlockMakerDefaults(&m, r->dev, (bytes + DK_MEMBLOCK_ALIGNMENT - 1) & ~(uint32_t)(DK_MEMBLOCK_ALIGNMENT - 1));
-   m.flags = flags;
-   return dkMemBlockCreate(&m);
-}
-
 static int make_tables(vkr_renderer *r)
 {
    const uint32_t images   = DKR_MAX_DESCRIPTORS * sizeof(DkImageDescriptor);
@@ -3100,12 +3141,6 @@ fail:
    return NULL;
 }
 
-static void drop_memory(DkMemBlock m)
-{
-   if (m)
-      dkMemBlockDestroy(m);
-}
-
 void vkr_destroy(vkr_renderer *r)
 {
    unsigned i;
@@ -3128,11 +3163,11 @@ void vkr_destroy(vkr_renderer *r)
    if (r->copies.dkr_cmd)
       dkCmdBufDestroy(r->copies.dkr_cmd);
    for (i = 0; i < r->n_blocks; i++)
-      drop_memory(r->blocks[i].dkr_mem);
-   drop_memory(r->cmd_mem);
-   drop_memory(r->ring);
-   drop_memory(r->tables);
-   drop_memory(r->code);
+      drop_memory(r, r->blocks[i].dkr_mem);
+   drop_memory(r, r->cmd_mem);
+   drop_memory(r, r->ring);
+   drop_memory(r, r->tables);
+   drop_memory(r, r->code);
    spv_free(&r->spv);
    spv_free(&r->worker_spv);
    dkb_free();

@@ -52,6 +52,9 @@ DkMemBlock dkMemBlockCreate(DkMemBlockMaker const *m)
    DkMemBlock b = (DkMemBlock)calloc(1, sizeof(*b));
    if (!m->size || (m->size & (DK_MEMBLOCK_ALIGNMENT - 1)))
       sw_complain("a memory block of a size not a multiple of a page", m->size, 0);
+   /* deko3d ends the process where it can't allocate */
+   if (!m->storage || ((uintptr_t)m->storage & (DK_MEMBLOCK_ALIGNMENT - 1)))
+      sw_complain("a memory block without storage", m->size, 0);
    b->raw   = malloc((size_t)m->size + 0x20000);
    b->mem   = (uint8_t*)(((uintptr_t)b->raw + 0x1ffff) & ~(uintptr_t)0x1ffff);
    b->size  = m->size;
