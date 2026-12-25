@@ -1857,11 +1857,51 @@ static void test_new_picture(bool rect, bool known, bool other_size, bool digit)
    rdp_upscaler_free(u);
 }
 
+/* Sparks that fall, each with the next of four pictures in every frame,
+ * which another one showed: each was where it was itself, also after the
+ * first of them has gone out */
+static void test_crowd(void)
+{
+   static const int at[10][2] = {
+      { 40, 40 }, { 150, 60 }, { 90, 120 }, { 220, 50 }, { 60, 180 },
+      { 180, 150 }, { 130, 30 }, { 250, 130 }, { 100, 70 }, { 200, 190 } };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned i, seen = 0;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 4; frame++)
+   {
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      rdp_upscaler_set_kind(u, 5);
+      for (i = frame == 3 ? 1 : 0; i < 10; i++)
+      {
+         const int x = at[i][0], y = at[i][1] + 3 * frame;
+         rdp_upscaler_triangle_t t;
+         make_triangle(&t, x, y, x, y + 16, x + 16, y + 16);
+         rdp_upscaler_triangle(u, &t, sig(300 + (i * 3 + (unsigned)frame) % 4),
+               RDP_UPSCALER_TEXTURED | RDP_UPSCALER_DEPTH_TEST, 0, SCALE);
+         rdp_upscaler_set_writer(u, 0x20001u + i);
+      }
+      scanout(u, FB, &g);
+   }
+   for (i = 0; i < g.num_vertices; i++)
+   {
+      seen++;
+      CHECK(near(g.vertices[i].motion_x, 0.0, 0.01)
+            && near(g.vertices[i].motion_y, -3.0 * SCALE, 0.01), "a spark was itself, not its like");
+   }
+   CHECK(seen >= 27, "the sparks are in the pass");
+   rdp_upscaler_free(u);
+}
+
 static void test_all(void)
 {
    unsigned i;
    for (i = 0; i < 16; i++)
       test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0);
+   test_crowd();
    test_belt();
    test_shine(false);
    test_shine(true);

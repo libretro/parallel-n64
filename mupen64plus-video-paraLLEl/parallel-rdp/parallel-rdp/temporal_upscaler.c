@@ -75,6 +75,10 @@
  * counts from this far on, in native pixels, of the RDP's rounded triangles
  * and of those given by their vertices */
 #define UPSCALER_SLIDE_EVEN    8.0
+/* No larger, in native pixels, is one of a crowd, looked for among as many
+ * drawn before its turn and after */
+#define UPSCALER_SPARK         32.0f
+#define UPSCALER_TURNS         12
 /* and what the one next to it shows slid on the screen as it did, but for
  * this part of that */
 #define UPSCALER_SLIDE_APART   0.25
@@ -2078,6 +2082,68 @@ static const upscaler_prim_t *upscaler_match_kin(rdp_upscaler_t *u,
    return upscaler_match(u, &kin, fb, ox, oy, UPSCALER_ORDINAL_WINDOW, trail, perm);
 }
 
+/* Sparks, smoke: a crowd of small things drawn one after another, each of
+ * which shows another picture in every frame, that another of them had. By
+ * its picture @p was @q, NULL for none, further off than half its size.
+ * Nearer than half that, of its kind, size and shape, drawn at about its
+ * turn, @turn in the frame before: that was it. */
+static const upscaler_prim_t *upscaler_match_in_turn(const rdp_upscaler_t *u,
+      const upscaler_prim_t *p, const upscaler_prim_t *q, const unsigned *perm, long turn)
+{
+   const upscaler_prim_t *best = NULL;
+   float size = 0.0f, nearest;
+   unsigned k;
+   long j;
+   for (k = 1; k < 3; k++)
+   {
+      const float x = fabsf(p->cx[k] - p->cx[0]), y = fabsf(p->cy[k] - p->cy[0]);
+      if (x > size) size = x;
+      if (y > size) size = y;
+   }
+   if (size > UPSCALER_SPARK)
+      return NULL;
+   nearest = size * size;
+   if (q)
+   {
+      float x = 0.0f, y = 0.0f;
+      for (k = 0; k < 3; k++)
+      {
+         x += (q->cx[perm[k]] - p->cx[k]) / 3.0f;
+         y += (q->cy[perm[k]] - p->cy[k]) / 3.0f;
+      }
+      if (x * x + y * y <= size * size / 4.0f)
+         return NULL;
+      nearest = (x * x + y * y) / 4.0f;
+   }
+   for (j = turn - UPSCALER_TURNS; j <= turn + UPSCALER_TURNS; j++)
+   {
+      const upscaler_prim_t *a;
+      float x = 0.0f, y = 0.0f;
+      if (j < 0 || j >= (long)u->prev_count)
+         continue;
+      a = &u->prev[j];
+      /* (of its own picture the one that fits the rest best was taken) */
+      if (     a->kind != p->kind || a->flags != p->flags
+            || (a->signature == p->signature && a->texels == p->texels))
+         continue;
+      for (k = 0; k < 3; k++)
+      {
+         const float dx = a->cx[k] - p->cx[k], dy = a->cy[k] - p->cy[k];
+         if (     fabsf(dx - (a->cx[0] - p->cx[0])) > size / 8.0f
+               || fabsf(dy - (a->cy[0] - p->cy[0])) > size / 8.0f)
+            break;
+         x += dx / 3.0f;
+         y += dy / 3.0f;
+      }
+      if (k == 3 && x * x + y * y < nearest)
+      {
+         best    = a;
+         nearest = x * x + y * y;
+      }
+   }
+   return best;
+}
+
 /* The planes that tell where each pixel of a triangle on the screen was by
  * its corners, through perspective: over w, how much of it is the first
  * corner's and the second's. What a map of the corners says is right at
@@ -2235,6 +2301,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    upscaler_trail_t image_trail;
    upscaler_trail_t kin_trail;
    uint64_t kin_kind     = 0;
+   /* how much earlier in the frame before the last one known was drawn */
+   long turn             = 0;
 
    if (!rec->num_prims || !upscaler_grow((void**)&u->draws, &u->cap_draws,
             rec->num_prims, sizeof(*u->draws)))
@@ -2432,6 +2500,22 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   texels  = true;
                }
             }
+            if (p->kind && (p->flags & RDP_UPSCALER_TEXTURED) && !(p->flags & RDP_UPSCALER_NEAR_CUT))
+            {
+               const upscaler_prim_t *r = upscaler_match_in_turn(u, p, q, perm, (long)i + turn);
+               if (r)
+               {
+                  q       = r;
+                  trail   = before;
+                  fresh   = q->signature != p->signature || q->texels != p->texels;
+                  texels  = false;
+                  perm[0] = 0;
+                  perm[1] = 1;
+                  perm[2] = 2;
+               }
+            }
+            if (q)
+               turn = (long)(q - u->prev) - (long)i;
             same = !texels && q && upscaler_same_corners(p, q);
             cut  = upscaler_cut(p, ox, oy, w, h);
             /* Where the screen cuts it now or did, its corners do not say
