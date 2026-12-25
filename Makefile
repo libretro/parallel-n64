@@ -1821,6 +1821,11 @@ test_pif_write$(EXE_EXT): tools/test_pif_write.c $(CORE_DEVICE_DIR)/pif/pif.c
 TEST_GB_CART_SRCS := $(CORE_DEVICE_DIR)/gb/gb_cart.c $(CORE_DEVICE_DIR)/gb/mbc3_rtc.c \
 	$(CORE_DEVICE_DIR)/gb/m64282fp.c
 
+test_cart_eeprom$(EXE_EXT): tools/test_cart_eeprom.c $(CORE_DEVICE_DIR)/cart/cart.c $(CORE_DEVICE_DIR)/cart/eeprom.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
+		-I$(CORE_DIR)/custom -I$(CORE_DIR)/subprojects/md5 -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
+		$< -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_gb_cart_clock$(EXE_EXT): tools/test_gb_cart_clock.c $(TEST_GB_CART_SRCS)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
@@ -3060,6 +3065,7 @@ CORE_CHECKS += test_sp_dma_row$(EXE_EXT)
 CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
+CORE_CHECKS += test_cart_eeprom$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done
