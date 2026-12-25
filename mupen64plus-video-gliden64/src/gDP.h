@@ -320,6 +320,12 @@ void gli_gDPTriShadeTxtrZ( u32 w0, u32 w1 );
 
 bool gli_isCurrentColorImageDepthImage(void);
 bool gli_isDepthCompareEnabled(void);
+/* Does coverage times alpha cut pixels out? Only where the coverage is looked
+ * at: antialiasing, or over the memory's color, as the alpha a pixel is
+ * blended by or where one short of full coverage keeps that color. */
+#define GLI_CVG_ALPHA_CUTS() (gDP.otherMode.cvgXAlpha != 0 && (gDP.otherMode.AAEnable != 0 || \
+	((gDP.otherMode.cycleType == G_CYC_2CYCLE ? gDP.otherMode.c2_m2a : gDP.otherMode.c1_m2a) == 1 && \
+	(gDP.otherMode.colorOnCvg != 0 || (gDP.otherMode.alphaCvgSel != 0 && gDP.otherMode.forceBlender != 0)))))
 
 #ifdef __cplusplus
 }

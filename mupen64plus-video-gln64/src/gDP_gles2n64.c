@@ -1046,7 +1046,8 @@ static void gln64gDPLLETriangle(uint32_t _w0, int _texture)
 
       vtx->x = (float)p->x;
       vtx->y = (float)p->y;
-      vtx->z = prim_depth ? gDP.primDepth.z : (float)(p->z / 4294901760.0);
+      /* 1.0 is the farthest there is, for the primitive's depth too */
+      vtx->z = prim_depth ? gDP.primDepth.z : p->z < 2147483648.0 ? (float)(p->z / 2147483648.0) : 1.0f;
       vtx->w = persp ? (float)(4294901760.0 / p->w) : 1.0f;
       vtx->r = lle_color(p->r);
       vtx->g = lle_color(p->g);

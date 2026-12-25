@@ -709,8 +709,7 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
 
    if (updateArrays)
    {
-      GLN_VertexAttrib4f(SC_POSITION, 0, 0, gSP.viewport.nearz, 1.0);
-      GLN_VertexAttribPointer(SC_POSITION, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
+      GLN_VertexAttribPointer(SC_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
       OGL.renderState = RS_RECT;
    }
 
@@ -724,7 +723,7 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
 
    scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
    scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
-	Z      = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+	Z      = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : 0.0f;
 	W      = 1.0f;
 
    OGL.rect[0].x = (float)ulx * (2.0f * scaleX) - 1.0f;
@@ -927,7 +926,7 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
    if (updateArrays)
    {
       GLN_VertexAttrib4f(SC_COLOR, 0, 0, 0, 0);
-      GLN_VertexAttribPointer(SC_POSITION, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
+      GLN_VertexAttribPointer(SC_POSITION, 4, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].x);
       GLN_VertexAttribPointer(SC_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].s0);
       GLN_VertexAttribPointer(SC_TEXCOORD1, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].s1);
    }
@@ -949,7 +948,7 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 
    scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
    scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
-	Z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+	Z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : 0.0f;
 	W = 1.0f;
 
    OGL.rect[0].x = (float) _params->ulx * (2.0f * scaleX) - 1.0f;

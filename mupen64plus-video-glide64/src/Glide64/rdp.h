@@ -81,6 +81,7 @@ extern uint32_t gfx_plugin_accuracy;
 #define RDP_COLOR_ON_CVG      0x00000080
 #define RDP_ALPHA_CVG_SELECT  0x00002000
 #define ZBUF_ENABLED  0x00000001
+#define Z_SCALE       1.9f        /* what ScaleZ multiplies by */
 #define ZBUF_DECAL    0x00000002
 #define ZBUF_COMPARE  0x00000004
 #define ZBUF_UPDATE   0x00000008

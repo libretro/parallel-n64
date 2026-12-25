@@ -427,7 +427,7 @@ bool gli_texrect_draw(void)
 			enableAlphaTest = 1;
 		else if ((gDP.otherMode.alphaCompare == G_AC_DITHER) && (gDP.otherMode.alphaCvgSel == 0))
 			enableAlphaTest = 1;
-		else if (gDP.otherMode.cvgXAlpha != 0)
+		else if (GLI_CVG_ALPHA_CUTS())
 			enableAlphaTest = 1;
 		break;
 	}

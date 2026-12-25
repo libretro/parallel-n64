@@ -32,6 +32,7 @@
 #include "../mupen64plus-video-gliden64/src/gli_lle_tri.h"
 
 #define Z_SCALE 4294901760.0
+#define Z_FAR 2147483648.0
 
 static int failures;
 
@@ -140,7 +141,7 @@ static void check_cut(const char *_name, const gli_lle_corner *_c, u32 _n, const
 			if (_m->zprim)
 				check(v[j].z == _m->primZ, "%s: vertex %u depth not the primitive's", _name, i + j);
 			else
-				check(near_value(v[j].z, z / Z_SCALE, 1e-5), "%s: vertex %u depth %g, the RDP has %g", _name, i + j, v[j].z, z / Z_SCALE);
+				check(near_value(v[j].z, z < Z_FAR ? z / Z_FAR : 1.0, 1e-5), "%s: vertex %u depth %g, the RDP has %g", _name, i + j, v[j].z, z / Z_FAR);
 			if (_m->shade)
 				check(fabs(v[j].r - floor(r / 65536.0) / 255.0) < 1e-5 && v[j].a > 0.99f,
 					"%s: vertex %u shade %g, the RDP has %g", _name, i + j, v[j].r, floor(r / 65536.0) / 255.0);

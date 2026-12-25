@@ -1279,7 +1279,7 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
  * and to be known behind what is seen through. */
 static void upscaler_writer(unsigned _state, bool _translucent)
 {
-	const bool cutOut = gDP.otherMode.alphaCompare != 0 || gDP.otherMode.cvgXAlpha != 0 || (_state & 4) != 0;
+	const bool cutOut = gDP.otherMode.alphaCompare != 0 || GLI_CVG_ALPHA_CUTS() || (_state & 4) != 0;
 	if (vkr_writers(g_r, 1))
 		vkr_writer(g_r, gliden64_upscaler_name(cutOut) | (_translucent ? VKR_WRITER_TRANSLUCENT : 0));
 }

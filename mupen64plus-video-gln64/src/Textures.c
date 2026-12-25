@@ -645,8 +645,7 @@ static void _calcTileSizes(uint32_t _t, struct TileSizes *_sizes, struct gDPTile
    const uint32_t tileWidth = ((pTile->lrs - pTile->uls) & 0x03FF) + 1;
    const uint32_t tileHeight = ((pTile->lrt - pTile->ult) & 0x03FF) + 1;
 
-   const bool bUseLoadSizes = _pLoadTile != NULL && _pLoadTile->loadType == LOADTYPE_TILE &&
-      (pTile->tmem == _pLoadTile->tmem);
+   const bool bUseLoadSizes = _pLoadTile != NULL && pTile->tmem == _pLoadTile->tmem;
 
    if (bUseLoadSizes) {
       loadWidth = ((_pLoadTile->lrs - _pLoadTile->uls) & 0x03FF) + 1;
@@ -666,14 +665,16 @@ static void _calcTileSizes(uint32_t _t, struct TileSizes *_sizes, struct gDPTile
       if (pTile->masks && ((maskWidth * maskHeight) <= maxTexels))
          width = maskWidth; // Use mask width if set and valid
       else {
-         width = MIN(info->width, info->texWidth);
+         /* the load's own width where it went through this tile's TMEM: the
+          * other is cut to the mask the tile had then */
+         width = MIN(bUseLoadSizes ? loadWidth : info->width, info->texWidth);
          if (info->size > pTile->size)
             width <<= info->size - pTile->size;
       }
       if (pTile->maskt && ((maskWidth * maskHeight) <= maxTexels))
          height = maskHeight;
       else
-         height = info->height;
+         height = bUseLoadSizes ? loadHeight : info->height;
    } else {
       if (pTile->masks && ((maskWidth * maskHeight) <= maxTexels))
          width = maskWidth; // Use mask width if set and valid

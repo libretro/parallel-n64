@@ -230,7 +230,7 @@ static void updateAlphaTest(CombinerValues * _v)
 	} else {
 		_v->enableAlphaTest = 0;
 	}
-	_v->cvgXAlpha = gDP.otherMode.cvgXAlpha;
+	_v->cvgXAlpha = GLI_CVG_ALPHA_CUTS();
 }
 
 static void updateDepthInfo(CombinerValues * _v, const gli_fb * _fb)

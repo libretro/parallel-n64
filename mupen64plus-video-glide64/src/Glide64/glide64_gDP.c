@@ -6,6 +6,7 @@
 #include "Util.h"
 
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/rdp_coverage.h"
 
 
@@ -29,8 +30,10 @@ float set_sprite_combine_mode(void)
   Z = 0.0f;
   if ((gDP.otherMode.l & 0x00000030) && (((gDP.otherMode.h & RDP_CYCLE_TYPE) >> 20) < G_CYC_COPY))
   {
-    if (g_gdp.other_modes.z_source_sel == G_ZS_PRIM)
-      Z = g_gdp.prim_color.z;
+    /* a display list's rectangles have been drawn without it since it broke
+     * Castlevania 64 */
+    if (__RSP.bLLE && gDP.otherMode.depthSource == G_ZS_PRIM)
+      Z = g_gdp.prim_color.z & 0x7fff;
     FRDP ("prim_depth = %d, prim_dz = %d\n", g_gdp.prim_color.z, g_gdp.prim_color.dz);
     Z = ScaleZ(Z);
 
@@ -102,7 +105,9 @@ static void glide64gDPLLETriangle(uint32_t w0, int texture)
       }
       v->x       = (float)p->x * rdp.scale_x + rdp.offset_x;
       v->y       = (float)p->y * rdp.scale_y + rdp.offset_y;
-      v->z       = gDP.otherMode.depthSource == G_ZS_PRIM ? (float)g_gdp.prim_color.z : (float)(p->z / 65536.0);
+      v->z       = gDP.otherMode.depthSource == G_ZS_PRIM ? (float)(g_gdp.prim_color.z & 0x7fff) : (float)(p->z / 65536.0);
+      /* below 0 scaled alike: put to 0 at a corner it would bend the plane */
+      v->z       = v->z < 0.0f && !settings.n64_z_scale ? v->z * Z_SCALE : ScaleZ(v->z);
       v->q       = 1.0f/v->w;
       v->u[1]    = v->u[0] = v->ou;
       v->v[1]    = v->v[0] = v->ov;

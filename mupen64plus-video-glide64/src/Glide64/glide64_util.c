@@ -907,14 +907,15 @@ void update(void)
    }
 
    // Alpha compare
-   if (rdp.render_mode_changed & CULL_FRONT)
+   if (rdp.render_mode_changed & 0x00F07088) /* what GDP_CVG_ALPHA_CUTS reads */
    {
       FRDP (" |- render_mode_changed alpha compare - on: %s\n",
             str_yn[(gDP.otherMode.l & CULL_FRONT)?1:0]);
-      rdp.render_mode_changed &= ~CULL_FRONT;
+      /* the others are cleared below */
+      rdp.render_mode_changed &= ~0x00005088;
       g_gdp.flags |= UPDATE_ALPHA_COMPARE;
 
-      if (gDP.otherMode.l & CULL_FRONT)
+      if (GDP_CVG_ALPHA_CUTS(gDP.otherMode))
          rdp.flags |= ALPHA_COMPARE;
       else
          rdp.flags &= ~ALPHA_COMPARE;

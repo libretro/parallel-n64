@@ -6,6 +6,7 @@
 #include "gli_lle_tri.h"
 
 #define Z_SCALE 4294901760.0 /* 0xffff0000 */
+#define Z_FAR 2147483648.0 /* the farthest depth, 1.0 for the primitive's too */
 
 void gli_lle_corner_at(const gli_lle_plane *_p, f64 _x, f64 _y, gli_lle_corner *_c)
 {
@@ -51,7 +52,7 @@ static void vertex(const gli_lle_corner *_p, const gli_lle_mode *_m, SPVertex *_
 	}
 	_v->x = (f32)_p->x;
 	_v->y = (f32)_p->y;
-	_v->z = _m->zprim ? _m->primZ : (f32)(_p->z / Z_SCALE);
+	_v->z = _m->zprim ? _m->primZ : _p->z < Z_FAR ? (f32)(_p->z / Z_FAR) : 1.0f;
 	_v->w = _m->texture && _m->persp && _p->w > 0.0 ? (f32)(Z_SCALE / _p->w) : 1.0f;
 }
 

@@ -6,7 +6,8 @@ major, one with its base on the last line, one with shade coefficients; a
 texture whose tile has no size but that of its load; a rectangle and a flipped
 one; LOD_FRACTION with LOD off, which is 1; the depth test, for triangles with
 depth of their own and with the primitive's, after a fill of the depth image
-with ones. A pixel or two of each is what the RDP makes it.
+with ones, and between the two; coverage times alpha, which cuts texels out only
+where the coverage is looked at. A pixel or two of each is what the RDP makes it.
 
   rdp_lists.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
@@ -18,13 +19,14 @@ from cpu_fpu import image, words  # noqa: E402
 from cpu_bus import CODE  # noqa: E402
 from rdp_frames import DPC, IMAGE, LIST, kick, li, sw, ori, T0, T1  # noqa: E402
 
-DEPTH, TEXTURE, GREY = 0x140000, 0x80190000, 0x80191000
+DEPTH, TEXTURE, GREY, CLEAR = 0x140000, 0x80190000, 0x80191000, 0x80192000
 RED, GREEN, BLUE, WHITE, BLACK = 0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0
 SIZE = 24       # of a cell
 CHECKS = []     # (what, x, y, color)
 
 ONE_CYCLE = 0x2f0008f0
 P_BLEND, FORCE_IN_ALPHA, Z, PRIM_Z = 0x80000000, 0x00404040, 0x30, 4
+CVG_X_ALPHA, AA, CLR_ON_CVG, M_MEMORY = 0x1000, 0x48, 0xc0, 0x00400000
 
 
 def combine(rgb, alpha):
@@ -88,6 +90,18 @@ def scene():
         for color, z in zip((RED, GREEN), order):
             out += blend(color) + [0x2e000000, z & 0xffff0000] + box(9, x + 120, 140, [0, 0, 0, 0])
         CHECKS.append(("primitive depth", x + 132, 152, RED if order[0] == near else GREEN))
+    # a triangle of its own depth, then a rectangle of the primitive's, nearer and farther
+    for x, own, prim, seen in ((40, 0x18000000, 0x10000000, GREEN), (70, 0x10000000, 0x18000000, RED)):
+        out += [0x27000000, 0, ONE_CYCLE, P_BLEND | Z] + blend(RED) + box(9, x, 190, [own, 0, 0, 0])
+        out += [0x27000000, 0, ONE_CYCLE, P_BLEND | Z | PRIM_Z, 0x2e000000, prim] + blend(GREEN)
+        out += [0x36000000 | (x + SIZE) * 4 << 12 | (190 + SIZE) * 4, x * 4 << 12 | 190 * 4]
+        CHECKS.append(("a rectangle at the primitive's depth", x + 12, 202, seen))
+    # texels of alpha 0, coverage times alpha: nothing is cut unless the coverage is looked at
+    for x, mode, seen in ((100, CVG_X_ALPHA, GREEN), (130, CVG_X_ALPHA | AA, BLACK),
+                          (160, CVG_X_ALPHA | CLR_ON_CVG | M_MEMORY, BLACK)):
+        out += [0x27000000, 0, ONE_CYCLE, mode] + TEXEL + [0x3d100007, CLEAR & 0x1fffffff, 0x35100400, 0]
+        out += [0x34000000, 0x0001c01c] + texrect(x, 190, 24, 24)
+        CHECKS.append(("coverage times alpha, mode %x" % mode, x + 12, 202, seen))
     return out + [0x29000000, 0]
 
 
@@ -108,7 +122,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         rom = os.path.join(tmp, "lists.z64")
         image(rom, b"RDP LISTS", [(CODE, words(code)), (LIST, words(data)), (TEXTURE, words(texture)),
-                                  (GREY, b"\xff" * 64)], [], CODE)
+                                  (GREY, b"\xff" * 64), (CLEAR, b"\x07\xc0" * 64)], [], CODE)
         for api, host, gfx in runs:
             for f in os.listdir(tmp):
                 if ".raw" in f:

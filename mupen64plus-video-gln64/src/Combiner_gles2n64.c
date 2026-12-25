@@ -323,7 +323,7 @@ void Combiner_Set(uint64_t mux, int flags)
          if (gDP.blendColor.a > 0.0f)
             flags |= SC_ALPHAGREATER;
       }
-      else if (gDP.otherMode.cvgXAlpha)
+      else if (GDP_CVG_ALPHA_CUTS(gDP.otherMode))
       {
          flags |= SC_ALPHAENABLED;
          flags |= SC_ALPHAGREATER;

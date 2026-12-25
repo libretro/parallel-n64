@@ -1067,7 +1067,7 @@ float ScaleZ(float z)
    }
    if (z  < 0.0f)
       return 0.0f;
-   z *= 1.9f;
+   z *= Z_SCALE;
    if (z > 65535.0f)
       return 65535.0f;
    return z;
