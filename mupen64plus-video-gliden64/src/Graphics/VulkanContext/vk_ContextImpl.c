@@ -1319,6 +1319,8 @@ static void upscaler_texture(gliden64_upscaler_view *_view)
 			|| tile->textureMode == TEXTUREMODE_FRAMEBUFFER_BG)
 		return;
 	_view->textured = 1;
+	/* (not where the second is the same texture smaller) */
+	_view->texel_mixed = gli_cmb.current->ops->usesTile(gli_cmb.current, 1) && gDP.otherMode.textureLOD == 0;
 	_view->texel_scale[0] = gSP.texture.scales * upscaler_texel_scale(tile->shifts & 15);
 	_view->texel_scale[1] = gSP.texture.scalet * upscaler_texel_scale(tile->shiftt & 15);
 	_view->texel_start[0] = tile->fuls;

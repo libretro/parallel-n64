@@ -225,8 +225,8 @@ void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
  * with a picture the frame before had not, and is found by this. */
 void rdp_upscaler_set_kind(rdp_upscaler_t *u, uint64_t kind);
 
-/* What the triangle just given shows, for one that fills the screen: a sky
- * is drawn on the same corners every frame, and moves within them. */
+/* What the triangle just given shows: a sky is drawn on the same corners
+ * every frame and moves within them, water slides on its own. */
 typedef struct rdp_upscaler_texture
 {
    /* s, t at each vertex of one given by its vertices; for one of the
@@ -237,6 +237,8 @@ typedef struct rdp_upscaler_texture
     * without perspective) */
    double start[2];
    double period[2];
+   /* another picture is mixed with it, which may go elsewhere */
+   bool mixed;
 } rdp_upscaler_texture_t;
 void rdp_upscaler_set_texture(rdp_upscaler_t *u, const rdp_upscaler_texture_t *texture);
 /* A triangle that is not drawn, as it faces away: it has its place in the

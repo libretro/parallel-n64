@@ -66,6 +66,13 @@
 /* What a backdrop shows goes no further in a frame, in native pixels: it is
  * another part of it then */
 #define UPSCALER_BACKDROP      32.0
+/* What a triangle shows slid on it where its coordinates changed at the
+ * corners by this many times what they changed apart from each other; and
+ * counts from this far on, in native pixels, of the RDP's rounded triangles
+ * and of those given by their vertices */
+#define UPSCALER_SLIDE_EVEN    8.0
+#define UPSCALER_SLIDE_RDP     0.125
+#define UPSCALER_SLIDE_EXACT   0.015625
 
 /* What a triangle's move, other than that of the one before it, counts
  * against its change of shape, and what a match in the order the one before
@@ -138,6 +145,7 @@ typedef struct upscaler_prim
    /* rdp_upscaler_texture_t: s and t are the planes from @picture on, 0
     * when they are not known */
    unsigned picture;
+   bool mixed;
    double start[2];
    double period[2];
 } upscaler_prim_t;
@@ -662,6 +670,7 @@ static upscaler_prim_t *upscaler_add_prim(upscaler_record_t *rec,
    p->writer    = 0;
    p->texels    = 0;
    p->picture   = 0;
+   p->mixed     = false;
    p->kin       = 0;
    p->stayed    = false;
    p->gone      = false;
@@ -932,6 +941,7 @@ void rdp_upscaler_set_texture(rdp_upscaler_t *u, const rdp_upscaler_texture_t *t
    }
    else
       p->picture = 4;
+   p->mixed = texture->mixed;
    for (i = 0; i < 2; i++)
    {
       p->start[i]  = texture->start[i];
@@ -1492,28 +1502,23 @@ static bool upscaler_plane_motion(const upscaler_prim_t *p,
    return upscaler_planes_motion(a, b, x, y, d);
 }
 
-/* Of one that fills the screen, and did: the planes of what it shows, now
- * and in the frame before, where it moved within its corners. */
-static bool upscaler_backdrop(const upscaler_prim_t *p, const upscaler_prim_t *q,
-      double rx, double ry, double (*now)[3], double (*was)[3])
+/* Whether what @p and @q show can be told apart by their coordinates */
+static bool upscaler_same_picture(const upscaler_prim_t *p, const upscaler_prim_t *q)
+{
+   return p->picture && p->picture == q->picture
+      && !((p->flags ^ q->flags) & RDP_UPSCALER_PERSPECTIVE)
+      && p->period[0] == q->period[0] && p->period[1] == q->period[1];
+}
+
+/* The planes of what @p shows, now and in the frame before, those of @q with
+ * @slid taken off its coordinates; and how far that was at (@rx, @ry), @d.
+ * False if it is not known, or further than one goes. */
+static bool upscaler_picture_planes(const upscaler_prim_t *p, const upscaler_prim_t *q,
+      const double *slid, double rx, double ry, double (*now)[3], double (*was)[3], double *d)
 {
    const bool perspective = (p->flags & RDP_UPSCALER_PERSPECTIVE) != 0;
    const double *a[3], *b[3];
-   double d[2], slid[2];
    unsigned i, k;
-   if (     !p->picture || p->picture != q->picture
-         || ((p->flags ^ q->flags) & RDP_UPSCALER_PERSPECTIVE)
-         || p->period[0] != q->period[0] || p->period[1] != q->period[1])
-      return false;
-   for (i = 0; i < 2; i++)
-   {
-      /* (it starts over after a period) */
-      slid[i] = q->start[i] - p->start[i];
-      if (p->period[i] > 0.0)
-         slid[i] -= p->period[i] * floor(slid[i] / p->period[i] + 0.5);
-   }
-   if (slid[0] == 0.0 && slid[1] == 0.0 && p->texels == q->texels)
-      return false;
    for (k = 0; k < 3; k++)
    {
       now[2][k] = perspective ? p->plane[6][k] : k ? 0.0 : 1.0;
@@ -1529,8 +1534,90 @@ static bool upscaler_backdrop(const upscaler_prim_t *p, const upscaler_prim_t *q
       a[i] = now[i];
       b[i] = was[i];
    }
-   return upscaler_planes_motion(a, b, rx, ry, d)
+   return upscaler_planes_motion(a, b, rx, ry, d);
+}
+
+/* Of one that fills the screen, and did: the planes of what it shows, now
+ * and in the frame before, where it moved within its corners. */
+static bool upscaler_backdrop(const upscaler_prim_t *p, const upscaler_prim_t *q,
+      double rx, double ry, double (*now)[3], double (*was)[3])
+{
+   double d[2], slid[2];
+   unsigned i;
+   if (!upscaler_same_picture(p, q))
+      return false;
+   for (i = 0; i < 2; i++)
+   {
+      /* (it starts over after a period) */
+      slid[i] = q->start[i] - p->start[i];
+      if (p->period[i] > 0.0)
+         slid[i] -= p->period[i] * floor(slid[i] / p->period[i] + 0.5);
+   }
+   if (slid[0] == 0.0 && slid[1] == 0.0 && p->texels == q->texels)
+      return false;
+   return upscaler_picture_planes(p, q, slid, rx, ry, now, was, d)
       && d[0] * d[0] + d[1] * d[1] <= UPSCALER_BACKDROP * UPSCALER_BACKDROP;
+}
+
+/* Whether the picture of a triangle slides on it (water, a belt, a screen's
+ * text): by where the picture starts, and by its coordinates where those
+ * changed by as much at each corner. @perm: which of @q's corners @p's are;
+ * NULL where the screen cut them, and its coordinates were followed as they
+ * are. @slid: for upscaler_picture_planes. */
+static bool upscaler_slides(const upscaler_prim_t *p, const upscaler_prim_t *q,
+      const unsigned *perm, double *slid)
+{
+   const bool perspective = (p->flags & RDP_UPSCALER_PERSPECTIVE) != 0;
+   double by[2][3];
+   bool slides = false;
+   unsigned i, k;
+   /* (one picture over another, a river's: neither says where the whole of
+    * it goes, and the triangle does as well) */
+   if (p->mixed || !upscaler_same_picture(p, q))
+      return false;
+   for (i = 0; i < 2; i++)
+      slid[i] = q->start[i] - p->start[i];
+   if (slid[0] == 0.0 && slid[1] == 0.0
+         && (!perm || ((p->flags & UPSCALER_VERTICES) && p->texels == q->texels)
+            /* (drawn again where it was, as most is while the view stands) */
+            || (upscaler_same_corners(p, q)
+               && !memcmp(p->plane[p->picture], q->plane[p->picture], 2 * sizeof(p->plane[0])))))
+      return false;
+   memset(by, 0, sizeof(by));
+   for (k = 0; k < 3 && perm; k++)
+   {
+      const double x = p->cx[k], y = p->cy[k], u = q->cx[perm[k]], v = q->cy[perm[k]];
+      const double pw = perspective ? p->plane[6][0] + p->plane[6][1] * x + p->plane[6][2] * y : 1.0;
+      const double qw = perspective ? q->plane[6][0] + q->plane[6][1] * u + q->plane[6][2] * v : 1.0;
+      if (pw <= 0.0 || qw <= 0.0)
+         return false;
+      for (i = 0; i < 2; i++)
+      {
+         const double *a = p->plane[p->picture + i], *b = q->plane[q->picture + i];
+         by[i][k] = (b[0] + b[1] * u + b[2] * v) / qw - (a[0] + a[1] * x + a[2] * y) / pw;
+      }
+   }
+   for (i = 0; i < 2; i++)
+   {
+      double low = by[i][0], high = by[i][0], all;
+      for (k = 1; k < 3; k++)
+      {
+         low  = by[i][k] < low ? by[i][k] : low;
+         high = by[i][k] > high ? by[i][k] : high;
+      }
+      all = (by[i][0] + by[i][1] + by[i][2]) / 3.0 - slid[i];
+      /* (it starts over after a period, as a picture that repeats looks the
+       * same a period on) */
+      if (p->period[i] > 0.0)
+      {
+         const double periods = p->period[i] * floor(all / p->period[i] + 0.5);
+         slid[i] += periods;
+         all     -= periods;
+      }
+      if (fabs(all) > (high - low) * UPSCALER_SLIDE_EVEN)
+         slides = true;
+   }
+   return slides;
 }
 
 /* How many corners of @p are at the edge of the screen or beyond it, where
@@ -2151,7 +2238,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          float affine[6] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
          unsigned perm[3];
          unsigned pick[3];
-         double d[2];
+         double d[2], slid[2];
          double rx = 0.0, ry = 0.0;
          float pl[18];
          const upscaler_prim_t *q = NULL;
@@ -2162,6 +2249,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool front  = false;
          bool by_corners = false;
          bool backdrop   = false;
+         bool slides     = false;
 
          if (!still)
          {
@@ -2303,9 +2391,31 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                moved = false;
             }
          }
+         if (     !still && q && !backdrop && !texels && p->picture
+               && upscaler_slides(p, q, told ? NULL : perm, slid))
+         {
+            static const unsigned own[3] = { 0, 1, 2 };
+            const double least = (p->flags & UPSCALER_VERTICES) ? UPSCALER_SLIDE_EXACT : UPSCALER_SLIDE_RDP;
+            double now[3][3], was[3][3], apart;
+            upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+            if (upscaler_picture_planes(p, q, slid, rx, ry, now, was, d))
+            {
+               /* from where the triangle itself was */
+               if (moved)
+               {
+                  d[0] -= affine[0] * rx + affine[1] * ry + affine[2] - rx;
+                  d[1] -= affine[3] * rx + affine[4] * ry + affine[5] - ry;
+               }
+               apart  = d[0] * d[0] + d[1] * d[1];
+               slides = apart >= least * least && apart <= UPSCALER_BACKDROP * UPSCALER_BACKDROP;
+            }
+            if (slides)
+               upscaler_planes_out((const double (*)[3])now, (const double (*)[3])was, own,
+                     ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
+         }
          /* (what the screen cut is told by its texels, and what is given
           * by its vertices has their planes) */
-         if (     moved && !planes && !told && !((p->flags | q->flags) & UPSCALER_VERTICES)
+         if (     moved && !planes && !told && !slides && !((p->flags | q->flags) & UPSCALER_VERTICES)
                && (p->flags & q->flags & RDP_UPSCALER_PERSPECTIVE))
          {
             static const unsigned own[3] = { 0, 1, 2 };
@@ -2315,7 +2425,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                upscaler_planes_out((const double (*)[3])now, (const double (*)[3])was, own,
                      ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
          }
-         if (backdrop)
+         if (backdrop || slides)
             planes = false;
          else if (planes)
             upscaler_planes_out((const double (*)[3])p->plane, (const double (*)[3])q->plane, pick,

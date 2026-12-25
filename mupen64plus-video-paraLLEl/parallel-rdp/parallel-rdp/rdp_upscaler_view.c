@@ -74,6 +74,21 @@ uint64_t rdp_upscaler_view_signature(const rdp_upscaler_view_t *view, unsigned o
 	return rdp_upscaler_hash(upscaler_view_kind(view, op, tile), view->load_addr);
 }
 
+/* Whether two tiles' pictures are mixed: the combiner takes TEXEL1 in its
+ * first cycle, or in its second TEXEL0, which is that there; and they are not
+ * two sizes of the one, for its level of detail. */
+static bool upscaler_view_mixed(const rdp_upscaler_view_t *view)
+{
+	const uint32_t hi = view->combine[0], lo = view->combine[1];
+	/* two cycles, without the level of detail */
+	if (((view->other_modes[0] >> 20) & 3) != 1 || (view->other_modes[0] & (1u << 16)))
+		return false;
+	return ((hi >> 20) & 15) == 2 || (lo >> 28) == 2 || ((hi >> 15) & 31) == 2 || ((hi >> 15) & 31) == 9
+		|| ((lo >> 15) & 7) == 2
+		|| ((hi >> 5) & 15) == 1 || ((lo >> 24) & 15) == 1 || (hi & 31) == 1 || (hi & 31) == 8
+		|| ((lo >> 6) & 7) == 1;
+}
+
 /* Where the tile's picture starts and how often it repeats, in the units of
  * s and t (over w, in perspective) before the tile shifts them */
 static void upscaler_view_texture(const rdp_upscaler_view_t *view, unsigned tile, bool perspective,
@@ -82,6 +97,7 @@ static void upscaler_view_texture(const rdp_upscaler_view_t *view, unsigned tile
 	const uint32_t word = view->tile[tile & 7][1];
 	unsigned i;
 	texture->st = NULL;
+	texture->mixed = upscaler_view_mixed(view);
 	for (i = 0; i < 2; i++)
 	{
 		/* t's shift, mask and mirror bit are 10 above s's */

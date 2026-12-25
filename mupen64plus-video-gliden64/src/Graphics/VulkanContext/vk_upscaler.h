@@ -43,6 +43,7 @@ typedef struct gliden64_upscaler_view
    float texel_scale[2];
    float texel_start[2];
    float texel_period[2];
+   bool texel_mixed;          /* with another texture's */
    /* What it is drawn with but for its texture's picture; 0: without one */
    uint64_t kind;
 } gliden64_upscaler_view;

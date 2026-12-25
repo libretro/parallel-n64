@@ -1473,6 +1473,64 @@ static void test_slow(void)
    rdp_upscaler_free(u);
 }
 
+/* A belt that goes 5 pixels right a frame, a texel of it 2 pixels, whose
+ * picture slides on it: by 4 texels at each corner, or by where it starts;
+ * not by a whole period, nor where its corners do not agree, nor where
+ * another picture is mixed with it */
+static void test_belt(void)
+{
+   enum { BELT_CORNERS = 0, BELT_START, BELT_PERIOD, BELT_UNEVEN, BELT_MIXED, BELT_CASES };
+   static const char *const what[BELT_CASES] = {
+      "a belt's picture slides by its coordinates", "a belt's picture slides by where it starts",
+      "a whole period is no slide", "a picture that stretches does not slide",
+      "of two pictures neither is followed" };
+   int c, frame;
+   for (c = 0; c < BELT_CASES; c++)
+   {
+      rdp_upscaler_t *u = rdp_upscaler_new();
+      rdp_upscaler_geometry_t g;
+      double mx = 0.0, my = 0.0, z;
+      const bool slides = c == BELT_CORNERS || c == BELT_START;
+      rdp_upscaler_configure(u, true, 8, false);
+      scanout(u, FB, &g);
+      for (frame = 0; frame < 2; frame++)
+      {
+         const float x = 100.0f + 5.0f * (float)frame, off = 4.0f * (float)frame;
+         float xyz[9]  = { 0.0f, 60.0f, 1.0f, 0.0f, 60.0f, 1.0f, 0.0f, 120.0f, 1.0f };
+         float st[6]   = { 0.0f, 0.0f, 40.0f, 0.0f, 0.0f, 30.0f };
+         double planes[9] = { 0.0, 1.0 / 80.0, 0.0, -1.0, 0.0, 1.0 / 60.0, 1.0, 0.0, 0.0 };
+         rdp_upscaler_texture_t texture;
+         memset(&texture, 0, sizeof(texture));
+         texture.period[0] = texture.period[1] = 32.0;
+         texture.st        = st;
+         texture.mixed     = c == BELT_MIXED;
+         xyz[0]    = xyz[6] = x;
+         xyz[3]    = x + 80.0f;
+         planes[0] = -x / 80.0;
+         if (c == BELT_CORNERS || c == BELT_MIXED)
+            st[0] += off, st[2] += off, st[4] += off;
+         else if (c == BELT_START)
+            texture.start[0] = -off;
+         else if (c == BELT_PERIOD)
+            st[0] += 8.0f * off, st[2] += 8.0f * off, st[4] += 8.0f * off;
+         else
+            st[2] += off;
+         rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+         rdp_upscaler_triangle_vertices(u, xyz, planes, sig(81), (uint32_t)frame + 1,
+               RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TEXTURED);
+         rdp_upscaler_set_texture(u, &texture);
+         rdp_upscaler_set_writer(u, 1);
+         scanout(u, FB, &g);
+      }
+      /* (as planes, or, without, by its corners) */
+      CHECK(g.num_vertices == 3
+            && (plane_motion_at(&g.vertices[0], 120.0 * SCALE, 75.0 * SCALE, &mx, &my)
+               || (!slides && motion_at(&g, 120.0 * SCALE, 75.0 * SCALE, &mx, &my, &z)))
+            && near(mx, (slides ? 3.0 : -5.0) * SCALE, 0.01) && near(my, 0.0, 0.01), what[c]);
+      rdp_upscaler_free(u);
+   }
+}
+
 /* A sky in perspective over the screen, on corners that stay (as the RDP
  * gets it, or @given: by its vertices), its picture starting 3 texels less
  * on each frame, over the 32 it repeats after. A texel is 4 pixels at the
@@ -1609,6 +1667,7 @@ int main(void)
    unsigned i;
    for (i = 0; i < 8; i++)
       test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+   test_belt();
    test_sky(false);
    test_sky(true);
    test_scene(0);

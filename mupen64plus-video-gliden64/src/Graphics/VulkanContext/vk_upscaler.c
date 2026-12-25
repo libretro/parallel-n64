@@ -436,6 +436,7 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
       {
          texture.start[i]  = view->texel_start[i];
          texture.period[i] = view->texel_period[i];
+         texture.mixed     = view->texel_mixed;
       }
    }
 
