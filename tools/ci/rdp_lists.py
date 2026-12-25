@@ -21,7 +21,7 @@ from cpu_fpu import image, words  # noqa: E402
 from cpu_bus import CODE  # noqa: E402
 from rdp_frames import DPC, IMAGE, LIST, kick, li, sw, ori, T0, T1  # noqa: E402
 
-DEPTH, TEXTURE, GREY, CLEAR, CHECKER = 0x140000, 0x80190000, 0x80191000, 0x80192000, 0x80193000
+DEPTH, TEXTURE, GREY, CLEAR, CHECKER, TLUTS, INDEX5 = 0x140000, 0x80190000, 0x80191000, 0x80192000, 0x80193000, 0x80194000, 0x80195000
 RED, GREEN, BLUE, WHITE, BLACK = 0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0
 SIZE = 24       # of a cell
 CHECKS = []     # (what, x, y, color)
@@ -90,6 +90,14 @@ def scene():
                                             ("flipped rectangle", 244, 127, 0, 2, RED, BLUE)):
         CHECKS.append((what + "'s last of a texel", x, y, first))
         CHECKS.append((what + "'s first of the next", x + dx, y + dy, then))
+    # the same 4-bit texture, all of color 5, with a palette and then another whose
+    # first colors are alike
+    for x, tlut, seen in ((200, TLUTS, RED), (220, TLUTS + 32, BLUE)):
+        out += [0x27000000, 0, 0x3d100000, tlut & 0x1fffffff, 0x35000100, 0x07000000, 0x30000000, 0x0703c000]
+        out += [0x27000000, 0, 0x3d500000 | 7, INDEX5 & 0x1fffffff, 0x35500200, 0x07000000, 0x33000000, 0x0703f000]
+        out += [0x27000000, 0, ONE_CYCLE | 0x8000, 0, 0x35400200, 0, 0x32000000, 0x0003c03c] + texrect(x, 114, 16, 16, step=0x04000400)
+        CHECKS.append(("a 4-bit texture's color 5, palette of the %s" % ("first" if x == 200 else "second"), x + 8, 122, seen))
+    out += [0x27000000, 0, ONE_CYCLE, 0, 0x3d100007, TEXTURE & 0x1fffffff, 0x35100400, 0, 0x34000000, 0x0001c01c]
     # repeated once by its mask, not mirrored, then clamped
     out += [0x27000000, 0, 0x35100400, 0x000ccc30 | 0x200, 0x32000000, 0x0003c03c] + texrect(280, 150, 16, 16, step=0x04000400)
     CHECKS.append(("a texture its mask repeats, clamped at twice its size", 289, 152, RED))
@@ -132,6 +140,11 @@ def scene():
         out += [0x27000000, 0, ONE_CYCLE, mode] + TEXEL + [0x3d100007, CLEAR & 0x1fffffff, 0x35100400, 0]
         out += [0x34000000, 0x0001c01c] + texrect(x, 190, 24, 24)
         CHECKS.append(("coverage times alpha, mode %x" % mode, x + 12, 202, seen))
+    # loads and a tile that go past the end of TMEM: 8 KB of YUV texels, 256
+    # colors from its last 16 words on, and a tile of a line from its last word on
+    out += [0x27000000, 0, 0x3d300000 | 7, TEXTURE & 0x1fffffff, 0x35300000, 0x07000000, 0x33000000, 0x07fff000]
+    out += [0x27000000, 0, 0x3d100000, TLUTS & 0x1fffffff, 0x350001f0, 0x07000000, 0x30000000, 0x073fc000]
+    out += [0x27000000, 0, ONE_CYCLE, 0, 0x351021ff, 0, 0x32000000, 0x0003c03c] + texrect(16, 220, 16, 16, step=0x04000400)
     return out + [0x29000000, 0]
 
 
@@ -146,6 +159,7 @@ def main():
     code = li(T0, DPC) + [ori(T1, 0, 1), sw(T1, 0xc, T0)] + kick(LIST, LIST + 4 * len(data)) + [beq(0, 0, -1), 0]
     texture = [0xf801f801, 0xf801f801, 0x003f003f, 0x003f003f] * 8
     checker = [0xf801003f, 0xf801003f, 0xf801003f, 0xf801003f, 0x003ff801, 0x003ff801, 0x003ff801, 0x003ff801] * 2
+    tluts = b"".join(((color if i == 5 else 1).to_bytes(2, "big")) for color in (0xf801, 0x003f) for i in range(16))
     runs = [("sw", a.host, "angrylion", [], 1)] + ([("vk", a.vk, "parallel", [], 1)] if a.vk else [])
     # glN64 filters as the RDP does where its option says so: with every
     # combiner's own shader, and with the shared one
@@ -157,7 +171,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         rom = os.path.join(tmp, "lists.z64")
         image(rom, b"RDP LISTS", [(CODE, words(code)), (LIST, words(data)), (TEXTURE, words(texture)),
-                                  (GREY, b"\xff" * 64), (CLEAR, b"\x07\xc0" * 64), (CHECKER, words(checker))], [], CODE)
+                                  (GREY, b"\xff" * 64), (CLEAR, b"\x07\xc0" * 64), (CHECKER, words(checker)), (TLUTS, tluts), (INDEX5, b"\x55" * 256)], [], CODE)
         for api, host, gfx, options, exact in runs:
             for f in os.listdir(tmp):
                 if ".raw" in f:

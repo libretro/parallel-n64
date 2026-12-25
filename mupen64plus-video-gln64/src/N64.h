@@ -12,6 +12,8 @@ extern "C" {
 #define MI_INTR_DP      0x20        // Bit 5: DP intr 
 
 extern uint64_t TMEM[512];
+/* counts the loads into it: what was read from it stands until this moves */
+extern uint32_t TMEM_loads;
 extern uint32_t RDRAMSize;
 
 extern GFX_INFO gfx_info;

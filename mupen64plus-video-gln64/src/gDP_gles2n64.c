@@ -495,6 +495,7 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
     uint32_t width, height, address, bpl, bpl2, height2;
 	struct gDPLoadTileInfo *info;
 
+	TMEM_loads++;
 	gln64gDPSetTileSize( tile, uls, ult, lrs, lrt );
 	gDP.loadTile = &gDP.tiles[tile];
 	gDP.loadTile->loadType = LOADTYPE_TILE;
@@ -612,6 +613,7 @@ void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	uint32_t bytes, address;
     struct gDPLoadTileInfo *info;
 
+	TMEM_loads++;
 	gln64gDPSetTileSize( tile, uls, ult, lrs, dxt );
 	gDP.loadTile = &gDP.tiles[tile];
 	gDP.loadTile->loadType = LOADTYPE_BLOCK;
@@ -650,7 +652,7 @@ void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	if (gDP.loadTile->size == G_IM_SIZ_32b)
 		gln64gDPLoadBlock32(gDP.loadTile->uls, gDP.loadTile->lrs, dxt);
 	else if (gDP.loadTile->format == G_IM_FMT_YUV)
-		memcpy(TMEM, &gfx_info.RDRAM[address], bytes); // HACK!
+		memcpy(TMEM, &gfx_info.RDRAM[address], MIN(bytes, sizeof(TMEM))); // HACK!
 	else {
       uint32_t tmemAddr = gDP.loadTile->tmem;
 
@@ -684,7 +686,9 @@ void gln64gDPLoadTLUT( uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	gln64gDPSetTileSize( tile, uls, ult, lrs, lrt );
 	if (gDP.tiles[tile].tmem < 256)
 		return;
+	TMEM_loads++;
 	count = (uint16_t)((gDP.tiles[tile].lrs - gDP.tiles[tile].uls + 1) * (gDP.tiles[tile].lrt - gDP.tiles[tile].ult + 1));
+	count = MIN(count, 512 - gDP.tiles[tile].tmem); /* a color to each of TMEM's 64 bits */
 	address = gDP.textureImage.address + gDP.tiles[tile].ult * gDP.textureImage.bpl + (gDP.tiles[tile].uls << gDP.textureImage.size >> 1);
 	pal = (uint16_t)((gDP.tiles[tile].tmem - 256) >> 4);
 	dest = (uint16_t*)&TMEM[gDP.tiles[tile].tmem];
@@ -699,8 +703,7 @@ void gln64gDPLoadTLUT( uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 			dest += 4;
 		}
 
-      /* TODO/FIXME - should be CRC_CalculatePalette here instead */
-		gDP.paletteCRC16[pal] = Hash_Calculate(0xFFFFFFFF, &TMEM[256 + (pal << 4)], 16);
+		gDP.paletteCRC16[pal] = Hash_Calculate(0xFFFFFFFF, &TMEM[256 + (pal << 4)], 16 * sizeof(TMEM[0]));
 		++pal;
 	}
 

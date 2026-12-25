@@ -1052,30 +1052,57 @@ struct TextureParams
 	uint8_t size;
 };
 
+/* @_bytes of TMEM from its 64-bit word @_at on, round its end as the tiles go */
+static uint32_t tmem_crc(uint32_t _crc, uint32_t _at, uint32_t _bytes)
+{
+   uint32_t first;
+   _at   &= 511;
+   _bytes = MIN(_bytes, sizeof(TMEM));
+   first  = MIN(_bytes, (512 - _at) * sizeof(TMEM[0]));
+   _crc   = Hash_Calculate(_crc, &TMEM[_at], first);
+   return first < _bytes ? Hash_Calculate(_crc, TMEM, _bytes - first) : _crc;
+}
+
 static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
 {
-   const uint32_t line = gSP.textureTile[t]->line;
-   const uint32_t lineBytes = line << 3;
-
-   const uint64_t *src = (uint64_t*)&TMEM[gSP.textureTile[t]->tmem];
-   uint32_t crc = 0xFFFFFFFF;
-   crc = Hash_Calculate(crc, src, _params->height*lineBytes);
-
-   if (gSP.textureTile[t]->size == G_IM_SIZ_32b)
+   /* all it is made of, and the last one of each: a draw that changes
+    * neither the tile nor TMEM has the same */
+   struct crc_of
    {
-      src = (uint64_t*)&TMEM[gSP.textureTile[t]->tmem + 256];
-      crc = Hash_Calculate(crc, src, _params->height*lineBytes);
+      uint32_t loads, tmem, bytes;
+      uint32_t palette[2]; /* what reads it, and its checksum */
+      struct TextureParams params;
+   } of;
+   static struct crc_of last[2];
+   static uint32_t last_crc[2];
+   static bool known[2];
+
+   const struct gDPTile *tile = gSP.textureTile[t];
+   uint32_t crc;
+
+   memset(&of, 0, sizeof(of));
+   of.loads   = TMEM_loads;
+   of.tmem    = tile->tmem;
+   of.bytes   = _params->height * (tile->line << 3);
+   of.params  = *_params;
+   if (gDP.otherMode.textureLUT != G_TT_NONE || tile->format == G_IM_FMT_CI)
+   {
+      of.palette[0] = gDP.otherMode.textureLUT;
+      of.palette[1] = tile->size == G_IM_SIZ_4b ? gDP.paletteCRC16[tile->palette] : gDP.paletteCRC256;
    }
 
-   if (gDP.otherMode.textureLUT != G_TT_NONE || gSP.textureTile[t]->format == G_IM_FMT_CI) {
-      if (gSP.textureTile[t]->size == G_IM_SIZ_4b)
-         crc = Hash_Calculate( crc, &gDP.paletteCRC16[gSP.textureTile[t]->palette], 4 );
-      else if (gSP.textureTile[t]->size == G_IM_SIZ_8b)
-         crc = Hash_Calculate( crc, &gDP.paletteCRC256, 4 );
-   }
+   if (known[t] && !memcmp(&of, &last[t], sizeof(of)))
+      return last_crc[t];
 
-   crc = Hash_Calculate(crc, _params, sizeof(_params));
+   crc = tmem_crc(0xFFFFFFFF, of.tmem, of.bytes);
+   if (tile->size == G_IM_SIZ_32b)
+      crc = tmem_crc(crc, of.tmem + 256, of.bytes);
+   crc = Hash_Calculate(crc, of.palette, sizeof(of.palette));
+   crc = Hash_Calculate(crc, _params, sizeof(*_params));
 
+   last[t]     = of;
+   last_crc[t] = crc;
+   known[t]    = true;
    return crc;
 }
 
