@@ -2169,8 +2169,6 @@ static void glide64ProcessRDPList_internal(void)
    if (dp_end <= dp_current)
       return;
 
-   (*(uint32_t*)gfx_info.DPC_STATUS_REG) &= ~0x0002;
-
    __RSP.bLLE = true;
 
    // load command data
@@ -2218,7 +2216,7 @@ static void glide64ProcessRDPList_internal(void)
 
    __RSP.bLLE = false;
 
-   (*(uint32_t*)gfx_info.DPC_START_REG) = (*(uint32_t*)gfx_info.DPC_CURRENT_REG) = (*(uint32_t*)gfx_info.DPC_END_REG);
+   (*(uint32_t*)gfx_info.DPC_CURRENT_REG) = dp_end;
 }
 
 /******************************************************************

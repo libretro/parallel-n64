@@ -1365,7 +1365,7 @@ void RDP_DLParser_Process(void)
     status.gDlistCount++;
 
     /* the DP's address registers are 24-bit, and RDRAM is 8 MB at most */
-    start = *(gfx_info.DPC_START_REG) & 0x007FFFF8;
+    start = *(gfx_info.DPC_CURRENT_REG) & 0x007FFFF8;
     end = *(gfx_info.DPC_END_REG) & 0x007FFFF8;
     rdram_u32 = (uint32_t*)gfx_info.RDRAM;
 

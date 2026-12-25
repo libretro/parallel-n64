@@ -9,7 +9,6 @@ typedef struct N64Regs
 {
 	u32 *MI_INTR;
 
-	u32 *DPC_START;
 	u32 *DPC_END;
 	u32 *DPC_CURRENT;
 	u32 *DPC_STATUS;

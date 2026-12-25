@@ -49,7 +49,6 @@ static struct hle_t g_hle;
 static void (*l_CheckInterrupts)(void) = NULL;
 static void (*l_ProcessDlistList)(void) = NULL;
 static void (*l_ProcessAlistList)(void) = NULL;
-static void (*l_ProcessRdpList)(void) = NULL;
 static void (*l_ShowCFB)(void) = NULL;
 
 #ifdef HAVE_LLE
@@ -99,14 +98,6 @@ void HleProcessAlistList(void* UNUSED(user_defined))
         return;
 
     (*l_ProcessAlistList)();
-}
-
-void HleProcessRdpList(void* UNUSED(user_defined))
-{
-    if (l_ProcessRdpList == NULL)
-        return;
-
-    (*l_ProcessRdpList)();
 }
 
 void HleShowCFB(void* UNUSED(user_defined))
@@ -172,7 +163,6 @@ EXPORT void CALL hleInitiateRSP(RSP_INFO Rsp_Info, unsigned int* CycleCount)
     l_CheckInterrupts = Rsp_Info.CheckInterrupts;
     l_ProcessDlistList = Rsp_Info.ProcessDlistList;
     l_ProcessAlistList = Rsp_Info.ProcessAlistList;
-    l_ProcessRdpList = Rsp_Info.ProcessRdpList;
     l_ShowCFB = Rsp_Info.ShowCFB;
 
 #ifdef HAVE_LLE

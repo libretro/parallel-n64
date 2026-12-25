@@ -588,7 +588,6 @@ void gli_RDP_Half_1( u32 _c )
 #define rdram ((u32*)RDRAM)
 #define rsp_dmem ((u32*)DMEM)
 
-#define dp_start (*(u32*)REG.DPC_START)
 #define dp_end (*(u32*)REG.DPC_END)
 #define dp_current (*(u32*)REG.DPC_CURRENT)
 #define dp_status (*(u32*)REG.DPC_STATUS)
@@ -640,7 +639,7 @@ void gli_RDP_ProcessRDPList(void)
 	u32 memSize;
 	u32 offset;
 	if (ConfigOpen) {
-		dp_start = dp_current = dp_end;
+		dp_current = dp_end;
 		gli_gDPFullSync();
 		return;
 	}
@@ -700,5 +699,5 @@ void gli_RDP_ProcessRDPList(void)
 	gDP.changed |= CHANGED_COLORBUFFER;
 	gDP.changed &= ~CHANGED_CPU_FB_WRITE;
 
-	dp_start = dp_current = dp_end;
+	dp_current = dp_end;
 }

@@ -149,9 +149,14 @@ static void rsp_plugin_process_dlist(void)
     gfx.processDList();
 }
 
-static void rsp_plugin_process_rdp(void)
+static void rsp_plugin_write_dpc_reg(unsigned int reg, unsigned int value)
 {
-    gfx.processRDPList();
+    rdp_write_from_rsp(&g_dev.dp, reg, value);
+}
+
+static void rsp_plugin_sync_dpc_clock(void)
+{
+    rdp_sync_dpc_clock(&g_dev.dp);
 }
 
 static void rsp_plugin_show_cfb(void)
@@ -186,6 +191,9 @@ static void gfx_plugin_check_interrupts(void)
     extern int g_rsp_task_consumes_dp;
     struct mi_controller* mi = &g_dev.mi;
 
+    if (mi->regs[MI_INTR_REG] & MI_INTR_DP)
+        g_dev.dp.synced = 1;
+
     if (g_rsp_task_consumes_dp)
         return;
 
@@ -193,6 +201,11 @@ static void gfx_plugin_check_interrupts(void)
         return;
 
     mi->regs[MI_INTR_REG] &= ~MI_INTR_DP;
+    if (g_dev.dp.dpc_regs[DPC_STATUS_REG] & DPC_STATUS_FREEZE)
+    {
+        g_dev.dp.do_on_unfreeze |= DELAY_DP_INT;
+        return;
+    }
     cp0_update_count(mi->r4300);
     add_interrupt_event(&mi->r4300->cp0, DP_INT, 4000);
 }
@@ -327,7 +340,8 @@ static m64p_error plugin_start_rsp(void)
     rsp_info.CheckInterrupts = rsp_plugin_check_interrupts;
     rsp_info.ProcessDlistList = rsp_plugin_process_dlist;
     rsp_info.ProcessAlistList = NULL; /* no audio-plugin AList handler; audio type-2 tasks run on the HLE RSP (rsp_audio) */
-    rsp_info.ProcessRdpList = rsp_plugin_process_rdp;
+    rsp_info.WriteDpcReg = rsp_plugin_write_dpc_reg;
+    rsp_info.SyncDpcClock = rsp_plugin_sync_dpc_clock;
     rsp_info.ShowCFB = rsp_plugin_show_cfb;
 
     /* call the RSP plugin  */

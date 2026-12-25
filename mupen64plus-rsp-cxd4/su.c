@@ -72,7 +72,10 @@ int SP_halted_itself;
 
 void SP_CP0_MF(unsigned int rt, unsigned int rd)
 {
-    SR[rt] = *(CR[rd %= NUMBER_OF_CP0_REGISTERS]);
+    rd %= NUMBER_OF_CP0_REGISTERS;
+    if (rd == 0xC && GET_RSP_INFO(SyncDpcClock) != NULL)
+        GET_RSP_INFO(SyncDpcClock)();
+    SR[rt] = *CR[rd];
     SR[zero] = 0x00000000;
     if (rd == 0x7) { /* A read takes it; let the CPU have a turn with it held. */
         GET_RCP_REG(SP_SEMAPHORE_REG) = 0x00000001;
@@ -157,54 +160,22 @@ static void MT_SP_RESERVED(unsigned int rt)
     GET_RCP_REG(SP_SEMAPHORE_REG) = source;
     return;
 }
+static void write_dpc(unsigned int reg, unsigned int rt)
+{ /* the core has the RDP's side of it, and runs the list */
+    if (GET_RSP_INFO(WriteDpcReg) != NULL)
+        GET_RSP_INFO(WriteDpcReg)(reg, SR[rt]);
+}
 static void MT_CMD_START(unsigned int rt)
 {
-    const u32 source = SR[rt] & 0xFFFFFFF8ul; /* Funnelcube demo by marshallh */
-
-    if (GET_RCP_REG(DPC_BUFBUSY_REG)) /* lock hazards not implemented */
-        message("MTC0\nCMD_START");
-    GET_RCP_REG(DPC_END_REG)
-  = GET_RCP_REG(DPC_CURRENT_REG)
-  = GET_RCP_REG(DPC_START_REG)
-  = source;
-    return;
+    write_dpc(0, rt);
 }
 static void MT_CMD_END(unsigned int rt)
 {
-    if (GET_RCP_REG(DPC_BUFBUSY_REG))
-        message("MTC0\nCMD_END"); /* This is just CA-related. */
-    GET_RCP_REG(DPC_END_REG) = SR[rt] & 0xFFFFFFF8ul;
-    if (GET_RSP_INFO(ProcessRdpList) == NULL) /* zilmar GFX #1.2 */
-        return;
-    GET_RSP_INFO(ProcessRdpList)();
-    return;
+    write_dpc(1, rt);
 }
 static void MT_CMD_STATUS(unsigned int rt)
 {
-    pu32 DPC_STATUS_REG;
-
-    if (SR[rt] & 0xFFFFFD80ul) /* unsupported or reserved bits */
-        message("MTC0\nCMD_STATUS");
-    DPC_STATUS_REG = GET_RSP_INFO(DPC_STATUS_REG);
-
-    *DPC_STATUS_REG &= ~(!!(SR[rt] & 0x00000001) << 0);
-    *DPC_STATUS_REG |=  (!!(SR[rt] & 0x00000002) << 0);
-    *DPC_STATUS_REG &= ~(!!(SR[rt] & 0x00000004) << 1);
-    *DPC_STATUS_REG |=  (!!(SR[rt] & 0x00000008) << 1);
-    *DPC_STATUS_REG &= ~(!!(SR[rt] & 0x00000010) << 2);
-    *DPC_STATUS_REG |=  (!!(SR[rt] & 0x00000020) << 2);
-/* Some NUS-CIC-6105 SP tasks try to clear some DPC cycle timers. */
-    GET_RCP_REG(DPC_TMEM_REG)     &= !(SR[rt] & 0x00000040) ? ~0u : 0u;
- /* GET_RCP_REG(DPC_PIPEBUSY_REG) &= !(SR[rt] & 0x00000080) ? ~0u : 0u; */
- /* GET_RCP_REG(DPC_BUFBUSY_REG)  &= !(SR[rt] & 0x00000100) ? ~0u : 0u; */
-    GET_RCP_REG(DPC_CLOCK_REG)    &= !(SR[rt] & 0x00000200) ? ~0u : 0u;
-    return;
-}
-static void MT_CMD_CLOCK(unsigned int rt)
-{
-    message("MTC0\nCMD_CLOCK"); /* read-only?? */
-    GET_RCP_REG(DPC_CLOCK_REG) = SR[rt];
-    return; /* Appendix says this is RW; elsewhere it says R. */
+    write_dpc(3, rt);
 }
 static void MT_READ_ONLY(unsigned int rt)
 {
@@ -220,7 +191,7 @@ static void (*SP_CP0_MT[NUMBER_OF_CP0_REGISTERS])(unsigned int) = {
 MT_DMA_CACHE       ,MT_DMA_DRAM        ,MT_DMA_READ_LENGTH ,MT_DMA_WRITE_LENGTH,
 MT_SP_STATUS       ,MT_READ_ONLY       ,MT_READ_ONLY       ,MT_SP_RESERVED,
 MT_CMD_START       ,MT_CMD_END         ,MT_READ_ONLY       ,MT_CMD_STATUS,
-MT_CMD_CLOCK       ,MT_READ_ONLY       ,MT_READ_ONLY       ,MT_READ_ONLY
+MT_READ_ONLY       ,MT_READ_ONLY       ,MT_READ_ONLY       ,MT_READ_ONLY
 };
 
 /* DMA trace for the HLE replay oracle.

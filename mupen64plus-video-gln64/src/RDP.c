@@ -622,22 +622,15 @@ void RDP_Half_1( uint32_t _c )
       LLEcmd[__RSP.cmd](__RSP.w0, __RSP.w1);
 }
 
-static INLINE uint32_t GLN64_READ_RDP_DATA(uint32_t address)
-{
-	if ((*(uint32_t*)gfx_info.DPC_STATUS_REG) & 0x1)          // XBUS_DMEM_DMA enabled
-		return gfx_info.DMEM[(address & 0xfff)>>2];
-   return gfx_info.RDRAM[address>>2];
-}
-
 void gln64ProcessRDPList(void)
 {
    uint32_t i;
    bool set_zero = true;
-   const uint32_t length = gfx_info.DPC_END_REG - gfx_info.DPC_CURRENT_REG;
+   const uint32_t dp_current = *gfx_info.DPC_CURRENT_REG;
+   const uint32_t dp_end     = *gfx_info.DPC_END_REG;
+   const uint32_t length     = dp_end - dp_current;
 
-   (*(uint32_t*)gfx_info.DPC_STATUS_REG) &= ~0x0002;
-
-   if (gfx_info.DPC_END_REG <= gfx_info.DPC_CURRENT_REG)
+   if (dp_end <= dp_current)
       return;
 
    __RSP.bLLE = true;
@@ -645,7 +638,7 @@ void gln64ProcessRDPList(void)
    /* load command data */
    for (i = 0; i < length; i += 4)
    {
-      __RDP.cmd_data[__RDP.cmd_ptr] = rdp_read_data(*gfx_info.DPC_CURRENT_REG + i);
+      __RDP.cmd_data[__RDP.cmd_ptr] = rdp_read_data(dp_current + i);
       __RDP.cmd_ptr = (__RDP.cmd_ptr + 1) & maxCMDMask;
    }
 
@@ -683,5 +676,5 @@ void gln64ProcessRDPList(void)
    __RSP.bLLE = false;
    gSP.changed |= CHANGED_COLORBUFFER;
 
-   gfx_info.DPC_START_REG = gfx_info.DPC_CURRENT_REG = gfx_info.DPC_END_REG;
+   *gfx_info.DPC_CURRENT_REG = dp_end;
 }

@@ -74,7 +74,6 @@ EXPORT int CALL gliden64InitiateGFX(GFX_INFO _gfxInfo)
 	RDRAM = _gfxInfo.RDRAM;
 
 	REG.MI_INTR = _gfxInfo.MI_INTR_REG;
-	REG.DPC_START = _gfxInfo.DPC_START_REG;
 	REG.DPC_END = _gfxInfo.DPC_END_REG;
 	REG.DPC_CURRENT = _gfxInfo.DPC_CURRENT_REG;
 	REG.DPC_STATUS = _gfxInfo.DPC_STATUS_REG;
@@ -117,7 +116,7 @@ EXPORT void CALL gliden64ProcessDList(void)
 EXPORT void CALL gliden64ProcessRDPList(void)
 {
 	if (!l_bRomOpen) {
-		*REG.DPC_START = *REG.DPC_CURRENT = *REG.DPC_END;
+		*REG.DPC_CURRENT = *REG.DPC_END;
 		list_done();
 		return;
 	}

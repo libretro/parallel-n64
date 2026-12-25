@@ -1,6 +1,5 @@
 #include <stdio.h>
 #include <stdlib.h>
-int angrylion_sync_full_seen;
 // bit constants for DP_STATUS
 #define DP_STATUS_XBUS_DMA      0x001   // DMEM DMA mode is set
 #define DP_STATUS_FREEZE        0x002   // Freeze has been set
@@ -787,7 +786,6 @@ void rdp_sync_full(uint32_t wid, const uint32_t* args)
 {
     uint32_t k;
 
-    angrylion_sync_full_seen = 1;
     rdp_noise_field++;
 
     /* The per-primitive noise counter restarts every frame, so noise

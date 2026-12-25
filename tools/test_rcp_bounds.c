@@ -62,7 +62,6 @@ gfx_plugin_functions gfx;
 rsp_plugin_functions rsp;
 rsp_plugin_functions rsp_audio;
 uint32_t CountPerScanlineOverride = 0;
-int angrylion_sync_full_seen = 0;
 
 static uint32_t s_cp0_regs[CP0_REGS_COUNT];
 /* the AI's and the VI's events, kept while a check asks for them */

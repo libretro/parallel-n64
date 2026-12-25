@@ -431,7 +431,8 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    g_dev.dp.dpc_regs[DPC_START_REG] = GETDATA(curr, uint32_t);
    g_dev.dp.dpc_regs[DPC_END_REG]   = GETDATA(curr, uint32_t);
    g_dev.dp.dpc_regs[DPC_CURRENT_REG] = GETDATA(curr, uint32_t);
-   curr += 4; /* Padding from old implementation. */
+   /* Padding once, and only looked at with END_VALID, which was not set then */
+   g_dev.dp.first_end = GETDATA(curr, uint32_t);
    g_dev.dp.dpc_regs[DPC_STATUS_REG] = GETDATA(curr, uint32_t);
    curr += 11; // Duplicated DPC status flag bytes from old implementation
    /* The final byte of the old 12-byte flag/padding block was always
@@ -971,7 +972,7 @@ int savestates_save_m64p(unsigned char *data, size_t size)
    PUTDATA(curr, uint32_t, g_dev.dp.dpc_regs[DPC_START_REG]);
    PUTDATA(curr, uint32_t, g_dev.dp.dpc_regs[DPC_END_REG]);
    PUTDATA(curr, uint32_t, g_dev.dp.dpc_regs[DPC_CURRENT_REG]);
-   PUTDATA(curr, uint32_t, 0); /* Padding from oold implementation */
+   PUTDATA(curr, uint32_t, g_dev.dp.first_end);
    PUTDATA(curr, uint32_t, g_dev.dp.dpc_regs[DPC_STATUS_REG]);
    PUTDATA(curr, uint8_t, (g_dev.dp.dpc_regs[DPC_STATUS_REG] & 0x1) != 0);
    PUTDATA(curr, uint8_t, (g_dev.dp.dpc_regs[DPC_STATUS_REG] & 0x2) != 0);

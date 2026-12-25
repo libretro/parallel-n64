@@ -28,6 +28,10 @@ extern "C"
 	int RSP_MFC0(RSP::CPUState *rsp, unsigned rt, unsigned rd)
 	{
 		rd &= 15;
+#ifdef PARALLEL_INTEGRATION
+		if (rd == CP0_REGISTER_CMD_CLOCK)
+			RSP::rsp.SyncDpcClock();
+#endif
 		uint32_t res = *rsp->cp0.cr[rd];
 		if (rt)
 			rsp->sr[rt] = res;
@@ -268,44 +272,20 @@ extern "C"
 			*rsp->cp0.cr[CP0_REGISTER_SP_SEMAPHORE] = 0;
 			break;
 
+		/* the core has the RDP's side of it, and runs the list */
 		case CP0_REGISTER_CMD_START:
-#ifdef INTENSE_DEBUG
-			fprintf(stderr, "CMD_START 0x%x\n", val & 0xfffffff8u);
-#endif
-			*rsp->cp0.cr[CP0_REGISTER_CMD_START] = *rsp->cp0.cr[CP0_REGISTER_CMD_CURRENT] =
-			    *rsp->cp0.cr[CP0_REGISTER_CMD_END] = val & 0xfffffff8u;
-			break;
-
 		case CP0_REGISTER_CMD_END:
-#ifdef INTENSE_DEBUG
-			fprintf(stderr, "CMD_END 0x%x\n", val & 0xfffffff8u);
-#endif
-			*rsp->cp0.cr[CP0_REGISTER_CMD_END] = val & 0xfffffff8u;
-
-#ifdef PARALLEL_INTEGRATION
-			RSP::rsp.ProcessRdpList();
-#endif
-			break;
-
-		case CP0_REGISTER_CMD_CLOCK:
-			*rsp->cp0.cr[CP0_REGISTER_CMD_CLOCK] = val;
-			break;
-
 		case CP0_REGISTER_CMD_STATUS:
-			*rsp->cp0.cr[CP0_REGISTER_CMD_STATUS] &= ~(!!(val & 0x1) << 0);
-			*rsp->cp0.cr[CP0_REGISTER_CMD_STATUS] |= (!!(val & 0x2) << 0);
-			*rsp->cp0.cr[CP0_REGISTER_CMD_STATUS] &= ~(!!(val & 0x4) << 1);
-			*rsp->cp0.cr[CP0_REGISTER_CMD_STATUS] |= (!!(val & 0x8) << 1);
-			*rsp->cp0.cr[CP0_REGISTER_CMD_STATUS] &= ~(!!(val & 0x10) << 2);
-			*rsp->cp0.cr[CP0_REGISTER_CMD_STATUS] |= (!!(val & 0x20) << 2);
-			*rsp->cp0.cr[CP0_REGISTER_CMD_TMEM_BUSY] &= !(val & 0x40) * -1;
-			*rsp->cp0.cr[CP0_REGISTER_CMD_CLOCK] &= !(val & 0x200) * -1;
+#ifdef PARALLEL_INTEGRATION
+			RSP::rsp.WriteDpcReg((rd & 15) - CP0_REGISTER_CMD_START, val);
+#endif
 			break;
 
 		/* DMA_FULL and DMA_BUSY are read-only */
 		case CP0_REGISTER_DMA_FULL:
 		case CP0_REGISTER_DMA_BUSY:
 		case CP0_REGISTER_CMD_CURRENT:
+		case CP0_REGISTER_CMD_CLOCK:
 		case CP0_REGISTER_CMD_BUSY:
 		case CP0_REGISTER_CMD_PIPE_BUSY:
 		case CP0_REGISTER_CMD_TMEM_BUSY:

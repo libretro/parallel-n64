@@ -67,7 +67,10 @@ typedef struct {
     void (*CheckInterrupts)(void);
     void (*ProcessDlistList)(void);
     void (*ProcessAlistList)(void);
-    void (*ProcessRdpList)(void);
+    /* A write to a register of the RDP's, 0 (DPC_START) to 7, which may run a
+     * list; and to bring DPC_CLOCK up to date before it is read */
+    void (*WriteDpcReg)(unsigned int reg, unsigned int value);
+    void (*SyncDpcClock)(void);
     void (*ShowCFB)(void);
 } RSP_INFO;
 

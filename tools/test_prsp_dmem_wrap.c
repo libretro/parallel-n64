@@ -97,7 +97,6 @@ static void init_plugin(void)
     info.CheckInterrupts = no_op;
     info.ProcessDlistList = no_op;
     info.ProcessAlistList = no_op;
-    info.ProcessRdpList = no_op;
     info.ShowCFB = no_op;
     parallelRSPInitiateRSP(info, &cycles);
 }

@@ -37,6 +37,7 @@ enum
     DPC_STATUS_FREEZE        = 0x002,
     DPC_STATUS_FLUSH         = 0x004,
     DPC_STATUS_START_GCLK    = 0x008,
+    DPC_STATUS_PIPE_BUSY     = 0x020,
     DPC_STATUS_CBUF_READY    = 0x080,
     DPC_STATUS_END_VALID     = 0x200,
     DPC_STATUS_START_VALID   = 0x400,
@@ -85,7 +86,10 @@ struct rdp_core
 {
     uint32_t dpc_regs[DPC_REGS_COUNT];
     uint32_t dps_regs[DPS_REGS_COUNT];
-    unsigned char do_on_unfreeze;
+
+    /* where the list in hand ends while another waits for it (END_VALID),
+     * its end already in the register */
+    uint32_t first_end;
 
     /* cpu count the clock counter was last folded at, and its value then */
     uint32_t clock_base;
@@ -95,6 +99,10 @@ struct rdp_core
 
     struct rsp_core* sp;
     struct mi_controller* mi;
+
+    /* set by the renderer's interrupt, which a sync full raises */
+    int synced;
+    unsigned char do_on_unfreeze;
 };
 
 static osal_inline uint32_t dpc_reg(uint32_t address)
@@ -123,6 +131,11 @@ void rdp_restore_dpc_clock(struct rdp_core* dp);
 
 void read_dpc_regs(void* opaque, uint32_t address, uint32_t* value);
 void write_dpc_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask);
+
+/* A write of the RSP's. A frozen RDP runs its lists all the same: the RSP does
+ * not run beside the CPU here, and would wait for room in the buffer forever.
+ * Only the interrupt at their end waits. */
+void rdp_write_from_rsp(struct rdp_core* dp, uint32_t reg, uint32_t value);
 
 void read_dps_regs(void* opaque, uint32_t address, uint32_t* value);
 void write_dps_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask);

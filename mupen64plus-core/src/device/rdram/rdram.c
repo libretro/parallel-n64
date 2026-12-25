@@ -88,6 +88,7 @@ static size_t get_module(const struct rdram* rdram, uint32_t address)
 
 static void read_rdram_dram_corrupted(void* opaque, uint32_t address, uint32_t* value)
 {
+    uint32_t mode;
     struct rdram* rdram = (struct rdram*)opaque;
     uint32_t addr = rdram_dram_address(address);
     size_t module;
@@ -101,7 +102,7 @@ static void read_rdram_dram_corrupted(void* opaque, uint32_t address, uint32_t* 
     }
 
     /* corrupt read value if CC value is not calibrated */
-    uint32_t mode = rdram->regs[module][RDRAM_MODE_REG] ^ UINT32_C(0xc0c0c0c0);
+    mode = rdram->regs[module][RDRAM_MODE_REG] ^ UINT32_C(0xc0c0c0c0);
     if ((mode & 0x80000000) && (cc_value(mode) == 0)) {
         *value = 0;
     }
@@ -228,11 +229,13 @@ void write_rdram_regs(void* opaque, uint32_t address, uint32_t value, uint32_t m
      * and let dynarec have it's fast_memory enabled.
      */
     if (address & RDRAM_BCAST_ADDRESS_MASK && reg == RDRAM_MODE_REG) {
+        size_t ipl3_rdram_size;
+
         map_corrupt_rdram(rdram, 0);
 
         /* HACK: In the IPL3 procedure, at this point,
          * the amount of detected memory can be found in s4 */
-        size_t ipl3_rdram_size = r4300_regs(rdram->r4300)[20] & UINT32_C(0x0fffffff);
+        ipl3_rdram_size = r4300_regs(rdram->r4300)[20] & UINT32_C(0x0fffffff);
         if (ipl3_rdram_size != rdram->dram_size) {
             DebugMessage(M64MSG_WARNING, "IPL3 detected %u MB of RDRAM != %u MB",
                 (uint32_t) ipl3_rdram_size / (1024*1024), (uint32_t) rdram->dram_size / (1024*1024));
@@ -360,23 +363,21 @@ void read_rdram_dram(void* opaque, uint32_t address, uint32_t* value)
     }
 }
 
-/* Store bytes [from, to) of a repeated 32-bit pattern whose first byte sits
- * at pattern_base, ninth bits included. The repeat ends on a byte, not on a
- * word: libdragon's memset hands the hardware whatever is left of a buffer,
- * and a repeat rounded up to whole words would run past its end. */
-static void rdram_repeat_bytes(struct rdram* rdram, uint32_t pattern_base,
-                               uint32_t from, uint32_t to, uint32_t value)
+/* Store bytes [from, to) of a repeated 32-bit word, ninth bits included: they
+ * do not leave the 2 KiB row they start in, but go on at its beginning. The
+ * repeat ends on a byte, not on a word: libdragon's memset hands the hardware
+ * whatever is left of a buffer, and a repeat rounded up to whole words would
+ * run past its end. */
+static void rdram_repeat_bytes(struct rdram* rdram, uint32_t row,
+                               uint32_t from, uint32_t to, uint32_t value, unsigned ninth)
 {
-    uint32_t a;
-    if (to > rdram->dram_size)
-        to = (uint32_t)rdram->dram_size;
-    for (a = from; a < to; a++)
+    uint32_t i;
+    for (i = from; i < to; i++)
     {
-        uint32_t sh  = (3 - ((a - pattern_base) & 3)) * 8;
-        uint32_t wsh = (3 - (a & 3)) * 8;
-        uint32_t* w  = &rdram->dram[a >> 2];
-        *w = (*w & ~(UINT32_C(0xff) << wsh)) | (((value >> sh) & 0xff) << wsh);
-        rdram_hidden_set(a, value & 1);
+        uint32_t a   = row | (i & 0x7ff);
+        uint32_t bits = UINT32_C(0xff) << ((3 - (a & 3)) * 8);
+        masked_write(&rdram->dram[a >> 2], value, bits);
+        rdram_hidden_set(a, ninth);
     }
 }
 
@@ -390,13 +391,28 @@ void write_rdram_dram(void* opaque, uint32_t address, uint32_t value, uint32_t m
         uint32_t* init_mode = &rdram->r4300->mi->regs[MI_INIT_MODE_REG];
         uint32_t base = address & ~UINT32_C(3), b;
 
-        if ((*init_mode & 0x80) && mask == ~UINT32_C(0) && rdram_mi_modes_honoured(rdram))
+        if ((*init_mode & 0x80) && mask != 0 && rdram_mi_modes_honoured(rdram))
         {
             /* init mode: this store is the repeat, init_length + 1 bytes of
-             * it and no more - the plain four-byte store does not happen */
-            uint32_t len = (*init_mode & 0x7f) + 1;
+             * it and no more - the plain store does not happen. They count
+             * from the doubleword's start, and those before the address do
+             * not land; a store of less than a word repeats the word that is
+             * on the bus. */
+            const uint32_t row = base & ~UINT32_C(0x7ff);
+            const uint32_t len = (*init_mode & 0x7f) + 1;
+            uint32_t from = 0;
+            unsigned low = 0;
+            while (!((mask << from * 8) & UINT32_C(0xff000000))) from++;
+            while (!((mask >> low) & 1)) low++;
+            from += base & 0x7ff;
             rdram_hidden_ensure(rdram);
-            rdram_repeat_bytes(rdram, base, base, base + len, value);
+            rdram_repeat_bytes(rdram, row, from, (from & ~7u) + len, value, (value >> low) & 1);
+            /* the store itself has only seen to the code under its own bytes */
+            for (b = from & ~7u; b < (from & ~7u) + len; b += 8)
+            {
+                invalidate_r4300_cached_code(rdram->r4300, UINT32_C(0x80000000) | row | (b & 0x7ff), 8);
+                invalidate_r4300_cached_code(rdram->r4300, UINT32_C(0xa0000000) | row | (b & 0x7ff), 8);
+            }
             *init_mode &= ~UINT32_C(0x80);
             g_mi_repeat_base = base;
             g_mi_repeat_len = len;
@@ -410,11 +426,12 @@ void write_rdram_dram(void* opaque, uint32_t address, uint32_t value, uint32_t m
             /* the low half of the 64-bit store that started the repeat: it
              * belongs to the same repeat, so it takes the odd words of the
              * pattern up to the repeat's last byte and nothing past it */
-            uint32_t end = g_mi_repeat_base + g_mi_repeat_len, a;
+            const uint32_t row = base & ~UINT32_C(0x7ff);
+            uint32_t a = base - row, end = a - 4 + g_mi_repeat_len;
             g_mi_repeat_pending = 0;
             rdram_hidden_ensure(rdram);
-            for (a = base; a < end; a += 8)
-                rdram_repeat_bytes(rdram, a, a, (a + 4 < end) ? a + 4 : end, value);
+            for (; a < end; a += 8)
+                rdram_repeat_bytes(rdram, row, a, (a + 4 < end) ? a + 4 : end, value, value & 1);
             return;
         }
         g_mi_repeat_pending = 0;

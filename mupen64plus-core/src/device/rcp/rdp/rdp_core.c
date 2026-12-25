@@ -21,10 +21,6 @@
 
 #include "rdp_core.h"
 
-extern int g_rsp_task_consumes_dp;
-
-extern int angrylion_sync_full_seen;
-
 #include <string.h>
 
 #include "device/memory/m64p_memory.h"
@@ -34,6 +30,9 @@ extern int angrylion_sync_full_seen;
 #include "device/r4300/cp0.h"
 #include "plugin/plugin.h"
 
+extern int g_rsp_task_consumes_dp;
+
+#define DPC_ADDRESS_MASK UINT32_C(0x00fffff8)
 
 /* The RDP clock counter free-runs on hardware and nothing here ever moved
  * it, so it read back a constant zero.  Anything sampling it - libdragon
@@ -83,7 +82,94 @@ void rdp_restore_dpc_clock(struct rdp_core* dp)
     dp->clock_offset = clock - into;
 }
 
-static void update_dpc_status(struct rdp_core* dp, uint32_t w)
+/* Runs what there is from CURRENT up to @end */
+static void run_list(struct rdp_core* dp, uint32_t end)
+{
+    uint32_t* regs = dp->dpc_regs;
+
+    regs[DPC_STATUS_REG] |= DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY | DPC_STATUS_CBUF_READY;
+    regs[DPC_END_REG] = end;
+    if (regs[DPC_CURRENT_REG] < end)
+    {
+        dp->synced = 0;
+        gfx.processRDPList();
+        if (dp->synced)
+            regs[DPC_STATUS_REG] &= ~(DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY);
+    }
+    regs[DPC_CURRENT_REG] = end;
+}
+
+/* Runs the list in hand and the one waiting for it, if any */
+static void run_lists(struct rdp_core* dp)
+{
+    uint32_t* regs = dp->dpc_regs;
+    const uint32_t end = regs[DPC_END_REG];
+
+    if (regs[DPC_STATUS_REG] & DPC_STATUS_END_VALID)
+    {
+        run_list(dp, dp->first_end);
+        regs[DPC_CURRENT_REG] = regs[DPC_START_REG];
+        regs[DPC_STATUS_REG] &= ~(DPC_STATUS_START_VALID | DPC_STATUS_END_VALID);
+    }
+    run_list(dp, end);
+}
+
+/* The same for the CPU, whose interrupt it is */
+static void run_lists_from_cpu(struct rdp_core* dp)
+{
+    int synced;
+
+    if (dp->dpc_regs[DPC_CURRENT_REG] >= dp->dpc_regs[DPC_END_REG]
+        && !(dp->dpc_regs[DPC_STATUS_REG] & DPC_STATUS_END_VALID))
+    {
+        run_lists(dp);
+        return;
+    }
+
+    /* the renderer's CheckInterrupts is not to defer what is raised here */
+    unprotect_framebuffers(&dp->fb);
+    synced = dp->mi->regs[MI_INTR_REG] & MI_INTR_DP;
+    dp->mi->regs[MI_INTR_REG] &= ~MI_INTR_DP;
+    g_rsp_task_consumes_dp = 1;
+    run_lists(dp);
+    g_rsp_task_consumes_dp = 0;
+    protect_framebuffers(&dp->fb);
+    synced |= dp->mi->regs[MI_INTR_REG] & MI_INTR_DP;
+    if (synced)
+        signal_rcp_interrupt(dp->mi, MI_INTR_DP);
+}
+
+/* START is taken once and then waits for END, which makes it CURRENT: at once,
+ * or after the list in hand when there still is one. */
+static void write_start(struct rdp_core* dp, uint32_t value)
+{
+    if (dp->dpc_regs[DPC_STATUS_REG] & DPC_STATUS_START_VALID)
+        return;
+    dp->dpc_regs[DPC_START_REG]   = value & DPC_ADDRESS_MASK;
+    dp->dpc_regs[DPC_STATUS_REG] |= DPC_STATUS_START_VALID;
+}
+
+static void write_end(struct rdp_core* dp, uint32_t value)
+{
+    uint32_t* regs = dp->dpc_regs;
+
+    if ((regs[DPC_STATUS_REG] & (DPC_STATUS_START_VALID | DPC_STATUS_END_VALID)) == DPC_STATUS_START_VALID)
+    {
+        if (regs[DPC_CURRENT_REG] < regs[DPC_END_REG])
+        {
+            dp->first_end = regs[DPC_END_REG];
+            regs[DPC_STATUS_REG] |= DPC_STATUS_END_VALID;
+        }
+        else
+        {
+            regs[DPC_CURRENT_REG] = regs[DPC_START_REG];
+            regs[DPC_STATUS_REG] &= ~DPC_STATUS_START_VALID;
+        }
+    }
+    regs[DPC_END_REG] = value & DPC_ADDRESS_MASK;
+}
+
+static void update_dpc_status(struct rdp_core* dp, uint32_t w, int from_rsp)
 {
     /* clear / set xbus_dmem_dma */
     if (w & DPC_CLR_XBUS_DMEM_DMA) dp->dpc_regs[DPC_STATUS_REG] &= ~DPC_STATUS_XBUS_DMEM_DMA;
@@ -99,6 +185,15 @@ static void update_dpc_status(struct rdp_core* dp, uint32_t w)
         if (dp->do_on_unfreeze & DELAY_UPDATESCREEN)
             gfx.updateScreen();
         dp->do_on_unfreeze = 0;
+
+        if (dp->dpc_regs[DPC_CURRENT_REG] < dp->dpc_regs[DPC_END_REG]
+            || (dp->dpc_regs[DPC_STATUS_REG] & DPC_STATUS_END_VALID))
+        {
+            if (from_rsp)
+                run_lists(dp);
+            else
+                run_lists_from_cpu(dp);
+        }
     }
     if (w & DPC_SET_FREEZE) dp->dpc_regs[DPC_STATUS_REG] |= DPC_STATUS_FREEZE;
 
@@ -136,8 +231,10 @@ void poweron_rdp(struct rdp_core* dp)
 {
     memset(dp->dpc_regs, 0, DPC_REGS_COUNT*sizeof(uint32_t));
     memset(dp->dps_regs, 0, DPS_REGS_COUNT*sizeof(uint32_t));
-    dp->dpc_regs[DPC_STATUS_REG] |= DPC_STATUS_START_GCLK;
+    dp->dpc_regs[DPC_STATUS_REG] |= DPC_STATUS_CBUF_READY;
 
+    dp->first_end = 0;
+    dp->synced = 0;
     dp->do_on_unfreeze = 0;
 
     poweron_fb(&dp->fb);
@@ -168,37 +265,36 @@ void write_dpc_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mas
     if (reg >= DPC_REGS_COUNT)
         return;
 
-    switch(reg)
-    {
-    case DPC_STATUS_REG:
-        update_dpc_status(dp, value & mask);
-    case DPC_CURRENT_REG:
-    case DPC_CLOCK_REG:
-    case DPC_BUFBUSY_REG:
-    case DPC_PIPEBUSY_REG:
-    case DPC_TMEM_REG:
-        return;
-    }
-
-    masked_write(&dp->dpc_regs[reg], value, mask);
-
+    /* the others are read-only */
     switch(reg)
     {
     case DPC_START_REG:
-        dp->dpc_regs[DPC_CURRENT_REG] = dp->dpc_regs[DPC_START_REG];
+        write_start(dp, value & mask);
         break;
     case DPC_END_REG:
-        unprotect_framebuffers(&dp->fb);
-        angrylion_sync_full_seen = 0;
-        /* This path consumes the DP interrupt itself, below, from
-         * angrylion_sync_full_seen.  Say so, or the graphics plugin's
-         * CheckInterrupts defers the same raise a second time. */
-        g_rsp_task_consumes_dp = 1;
-        gfx.processRDPList();
-        g_rsp_task_consumes_dp = 0;
-        protect_framebuffers(&dp->fb);
-        if (angrylion_sync_full_seen)
-            signal_rcp_interrupt(dp->mi, MI_INTR_DP);
+        write_end(dp, value & mask);
+        if (!(dp->dpc_regs[DPC_STATUS_REG] & DPC_STATUS_FREEZE))
+            run_lists_from_cpu(dp);
+        break;
+    case DPC_STATUS_REG:
+        update_dpc_status(dp, value & mask, 0);
+        break;
+    }
+}
+
+void rdp_write_from_rsp(struct rdp_core* dp, uint32_t reg, uint32_t value)
+{
+    switch(reg)
+    {
+    case DPC_START_REG:
+        write_start(dp, value);
+        break;
+    case DPC_END_REG:
+        write_end(dp, value);
+        run_lists(dp);
+        break;
+    case DPC_STATUS_REG:
+        update_dpc_status(dp, value, 1);
         break;
     }
 }
