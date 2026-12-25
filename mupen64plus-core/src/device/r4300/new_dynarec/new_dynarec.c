@@ -1136,6 +1136,7 @@ static void provisional_32bit(void)
         break;
       case COP0:
         if(op2==0) is32|=1LL<<rt; // MFC0
+        if(op2==1) is32&=~(1LL<<rt); // DMFC0
         break;
       case COP1:
         if(op2==0) is32|=1LL<<rt; // MFC1
@@ -2029,9 +2030,14 @@ static int intcall_run(struct new_dynarec_hot_state* state, uint32_t op)
       case 0x02: cached_interp_CFC2(); writes_rt = 1; break;
       case 0x04: cached_interp_MTC2(); break;
       case 0x05: cached_interp_DMTC2(); break;
-      default: cached_interp_CTC2(); break;
+      case 0x06: cached_interp_CTC2(); break;
+      default: cached_interp_RESERVED_COP2(); break;
     }
   }
+  else if ((op >> 26) == 0x10)
+    cached_interp_RESERVED();
+  else if ((op >> 26) >= 0x32) /* LWC2, LDC2, SWC2, SDC2 */
+    cached_interp_RESERVED_COP2();
   else if ((op & 0xfc00003f) == 0x0c)
     cached_interp_SYSCALL();
   else
@@ -3074,6 +3080,13 @@ void *get_addr(u_int vaddr)
   return get_addr_ht(r4300->new_dynarec_hot_state.pcaddr);
 }
 
+/* The guest jumped or returned to an address that is not of a word. (Odd
+ * ones of the block tables are entries at a delay slot: get_addr's.) */
+static void *unaligned_fetch(u_int vaddr)
+{
+  unaligned_fetch_exception(&g_dev.r4300, vaddr);
+  return get_addr_ht(g_dev.r4300.new_dynarec_hot_state.pcaddr);
+}
 // Look up address in hash table first
 void *get_addr_ht(u_int vaddr)
 {
@@ -3086,6 +3099,7 @@ void *get_addr_ht(u_int vaddr)
   struct ll_entry **ht_bin=hash_table[((vaddr>>16)^vaddr)&0xFFFF];
   if(ht_bin[0]&&ht_bin[0]->vaddr==vaddr) return (void *)(((intptr_t)ht_bin[0]->addr-(intptr_t)base_addr)+(intptr_t)base_addr_rx);
   if(ht_bin[1]&&ht_bin[1]->vaddr==vaddr) return (void *)(((intptr_t)ht_bin[1]->addr-(intptr_t)base_addr)+(intptr_t)base_addr_rx);
+  if(vaddr&3) return unaligned_fetch(vaddr);
   return get_addr(vaddr);
 }
 
@@ -3094,6 +3108,8 @@ void *get_addr_32(u_int vaddr,u_int flags)
   struct ll_entry **ht_bin=hash_table[((vaddr>>16)^vaddr)&0xFFFF];
   if(ht_bin[0]&&ht_bin[0]->vaddr==vaddr) return (void *)(((intptr_t)ht_bin[0]->addr-(intptr_t)base_addr)+(intptr_t)base_addr_rx);
   if(ht_bin[1]&&ht_bin[1]->vaddr==vaddr) return (void *)(((intptr_t)ht_bin[1]->addr-(intptr_t)base_addr)+(intptr_t)base_addr_rx);
+
+  if(vaddr&3) return unaligned_fetch(vaddr);
 
   struct r4300_core* r4300 = &g_dev.r4300;
   struct ll_entry *head;
@@ -9768,8 +9784,9 @@ int new_recompile_block(int addr)
       case 0x0D: assem_strcpy(insn[i],"ORI"); type=IMM16; break;
       case 0x0E: assem_strcpy(insn[i],"XORI"); type=IMM16; break;
       case 0x0F: assem_strcpy(insn[i],"LUI"); type=IMM16; break;
-      case 0x10: assem_strcpy(insn[i],"cop0"); type=NI;
+      case 0x10: assem_strcpy(insn[i],"cop0"); type=SYSCALL; // CFC0, BC0 and the like are reserved
         op2=(source[i]>>21)&0x1f;
+        if(op2>0x10) op2=0x10; // the other bits are not looked at
         switch(op2)
         {
           case 0x00: assem_strcpy(insn[i],"MFC0"); type=COP0; break;
@@ -9904,8 +9921,8 @@ int new_recompile_block(int addr)
           break;
         }
         break;
-      /* COP2 moves run through the interpreter (intcall_new) */
-      case 0x12: assem_strcpy(insn[i],"cop2"); type=NI;
+      /* COP2 moves, and what COP2 does not have, run through the interpreter (intcall_new) */
+      case 0x12: assem_strcpy(insn[i],"cop2"); type=SYSCALL;
         op2=(source[i]>>21)&0x1f;
         switch(op2)
         {
@@ -9943,13 +9960,17 @@ int new_recompile_block(int addr)
       case 0x2F: assem_strcpy(insn[i],"CACHE"); type=NOP; break;
       case 0x30: assem_strcpy(insn[i],"LL"); type=ATOMIC; break;
       case 0x31: assem_strcpy(insn[i],"LWC1"); type=C1LS; break;
+      case 0x32: assem_strcpy(insn[i],"LWC2"); type=SYSCALL; break;
       case 0x34: assem_strcpy(insn[i],"LLD"); type=ATOMIC; break;
       case 0x35: assem_strcpy(insn[i],"LDC1"); type=C1LS; break;
+      case 0x36: assem_strcpy(insn[i],"LDC2"); type=SYSCALL; break;
       case 0x37: assem_strcpy(insn[i],"LD"); type=LOAD; break;
       case 0x38: assem_strcpy(insn[i],"SC"); type=ATOMIC; break;
       case 0x39: assem_strcpy(insn[i],"SWC1"); type=C1LS; break;
+      case 0x3A: assem_strcpy(insn[i],"SWC2"); type=SYSCALL; break;
       case 0x3C: assem_strcpy(insn[i],"SCD"); type=ATOMIC; break;
       case 0x3D: assem_strcpy(insn[i],"SDC1"); type=C1LS; break;
+      case 0x3E: assem_strcpy(insn[i],"SDC2"); type=SYSCALL; break;
       case 0x3F: assem_strcpy(insn[i],"SD"); type=STORE; break;
       default: assem_strcpy(insn[i],"???"); type=NI; break;
     }
@@ -10123,9 +10144,9 @@ int new_recompile_block(int addr)
         rs2[i]=0;
         rt1[i]=0;
         rt2[i]=0;
-        if(op2==0) rt1[i]=(source[i]>>16)&0x1F; // MFC0
-        if(op2==4) rs1[i]=(source[i]>>16)&0x1F; // MTC0
-        if(op2==4&&((source[i]>>11)&0x1f)==12) rt2[i]=CSREG; // Status
+        if(op2==0||op2==1) rt1[i]=(source[i]>>16)&0x1F; // MFC0/DMFC0
+        if(op2==4||op2==5) rs1[i]=(source[i]>>16)&0x1F; // MTC0/DMTC0
+        if((op2==4||op2==5)&&((source[i]>>11)&0x1f)==12) rt2[i]=CSREG; // Status
         if(op2==16) if((source[i]&0x3f)==0x18) rs2[i]=CCREG; // ERET
         break;
       case COP1:

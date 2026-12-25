@@ -265,6 +265,40 @@ static void exception_epilog(struct r4300_core* r4300)
 }
 
 
+/* The registers that hold the address of a TLB or address error. XContext's
+ * upper half is not kept: its region bits, 31 and 32, are the same for a
+ * 32-bit address, and nothing here writes its PTEBase. */
+void cp0_bad_address(uint32_t* cp0_regs, uint32_t address)
+{
+    cp0_regs[CP0_BADVADDR_REG] = address;
+    cp0_regs[CP0_CONTEXT_REG] = (cp0_regs[CP0_CONTEXT_REG] & UINT32_C(0xFF80000F))
+        | ((address >> 9) & UINT32_C(0x007FFFF0));
+    cp0_regs[CP0_XCONTEXT_REG] = (address & UINT32_C(0x80000000))
+        | (((uint32_t)((int32_t)address >> 9)) & UINT32_C(0x7FFFFFF0));
+}
+
+/* The CPU was sent to an address that is not of a word: the error is that of
+ * fetching there, after the jump and its delay slot. */
+void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address)
+{
+    uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
+
+    cp0_bad_address(cp0_regs, address);
+    cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c))
+        | CP0_CAUSE_EXCCODE_ADEL;
+    if (!(cp0_regs[CP0_STATUS_REG] & CP0_STATUS_EXL))
+    {
+        cp0_regs[CP0_EPC_REG] = address;
+        cp0_regs[CP0_CAUSE_REG] &= ~CP0_CAUSE_BD;
+    }
+    cp0_regs[CP0_STATUS_REG] |= CP0_STATUS_EXL;
+
+    generic_jump_to(r4300, (cp0_regs[CP0_STATUS_REG] & CP0_STATUS_BEV)
+        ? UINT32_C(0xbfc00380) : UINT32_C(0x80000180));
+    r4300->cp0.last_addr = *r4300_pc(r4300);
+    exception_epilog(r4300);
+}
+
 void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
@@ -279,10 +313,10 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
             ? CP0_CAUSE_EXCCODE_TLBS
             : CP0_CAUSE_EXCCODE_TLBL);
 
-    cp0_regs[CP0_BADVADDR_REG] = address;
-    cp0_regs[CP0_CONTEXT_REG] = (cp0_regs[CP0_CONTEXT_REG] & UINT32_C(0xFF80000F))
-        | ((address >> 9) & UINT32_C(0x007FFFF0));
-    cp0_regs[CP0_ENTRYHI_REG] = address & UINT32_C(0xFFFFE000);
+    cp0_bad_address(cp0_regs, address);
+    /* the address space the miss was in stays */
+    cp0_regs[CP0_ENTRYHI_REG] = (address & UINT32_C(0xFFFFE000))
+        | (cp0_regs[CP0_ENTRYHI_REG] & UINT32_C(0xFF));
 
     /* A miss taken inside a handler (EXL already set) goes to the general
      * vector and leaves EPC and BD alone, so the handler's own ERET still

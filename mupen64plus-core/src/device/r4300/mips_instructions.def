@@ -93,7 +93,7 @@ static int r4300_address_error(struct r4300_core* r4300, uint32_t address, int s
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
 
-    cp0_regs[CP0_BADVADDR_REG] = address;
+    cp0_bad_address(cp0_regs, address);
     cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c))
         | (store ? CP0_CAUSE_EXCCODE_ADES : CP0_CAUSE_EXCCODE_ADEL);
     exception_general(r4300);
@@ -1382,8 +1382,14 @@ DECLARE_INSTRUCTION(DMFC0)
         cp0_update_count(r4300);
         rrt = cp0_regs[rfs];
         break;
+    case CP0_XCONTEXT_REG:
+        /* (bit 32 is as bit 31, see cp0_bad_address) */
+        rrt = cp0_regs[rfs] | ((uint64_t)(cp0_regs[rfs] & UINT32_C(0x80000000)) << 1);
+        break;
     /* the address registers are 64 bits wide and hold the sign-extended
-     * 32-bit address the exception was taken at or for */
+     * 32-bit address the exception was taken at or for, and Context what a
+     * 32-bit write to it sign-extended */
+    case CP0_CONTEXT_REG:
     case CP0_BADVADDR_REG:
     case CP0_EPC_REG:
     case CP0_ERROREPC_REG:
@@ -1474,17 +1480,19 @@ DECLARE_INSTRUCTION(MTC0)
         cp0_regs[CP0_CAUSE_REG] &= ~CP0_CAUSE_IP7;
         break;
     case CP0_STATUS_REG:
-        rrt32 &= ~UINT32_C(0x080000); /* 19th bit isn't writable */
+    {
+        uint32_t status = rrt32 & ~UINT32_C(0x080000); /* 19th bit isn't writable */
 
-        if((rrt32 & CP0_STATUS_FR) != (cp0_regs[CP0_STATUS_REG] & CP0_STATUS_FR))
-            set_fpr_pointers(&r4300->cp1, rrt32);
+        if ((status & CP0_STATUS_FR) != (cp0_regs[CP0_STATUS_REG] & CP0_STATUS_FR))
+            set_fpr_pointers(&r4300->cp1, status);
 
-        cp0_regs[CP0_STATUS_REG] = rrt32;
+        cp0_regs[CP0_STATUS_REG] = status;
         ADD_TO_PC(1);
         cp0_update_count(r4300);
         r4300_check_interrupt(r4300, CP0_CAUSE_IP2, r4300->mi->regs[MI_INTR_REG] & r4300->mi->regs[MI_INTR_MASK_REG]); // ???
         mtc0_interrupt(r4300);
         return;
+    }
     case CP0_CAUSE_REG:
         cp0_regs[CP0_CAUSE_REG] &= ~(CP0_CAUSE_IP0 | CP0_CAUSE_IP1);
         cp0_regs[CP0_CAUSE_REG] |= rrt32 & (CP0_CAUSE_IP0 | CP0_CAUSE_IP1);

@@ -69,6 +69,7 @@ void gendebug(struct r4300_core* r4300);
 #endif
 
 void gen_RESERVED(struct r4300_core* r4300);
+void gen_RESERVED_COP2(struct r4300_core* r4300);
 
 void gen_ADD(struct r4300_core* r4300);
 void gen_ADDI(struct r4300_core* r4300);
@@ -402,43 +403,44 @@ static void gen_CP1_CVT_S(struct r4300_core* r4300)
     }
 }
 
-/* TODO: implement them properly */
-#define gen_BC0F       genni
-#define gen_BC0F_IDLE  genni
-#define gen_BC0F_OUT   genni
-#define gen_BC0FL      genni
-#define gen_BC0FL_IDLE genni
-#define gen_BC0FL_OUT  genni
-#define gen_BC0T       genni
-#define gen_BC0T_IDLE  genni
-#define gen_BC0T_OUT   genni
-#define gen_BC0TL      genni
-#define gen_BC0TL_IDLE genni
-#define gen_BC0TL_OUT  genni
-#define gen_BC2F       genni
-#define gen_BC2F_IDLE  genni
-#define gen_BC2F_OUT   genni
-#define gen_BC2FL      genni
-#define gen_BC2FL_IDLE genni
-#define gen_BC2FL_OUT  genni
-#define gen_BC2T       genni
-#define gen_BC2T_IDLE  genni
-#define gen_BC2T_OUT   genni
-#define gen_BC2TL      genni
-#define gen_BC2TL_IDLE genni
-#define gen_BC2TL_OUT  genni
-#define gen_CFC0       genni
-#define gen_CTC0       genni
+/* COP0 has no condition line or control registers, and COP2 no more than its
+ * latch: these raise their exceptions, as in the interpreters */
+#define gen_BC0F       gen_RESERVED
+#define gen_BC0F_IDLE  gen_RESERVED
+#define gen_BC0F_OUT   gen_RESERVED
+#define gen_BC0FL      gen_RESERVED
+#define gen_BC0FL_IDLE gen_RESERVED
+#define gen_BC0FL_OUT  gen_RESERVED
+#define gen_BC0T       gen_RESERVED
+#define gen_BC0T_IDLE  gen_RESERVED
+#define gen_BC0T_OUT   gen_RESERVED
+#define gen_BC0TL      gen_RESERVED
+#define gen_BC0TL_IDLE gen_RESERVED
+#define gen_BC0TL_OUT  gen_RESERVED
+#define gen_BC2F       gen_RESERVED_COP2
+#define gen_BC2F_IDLE  gen_RESERVED_COP2
+#define gen_BC2F_OUT   gen_RESERVED_COP2
+#define gen_BC2FL      gen_RESERVED_COP2
+#define gen_BC2FL_IDLE gen_RESERVED_COP2
+#define gen_BC2FL_OUT  gen_RESERVED_COP2
+#define gen_BC2T       gen_RESERVED_COP2
+#define gen_BC2T_IDLE  gen_RESERVED_COP2
+#define gen_BC2T_OUT   gen_RESERVED_COP2
+#define gen_BC2TL      gen_RESERVED_COP2
+#define gen_BC2TL_IDLE gen_RESERVED_COP2
+#define gen_BC2TL_OUT  gen_RESERVED_COP2
+#define gen_CFC0       gen_RESERVED
+#define gen_CTC0       gen_RESERVED
 #define gen_JR_IDLE    genni
 #define gen_JR_OUT     gen_JR
 #define gen_JALR_IDLE  genni
 #define gen_JALR_OUT   gen_JALR
-#define gen_LDC2       genni
-#define gen_LWC2       genni
-#define gen_SDC2       genni
-#define gen_SWC2       genni
-#define gen_DCFC2      genni
-#define gen_DCTC2      genni
+#define gen_LDC2       gen_RESERVED_COP2
+#define gen_LWC2       gen_RESERVED_COP2
+#define gen_SDC2       gen_RESERVED_COP2
+#define gen_SWC2       gen_RESERVED_COP2
+#define gen_DCFC2      gen_RESERVED_COP2
+#define gen_DCTC2      gen_RESERVED_COP2
 
 #define X(op) gen_##op
 /* J/JAL, JR/JALR, the REGIMM, I-type and BC1 branches */

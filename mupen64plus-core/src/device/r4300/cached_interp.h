@@ -58,6 +58,7 @@ void cached_interp_NOTCOMPILED(void);
 void cached_interp_NOTCOMPILED2(void);
 void cached_interp_NI(void);
 void cached_interp_RESERVED(void);
+void cached_interp_RESERVED_COP2(void);
 void cached_interp_LB(void);
 void cached_interp_LBU(void);
 void cached_interp_LH(void);

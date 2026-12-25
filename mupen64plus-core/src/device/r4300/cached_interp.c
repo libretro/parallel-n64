@@ -277,19 +277,19 @@ void cached_interp_NOTCOMPILED2(void)
 #define cached_interp_CFC0        cached_interp_RESERVED
 #define cached_interp_CTC0        cached_interp_RESERVED
 
-/* TODO: implement them properly */
-#define cached_interp_BC2F        cached_interp_NI
-#define cached_interp_BC2F_IDLE   cached_interp_NI
-#define cached_interp_BC2F_OUT    cached_interp_NI
-#define cached_interp_BC2FL       cached_interp_NI
-#define cached_interp_BC2FL_IDLE  cached_interp_NI
-#define cached_interp_BC2FL_OUT   cached_interp_NI
-#define cached_interp_BC2T        cached_interp_NI
-#define cached_interp_BC2T_IDLE   cached_interp_NI
-#define cached_interp_BC2T_OUT    cached_interp_NI
-#define cached_interp_BC2TL       cached_interp_NI
-#define cached_interp_BC2TL_IDLE  cached_interp_NI
-#define cached_interp_BC2TL_OUT   cached_interp_NI
+/* COP2 has no more than its latch: the rest is reserved, or unusable */
+#define cached_interp_BC2F        cached_interp_RESERVED_COP2
+#define cached_interp_BC2F_IDLE   cached_interp_RESERVED_COP2
+#define cached_interp_BC2F_OUT    cached_interp_RESERVED_COP2
+#define cached_interp_BC2FL       cached_interp_RESERVED_COP2
+#define cached_interp_BC2FL_IDLE  cached_interp_RESERVED_COP2
+#define cached_interp_BC2FL_OUT   cached_interp_RESERVED_COP2
+#define cached_interp_BC2T        cached_interp_RESERVED_COP2
+#define cached_interp_BC2T_IDLE   cached_interp_RESERVED_COP2
+#define cached_interp_BC2T_OUT    cached_interp_RESERVED_COP2
+#define cached_interp_BC2TL       cached_interp_RESERVED_COP2
+#define cached_interp_BC2TL_IDLE  cached_interp_RESERVED_COP2
+#define cached_interp_BC2TL_OUT   cached_interp_RESERVED_COP2
 #define cached_interp_DMTC0       cached_interp_MTC0
 #define cached_interp_DCFC2       cached_interp_RESERVED_COP2
 #define cached_interp_LDC2        cached_interp_RESERVED_COP2
@@ -550,8 +550,11 @@ enum r4300_opcode r4300_decode(struct precomp_instr* inst, struct r4300_core* r4
         idec_u53(iw, idec->u53[3], &inst->f.r.sa);
 
         /* optimization: nopify instruction when r0 is the destination register (rt);
-         * the interpreter still runs them for their coprocessor checks */
-        if (dummy == 0 && !r0_side_effects) { opcode = R4300_OP_NOP; }
+         * the interpreter still runs them for their coprocessor checks, and
+         * the reserved ones only raise their exception */
+        if (dummy == 0 && !r0_side_effects
+         && opcode != R4300_OP_CFC0 && opcode != R4300_OP_DCFC2)
+        { opcode = R4300_OP_NOP; }
         break;
 
 #define CP1_S_D(op) \
@@ -951,6 +954,11 @@ void cached_interpreter_jump_to(struct r4300_core* r4300, uint32_t address)
     struct cached_interp* const cinterp = &r4300->cached_interp;
 
     if (r4300->skip_jump) {
+        return;
+    }
+
+    if (address & 3) {
+        unaligned_fetch_exception(r4300, address);
         return;
     }
 

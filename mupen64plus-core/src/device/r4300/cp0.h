@@ -233,6 +233,8 @@ int check_cop2_unusable(struct r4300_core* r4300);
 
 void cp0_update_count(struct r4300_core* r4300);
 
+void cp0_bad_address(uint32_t* cp0_regs, uint32_t address);
+void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address);
 void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w);
 void exception_general(struct r4300_core* r4300);
 

@@ -528,7 +528,10 @@ void generic_jump_to(struct r4300_core* r4300, uint32_t address)
     switch(r4300->emumode)
     {
     case EMUMODE_PURE_INTERPRETER:
-        *r4300_pc(r4300) = address;
+        if (address & 3)
+            unaligned_fetch_exception(r4300, address);
+        else
+            *r4300_pc(r4300) = address;
         break;
 
     case EMUMODE_INTERPRETER:

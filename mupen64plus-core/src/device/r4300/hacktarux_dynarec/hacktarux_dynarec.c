@@ -425,6 +425,14 @@ void gen_RESERVED(struct r4300_core* r4300)
     gencallinterp(r4300, (unsigned long long)cached_interp_RESERVED, 0);
 }
 
+void gen_RESERVED_COP2(struct r4300_core* r4300)
+{
+#if defined(COUNT_INSTR)
+    inc_m32rel(&instr_count[0]);
+#endif
+    gencallinterp(r4300, (unsigned long long)cached_interp_RESERVED_COP2, 0);
+}
+
 /* Load instructions */
 
 void gen_LB(struct r4300_core* r4300)
@@ -2661,7 +2669,8 @@ void gen_JR(struct r4300_core* r4300)
 
     mov_xreg32_m32rel(EAX, (unsigned int *)&r4300->recomp.local_rs);
     mov_reg32_reg32(EBX, EAX);
-    and_eax_imm32(0xFFFFF000);
+    /* (an address that is not of a word is never one of this block's) */
+    and_eax_imm32(0xFFFFF003);
     cmp_eax_imm32(r4300->recomp.dst_block->start & 0xFFFFF000);
     je_near_rj(0);
 
@@ -2730,7 +2739,8 @@ void gen_JALR(struct r4300_core* r4300)
 
     mov_xreg32_m32rel(EAX, (unsigned int *)&r4300->recomp.local_rs);
     mov_reg32_reg32(EBX, EAX);
-    and_eax_imm32(0xFFFFF000);
+    /* (an address that is not of a word is never one of this block's) */
+    and_eax_imm32(0xFFFFF003);
     cmp_eax_imm32(r4300->recomp.dst_block->start & 0xFFFFF000);
     je_near_rj(0);
 

@@ -221,12 +221,18 @@ void InterpretOpcode(struct r4300_core* r4300)
 			if (RD_OF(op) != 0) SRAV(r4300, op);
 			else                NOP(r4300, 0);
 			break;
-		case 8: JR(r4300, op); break;
+		case 8:
+			JR(r4300, op);
+			if (r4300->interp_PC.addr & 3)
+				unaligned_fetch_exception(r4300, r4300->interp_PC.addr);
+			break;
 		case 9: /* SPECIAL opcode 9: JALR */
 			/* Note: This can omit the check for Rd == 0 because the JALR
 			 * function checks for link_register != &r4300_regs(4300)[0]. If you're
 			 * using this as a reference for a JIT, do check Rd == 0 in it. */
 			JALR(r4300, op);
+			if (r4300->interp_PC.addr & 3)
+				unaligned_fetch_exception(r4300, r4300->interp_PC.addr);
 			break;
 		case 12: SYSCALL(r4300, op); break;
 		case 13: /* SPECIAL opcode 13: BREAK */
@@ -464,7 +470,9 @@ void InterpretOpcode(struct r4300_core* r4300)
 		case 5: /* Coprocessor 0 opcode 5: DMTC0 */
 			MTC0(r4300, op);
 			break;
-		case 16: /* Coprocessor 0 opcode 16: TLB */
+		case 16: case 17: case 18: case 19: case 20: case 21: case 22: case 23:
+		case 24: case 25: case 26: case 27: case 28: case 29: case 30: case 31:
+			/* Coprocessor 0 opcodes 16..31: TLB; the low bits are not looked at */
 			switch (op & 0x3F) {
 			case 1: TLBR(r4300, op); break;
 			case 2: TLBWI(r4300, op); break;
@@ -477,7 +485,7 @@ void InterpretOpcode(struct r4300_core* r4300)
 				break;
 			} /* switch (op & 0x3F) for Coprocessor 0 TLB opcodes */
 			break;
-		default: /* Coprocessor 0 opcodes 2..3, 5..15, 17..31:
+		default: /* Coprocessor 0 opcodes 2..3, 6..15:
 		            Reserved Instructions */
 			RESERVED(r4300, op);
 			break;
@@ -733,7 +741,10 @@ void InterpretOpcode(struct r4300_core* r4300)
 		break;
 	case 61: SDC1(r4300, op); break;
 	case 63: SD(r4300, op); break;
-	default: /* Major opcodes 18..19, 28..31, 50..51, 54, 58..59, 62:
+	case 50: case 54: case 58: case 62: /* LWC2, LDC2, SWC2, SDC2 */
+		RESERVED_COP2(r4300, op);
+		break;
+	default: /* Major opcodes 19, 28..31, 51, 59:
 	            Reserved Instructions */
 		RESERVED(r4300, op);
 		break;
