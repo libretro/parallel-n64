@@ -242,7 +242,7 @@ static void gendelayslot(struct r4300_core* r4300)
  * 0x9000000010001000 - and the compiled address arithmetic here only ever
  * took the low half of the base register, so the access went to a KUSEG
  * address that is not the cartridge.  The interpreter folds this in
- * r4300_effective_address; the compiled paths have to do it themselves.
+ * cp0_resolve_address; the compiled paths have to do it themselves.
  *
  * The high half is read back from memory, which is sound because every
  * caller has run free_registers_move_start first, so nothing is still
@@ -4649,8 +4649,7 @@ void gen_DMFC0(struct r4300_core* r4300)
 
 void gen_DMTC0(struct r4300_core* r4300)
 {
-    /* the cached interpreter aliases DMTC0 onto MTC0 */
-    gencallinterp(r4300, (unsigned long long)cached_interp_MTC0, 0);
+    gencallinterp(r4300, (unsigned long long)cached_interp_DMTC0, 0);
 }
 
 void gen_MTC0(struct r4300_core* r4300)

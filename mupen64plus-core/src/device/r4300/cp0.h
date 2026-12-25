@@ -207,6 +207,12 @@ struct cp0
     unsigned int count_per_op_denom_pot;
 
     struct tlb tlb;
+
+    /* the upper halves of the registers that are 64 bits wide and take an
+     * address, or part of one: Context, BadVAddr, EntryHi, EPC, XContext and
+     * ErrorEPC. The lower halves are where the others are; compiled code only
+     * looks at those. (At the end, for the offsets in asm_defines.) */
+    uint32_t regs_high[CP0_REGS_COUNT];
 };
 
 /* idec.c Hacktarux codegen targets cp0.regs; ari64 uses its own cp0_regs
@@ -233,10 +239,25 @@ int check_cop2_unusable(struct r4300_core* r4300);
 
 void cp0_update_count(struct r4300_core* r4300);
 
-void cp0_bad_address(uint32_t* cp0_regs, uint32_t address);
+/* A 64-bit register, both halves of it */
+uint64_t cp0_read_wide(struct cp0* cp0, unsigned int reg);
+void cp0_write_wide(struct cp0* cp0, unsigned int reg, uint64_t value);
+/* The upper halves that go with the lower ones where only those are known
+ * (states of before 1.16): each the sign of an address */
+void cp0_extend_wide_registers(struct cp0* cp0);
+
+/* BadVAddr, Context and XContext for a TLB or address error */
+void cp0_bad_address(struct cp0* cp0, uint64_t address);
 void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address);
 void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w);
 void exception_general(struct r4300_core* r4300);
+
+/* For an address compiled code or r4300_*_aligned_* do not take as it is: one
+ * that is not of a multiple of @align_mask + 1, or no sign-extended 32-bit one.
+ * Returns where the lower 4 GiB have what is at it; or less than 0, and the
+ * exception is taken. PC is still that of the instruction. */
+int64_t cp0_resolve_address(struct r4300_core* r4300, uint64_t address,
+        uint32_t align_mask, int store);
 
 /* Clear ERL, or EXL when ERL is clear, and return the address ERET
  * resumes at. */

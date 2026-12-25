@@ -313,6 +313,7 @@ int dd_ipl_hle_boot(struct r4300_core* r4300, struct dd_controller* dd,
         if (i != CP0_COUNT_REG && i != CP0_COMPARE_REG)
             cp0_regs[i] = s_cp0[i];
     cp0_regs[CP0_COMPARE_REG] = 0;
+    cp0_extend_wide_registers(&r4300->cp0);
     for (i = 0; i < 32; ++i)
         r4300_cp1_regs(&r4300->cp1)[i].dword = (i & 1) ? 0 : (int64_t)s_fpr_even[i / 2];
     *r4300_cp1_fcr31(&r4300->cp1) = DD_HANDOVER_FCR31;
@@ -322,7 +323,8 @@ int dd_ipl_hle_boot(struct r4300_core* r4300, struct dd_controller* dd,
     e = &r4300->cp0.tlb.entries[31];
     tlb_unmap(&r4300->cp0.tlb, 31);
     memset(e, 0, sizeof(*e));
-    e->vpn2 = UINT32_C(0x60000);
+    e->vpn2 = UINT32_C(0x7fe0000);                     /* 0xffffffffc0000000 */
+    e->r = 3;
     e->g = 1;
     e->pfn_even = UINT32_C(0x80000);
     e->c_even = 2;

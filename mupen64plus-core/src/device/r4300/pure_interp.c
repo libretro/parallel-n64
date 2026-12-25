@@ -46,6 +46,7 @@ static void InterpretOpcode(struct r4300_core* r4300);
 #define PCADDR r4300->interp_PC.addr
 #define ADD_TO_PC(x) r4300->interp_PC.addr += x*4;
 #define DECLARE_INSTRUCTION(name) static void name(struct r4300_core* r4300, uint32_t op)
+#define CALL_INSTRUCTION(name) name(r4300, op)
 #define DECLARE_JUMP(name, destination, condition, link, likely, cop1) \
    static void name(struct r4300_core* r4300, uint32_t op) \
    { \
@@ -467,8 +468,10 @@ void InterpretOpcode(struct r4300_core* r4300)
 			DMFC0(r4300, op);
 			break;
 		case 4: /* Coprocessor 0 opcode 4: MTC0  */
-		case 5: /* Coprocessor 0 opcode 5: DMTC0 */
 			MTC0(r4300, op);
+			break;
+		case 5: /* Coprocessor 0 opcode 5: DMTC0 */
+			DMTC0(r4300, op);
 			break;
 		case 16: case 17: case 18: case 19: case 20: case 21: case 22: case 23:
 		case 24: case 25: case 26: case 27: case 28: case 29: case 30: case 31:

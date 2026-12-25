@@ -65,7 +65,7 @@
 extern uint32_t RollbackRtcOnLoadState;
 
 static const char* savestate_magic = "M64+SAVE";
-static const uint32_t savestate_latest_version = 0x0001000f;  /* 1.15 */
+static const uint32_t savestate_latest_version = 0x00010010;  /* 1.16 */
 
 enum {
    SAVESTATE_HEADER_SIZE = 8 + 4 + 32,
@@ -73,24 +73,31 @@ enum {
    SAVESTATE_RSP_REGS_SIZE = (32 + 2) * 4 + (32 * 8 + 3 * 8 + 7) * 2,
    SAVESTATE_RDP_SIZE = RDP_STATE_WORDS * 4,
    SAVESTATE_HIDDEN_SIZE = RDP_HIDDEN_SIZE + RDP_IMAGES_WORDS * 4,
+   SAVESTATE_COP0_HIGH_SIZE = 6 * 4,
    SAVESTATE_LUTS_SIZE = 2 * 0x100000 * 4,
    SAVESTATE_TLB_RUNS_SIZE = 4 + TLB_RUNS * 16,
    /* what a state is larger than its contents, for later versions: these
     * take what they add from here, and the size stays */
    SAVESTATE_RESERVE = 0x10000 - HLE_STATE_SIZE - SAVESTATE_RDP_SIZE
-         - RDP_IMAGES_WORDS * 4
+         - RDP_IMAGES_WORDS * 4 - SAVESTATE_COP0_HIGH_SIZE
+};
+
+/* COP0's 64-bit registers: the array of them all has the lower halves */
+static const unsigned char savestate_wide_cop0[6] = {
+   CP0_CONTEXT_REG, CP0_BADVADDR_REG, CP0_ENTRYHI_REG, CP0_EPC_REG, CP0_XCONTEXT_REG, CP0_ERROREPC_REG
 };
 
 static size_t savestates_m64p_payload_size(uint32_t version)
 {
    /* Fixed part through 1.6, then the mouse accumulator, Flash RAM and
     * noise phase, COP0/COP2 latches, calendar, RSP registers, the HLE
-    * plugin's tasks, the RDP and RDRAM's ninth bits. */
+    * plugin's tasks, the RDP, RDRAM's ninth bits and COP0's upper halves. */
    return 16789580 + 4 * INPUT_MOUSE_STATE_WORDS + 146 + 16 + SAVESTATE_CLOCK_SIZE
       + (version >= 0x0001000b ? SAVESTATE_RSP_REGS_SIZE : 0)
       + (version >= 0x0001000d ? HLE_STATE_SIZE : 0)
       + (version >= 0x0001000e ? SAVESTATE_RDP_SIZE : 0)
       + (version >= 0x0001000f ? SAVESTATE_HIDDEN_SIZE : 0)
+      + (version >= 0x00010010 ? SAVESTATE_COP0_HIGH_SIZE : 0)
       - (version >= 0x0001000c ? SAVESTATE_LUTS_SIZE - SAVESTATE_TLB_RUNS_SIZE : 0)
       + (g_aleck64_enabled ? ALECK64_SDRAM_SIZE + 1 : 0)
       + (g_aleck64_e90 ? ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4 : 0);
@@ -565,6 +572,13 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
       tlb_entries[i].start_odd  = GETDATA(curr, unsigned int);
       tlb_entries[i].end_odd    = GETDATA(curr, unsigned int);
       tlb_entries[i].phys_odd   = GETDATA(curr, unsigned int);
+
+      /* Bits 31:13 of the address only, before 1.16: those above are its sign */
+      if (version < 0x00010010) {
+         const int negative  = (tlb_entries[i].vpn2 & 0x40000) != 0;
+         tlb_entries[i].vpn2 = (tlb_entries[i].vpn2 & 0x7ffff) | (negative ? 0x7f80000 : 0);
+         tlb_entries[i].r    = negative ? 3 : 0;
+      }
    }
 
    /* The TLB's LUTs, 8 MiB of them before 1.12: only touched if they or
@@ -780,6 +794,14 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
          COPYARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
       }
       savestates_load_rdp(version >= 0x0001000e ? &rdp : NULL, hidden, hidden ? &images : NULL);
+
+      /* COP0's upper halves (since 1.16) */
+      if (version >= 0x00010010) {
+         for (i = 0; i < 6; i++)
+            g_dev.r4300.cp0.regs_high[savestate_wide_cop0[i]] = GETDATA(curr, uint32_t);
+      }
+      else
+         cp0_extend_wide_registers(&g_dev.r4300.cp0);
 #ifdef HAVE_THR_AL
       if (version >= 0x0001000f && size >= (size_t)(curr - data) + RDP_COMBINED_WORDS * 4) {
          uint32_t combined[RDP_COMBINED_WORDS];
@@ -1228,6 +1250,10 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       curr = hidden + RDP_HIDDEN_SIZE;
       PUTARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
    }
+
+   /* COP0's upper halves (since 1.16) */
+   for (i = 0; i < 6; i++)
+      PUTDATA(curr, uint32_t, g_dev.r4300.cp0.regs_high[savestate_wide_cop0[i]]);
 
    /* The same machine is the same state, to its last byte. What follows is
     * in the reserve: a build that knows nothing of it does not read it. */

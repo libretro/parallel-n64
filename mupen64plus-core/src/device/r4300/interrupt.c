@@ -493,6 +493,7 @@ void nmi_int_handler(void* opaque)
     {
         cp0_regs[CP0_ERROREPC_REG]-=4;
     }
+    r4300->cp0.regs_high[CP0_ERROREPC_REG] = (uint32_t)((int32_t)cp0_regs[CP0_ERROREPC_REG] >> 31);
     r4300->delay_slot = 0;
     r4300->recomp.dyna_interp = 0;
     /* set next instruction address to reset vector */

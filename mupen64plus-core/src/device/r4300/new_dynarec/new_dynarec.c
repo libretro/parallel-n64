@@ -2408,13 +2408,20 @@ static void MFC0_new(int copr, int count)
   UPDATE_COUNT_OUT
 }
 
+#define MOVES_64_BITS 0x20 /* with the register, for DMTC0 */
+
 static void MTC0_new(int copr, int count, int pcaddr)
 {
+  const int moves_64_bits = copr & MOVES_64_BITS;
   UPDATE_COUNT_IN
   state->pcaddr = pcaddr&~1;
   r4300->delay_slot = pcaddr & 1;
+  copr &= ~MOVES_64_BITS;
   state->fake_pc.f.r.nrd = copr;
-  cached_interp_MTC0();
+  if (moves_64_bits)
+    cached_interp_DMTC0();
+  else
+    cached_interp_MTC0();
   if (state->stop && !state->pending_exception && !r4300->delay_slot)
   {
     /* The run ends here though the CPU takes nothing: leave as for an
@@ -4003,6 +4010,7 @@ static void cop0_alloc(struct regstat *current,int i)
     if(rs1[i]){
       clear_const(current,rs1[i]);
       alloc_reg(current,i,rs1[i]);
+      if(opcode2[i]==5) alloc_reg64(current,i,rs1[i]); // DMTC0
     }
     else {
       current->u&=~1LL;
@@ -5977,6 +5985,11 @@ static void cop0_assemble(int i,struct regstat *i_regs)
     assert(s>=0);
 
     emit_writeword(s,(uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt);
+    if(opcode2[i]==5) {
+      signed char sh=rs1[i]>0?get_reg(i_regs->regmap,rs1[i]|64):s;
+      assert(sh>=0);
+      emit_writeword(sh,((uintptr_t)&g_dev.r4300.new_dynarec_hot_state.rt)+4);
+    }
 
     int cc=get_reg(i_regs->regmap,CCREG);
     if(cc>=0) {
@@ -5990,11 +6003,11 @@ static void cop0_assemble(int i,struct regstat *i_regs)
 #if NEW_DYNAREC == NEW_DYNAREC_X86
     emit_pushimm((start+i*4)+is_delayslot);
     emit_pushimm(CLOCK_DIVIDER*(ccadj[i]+(copr==CP0_STATUS_REG||copr==CP0_CAUSE_REG)));
-    emit_pushimm(copr);
+    emit_pushimm(copr|(opcode2[i]==5?MOVES_64_BITS:0));
     emit_call((intptr_t)MTC0_new);
     emit_addimm(ESP,12,ESP);
 #else
-    emit_movimm(copr,ARG1_REG);
+    emit_movimm(copr|(opcode2[i]==5?MOVES_64_BITS:0),ARG1_REG);
     emit_movimm(CLOCK_DIVIDER*(ccadj[i]+(copr==CP0_STATUS_REG||copr==CP0_CAUSE_REG)),ARG2_REG);
     emit_movimm((start+i*4)+is_delayslot,ARG3_REG);
     emit_call((intptr_t)MTC0_new);
@@ -10239,6 +10252,7 @@ int new_recompile_block(int addr)
         rt2[i]=0;
         if(op2==0||op2==1) rt1[i]=(source[i]>>16)&0x1F; // MFC0/DMFC0
         if(op2==4||op2==5) rs1[i]=(source[i]>>16)&0x1F; // MTC0/DMTC0
+        if(op2==5) us1[i]=rs1[i]; // DMTC0
         if((op2==4||op2==5)&&((source[i]>>11)&0x1f)==12) rt2[i]=CSREG; // Status
         if(op2==16) if((source[i]&0x3f)==0x18) rs2[i]=CCREG; // ERET
         break;

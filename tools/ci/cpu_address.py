@@ -4,7 +4,9 @@
 Every load and store there is goes to memory through a 64-bit physical address
 (0x9000... and 0x9800...), from a base register that is and is not the one
 loaded. Then come TLB misses, pages that are not valid or not dirty, what TLBR
-reads back, and Count after branches in delay slots. Registers, memory and
+reads back, and Count after branches in delay slots, and COP0's 64-bit registers. The
+interpreters also find pages at any 64-bit address and raise what those without
+a segment do; compiled code goes by the lower half. Registers, memory and
 exceptions are compared with what a console leaves (n64-systemtest has the same
 rules).
 
@@ -20,7 +22,7 @@ from gliden64_hle_dl import mips  # noqa: E402
 CODE, OUT, DATA, PAGE = 0x80010000, 0x80200000, 0x00210000, 0x00220000
 DONE = 0x600d600d600d600d
 KEPT = "the register of a load or store that raised"
-INDEX, ENTRYLO0, ENTRYLO1, PAGEMASK, BADVADDR, ENTRYHI = 0, 2, 3, 5, 8, 10
+INDEX, ENTRYLO0, ENTRYLO1, CONTEXT, PAGEMASK, BADVADDR, ENTRYHI, XCONTEXT, ERROREPC = 0, 2, 3, 4, 5, 8, 10, 20, 30
 OLD, NEW = 0x1122334455667788, 0x99aabbccddeeff00
 PATTERN = 0xbaddecaf01234567
 KX = 0x80
@@ -34,7 +36,9 @@ ld = lambda rt, off, base: mips(0x37, base, rt, off)
 mfc1 = lambda rt, fs: 0x44000000 | rt << 16 | fs << 11
 dmfc1 = lambda rt, fs: 0x44200000 | rt << 16 | fs << 11
 dmtc1 = lambda rt, fs: 0x44a00000 | rt << 16 | fs << 11
-TLBR, TLBWI = 0x42000001, 0x42000002
+dmfc0 = lambda rt, rd: 0x40200000 | rt << 16 | rd << 11
+dmtc0 = lambda rt, rd: 0x40a00000 | rt << 16 | rd << 11
+TLBR, TLBWI, TLBP = 0x42000001, 0x42000002, 0x42000008
 
 # (name, major opcode, offset, what is left of OLD after loading PATTERN)
 LOADS = [("LB", 0x20, 0, 0xffffffffffffffba), ("LBU", 0x24, 1, 0xdd), ("LH", 0x21, 2, 0xffffffffffffecaf),
@@ -86,7 +90,92 @@ def handlers():
     return code
 
 
-def script():
+def wide_registers(s, interpreter):
+    """COP0's registers of 64 bits, the TLB's region, and addresses that need them"""
+    # what a write leaves, of 64 bits and of 32, also after some fields and a register written since
+    writes = [(EPC, "EPC", 0xf765432189abcdef, 0xf765432189abcdef), (ERROREPC, "ErrorEPC", 0x123456789abcdef, 0x123456789abcdef),
+              (ENTRYHI, "EntryHi", 0x1234567ffffffff, 0x67ffffe0ff), (ENTRYHI, "EntryHi", 0xffffffffffffffff, 0xc00000ffffffe0ff),
+              (CONTEXT, "Context", 0xf234567887ffffff, 0xf234567887800000), (XCONTEXT, "XContext", 0xf1234567ffffffff, 0xf123456600000000)]
+    s.code += wide(5, PATTERN) + [mtc0(0, CONTEXT), dmtc0(0, XCONTEXT)]
+    # (Context and XContext keep the page of the last exception)
+    s.raises("LW from address 0", [memory(0x23, 2, 0, 0)], 0x180, 2, 0)
+    for register, name, wrote, read in writes:
+        s.code += wide(2, wrote) + [dmtc0(2, register), 0, 0, dmfc0(2, register), 0]
+        s.out("%s written as %x" % (name, wrote), read)
+        s.code += [mfc0(2, register), 0]
+        s.out("%s, its lower half" % name, (read & 0xffffffff) - ((read & 0x80000000) << 1))
+        keep = {ENTRYHI: 0xc00000ffffffe0ff, CONTEXT: ~0x7fffff, XCONTEXT: ~0x1ffffffff}.get(register, -1)
+        for half in 0x7b000000, 0x8b000000:
+            s.code += li(2, half) + [mtc0(2, register), 0, 0, dmfc0(2, register), 0]
+            s.out("%s after %x to its lower half" % (name, half), (half - ((half & 0x80000000) << 1)) & keep)
+    held = [w for w in writes if w[2] != 0x1234567ffffffff]
+    for register, name, wrote, read in held:
+        s.code += wide(2, wrote) + [dmtc0(2, register)]
+    s.code += li(9, 2000000) + [addiu(9, 9, -1), 0x1520fffe, 0]
+    for register, name, wrote, read in held:
+        s.code += [dmfc0(2, register), 0]
+        s.out("%s some fields later" % name, read)
+    s.code += [dmtc0(0, CONTEXT), dmtc0(0, XCONTEXT)]
+
+    # an error's address has a sign, and its page and region go to XContext
+    s.code += li(3, 0xc0a00000) + [mtc0(0, ENTRYHI)]
+    s.raises("LW from 0xc0a00004", [memory(0x23, 2, 4, 3)], 0, 2, 0xffffffffc0a00004)
+    for register, name, value in ((XCONTEXT, "XContext", 3 << 31 | (0xffffffffc0a00004 >> 13 & 0x7ffffff) << 4),
+                                  (BADVADDR, "BadVAddr", 0xffffffffc0a00004), (ENTRYHI, "EntryHi", 0xc00000ffc0a00000)):
+        s.code += [dmfc0(2, register), 0]
+        s.out("its " + name, value)
+
+    # TLBP and TLBR go by all of EntryHi
+    def entry(index, address, lo0=0, lo1=0, mask=0):
+        return [ori(3, 0, index), mtc0(3, INDEX)] + li(2, mask) + [mtc0(2, PAGEMASK)] + li(2, lo0) + [mtc0(2, ENTRYLO0)] + \
+            li(2, lo1) + [mtc0(2, ENTRYLO1)] + wide(2, address) + [dmtc0(2, ENTRYHI), 0, 0, TLBWI, 0, 0]
+    at = 0x400000001bd46000
+    s.code += entry(4, at | 1, mask=0x6000)
+    s.code += [mtc0(0, ENTRYHI), 0, 0, TLBR, 0, 0, dmfc0(2, ENTRYHI), 0]
+    s.out("EntryHi of an entry of 16K pages", at & ~0x6000 | 1)
+    for name, probe, found in (("the entry", at | 1, 4), ("the other half of its mask", at ^ 0x4000 | 1, 4),
+                               ("another region", at ^ 1 << 62 | 1, 0xffffffff80000000), ("bits above the 32nd", at | 1 << 35 | 1, 0xffffffff80000000),
+                               ("another address space", at | 2, 0xffffffff80000000)):
+        s.code += wide(2, probe) + [dmtc0(2, ENTRYHI), 0, 0, TLBP, 0, 0, mfc0(2, INDEX), 0]
+        s.out("TLBP for " + name, found)
+    s.code += entry(4, 0x80000000)
+    if not interpreter:
+        return
+
+    s.code += li(3, 0x80000000 | DATA)
+    s.raises("LW from an odd address", [memory(0x23, 2, 1, 3)], 0x180, 4, 0xffffffff80000001 | DATA)
+    s.code += [dmfc0(2, XCONTEXT), 0]
+    s.out("its XContext", (3 << 31 | ((0xffffffff80000001 | DATA) >> 13 & 0x7ffffff) << 4))
+    s.code += wide(3, 0x80000000 | DATA)
+    s.raises("LW from an address with no sign", [memory(0x23, 2, 0, 3)], 0x180, 4, 0xffffffff80000000 | DATA)
+    s.code += [dmfc0(2, BADVADDR), 0]
+    s.out("its BadVAddr", 0x80000000 | DATA)
+    s.raises("SW to an address with no sign", [sw(2, 0, 3)], 0x180, 5, 0xffffffff80000000 | DATA)
+    s.code += li(2, FR | KX) + [mtc0(2, STATUS), 0, 0]
+    frame = PAGE >> 6
+    s.code += li(7, 0xa0000000 | PAGE) + [sd(5, 0x10, 7), sd(5, 0x1010, 7)]
+    for page in 0x80a00000, 0xfff0000000, 0x40000012c0000000, 0xc00000abc0ea0000:
+        s.code += entry(4, page, frame | 7, (PAGE + 0x1000) >> 6 | 3)
+        s.code += wide(3, page) + [ld(2, 0x10, 3)]
+        s.out("LD from %x" % page, PATTERN)
+        s.code += wide(2, NEW) + [sd(2, 0x18, 3), ld(2, 0x18, 7)]
+        s.out("what SD left at %x" % page, NEW)
+        s.raises("SD to the page after %x, not dirty" % page, [sd(4, 0x1010, 3)], 0x180, 1, (page + 0x1010 & 0xffffffff) - ((page & 0x80000000) << 1))
+        s.code += wide(3, page ^ 1 << 38) + [dmtc0(0, ENTRYHI)]
+        s.raises("LW from %x, no page" % (page ^ 1 << 38), [memory(0x23, 2, 8, 3)], 0x080, 2, (page + 8 & 0xffffffff) - ((page & 0x80000000) << 1))
+        s.code += [dmfc0(2, ENTRYHI), 0]
+        s.out("its EntryHi", (page ^ 1 << 38) & 0xc00000ffffffe000)
+        s.code += [dmfc0(2, XCONTEXT), 0]
+        s.out("its XContext", (page >> 62) << 31 | ((page ^ 1 << 38) >> 13 & 0x7ffffff) << 4)
+    for address in 0x10000000000, 0x4000010000000000, 0x9000000100000000, 0xc00000ff80000000, 0xfffffffe80000000:
+        s.code += wide(3, address)
+        s.raises("LW from %x, no segment" % address, [memory(0x23, 2, 0, 3)], 0x180, 4, (address & 0xffffffff) - ((address & 0x80000000) << 1))
+        s.code += [dmfc0(2, BADVADDR), 0]
+        s.out("its BadVAddr", address)
+    s.code += li(2, FR) + [mtc0(2, STATUS), 0, 0] + entry(4, 0x80000000)
+
+
+def script(interpreter):
     s = Script()
     s.code += li(2, FR) + [mtc0(2, STATUS), 0, 0] + handlers() + li(TO, OUT)
     s.code += wide(4, OLD) + wide(5, PATTERN) + wide(6, NEW) + li(7, 0xa0000000 | DATA) + [sd(5, 0, 7)]
@@ -194,6 +283,7 @@ def script():
     s.code += [mfc0(10, COUNT), beq(0, 0, 3), beq(0, 0, 2), 0, 0, 0, 0, 0, 0, mfc0(11, COUNT), special(0x23, 11, 10, 2)]
     s.code += li(8, 0x10000) + [special(0x2b, 2, 8, 2)]
     s.out("Count after a branch in a delay slot", 1)
+    wide_registers(s, interpreter)
     s.code += wide(2, DONE)
     s.out("the end", DONE)
     s.code += [0x1000ffff, 0]
@@ -206,17 +296,18 @@ def main():
     ap.add_argument("--host", required=True)
     ap.add_argument("--cpu", choices=CPUS, action="append")
     a = ap.parse_args()
-    s, failed = script(), 0
+    failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         rom, ram = os.path.join(tmp, "address.z64"), os.path.join(tmp, "ram")
-        image(rom, b"CPU ADDRESS", [(CODE, words(s.code))], [], CODE)
-        for cpu in a.cpu or CPUS:
+        for cpu, env in [(cpu, {}) for cpu in a.cpu or CPUS] + ([] if a.cpu else [(CPUS[1], {"LRHOST_RUNAHEAD": "1"})]):
+            s = script(cpu in CPUS[:2])
+            image(rom, b"CPU ADDRESS", [(CODE, words(s.code))], [], CODE)
             if os.path.exists(ram):
                 os.remove(ram)
-            p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, "10",
+            p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, "30",
                                 "parallel-n64-gfxplugin=angrylion", "parallel-n64-rspplugin=hle",
                                 "parallel-n64-cpucore=" + cpu],
-                               env=dict(os.environ, LRHOST_SYSTEM_DIR=tmp, LRHOST_RAMDUMP=ram),
+                               env=dict(os.environ, LRHOST_SYSTEM_DIR=tmp, LRHOST_RAMDUMP=ram, **env),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
             wrong = []
             if p.returncode:
@@ -232,7 +323,7 @@ def main():
                         wrong.append("%s: %x, not %x" % (what, got, want))
             for line in wrong[:16]:
                 print("  " + line)
-            print("%-26s %d of %d wrong" % (cpu, len(wrong), len(s.want)))
+            print("%-26s %d of %d wrong%s" % (cpu, len(wrong), len(s.want), ", with run-ahead" if env else ""))
             failed += len(wrong)
     print("%d failed" % failed)
     return 1 if failed else 0

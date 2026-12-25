@@ -225,6 +225,7 @@ void cached_interp_TLBWI(void);
 void cached_interp_LLD(void);
 void cached_interp_SCD(void);
 void cached_interp_DMFC0(void);
+void cached_interp_DMTC0(void);
 void cached_interp_MFC0(void);
 void cached_interp_MTC0(void);
 void cached_interp_BREAK(void);

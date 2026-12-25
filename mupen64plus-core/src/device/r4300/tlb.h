@@ -30,7 +30,7 @@ struct r4300_core;
 struct tlb_entry
 {
    short mask;
-   unsigned int vpn2;
+   unsigned int vpn2;          /* 27 bits, as EntryHi has them */
    char g;
    unsigned char asid;
    unsigned int pfn_even;
@@ -41,7 +41,7 @@ struct tlb_entry
    char c_odd;
    char d_odd;
    char v_odd;
-   char r;
+   char r;                     /* the region, 0 to 3 */
    //int check_parity_mask;
 
    unsigned int start_even;

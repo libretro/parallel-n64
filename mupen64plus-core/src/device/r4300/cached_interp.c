@@ -66,6 +66,7 @@ extern unsigned int r4300_jit_backend;
       r4300->new_dynarec_hot_state.pcaddr += x*4; \
     }
 #define DECLARE_INSTRUCTION(name) void cached_interp_##name(void)
+#define CALL_INSTRUCTION(name) cached_interp_##name()
 
 #define DECLARE_JUMP(name, destination, condition, link, likely, cop1) \
 void cached_interp_##name(void) \
@@ -290,7 +291,6 @@ void cached_interp_NOTCOMPILED2(void)
 #define cached_interp_BC2TL       cached_interp_RESERVED_COP2
 #define cached_interp_BC2TL_IDLE  cached_interp_RESERVED_COP2
 #define cached_interp_BC2TL_OUT   cached_interp_RESERVED_COP2
-#define cached_interp_DMTC0       cached_interp_MTC0
 #define cached_interp_DCFC2       cached_interp_RESERVED_COP2
 #define cached_interp_LDC2        cached_interp_RESERVED_COP2
 #define cached_interp_DCTC2       cached_interp_RESERVED_COP2

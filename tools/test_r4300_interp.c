@@ -332,6 +332,7 @@ static void test_cop0_moves(void)
     reset();
     cp0()[CP0_BADVADDR_REG] = 0x80001234u;
     cp0()[CP0_ERROREPC_REG] = 0xbfc00400u;
+    cp0_extend_wide_registers(&s_r4300.cp0);
     step(cop0_op(1, 3, CP0_BADVADDR_REG));       /* DMFC0 r3,BadVAddr */
     CHECK(s_r4300.regs[3] == (int64_t)(int32_t)0x80001234u, "DMFC0 BadVAddr: sign-extended");
     s_r4300.interp_PC.addr = PC0;

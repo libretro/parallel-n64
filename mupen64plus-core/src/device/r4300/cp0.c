@@ -93,6 +93,8 @@ void poweron_cp0(struct cp0* cp0)
     cp0_regs[CP0_BADVADDR_REG] = UINT32_C(0xffffffff);
     cp0_regs[CP0_ERROREPC_REG] = UINT32_C(0xffffffff);
     cp0_regs[CP0_LLADDR_REG] = UINT32_C(0xffffffff);
+    memset(cp0->regs_high, 0, sizeof(cp0->regs_high));
+    cp0_extend_wide_registers(cp0);
 
     /* XXX: clarify what is done on poweron, in soft_reset and in execute... */
     cp0->interrupt_unsafe_state = 0;
@@ -267,16 +269,49 @@ static void exception_epilog(struct r4300_core* r4300)
 }
 
 
-/* The registers that hold the address of a TLB or address error. XContext's
- * upper half is not kept: its region bits, 31 and 32, are the same for a
- * 32-bit address, and nothing here writes its PTEBase. */
-void cp0_bad_address(uint32_t* cp0_regs, uint32_t address)
+uint64_t cp0_read_wide(struct cp0* cp0, unsigned int reg)
 {
-    cp0_regs[CP0_BADVADDR_REG] = address;
+    return ((uint64_t)cp0->regs_high[reg] << 32) | r4300_cp0_regs(cp0)[reg];
+}
+
+void cp0_write_wide(struct cp0* cp0, unsigned int reg, uint64_t value)
+{
+    r4300_cp0_regs(cp0)[reg] = (uint32_t)value;
+    cp0->regs_high[reg]      = (uint32_t)(value >> 32);
+}
+
+void cp0_extend_wide_registers(struct cp0* cp0)
+{
+    static const unsigned char wide[] = { CP0_CONTEXT_REG, CP0_BADVADDR_REG, CP0_EPC_REG, CP0_ERROREPC_REG };
+    const uint32_t* cp0_regs = r4300_cp0_regs(cp0);
+    size_t i;
+
+    for (i = 0; i < sizeof(wide); i++)
+        cp0->regs_high[wide[i]] = (uint32_t)((int32_t)cp0_regs[wide[i]] >> 31);
+    /* (both bits of the region are as the address's sign) */
+    cp0->regs_high[CP0_XCONTEXT_REG] = cp0_regs[CP0_XCONTEXT_REG] >> 31;
+    cp0->regs_high[CP0_ENTRYHI_REG]  = (cp0_regs[CP0_ENTRYHI_REG] >> 31) ? UINT32_C(0xC00000FF) : 0;
+}
+
+void cp0_bad_address(struct cp0* cp0, uint64_t address)
+{
+    uint32_t* cp0_regs = r4300_cp0_regs(cp0);
+    /* the region and the page pair */
+    const uint64_t vpn = ((address >> 62) << 31) | (((address >> 13) & UINT64_C(0x7FFFFFF)) << 4);
+
+    cp0_write_wide(cp0, CP0_BADVADDR_REG, address);
     cp0_regs[CP0_CONTEXT_REG] = (cp0_regs[CP0_CONTEXT_REG] & UINT32_C(0xFF80000F))
-        | ((address >> 9) & UINT32_C(0x007FFFF0));
-    cp0_regs[CP0_XCONTEXT_REG] = (address & UINT32_C(0x80000000))
-        | (((uint32_t)((int32_t)address >> 9)) & UINT32_C(0x7FFFFFF0));
+        | ((uint32_t)vpn & UINT32_C(0x007FFFF0));
+    cp0_write_wide(cp0, CP0_XCONTEXT_REG,
+        (cp0_read_wide(cp0, CP0_XCONTEXT_REG) & ~UINT64_C(0x1FFFFFFFF)) | vpn);
+}
+
+/* and EntryHi for one of the TLB: the address space it was in stays */
+static void cp0_bad_page(struct cp0* cp0, uint64_t address)
+{
+    cp0_bad_address(cp0, address);
+    cp0_write_wide(cp0, CP0_ENTRYHI_REG, (address & UINT64_C(0xC00000FFFFFFE000))
+        | (r4300_cp0_regs(cp0)[CP0_ENTRYHI_REG] & UINT32_C(0xFF)));
 }
 
 /* The CPU was sent to an address that is not of a word: the error is that of
@@ -285,12 +320,12 @@ void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
 
-    cp0_bad_address(cp0_regs, address);
+    cp0_bad_address(&r4300->cp0, (uint64_t)(int64_t)(int32_t)address);
     cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c))
         | CP0_CAUSE_EXCCODE_ADEL;
     if (!(cp0_regs[CP0_STATUS_REG] & CP0_STATUS_EXL))
     {
-        cp0_regs[CP0_EPC_REG] = address;
+        cp0_write_wide(&r4300->cp0, CP0_EPC_REG, (uint64_t)(int64_t)(int32_t)address);
         cp0_regs[CP0_CAUSE_REG] &= ~CP0_CAUSE_BD;
     }
     cp0_regs[CP0_STATUS_REG] |= CP0_STATUS_EXL;
@@ -327,10 +362,7 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
             ? CP0_CAUSE_EXCCODE_MOD
             : CP0_CAUSE_EXCCODE_TLBS);
 
-    cp0_bad_address(cp0_regs, address);
-    /* the address space the miss was in stays */
-    cp0_regs[CP0_ENTRYHI_REG] = (address & UINT32_C(0xFFFFE000))
-        | (cp0_regs[CP0_ENTRYHI_REG] & UINT32_C(0xFF));
+    cp0_bad_page(&r4300->cp0, (uint64_t)(int64_t)(int32_t)address);
 
     /* A miss taken inside a handler (EXL already set) goes to the general
      * vector and leaves EPC and BD alone, so the handler's own ERET still
@@ -392,6 +424,7 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
         if (w != 2) {
             cp0_regs[CP0_EPC_REG] -= 4;
         }
+        r4300->cp0.regs_high[CP0_EPC_REG] = (uint32_t)((int32_t)cp0_regs[CP0_EPC_REG] >> 31);
     }
 
     r4300->cp0.last_addr = *r4300_pc(r4300);
@@ -399,7 +432,8 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
     exception_epilog(r4300);
 }
 
-void exception_general(struct r4300_core* r4300)
+/* @vector: that of a refill, if it is one and no handler is running; or 0x180 */
+static void exception_at(struct r4300_core* r4300, uint32_t vector)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
 
@@ -421,16 +455,117 @@ void exception_general(struct r4300_core* r4300)
         {
             cp0_regs[CP0_CAUSE_REG] &= ~CP0_CAUSE_BD;
         }
+        r4300->cp0.regs_high[CP0_EPC_REG] = (uint32_t)((int32_t)cp0_regs[CP0_EPC_REG] >> 31);
+    }
+    else
+    {
+        vector = 0x180;
     }
     cp0_regs[CP0_STATUS_REG] |= CP0_STATUS_EXL;
 
     /* BEV selects the bootstrap vectors in the PIF ROM */
-    generic_jump_to(r4300, (cp0_regs[CP0_STATUS_REG] & CP0_STATUS_BEV)
-        ? UINT32_C(0xbfc00380) : UINT32_C(0x80000180));
+    generic_jump_to(r4300, vector + ((cp0_regs[CP0_STATUS_REG] & CP0_STATUS_BEV)
+        ? UINT32_C(0xbfc00200) : UINT32_C(0x80000000)));
 
     r4300->cp0.last_addr = *r4300_pc(r4300);
 
     exception_epilog(r4300);
+}
+
+void exception_general(struct r4300_core* r4300)
+{
+    exception_at(r4300, 0x180);
+}
+
+/* (what cp0_resolve_address then returns) */
+static int address_exception(struct r4300_core* r4300, uint32_t code, uint32_t vector)
+{
+    uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
+
+    cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c)) | code;
+    exception_at(r4300, vector);
+    return -1;
+}
+
+/* Whether the mode the CPU is in has a segment at a 64-bit address */
+static int cp0_in_a_segment(uint32_t status, uint64_t address)
+{
+    const unsigned int region = (unsigned int)(address >> 62);
+    const uint64_t offset     = address & UINT64_C(0x3FFFFFFFFFFFFFFF);
+
+    if (!(status & (CP0_STATUS_EXL | CP0_STATUS_ERL)) && (status & CP0_STATUS_MODE_MASK)
+            && region > ((status & CP0_STATUS_MODE_U) ? 0u : 1u))
+        return 0;
+    if (region == 2)
+        return (offset & UINT64_C(0x07FFFFFF00000000)) == 0;
+    return offset < ((region == 3) ? UINT64_C(0xFF80000000) : UINT64_C(0x10000000000));
+}
+
+/* Memory at a physical address, for a virtual one that the LUTs do not go by:
+ * the one KSEG1 has it at, or where nothing is */
+static uint32_t cp0_uncached(uint32_t physical)
+{
+    return (physical < UINT32_C(0x20000000))
+        ? UINT32_C(0xa0000000) | physical
+        : UINT32_C(0xa4900000) | (physical & UINT32_C(0xffff));
+}
+
+int64_t cp0_resolve_address(struct r4300_core* r4300, uint64_t address,
+        uint32_t align_mask, int store)
+{
+    const uint32_t status = r4300_cp0_regs(&r4300->cp0)[CP0_STATUS_REG];
+    /* the recompilers' own loads and stores take a 32-bit address, and what
+     * they leave to the interpreter is to go where those do */
+    const int compiled = r4300->emumode == EMUMODE_DYNAREC;
+    const uint32_t asid = r4300_cp0_regs(&r4300->cp0)[CP0_ENTRYHI_REG] & UINT32_C(0xff);
+    uint32_t code;
+    size_t i;
+
+    if ((address & align_mask) != 0
+        || (!compiled && address != (uint64_t)(int64_t)(int32_t)address
+            && ((!cp0_addresses_64_bits(status) && (address >> 62) != 2) || !cp0_in_a_segment(status, address))))
+    {
+        cp0_bad_address(&r4300->cp0, address);
+        return address_exception(r4300, store ? CP0_CAUSE_EXCCODE_ADES : CP0_CAUSE_EXCCODE_ADEL, 0x180);
+    }
+
+    /* XKPHYS: bits 31:0 are the physical address outright. 64-bit-clean code
+     * reaches for it to touch hardware without a TLB entry - the open homebrew
+     * IPL3 and the games built on it read the cartridge that way. It is let
+     * through without KX, too. */
+    if ((address >> 62) == 2)
+    {
+        return compiled
+            ? (((address >> 59) & 7) == 3 ? UINT32_C(0x80000000) : UINT32_C(0xa0000000)) | (uint32_t)address
+            : cp0_uncached((uint32_t)address);
+    }
+
+    if (compiled || address == (uint64_t)(int64_t)(int32_t)address)
+        return (uint32_t)address;
+
+    for (i = 0; i < 32; i++)
+    {
+        const struct tlb_entry* e = &r4300->cp0.tlb.entries[i];
+        const uint32_t size = ((uint32_t)e->mask << 12) | UINT32_C(0xfff); /* of a page, less one */
+        const uint32_t vpn2 = (uint32_t)(address >> 13) & UINT32_C(0x7FFFFFF);
+        const int odd       = (address & ((uint64_t)size + 1)) != 0;
+
+        if (((vpn2 ^ e->vpn2) & ~(uint32_t)e->mask) != 0 || (unsigned int)(address >> 62) != (unsigned char)e->r
+            || (!e->g && e->asid != asid))
+            continue;
+
+        if (!(odd ? e->v_odd : e->v_even))
+            code = store ? CP0_CAUSE_EXCCODE_TLBS : CP0_CAUSE_EXCCODE_TLBL;
+        else if (store && !(odd ? e->d_odd : e->d_even))
+            code = CP0_CAUSE_EXCCODE_MOD;
+        else
+            return cp0_uncached(((odd ? e->phys_odd : e->phys_even) & ~size) | ((uint32_t)address & size));
+        cp0_bad_page(&r4300->cp0, address);
+        return address_exception(r4300, code, 0x180);
+    }
+
+    cp0_bad_page(&r4300->cp0, address);
+    return address_exception(r4300, store ? CP0_CAUSE_EXCCODE_TLBS : CP0_CAUSE_EXCCODE_TLBL, 0x80);
 }
 
 uint32_t cp0_return_from_exception(struct r4300_core* r4300)
