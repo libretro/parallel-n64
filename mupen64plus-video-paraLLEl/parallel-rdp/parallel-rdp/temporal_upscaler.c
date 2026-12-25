@@ -75,6 +75,9 @@
  * counts from this far on, in native pixels, of the RDP's rounded triangles
  * and of those given by their vertices */
 #define UPSCALER_SLIDE_EVEN    8.0
+/* and what the one next to it shows slid on the screen as it did, but for
+ * this part of that */
+#define UPSCALER_SLIDE_APART   0.25
 #define UPSCALER_SLIDE_RDP     0.125
 #define UPSCALER_SLIDE_EXACT   0.015625
 
@@ -1639,6 +1642,66 @@ static bool upscaler_slides(const upscaler_prim_t *p, const upscaler_prim_t *q,
    return slides;
 }
 
+/* How far on the screen what @p shows slid on it, in native pixels at its
+ * middle, from where that went with its corners */
+static bool upscaler_slid_by(const upscaler_prim_t *p, const upscaler_prim_t *q,
+      const unsigned *perm, const double *slid, double *by)
+{
+   double now[3][3], was[3][3];
+   double x = 0.0, y = 0.0, u = 0.0, v = 0.0;
+   unsigned k;
+   for (k = 0; k < 3; k++)
+   {
+      x += p->cx[k] / 3.0;
+      y += p->cy[k] / 3.0;
+      u += q->cx[perm[k]] / 3.0;
+      v += q->cy[perm[k]] / 3.0;
+   }
+   if (!upscaler_picture_planes(p, q, slid, x, y, now, was, by))
+      return false;
+   by[0] -= u - x;
+   by[1] -= v - y;
+   return true;
+}
+
+/* Whether what the triangle before or after @p shows, which was that before
+ * or after @q, slid on the screen as what @p shows did, by @slid: water does,
+ * and a screen's text. What shines slides on each side of a thing its own
+ * way, and takes the thing's edges with it if it is followed. One that is
+ * alone is taken at its word. */
+static bool upscaler_slides_together(const rdp_upscaler_t *u, const upscaler_record_t *rec,
+      const upscaler_prim_t *p, const upscaler_prim_t *q, const unsigned *perm, const double *slid)
+{
+   static const unsigned own[3] = { 0, 1, 2 };
+   const long at  = (long)(p - rec->prims);
+   const long was = (long)(q - u->prev);
+   bool alone     = true;
+   long side;
+   double by[2];
+   if (!upscaler_slid_by(p, q, perm, slid, by))
+      return false;
+   for (side = -1; side <= 1; side += 2)
+   {
+      const upscaler_prim_t *a, *b;
+      double other[2], also[2], apart[2];
+      if (at + side < 0 || at + side >= (long)rec->num_prims || was + side < 0 || was + side >= (long)u->prev_count)
+         continue;
+      a = &rec->prims[at + side];
+      b = &u->prev[was + side];
+      if (a->signature != p->signature || b->signature != p->signature || a->picture != p->picture)
+         continue;
+      alone = false;
+      if (!upscaler_slides(a, b, own, other) || !upscaler_slid_by(a, b, own, other, also))
+         continue;
+      apart[0] = also[0] - by[0];
+      apart[1] = also[1] - by[1];
+      if (apart[0] * apart[0] + apart[1] * apart[1]
+            <= UPSCALER_SLIDE_APART * UPSCALER_SLIDE_APART * (by[0] * by[0] + by[1] * by[1]) + 1.0 / 16.0)
+         return true;
+   }
+   return alone;
+}
+
 /* How many corners of @p are at the edge of the screen or beyond it, where
  * the RSP cut the triangle, and may have cut it elsewhere the frame before */
 static unsigned upscaler_cut(const upscaler_prim_t *p, float ox, float oy,
@@ -2491,7 +2554,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             }
          }
          if (     !still && q && !backdrop && !texels && p->picture
-               && upscaler_slides(p, q, told ? NULL : perm, slid))
+               && upscaler_slides(p, q, told ? NULL : perm, slid)
+               && (told || upscaler_slides_together(u, rec, p, q, perm, slid)))
          {
             static const unsigned own[3] = { 0, 1, 2 };
             const double least = (p->flags & UPSCALER_VERTICES) ? UPSCALER_SLIDE_EXACT : UPSCALER_SLIDE_RDP;

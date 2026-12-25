@@ -1676,6 +1676,52 @@ static void test_belt(void)
    }
 }
 
+/* Two triangles side by side that stay, whose picture starts 4 texels on:
+ * water, where those are as large on both; or what shines on two sides of a
+ * thing, three times as large on one as on the other. That goes no way that
+ * both do, and they stay where they are. */
+static void test_shine(bool shines)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned side;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      for (side = 0; side < 2; side++)
+      {
+         const float x        = 60.0f + 100.0f * (float)side;
+         const float wide     = shines && side ? 120.0f : 40.0f;
+         const float xyz[9]   = { x, 60.0f, 1.0f, x + 80.0f, 60.0f, 1.0f, x, 120.0f, 1.0f };
+         const float st[6]    = { 0.0f, 0.0f, wide, 0.0f, 0.0f, 30.0f };
+         double planes[9]     = { 0.0, 1.0 / 80.0, 0.0, -1.0, 0.0, 1.0 / 60.0, 1.0, 0.0, 0.0 };
+         rdp_upscaler_texture_t texture;
+         memset(&texture, 0, sizeof(texture));
+         texture.st        = st;
+         texture.start[0]  = -4.0 * frame;
+         planes[0]         = -x / 80.0;
+         rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+         rdp_upscaler_triangle_vertices(u, xyz, planes, sig(82), side + 1,
+               RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TEXTURED);
+         rdp_upscaler_set_texture(u, &texture);
+      }
+      scanout(u, FB, &g);
+   }
+   for (side = 0; side < 2; side++)
+   {
+      const double px = (80.0 + 100.0 * side) * SCALE, py = 75.0 * SCALE;
+      const rdp_upscaler_vertex_t *v = vertex_at(&g, px, py);
+      double mx = 0.0, my = 0.0;
+      if (v && !plane_motion_at(v, px, py, &mx, &my))
+         mx = v->motion_x;
+      CHECK(v && near(fabs(mx), shines ? 0.0 : 8.0 * SCALE, 0.01) && near(my, 0.0, 0.01),
+            shines ? "what shines does not take the thing along" : "water on two triangles slides on both");
+   }
+   rdp_upscaler_free(u);
+}
+
 /* A sky in perspective over the screen, on corners that stay (as the RDP
  * gets it, or @given: by its vertices), its picture starting 3 texels less
  * on each frame, over the 32 it repeats after. A texel is 4 pixels at the
@@ -1817,6 +1863,8 @@ static void test_all(void)
    for (i = 0; i < 16; i++)
       test_new_picture((i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0);
    test_belt();
+   test_shine(false);
+   test_shine(true);
    test_sky(false);
    test_sky(true);
    test_scene(0);
