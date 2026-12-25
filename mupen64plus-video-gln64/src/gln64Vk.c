@@ -935,7 +935,8 @@ static void prewarm(void)
 /* a record of a combiner of its own: its ops in range, flags known */
 static int own_record(const uint32_t *rec)
 {
-   const uint32_t known = 0xfu | GLN64_VK_FOG | GLN64_VK_ALPHA | GLN64_VK_GREATER | GLN64_VK_HACK;
+   const uint32_t known = 0xfu | GLN64_VK_FOG | GLN64_VK_ALPHA | GLN64_VK_GREATER | GLN64_VK_HACK
+      | GLN64_VK_BLENDCOLOR;
    unsigned k;
    if (rec[GLN64_VK_KEY - 1] & ~known)
       return 0;

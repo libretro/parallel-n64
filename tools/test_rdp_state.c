@@ -335,9 +335,12 @@ static void test_textures(void)
 	CHECK(deduced(&s, tiles, 0, 0) == (RASTERIZATION_USES_PIPELINED_TEXEL1_BIT | RASTERIZATION_USE_STATIC_TEXTURE_SIZE_FORMAT_BIT),
 			"texel 1 in one cycle is the next pixel's");
 	s.combiner[1].alpha.mul = RDP_ALPHA_MUL_LOD_FRAC;
-	CHECK(deduced(&s, tiles, 0, 0) == 0, "the LOD fraction in one cycle is not read");
+	CHECK(deduced(&s, tiles, 0, 0) == RASTERIZATION_USES_LOD_BIT, "the LOD fraction in one cycle, with LOD off too");
+	s.combiner[1].alpha.mul = RDP_ALPHA_MUL_ZERO;
+	s.combiner[0].alpha.mul = RDP_ALPHA_MUL_LOD_FRAC;
 	s.combiner[0].rgb.mul = RDP_RGB_MUL_TEXEL0;
-	CHECK(deduced(&s, tiles, 0, 0) == 0, "nor the first cycle's inputs");
+	CHECK(deduced(&s, tiles, 0, 0) == 0, "but not the first cycle's inputs");
+	s.combiner[0].alpha.mul = RDP_ALPHA_MUL_ZERO;
 	s.combiner[0].rgb.mul = RDP_RGB_MUL_ZERO;
 	s.combiner[1].alpha.mul = RDP_ALPHA_MUL_ZERO;
 

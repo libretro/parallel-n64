@@ -89,7 +89,7 @@ def main():
     a = ap.parse_args()
     failed = 0
     for what, (code, data), want in CASES:
-        for host, gfx in [(host, gfx) for host in (a.gl, a.vk) if host for gfx in ("glide64", "gln64")]:
+        for host, gfx in [(host, gfx) for host in (a.gl, a.vk) if host for gfx in ("gliden64", "glide64", "gln64")]:
             with tempfile.TemporaryDirectory() as tmp:
                 rom, out = os.path.join(tmp, "frames.z64"), os.path.join(tmp, "out")
                 os.mkdir(out)

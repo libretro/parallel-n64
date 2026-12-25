@@ -127,8 +127,9 @@ static bool mux_replace(DecodedMux *dmux, int cycle, int src, int dest)
 #define COMBINER_JOURNAL_VERSION 2u
 #define COMBINER_JOURNAL_OLD_VERSION 1u
 
-static void mux_init(DecodedMux *mux, uint64_t dmux, bool cycle2)
+static void mux_init(DecodedMux *mux, uint64_t dmux, int flags)
 {
+   const bool cycle2 = (flags & SC_2CYCLE) != 0;
    int i;
 
    mux->combine.mux = dmux;
@@ -143,18 +144,30 @@ static void mux_init(DecodedMux *mux, uint64_t dmux, bool cycle2)
       mux->decode[i].a  = ZERO;
    }
 
-   //rgb cycle 0
-   mux->decode[0].sa = saRGBExpanded[mux->combine.saRGB0];
-   mux->decode[0].sb = sbRGBExpanded[mux->combine.sbRGB0];
-   mux->decode[0].m  = mRGBExpanded[mux->combine.mRGB0];
-   mux->decode[0].a  = aRGBExpanded[mux->combine.aRGB0];
-   mux->decode[1].sa = saAExpanded[mux->combine.saA0];
-   mux->decode[1].sb = sbAExpanded[mux->combine.sbA0];
-   mux->decode[1].m  = mAExpanded[mux->combine.mA0];
-   mux->decode[1].a  = aAExpanded[mux->combine.aA0];
-
-   if (cycle2)
+   /* one-cycle mode runs the second cycle's settings */
+   if (!cycle2)
    {
+      mux->decode[0].sa = saRGBExpanded[mux->combine.saRGB1];
+      mux->decode[0].sb = sbRGBExpanded[mux->combine.sbRGB1];
+      mux->decode[0].m  = mRGBExpanded[mux->combine.mRGB1];
+      mux->decode[0].a  = aRGBExpanded[mux->combine.aRGB1];
+      mux->decode[1].sa = saAExpanded[mux->combine.saA1];
+      mux->decode[1].sb = sbAExpanded[mux->combine.sbA1];
+      mux->decode[1].m  = mAExpanded[mux->combine.mA1];
+      mux->decode[1].a  = aAExpanded[mux->combine.aA1];
+   }
+   else
+   {
+      //rgb cycle 0
+      mux->decode[0].sa = saRGBExpanded[mux->combine.saRGB0];
+      mux->decode[0].sb = sbRGBExpanded[mux->combine.sbRGB0];
+      mux->decode[0].m  = mRGBExpanded[mux->combine.mRGB0];
+      mux->decode[0].a  = aRGBExpanded[mux->combine.aRGB0];
+      mux->decode[1].sa = saAExpanded[mux->combine.saA0];
+      mux->decode[1].sb = sbAExpanded[mux->combine.sbA0];
+      mux->decode[1].m  = mAExpanded[mux->combine.mA0];
+      mux->decode[1].a  = aAExpanded[mux->combine.aA0];
+
       //rgb cycle 1
       mux->decode[2].sa = saRGBExpanded[mux->combine.saRGB1];
       mux->decode[2].sb = sbRGBExpanded[mux->combine.sbRGB1];
@@ -171,8 +184,9 @@ static void mux_init(DecodedMux *mux, uint64_t dmux, bool cycle2)
    }
 
    //simplifying mux:
-   if (mux_replace(mux, G_CYC_1CYCLE, LOD_FRACTION, ZERO) || mux_replace(mux, G_CYC_2CYCLE, LOD_FRACTION, ZERO))
-      LOG(LOG_VERBOSE, "SC Replacing LOD_FRACTION with ZERO\n");
+   i = (flags & SC_LODONE) ? ONE : ZERO;
+   if (mux_replace(mux, G_CYC_1CYCLE, LOD_FRACTION, i) || mux_replace(mux, G_CYC_2CYCLE, LOD_FRACTION, i))
+      LOG(LOG_VERBOSE, "SC Replacing LOD_FRACTION with a constant\n");
 #if 1
    if (mux_replace(mux, G_CYC_1CYCLE, K4, ZERO) || mux_replace(mux, G_CYC_2CYCLE, K4, ZERO))
       LOG(LOG_VERBOSE, "SC Replacing K4 with ZERO\n");
@@ -244,7 +258,8 @@ static void Combiner_PrebuildKey(void *ctx, uint64_t key, unsigned flags)
 {
    DecodedMux dmux;
    (void)ctx;
-   mux_init(&dmux, key, (int)flags & SC_2CYCLE);
+   flags |= (unsigned)(key >> SC_KEY_FLAGS) << 4;
+   mux_init(&dmux, key & (((uint64_t)1 << SC_KEY_FLAGS) - 1), (int)flags);
    ShaderCombiner_Prebuild(&dmux, (int)flags);
 }
 
@@ -269,6 +284,26 @@ void Combiner_Destroy(void)
    ShaderCombiner_Destroy();
 }
 
+/* The RDP writes P*A + M*B only where a pixel is blended; without FORCE_BL
+ * that is an edge, and any other pixel is P alone. */
+const float *Combiner_BlendColor(void)
+{
+   unsigned p;
+   if (gDP.otherMode.cycleType >= G_CYC_COPY || gDP.otherMode.forceBlender)
+      return NULL;
+   p = gDP.otherMode.cycleType == G_CYC_2CYCLE ? gDP.otherMode.c2_m1a : gDP.otherMode.c1_m1a;
+   return p == 2 ? &gDP.blendColor.r : p == 3 ? &gDP.fogColor.r : NULL;
+}
+
+/* does a cycle that runs multiply by LOD_FRACTION? */
+static bool reads_lod_fraction(uint64_t mux, bool cycle2)
+{
+   struct gDPCombine c;
+   c.mux = mux;
+   return c.mRGB1 == G_CCMUX_LOD_FRACTION || c.mA1 == G_ACMUX_LOD_FRACTION
+      || (cycle2 && (c.mRGB0 == G_CCMUX_LOD_FRACTION || c.mA0 == G_ACMUX_LOD_FRACTION));
+}
+
 void Combiner_Set(uint64_t mux, int flags)
 {
    DecodedMux dmux;
@@ -277,7 +312,9 @@ void Combiner_Set(uint64_t mux, int flags)
    if (flags == -1)
    {
       flags = 0;
-      if ((gSP.geometryMode & G_FOG))
+      if (Combiner_BlendColor())
+         flags |= SC_BLENDCOLOR;
+      else if ((gSP.geometryMode & G_FOG))
          flags |= SC_FOGENABLED;
 
       if ((gDP.otherMode.alphaCompare == G_AC_THRESHOLD) && !(gDP.otherMode.alphaCvgSel))
@@ -294,9 +331,13 @@ void Combiner_Set(uint64_t mux, int flags)
 
       if (gDP.otherMode.cycleType == G_CYC_2CYCLE)
          flags |= SC_2CYCLE;
+
+      if (!gDP.otherMode.textureLOD && !gDP.otherMode.textureSharpen && !gDP.otherMode.textureDetail
+            && gSP.texture.level == 0 && reads_lod_fraction(mux, (flags & SC_2CYCLE) != 0))
+         flags |= SC_LODONE;
    }
 
-   mux_init(&dmux, mux, flags & SC_2CYCLE);
+   mux_init(&dmux, mux, flags);
 
    ShaderCombiner_Set(&dmux, flags);
 }

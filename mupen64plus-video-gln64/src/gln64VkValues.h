@@ -35,7 +35,8 @@ enum
    GLN64_VK_FOG     = 1 << 4,
    GLN64_VK_ALPHA   = 1 << 5,   /* the alpha test */
    GLN64_VK_GREATER = 1 << 6,   /* it passes alpha >= the reference, else > */
-   GLN64_VK_HACK    = 1 << 7    /* a failed test makes alpha 0, not a discard */
+   GLN64_VK_HACK    = 1 << 7,   /* a failed test makes alpha 0, not a discard */
+   GLN64_VK_BLENDCOLOR = 1 << 8 /* the color is uFogColor's, which holds the blender's P */
 };
 
 /* a combiner's own program: its ops (those of a stage not used ZERO),

@@ -108,7 +108,9 @@ static const char *_uber_body =
 "if (uUsed.z > 0.5) lFragColor.rgb = " UBER_STAGE(2, "rgb")
 "if (uUsed.w > 0.5) lFragColor.a = " UBER_STAGE(3, "a")
 "gl_FragColor = lFragColor;                                 \n"
-"if (uTest.x > 0.5)                                         \n"
+"if (uTest.x > 1.5)                                         \n"
+"   gl_FragColor.rgb = uFogColor.rgb;                       \n"
+"else if (uTest.x > 0.5)                                    \n"
 "   gl_FragColor = mix(gl_FragColor, uFogColor, vFactor);   \n"
 "if (uTest.y > 0.5)                                         \n"
 "{                                                          \n"
@@ -346,6 +348,8 @@ static void vk_combiner(ShaderProgram *prog, const DecodedMux *dmux, int flags)
    prog->vk_own = 0;
    if (flags & SC_FOGENABLED)
       prog->vk_flags |= GLN64_VK_FOG;
+   if (flags & SC_BLENDCOLOR)
+      prog->vk_flags |= GLN64_VK_BLENDCOLOR;
    if (flags & SC_ALPHAENABLED)
    {
       prog->vk_flags |= GLN64_VK_ALPHA;
@@ -383,6 +387,13 @@ static void locate_uniforms(ShaderProgram *p)
    LocateUniform(uCacheOffset[1]);
 }
 
+/* what uFogColor holds: with SC_BLENDCOLOR, the color drawn */
+static const float *fog_color(void)
+{
+   const float *c = Combiner_BlendColor();
+   return c ? c : &gDP.fogColor.r;
+}
+
 static void force_uniforms(void)
 {
    SC_ForceUniform1i(uTex0, 0);
@@ -393,7 +404,7 @@ static void force_uniforms(void)
    SC_ForceUniform1f(uPrimLODFrac, gDP.primColor.l);
    SC_ForceUniform1f(uK4, gDP.convert.k4);
    SC_ForceUniform1f(uK5, gDP.convert.k5);
-   SC_ForceUniform4fv(uFogColor, &gDP.fogColor.r);
+   SC_ForceUniform4fv(uFogColor, fog_color());
    SC_ForceUniform1i(uEnableFog, ((gSP.geometryMode & G_FOG)));
    SC_ForceUniform1f(uRenderState, (float) OGL.renderState);
    SC_ForceUniform1f(uFogScale, (float) gSP.fog.multiplier / 256.0f);
@@ -459,7 +470,7 @@ static void uber_upload(const ShaderProgram *prog)
          (prog->vk_flags & (GLN64_VK_USED0 << 2)) ? 1.0f : 0.0f,
          (prog->vk_flags & (GLN64_VK_USED0 << 3)) ? 1.0f : 0.0f);
    glUniform4f(uber_test_loc,
-         (prog->vk_flags & GLN64_VK_FOG) ? 1.0f : 0.0f,
+         (prog->vk_flags & GLN64_VK_BLENDCOLOR) ? 2.0f : (prog->vk_flags & GLN64_VK_FOG) ? 1.0f : 0.0f,
          (prog->vk_flags & GLN64_VK_ALPHA) ? 1.0f : 0.0f,
          (prog->vk_flags & GLN64_VK_GREATER) ? 1.0f : 0.0f,
          (prog->vk_flags & GLN64_VK_HACK) ? 1.0f : 0.0f);
@@ -596,6 +607,9 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
       buffer += sprintf(buffer, "gl_FragColor = mix(gl_FragColor, uFogColor, vFactor); \n");
    }
 
+   if (flags&SC_BLENDCOLOR)
+      buffer += sprintf(buffer, "gl_FragColor.rgb = uFogColor.rgb; \n");
+
    //alpha function
    if (flags&SC_ALPHAENABLED)
    {
@@ -645,6 +659,7 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
 void ShaderCombiner_UpdateBlendColor(void)
 {
    SC_SetUniform1f(uAlphaRef, (gDP.otherMode.cvgXAlpha) ? 0.5f : gDP.blendColor.a);
+   ShaderCombiner_UpdateFogColor();
 }
 
 void ShaderCombiner_UpdateEnvColor(void)
@@ -654,7 +669,7 @@ void ShaderCombiner_UpdateEnvColor(void)
 
 void ShaderCombiner_UpdateFogColor(void)
 {
-   SC_SetUniform4fv(uFogColor, &gDP.fogColor.r );
+   SC_SetUniform4fv(uFogColor, fog_color());
 }
 
 void ShaderCombiner_UpdateConvertColor(void)
@@ -825,7 +840,7 @@ static ShaderProgram *ShaderCombiner_Find(DecodedMux *dmux, int flags, int draw)
        * where there is no journal (the plugin's own first start) */
       if (strict && sc_journal)
          abort();
-      combiner_journal_push(sc_journal, dmux->combine.mux, (unsigned)flags);
+      combiner_journal_push(sc_journal, dmux->combine.mux | ((uint64_t)(flags >> 4) << SC_KEY_FLAGS), (unsigned)flags & 0xf);
    }
 
    prog = ShaderCombiner_Compile(dmux, flags, draw);

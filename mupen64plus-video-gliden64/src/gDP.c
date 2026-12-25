@@ -738,7 +738,8 @@ static void gdp_fill_rectangle(s32 ulx, s32 uly, s32 lrx, s32 lry)
 	if (gDP.depthImageAddress == gDP.colorImage.address) {
 		/* Game may use depth texture as auxilary color texture. Example: Mario Tennis */
 		/* If color is not depth clear color, that is most likely the case */
-		if (gDP.fillColor.color == DepthClearColor) {
+		if (gDP.fillColor.color == DepthClearColor ||
+			(RSP.LLE && (gDP.fillColor.color & 0xfffcfffc) == 0xfffcfffc)) {
 			depthBuffer = dbFound;
 			if (config.generalEmulation.enableFragmentDepthWrite == 0) {
 				gli_drawer_clear_depth();

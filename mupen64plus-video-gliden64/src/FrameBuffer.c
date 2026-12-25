@@ -351,8 +351,12 @@ static void list_save_buffer(u32 _address, u16 _format, u16 _size, u16 _width, i
 		_width = (u16)*REG.VI_WIDTH;
 
 	if (config.frameBufferEmulation.enable == 0) {
-		if (s_fbs.count == 0)
+		if (s_fbs.count == 0) {
 			list_create_screen_size_buffer();
+			/* a depth image set before there was a buffer to give it to */
+			if (gDP.depthImageAddress != 0)
+				gli_depth_save(gDP.depthImageAddress);
+		}
 		return;
 	}
 

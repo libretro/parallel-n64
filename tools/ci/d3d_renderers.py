@@ -77,8 +77,6 @@ EDGE = 16
 WIDTH = 640
 SMALL_RING = "65536"
 FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
-# glN64 presents nothing for display lists sent straight to the RDP (gl_renderers.py)
-PRESENTS_NOTHING = {"gln64"}
 D3D_MODES = (("own", {}), ("generic", {"GLIDEN64_VULKAN": "generic"}))
 # what every D3D12 run has: no pipeline left out while it is built, and
 # none built but those drawn with
@@ -154,7 +152,7 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         vk = run(a, a.vk, rom, tmp, "vk", frames, opts, {})
-        if vk is None or (not vk and plugin not in PRESENTS_NOTHING):
+        if not vk:
             print("FAILED: %s on Vulkan presented nothing" % name)
             return 1
         runs = [m for m in modes if a.api != 9 or m[0] != "generic"]

@@ -8,6 +8,8 @@
 #include "gDP.h"
 #include "gSP.h"
 #include "Config.h"
+#include "VI.h"
+#include "gli_framebuffer.h"
 
 static
 void RDP_Unknown(u32 w0, u32 w1 )
@@ -647,6 +649,18 @@ void gli_RDP_ProcessRDPList(void)
 	length = dp_end - dp_current;
 
 	if (dp_end <= dp_current) return;
+
+	/* A list before the first VI interrupt, which is when the screen's size
+	 * is taken otherwise: a size found only then drops the buffers drawn to. */
+	if (VI.width == 0) {
+		gli_VI_UpdateSize();
+		gli_window_update_scale();
+	}
+	/* the other modes alone say whether an RDP triangle is tested */
+	if (!(gSP.geometryMode & G_ZBUFFER)) {
+		gSP.geometryMode |= G_ZBUFFER;
+		gDP.changed |= CHANGED_RENDERMODE;
+	}
 
 	RSP.LLE = true;
 

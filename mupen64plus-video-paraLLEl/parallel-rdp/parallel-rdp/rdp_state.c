@@ -454,7 +454,7 @@ static bool uses_lod_frac(const rdp_static_state_t *state)
 {
 	if (state->flags & RASTERIZATION_MULTI_CYCLE_BIT)
 		return accesses_lod_frac(&state->combiner[0]) || accesses_lod_frac(&state->combiner[1]);
-	return false;
+	return accesses_lod_frac(&state->combiner[1]);
 }
 
 void rdp_deduce_noise_state(rdp_static_state_t *state)

@@ -272,6 +272,10 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
          spv_store(m, out, spv_mix(m, spv_load(m, comb), vec4_of(m, ubo, GLN64_VK_FOG_COLOR),
                   spv_spread(m, load_in(m, v_fog), 4)));
       spv_endif(m, &f);
+      if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_BLENDCOLOR)))
+         spv_store(m, out, spv_vec3_1(m, spv_xyz(m, vec4_of(m, ubo, GLN64_VK_FOG_COLOR)),
+                  spv_x(m, spv_load(m, out), 3)));
+      spv_endif(m, &f);
       if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_ALPHA)))
       {
          spv_v a = spv_x(m, spv_load(m, out), 3), ref = spv_x(m, k, 0);

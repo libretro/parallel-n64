@@ -78,6 +78,14 @@ static unsigned n64_tiles(const glitch64_n64_combiner *c, unsigned i, int second
 static void n64_blender(glitch64_n64_combiner *c);
 static void n64_blender_hacks(glitch64_n64_combiner *c);
 
+void glide64_set_max_level(unsigned level)
+{
+   if (level == rdp.max_level)
+      return;
+   rdp.max_level = level;
+   g_gdp.flags  |= UPDATE_COMBINE;
+}
+
 void Combine(void)
 {
    const gdp_combine_modes *m = &g_gdp.combine;
@@ -131,11 +139,12 @@ void Combine(void)
    consts[0] = g_gdp.k4 / 255.0f;
    consts[1] = g_gdp.k5 / 255.0f;
    consts[2] = g_gdp.primitive_lod_frac / 255.0f;
-   /* LOD_FRACTION where the GPU cannot step it per pixel: the primitive's */
-   consts[3] = consts[2];
+   /* LOD_FRACTION where the GPU cannot step it per pixel: the primitive's.
+    * With LOD off and one level, the RDP gives the last level's, all of it. */
+   consts[3] = (!gDP.otherMode.textureLOD && !rdp.max_level
+         && !g_gdp.other_modes.detail_tex_en && !g_gdp.other_modes.sharpen_tex_en) ? 1.0f : consts[2];
    level[0] = g_gdp.primitive_lod_min / 32.0f;
-   /* Glide64 keeps the primitive's level count in textureDetail */
-   level[1] = (float)gDP.otherMode.textureDetail;
+   level[1] = (float)rdp.max_level;
    level[2] = (g_gdp.other_modes.detail_tex_en || g_gdp.other_modes.sharpen_tex_en) ? 1.0f : 0.0f;
    level[3] = (float)(frame_count & 1023);
    center[0] = g_gdp.key_center.r / 255.0f; center[1] = g_gdp.key_center.g / 255.0f;

@@ -641,6 +641,7 @@ SOURCES_C   += $(ROOT_DIR)/Graphics/RSP/gSP_funcs_C.c \
 				 	$(ROOT_DIR)/Graphics/RDP/gDP_funcs_C.c \
 					$(ROOT_DIR)/Graphics/RDP/gDP_state.c \
 					$(ROOT_DIR)/Graphics/RDP/RDP_state.c \
+					$(ROOT_DIR)/Graphics/RDP/rdp_triangle.c \
 					$(ROOT_DIR)/Graphics/RSP/RSP_state.c \
 					$(ROOT_DIR)/Graphics/3dmaths.c \
 					$(ROOT_DIR)/Graphics/rdp_coverage.c \
@@ -661,7 +662,6 @@ SOURCES_C += $(VIDEODIR_GLIDE)/Glide64/glide64_3dmath.c \
 				$(VIDEODIR_GLIDE)/Glide64/Glide64_UCode.c \
             $(VIDEODIR_GLIDE)/Glide64/glide64_gSP.c \
             $(VIDEODIR_GLIDE)/Glide64/glide64_gDP.c \
-            $(VIDEODIR_GLIDE)/Glide64/glide64_lle_tri.c \
             $(VIDEODIR_GLIDE)/Glide64/Combine.c \
             $(VIDEODIR_GLIDE)/Glide64/TexCache.c \
 				$(VIDEODIR_GLIDE)/Glide64/MiClWr.c \

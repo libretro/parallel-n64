@@ -341,6 +341,7 @@ struct RDP
    int     cur_tile;   // current tile
    int     last_tile;   // last tile set
    int     last_tile_size;   // last tile size set
+   unsigned max_level;  /* the primitive's last mipmap level */
 
    int     t0, t1;
    int     tex;
@@ -508,6 +509,7 @@ static INLINE uint32_t vi_integer_sqrt(uint32_t a)
 
 extern int SwapOK;
 extern bool rdp_drew_what_is_shown;
+void glide64_set_max_level(unsigned level);
 
 // ** utility functions
 void load_palette (uint32_t addr, uint16_t start, uint16_t count);

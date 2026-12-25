@@ -558,6 +558,12 @@ void gln64ProcessRDPList(void)
 {
    VI_UpdateSize();
    OGL_UpdateScale();
+   /* the other modes alone say whether an RDP triangle is tested */
+   if (!(gSP.geometryMode & G_ZBUFFER))
+   {
+      gSP.geometryMode |= G_ZBUFFER;
+      gDP.changed      |= CHANGED_RENDERMODE;
+   }
 
    if (RDP_ProcessList(LLEcmd))
       gSP.changed |= CHANGED_COLORBUFFER;

@@ -346,6 +346,10 @@ static unsigned retro_filtering     = 0;
 static unsigned retro_dithering     = 0;
 static bool     reinit_screen       = false;
 static bool     first_context_reset = false;
+#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
+/* what context_reset drew, up to the first VI, has yet to be shown */
+static bool     first_field_kept    = false;
+#endif
 static bool     context_setup_first_init = false;
 static bool     emu_initialized     = false;
 
@@ -1383,10 +1387,11 @@ void emu_step_render(void)
     * hands one over every VI. Handed none, a frontend that rotates its
     * framebuffers presents the one it last had again; under threaded
     * video that was not always the frame last finished. */
-   if ((gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64 || gfx_plugin == GFX_RICE)
+   if ((gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64 || gfx_plugin == GFX_RICE || first_field_kept)
          && !gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan && !gln64_on_vulkan
          && glsm_draw_target_show())
    {
+      first_field_kept = false;
       frame_latched = false;
       present_frame();
       return;
@@ -1608,8 +1613,10 @@ static void reinit_gfx_plugin(void)
         /* This runs the machine up to its first VI interrupt. What is drawn
          * until then goes into the target the frames after it use, to be
          * shown by the first retro_run: a program may draw once and stop. */
-        const bool bound = (gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64
-              || gfx_plugin == GFX_RICE) && glsm_enter();
+        bool bound;
+        first_field_kept = VRMode == VR_MODE_OFF;
+        bound            = (gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64
+              || gfx_plugin == GFX_RICE || (gfx_plugin == GFX_GLIDEN64 && first_field_kept)) && glsm_enter();
 #endif
         first_context_reset = false;
         emu_step_initialize();
@@ -4749,8 +4756,9 @@ static bool glsm_enter(void)
     * before the VI ends the slice: they draw into a target of the core's
     * own, retro_return(true) keeps each frame they finish, and
     * emu_step_render puts it in the frontend's. GLideN64 draws into its own
-    * framebuffers and blits the finished frame to the frontend itself. */
-   if (gfx_plugin == GFX_GLIDEN64)
+    * framebuffers and blits the finished frame to the frontend itself,
+    * but for the first field, for which there is none yet. */
+   if (gfx_plugin == GFX_GLIDEN64 && !first_field_kept)
       glsm_draw_target(0, 0);
    else
       glsm_draw_target(screen_width, screen_height);
@@ -5253,7 +5261,7 @@ int retro_return(bool just_flipping)
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
       /* The renderer goes straight on to the next frame: the one it
        * finished is kept now, for emu_step_render to show. */
-      if (gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64 || gfx_plugin == GFX_RICE)
+      if (gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64 || gfx_plugin == GFX_RICE || first_field_kept)
          glsm_draw_target_present();
 #endif
       /* Latch the frame for presentation after the glsm state is unbound.

@@ -1,7 +1,7 @@
 #include <stdint.h>
 
 #include "glide64_gDP.h"
-#include "glide64_lle_tri.h"
+#include "../../../Graphics/RDP/rdp_triangle.h"
 #include "Combine.h"
 #include "Util.h"
 
@@ -54,224 +54,20 @@ float set_sprite_combine_mode(void)
   return Z;
 }
 
-#define XSCALE(x) ((float)(x)/(1<<18))
-#define YSCALE(y) ((float)(y)/(1<<2))
 #define PERSP_EN  ((gDP.otherMode.texturePersp))
 #define CSCALE(c) ((uint8_t)((c) > (double)0xffc000 ? 255 : ((c) < 0.0 ? 0 : (int)((c) / 65536.0))))
 
-static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int texture, int zbuffer, const uint32_t *rdp_cmd)
+static void glide64gDPLLETriangle(uint32_t w0, int texture)
 {
-   int j;
-   int xleft, xright, xleft_inc, xright_inc;
-   /* an RDP triangle is at most eight corners as a strip */
-   glide64_lle_point corners[8], points[GLIDE64_LLE_MAX_POINTS(8)];
-   VERTEX vtxbuf[GLIDE64_LLE_MAX_POINTS(8)];
-   glide64_lle_plane plane;
-   unsigned numCorners = 0, vn, k;
+   rdp_tri_point points[RDP_TRI_POINTS];
+   VERTEX vtxbuf[RDP_TRI_POINTS];
+   unsigned vn, k;
    int list;
-   int32_t yl, ym, yh;          /* triangle edge y-coordinates */
-   int32_t xl, xh, xm;          /* triangle edge x-coordinates */
-   int32_t dxldy, dxhdy, dxmdy; /* triangle edge inverse-slopes */
-
-   uint32_t w2, w3, w4, w5, w6, w7;
-   int r = 0xff;
-   int g = 0xff;
-   int b = 0xff;
-   int a = 0xff;
-   int z = 0xffff0000;
-   int s = 0;
-   int t = 0;
-   int w = 0x30000;
-   int drdx = 0, dgdx = 0, dbdx = 0, dadx = 0, dzdx = 0, dsdx = 0, dtdx = 0, dwdx = 0;
-   int drde = 0, dgde = 0, dbde = 0, dade = 0, dzde = 0, dsde = 0, dtde = 0, dwde = 0;
-   int flip = (w0 & 0x800000) ? 1 : 0;
-   const uint32_t *shade_base = rdp_cmd + 8;
-   const uint32_t *texture_base = rdp_cmd + 8;
-   const uint32_t *zbuffer_base = rdp_cmd + 8;
-
-   gDP.otherMode.textureDetail = _SHIFTR(w1, 19, 3);
-
-   if (shade)
-   {
-      texture_base += 16;
-      zbuffer_base += 16;
-   }
-   if (texture)
-   {
-      zbuffer_base += 16;
-   }
-
-   w2 = rdp_cmd[2];
-   w3 = rdp_cmd[3];
-   w4 = rdp_cmd[4];
-   w5 = rdp_cmd[5];
-   w6 = rdp_cmd[6];
-   w7 = rdp_cmd[7];
-
-   /* triangle edge y-coordinates */
-   yl = (w0 & 0x3fff);
-   ym = ((w1 >> 16) & 0x3fff);
-   yh = ((w1 >> 0) & 0x3fff);
-
-   /* triangle edge x-coordinates */
-   xl = (int32_t)(w2);
-   xh = (int32_t)(w4);
-   xm = (int32_t)(w6);
-
-   /* triangle edge inverse-slopes */
-   dxldy = (int32_t)(w3);
-   dxhdy = (int32_t)(w5);
-   dxmdy = (int32_t)(w7);
 
    rdp.cur_tile = (w0 >> 16) & 0x7;
+   glide64_set_max_level((w0 >> 19) & 0x7);
 
-
-   if (yl & (0x800<<2)) yl |= 0xfffff000<<2;
-   if (ym & (0x800<<2)) ym |= 0xfffff000<<2;
-   if (yh & (0x800<<2)) yh |= 0xfffff000<<2;
-
-   yh &= ~3;
-
-
-   if (shade)
-   {
-      r = (shade_base[0] & 0xffff0000) | ((shade_base[+4 ] >> 16) & 0x0000ffff);
-      g = ((shade_base[0 ] << 16) & 0xffff0000) | (shade_base[4 ] & 0x0000ffff);
-      b = (shade_base[1 ] & 0xffff0000) | ((shade_base[5 ] >> 16) & 0x0000ffff);
-      a = ((shade_base[1 ] << 16) & 0xffff0000) | (shade_base[5 ] & 0x0000ffff);
-      drdx = (shade_base[2 ] & 0xffff0000) | ((shade_base[6 ] >> 16) & 0x0000ffff);
-      dgdx = ((shade_base[2 ] << 16) & 0xffff0000) | (shade_base[6 ] & 0x0000ffff);
-      dbdx = (shade_base[3 ] & 0xffff0000) | ((shade_base[7 ] >> 16) & 0x0000ffff);
-      dadx = ((shade_base[3 ] << 16) & 0xffff0000) | (shade_base[7 ] & 0x0000ffff);
-      drde = (shade_base[8 ] & 0xffff0000) | ((shade_base[12] >> 16) & 0x0000ffff);
-      dgde = ((shade_base[8 ] << 16) & 0xffff0000) | (shade_base[12] & 0x0000ffff);
-      dbde = (shade_base[9 ] & 0xffff0000) | ((shade_base[13] >> 16) & 0x0000ffff);
-      dade = ((shade_base[9 ] << 16) & 0xffff0000) | (shade_base[13] & 0x0000ffff);
-   }
-   if (texture)
-   {
-      s = (texture_base[0 ] & 0xffff0000) | ((texture_base[4 ] >> 16) & 0x0000ffff);
-      t = ((texture_base[0 ] << 16) & 0xffff0000) | (texture_base[4 ] & 0x0000ffff);
-      w = (texture_base[1 ] & 0xffff0000) | ((texture_base[5 ] >> 16) & 0x0000ffff);
-      // w = abs(w);
-      dsdx = (texture_base[2 ] & 0xffff0000) | ((texture_base[6 ] >> 16) & 0x0000ffff);
-      dtdx = ((texture_base[2 ] << 16) & 0xffff0000) | (texture_base[6 ] & 0x0000ffff);
-      dwdx = (texture_base[3 ] & 0xffff0000) | ((texture_base[7 ] >> 16) & 0x0000ffff);
-      dsde = (texture_base[8 ] & 0xffff0000) | ((texture_base[12] >> 16) & 0x0000ffff);
-      dtde = ((texture_base[8 ] << 16) & 0xffff0000) | (texture_base[12] & 0x0000ffff);
-      dwde = (texture_base[9 ] & 0xffff0000) | ((texture_base[13] >> 16) & 0x0000ffff);
-   }
-   if (zbuffer)
-   {
-      z = zbuffer_base[0];
-      dzdx = zbuffer_base[1];
-      dzde = zbuffer_base[2];
-   }
-
-   /* every value as the RDP has it, a plane over the screen */
-   plane.x0 = (double)xh / 65536.0;
-   plane.y0 = (double)yh / 4.0;
-   plane.dxhdy = (double)dxhdy / 65536.0;
-   plane.v[0] = r; plane.v[1] = g; plane.v[2] = b; plane.v[3] = a;
-   plane.v[4] = (double)(uint32_t)z; plane.v[5] = s; plane.v[6] = t; plane.v[7] = w;
-   plane.dvdx[0] = drdx; plane.dvdx[1] = dgdx; plane.dvdx[2] = dbdx; plane.dvdx[3] = dadx;
-   plane.dvdx[4] = dzdx; plane.dvdx[5] = dsdx; plane.dvdx[6] = dtdx; plane.dvdx[7] = dwdx;
-   plane.dvde[0] = drde; plane.dvde[1] = dgde; plane.dvde[2] = dbde; plane.dvde[3] = dade;
-   plane.dvde[4] = dzde; plane.dvde[5] = dsde; plane.dvde[6] = dtde; plane.dvde[7] = dwde;
-
-   xh <<= 2;
-   xm <<= 2;
-   xl <<= 2;
-
-   xleft      = xm;
-   xright     = xh;
-   xleft_inc  = dxmdy;
-   xright_inc = dxhdy;
-
-   while (yh<ym &&
-         !((!flip && xleft < xright+0x10000) ||
-            (flip && xleft > xright-0x10000))) {
-      xleft += xleft_inc;
-      xright += xright_inc;
-      yh++;
-   }
-
-   j = ym-yh;
-   if (j > 0)
-   {
-      if ((!flip && xleft < xright) ||
-            (flip/* && xleft > xright*/))
-      {
-         glide64_lle_point_at(&plane, XSCALE(xleft), YSCALE(yh), &corners[numCorners++]);
-      }
-      if ((!flip/* && xleft < xright*/) ||
-            (flip && xleft > xright))
-      {
-         glide64_lle_point_at(&plane, XSCALE(xright), YSCALE(yh), &corners[numCorners++]);
-      }
-      xleft += xleft_inc*j;
-      xright += xright_inc*j;
-
-      /* the M edge ends here and the L edge starts at XL: a trapezoid's
-       * step where they part (by more than a quarter pixel), the M
-       * edge's end a corner of its own, as the RDP draws it */
-      if ((xleft - xl > 0x10000 || xl - xleft > 0x10000) &&
-            ((!flip && xleft < xright) || (flip && xleft > xright)))
-      {
-         glide64_lle_point_at(&plane, XSCALE(xleft), YSCALE(ym), &corners[numCorners++]);
-         glide64_lle_point_at(&plane, XSCALE(xright), YSCALE(ym), &corners[numCorners++]);
-      }
-   }
-
-   /* below YM the left edge is L, from XL, whatever the M edge did */
-   xleft = xl;
-
-   //if (yl-ym > 0)
-   {
-      if ((!flip && xleft <= xright) ||
-            (flip/* && xleft >= xright*/))
-      {
-         glide64_lle_point_at(&plane, XSCALE(xleft), YSCALE(ym), &corners[numCorners++]);
-      }
-      if ((!flip/* && xleft <= xright*/) ||
-            (flip && xleft >= xright))
-      {
-         glide64_lle_point_at(&plane, XSCALE(xright), YSCALE(ym), &corners[numCorners++]);
-      }
-   }
-   xleft_inc = dxldy;
-   xright_inc = dxhdy;
-
-   j = yl-ym;
-   //j--; // ?
-   xleft += xleft_inc*j;
-   xright += xright_inc*j;
-
-   while (yl>ym &&
-         !((!flip && xleft < xright+0x10000) ||
-            (flip && xleft > xright-0x10000)))
-   {
-      xleft -= xleft_inc;
-      xright -= xright_inc;
-      j--;
-      yl--;
-   }
-
-   // render ...
-   if (j >= 0) {
-      if ((!flip && xleft <= xright) ||
-            (flip/* && xleft >= xright*/))
-      {
-         glide64_lle_point_at(&plane, XSCALE(xleft), YSCALE(yl), &corners[numCorners++]);
-      }
-      if ((!flip/* && xleft <= xright*/) ||
-            (flip && xleft >= xright))
-      {
-         glide64_lle_point_at(&plane, XSCALE(xright), YSCALE(yl), &corners[numCorners++]);
-      }
-   }
-
-   vn = glide64_lle_cut(corners, numCorners, texture && PERSP_EN, points, &list);
+   vn = rdp_tri_points(__RDP.cmd, PERSP_EN, points, &list);
    if (vn < 3)
       return;
 
@@ -280,15 +76,12 @@ static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int textu
    memset(vtxbuf, 0, vn * sizeof(VERTEX));
    for (k = 0; k < vn; k++)
    {
-      const glide64_lle_point *p = &points[k];
+      const rdp_tri_point *p = &points[k];
       VERTEX *v = &vtxbuf[k];
-      if (shade)
-      {
-         v->r = CSCALE(p->r);
-         v->g = CSCALE(p->g);
-         v->b = CSCALE(p->b);
-         v->a = CSCALE(p->a);
-      }
+      v->r = CSCALE(p->r);
+      v->g = CSCALE(p->g);
+      v->b = CSCALE(p->b);
+      v->a = CSCALE(p->a);
       /* untextured, W is the RDP's default of 3.0, 1.0 added as ever */
       v->w = PERSP_EN ? (float)(4294901760.0 / (double)0x40000) : 1.0f;
       if (texture)
@@ -309,7 +102,7 @@ static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int textu
       }
       v->x       = (float)p->x * rdp.scale_x + rdp.offset_x;
       v->y       = (float)p->y * rdp.scale_y + rdp.offset_y;
-      v->z       = (g_gdp.other_modes.z_source_sel == G_ZS_PRIM) ? (float)g_gdp.prim_color.z : (float)(p->z / 4294901760.0);
+      v->z       = gDP.otherMode.depthSource == G_ZS_PRIM ? (float)g_gdp.prim_color.z : (float)(p->z / 65536.0);
       v->q       = 1.0f/v->w;
       v->u[1]    = v->u[0] = v->ou;
       v->v[1]    = v->v[0] = v->ov;
@@ -335,7 +128,7 @@ static void glide64gDPLLETriangle(uint32_t w0, uint32_t w1, int shade, int textu
 
 void glide64gDPTriangle(uint32_t w0, uint32_t w1, int shade, int texture, int zbuffer)
 {
-   glide64gDPLLETriangle(w0, w1, shade, texture, zbuffer, __RDP.cmd);
+   glide64gDPLLETriangle(w0, texture);
 }
 
 void glide64gDPSetTextureImage(int32_t fmt, int32_t siz,

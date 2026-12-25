@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""What an RDP list the CPU sends draws, with every renderer.
+
+One list draws a cell for each: triangles in the blend color with either edge
+major, one with its base on the last line, one with shade coefficients; a
+texture whose tile has no size but that of its load; a rectangle and a flipped
+one; LOD_FRACTION with LOD off, which is 1; the depth test, for triangles with
+depth of their own and with the primitive's, after a fill of the depth image
+with ones. A pixel or two of each is what the RDP makes it.
+
+  rdp_lists.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
+"""
+import argparse, os, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cpu_run_length import CPUS, beq  # noqa: E402
+from cpu_fpu import image, words  # noqa: E402
+from cpu_bus import CODE  # noqa: E402
+from rdp_frames import DPC, IMAGE, LIST, kick, li, sw, ori, T0, T1  # noqa: E402
+
+DEPTH, TEXTURE, GREY = 0x140000, 0x80190000, 0x80191000
+RED, GREEN, BLUE, WHITE, BLACK = 0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0
+SIZE = 24       # of a cell
+CHECKS = []     # (what, x, y, color)
+
+ONE_CYCLE = 0x2f0008f0
+P_BLEND, FORCE_IN_ALPHA, Z, PRIM_Z = 0x80000000, 0x00404040, 0x30, 4
+
+
+def combine(rgb, alpha):
+    """both cycles alike"""
+    (a, b, c, d), (e, f, g, h) = rgb, alpha
+    return [0x3c000000 | a << 20 | c << 15 | e << 12 | g << 9 | a << 5 | c,
+            (b & 15) << 28 | (b & 15) << 24 | e << 21 | g << 18 | d << 15 | f << 12 | h << 9 | d << 6 | f << 3 | h]
+
+
+TEXEL, SHADE = (combine((15, 15, 31, k), (7, 7, 7, k)) for k in (1, 4))
+# the second cycle's alone: TEXEL0, and its alpha times LOD_FRACTION
+LOD_ALPHA = [0x3c0000c1, 0x0f2001ff]
+
+
+def triangle(op, yh, ym, yl, xh, dh, xm, dm, xl, dl, flip=1, tail=()):
+    s16 = lambda v: int(v * 65536) & 0xffffffff
+    return [op << 24 | flip << 23 | (yl * 4 & 0x3fff), (ym * 4 & 0x3fff) << 16 | (yh * 4 & 0x3fff),
+            s16(xl), s16(dl), s16(xh), s16(dh), s16(xm), s16(dm)] + list(tail)
+
+
+def box(op, x, y, tail=()):
+    return triangle(op, y, y + SIZE, y + SIZE, x, 0, x + SIZE, 0, x + SIZE, 0, tail=tail)
+
+
+def texrect(x, y, w, h, flip=0):
+    return [(0x25 if flip else 0x24) << 24 | (x + w) * 4 << 12 | (y + h) * 4, x * 4 << 12 | y * 4, 0, 0x01000100]
+
+
+def blend(rgb):
+    return [0x27000000, 0, 0x39000000, rgb << 8 | 0xff]
+
+
+def scene():
+    out = [0x2d000000, 0x005003c0, 0x2f300000, 0, 0x3e000000, DEPTH, 0x3f10013f, DEPTH, 0x37000000, 0xffffffff,
+           0x364fc3bc, 0, 0x27000000, 0, 0x3f10013f, IMAGE, 0x37000000, 0x00010001, 0x364fc3bc, 0, 0x27000000, 0]
+    # the blend color: an apex at the top, its base flat, each edge the major one
+    out += [ONE_CYCLE, P_BLEND] + blend(RED)
+    out += triangle(8, 20, 60, 60, 60, -0.5, 60, 0.5, 80, 0)
+    out += triangle(8, 20, 60, 60, 120, 0.5, 120, -0.5, 100, 0, flip=0)
+    CHECKS.extend([("left major", 60, 50, RED), ("right major", 120, 50, RED), ("beside them", 90, 30, BLACK)])
+    # shade: green, the same all over
+    out += [ONE_CYCLE, 0] + SHADE + box(12, 160, 20, [0x000000ff, 0x000000ff] + [0] * 14)
+    CHECKS.append(("shade", 172, 32, GREEN))
+    # an 8x8 texture, red left and blue right, its tile given no size, 4 pixels a texel
+    out += [ONE_CYCLE, 0] + TEXEL + [0x3d100007, TEXTURE & 0x1fffffff, 0x35100400, 0, 0x34000000, 0x0001c01c]
+    out += texrect(40, 80, 32, 32) + texrect(100, 80, 32, 32, flip=1)
+    CHECKS.extend([("a loaded tile's left", 48, 104, RED), ("and right", 64, 88, BLUE),
+                   ("flipped, its top", 124, 88, RED), ("and bottom", 108, 104, BLUE)])
+    # an 8-bit white texture, drawn at LOD_FRACTION times its alpha
+    out += [0x27000000, 0, 0x3d880007, GREY & 0x1fffffff, 0x35880200, 0, 0x34000000, 0x0001c01c]
+    out += [ONE_CYCLE, FORCE_IN_ALPHA] + LOD_ALPHA + box(10, 160, 80, [0] * 16)
+    CHECKS.append(("LOD_FRACTION", 172, 92, WHITE))
+    # the near one first, then the far; and the other way about
+    near, far = 0x01000000, 0x04000000
+    for x, order in ((40, (near, far)), (100, (far, near))):
+        out += [0x27000000, 0, ONE_CYCLE, P_BLEND | Z]
+        for color, z in zip((RED, GREEN), order):
+            out += blend(color) + box(9, x, 140, [z, 0, 0, 0])
+        CHECKS.append(("depth", x + 12, 152, RED if order[0] == near else GREEN))
+        out += [0x27000000, 0, ONE_CYCLE, P_BLEND | Z | PRIM_Z]
+        for color, z in zip((RED, GREEN), order):
+            out += blend(color) + [0x2e000000, z & 0xffff0000] + box(9, x + 120, 140, [0, 0, 0, 0])
+        CHECKS.append(("primitive depth", x + 132, 152, RED if order[0] == near else GREEN))
+    return out + [0x29000000, 0]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--core", required=True)
+    ap.add_argument("--host", required=True)
+    ap.add_argument("--gl")
+    ap.add_argument("--vk")
+    a = ap.parse_args()
+    data = scene()
+    code = li(T0, DPC) + [ori(T1, 0, 1), sw(T1, 0xc, T0)] + kick(LIST, LIST + 4 * len(data)) + [beq(0, 0, -1), 0]
+    texture = [0xf801f801, 0xf801f801, 0x003f003f, 0x003f003f] * 8
+    runs = [("sw", a.host, "angrylion")] + ([("vk", a.vk, "parallel")] if a.vk else [])
+    runs += [(api, host, gfx) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
+             for gfx in ("gliden64", "glide64", "gln64")]
+    failed = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        rom = os.path.join(tmp, "lists.z64")
+        image(rom, b"RDP LISTS", [(CODE, words(code)), (LIST, words(data)), (TEXTURE, words(texture)),
+                                  (GREY, b"\xff" * 64)], [], CODE)
+        for api, host, gfx in runs:
+            for f in os.listdir(tmp):
+                if ".raw" in f:
+                    os.remove(os.path.join(tmp, f))
+            p = subprocess.run([os.path.abspath(host), os.path.abspath(a.core), rom, "12",
+                                "parallel-n64-gfxplugin=" + gfx, "parallel-n64-rspplugin=cxd4",
+                                "parallel-n64-cpucore=" + CPUS[-1]],
+                               env=dict(os.environ, EGL_PLATFORM="surfaceless", LRHOST_SYSTEM_DIR=tmp,
+                                        LRHOST_DUMPDIR=tmp, LRHOST_DUMP_FROM="1", LRHOST_DUMP_TO="12"),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+            frames = sorted(f for f in os.listdir(tmp) if f.endswith(".raw"))
+            wrong = []
+            if p.returncode or not frames:
+                wrong.append("exit %d, %d frames" % (p.returncode, len(frames)))
+            else:
+                with open(os.path.join(tmp, frames[-1]), "rb") as f:
+                    frame = f.read()
+                with open(os.path.join(tmp, frames[-1] + ".size")) as f:
+                    w, h = (int(v) for v in f.read().split())
+                for what, x, y, want in CHECKS:
+                    at = 4 * (y * h // 240 * w + x * w // 320)
+                    # Vulkan's images have red first
+                    got = int.from_bytes(frame[at:at + 3], "big" if api == "vk" else "little")
+                    if any(abs((got >> k & 255) - (want >> k & 255)) > 16 for k in (0, 8, 16)):
+                        wrong.append("%s: %06x, not %06x" % (what, got, want))
+            print("%s %-9s %s" % (api, gfx, "WRONG: " + "; ".join(wrong) if wrong else "ok"))
+            failed += len(wrong)
+    print("%d failed" % failed)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

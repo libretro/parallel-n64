@@ -7,8 +7,7 @@ GPU), over krom's RDP test ROMs, fetched as parallel_rdp_regress.py fetches
 them (same folder, same pinned commit). The GL renderers are not bit-exact
 across drivers, so the frames are not held to stored hashes; the lane holds them to:
 
-  * every renderer running every ROM to the end, and all but glN64 (which
-    presents nothing for display lists sent straight to the RDP) presenting
+  * every renderer running every ROM to the end and presenting
     frames: Glide64 and Rice used to crash on a display list given as a
     KSEG address, as homebrew gives it, glN64's GBI state, merged into
     GLideN64's under -fcommon, crashed at exit, and Rice crashed in the
@@ -53,7 +52,6 @@ from parallel_rdp_regress import fetch  # noqa: E402
 
 ROMS = ["cube16", "rottri32", "rottri32aa", "shade32", "tlut16", "zbuf16"]
 PLUGINS = ["glide64", "gliden64", "rice", "gln64"]
-PRESENTS_NOTHING = {"gln64"}
 COPY_MODES = ["Off", "Sync", "Async", "TripleBuffer"]
 FRAMES = 40
 SMALL_RING = "49152"
@@ -105,7 +103,7 @@ def main():
             path = fetch(a.roms, rom)
             for plugin in PLUGINS:
                 rc, frames, out = run(a.host, a.core, path, plugin, [], tmp)
-                ok = rc == 0 and (len(frames) > 0 or plugin in PRESENTS_NOTHING)
+                ok = rc == 0 and len(frames) > 0
                 print("%-10s %-9s %s" % (rom, plugin, "ok" if ok else "FAILED (exit %d, %d frames)" % (rc, len(frames))))
                 if not ok:
                     failures += 1

@@ -309,7 +309,11 @@ static void _setBlendMode(void)
 
 			default:
 				LOG(LOG_VERBOSE, "Unhandled blend mode=%x", gDP.otherMode.l >> 16);
-				GLN_BlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+				/* neither P nor M the memory's: what is there does not show */
+				if (gDP.otherMode.cycleType == G_CYC_1CYCLE && gDP.otherMode.c1_m1a != 1 && gDP.otherMode.c1_m2a != 1)
+					GLN_BlendFunc( GL_ONE, GL_ZERO );
+				else
+					GLN_BlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
 				break;
 		}
 	}
@@ -402,7 +406,10 @@ static void _updateStates(void)
    }
 
    if ((gDP.changed & CHANGED_RENDERMODE))
+   {
       SC_SetUniform1f(uAlphaRef, (gDP.otherMode.cvgXAlpha) ? 0.5f : gDP.blendColor.a);
+      ShaderCombiner_UpdateFogColor();
+   }
 
    if (gDP.changed & CHANGED_SCISSOR)
       _updateScissor(FrameBuffer_GetCurrent());
@@ -535,7 +542,8 @@ static void OGL_prepareDrawTriangle(bool _dma)
    }
 }
 
-void OGL_DrawLLETriangle(uint32_t _numVtx)
+/* a strip of @_numVtx, or with @_list so many of triangles */
+void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list)
 {
    struct FrameBuffer * pCurrentBuffer;
    float scaleX, scaleY;
@@ -570,14 +578,14 @@ void OGL_DrawLLETriangle(uint32_t _numVtx)
       vtx->y *= vtx->w;
       vtx->z *= vtx->w;
 
-      if (gDP.otherMode.texturePersp == 0)
+      if (gDP.otherMode.texturePersp == 0 && !__RSP.bLLE)
       {
          vtx->s *= 2.0f;
          vtx->t *= 2.0f;
       }
    }
 
-	GLN_DrawArrays(GL_TRIANGLE_STRIP, 0, _numVtx);
+	GLN_DrawArrays(_list ? GL_TRIANGLES : GL_TRIANGLE_STRIP, 0, _numVtx);
 	OGL.triangles.num = 0;
 
 #if 0

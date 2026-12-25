@@ -674,6 +674,8 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
       float ul_u, ul_v, lr_u, lr_v;
    } texUV[2]; //struct for texture coordinates
    VERTEX *vptr = NULL, vstd[4];
+   /* an RDP list has the command without the top bits */
+   const bool flip = ((__RSP.w0 >> 24) & 0x3f) == (G_TEXRECTFLIP & 0x3f);
    
    rdp_getTexRectParams(&__RDP.w2, &__RDP.w3);
    if (g_gdp.fb_size == G_IM_SIZ_8b)
@@ -824,7 +826,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    s_ul_y = ul_y * rdp.scale_y + rdp.offset_y;
    s_lr_y = lr_y * rdp.scale_y + rdp.offset_y;
 
-   if ( ((__RSP.w0 >> 24)&0xFF) == G_TEXRECTFLIP )
+   if ( flip )
    {
       off_size_x = (lr_y - ul_y - 1) * dsdx;
       off_size_y = (lr_x - ul_x - 1) * dtdy;
@@ -1077,7 +1079,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    vstd[3].scr_off           = 0;
    vstd[3].z_off             = 0;
 
-   if ( ((__RSP.w0 >> 24)&0xFF) == G_TEXRECTFLIP )
+   if ( flip )
    {
       vstd[1].u[0] = texUV[0].ul_u;
       vstd[1].v[0] = texUV[0].lr_v;
@@ -1194,11 +1196,10 @@ static void rdp_loadtlut(uint32_t w0, uint32_t w1)
    g_gdp.ti_address += count << 1;
 }
 
-static void rdp_settilesize(uint32_t w0, uint32_t w1)
+/* the size a tile is given, or that of what is loaded through it */
+static int tile_size(uint32_t w0, uint32_t w1)
 {
    int tilenum               = gdp_set_tile_size_wrap(w0, w1);
-
-   rdp.last_tile_size        = tilenum;
 
    /* TODO - should get rid of this eventually */
    gDP.tiles[tilenum].fuls = _FIXED2FLOAT(g_gdp.tile[tilenum].sl, 2);
@@ -1219,6 +1220,12 @@ static void rdp_settilesize(uint32_t w0, uint32_t w1)
       g_gdp.tile[tilenum].sl += 0x400;
    if (g_gdp.tile[tilenum].tl < g_gdp.tile[tilenum].th)
       g_gdp.tile[tilenum].tl += 0x400;
+   return tilenum;
+}
+
+static void rdp_settilesize(uint32_t w0, uint32_t w1)
+{
+   rdp.last_tile_size = tile_size(w0, w1);
 }
 
 static void rdp_loadblock(uint32_t w0, uint32_t w1)
@@ -1243,6 +1250,7 @@ static void rdp_loadtile(uint32_t w0, uint32_t w1)
          (uint32_t)((w1 >> 14) & 0x03FF),    /* lr_s */
          (uint32_t)((w1 >> 2 ) & 0x03FF)     /* lr_t */
          );
+   tile_size(w0, w1);
 }
 
 static void rdp_settile(uint32_t w0, uint32_t w1)
@@ -2065,6 +2073,8 @@ static void glide64ProcessRDPList_restorestate(void)
    rdp.fb_drawn_front             = false;
    g_gdp.flags                    = 0x7FFFFFFF;  /* All but clear cache */
    gSP.geometryMode               = 0;
+   /* the other modes alone say whether an RDP triangle is tested */
+   rdp.flags                     |= ZBUF_ENABLED;
    rdp.maincimg[1]                = rdp.maincimg[0];
    rdp.skip_drawing               = false;
    rdp.s2dex_tex_loaded           = false;

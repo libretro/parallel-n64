@@ -1,4 +1,4 @@
-/* test_glide64_lle_tri -- Glide64 drawing RDP triangles with W at or
+/* test_rdp_triangle -- Glide64 drawing RDP triangles with W at or
  * below zero.
  *
  * GoldenEye builds the frigate level's water and sky as RDP triangles on
@@ -11,7 +11,7 @@
  * every step.
  *
  * Now each corner is the RDP's planes at that point, and a strip where W
- * falls below GLIDE64_LLE_MIN_W is cut to where it does not, every value
+ * falls below RDP_TRI_MIN_W is cut to where it does not, every value
  * along screen space as the RDP steps it. Held here: the planes, a strip
  * with W positive throughout passed as it is, and a cut strip covering
  * just the part of each triangle where W is at least the least, every
@@ -22,7 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../mupen64plus-video-glide64/src/Glide64/glide64_lle_tri.h"
+#include "../Graphics/RDP/rdp_triangle.h"
 
 static int failures;
 
@@ -39,8 +39,8 @@ static void check(int _cond, const char *_fmt, ...)
    printf("\n");
 }
 
-static void barycentric(const glide64_lle_point *_a, const glide64_lle_point *_b,
-      const glide64_lle_point *_c, double _x, double _y, double _l[3])
+static void barycentric(const rdp_tri_point *_a, const rdp_tri_point *_b,
+      const rdp_tri_point *_c, double _x, double _y, double _l[3])
 {
    const double d = (_b->y - _c->y) * (_a->x - _c->x) + (_c->x - _b->x) * (_a->y - _c->y);
    _l[0] = ((_b->y - _c->y) * (_x - _c->x) + (_c->x - _b->x) * (_y - _c->y)) / d;
@@ -48,27 +48,27 @@ static void barycentric(const glide64_lle_point *_a, const glide64_lle_point *_b
    _l[2] = 1.0 - _l[0] - _l[1];
 }
 
-static double area(const glide64_lle_point *_a, const glide64_lle_point *_b, const glide64_lle_point *_c)
+static double area(const rdp_tri_point *_a, const rdp_tri_point *_b, const rdp_tri_point *_c)
 {
    return fabs((_b->x - _a->x) * (_c->y - _a->y) - (_c->x - _a->x) * (_b->y - _a->y)) * 0.5;
 }
 
 /* The strip of @_n corners @_c from plane @_pl, cut: of each triangle the
  * part where W is at least the least, every point the planes' values */
-static void check_cut(const char *_name, const glide64_lle_plane *_pl, const glide64_lle_point *_c, unsigned _n)
+static void check_cut(const char *_name, const rdp_tri_plane *_pl, const rdp_tri_point *_c, unsigned _n)
 {
-   glide64_lle_point out[GLIDE64_LLE_MAX_POINTS(8)];
+   rdp_tri_point out[RDP_TRI_MAX_POINTS(8)];
    double kept[8], want[8];
    unsigned written, i, j, k;
    int list = 0;
 
-   written = glide64_lle_cut(_c, _n, 1, out, &list);
+   written = rdp_tri_cut(_c, _n, 1, out, &list);
    check(list, "%s: not cut", _name);
-   check(written % 3 == 0 && written <= GLIDE64_LLE_MAX_POINTS(_n), "%s: %u points", _name, written);
+   check(written % 3 == 0 && written <= RDP_TRI_MAX_POINTS(_n), "%s: %u points", _name, written);
 
    for (k = 0; k + 2 < _n; ++k)
    {
-      const glide64_lle_point *a = &_c[k], *b = &_c[k + 1], *c = &_c[k + 2];
+      const rdp_tri_point *a = &_c[k], *b = &_c[k + 1], *c = &_c[k + 2];
       double minx = a->x, maxx = a->x, miny = a->y, maxy = a->y;
       unsigned in = 0, all = 0, sx, sy;
       if (b->x < minx) minx = b->x;
@@ -89,7 +89,7 @@ static void check_cut(const char *_name, const glide64_lle_plane *_pl, const gli
             if (l[0] < 0.0 || l[1] < 0.0 || l[2] < 0.0)
                continue;
             ++all;
-            in += l[0] * a->w + l[1] * b->w + l[2] * c->w >= GLIDE64_LLE_MIN_W;
+            in += l[0] * a->w + l[1] * b->w + l[2] * c->w >= RDP_TRI_MIN_W;
          }
       want[k] = all ? area(a, b, c) * in / all : 0.0;
       kept[k] = 0.0;
@@ -113,11 +113,11 @@ static void check_cut(const char *_name, const glide64_lle_plane *_pl, const gli
       kept[owner] += area(&out[i], &out[i + 1], &out[i + 2]);
       for (j = 0; j < 3; ++j)
       {
-         glide64_lle_point p;
+         rdp_tri_point p;
          const double *got = &out[i + j].r, *at = &p.r;
          unsigned v;
-         glide64_lle_point_at(_pl, out[i + j].x, out[i + j].y, &p);
-         check(out[i + j].w >= GLIDE64_LLE_MIN_W - 1.0, "%s: point %u where W is %g", _name, i + j, out[i + j].w);
+         rdp_tri_point_at(_pl, out[i + j].x, out[i + j].y, &p);
+         check(out[i + j].w >= RDP_TRI_MIN_W - 1.0, "%s: point %u where W is %g", _name, i + j, out[i + j].w);
          for (v = 0; v < 8; ++v)
             check(fabs(got[v] - at[v]) <= 1e-6 * (1.0 + fabs(at[v])),
                   "%s: point %u value %u is %g, the RDP has %g", _name, i + j, v, got[v], at[v]);
@@ -128,12 +128,47 @@ static void check_cut(const char *_name, const glide64_lle_plane *_pl, const gli
             "%s: strip triangle %u keeps area %g, %g has W at least the least", _name, k, kept[k], want[k]);
 }
 
+/* a command's points: the RDP's edges, once each */
+static void check_points(void)
+{
+   static const uint32_t major[2][8] = {
+      { 0x08800320, 0x03200258, 0x012c0000, 0, 0x01130000, 0xffff8000, 0x01130000, 0x00008000 },
+      { 0x08000320, 0x03200258, 0x00fa0000, 0, 0x01130000, 0x00008000, 0x01130000, 0xffff8000 }
+   };
+   static const uint32_t shade[24] = {
+      0x0c800078, 0x00780050, 0x00200000, 0, 0x00100000, 0, 0x00200000, 0,
+      0x00100020, 0x003000ff, 0x00010000, 0, 0x80000000, 0, 0, 0,
+      0, 0x00020000, 0, 0, 0, 0, 0, 0
+   };
+   rdp_tri_point p[RDP_TRI_POINTS];
+   unsigned i, n;
+   int list;
+
+   /* an apex and a base on the last line, which M and L both end on */
+   for (i = 0; i < 2; ++i)
+   {
+      n = rdp_tri_points(major[i], 1, p, &list);
+      check(n == 3 && !list, "triangle %u: %u points", i, n);
+      check(p[0].x == 275.0 && p[0].y == 150.0 && p[1].y == 200.0 && p[2].y == 200.0
+            && p[1].x == (i ? 250.0 : 300.0) && p[2].x == (i ? 300.0 : 250.0), "triangle %u: its corners", i);
+      check(p[0].r == 0.0 && p[0].a == 0.0, "triangle %u: a shade it does not have", i);
+   }
+   /* a box with every shade step */
+   n = rdp_tri_points(shade, 0, p, &list);
+   check(n == 4 && !list, "a shaded box: %u points", n);
+   check(p[1].x == 16.0 && p[1].y == 20.0 && p[1].r == 0x108000 && p[1].g == 0x200000
+         && p[1].b == 0x300000 && p[1].a == 0xff0000, "a shaded box: its first corner");
+   check(p[0].x == 32.0 && p[0].r == 0x208000, "a shaded box: along the line");
+   check(p[3].y == 30.0 && p[3].b == 0x300000 + 10 * 0x20000, "a shaded box: down the edge");
+}
+
 int main(void)
 {
-   glide64_lle_plane pl;
-   glide64_lle_point water[4], ahead[4], p, q, out[GLIDE64_LLE_MAX_POINTS(8)];
+   rdp_tri_plane pl;
+   rdp_tri_point water[4], ahead[4], p, q, out[RDP_TRI_MAX_POINTS(8)];
    unsigned n, i;
    int list;
+   check_points();
 
    memset(&pl, 0, sizeof(pl));
    pl.x0 = 10.0; pl.y0 = 120.0; pl.dxhdy = 0.0;
@@ -145,39 +180,39 @@ int main(void)
 
    /* the planes: each value at the major edge, stepped along it and x */
    pl.dxhdy = 0.5;
-   glide64_lle_point_at(&pl, 15.0, 130.0, &p);
+   rdp_tri_point_at(&pl, 15.0, 130.0, &p);
    check(p.s == (double)0x400000 - 10.0 * 0x5000 && p.w == (double)0x30000 - 10.0 * 0x600,
          "plane: the major edge's values wrong");
-   glide64_lle_point_at(&pl, 25.0, 130.0, &q);
+   rdp_tri_point_at(&pl, 25.0, 130.0, &q);
    check(q.s == p.s + 10.0 * 0x10000 && q.w == p.w - 10.0 * 0x60, "plane: the step along x wrong");
    pl.dxhdy = 0.0;
 
    /* GoldenEye's water: W falls through zero towards the horizon */
-   glide64_lle_point_at(&pl, 10.0, 120.0, &water[0]);
-   glide64_lle_point_at(&pl, 300.0, 120.0, &water[1]);
-   glide64_lle_point_at(&pl, 10.0, 239.0, &water[2]);
-   glide64_lle_point_at(&pl, 300.0, 239.0, &water[3]);
-   check(water[0].w > GLIDE64_LLE_MIN_W && water[3].w < 0.0, "water: W does not fall through zero");
+   rdp_tri_point_at(&pl, 10.0, 120.0, &water[0]);
+   rdp_tri_point_at(&pl, 300.0, 120.0, &water[1]);
+   rdp_tri_point_at(&pl, 10.0, 239.0, &water[2]);
+   rdp_tri_point_at(&pl, 300.0, 239.0, &water[3]);
+   check(water[0].w > RDP_TRI_MIN_W && water[3].w < 0.0, "water: W does not fall through zero");
 
    /* W positive throughout: the strip as it is */
    memcpy(ahead, water, sizeof(ahead));
    for (i = 0; i < 4; ++i)
       ahead[i].w = 0x8000 + i * 0x1000;
-   n = glide64_lle_cut(ahead, 4, 1, out, &list);
+   n = rdp_tri_cut(ahead, 4, 1, out, &list);
    check(n == 4 && !list && memcmp(out, ahead, sizeof(ahead)) == 0, "ahead: changed (%u points)", n);
 
    check_cut("water", &pl, water, 4);
    check_cut("water, first triangle", &pl, &water[1], 3);
 
    /* without perspective W is not used: nothing cut */
-   n = glide64_lle_cut(water, 4, 0, out, &list);
+   n = rdp_tri_cut(water, 4, 0, out, &list);
    check(n == 4 && !list, "no perspective: cut (%u points)", n);
 
    /* wholly behind: nothing drawn */
    memcpy(ahead, water, sizeof(ahead));
    for (i = 0; i < 4; ++i)
       ahead[i].w = -0x10000;
-   n = glide64_lle_cut(ahead, 4, 1, out, &list);
+   n = rdp_tri_cut(ahead, 4, 1, out, &list);
    check(n == 0 && list, "behind: %u points", n);
 
    if (failures)
@@ -185,6 +220,6 @@ int main(void)
       printf("%d failure(s)\n", failures);
       return 1;
    }
-   printf("test_glide64_lle_tri: ok\n");
+   printf("test_rdp_triangle: ok\n");
    return 0;
 }

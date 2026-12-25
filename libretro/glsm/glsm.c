@@ -291,6 +291,7 @@ static void glsm_fb_forget(GLuint id)
 static GLuint draw_fbo, draw_color, draw_depth;
 static GLuint front_fbo, front_color;     /* the frame last finished */
 static bool front_valid;
+static bool front_shown;                  /* a frame was finished, in this context or one before */
 static unsigned draw_w, draw_h;           /* the target allocated */
 static unsigned draw_want_w, draw_want_h; /* the one asked for: 0 for none */
 static bool draw_failed;                  /* the frontend's can only be drawn into */
@@ -2974,6 +2975,9 @@ static void glsm_draw_target_alloc(void)
       glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
       glBindFramebuffer(GL_FRAMEBUFFER, front_fbo);
       glClear(GL_COLOR_BUFFER_BIT);
+      /* in a new context the frame shown is lost, the frontend's with it:
+       * it is still handed one every slice, black until the next */
+      front_valid = front_shown;
    }
 
    glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex);
@@ -2987,6 +2991,8 @@ void glsm_draw_target(unsigned width, unsigned height)
 {
    draw_want_w = width;
    draw_want_h = height;
+   if (!width || !height)
+      front_shown = false;
 }
 
 /* A frame is finished: put it in the frontend's framebuffer. Called with
@@ -3023,7 +3029,7 @@ void glsm_draw_target_present(void)
    glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex);
    glBindFramebuffer(GL_FRAMEBUFFER, gl_state.framebuf[0].location);
 #endif
-   front_valid = true;
+   front_valid = front_shown = true;
 }
 
 /* After GLSM_CTL_STATE_UNBIND, with GL's defaults in place: puts the
