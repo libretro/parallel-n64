@@ -3325,15 +3325,16 @@ struct retro_video_view
 /* retro_video_screen::flags. NO_INPUT: pointer, touch and light gun input
  * pass through it; for a screen drawn over or beside the one that takes
  * the input. EMPHASIS: the lowest-numbered emphasised screen gets a
- * layout's large slot under Auto. PRIVATE: in netplay, shown only where an
- * owner plays locally. SHARP, INTEGER: nearest filtering and integer scale
- * by default. GROUP_VERTICAL: on a group's lowest-numbered screen, the
- * group stacks top to bottom. UPRIGHT: RETRO_ENVIRONMENT_SET_ROTATION does
- * not turn the screen; a frontend that cannot draw it upright leaves it
- * out while the core's rotation is not 0. LAYER_OFF: on a LAYER, off until
- * the user turns it on; ignored on other screens. NO_SHADER: drawn without
- * the frontend's shader for the game until the user picks one for the
- * screen. */
+ * layout's large slot, unless the user has swapped it out. Hold the flag
+ * steady: a frontend may wait before it follows a change. PRIVATE: in
+ * netplay, shown only where an owner plays locally. SHARP, INTEGER: nearest
+ * filtering and integer scale by default. GROUP_VERTICAL: on a group's
+ * lowest-numbered screen, the group stacks top to bottom. UPRIGHT:
+ * RETRO_ENVIRONMENT_SET_ROTATION does not turn the screen; a frontend that
+ * cannot draw it upright leaves it out while the core's rotation is not 0.
+ * LAYER_OFF: on a LAYER, off until the user turns it on; ignored on other
+ * screens. NO_SHADER: drawn without the frontend's shader for the game
+ * until the user picks one for the screen. */
 #define RETRO_VIDEO_SCREEN_FLAG_NO_INPUT       (1 << 0)
 #define RETRO_VIDEO_SCREEN_FLAG_EMPHASIS       (1 << 1)
 #define RETRO_VIDEO_SCREEN_FLAG_PRIVATE        (1 << 2)
@@ -4351,7 +4352,8 @@ typedef bool (RETRO_CALLCONV *retro_nfc_get_tag_t)(struct retro_nfc_tag *tag);
  * memory. Bytes the core changes and does not commit may be stored or lost.
  * On a physical tag the bytes that can lock it for good are never stored:
  * the first four pages of a Type 2 tag and the last five of an NTAG21x,
- * the first block of a MIFARE Classic and each sector's trailer.
+ * the first block of a MIFARE Classic and each sector's trailer, blocks
+ * 0 and 13 to 15 of a Type 1 tag.
  *
  * @param serial The tag the core changed.
  * @param offset First changed byte.
@@ -4897,6 +4899,7 @@ struct retro_memory_status
 #define RETRO_LINK_PROTOCOL_ETHERNET       "ethernet"
 #define RETRO_LINK_PROTOCOL_GB_SIO         "gb-sio"
 #define RETRO_LINK_PROTOCOL_GBA_JOY        "gba-joy"
+#define RETRO_LINK_PROTOCOL_GBA_RFU        "gba-rfu"
 #define RETRO_LINK_PROTOCOL_GBA_SIO        "gba-sio"
 #define RETRO_LINK_PROTOCOL_GBC_IR         "gbc-ir"
 #define RETRO_LINK_PROTOCOL_GG_EXT         "gg-ext"
@@ -6543,6 +6546,12 @@ enum retro_hw_render_interface_type
     * @see retro_hw_render_interface_deko3d in libretro_deko3d.h
     */
    RETRO_HW_RENDER_INTERFACE_DEKO3D     = 7,
+
+   /**
+    * Indicates a \c retro_hw_render_interface for Metal (macOS, iOS, tvOS).
+    * @see retro_hw_render_interface_metal in libretro_metal.h
+    */
+   RETRO_HW_RENDER_INTERFACE_METAL      = 8,
 
    /** @private Defined to ensure <tt>sizeof(retro_hw_render_interface_type) == sizeof(int)</tt>.
     * Do not use. */
@@ -8849,6 +8858,9 @@ enum retro_hw_context_type
 
    /* Nintendo Switch deko3d/Switch 2 drako3d - see libretro_deko3d.h */
    RETRO_HW_CONTEXT_DEKO3D           = 12,
+
+   /* Metal (macOS, iOS, tvOS), see libretro_metal.h */
+   RETRO_HW_CONTEXT_METAL            = 13,
 
    /** Dummy value to ensure sizeof(enum retro_hw_context_type) == sizeof(int). Do not use. */
    RETRO_HW_CONTEXT_DUMMY = INT_MAX
