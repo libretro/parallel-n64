@@ -1015,7 +1015,7 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
       resS = resT; resT = res;
       lenS = lenT; lenT = len;
    }
-   point = TextureCache_PointSampled() || gDP.otherMode.cycleType == G_CYC_COPY;
+   point = TextureCache_PointSampled();
 
    if (scProgramCurrent->usesT0 && cache.current[0] && gSP.textureTile[0])
    {

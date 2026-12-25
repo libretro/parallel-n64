@@ -13,7 +13,8 @@ extern "C" {
 
 struct gDPTile;
 
-typedef uint32_t (*GetTexelFunc)( uint64_t *src, uint16_t x, uint16_t i, uint8_t palette );
+typedef void (*GetRowFunc)( void *dst, uint64_t *src, uint32_t n, uint32_t clamp, uint32_t mask, uint32_t mirror,
+      uint16_t i, uint8_t palette );
 
 typedef struct CachedTexture
 {
@@ -40,6 +41,8 @@ typedef struct CachedTexture
    uint32_t     lastDList;
    uint8_t      max_level;
    uint8_t		frameBufferTexture;
+   uint8_t      bucketed;       /* it is in TextureCache's buckets, the next one there: */
+   struct CachedTexture *next_alike;
    /* its parameters as GL has them (TEX_PARAM_*), -1 before the first:
       one GL has already is not set again */
    GLint        glParams[6];
@@ -50,12 +53,14 @@ enum { TEX_PARAM_MIN = 0, TEX_PARAM_MAG, TEX_PARAM_MAX_LEVEL, TEX_PARAM_WRAP_S, 
 
 #define TEXTURECACHE_MAX (8 * 1024 * 1024)
 #define TEXTUREBUFFER_SIZE (512 * 1024)
+#define TEXTURECACHE_BUCKETS 1024
 
 typedef struct TextureCache
 {
     CachedTexture   *current[2];
     CachedTexture   *bottom, *top;
     CachedTexture   *dummy;
+    CachedTexture   *buckets[TEXTURECACHE_BUCKETS];
 
     uint32_t             cachedBytes;
     uint32_t             numCached;

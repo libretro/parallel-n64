@@ -83,6 +83,7 @@ struct gSPInfo
 	{
 		uint32_t address, width, height, format, size, palette;
 		float imageX, imageY, scaleW, scaleH;
+		uint32_t clampS, clampT; /* what is drawn of it is within it */
 	} bgImage;
 
 	uint32_t geometryMode;

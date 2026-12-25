@@ -21,9 +21,11 @@
 #include "FrameBuffer.h"
 #include "DepthBuffer.h"
 #include "Config.h"
+#include "Textures.h"
 
 #include "../../Graphics/3dmath.h"
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/image_convert.h"
 
@@ -1434,6 +1436,17 @@ void ObjData_new(struct ObjData *obj, const struct uObjSprite *_pObjSprite)
    obj->flipT  = (_pObjSprite->imageFlags & 0x10) != 0;
 }
 
+/* An image's texture coordinates along one of them, from @_first on: @_size
+ * texels, @_step to a pixel, @_scale of the GPU's pixels to one. They start where
+ * a texture rectangle's do, less the half texel a sprite's have added */
+static void image_coords(float _first, float _step, float _scale, float _size, bool _flip, float *_ul, float *_lr)
+{
+   const float start = (TextureCache_PointSampled() ?
+         rdp_texrect_start(_first, _step, _scale) : rdp_texrect_start_filtered(_first, _step, _scale)) - 0.5f;
+   *_ul = _flip ? start + _size : start;
+   *_lr = _flip ? start : start + _size;
+}
+
 void ObjCoordinates_new(struct ObjCoordinates *obj, const struct uObjSprite *_pObjSprite, bool _useMatrix)
 {
    struct ObjData data;
@@ -1453,19 +1466,8 @@ void ObjCoordinates_new(struct ObjCoordinates *obj, const struct uObjSprite *_pO
       obj->lry = obj->lry / gSP.objMatrix.baseScaleY + gSP.objMatrix.Y;
    }
 
-   obj->uls = obj->ult = 0;
-   obj->lrs = data.imageW - 1;
-   obj->lrt = data.imageH - 1;
-   if (data.flipS)
-   {
-      obj->uls = obj->lrs;
-      obj->lrs = 0;
-   }
-   if (data.flipT)
-   {
-      obj->ult = obj->lrt;
-      obj->lrt = 0;
-   }
+   image_coords(0.0f, data.scaleW, OGL.scaleX, data.imageW, data.flipS, &obj->uls, &obj->lrs);
+   image_coords(0.0f, data.scaleH, OGL.scaleY, data.imageH, data.flipT, &obj->ult, &obj->lrt);
 
    obj->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
    obj->w = 1.0f;
@@ -1486,20 +1488,28 @@ void ObjCoordinates2_new(struct ObjCoordinates *obj, const struct uObjScaleBg * 
    const float scaleW = gSP.bgImage.scaleW;
    const float scaleH = gSP.bgImage.scaleH;
 
+   const float width  = MIN(imageW/scaleW, frameW);
+   const float height = MIN(imageH/scaleH, frameH);
+
    obj->ulx = frameX;
    obj->uly = frameY;
-   obj->lrx = frameX + MIN(imageW/scaleW, frameW) - 1.0f;
-   obj->lry = frameY + MIN(imageH/scaleH, frameH) - 1.0f;
-   if (gDP.otherMode.cycleType == G_CYC_COPY)
-   {
-      obj->lrx += 1.0f;
-      obj->lry += 1.0f;;
-   }
+   obj->lrx = frameX + width;
+   obj->lry = frameY + height;
 
-   obj->uls = imageX;
-   obj->ult = imageY;
-   obj->lrs = obj->uls + (obj->lrx - obj->ulx) * scaleW;
-   obj->lrt = obj->ult + (obj->lry - obj->uly) * scaleH;
+   if (gDP.tiles[0].textureMode == TEXTUREMODE_BGIMAGE)
+   {
+      image_coords(imageX, scaleW, OGL.scaleX, width * scaleW, false, &obj->uls, &obj->lrs);
+      image_coords(imageY, scaleH, OGL.scaleY, height * scaleH, false, &obj->ult, &obj->lrt);
+   }
+   else
+   {
+      obj->uls = imageX;
+      obj->ult = imageY;
+      obj->lrs = obj->uls + width * scaleW;
+      obj->lrt = obj->ult + height * scaleH;
+   }
+   gSP.bgImage.clampS = imageX >= 0.0f && imageX + width * scaleW <= imageW;
+   gSP.bgImage.clampT = imageY >= 0.0f && imageY + height * scaleH <= imageH;
    if (gDP.otherMode.cycleType != G_CYC_COPY)
    {
       if ((gSP.objRendermode&G_OBJRM_SHRINKSIZE_1) != 0)
@@ -1743,19 +1753,8 @@ void gln64gSPObjSprite( uint32_t _sp )
 	lrx = data.X1;
 	lry = data.Y1;
 
-	uls = 0;
-   lrs =  data.imageW - 1;
-   ult = 0;
-   lrt = data.imageH - 1;
-
-	if (objSprite->imageFlags & 0x01) { // flipS
-		uls = lrs;
-		lrs = 0;
-	}
-	if (objSprite->imageFlags & 0x10) { // flipT
-		ult = lrt;
-		lrt = 0;
-	}
+	image_coords(0.0f, data.scaleW, OGL.scaleX, data.imageW, data.flipS, &uls, &lrs);
+	image_coords(0.0f, data.scaleH, OGL.scaleY, data.imageH, data.flipT, &ult, &lrt);
 	z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
 
 	v0 = 0;

@@ -566,10 +566,18 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 		_o->uly = frameY;
 		_o->lrx = _o->ulx + (_o->lrs - _o->uls) / scaleW;
 		_o->lry = _o->uly + (_o->lrt - _o->ult) / scaleH;
-		if (((gSP.objRendermode&G_OBJRM_BILERP) == 0 && gDP.otherMode.textureFilter != G_TF_BILERP) ||
+		if (gDP.otherMode.cycleType == G_CYC_COPY ||
+			((gSP.objRendermode&G_OBJRM_BILERP) == 0 && gDP.otherMode.textureFilter != G_TF_BILERP) ||
 			((gSP.objRendermode&G_OBJRM_BILERP) != 0 && gDP.otherMode.textureFilter == G_TF_POINT && (gSP.objRendermode&G_OBJRM_NOTXCLAMP) != 0)) {
 			_o->lrx += 1.0f / scaleW;
 			_o->lry += 1.0f / scaleH;
+			/* all of the first and the last texel, not from middle to middle */
+			if (gDP.tiles[0].textureMode == TEXTUREMODE_BGIMAGE) {
+				_o->uls -= 0.5f;
+				_o->ult -= 0.5f;
+				_o->lrs += 0.5f;
+				_o->lrt += 0.5f;
+			}
 		}
 
 		/* BgRect1CycOnePiece() and BgRectCopyOnePiece() do only support */

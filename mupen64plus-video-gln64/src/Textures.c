@@ -56,11 +56,6 @@ static void *texture_scratch(unsigned slot, size_t bytes)
    return texture_scratch_ptr[slot];
 }
 
-static INLINE uint32_t GetNone( uint64_t *src, uint16_t x, uint16_t i, uint8_t palette )
-{
-	return 0x00000000;
-}
-
 static INLINE uint32_t GetCI4IA_RGBA4444( uint64_t *src, uint16_t x, uint16_t i, uint8_t palette )
 {
 	uint8_t color4B = ((uint8_t*)src)[(x>>1)^(i<<1)];
@@ -259,138 +254,207 @@ static INLINE void GetYUV_RGBA4444(uint64_t * src, uint16_t * dst, uint16_t x)
 	*(dst++) = c;
 }
 
+/* A row decoder for each of them, its texel inlined: @n texels of the row @src
+ * into @dst, column x the texel at the lesser of x and @clamp, by the mask, from
+ * the other end where @mirror is set in x. @i: 0, or 2 for an odd line of TMEM,
+ * whose words are swapped */
+#define DEFINE_ROW(bits, name) \
+static void Row##name(void *dst_, uint64_t *src, uint32_t n, uint32_t clamp, uint32_t mask, uint32_t mirror, uint16_t i, uint8_t palette) \
+{ \
+   uint##bits##_t *dst = (uint##bits##_t*)dst_; \
+   uint32_t x; \
+   for (x = 0; x < n; ++x) \
+   { \
+      uint32_t tx = (x < clamp ? x : clamp) & mask; \
+      if (x & mirror) \
+         tx ^= mask; \
+      dst[x] = (uint##bits##_t)Get##name(src, tx, i, palette); \
+   } \
+}
+
+DEFINE_ROW(16, CI4IA_RGBA4444)
+DEFINE_ROW(32, CI4IA_RGBA8888)
+DEFINE_ROW(16, CI4RGBA_RGBA5551)
+DEFINE_ROW(32, CI4RGBA_RGBA8888)
+DEFINE_ROW(32, IA31_RGBA8888)
+DEFINE_ROW(16, IA31_RGBA4444)
+DEFINE_ROW(32, I4_RGBA8888)
+DEFINE_ROW(16, I4_RGBA4444)
+DEFINE_ROW(16, CI8IA_RGBA4444)
+DEFINE_ROW(32, CI8IA_RGBA8888)
+DEFINE_ROW(16, CI8RGBA_RGBA5551)
+DEFINE_ROW(32, CI8RGBA_RGBA8888)
+DEFINE_ROW(32, IA44_RGBA8888)
+DEFINE_ROW(16, IA44_RGBA4444)
+DEFINE_ROW(32, I8_RGBA8888)
+DEFINE_ROW(16, I8_RGBA4444)
+DEFINE_ROW(32, CI16IA_RGBA8888)
+DEFINE_ROW(16, CI16IA_RGBA4444)
+DEFINE_ROW(32, CI16RGBA_RGBA8888)
+DEFINE_ROW(16, CI16RGBA_RGBA5551)
+DEFINE_ROW(32, RGBA5551_RGBA8888)
+DEFINE_ROW(16, RGBA5551_RGBA5551)
+DEFINE_ROW(32, IA88_RGBA8888)
+DEFINE_ROW(16, IA88_RGBA4444)
+DEFINE_ROW(32, RGBA8888_RGBA8888)
+DEFINE_ROW(16, RGBA8888_RGBA4444)
+
+static void RowNone16(void *dst, uint64_t *src, uint32_t n, uint32_t clamp, uint32_t mask, uint32_t mirror, uint16_t i, uint8_t palette)
+{
+   memset(dst, 0, n * sizeof(uint16_t));
+}
+
+static void RowNone32(void *dst, uint64_t *src, uint32_t n, uint32_t clamp, uint32_t mask, uint32_t mirror, uint16_t i, uint8_t palette)
+{
+   memset(dst, 0, n * sizeof(uint32_t));
+}
+
+/* The row of TMEM from its 64-bit word @at on, of which @bytes are read: where
+ * it is, or put together where it goes round TMEM's end */
+static uint64_t *tmem_row(uint32_t at, uint32_t bytes)
+{
+   static uint64_t row[512 * 5];
+   uint32_t words = MIN((bytes + 7) >> 3, 512 * 5), k;
+   at &= 511;
+   if (at + words <= 512)
+      return &TMEM[at];
+   for (k = 0; k < words; k++)
+      row[k] = TMEM[(at + k) & 511];
+   return row;
+}
+
 const struct TextureLoadParameters
 {
-	GetTexelFunc	Get16;
+	GetRowFunc	Row16;
 	GLenum			glType16;
 	GLint			   glInternalFormat16;
-	GetTexelFunc	Get32;
+	GetRowFunc	Row32;
 	GLenum			glType32;
 	GLint			   glInternalFormat32;
 	uint32_t				autoFormat, lineShift, maxTexels;
 } imageFormat[4][4][5] =
 { // G_TT_NONE
-	{ //		Get16					glType16						glInternalFormat16	Get32					glType32						glInternalFormat32	autoFormat
+	{ //		Row16					glType16						glInternalFormat16	Row32					glType32						glInternalFormat32	autoFormat
 		{ /* 4-bit */
-			{ GetI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // RGBA as I
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
-			{ GetI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // CI without palette
-			{ GetIA31_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetIA31_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 4, 8192 }, // IA
-			{ GetI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // I
+			{ RowI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // RGBA as I
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
+			{ RowI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // CI without palette
+			{ RowIA31_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA31_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 4, 8192 }, // IA
+			{ RowI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // I
 		},
 		{ /* 8-bit */
-			{ GetI8_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetI8_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 4096 }, // RGBA as I
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
-			{ GetI8_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetI8_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 4096 }, // CI without palette
-			{ GetIA44_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetIA44_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 4096 }, // IA
-			{ GetI8_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetI8_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 4096 }, // I
+			{ RowI8_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI8_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 4096 }, // RGBA as I
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
+			{ RowI8_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI8_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 4096 }, // CI without palette
+			{ RowIA44_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA44_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 4096 }, // IA
+			{ RowI8_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI8_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 4096 }, // I
 		},
 		{ /* 16-bit */
-			{ GetRGBA5551_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
-			{ GetIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // CI as IA
-			{ GetIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
+			{ RowRGBA5551_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // CI as IA
+			{ RowIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
 		},
 		{ /* 32-bit */
-			{ GetRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
+			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
 		}
 	},
 	// DUMMY
-	{ //		Get16					glType16						glInternalFormat16	Get32					glType32						glInternalFormat32	autoFormat
+	{ //		Row16					glType16						glInternalFormat16	Row32					glType32						glInternalFormat32	autoFormat
 		{ // 4-bit
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI (Banjo-Kazooie uses this, doesn't make sense, but it works...)
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // IA as CI
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // I as CI
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI (Banjo-Kazooie uses this, doesn't make sense, but it works...)
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // IA as CI
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // I as CI
 		},
 		{ // 8-bit
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // CI
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // IA as CI
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // I as CI
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // CI
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // IA as CI
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // I as CI
 		},
 		{ // 16-bit
-			{ GetCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
-			{ GetCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
+			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
+			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
 		},
 		{ // 32-bit
-			{ GetRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
+			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
 		}
 	},
 	// G_TT_RGBA16
-	{ //		Get16					glType16						glInternalFormat16	Get32					glType32						glInternalFormat32	autoFormat
+	{ //		Row16					glType16						glInternalFormat16	Row32					glType32						glInternalFormat32	autoFormat
 		{ // 4-bit
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI (Banjo-Kazooie uses this, doesn't make sense, but it works...)
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // IA as CI
-			{ GetCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // I as CI
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI (Banjo-Kazooie uses this, doesn't make sense, but it works...)
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // IA as CI
+			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // I as CI
 		},
 		{ // 8-bit
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // CI
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // IA as CI
-			{ GetCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // I as CI
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // CI
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // IA as CI
+			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // I as CI
 		},
 		{ // 16-bit
-			{ GetCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
-			{ GetCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, GetCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
+			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
+			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
 		},
 		{ // 32-bit
-			{ GetRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
+			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
 		}
 	},
 	// G_TT_IA16
-	{ //		Get16					glType16						glInternalFormat16	Get32					glType32						glInternalFormat32	autoFormat
+	{ //		Row16					glType16						glInternalFormat16	Row32					glType32						glInternalFormat32	autoFormat
 		{ // 4-bit
-			{ GetCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // IA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
-			{ GetCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // CI
-			{ GetCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // IA as CI
-			{ GetCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // I as CI
+			{ RowCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // IA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
+			{ RowCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // CI
+			{ RowCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // IA as CI
+			{ RowCI4IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI4IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 4096 }, // I as CI
 		},
 		{ // 8-bit
-			{ GetCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
-			{ GetCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // CI
-			{ GetCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // IA as CI
-			{ GetCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // I as CI
+			{ RowCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
+			{ RowCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // CI
+			{ RowCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // IA as CI
+			{ RowCI8IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI8IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 3, 2048 }, // I as CI
 		},
 		{ // 16-bit
-			{ GetCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
-			{ GetCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
+			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
+			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
 		},
 		{ // 32-bit
-			{ GetRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
-			{ GetNone, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, GetNone, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
+			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
 		}
 	}
 };
@@ -493,10 +557,36 @@ bool TextureCache_Verify(void)
    return true;
 }
 
+/* The textures by their checksum: a draw that changes texture finds it here,
+ * not down the list of all of them */
+static CachedTexture **bucket_of(uint32_t crc)
+{
+   return &cache.buckets[crc & (TEXTURECACHE_BUCKETS - 1)];
+}
+
+static void bucket_add(CachedTexture *texture)
+{
+   CachedTexture **bucket = bucket_of(texture->crc);
+   texture->next_alike = *bucket;
+   texture->bucketed   = 1;
+   *bucket = texture;
+}
+
+static void bucket_remove(CachedTexture *texture)
+{
+   CachedTexture **at = bucket_of(texture->crc);
+   if (!texture->bucketed)
+      return;
+   while (*at != texture)
+      at = &(*at)->next_alike;
+   *at = texture->next_alike;
+}
+
 void TextureCache_RemoveBottom(void)
 {
    CachedTexture *newBottom = cache.bottom->higher;
 
+   bucket_remove( cache.bottom );
    GLN_DeleteTextures( 1, &cache.bottom->glName );
    cache.cachedBytes -= cache.bottom->textureBytes;
 
@@ -540,6 +630,7 @@ void TextureCache_Remove( CachedTexture *texture )
       texture->lower->higher = texture->higher;
    }
 
+   bucket_remove( texture );
    GLN_DeleteTextures( 1, &texture->glName );
    cache.cachedBytes -= texture->textureBytes;
    free( texture );
@@ -739,12 +830,9 @@ static void _calcTileSizes(uint32_t _t, struct TileSizes *_sizes, struct gDPTile
 static void _loadBackground( CachedTexture *pTexture )
 {
 	uint32_t *pDest;
-	uint8_t *pSwapped, *pSrc;
-	uint32_t numBytes, bpl;
-	uint32_t x, y, j, tx, ty;
-	uint16_t clampSClamp;
-	uint16_t clampTClamp;
-	GetTexelFunc GetTexel;
+	uint8_t *pSwapped;
+	uint32_t bpl, pitch, y;
+	GetRowFunc Row;
 	GLuint glInternalFormat;
 	GLenum glType;
 	bool bLoaded = false;
@@ -752,22 +840,22 @@ static void _loadBackground( CachedTexture *pTexture )
       &imageFormat[pTexture->format == 2 ? G_TT_RGBA16 : G_TT_NONE][pTexture->size][pTexture->format];
 	if (loadParams->autoFormat == GL_RGBA) {
 		pTexture->textureBytes = (pTexture->realWidth * pTexture->realHeight) << 2;
-		GetTexel = loadParams->Get32;
+		Row = loadParams->Row32;
 		glInternalFormat = loadParams->glInternalFormat32;
 		glType = loadParams->glType32;
 	} else {
 		pTexture->textureBytes = (pTexture->realWidth * pTexture->realHeight) << 1;
-		GetTexel = loadParams->Get16;
+		Row = loadParams->Row16;
 		glInternalFormat = loadParams->glInternalFormat16;
 		glType = loadParams->glType16;
 	}
 
-	bpl = gSP.bgImage.width << gSP.bgImage.size >> 1;
-	numBytes = bpl * gSP.bgImage.height;
-	pSwapped = (uint8_t*)texture_scratch(1, numBytes);
+	bpl   = gSP.bgImage.width << gSP.bgImage.size >> 1;
+	pitch = pTexture->realWidth << (glInternalFormat == GL_RGBA ? 2 : 1);
+	/* a row at a time, its bytes put in the N64's order */
+	pSwapped = (uint8_t*)texture_scratch(1, bpl + 8);
 	if (pSwapped == NULL)
 		return;
-	UnswapCopyWrap(gfx_info.RDRAM, gSP.bgImage.address, pSwapped, 0, RDRAMSize, numBytes);
 	/* on Vulkan decoded straight into the ring, where the GPU takes it */
 	pDest = GLN64_ON_VK ? (uint32_t*)gln64_vk_texture_lend(pTexture->textureBytes) : NULL;
 	if (pDest == NULL)
@@ -775,23 +863,14 @@ static void _loadBackground( CachedTexture *pTexture )
 	if (pDest == NULL)
 		return;
 
-	clampSClamp = pTexture->width - 1;
-	clampTClamp = pTexture->height - 1;
-
-	j = 0;
 	for (y = 0; y < pTexture->realHeight; y++) {
-		ty = MIN(y, (uint32_t)clampTClamp);
+		const uint32_t address = gSP.bgImage.address + bpl * MIN(y, pTexture->height - 1);
 
-		pSrc = &pSwapped[bpl * ty];
-
-		for (x = 0; x < pTexture->realWidth; x++) {
-			tx = MIN(x, (uint32_t)clampSClamp);
-
-			if (glInternalFormat == GL_RGBA)
-				((uint32_t*)pDest)[j++] = GetTexel((uint64_t*)pSrc, tx, 0, pTexture->palette);
-			else
-				((uint16_t*)pDest)[j++] = GetTexel((uint64_t*)pSrc, tx, 0, pTexture->palette);
-		}
+		if (address + bpl > RDRAMSize)
+			memset(pSwapped, 0, bpl);
+		else
+			UnswapCopyWrap(gfx_info.RDRAM, address, pSwapped, 0, 0xFFFFFFFF, bpl);
+		Row((uint8_t*)pDest + pitch * y, (uint64_t*)pSwapped, pTexture->realWidth, pTexture->width - 1, 0xFFFF, 0, 0, pTexture->palette);
 	}
 
 #if 0
@@ -816,10 +895,10 @@ static void _loadBackground( CachedTexture *pTexture )
 	GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 1);
 }
 
-static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32_t* pDest, GLuint glInternalFormat, GetTexelFunc GetTexel, uint16_t* pLine)
+static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32_t* pDest, GLuint glInternalFormat, GetRowFunc Row, uint16_t* pLine)
 {
 	uint64_t *pSrc;
-	uint16_t x, y, i, j, tx, ty;
+	uint32_t x, y, j, tx, ty;
 	uint16_t mirrorSBit, maskSMask, clampSClamp;
 	uint16_t mirrorTBit, maskTMask, clampTClamp;
 
@@ -886,7 +965,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
       j = 0;
       *pLine <<= 1;
       for (y = 0; y < tmptex->realHeight; ++y) {
-         pSrc = &TMEM[tmptex->tMem] + *pLine * y;
+         pSrc = tmem_row(tmptex->tMem + *pLine * y, tmptex->realWidth << 1);
          for (x = 0; x < tmptex->realWidth / 2; x++) {
             if (glInternalFormat == GL_RGBA)
                GetYUV_RGBA8888(pSrc, pDest + j, x);
@@ -898,10 +977,16 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
    }
    else
    {
-      uint32_t tMemMask;
+      const uint32_t tMemMask = gDP.otherMode.textureLUT == G_TT_NONE ? 0x1FF : 0xFF;
+      const uint32_t pitch    = tmptex->realWidth << (glInternalFormat == GL_RGBA ? 2 : 1);
+      /* the furthest texel a row reads; 2 bytes a texel at most, and the odd
+       * lines' swap */
+      uint32_t last = tmptex->realWidth ? tmptex->realWidth - 1 : 0;
+      uint8_t *pRow = (uint8_t*)pDest;
 
-      j = 0;
-      tMemMask = gDP.otherMode.textureLUT == G_TT_NONE ? 0x1FF : 0xFF;
+      last = MIN(last, clampSClamp);
+      if (last > maskSMask || mirrorSBit)
+         last = maskSMask;
 
       for (y = 0; y < tmptex->realHeight; ++y)
       {
@@ -910,20 +995,9 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
          if (y & mirrorTBit)
             ty ^= maskTMask;
 
-         pSrc = &TMEM[(tmptex->tMem + *pLine * ty) & tMemMask];
-
-         i = (ty & 1) << 1;
-         for (x = 0; x < tmptex->realWidth; ++x) {
-            tx = MIN(x, clampSClamp) & maskSMask;
-
-            if (x & mirrorSBit)
-               tx ^= maskSMask;
-
-            if (glInternalFormat == GL_RGBA)
-               pDest[j++] = GetTexel(pSrc, tx, i, tmptex->palette);
-            else
-               ((uint16_t*)pDest)[j++] = GetTexel(pSrc, tx, i, tmptex->palette);
-         }
+         Row(pRow, tmem_row((tmptex->tMem + *pLine * ty) & tMemMask, ((last + 1) << 1) + 8),
+               tmptex->realWidth, clampSClamp, maskSMask, mirrorSBit, (ty & 1) << 1, tmptex->palette);
+         pRow += pitch;
       }
    }
 }
@@ -932,7 +1006,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
 {
 	uint32_t *pDest, *pScratch;
    uint16_t line;
-	GetTexelFunc GetTexel;
+	GetRowFunc Row;
 	GLuint glInternalFormat;
 	GLenum glType;
 	uint32_t sizeShift;
@@ -945,7 +1019,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
    {
 		sizeShift = 2;
 		_pTexture->textureBytes = (_pTexture->realWidth * _pTexture->realHeight) << sizeShift;
-		GetTexel = loadParams->Get32;
+		Row = loadParams->Row32;
 		glInternalFormat = loadParams->glInternalFormat32;
 		glType = loadParams->glType32;
 	}
@@ -953,7 +1027,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
    {
 		sizeShift = 1;
 		_pTexture->textureBytes = (_pTexture->realWidth * _pTexture->realHeight) << sizeShift;
-		GetTexel = loadParams->Get16;
+		Row = loadParams->Row16;
 		glInternalFormat = loadParams->glInternalFormat16;
 		glType = loadParams->glType16;
 	}
@@ -985,7 +1059,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
       pDest = GLN64_ON_VK ? (uint32_t*)gln64_vk_texture_lend((size_t)(tmptex.realWidth * tmptex.realHeight) << sizeShift) : NULL;
       if (pDest == NULL)
          pDest = pScratch;
-      TextureCache_getTextureDestData(&tmptex, pDest, glInternalFormat, GetTexel, &line);
+      TextureCache_getTextureDestData(&tmptex, pDest, glInternalFormat, Row, &line);
 
 #if 0
       if (m_toggleDumpTex && config.textureFilter.txHiresEnable != 0 && config.textureFilter.txDump != 0) {
@@ -1116,9 +1190,10 @@ void TextureCache_SetParam( CachedTexture *texture, int which, GLenum pname, GLi
 
 #define SET_PARAM(which, pname, value) TextureCache_SetParam(_pTexture, TEX_PARAM_##which, pname, value)
 
+/* (the RDP filters nothing it copies) */
 bool TextureCache_PointSampled(void)
 {
-   return (gDP.otherMode.textureFilter | (gSP.objRendermode&G_OBJRM_BILERP)) == 0;
+   return gDP.otherMode.cycleType == G_CYC_COPY || (gDP.otherMode.textureFilter | (gSP.objRendermode&G_OBJRM_BILERP)) == 0;
 }
 
 /* Does the shader filter @_pTexture, from the RDP's three texels? Not a
@@ -1126,7 +1201,7 @@ bool TextureCache_PointSampled(void)
 bool TextureCache_ThreePoint( const CachedTexture *_pTexture )
 {
    return config.texture.bilinearMode == BILINEAR_3POINT && !TextureCache_PointSampled()
-      && gDP.otherMode.cycleType != G_CYC_COPY && !_pTexture->frameBufferTexture && _pTexture->max_level == 0
+      && !_pTexture->frameBufferTexture && _pTexture->max_level == 0
       && (config.generalEmulation.enableLOD == 0 || gSP.texture.level <= gSP.texture.tile);
 }
 
@@ -1211,6 +1286,9 @@ void _updateBackground(void)
    CachedTexture *pCurrent;
 
    numBytes = gSP.bgImage.width * gSP.bgImage.height << gSP.bgImage.size >> 1;
+   if (gSP.bgImage.address >= RDRAMSize)
+      numBytes = 0;
+   numBytes = MIN(numBytes, RDRAMSize - gSP.bgImage.address);
    crc = Hash_Calculate( 0xFFFFFFFF, &gfx_info.RDRAM[gSP.bgImage.address], numBytes );
 
    if (gDP.otherMode.textureLUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI)
@@ -1223,18 +1301,25 @@ void _updateBackground(void)
 
    //before we traverse cache, check to see if texture is already bound:
    if (_background_compare(cache.current[0], crc))
+   {
+      cache.current[0]->clampS = gSP.bgImage.clampS;
+      cache.current[0]->clampT = gSP.bgImage.clampT;
+      TextureCache_ActivateTexture( 0, cache.current[0] );
       return;
+   }
 
-   current = (CachedTexture*)cache.top;
+   current = *bucket_of(crc);
    while (current)
    {
       if (_background_compare(current, crc))
       {
+         current->clampS = gSP.bgImage.clampS;
+         current->clampT = gSP.bgImage.clampT;
          TextureCache_ActivateTexture( 0, current );
          cache.hits++;
          return;
       }
-      current = current->lower;
+      current = current->next_alike;
    }
    cache.misses++;
 
@@ -1246,6 +1331,7 @@ void _updateBackground(void)
 
    pCurrent->address = gSP.bgImage.address;
    pCurrent->crc = crc;
+   bucket_add( pCurrent );
 
    pCurrent->format = gSP.bgImage.format;
    pCurrent->size = gSP.bgImage.size;
@@ -1260,8 +1346,8 @@ void _updateBackground(void)
    pCurrent->maskT = 0;
    pCurrent->mirrorS = 0;
    pCurrent->mirrorT = 0;
-   pCurrent->clampS = 0;
-   pCurrent->clampT = 0;
+   pCurrent->clampS = gSP.bgImage.clampS;
+   pCurrent->clampT = gSP.bgImage.clampT;
    pCurrent->line = 0;
    pCurrent->tMem = 0;
    pCurrent->lastDList = __RSP.DList;
@@ -1377,7 +1463,7 @@ void TextureCache_Update( uint32_t _t )
       return;
    }
 
-   current = cache.top;
+   current = *bucket_of(crc);
    while (current)
    {
       if (_texture_compare(_t, current, crc, params.width, params.height, params.clampWidth, params.clampHeight))
@@ -1387,7 +1473,7 @@ void TextureCache_Update( uint32_t _t )
          cache.hits++;
          return;
       }
-      current = current->lower;
+      current = current->next_alike;
    }
    cache.misses++;
 
@@ -1400,6 +1486,7 @@ void TextureCache_Update( uint32_t _t )
    pCurrent->address = gDP.textureImage.address;
 
    pCurrent->crc = crc;
+   bucket_add( pCurrent );
 
    pCurrent->format = gSP.textureTile[_t]->format;
    pCurrent->size   = gSP.textureTile[_t]->size;
