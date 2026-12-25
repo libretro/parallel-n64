@@ -275,7 +275,9 @@ void write_rsp_mem(void* opaque, uint32_t address, uint32_t value, uint32_t mask
     struct rsp_core* sp = (struct rsp_core*)opaque;
     uint32_t addr = rsp_mem_address(address);
 
-    masked_write(&sp->mem[addr], value, mask);
+    /* The RCP takes a word, whatever the store: one of less has its register
+     * shifted to where it goes, and fills the rest */
+    sp->mem[addr] = value;
 }
 
 
@@ -411,7 +413,14 @@ void do_SP_Task(struct rsp_core* sp)
 {
     uint32_t save_pc = sp->regs2[SP_PC_REG] & ~0xfff;
 
+    /* BROKE is of the program before, unless the CPU cleared it: without it,
+     * only this one's own break ends the run */
+    uint32_t broke = sp->regs[SP_STATUS_REG] & SP_STATUS_BROKE;
+
     uint32_t sp_delay_time;
+    int polled = 0;
+
+    sp->regs[SP_STATUS_REG] &= ~SP_STATUS_BROKE;
 
     rsp_read_env();
 
@@ -555,6 +564,12 @@ void do_SP_Task(struct rsp_core* sp)
         cp0_update_count(sp->mi->r4300);
         add_interrupt_event(&sp->mi->r4300->cp0, SP_INT, sp_delay_time);
     }
+    else if (!(sp->regs[SP_STATUS_REG] & SP_STATUS_BROKE))
+    {
+        /* The program halted itself: that is all there is to see of it, and
+         * it goes on from there when the CPU says so. */
+        polled = 1;
+    }
     else if (sp->mi->regs[MI_INTR_REG] & MI_INTR_SP)
     {
         cp0_update_count(sp->mi->r4300);
@@ -607,6 +622,13 @@ void do_SP_Task(struct rsp_core* sp)
         }
         add_interrupt_event(&sp->mi->r4300->cp0, SP_INT, sp_delay_time);
     }
+    else
+    {
+        /* Nothing is to interrupt: the CPU polls the status, and may start
+         * the RSP again as soon as it sees it halted. What the program left
+         * there is what it reads, from now on. */
+        polled = 1;
+    }
     if ((sp->regs[SP_STATUS_REG] & (SP_STATUS_HALT | SP_STATUS_BROKE)))
     {
         if (l_rsp_env.zb_end_set && !l_zb_shadow_armed
@@ -623,8 +645,11 @@ void do_SP_Task(struct rsp_core* sp)
         l_zb_shadow_armed = 1;
     }
 
-    sp->regs[SP_STATUS_REG] &=
-        ~(SP_STATUS_TASKDONE | SP_STATUS_BROKE | SP_STATUS_HALT);
+    if (!polled)
+        sp->regs[SP_STATUS_REG] &=
+            ~(SP_STATUS_TASKDONE | SP_STATUS_BROKE | SP_STATUS_HALT);
+    if (polled || sp->rsp_task_locked)
+        sp->regs[SP_STATUS_REG] |= broke;
 }
 
 void rsp_interrupt_event(void* opaque)

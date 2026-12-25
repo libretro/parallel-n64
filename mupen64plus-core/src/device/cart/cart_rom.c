@@ -21,6 +21,8 @@
 
 #include "cart_rom.h"
 
+#include <string.h>
+
 #include "api/callbacks.h"
 #include "api/m64p_types.h"
 
@@ -57,9 +59,13 @@ void read_cart_rom(void* opaque, uint32_t address, uint32_t* value)
     struct cart_rom* cart_rom = (struct cart_rom*)opaque;
     uint32_t addr = rom_address(address);
 
+    /* A write still on its way over the bus is what the next read gets,
+     * from any address; and once a read is done, so is the write. */
     if (cart_rom->pi->regs[PI_STATUS_REG] & PI_STATUS_IO_BUSY)
     {
         *value = cart_rom->last_write;
+        remove_event(&cart_rom->r4300->cp0.q, PI_INT);
+        cart_rom->pi->regs[PI_STATUS_REG] &= ~PI_STATUS_IO_BUSY;
     }
     else
     {
@@ -70,15 +76,32 @@ void read_cart_rom(void* opaque, uint32_t address, uint32_t* value)
 void write_cart_rom(void* opaque, uint32_t address, uint32_t value, uint32_t mask)
 {
     struct cart_rom* cart_rom = (struct cart_rom*)opaque;
-    cart_rom->last_write = value & mask;
 
     if (!validate_pi_request(cart_rom->pi))
         return;
 
+    /* the bus is of words: all of the register goes out, where a store of
+     * less has it */
+    cart_rom->last_write = value;
+
     /* Mark IO as busy */
     cart_rom->pi->regs[PI_STATUS_REG] |= PI_STATUS_IO_BUSY;
     cp0_update_count(cart_rom->r4300);
-    add_interrupt_event(&cart_rom->r4300->cp0, PI_INT, 0x1000);
+    add_interrupt_event(&cart_rom->r4300->cp0, PI_INT, pi_dma_duration(cart_rom->pi->regs, address, 4));
+}
+
+/* Memory here is words of the host's */
+static void copy_bytes(uint8_t* dst, uint32_t dst_addr, const uint8_t* src, uint32_t src_addr, uint32_t length)
+{
+    uint32_t i = 0;
+
+    if (((dst_addr | src_addr) & 3) == 0)
+    {
+        i = length & ~UINT32_C(3);
+        memcpy(dst + dst_addr, src + src_addr, i);
+    }
+    for (; i < length; ++i)
+        dst[(dst_addr + i) ^ S8] = src[(src_addr + i) ^ S8];
 }
 
 unsigned int cart_rom_dma_read(void* opaque, const uint8_t* dram, uint32_t dram_addr, uint32_t cart_addr, uint32_t length)
@@ -100,9 +123,7 @@ unsigned int cart_rom_dma_write(void* opaque, uint8_t* dram, uint32_t dram_addr,
 
     if (cart_addr + length < cart_rom->rom_size)
     {
-        for(i = 0; i < length; ++i) {
-            dram[(dram_addr+i)^S8] = mem[(cart_addr+i)^S8];
-        }
+        copy_bytes(dram, dram_addr, mem, cart_addr, length);
     }
     else
     {
@@ -110,10 +131,10 @@ unsigned int cart_rom_dma_write(void* opaque, uint8_t* dram, uint32_t dram_addr,
             ? 0
             : cart_rom->rom_size - cart_addr;
 
-        for (i = 0; i < diff; ++i) {
-            dram[(dram_addr+i)^S8] = mem[(cart_addr+i)^S8];
-        }
-        for (; i < length; ++i) {
+        if (diff > length)
+            diff = length;
+        copy_bytes(dram, dram_addr, mem, cart_addr, diff);
+        for (i = diff; i < length; ++i) {
             dram[(dram_addr+i)^S8] = 0;
         }
     }

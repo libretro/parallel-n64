@@ -949,9 +949,8 @@ void gen_SB(struct r4300_core* r4300)
 #else
     free_registers_move_start(r4300);
 
-    /* get value in EDX */
-    xor_reg64_reg64(RDX, RDX);
-    mov_xreg8_m8rel(DL, (unsigned char *)r4300->recomp.dst->f.i.rt);
+    /* get value in EDX: all of it, for what is not RDRAM */
+    mov_xreg32_m32rel(EDX, (unsigned int *)r4300->recomp.dst->f.i.rt);
     /* get address in both EAX and EBX */
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);
@@ -1039,9 +1038,8 @@ void gen_SH(struct r4300_core* r4300)
 #else
     free_registers_move_start(r4300);
 
-    /* get value in EDX */
-    xor_reg64_reg64(RDX, RDX);
-    mov_xreg16_m16rel(DX, (unsigned short *)r4300->recomp.dst->f.i.rt);
+    /* get value in EDX: all of it, for what is not RDRAM */
+    mov_xreg32_m32rel(EDX, (unsigned int *)r4300->recomp.dst->f.i.rt);
     /* get address in both EAX and EBX */
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.i.rs);
     add_eax_imm32((int)r4300->recomp.dst->f.i.immediate);

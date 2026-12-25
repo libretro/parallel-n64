@@ -66,6 +66,7 @@ pu32 CR[NUMBER_OF_CP0_REGISTERS];
 u8 conf[32];
 
 int MF_SP_STATUS_TIMEOUT;
+int SP_halted_itself;
 
 void SP_CP0_MF(unsigned int rt, unsigned int rd)
 {
@@ -123,6 +124,8 @@ static void MT_SP_STATUS(unsigned int rt)
 
     *SP_STATUS_REG &= ~(!!(SR[rt] & 0x00000001) <<  0);
     *SP_STATUS_REG |=  (!!(SR[rt] & 0x00000002) <<  0);
+    if ((SR[rt] & 0x00000003) == 0x00000002)
+        SP_halted_itself = 1;
     *SP_STATUS_REG &= ~(!!(SR[rt] & 0x00000004) <<  1);
     *MI_INTR_REG &= ~((SR[rt] & 0x00000008) >> 3); /* SP_CLR_INTR */
     *MI_INTR_REG |=  ((SR[rt] & 0x00000010) >> 4); /* SP_SET_INTR */

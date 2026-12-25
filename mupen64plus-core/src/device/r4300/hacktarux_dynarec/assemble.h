@@ -169,17 +169,6 @@ static osal_inline void mov_m8rel_xreg8(unsigned char *m8, int xreg8)
     put32(offset);
 }
 
-static osal_inline void mov_xreg16_m16rel(int xreg16, unsigned short *m16)
-{
-    int offset = rel_r15_offset(m16, "mov_xreg16_m16rel");
-
-    put8(0x66);
-    put8(0x41 | ((xreg16 & 8) >> 1));
-    put8(0x8B);
-    put8(0x87 | ((xreg16 & 7) << 3));
-    put32(offset);
-}
-
 static osal_inline void mov_m16rel_xreg16(unsigned short *m16, int xreg16)
 {
     int offset = rel_r15_offset(m16, "mov_m16rel_xreg16");
@@ -979,16 +968,6 @@ static osal_inline void mov_m64rel_xreg64(unsigned long long *m64, unsigned int 
     put8(0x49 | ((xreg64 & 8) >> 1));
     put8(0x89);
     put8(0x87 | ((xreg64 & 7) << 3));
-    put32(offset);
-}
-
-static osal_inline void mov_xreg8_m8rel(int xreg8, unsigned char *m8)
-{
-    int offset = rel_r15_offset(m8, "mov_xreg8_m8rel");
-
-    put8(0x41 | ((xreg8 & 8) >> 1));
-    put8(0x8A);
-    put8(0x87 | ((xreg8 & 7) << 3));
     put32(offset);
 }
 

@@ -38,6 +38,9 @@
 #define __STDC_FORMAT_MACROS
 #include <inttypes.h>
 
+/* RDRAM a transfer to it passes over: as much as its address is off by */
+#define PI_DMA_MAX_HOLE 6
+
 int validate_pi_request(struct pi_controller* pi)
 {
     if (pi->regs[PI_STATUS_REG] & (PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY)) {
@@ -155,11 +158,67 @@ static void dma_pi_read(struct pi_controller* pi)
     add_interrupt_event(&pi->mi->r4300->cp0, PI_INT, cycles);
 }
 
+/* The PI fills a buffer of 128 bytes from the bus, and empties it into RDRAM
+ * up to the end of a row of 2 KiB. With an address that is not one of eight
+ * bytes, what is left of the first buffer comes out short by as much as the
+ * address is off, and the next goes to the next eight bytes. When the row had
+ * less than eight bytes left, the second buffer is that much smaller as well.
+ * (n64brew.dev/wiki/Peripheral_Interface#Unaligned_DMA_transfer) */
+struct pi_dma_layout
+{
+    uint32_t first;     /* bytes that go to the address, and on from there */
+    uint32_t hole;      /* where in those bytes RDRAM keeps its own */
+    uint32_t hole_size;
+    uint32_t rest;      /* bytes that follow after a gap */
+    uint32_t rest_at;   /* and where from the address they go */
+    uint32_t end;       /* the end of it all from the address */
+    uint32_t cart;      /* bytes taken from the bus */
+};
+
+static void pi_dma_lay_out(struct pi_dma_layout* l, uint32_t dram_addr, uint32_t length)
+{
+    uint32_t off  = dram_addr & 7;
+    uint32_t row  = 0x800 - (dram_addr & 0x7ff);
+    uint32_t size = 128 - off;
+
+    memset(l, 0, sizeof(*l));
+    if (size > row)
+        size = row;
+    l->cart = (length + 1) & ~UINT32_C(1);
+
+    if (length <= size)
+    {
+        /* only this short is a transfer one of bytes */
+        if (length >= 127 - off)
+            length = l->cart;
+        l->first = l->end = length > off ? length - off : 0;
+        return;
+    }
+
+    l->first = l->end = l->cart;
+    if (off == 0)
+        return;
+
+    l->hole      = size > off ? size - off : 0;
+    l->hole_size = size - l->hole;
+    if (row < 8 && l->cart > size + 128 - off)
+    {
+        l->first   = size + 128 - off;
+        l->rest    = l->cart - l->first;
+        l->rest_at = size + 128;
+        l->end     = l->rest_at + l->rest;
+    }
+}
+
 static void dma_pi_write(struct pi_controller* pi)
 {
+    struct pi_dma_layout layout;
+    uint8_t kept[PI_DMA_MAX_HOLE];
     uint32_t cart_addr;
     uint32_t dram_addr;
     uint32_t length;
+    uint32_t held;
+    uint32_t i;
     uint32_t span;
     unsigned int cycles;
     uint8_t* dram;
@@ -181,22 +240,25 @@ static void dma_pi_write(struct pi_controller* pi)
         return;
     }
 
-    /* PI seems to treat the first 128 bytes differently, see https://n64brew.dev/wiki/Peripheral_Interface#Unaligned_DMA_transfer
-     * A first block shorter than the DRAM misalignment transfers nothing. */
-    if (length >= 0x7f && (length & 1))
-        length += 1;
-    if (length <= 0x80)
-    {
-        uint32_t misalign = dram_addr & 0x7;
-        length = (length > misalign) ? length - misalign : 0;
-    }
+    pi_dma_lay_out(&layout, dram_addr, length);
 
-    span   = pi_dram_span(pi, dram_addr, length);
+    span   = pi_dram_span(pi, dram_addr, layout.end);
     if (pi_dma_rdram_write_hook != NULL && span != 0)
         pi_dma_rdram_write_hook(dram_addr, span);
-    cycles = handler->dma_write(opaque, dram, dram_addr, cart_addr, span);
+
+    held = pi_dram_span(pi, dram_addr + layout.hole, layout.hole_size);
+    for (i = 0; i < held; ++i)
+        kept[i] = dram[(dram_addr + layout.hole + i) ^ S8];
+    cycles = handler->dma_write(opaque, dram, dram_addr, cart_addr,
+                                pi_dram_span(pi, dram_addr, layout.first));
+    for (i = 0; i < held; ++i)
+        dram[(dram_addr + layout.hole + i) ^ S8] = kept[i];
+    if (layout.rest != 0)
+        cycles += handler->dma_write(opaque, dram, dram_addr + layout.rest_at, cart_addr + layout.first,
+                                     pi_dram_span(pi, dram_addr + layout.rest_at, layout.rest));
+
     if (g_dma_bus_timing)
-        cycles = pi_dma_duration(pi->regs, cart_addr, length);
+        cycles = pi_dma_duration(pi->regs, cart_addr, layout.cart);
 
     post_framebuffer_write(&pi->dp->fb, dram_addr, span);
 
@@ -210,8 +272,8 @@ static void dma_pi_write(struct pi_controller* pi)
     /* Mark DMA as busy */
     pi->regs[PI_STATUS_REG] |= PI_STATUS_DMA_BUSY;
     /* Update PI_DRAM_ADDR_REG and PI_CART_ADDR_REG */
-    pi->regs[PI_DRAM_ADDR_REG] = (pi->regs[PI_DRAM_ADDR_REG] + length + 7) & ~7;
-    pi->regs[PI_CART_ADDR_REG] = (pi->regs[PI_CART_ADDR_REG] + length + 1) & ~1;
+    pi->regs[PI_DRAM_ADDR_REG] = (pi->regs[PI_DRAM_ADDR_REG] + layout.end + 7) & ~7;
+    pi->regs[PI_CART_ADDR_REG] = (pi->regs[PI_CART_ADDR_REG] + layout.cart) & ~1;
 
     /* schedule end of dma interrupt event */
     cp0_update_count(pi->mi->r4300);

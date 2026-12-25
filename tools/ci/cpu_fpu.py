@@ -229,14 +229,36 @@ def case(rng):
     return fmt, fn, registers, fcr, full, 2 + rng.getrandbits(1), 4 + rng.getrandbits(1), 6 + rng.getrandbits(1)
 
 
-def cartridge(path, cases):
+def image(path, name, blocks, handler, entry):
+    """A cartridge that has the PI copy every (address, bytes) of @blocks to RDRAM, puts @handler
+    where exceptions go and jumps to @entry"""
     prog = [lui(8, 0xA440)]
     for k, v in enumerate(VI):
         prog += li(10, v) + [sw(10, 4 * k, 8)]
-    # an exception leaves Cause in k1 and goes on after its instruction
-    for k, word in enumerate([mfc0(K1, CAUSE), mfc0(K0, EPC), addiu(K0, K0, 4), mtc0(K0, EPC), 0, 0, ERET, 0]):
+    for k, word in enumerate(handler):
         prog += li(10, word) + [lui(8, 0xA000), sw(10, 0x180 + 4 * k, 8)]
+    data = bytearray(0x1000)
+    data[0:4], data[8:12] = (0x80371240).to_bytes(4, "big"), (0x80000400).to_bytes(4, "big")
+    data[0x20:0x34] = name.ljust(20)
+    for to, block in blocks:
+        prog += [lui(8, 0xA460)] + li(9, to & 0xffffff) + [sw(9, 0, 8)] + li(9, 0x10000000 + len(data)) + [sw(9, 4, 8)]
+        block += bytes(-len(block) % 8)
+        prog += li(9, len(block) - 1) + [sw(9, 12, 8)]
+        prog += [lw(9, 16, 8), mips(0xc, 9, 9, 3), bne(9, 0, -3), 0]
+        data += block
+    prog += li(8, entry) + [jr(8), 0]
+    assert len(prog) * 4 <= 0xfc0
+    data[0x40:0x40 + 4 * len(prog)] = words(prog)
+    data += bytes(max(0, 0x100000 - len(data)))
+    with open(path, "wb") as f:
+        f.write(data)
 
+
+def words(code):
+    return b"".join(struct.pack(">I", w & 0xffffffff) for w in code)
+
+
+def cartridge(path, cases):
     code = li(2, FR) + li(3, NO_FR) + li(IN, DATA) + li(TO, OUT) + [mtc0(2, STATUS), 0, 0]
     data = b"".join(struct.pack(">Q", v) for v in OLD)
     code += [ldc1(8, 0, IN), ldc1(9, 8, IN), addiu(IN, IN, 16)]
@@ -249,27 +271,10 @@ def cartridge(path, cases):
         code += [] if full else [mtc0(2, STATUS), 0, 0]
         code += [cfc1(5), sdc1(6, 0, TO), sdc1(7, 8, TO), sw(5, 16, TO), sw(K1, 20, TO), addiu(TO, TO, 24)]
     code += li(5, 0x600d600d) + [sw(5, 0, TO), 0x1000ffff, 0]
-    blocks = [(CODE, b"".join(struct.pack(">I", w & 0xffffffff) for w in code)), (DATA, data)]
-    assert len(blocks[0][1]) <= DATA - CODE and len(data) <= OUT - DATA
-
-    image = bytearray(0x400000)
-    image[0:4], image[8:12] = (0x80371240).to_bytes(4, "big"), (0x80000400).to_bytes(4, "big")
-    image[0x20:0x34] = b"CPU FPU".ljust(20)
-    at = 0x1000
-    for to, block in blocks:
-        block += bytes(-len(block) % 8)
-        image[at:at + len(block)] = block
-        # by the PI
-        prog += [lui(8, 0xA460)] + li(9, to & 0xffffff) + [sw(9, 0, 8)] + li(9, 0x10000000 + at) + [sw(9, 4, 8)]
-        prog += li(9, len(block) - 1) + [sw(9, 12, 8)]
-        prog += [lw(9, 16, 8), mips(0xc, 9, 9, 3), bne(9, 0, -3), 0]
-        at += len(block)
-    prog += li(8, CODE) + [jr(8), 0]
-    assert len(prog) * 4 <= 0xfc0
-    for k, word in enumerate(prog):
-        image[0x40 + 4 * k:0x44 + 4 * k] = (word & 0xffffffff).to_bytes(4, "big")
-    with open(path, "wb") as f:
-        f.write(image)
+    assert 4 * len(code) <= DATA - CODE and len(data) <= OUT - DATA
+    # an exception leaves Cause in k1 and goes on after its instruction
+    image(path, b"CPU FPU", [(CODE, words(code)), (DATA, data)],
+          [mfc0(K1, CAUSE), mfc0(K0, EPC), addiu(K0, K0, 4), mtc0(K0, EPC), 0, 0, ERET, 0], CODE)
 
 
 def main():
@@ -300,12 +305,12 @@ def main():
                     return 1
                 with open(ram, "rb") as f:
                     f.seek(OUT & 0xffffff)
-                    words = struct.unpack("<%dI" % (6 * len(cases) + 1), f.read(24 * len(cases) + 4))
-                if words[-1] != 0x600d600d:
+                    left = struct.unpack("<%dI" % (6 * len(cases) + 1), f.read(24 * len(cases) + 4))
+                if left[-1] != 0x600d600d:
                     print("%s: the cartridge did not get to its end" % cpu)
                     return 1
                 for k, (fmt, fn, registers, fcr, full, fs, ft, fd) in enumerate(cases):
-                    f6h, f6l, f7h, f7l, status, cause = words[6 * k:6 * k + 6]
+                    f6h, f6l, f7h, f7l, status, cause = left[6 * k:6 * k + 6]
                     x, y = registers[(fs if full else fs & ~1) - 2], registers[ft - 2]
                     result, want_fcr, traps = expected(fmt, fn, x, y, fcr)
                     want = list(OLD) + [want_fcr, 15 << 2 if traps else 0]

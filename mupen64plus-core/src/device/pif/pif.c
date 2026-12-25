@@ -319,7 +319,8 @@ void write_pif_mem(void* opaque, uint32_t address, uint32_t value, uint32_t mask
             == SI_STATUS_DMA_BUSY)
         return;
 
-    masked_write((uint32_t*)(&pif->base[addr]), fromhl(value), fromhl(mask));
+    /* always a whole word, as for the RSP's memory */
+    *(uint32_t*)(&pif->base[addr]) = fromhl(value);
 
     /* the words of one command written back to back share a single
      * pending PIF processing event */

@@ -500,7 +500,9 @@ int r4300_write_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64
 
     const struct mem_handler* handler = mem_get_handler(r4300->mem, address);
     mem_write32(handler, address + 0, value >> 32,      mask >> 32);
-    mem_write32(handler, address + 4, (uint32_t) value, (uint32_t) mask      );
+    /* past RDRAM there are only the RCP and its busses, which take one word */
+    if (address < UINT32_C(0x04000000) || mask != ~UINT64_C(0))
+        mem_write32(handler, address + 4, (uint32_t) value, (uint32_t) mask      );
 
     return 1;
 }

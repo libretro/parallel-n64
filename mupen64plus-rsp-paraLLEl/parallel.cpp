@@ -22,6 +22,8 @@ RSP::JIT::CPU cpu;
 #endif
 short MFC0_count[32];
 int SP_STATUS_TIMEOUT;
+/* The program set SP_STATUS_HALT with a write of its own */
+int halted_itself;
 } // namespace RSP
 
 extern "C"
@@ -76,6 +78,7 @@ extern "C"
 
 		for (auto &count : RSP::MFC0_count)
 			count = 0;
+		RSP::halted_itself = 0;
 
 		while (!(*RSP::rsp.SP_STATUS_REG & SP_STATUS_HALT))
 		{
@@ -108,11 +111,18 @@ extern "C"
 		 * World Driver Championship and Stunt Racer 64 under paraLLEl while
 		 * they booted fine under cxd4 (verified: identical framebuffers
 		 * once this bit is cleared). */
+		else if (RSP::halted_itself)
+		{
+		}
 		else if (*RSP::rsp.SP_SEMAPHORE_REG != 0) // Semaphore lock fixes.
 		{
 		}
 		else
 			RSP::SP_STATUS_TIMEOUT = 16; // From now on, wait 16 times, not 0x7fff
+
+		// That one stays, until the CPU clears it.
+		if (RSP::halted_itself)
+			return cycles;
 
 		// CPU restarts with the correct SIGs.
 		*RSP::rsp.SP_STATUS_REG &= ~SP_STATUS_HALT;

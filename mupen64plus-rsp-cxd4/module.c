@@ -136,6 +136,7 @@ EXPORT u32 CALL API_PREFIX(DoRspCycles)(u32 cycles)
     for (i = 0; i < 32; i++)
         MFC0_count[i] = 0;
 #endif
+    SP_halted_itself = 0;
     run_task();
 
 #if 0
@@ -154,6 +155,8 @@ EXPORT u32 CALL API_PREFIX(DoRspCycles)(u32 cycles)
         return (cycles);
     else if (GET_RCP_REG(MI_INTR_REG) & 1) /* interrupt set by MTC0 to break */
         GET_RSP_INFO(CheckInterrupts)();
+    else if (SP_halted_itself)
+        {}
     else if (*CR[0x7] != 0x00000000) /* semaphore lock fixes */
         {}
 #ifdef WAIT_FOR_CPU_HOST
@@ -165,6 +168,8 @@ EXPORT u32 CALL API_PREFIX(DoRspCycles)(u32 cycles)
         return (cycles);
     }
 #endif
+    if (SP_halted_itself)
+        return (cycles);
     *CR[0x4] &= ~SP_STATUS_HALT; /* CPU restarts with the correct SIGs. */
     return (cycles);
 }

@@ -150,6 +150,10 @@ extern short MFC0_count[32];
  */
 extern int MF_SP_STATUS_TIMEOUT;
 
+/* The program set SP_STATUS_HALT with a write of its own: it stays halted, and
+ * the bit is not one that only leaves the interpreter for a while. */
+extern int SP_halted_itself;
+
 #define SLOT_OFF    ((BASE_OFF) + 0x000)
 #define LINK_OFF    ((BASE_OFF) + 0x004)
 extern void set_PC(unsigned int address);
