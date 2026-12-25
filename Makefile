@@ -1380,6 +1380,19 @@ lrhost_deko3d$(EXE_EXT): tools/lrhost_deko3d.c tools/deko3d/dk_software.c tools/
 	$(CC) -std=gnu89 -Wall -Wdeclaration-after-statement -O2 -Itools/deko3d -I$(LIBRETRO_COMM_DIR)/include \
 		tools/lrhost_deko3d.c tools/deko3d/dk_software.c -o $@ -rdynamic -ldl -lm
 
+# and with a Metal device: a Mac's own, or in software
+# (tools/ci/metal_renderers.py): make lrhost_metal, and the core with
+# HAVE_VKR_METAL=1
+ifneq (,$(findstring osx,$(platform)))
+lrhost_metal$(EXE_EXT): tools/lrhost_metal.c
+	$(CC) -std=gnu89 -Wall -Wdeclaration-after-statement -O1 -I$(LIBRETRO_COMM_DIR)/include tools/lrhost_metal.c \
+		-o $@ -framework Metal -framework Foundation -lobjc
+else
+lrhost_metal$(EXE_EXT): tools/lrhost_metal.c tools/metal/mtlsim.c tools/metal/mtlsim.h tools/metal/mtlsim_host.h
+	$(CC) -std=gnu99 -Wall -Wextra -O2 $(CHECK_SANITIZE) -Itools/metal/include -I$(LIBRETRO_COMM_DIR)/include \
+		tools/lrhost_metal.c tools/metal/mtlsim.c -o $@ -rdynamic -ldl -lpthread -lm
+endif
+
 # and with a D3D12 device and queue (CI: vkd3d-proton under Wine)
 lrhost_d3d12$(EXE_EXT): tools/lrhost_d3d12.c
 	$(CC) -std=c89 -O1 -I$(LIBRETRO_COMM_DIR)/include $< -o $@ -ld3d12 -static

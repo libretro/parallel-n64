@@ -285,6 +285,42 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
   read them back, which leaves no copy, and upload ahead of the render pass
   unless the image was already used in the commands being recorded.
 
+### The same renderer on Metal
+
+- `src/Graphics/MetalContext/`: `mtl_renderer.c` is one more backend of the
+  `vkr_*` renderer (`vkr_dispatch.c`), on the frontend's `MTLDevice` and queue.
+  All four plugins draw through it. It is C89 that sends its messages through
+  the Objective-C runtime (`-lobjc`, no Metal framework); no `.m` file, and no
+  Metal source, compiled or not.
+- `spv_air.c` turns the renderer's SPIR-V into AIR and `air_writer.c` writes
+  that as a `.metallib`, at load and on the worker. A SPIR-V instruction a
+  writer starts to use goes in there too, and `test_air_shaders` runs every
+  shader against its SPIR-V. An AIR form that is new to it is one only a Mac
+  can say yes to: put it where the macOS lane loads it.
+- `objc_msgSend` is called as what the method is (`MTR_SEND`), every selector
+  a system may lack is asked for first (`mtr_responds`), and what Metal hands
+  out without a reference has an autorelease pool round it.
+- A pipeline state has the blend and the colour mask in it, which the encoder
+  cannot change. A combiner's own is the worker's; the generic, special and
+  rect ones are built at load, for `prewarm`'s states and for those an earlier
+  session drew with. A state of those never met before leaves its draws out
+  until the worker has it.
+- Memory the CPU writes is written again once the command buffer that read it
+  has completed. That is polled, never waited for: with every chunk still read
+  one more is made and kept (`mtr_take`), the named exception to the second
+  rule. The one wait for the GPU is a readback the caller needs now
+  (`vkr_readback_ready`).
+- Commands go in two command buffers, copies ahead of passes, committed before
+  the frame is handed over. A clear is the next pass's load action, and
+  nothing reads a target inside the pass that draws into it: a depth buffer
+  sampled while it is tested against is copied first.
+- Not there: the N64 depth compare (the plain test is drawn), the frontend's
+  upscaler, wide lines, paraLLEl-RDP (GLideN64 draws in its place).
+- iOS and tvOS have no OpenGL: `HAVE_OPENGL=0 HAVE_VKR_METAL=1` compiles the
+  plugins' GL code against pointers nobody fills in, with the headers in
+  `libretro/glsym/nogl`, and asks for no GL context (`HAVE_VKR_ALONE`). On
+  another driver than Metal or Vulkan such a build runs Angrylion.
+
 ### paraLLEl RSP JIT
 
 Blocks are keyed by a hash of IMEM and built on first use on the emulation
@@ -536,6 +572,8 @@ Run what the change touches:
     python3 tools/ci/gl_renderers.py --core ./parallel_n64_libretro.so --host ./lrhost_gl
     make platform=unix test_gliden64_spirv && ./test_gliden64_spirv
     python3 tools/ci/gliden64_vulkan.py --core ./parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk
+    make platform=unix test_air_shaders lrhost_metal && ./test_air_shaders 24
+    python3 tools/ci/metal_renderers.py --metal-core <the core built with HAVE_VKR_METAL=1> --vk-core ./parallel_n64_libretro.so
     python3 tools/ci/angrylion_lend.py --core ./parallel_n64_libretro.so --host ./lrhost
 
 Threading changes also go through the ThreadSanitizer lane in

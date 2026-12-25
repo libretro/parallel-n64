@@ -1,0 +1,183 @@
+# The renderer on Metal, which GLideN64, Glide64, Rice and glN64 share. On
+# Linux every shader they write, made AIR by spv_air.c, is run as native code
+# and held to what its SPIR-V does (tools/test_air_shaders.c), and the
+# renderer itself, on a stand-in for Metal that holds it to Metal's rules
+# (tools/metal/mtlsim.c), presents the frames the Vulkan one does
+# (tools/ci/metal_renderers.py). A Mac then says whether Apple's Metal takes
+# those shaders and draws the same with them.
+name: metal
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# (what went wrong on a Mac is also an annotation on the run's page, where it
+# is read without the log)
+env:
+  ANNOTATE: |
+    grep -E 'error|rror:|FAIL|DIFFERENT|refused|undefined|ld:' said.txt | grep -v -- ' -c ' | tail -n 30 | cut -c1-240 \
+      | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 } END { print "" }' | sed 's/^/::error::/'
+
+jobs:
+  standin:
+    name: Shaders and frames, on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential nasm python3 mesa-vulkan-drivers libvulkan1 libgl-dev clang-18 llvm-18
+
+      - name: Shaders
+        run: |
+          make platform=unix test_air_shaders CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          ./test_air_shaders 40 air-shaders
+
+      - name: Build the core for Metal
+        run: |
+          make platform=unix -j"$(nproc)" HAVE_VKR_METAL=1 HAVE_PARALLEL=0
+          mkdir metal-core
+          mv parallel_n64_libretro.so metal-core/
+          make platform=unix clean
+
+      - name: And for Metal alone, with no OpenGL
+        run: |
+          make platform=unix -j"$(nproc)" HAVE_VKR_METAL=1 HAVE_OPENGL=0 HAVE_PARALLEL=0
+          mkdir alone-core
+          mv parallel_n64_libretro.so alone-core/
+          make platform=unix clean
+          if nm -D --undefined-only alone-core/parallel_n64_libretro.so | grep -E ' (gl|egl|glX)[A-Z]'; then
+            echo "a build without OpenGL calls it"; exit 1
+          fi
+
+      - name: Build it for Vulkan, and the hosts
+        run: |
+          make platform=unix -j"$(nproc)"
+          make platform=unix lrhost_vk lrhost_metal
+
+      - name: Frames
+        run: |
+          python3 tools/ci/metal_renderers.py --quick --metal-core metal-core/parallel_n64_libretro.so \
+            --vk-core ./parallel_n64_libretro.so --keep reference
+
+      - name: Frames of the build for Metal alone
+        run: |
+          python3 tools/ci/metal_renderers.py --quick --only "list plain" \
+            --metal-core alone-core/parallel_n64_libretro.so --vk-core ./parallel_n64_libretro.so
+
+      - name: The shaders and the pictures, for the Mac
+        uses: actions/upload-artifact@v4
+        with:
+          name: metal-reference
+          path: |
+            air-shaders/*.metallib
+            reference
+
+  sanitized:
+    name: Frames, sanitized
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential nasm python3 mesa-vulkan-drivers libvulkan1 libgl-dev clang-18 llvm-18
+
+      - name: Build the core for Metal, sanitized
+        run: |
+          make platform=unix -j"$(nproc)" HAVE_VKR_METAL=1 HAVE_PARALLEL=0 WITH_DYNAREC= SANITIZER=address,undefined
+          mkdir metal-core
+          mv parallel_n64_libretro.so metal-core/
+          make platform=unix clean
+
+      - name: Build it for Vulkan, and the hosts
+        run: |
+          # (both cores at -O1: glN64 leaves a rectangle out of one of these
+          # lists at -Ofast, on either API)
+          make platform=unix -j"$(nproc)" WITH_DYNAREC= CPUOPTS=-O1
+          make platform=unix lrhost_vk
+          make platform=unix lrhost_metal CHECK_SANITIZE="-fsanitize=address,undefined"
+
+      - name: Frames
+        run: |
+          python3 tools/ci/metal_renderers.py --quick --only list \
+            --metal-core metal-core/parallel_n64_libretro.so --vk-core ./parallel_n64_libretro.so
+
+  mac:
+    name: A Mac's GPU
+    needs: standin
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the core
+        run: |
+          set -o pipefail
+          make platform=osx -j"$(sysctl -n hw.ncpu)" HAVE_PARALLEL=0 2>&1 | tee said.txt || { eval "$ANNOTATE"; exit 1; }
+          otool -L parallel_n64_libretro.dylib | tee imports.txt
+          grep -q libobjc imports.txt
+          if grep -i '/Metal' imports.txt; then echo "the core links Metal"; exit 1; fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: metal-reference
+          path: from-linux
+
+      - name: Apple's Metal takes the shaders
+        run: |
+          make platform=osx test_air_metal lrhost_metal
+          rc=0
+          ./test_air_metal from-linux/air-shaders > said.txt 2>&1 || rc=$?
+          cat said.txt
+          if [ "$rc" = 77 ]; then
+            echo "::warning::no Metal device on this runner"
+            exit 0
+          fi
+          [ "$rc" = 0 ] || eval "$ANNOTATE"
+          exit "$rc"
+
+      - name: Frames, under Metal's API validation
+        run: |
+          rc=0
+          MTL_DEBUG_LAYER=1 python3 tools/ci/metal_renderers.py --quick --gpu \
+            --metal-core parallel_n64_libretro.dylib --reference from-linux/reference > said.txt 2>&1 || rc=$?
+          cat said.txt
+          if [ "$rc" = 77 ]; then
+            echo "::warning::no Metal device on this runner: nothing was drawn"
+            exit 0
+          fi
+          [ "$rc" = 0 ] || eval "$ANNOTATE"
+          exit "$rc"
+
+  apple:
+    name: ${{ matrix.platform }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios-arm64
+            made: parallel_n64_libretro_ios.dylib
+          - platform: tvos-arm64
+            made: parallel_n64_libretro_tvos.dylib
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the core, which has Metal alone
+        run: |
+          set -o pipefail
+          make platform=${{ matrix.platform }} -j"$(sysctl -n hw.ncpu)" 2>&1 | tee said.txt || { eval "$ANNOTATE"; exit 1; }
+          otool -L ${{ matrix.made }} | tee imports.txt
+          grep -q libobjc imports.txt
+          if grep -i 'OpenGL\|/Metal' imports.txt; then echo "the core links OpenGL or Metal"; exit 1; fi
