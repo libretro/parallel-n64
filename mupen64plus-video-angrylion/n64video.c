@@ -539,6 +539,19 @@ void n64video_noise_load(const uint32_t* in)
         state[k].noise_seq = in[1];
 }
 
+/* The worker that drew the last pixel there is */
+static uint32_t worker_of_last_pixel(uint32_t workers)
+{
+    uint32_t k, last = 0;
+    for (k = 1; k < workers; k++)
+    {
+        const int32_t later = (int32_t)(state[k].drew_prim - state[last].drew_prim);
+        if (later > 0 || (later == 0 && state[k].drew_line > state[last].drew_line))
+            last = k;
+    }
+    return last;
+}
+
 /* per command: the parse state of the next one */
 static void cmd_init(void)
 {
@@ -1002,14 +1015,9 @@ static bool cmd_reads_combined(void)
 static void cmd_draw_in_order(const uint32_t *cmd)
 {
     const uint32_t workers = parallel_num_workers();
-    uint32_t k, last = 0;
+    uint32_t k, last;
     cmd_flush();
-    for (k = 1; k < workers; k++)
-    {
-        const int32_t later = (int32_t)(state[k].drew_prim - state[last].drew_prim);
-        if (later > 0 || (later == 0 && state[k].drew_line > state[last].drew_line))
-            last = k;
-    }
+    last = worker_of_last_pixel(workers);
     if (last != 0)
         state[0].combined_color = state[last].combined_color;
     /* what the last of two like rectangles does not see is with the worker

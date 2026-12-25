@@ -779,6 +779,13 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
          COPYARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
       }
       savestates_load_rdp(version >= 0x0001000e ? &rdp : NULL, hidden, hidden ? &images : NULL);
+#ifdef HAVE_THR_AL
+      if (version >= 0x0001000f && size >= (size_t)(curr - data) + RDP_COMBINED_WORDS * 4) {
+         uint32_t combined[RDP_COMBINED_WORDS];
+         COPYARRAY(combined, curr, uint32_t, RDP_COMBINED_WORDS);
+         n64video_combined_load(combined);
+      }
+#endif
    }
 
    if (version >= 0x00010001
@@ -1221,11 +1228,20 @@ int savestates_save_m64p(unsigned char *data, size_t size)
       PUTARRAY(&images, curr, uint32_t, RDP_IMAGES_WORDS);
    }
 
-   /* The same machine is the same state, to its last byte */
+   /* The same machine is the same state, to its last byte. What follows is
+    * in the reserve: a build that knows nothing of it does not read it. */
    {
       size_t used = curr - data;
       size_t end  = savestates_m64p_buffer_size();
-      memset(curr, 0, (size < end ? size : end) - used);
+      size_t left = (size < end ? size : end) - used;
+      memset(curr, 0, left);
+#ifdef HAVE_THR_AL
+      if (left >= RDP_COMBINED_WORDS * 4) {
+         uint32_t combined[RDP_COMBINED_WORDS];
+         n64video_combined_save(combined);
+         PUTARRAY(combined, curr, uint32_t, RDP_COMBINED_WORDS);
+      }
+#endif
    }
 
    /* Deliver callback to indicate completion

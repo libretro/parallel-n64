@@ -302,6 +302,23 @@ def set_up_once(core, scale):
     core.core.retro_unload_game()
 
 
+def combined(core):
+    """Each pixel adds to the combined colour of the one before it."""
+    commands = list(COMMANDS)
+    commands[4:8] = (0xef0000f0, 0,         # SET_OTHER_MODES, one cycle
+                     0xfa000000, 0)         # SET_PRIM_COLOR, set below
+    # SET_COMBINE for the next: primitive * its alpha + combined
+    commands[10:12] = (0xfc000000 | 3 << 5 | 10,
+                       8 << 24 | 7 << 21 | 7 << 18 | 7 << 3 | 6)
+    steps = field(0x20d, False)
+    steps += [(0xa0000000 | LIST + 4 * i, word) for i, word in enumerate(commands)]
+    session = replay_cartridge(core, "adding to the last pixel", cartridge(steps + [DRAW], "E"), 20)
+    row = {session.word(IMAGE + 2 * (WIDTH * 2 * (session.word(LIST + 28) & 0xffff) + x))
+           for x in range(0, 60, 2)}
+    assert len(row) > 1, row
+    core.core.retro_unload_game()
+
+
 def edges_cartridge():
     """Blended rectangles whose edges cover pixels in part, one over another
     and never cleared: what they become depends on the coverage there was."""
@@ -605,6 +622,7 @@ def main():
             core.options[b"parallel-n64-upscaling"] = scale
             set_up_once(core, scale.decode())
         del core.options[b"parallel-n64-upscaling"]
+        combined(core)
         edges(core)
         interlaced(core)
         core.options[b"parallel-n64-angrylion-vioverlay"] = b"Unfiltered"

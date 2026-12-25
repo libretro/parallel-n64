@@ -57,12 +57,22 @@ struct rdp_saved_images
 
 #define RDP_IMAGES_WORDS (sizeof(struct rdp_saved_images) / 4)
 
+/* The combined colour of the last pixel drawn, which the first cycle of the
+ * next has: a mark, and four times 9 bits. It is in the zeros a state ends
+ * with, where a build that does not know of it passes over it, and a state
+ * without it has no mark. */
+#define RDP_COMBINED_WORDS 3
+#define RDP_COMBINED_MARK  0x424d4f43u
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 void n64video_state_save(struct rdp_saved_state* out);
 void n64video_state_load(const struct rdp_saved_state* in);
+/* (after n64video_state_load, which clears it) */
+void n64video_combined_save(uint32_t* out);
+void n64video_combined_load(const uint32_t* in);
 /* packed: RDP_HIDDEN_SIZE bytes, or NULL for a state that has none */
 void n64video_hidden_save(uint8_t* packed, struct rdp_saved_images* images);
 void n64video_hidden_load(const uint8_t* packed, const struct rdp_saved_images* images);

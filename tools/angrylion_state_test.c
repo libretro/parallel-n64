@@ -124,15 +124,15 @@ static void set_up(void)
                  i << 24 | (any() & 0xffu) << 12 | (any() & 0xffu));
     }
     emit(0x3d100000u | 63u, TEXELS);
-    /* (nothing of the pixel before: each worker has another one) */
-    emit(0x3c000000u | (1u + any() % 5u) << 20 | (1u + any() % 5u) << 15
-         | (1u + any() % 5u) << 12 | (1u + any() % 5u) << 9
-         | (1u + any() % 5u) << 5 | (1u + any() % 5u),
-         (1u + any() % 5u) << 28 | (1u + any() % 5u) << 24
-         | (1u + any() % 5u) << 21 | (1u + any() % 5u) << 18
-         | (1u + any() % 5u) << 15 | (1u + any() % 5u) << 12
-         | (1u + any() % 5u) << 9 | (1u + any() % 5u) << 6
-         | (1u + any() % 5u) << 3 | (1u + any() % 5u));
+    /* (0 is the combined colour: in the first cycle, of the pixel before) */
+    emit(0x3c000000u | (any() % 6u) << 20 | (any() % 6u) << 15
+         | (any() % 6u) << 12 | (any() % 6u) << 9
+         | (any() % 6u) << 5 | (any() % 6u),
+         (any() % 6u) << 28 | (any() % 6u) << 24
+         | (any() % 6u) << 21 | (any() % 6u) << 18
+         | (any() % 6u) << 15 | (any() % 6u) << 12
+         | (any() % 6u) << 9 | (any() % 6u) << 6
+         | (any() % 6u) << 3 | (any() % 6u));
     i = any() & 0x0fff0000u;
     emit(0x2f000000u | cycle << 20 | (any() & 0xfff0u),
          i | 0x40u | (any() & 0xff3cu));
@@ -176,7 +176,7 @@ int main(void)
     struct rdp_saved_state saved, again;
     struct rdp_saved_images images, images_again;
     static uint8_t packed[RDP_HIDDEN_SIZE], packed_again[RDP_HIDDEN_SIZE];
-    uint32_t round, i, kind, half, noise[2], drew = 0, apart = 0, unloaded = 0;
+    uint32_t round, i, kind, half, noise[2], combined[RDP_COMBINED_WORDS], drew = 0, apart = 0, unloaded = 0;
     uint8_t *hidden;
     size_t size = 0;
     int failures = 0;
@@ -233,6 +233,7 @@ int main(void)
         n64video_state_save(&saved);
         n64video_hidden_save(packed, &images);
         n64video_noise_save(noise);
+        n64video_combined_save(combined);
         memcpy(at_save, rdram, sizeof(rdram));
         memcpy(hidden_at_save, hidden, size);
         run(half, end);
@@ -263,6 +264,7 @@ int main(void)
             if (way < 2u)
             {
                 n64video_state_load(&saved);
+                n64video_combined_load(combined);
                 n64video_hidden_load(packed, &images);
                 if (memcmp(hidden, hidden_at_save, size) != 0)
                 {

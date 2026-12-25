@@ -182,7 +182,7 @@ void n64video_state_load(const struct rdp_saved_state* in)
     for (k = 0; k < (config.parallel ? parallel_num_workers() : 1); k++)
     {
         memcpy(state[k].tmem, in->tmem, sizeof(state[k].tmem));
-        /* (of the last pixel drawn, which is not in it) */
+        /* (n64video_combined_load) */
         memset(&state[k].combined_color, 0, sizeof(state[k].combined_color));
         state[k].rect_stale.valid = in->rect_n > 0 && in->rect_n <= RDP_STATE_RECT;
         if (!state[k].rect_stale.valid)
@@ -210,6 +210,33 @@ void n64video_state_load(const struct rdp_saved_state* in)
     }
     rdp_pipeline_crashed = in->crashed != 0;
     vi_field_load(in->field);
+}
+
+void n64video_combined_save(uint32_t* out)
+{
+    const struct color* last;
+    memset(out, 0, RDP_COMBINED_WORDS * sizeof(*out));
+    if (!rdp_saved.there)
+        return;
+    n64video_finish();
+    last = &state[config.parallel ? worker_of_last_pixel(parallel_num_workers()) : 0].combined_color;
+    out[0] = RDP_COMBINED_MARK;
+    out[1] = (last->r & 0x1ff) | (last->g & 0x1ff) << 9 | (last->b & 0x1ff) << 18;
+    out[2] = last->a & 0x1ff;
+}
+
+void n64video_combined_load(const uint32_t* in)
+{
+    uint32_t k;
+    if (!rdp_saved.there || in[0] != RDP_COMBINED_MARK)
+        return;
+    for (k = 0; k < (config.parallel ? parallel_num_workers() : 1); k++)
+    {
+        state[k].combined_color.r = in[1] & 0x1ff;
+        state[k].combined_color.g = in[1] >> 9 & 0x1ff;
+        state[k].combined_color.b = in[1] >> 18 & 0x1ff;
+        state[k].combined_color.a = in[2] & 0x1ff;
+    }
 }
 
 void n64video_hidden_written(uint32_t byte_addr)
