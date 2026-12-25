@@ -34,10 +34,21 @@ layout(location = 7) flat out vec2 vWriter;
 layout(push_constant, std430) uniform Registers
 {
 	vec2 inv_resolution;
+	/* less than 0: what is under all of them, a triangle over the whole
+	 * image that stands still (upscaler_writer.frag) */
+	float translucent;
 } registers;
 
 void main()
 {
+	if (registers.translucent < -0.5)
+	{
+		gl_Position = vec4(float(gl_VertexIndex & 1) * 4.0 - 1.0, float(gl_VertexIndex >> 1) * 4.0 - 1.0, 0.0, 1.0);
+		vMotion = vec2(0.0);
+		vPlaneA0 = vPlaneA1 = vPlaneAW = vPlaneB0 = vPlaneB1 = vPlaneBW = vec3(0.0);
+		vWriter = vec2(0.0);
+		return;
+	}
 	int triangle = gl_VertexIndex / 3;
 	int corner = gl_VertexIndex - triangle * 3;
 	int point = corner == 0 ? 0 : triangle + corner;

@@ -170,6 +170,8 @@ typedef struct rdp_upscaler_geometry
    float jitter_y;
    /* Nothing of the frames before applies */
    bool reset;
+   /* The frame before again, as it was drawn */
+   bool still;
    /* The colour image the frame was drawn into and, in render pixels of
     * that image, where the frame's first pixel is: for a renderer that
     * keeps each pixel's writer by the image. */
@@ -180,6 +182,10 @@ typedef struct rdp_upscaler_geometry
    unsigned shown_x0;
    unsigned shown_x1;
 } rdp_upscaler_geometry_t;
+
+/* What is under a frame's triangles: @v's three vertices, a triangle over
+ * all of @width by @height that stands still */
+void rdp_upscaler_ground(rdp_upscaler_vertex_t *v, unsigned width, unsigned height);
 
 rdp_upscaler_t *rdp_upscaler_new(void);
 void rdp_upscaler_free(rdp_upscaler_t *u);

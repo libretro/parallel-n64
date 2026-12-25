@@ -157,6 +157,7 @@ typedef struct vkr_upscaler_frame
    float origin[2];
    float farthest;
    int reset;
+   int still; /* the frame before again */
    /* the texture of the framebuffer shown, whose pixels are the window's
     * one for one: who wrote each is kept beside it (vkr_writer). 0: not so. */
    unsigned shown;

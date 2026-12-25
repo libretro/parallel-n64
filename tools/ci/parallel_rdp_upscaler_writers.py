@@ -139,7 +139,8 @@ def run(core, host, alone, alpha, slides=False):
                 continue
             if tuple(colour[4 * at:4 * at + 3]) == QUAD:
                 moved += 1
-                moved_masked += mask[at] != 0
+                # (odd: what the backdrop's was, along the edge it moved from)
+                moved_masked += mask[at] != 0 and mask[at] % 2 == 0
             else:
                 behind += 1
                 behind_masked += abs(mask[at] - want) <= 1

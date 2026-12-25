@@ -418,7 +418,9 @@ struct vkr_renderer
    VkDescriptorSetLayout up_set_layout;
    VkPipelineLayout up_writer_layout;
    VkDescriptorPool up_dpool;
-   VkDescriptorSet up_set[MAX_FRAMES];
+   VkDescriptorSet up_set[MAX_FRAMES][2]; /* [1]: for the mask alone */
+   /* the frame whose mask is of the frame before the next, plus 1 */
+   unsigned up_before;
    VkPipeline up_solid[4], up_writer[4];
    VkPipeline up_over[4], up_seen; /* and of what may be seen through: its motion, and the mask */
    int up_writer_ready;
@@ -4073,10 +4075,10 @@ static int upscaler_writer_init(vkr_renderer *r)
    if (F(CreateDescriptorSetLayout)(r->device, &dsl, NULL, &r->up_set_layout) != VK_SUCCESS)
       return 0;
    size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-   size.descriptorCount = 2 * r->n_frames;
+   size.descriptorCount = 4 * r->n_frames;
    memset(&dp, 0, sizeof(dp));
    dp.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-   dp.maxSets = r->n_frames;
+   dp.maxSets = 2 * r->n_frames;
    dp.poolSizeCount = 1;
    dp.pPoolSizes = &size;
    if (F(CreateDescriptorPool)(r->device, &dp, NULL, &r->up_dpool) != VK_SUCCESS)
@@ -4086,8 +4088,8 @@ static int upscaler_writer_init(vkr_renderer *r)
    ai.descriptorPool = r->up_dpool;
    ai.descriptorSetCount = 1;
    ai.pSetLayouts = &r->up_set_layout;
-   for (i = 0; i < r->n_frames; i++)
-      if (F(AllocateDescriptorSets)(r->device, &ai, &r->up_set[i]) != VK_SUCCESS)
+   for (i = 0; i < 2 * r->n_frames; i++)
+      if (F(AllocateDescriptorSets)(r->device, &ai, &r->up_set[i / 2][i & 1]) != VK_SUCCESS)
          return 0;
    range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
    range.offset = 0;
@@ -4398,11 +4400,11 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
 }
 
 /* Who wrote the pixels of the framebuffer shown, for the pass to read: its
- * set given this frame's. Zero where that is not kept. */
-static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_upscaler_frame *u)
+ * sets given this frame's, and @before's mask. Zero where that is not kept. */
+static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *before, const vkr_upscaler_frame *u)
 {
-   VkDescriptorImageInfo ii[2];
-   VkWriteDescriptorSet wr[2];
+   VkDescriptorImageInfo ii[4];
+   VkWriteDescriptorSet wr[4];
    vkr_image *w;
    unsigned i;
    if (!r->writers || !u->shown || u->shown >= MAX_IMAGES || !r->images[u->shown].writer)
@@ -4412,21 +4414,23 @@ static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_upscale
       return 0;
    ensure_layout(r, w, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
    w->used_serial = r->serial;
-   /* (and the motion drawn first, for what is drawn over it) */
+   /* (and the motion drawn first, for the mask of what is drawn over it;
+    * without a frame before what is bound is not read, and one shown again
+    * has the mask it had) */
    memset(wr, 0, sizeof(wr));
-   for (i = 0; i < 2; i++)
+   for (i = 0; i < 4; i++)
    {
       ii[i].sampler = r->samplers[0].s;
-      ii[i].imageView = i ? f->up_view[UP_MV] : w->view;
+      ii[i].imageView = i == 3 && !(before && u->still) ? f->up_view[UP_MV] : (i & 1) && before ? before->up_view[UP_MASK] : w->view;
       ii[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-      wr[i].dstSet = r->up_set[f - r->frames];
-      wr[i].dstBinding = i ? VKR_BIND_TEX1 : VKR_BIND_TEX0;
+      wr[i].dstSet = r->up_set[f - r->frames][i / 2];
+      wr[i].dstBinding = (i & 1) ? VKR_BIND_TEX1 : VKR_BIND_TEX0;
       wr[i].descriptorCount = 1;
       wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
       wr[i].pImageInfo = &ii[i];
    }
-   F(UpdateDescriptorSets)(r->device, 2, wr, 0, NULL);
+   F(UpdateDescriptorSets)(r->device, 4, wr, 0, NULL);
    return 1;
 }
 
@@ -4442,19 +4446,23 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    up_draws how;
    int names;
    unsigned i, blended = 0;
+   const vkr_frame *before = r->up_before && !u->reset ? &r->frames[r->up_before - 1] : NULL;
 
+   r->up_before = 0;
    if (!r->up_ready || !upscaler_images(r, f))
       return 0;
+   if (before == f || (before && (before->up_fb == VK_NULL_HANDLE || before->up_w != f->up_w || before->up_h != f->up_h)))
+      before = NULL;
    /* (more than the ring holds: a frame without inputs, shown as it is) */
-   if ((VkDeviceSize)u->num_vertices * sizeof(rdp_upscaler_vertex_t) > RING_BYTES / 2)
+   if ((VkDeviceSize)(u->num_vertices + 3) * sizeof(rdp_upscaler_vertex_t) > RING_BYTES / 2)
       return 0;
-   names = upscaler_names(r, f, u);
+   names = upscaler_names(r, f, before, u);
 
    if (u->num_vertices)
    {
       VkDeviceSize offset;
       rdp_upscaler_vertex_t *dst = (rdp_upscaler_vertex_t*)ring_reserve(r,
-            u->num_vertices * sizeof(rdp_upscaler_vertex_t), sizeof(float), &offset);
+            (u->num_vertices + 3) * sizeof(rdp_upscaler_vertex_t), sizeof(float), &offset);
       /* written once, where the GPU reads them, moved to where the window shows them */
       for (i = 0; i < u->num_vertices; i++)
       {
@@ -4473,6 +4481,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
          dst[i].writer_low = src->writer_low;
          dst[i].writer_high = src->writer_high;
       }
+      rdp_upscaler_ground(&dst[i], f->up_w, f->up_h);
       r->vb_valid = 0;
       end_pass(r);
       F(CmdBindVertexBuffers)(r->cmd, 0, 1, &f->ring, &offset);
@@ -4507,6 +4516,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    pc.origin[0] = u->origin[0];
    pc.origin[1] = u->origin[1];
    pc.farthest = u->farthest;
+   pc.before = !before ? 0.f : u->still ? 2.f : 1.f;
    memset(&how, 0, sizeof(how));
    if (!names)
    {
@@ -4522,8 +4532,17 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
        * for what is behind the pixels of those that write no depth; then
        * each primitive on the pixels it wrote. */
       F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
-            &r->up_set[f - r->frames], 0, NULL);
+            &r->up_set[f - r->frames][0], 0, NULL);
       how.layout = r->up_writer_layout;
+      if (u->num_vertices)
+      {
+         /* (and before them what is under them all) */
+         pc.translucent = DXQ_GROUND;
+         F(CmdBindPipeline)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer[0]);
+         F(CmdPushConstants)(r->cmd, how.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+               0, sizeof(pc), &pc);
+         F(CmdDraw)(r->cmd, 3, 1, u->num_vertices, 0);
+      }
       how.pipes = r->up_solid;
       how.without = RDP_UPSCALER_BLENDED;
       upscaler_draw(r, u, &how, &pc);
@@ -4544,6 +4563,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       how.with = RDP_UPSCALER_BLENDED;
       how.one = 1;
       how.pipes = &r->up_seen;
+      F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
+            &r->up_set[f - r->frames][1], 0, NULL);
       upscaler_draw(r, u, &how, &pc);
       F(CmdEndRenderPass)(r->cmd);
       /* and, where it is the pixel's writer, or is seen over what no draw
@@ -4553,6 +4574,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
       how.one = 0;
       how.pipes = r->up_over;
+      F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
+            &r->up_set[f - r->frames][0], 0, NULL);
       how.tell_blended = 1;
       upscaler_draw(r, u, &how, &pc);
       F(CmdEndRenderPass)(r->cmd);
@@ -4567,6 +4590,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    r->push_writer_sent = 0;
    r->vb_valid = r->ib_valid = 0;
    r->topology = -1;
+   if (names)
+      r->up_before = (unsigned)(f - r->frames) + 1;
    return 1;
 }
 

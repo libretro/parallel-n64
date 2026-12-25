@@ -119,22 +119,24 @@ const uint32_t *dxq_write(spv_module *m, int kind, unsigned samples, unsigned *c
 
 /* ---- the temporal upscaler's motion pass ---- */
 
-enum { MP_INV_RESOLUTION = 0, MP_TRANSLUCENT, MP_ORIGIN, MP_FARTHEST };
+enum { MP_INV_RESOLUTION = 0, MP_TRANSLUCENT, MP_ORIGIN, MP_FARTHEST, MP_BEFORE, MP_COUNT };
 
 static uint32_t declare_motion_push(spv_module *m)
 {
-   uint32_t members[4];
+   uint32_t members[MP_COUNT];
    uint32_t block;
    members[MP_INV_RESOLUTION] = spv_type(m, T_F2);
    members[MP_TRANSLUCENT]    = spv_type(m, T_F1);
    members[MP_ORIGIN]         = spv_type(m, T_F2);
    members[MP_FARTHEST]       = spv_type(m, T_F1);
-   block = spv_struct(m, members, 4);
+   members[MP_BEFORE]         = spv_type(m, T_F1);
+   block = spv_struct(m, members, MP_COUNT);
    spv_decorate(m, block, SPV_DEC_BLOCK);
    spv_member_decorate(m, block, MP_INV_RESOLUTION, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, inv_resolution));
    spv_member_decorate(m, block, MP_TRANSLUCENT, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, translucent));
    spv_member_decorate(m, block, MP_ORIGIN, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, origin));
    spv_member_decorate(m, block, MP_FARTHEST, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, farthest));
+   spv_member_decorate(m, block, MP_BEFORE, SPV_DEC_OFFSET, (uint32_t)offsetof(dxq_motion_push, before));
    return spv_global(m, block, SPV_PUSH_CONSTANT);
 }
 
@@ -203,13 +205,14 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
       spv_v    fc, a0, a1, aw, d0, d1, dw, x, w, farthest;
       spv_var  frag_motion, frag_translucent, motion;
       spv_if_t has_planes, has_w, has_det, near_enough, other;
-      spv_v    in_name, mask, fresh;
-      uint32_t names = 0, behind = 0;
+      spv_v    in_name, mask, fresh, whole;
+      uint32_t names = 0, behind = 0; /* or the mask of the frame before */
 
       in_name.id = 0;
       in_name.t  = T_F1;
       fresh.id   = 0;
       fresh.t    = T_F1;
+      whole      = fresh;
       frag_motion.id = 0;
       for (k = 0; k < 6; k++)
       {
@@ -226,8 +229,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          in_name = spv_input(m, T_F1, 7);
          spv_decorate(m, in_name.id, SPV_DEC_FLAT);
          names = declare_sampler(m, 0, VKR_BIND_TEX0);
-         if (seen)
-            behind = declare_sampler(m, 0, VKR_BIND_TEX1);
+         behind = declare_sampler(m, 0, VKR_BIND_TEX1);
       }
       spv_begin_main(m);
       if (writer)
@@ -252,19 +254,27 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          {
             /* (the pixel's writer, new: all of it is) */
             mask = spv_max(m, blue, spv_mul(m, fresh, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f))));
-            /* most are hidden, or whole */
-            if (spv_if(m, &other, spv_cond(spv_lt(m, mask, spv_f(m, 0.5f / 255.f)))))
+            /* most are hidden, or whole (a frame shown again has its mask) */
+            if (spv_if(m, &other, spv_cond(spv_lt(m, spv_add(m, mask, spv_step(m, spv_f(m, 1.5f),
+                              spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1))), spv_f(m, 0.5f / 255.f)))))
                spv_kill(m);
             spv_endif(m, &other);
          }
          else
          {
-            draws = spv_or(m, is_own, spv_and(m, translucent, over));
+            /* (what is under all of them asks for nobody) */
+            draws = spv_or(m, spv_or(m, is_own, spv_and(m, translucent, over)),
+                  spv_cond(spv_lt(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1), spv_f(m, -0.5f))));
             if (spv_if(m, &other, spv_not(m, draws)))
                spv_kill(m);
             spv_endif(m, &other);
-            /* (1 where the frame before has nothing of it) */
-            mask = fresh;
+            /* (all of it where the frame before has nothing of it) */
+            mask = spv_mul(m, fresh, spv_f(m, 254.f / 255.f));
+            /* 1 where the frame before is asked: it is not new, nothing is mixed
+             * over it, and this is not of those that may be seen through */
+            whole = spv_mul(m, spv_step(m, spv_f(m, 0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1)),
+                  spv_mul(m, spv_sub(m, spv_f(m, 1.f), fresh), spv_mul(m, spv_step(m, blue, spv_f(m, 0.5f / 255.f)),
+                        spv_step(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1), spv_f(m, 0.5f)))));
          }
       }
       else
@@ -323,6 +333,49 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          apart = spv_max(m, spv_x(m, apart, 0), spv_x(m, apart, 1));
          apart = spv_clamp(m, spv_sub(m, spv_mul(m, apart, spv_f(m, 5.f)), spv_f(m, 0.25f)), 0.f, 1.f);
          mask  = spv_mul(m, mask, spv_max(m, apart, fresh));
+         /* (even) */
+         mask  = spv_mul(m, spv_floor(m, spv_add(m, spv_mul(m, mask, spv_f(m, 127.f)), spv_f(m, 0.5f))), spv_f(m, 2.f / 255.f));
+      }
+      else if (writer)
+      {
+         /* What was mixed over the pixel where it was is in its history:
+          * a level more than it was, which is odd, and what is odd was not
+          * in the frame before but in the one before that. */
+         spv_if_t had, inside;
+         spv_var  out = spv_local(m, T_F1);
+         spv_store(m, out, mask);
+         if (spv_if(m, &had, spv_cond(spv_gt(m, whole, spv_f(m, 0.5f)))))
+         {
+            spv_v was  = spv_add(m, spv_xy(m, load_input(m, fc)), spv_load(m, motion));
+            spv_v part = spv_mul(m, was, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_INV_RESOLUTION, T_F2));
+            spv_v u    = spv_x(m, part, 0), v = spv_x(m, part, 1);
+            if (spv_if(m, &inside, spv_and(m,
+                        spv_and(m, spv_cond(spv_ge(m, u, spv_f(m, 0.f))), spv_cond(spv_ge(m, v, spv_f(m, 0.f)))),
+                        spv_and(m, spv_cond(spv_lt(m, u, spv_f(m, 1.f))), spv_cond(spv_lt(m, v, spv_f(m, 1.f)))))))
+            {
+               spv_v had_of = spv_x(m, spv_fetch(m, spv_load_sampler(m, behind, spv_sampled_image(m, 0, 0)),
+                        spv_to_int(m, was)), 0);
+               spv_v level  = spv_floor(m, spv_add(m, spv_mul(m, had_of, spv_f(m, 255.f)), spv_f(m, 0.5f)));
+               spv_v odd    = spv_sub(m, level, spv_mul(m, spv_floor(m, spv_mul(m, level, spv_f(m, 0.5f))), spv_f(m, 2.f)));
+               spv_store(m, out, spv_mul(m, spv_mul(m, spv_add(m, level, spv_f(m, 1.f)), spv_f(m, 1.f / 255.f)),
+                        spv_mul(m, spv_sub(m, spv_f(m, 1.f), odd), spv_step(m, spv_f(m, 0.5f), level))));
+            }
+            spv_endif(m, &inside);
+         }
+         spv_endif(m, &had);
+         mask = spv_load(m, out);
+         spv_store(m, frag_motion, spv_load(m, motion));
+      }
+      if (writer)
+      {
+         spv_if_t again;
+         spv_var  out = spv_local(m, T_F1);
+         spv_store(m, out, mask);
+         if (spv_if(m, &again, spv_cond(spv_gt(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1), spv_f(m, 1.5f)))))
+            spv_store(m, out, spv_x(m, spv_fetch(m, spv_load_sampler(m, behind, spv_sampled_image(m, 0, 0)),
+                        spv_to_int(m, spv_xy(m, load_input(m, fc)))), 0));
+         spv_endif(m, &again);
+         mask = spv_load(m, out);
       }
       else
          spv_store(m, frag_motion, spv_load(m, motion));

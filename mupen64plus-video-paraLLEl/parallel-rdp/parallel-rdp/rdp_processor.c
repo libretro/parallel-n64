@@ -440,8 +440,10 @@ void rdp_processor_enqueue(rdp_processor_t *p, unsigned num_words, const uint32_
 /* The plane of writers the renderer keeps for a colour image */
 static bool upscaler_writers(void *ctx, uint32_t image_addr, rdp_upscaler_writers_t *writers)
 {
-	const rdp_renderer_t *renderer = (const rdp_renderer_t *)ctx;
+	const rdp_processor_t *p = (const rdp_processor_t *)ctx;
+	const rdp_renderer_t *renderer = &p->renderer;
 	writers->buffer = rdp_renderer_upscaled_rdram(renderer);
+	writers->before = p->upscaler_frame.translucent;
 	return writers->buffer && rdp_renderer_writer_plane(renderer, image_addr, &writers->offset, &writers->stride);
 }
 
@@ -453,7 +455,7 @@ static void upscaler_scanout(rdp_processor_t *p)
 	memset(&targets, 0, sizeof(targets));
 	p->scanout_result = rdp_upscaler_view_scanout(p->upscaler, &p->vi, p->device,
 			rdp_renderer_scaling_factor(&p->renderer), p->scanout_options.upscaler.jitter_phase,
-			p->scanout_options.upscaler.reset, upscaler_writers, &p->renderer, &targets, &frame);
+			p->scanout_options.upscaler.reset, upscaler_writers, p, &targets, &frame);
 	if (frame == RDP_UPSCALER_FRAME_NONE)
 		clear_upscaler_frame(p);
 	else if (frame == RDP_UPSCALER_FRAME_REPEAT)

@@ -282,13 +282,14 @@ static void vk_set_image(void *h, const struct retro_vulkan_image *image, uint32
     vk_img_nsems = n > 16 ? 16 : n;
     if (vk_img_nsems) memcpy(vk_img_sems, sems, vk_img_nsems * sizeof *sems);
 }
-/* LRHOST_SYNC_SLOTS="n[,first]": as a frontend with n swapchain images that
+/* LRHOST_SYNC_SLOTS="n[,first[,read]]": as a frontend with n swapchain images that
  * waits for nothing between frames. The sync index goes round n slots, from
  * @first; wait_sync_index returns at once, and no frame is read back (each
  * counts as a duplicate), so nothing here waits for the GPU. What the core
  * destroys while the frame before may still be running, the validation
- * layer then reports. For a core that submits its own commands. */
-static unsigned vk_slots, vk_slot;
+ * layer then reports. For a core that submits its own commands. With
+ * @read not 0 only the index goes round: it waits and reads as ever. */
+static unsigned vk_slots, vk_slot, vk_slots_read;
 static unsigned vk_resets;
 static VkPhysicalDevice vk_gpu;
 static PFN_vkGetInstanceProcAddr vk_dev_gipa;
@@ -296,7 +297,7 @@ static void vk_slots_init(void)
 {
     unsigned n = 0, first = 0;
     const char *e = getenv("LRHOST_SYNC_SLOTS");
-    if (e && sscanf(e, "%u,%u", &n, &first) >= 1 && n >= 2 && n <= 8)
+    if (e && sscanf(e, "%u,%u,%u", &n, &first, &vk_slots_read) >= 1 && n >= 2 && n <= 8)
     {
         vk_slots = n;
         vk_slot = first % n;
@@ -312,7 +313,7 @@ static void vk_set_command_buffers(void *h, uint32_t n, const VkCommandBuffer *c
 static void vk_wait_sync_index(void *h)
 {
     (void)h;
-    if (vk_slots) return;
+    if (vk_slots && !vk_slots_read) return;
     pthread_mutex_lock(&vk_queue_lock);
     p_vkQueueWaitIdle(vk_ctx.queue);
     pthread_mutex_unlock(&vk_queue_lock);
@@ -519,8 +520,9 @@ static const uint32_t *vk_read_frame(unsigned w, unsigned h)
     /* (a core that has handed nothing over yet) */
     if (image == VK_NULL_HANDLE) return NULL;
     if (vk_slots)
-    {
         vk_slot = (vk_slot + 1) % vk_slots;
+    if (vk_slots && !vk_slots_read)
+    {
         vk_core_ncmds = 0; vk_img_nsems = 0; vk_signal_sem = VK_NULL_HANDLE;
         return NULL;
     }

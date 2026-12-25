@@ -182,9 +182,11 @@ static void set_texture_fenced(void *h, ID3D12Resource *t, DXGI_FORMAT format, I
 }
 
 /* one sync index: the host reads the frame back inside video_refresh, so
- * it is done with the texture by the time the core asks */
-static unsigned get_sync_index(void *h) { (void)h; return 0; }
-static unsigned get_sync_index_mask(void *h) { (void)h; return 1; }
+ * it is done with the texture by the time the core asks. LRHOST_SYNC_SLOTS=n:
+ * the index goes round n of them, as a frontend's does */
+static unsigned sync_slots = 1;
+static unsigned get_sync_index(void *h) { (void)h; return (unsigned)run_frame % sync_slots; }
+static unsigned get_sync_index_mask(void *h) { (void)h; return (1u << sync_slots) - 1; }
 static void wait_sync_index(void *h) { (void)h; }
 
 static void log_cb(enum retro_log_level lvl, const char *fmt, ...)
@@ -685,6 +687,10 @@ int main(int argc, char **argv)
    iface.D3DCompile = NULL;
    iface.required_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
    iface.set_texture = set_texture;
+   if (getenv("LRHOST_SYNC_SLOTS"))
+      sync_slots = (unsigned)atoi(getenv("LRHOST_SYNC_SLOTS"));
+   if (sync_slots < 1 || sync_slots > 8)
+      sync_slots = 1;
    iface.get_sync_index = get_sync_index;
    iface.get_sync_index_mask = get_sync_index_mask;
    iface.wait_sync_index = wait_sync_index;

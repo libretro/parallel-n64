@@ -31,7 +31,7 @@ typedef struct dxq_motion_push
 {
    float inv_resolution[2];
    float translucent;
-   float unused;
+   float before;
    float origin[2];
    float farthest;
 } dxq_motion_push;
@@ -46,8 +46,13 @@ typedef struct dxq_motion_push
  * half), and the WRITER pair draws each primitive where it is the pixel's
  * writer, or, told that it may be seen through, where it is a good part of
  * what is seen and nobody is. The
- * translucency is then 1 for one that shows what was not in the frame
- * before (DXQ_FRESH in the name's high half). DXQ_MOTION_SEEN_FS, after
+ * translucency is then whole for one that shows what was not in the frame
+ * before (DXQ_FRESH in the name's high half); and where nothing is mixed
+ * now, what it was in the frame before where the pixel was, VKR_BIND_TEX1,
+ * told that there is one (before): what was mixed over it then is in its
+ * history. All of it is in even levels, but that last, which goes no
+ * further (parallel-RDP's upscaler_writer.frag). A frame shown again
+ * (before 2) keeps the mask it had, TEX1 to both. DXQ_MOTION_SEEN_FS, after
  * the WRITER's vertex shader, is the rest of it: that alone (location 0),
  * of a primitive that may be seen through, by how much of the pixel is
  * mixed, which was kept with the names, and by how far apart it and what
@@ -64,6 +69,13 @@ enum
 #define DXQ_CUT_OUT 0x10000u
 #define DXQ_FRESH   256.f
 const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count);
+
+/* The WRITER pair's translucency for what is under all of the primitives,
+ * drawn before them over the whole image (rdp_upscaler_ground): whoever
+ * wrote the pixels. Those nothing else is drawn on, of what cleared the
+ * screen or a flat rectangle, have its motion, and their mask is what it
+ * leaves them of the frame before's. */
+#define DXQ_GROUND  -1.f
 
 #ifdef __cplusplus
 }

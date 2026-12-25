@@ -80,6 +80,9 @@ typedef struct rdp_upscaler_writers
 	const granite_buffer_t *buffer;
 	uint32_t offset;
 	uint32_t stride;
+	/* the mask of the frame before, as the pass left it: what was mixed over
+	 * a pixel there is in its history. NULL without one. */
+	const granite_image_t *before;
 } rdp_upscaler_writers_t;
 
 /* The same, and then each primitive drawn again on the pixels @writers

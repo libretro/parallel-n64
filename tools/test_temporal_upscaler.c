@@ -1893,6 +1893,9 @@ static void test_crowd(void)
             && near(g.vertices[i].motion_y, -3.0 * SCALE, 0.01), "a spark was itself, not its like");
    }
    CHECK(seen >= 27, "the sparks are in the pass");
+   CHECK(!g.still, "a frame drawn is no frame shown again");
+   scanout(u, FB, &g);
+   CHECK(g.still, "and the next is, with nothing drawn since");
    rdp_upscaler_free(u);
 }
 

@@ -483,6 +483,13 @@ static int32_t upscaler_offset(int32_t value, double delta)
    return (int32_t)((uint32_t)value + (uint32_t)d);
 }
 
+void rdp_upscaler_ground(rdp_upscaler_vertex_t *v, unsigned width, unsigned height)
+{
+   memset(v, 0, 3 * sizeof(*v));
+   v[1].x = 2.0f * (float)width;
+   v[2].y = 2.0f * (float)height;
+}
+
 rdp_upscaler_t *rdp_upscaler_new(void)
 {
    rdp_upscaler_t *u = (rdp_upscaler_t*)calloc(1, sizeof(*u));
@@ -2868,6 +2875,7 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       out->jitter_x = rec->jitter_x;
       out->jitter_y = rec->jitter_y;
       upscaler_build(u, rec, fb, scale, still, outlines_of, ctx, out);
+      out->still    = still;
       if (!still)
       {
          upscaler_keep(u, rec);

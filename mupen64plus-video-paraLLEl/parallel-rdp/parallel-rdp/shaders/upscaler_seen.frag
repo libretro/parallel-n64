@@ -21,6 +21,9 @@ layout(location = 0) out float FragSeen;
 
 layout(push_constant, std430) uniform Registers
 {
+	/* 2: a frame shown again, whose mask is kept: uBehind is that instead
+	 * (upscaler_writer.frag) */
+	layout(offset = 12) float before;
 	layout(offset = 16) vec2 origin;
 	layout(offset = 24) float farthest;
 	layout(offset = 32) ivec2 image;
@@ -40,6 +43,11 @@ layout(set = 0, binding = 1) uniform texture2D uBehind;
 void main()
 {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	if (registers.before > 1.5)
+	{
+		FragSeen = texelFetch(uBehind, pixel, 0).x;
+		return;
+	}
 	ivec2 at = pixel + registers.image;
 	uint word = writers.data[registers.writer_offset + uint(at.y) * registers.writer_stride + uint(at.x)];
 	uint mine = (uint(vWriter.x) | (uint(vWriter.y) << 16u)) & 0xffffffu;
@@ -56,5 +64,6 @@ void main()
 		vec2 apart = abs(upscaler_motion() - texelFetch(uBehind, pixel, 0).xy);
 		seen *= clamp(max(apart.x, apart.y) * 5.0 - 0.25, 0.0, 1.0);
 	}
-	FragSeen = seen;
+	/* (even: upscaler_writer.frag) */
+	FragSeen = float(uint(seen * 127.0 + 0.5) * 2u) / 255.0;
 }

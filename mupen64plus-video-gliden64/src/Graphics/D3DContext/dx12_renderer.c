@@ -71,6 +71,9 @@
 #define D12_FMT_MOTION     VKR_FMT_COUNT
 /* what a frame brings such an upscaler */
 enum { D12_UP_MOTION = 0, D12_UP_MASK, D12_UP_DEPTH, D12_UP_COUNT };
+/* read by any shader, ours or a frontend's */
+#define D12_STATE_READ     ((uint32_t)(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE \
+         | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
 #define D12_MAX_ALLOCATORS 8
 #define D12_MAX_SUBMITS    64
 #define D12_MAX_GARBAGE    4096
@@ -420,6 +423,7 @@ struct vkr_renderer
    /* frames */
    d12_tex   frames[D12_MAX_FRAMES];
    d12_tex   upscaler_tex[D12_MAX_FRAMES][D12_UP_COUNT];
+   unsigned  upscaler_before; /* the frame whose mask is of the frame before the next, plus 1 */
    unsigned  n_frames;
    d12_tex  *f;
    int       window_wait;    /* a frame was handed over: wait for the next index */
@@ -3726,7 +3730,9 @@ static d12_tex *upscaler_names(vkr_renderer *r, const vkr_upscaler_frame *u)
 
 /* Draws what the frame's triangles were to the frame's motion vectors,
  * translucency mask and depth, each image cleared and left in the state
- * it was drawn in, which is the state the frontend is told. False when there is nothing to hand over. */
+ * it was drawn in, but the mask in that it is read in: the next frame's
+ * pass reads it too, while the frontend may still have to. That is the state
+ * the frontend is told. False when there is nothing to hand over. */
 static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *u)
 {
    static const float none[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -3739,22 +3745,31 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    d12_motion_draws how;
    d12_tex *names;
    const unsigned w = r->f->w, h = r->f->h;
+   const d12_tex *before = r->upscaler_before && !u->reset ? r->upscaler_tex[r->upscaler_before - 1] : NULL;
    unsigned i;
 
+   r->upscaler_before = 0;
    if (!r->upscaler_ready || !upscaler_images(r, t, w, h))
       return 0;
-   /* the block the shaders read, as the opaque draws have it and as the
-    * translucent ones do: written once a frame */
-   push = (dxq_motion_push*)cb_reserve(r, 2 * D12_PUSH_BYTES, &push_at);
+   if (before)
+   {
+      before = before == t ? NULL : &before[D12_UP_MASK];
+      if (before && (!before->res || before->w != w || before->h != h || before->state != D12_STATE_READ))
+         before = NULL;
+   }
+   /* the block the shaders read, as the opaque draws have it, as the
+    * translucent ones do and as what is under them does: written once a
+    * frame */
+   push = (dxq_motion_push*)cb_reserve(r, 3 * D12_PUSH_BYTES, &push_at);
    if (!push)
       return 0;
-   for (i = 0; i < 2; i++)
+   for (i = 0; i < 3; i++)
    {
       dxq_motion_push *p = (dxq_motion_push*)((uint8_t*)push + i * D12_PUSH_BYTES);
       p->inv_resolution[0] = 1.f / (float)w;
       p->inv_resolution[1] = 1.f / (float)h;
-      p->translucent = (float)i;
-      p->unused = 0.f;
+      p->translucent = i == 2 ? DXQ_GROUND : (float)i;
+      p->before = !before ? 0.f : u->still ? 2.f : 1.f;
       p->origin[0] = u->origin[0];
       p->origin[1] = u->origin[1];
       p->farthest = u->farthest;
@@ -3764,7 +3779,7 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    if (u->num_vertices)
    {
       rdp_upscaler_vertex_t *dst = (rdp_upscaler_vertex_t*)geo_reserve(r,
-            u->num_vertices * sizeof(rdp_upscaler_vertex_t), sizeof(float), &vertices_at);
+            (u->num_vertices + 3) * sizeof(rdp_upscaler_vertex_t), sizeof(float), &vertices_at);
       if (!dst)
          return 0;
       /* written once, where the GPU reads them, moved to where the window shows them */
@@ -3785,6 +3800,7 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          dst[i].writer_low = src->writer_low;
          dst[i].writer_high = src->writer_high;
       }
+      rdp_upscaler_ground(&dst[i], w, h);
    }
 
    names = upscaler_names(r, u);
@@ -3834,6 +3850,13 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
           * it wrote. */
          unsigned blended = 0;
          set_unit(r, 0, names->slot, r->point_clamp);
+         /* (without a frame before what is bound is not read) */
+         set_unit(r, 1, before ? before->slot : names->slot, r->point_clamp);
+         /* (and before them what is under them all) */
+         ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[D12_MOTION_WRITER][0]);
+         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(r->list, D12_ROOT_PUSH,
+               r->cb.va + push_at + 2 * D12_PUSH_BYTES);
+         ID3D12GraphicsCommandList_DrawInstanced(r->list, 3, 1, u->num_vertices, 0);
          how.kind = D12_MOTION_SOLID;
          how.without = RDP_UPSCALER_BLENDED;
          upscaler_draw(r, u, &how);
@@ -3848,19 +3871,24 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
              * no draw wrote, its motion */
             want_state(r, &t[D12_UP_MOTION], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 1, &targets[1], FALSE, NULL);
-            set_unit(r, 1, t[D12_UP_MOTION].slot, r->point_clamp);
+            if (!before || !u->still)
+               set_unit(r, 1, t[D12_UP_MOTION].slot, r->point_clamp);
             how.without = 0;
             how.with = RDP_UPSCALER_BLENDED;
             how.kind = D12_MOTION_SEEN;
             upscaler_draw(r, u, &how);
             want_state(r, &t[D12_UP_MOTION], D3D12_RESOURCE_STATE_RENDER_TARGET);
             ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 2, targets, FALSE, &depth);
+            set_unit(r, 1, before ? before->slot : names->slot, r->point_clamp);
             how.kind = D12_MOTION_OVER;
             how.tell_blended = 1;
             upscaler_draw(r, u, &how);
          }
       }
    }
+   want_state(r, &t[D12_UP_MASK], D12_STATE_READ);
+   if (names)
+      r->upscaler_before = (unsigned)(r->f - r->frames) + 1;
    r->geo.hold = D12_NO_HOLD;
    /* the list's state is the pass's now */
    forget_bindings(r);

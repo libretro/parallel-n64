@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
 /* The motion vector pass again, for the pixels each primitive wrote:
  * a primitive covers pixels it did not write (texels its alpha cut out,
  * pixels that failed a test), and those keep the motion and depth of
@@ -20,13 +21,22 @@ layout(location = 6) flat in vec3 vPlaneDW;
  * 256 more for one that shows what was not in the frame before */
 layout(location = 7) flat in vec2 vWriter;
 layout(location = 0) out vec2 FragMotion;
-/* 1 where the frame before has nothing of what is seen: an upscaler goes by
- * this frame there (upscaler_seen.frag has the rest of its mask) */
+/* The mask, but what upscaler_seen.frag has of it, in even levels up to
+ * 254: whole where the frame before has nothing of what is seen, and an
+ * upscaler goes by this frame. Where the pixel was, the frame before may have
+ * had something mixed over it that is gone now, smoke or a flame, or a
+ * letter's shadow: that went into the history too, and what the mask was
+ * there it is here, for this one frame: one level more, which makes it odd,
+ * says that it is from there and goes no further. */
 layout(location = 1) out float FragTranslucent;
 
 layout(push_constant, std430) uniform Registers
 {
-	layout(offset = 8) float translucent;
+	vec2 inv_resolution;
+	float translucent;
+	/* 1: uBefore is the mask of the frame before; 2: and that is this one,
+	 * shown again, whose mask it keeps */
+	float before;
 	/* the pixel the planes are from: the centre, jittered */
 	layout(offset = 16) vec2 origin;
 	/* farther than this, in pixels, nothing is the same thing */
@@ -48,6 +58,8 @@ layout(set = 0, binding = 0, std430) readonly buffer Writers
 	uint data[];
 } writers;
 
+layout(set = 0, binding = 1) uniform texture2D uBefore;
+
 #include "upscaler_motion.h"
 
 void main()
@@ -62,8 +74,28 @@ void main()
 		if (mine != writer && (writer != 0u || (word >> 24u) < 128u))
 			discard;
 	}
-	else if (mine != writer)
+	/* less than 0: what is under all of them, drawn before them and
+	 * whoever wrote the pixel. Those nothing else is drawn on, of a flat
+	 * rectangle, have its motion, none, and its mask. */
+	else if (registers.translucent > -0.5 && mine != writer)
 		discard;
-	FragMotion = upscaler_motion();
-	FragTranslucent = vWriter.y >= 256.0 ? 1.0 : 0.0;
+	vec2 motion = upscaler_motion();
+	float mask = 0.0;
+	if (registers.before > 1.5)
+		mask = texelFetch(uBefore, ivec2(gl_FragCoord.xy), 0).x * 255.0;
+	else if (vWriter.y >= 256.0)
+		mask = 254.0;
+	else if (registers.before > 0.5 && registers.translucent < 0.5 && (word >> 24u) == 0u)
+	{
+		vec2 was = gl_FragCoord.xy + motion;
+		vec2 part = was * registers.inv_resolution;
+		if (part.x >= 0.0 && part.y >= 0.0 && part.x < 1.0 && part.y < 1.0)
+		{
+			uint level = uint(texelFetch(uBefore, ivec2(was), 0).x * 255.0 + 0.5);
+			if (level != 0u && (level & 1u) == 0u)
+				mask = float(level + 1u);
+		}
+	}
+	FragMotion = motion;
+	FragTranslucent = mask / 255.0;
 }

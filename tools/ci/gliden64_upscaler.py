@@ -60,6 +60,9 @@ with its inputs. Before, the window was made again for the size it had,
 every program deleted and the pipeline worker waited for mid-game, and the
 frame of the change was not shown.
 
+Where the veil has slid off, the mask must be what it was under it for one
+frame, and a frame shown again must have the mask it had.
+
 A request no whole factor of the N64's frame fits (900 to 1100 wide: 640
 is too small, 1280 too large) must leave the frames as they are without
 one, and without inputs.
@@ -231,6 +234,38 @@ def veiled(dump, alpha, slides):
     return None
 
 
+def uncovered(dump):
+    """what the veil has slid off has, for one frame, the mask it had under
+    it: a level more, which is odd and goes no further; and a frame shown
+    again has its mask"""
+    kept = again = 0
+    before = colour = None
+    for n in range(FIRST - 1, LAST + 1):
+        w, h, px = frame(dump, n)
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        with open("%s/%04d.mv.raw" % (dump, n), "rb") as f:
+            moved = struct.unpack("<%de" % (w * h * 2), f.read())
+        if before and px == colour:
+            again += 1
+            if mask != before:
+                return "frame %d: shown again with another mask" % n
+        elif before:
+            for at in range(w * h):
+                x = int(at % w + 0.5 + moved[2 * at])
+                y = int(at // w + 0.5 + moved[2 * at + 1])
+                was = before[y * w + x] if 0 <= x < w and 0 <= y < h else 0
+                was = was if was % 2 == 0 else 0
+                if mask[at] % 2:
+                    kept += 1
+                    if mask[at] != was + 1:
+                        return "frame %d: the mask is %d at %d, %d, where it was %d" % (n, mask[at], at % w, at // w, was)
+                elif was and not mask[at]:
+                    return "frame %d: no mask at %d, %d, where it was %d" % (n, at % w, at // w, was)
+        before, colour = mask, px
+    return None if kept else "nothing was uncovered"
+
+
 def switched(dump, without):
     """the rectangle is in every frame handed over; those drawn with no
     upscaler are the ones of the run that had none; and both kinds are there"""
@@ -335,6 +370,12 @@ def main():
                     failures += report("%s: under a %s veil of %d" % (mode, "sliding" if slides else "still", alpha),
                                        veiled(dump, alpha, slides))
 
+            veil = os.path.join(tmp, "uncovered.z64")
+            cartridge(veil, False, veil=0x40, slides=True)
+            ENV["LRHOST_SYNC_SLOTS"] = "3,0,1"
+            failures += report("%s: what a veil slid off" % mode, uncovered(run(host, core, veil, tmp, "640,480", fb)[0]))
+            del ENV["LRHOST_SYNC_SLOTS"]
+
         if a.d3d12:
             pass
         elif have_validation():
@@ -343,7 +384,10 @@ def main():
             cartridge(veil, False, veil=0x40, slides=True)
             for rom, what, fb, options in ((moving, "", False, []), (moving, "", True, []),
                                            (moving, ", multisampling", True, multisampled), (veil, ", veiled", True, [])):
+                # (a frontend's index goes round: the frame before is there to be read)
+                ENV["LRHOST_SYNC_SLOTS"] = "3,0,1"
                 dump, log, found = run(host, core, rom, tmp, "640,480", fb, validate=True, options=options)
+                del ENV["LRHOST_SYNC_SLOTS"]
                 frames = upscaler_check.read_log(log)
                 error = "".join(" %s:%d" % kv for kv in sorted(found.items())).strip() or None
                 if not error and not frames.get(LAST):

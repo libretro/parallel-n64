@@ -673,6 +673,7 @@ bool gliden64_upscaler_frame(vkr_upscaler_frame *frame)
    frame->origin[1]    = ((float)(fb.height * scale) * 0.5f + geometry.jitter_y) * up_shown.map[1] + up_shown.map[3];
    frame->farthest     = geometry.farthest;
    frame->reset        = geometry.reset;
+   frame->still        = geometry.still;
    /* (its pixels are the window's: nothing scaled or moved) */
    if (     up_shown.map[0] == 1.0f && up_shown.map[1] == 1.0f
          && up_shown.map[2] == 0.0f && up_shown.map[3] == 0.0f)

@@ -454,10 +454,10 @@ int main(int argc, char **argv)
    compute_module();
 
    /* and the motion pass for a frontend's temporal upscaler */
-   for (k = DXQ_MOTION_VS; k <= DXQ_MOTION_WRITER_FS; k++)
+   for (k = DXQ_MOTION_VS; k <= DXQ_MOTION_SEEN_FS; k++)
    {
       words = dxq_write_motion(&module_, k, &count);
-      check(words, count, k == DXQ_MOTION_FS || k == DXQ_MOTION_WRITER_FS ? "motion fragment shader" : "motion vertex shader");
+      check(words, count, k == DXQ_MOTION_FS || k >= DXQ_MOTION_WRITER_FS ? "motion fragment shader" : "motion vertex shader");
    }
 
    spv_free(&module_);
