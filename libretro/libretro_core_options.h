@@ -1150,8 +1150,13 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "video",
         {
             {"auto", "Automatic"},
+#ifndef HAVE_VKR_ALONE
             {"opengl", "OpenGL"},
+#endif
             {"vulkan", "Vulkan"},
+#ifdef HAVE_VKR_METAL
+            {"metal", "Metal"},
+#endif
             {NULL, NULL},
         },
         "auto"
@@ -1160,12 +1165,17 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         CORE_NAME "-glide64-API",
         "Glide64: Graphics API (Restart)",
         NULL,
-        "Vulkan draws Glide64 through GLideN64's Vulkan renderer. Automatic follows the frontend's video driver.",
+        "Vulkan (or Metal) draws Glide64 through GLideN64's renderer. Automatic follows the frontend's video driver.",
         NULL,
         "video",
         {
+#ifndef HAVE_VKR_ALONE
             {"opengl", "OpenGL"},
+#endif
             {"vulkan", "Vulkan"},
+#ifdef HAVE_VKR_METAL
+            {"metal", "Metal"},
+#endif
             {"auto", "Automatic"},
             {NULL, NULL},
         },
@@ -1175,12 +1185,17 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         CORE_NAME "-rice-API",
         "Rice: Graphics API (Restart)",
         NULL,
-        "Vulkan draws Rice through GLideN64's Vulkan renderer. Automatic follows the frontend's video driver.",
+        "Vulkan (or Metal) draws Rice through GLideN64's renderer. Automatic follows the frontend's video driver.",
         NULL,
         "video",
         {
+#ifndef HAVE_VKR_ALONE
             {"opengl", "OpenGL"},
+#endif
             {"vulkan", "Vulkan"},
+#ifdef HAVE_VKR_METAL
+            {"metal", "Metal"},
+#endif
             {"auto", "Automatic"},
             {NULL, NULL},
         },
@@ -1190,12 +1205,17 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         CORE_NAME "-gln64-API",
         "glN64: Graphics API (Restart)",
         NULL,
-        "Vulkan draws glN64 through GLideN64's Vulkan renderer. Automatic follows the frontend's video driver.",
+        "Vulkan (or Metal) draws glN64 through GLideN64's renderer. Automatic follows the frontend's video driver.",
         NULL,
         "video",
         {
+#ifndef HAVE_VKR_ALONE
             {"opengl", "OpenGL"},
+#endif
             {"vulkan", "Vulkan"},
+#ifdef HAVE_VKR_METAL
+            {"metal", "Metal"},
+#endif
             {"auto", "Automatic"},
             {NULL, NULL},
         },

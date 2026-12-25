@@ -150,6 +150,14 @@ static bool vkr_on_d3d9 = false;
 static bool vkr_on_deko3d = false;
 #endif
 
+#if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_METAL)
+/* or on its Metal device and queue, and whether it is */
+#include <libretro_metal.h>
+static bool vkr_on_metal = false;
+/* the option names Metal: asked for whatever the frontend's driver is */
+static bool vkr_metal_asked = false;
+#endif
+
 #if defined(HAVE_PARALLEL)
 #include "../mupen64plus-video-paraLLEl/parallel.h"
 
@@ -1880,6 +1888,20 @@ static void context_reset(void)
       return;
    }
 #endif
+#ifdef HAVE_VKR_METAL
+   if (vkr_on_metal && (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan))
+   {
+      const struct retro_hw_render_interface_metal *metal = NULL;
+      if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &metal) && metal
+            && metal->interface_type == RETRO_HW_RENDER_INTERFACE_METAL
+            && metal->interface_version >= RETRO_HW_RENDER_INTERFACE_METAL_VERSION)
+         gliden64_metal_set_interface(metal);
+      if (gliden64_on_vulkan)
+         gliden64_upscaler_set_interface(NULL);
+      reinit_gfx_plugin();
+      return;
+   }
+#endif
 #ifdef HAVE_VKR_D3D
    if (vkr_on_d3d11 && (gliden64_on_vulkan || glide64_on_vulkan || rice_on_vulkan || gln64_on_vulkan))
    {
@@ -2030,6 +2052,7 @@ static void context_destroy(void)
       gliden64_d3d12_set_interface(NULL);
       gliden64_d3d9_set_interface(NULL);
       gliden64_deko3d_set_interface(NULL);
+      gliden64_metal_set_interface(NULL);
    }
 #endif
 }
@@ -2056,9 +2079,24 @@ static unsigned frontend_video_context(void)
 #elif defined(HAVE_DEKO3D)
 /* (or deko3d) */
 #define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_DEKO3D)
+#elif defined(HAVE_VKR_METAL)
+/* (or Metal) */
+#define VKR_D3D_PREFERRED(preferred) ((preferred) == RETRO_HW_CONTEXT_METAL)
 #else
 #define VKR_D3D_PREFERRED(preferred) 0
 #endif
+
+/* whether a plugin's API option has Metal in it */
+static bool api_is_metal(const char *value)
+{
+#ifdef HAVE_VKR_METAL
+   vkr_metal_asked = value && !strcmp(value, "metal");
+   return vkr_metal_asked;
+#else
+   (void)value;
+   return false;
+#endif
+}
 
 /* GLideN64 on Vulkan: the frontend's own preference unless the option says. */
 static bool gliden64_wants_vulkan(void)
@@ -2071,7 +2109,7 @@ static bool gliden64_wants_vulkan(void)
    environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
    if (var.value && !strcmp(var.value, "opengl"))
       return false;
-   if (var.value && !strcmp(var.value, "vulkan"))
+   if (api_is_metal(var.value) || (var.value && !strcmp(var.value, "vulkan")))
       return true;
    preferred = frontend_video_context();
    return preferred == RETRO_HW_CONTEXT_VULKAN || VKR_D3D_PREFERRED(preferred);
@@ -2091,7 +2129,7 @@ static bool glide64_wants_vulkan(void)
       return false;
    if (!var.value)
       var.value = "auto";
-   if (!strcmp(var.value, "vulkan"))
+   if (api_is_metal(var.value) || !strcmp(var.value, "vulkan"))
       return true;
    preferred = frontend_video_context();
    return preferred == RETRO_HW_CONTEXT_VULKAN || VKR_D3D_PREFERRED(preferred);
@@ -2110,7 +2148,7 @@ static bool plugin_wants_vulkan(const char *key)
    environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
    if (var.value && !strcmp(var.value, "opengl"))
       return false;
-   if (var.value && !strcmp(var.value, "vulkan"))
+   if (api_is_metal(var.value) || (var.value && !strcmp(var.value, "vulkan")))
       return true;
    preferred = frontend_video_context();
    return preferred == RETRO_HW_CONTEXT_VULKAN || VKR_D3D_PREFERRED(preferred);
@@ -2216,6 +2254,23 @@ static bool retro_init_vkr_deko3d(void)
 }
 #endif
 
+#ifdef HAVE_VKR_METAL
+/* And on Metal, where the frontend's driver is that or the option asks for
+ * it. (Rows come from the top: bottom_left_origin is not looked at there.) */
+static bool retro_init_vkr_metal(void)
+{
+   gliden64_metal_set_interface(NULL);
+   if (!vkr_metal_asked && frontend_video_context() != RETRO_HW_CONTEXT_METAL)
+      return false;
+   hw_render.context_type    = RETRO_HW_CONTEXT_METAL;
+   hw_render.version_major   = 1;
+   hw_render.version_minor   = 1;
+   hw_render.context_reset   = context_reset;
+   hw_render.context_destroy = context_destroy;
+   return environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render);
+}
+#endif
+
 #ifdef HAVE_DEKO3D_ALONE
 static bool retro_init_gliden64_vulkan(void)
 {
@@ -2224,14 +2279,19 @@ static bool retro_init_gliden64_vulkan(void)
 }
 #else
 /* The context GLideN64's renderer draws with, which Glide64, Rice and glN64
- * share: Vulkan, or D3D9, D3D11, D3D12 or deko3d where the frontend's driver
- * is that */
+ * share: Vulkan, or D3D9, D3D11, D3D12, deko3d or Metal where the frontend's
+ * driver is that */
 static bool retro_init_gliden64_vulkan(void)
 {
    struct retro_hw_render_context_negotiation_interface support;
 #ifdef HAVE_DEKO3D
    vkr_on_deko3d = retro_init_vkr_deko3d();
    if (vkr_on_deko3d)
+      return true;
+#endif
+#ifdef HAVE_VKR_METAL
+   vkr_on_metal = retro_init_vkr_metal();
+   if (vkr_on_metal)
       return true;
 #endif
 #ifdef HAVE_VKR_D3D
@@ -4446,6 +4506,15 @@ bool retro_load_game(const struct retro_game_info *game)
             gliden64_vulkan_enable(1);
          }
 #endif
+#ifdef HAVE_VKR_METAL
+         /* and so on one whose driver is Metal */
+         else if (gfx_plugin == GFX_PARALLEL && (vkr_on_metal = retro_init_vkr_metal()))
+         {
+            parallel_replaced  = true;
+            gliden64_on_vulkan = true;
+            gliden64_vulkan_enable(1);
+         }
+#endif
 #ifdef HAVE_GLIDE64
          /* a frontend refusing OpenGL (its driver Vulkan): Glide64 on Vulkan */
          else if (gfx_plugin == GFX_GLIDE64 && !glide64_tried_vulkan && retro_init_gliden64_vulkan())
@@ -4476,7 +4545,7 @@ bool retro_load_game(const struct retro_game_info *game)
             /* The frontend gave no context: running on would call into a
              * frontend callback nobody filled in. */
             struct retro_message msg;
-            msg.msg    = "parallel-n64: the video driver gave this renderer no context (OpenGL, Vulkan, Direct3D 9, 11 or 12).";
+            msg.msg    = "parallel-n64: the video driver gave this renderer no context (OpenGL, Vulkan, Metal, Direct3D 9, 11 or 12).";
             msg.frames = 360;
             environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
             if (log_cb)

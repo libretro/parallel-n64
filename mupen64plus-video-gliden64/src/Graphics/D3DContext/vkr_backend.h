@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-enum { VKR_BACKEND_VULKAN = 0, VKR_BACKEND_D3D11 = 1, VKR_BACKEND_D3D12 = 2, VKR_BACKEND_D3D9 = 3, VKR_BACKEND_DEKO3D = 4 };
+enum { VKR_BACKEND_VULKAN = 0, VKR_BACKEND_D3D11 = 1, VKR_BACKEND_D3D12 = 2, VKR_BACKEND_D3D9 = 3, VKR_BACKEND_DEKO3D = 4, VKR_BACKEND_METAL = 5 };
 
 struct retro_hw_render_interface_d3d11;
 struct retro_hw_render_interface_d3d12;

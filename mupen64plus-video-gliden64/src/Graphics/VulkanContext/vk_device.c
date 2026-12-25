@@ -11,12 +11,16 @@
 #ifdef HAVE_DEKO3D
 #include "../Deko3dContext/dk_renderer.h"
 #endif
+#ifdef HAVE_VKR_METAL
+#include "../MetalContext/mtl_renderer.h"
+#endif
 
 static const struct retro_hw_render_interface_vulkan *g_interface;
 static const struct retro_hw_render_interface_d3d11 *g_d3d11;
 static const struct retro_hw_render_interface_d3d12 *g_d3d12;
 static const struct retro_hw_render_interface_d3d9 *g_d3d9;
 static const struct retro_hw_render_interface_deko3d *g_deko3d;
+static const struct retro_hw_render_interface_metal *g_metal;
 static int g_enabled;
 static int g_interlock;
 static int g_dynamic_blend;
@@ -59,6 +63,8 @@ void gliden64_deko3d_set_interface(const struct retro_hw_render_interface_deko3d
 int gliden64_deko3d_have_library(void) { return dkr_have_library(); }
 #endif
 
+void gliden64_metal_set_interface(const struct retro_hw_render_interface_metal *metal) { g_metal = metal; }
+
 vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void *cache, size_t cache_size)
 {
 #ifdef HAVE_VKR_D3D
@@ -70,6 +76,10 @@ vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void 
    if (g_d3d12)
       return vkr_create_d3d12(g_d3d12, cfg, cache, cache_size);
 #endif
+#endif
+#ifdef HAVE_VKR_METAL
+   if (g_metal)
+      return vkr_create_metal(g_metal, cfg, cache, cache_size);
 #endif
 #ifdef HAVE_DEKO3D
 #ifdef HAVE_DEKO3D_VULKAN
@@ -84,7 +94,8 @@ vkr_renderer *gliden64_renderer_create(const vkr_shader_config *cfg, const void 
 
 int gliden64_renderer_has_device(void)
 {
-   return g_interface != NULL || g_d3d11 != NULL || g_d3d12 != NULL || g_d3d9 != NULL || g_deko3d != NULL;
+   return g_interface != NULL || g_d3d11 != NULL || g_d3d12 != NULL || g_d3d9 != NULL || g_deko3d != NULL
+      || g_metal != NULL;
 }
 
 void gliden64_renderer_end_turn(void)

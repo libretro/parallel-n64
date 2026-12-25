@@ -200,6 +200,11 @@ else ifneq (,$(findstring unix,$(platform)))
       INCFLAGS_PLATFORM += -Itools/deko3d
       LDFLAGS += -Wl,-z,undefs
    endif
+   # And so is Metal (tools/lrhost_metal.c)
+   ifeq ($(HAVE_VKR_METAL),1)
+      METAL_HEADERS ?= tools/metal/include
+      LDFLAGS += -Wl,-z,undefs
+   endif
 
 
 
@@ -381,6 +386,12 @@ else ifneq (,$(findstring osx,$(platform)))
 
    PLATCFLAGS += -D__MACOSX__ -DOSX
    PLATFORM_EXT := unix
+   # The renderer for the frontend's Metal driver: it sends its messages
+   # through the Objective-C runtime and links nothing else
+   HAVE_VKR_METAL ?= 1
+   ifeq ($(HAVE_VKR_METAL),1)
+      LDFLAGS += -lobjc
+   endif
    PLATCFLAGS += -DHAVE_POSIX_MEMALIGN
 
 	COREFLAGS += -DOS_MAC_OS_X
@@ -2812,6 +2823,10 @@ check_gliden64_c89:
 		-isystem libretro -isystem libretro/glsym -D__LIBRETRO__ \
 		-I$(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/uCodes -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext \
 		-fsyntax-only $(VIDEODIR_GLIDEN64)/src/$$f || exit 1; done
+	$(CC) -std=c89 -pedantic -Wno-long-long -Werror=pedantic -Werror=declaration-after-statement \
+		-Werror=implicit-function-declaration -Werror=implicit-int -Werror=strict-prototypes -D_DEFAULT_SOURCE -DHAVE_VKR_METAL \
+		-isystem tools/metal/include -isystem $(LIBRETRO_COMM_DIR)/include -I$(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp \
+		-I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -fsyntax-only $(VIDEODIR_GLIDEN64)/src/Graphics/MetalContext/mtl_renderer.c
 
 GLIDEN64_SPIRV_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_spirv.c $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c \
 	$(VIDEODIR_GLIDE)/Glitch64/glitch64_vk_shaders.c $(VIDEODIR_RICE)/RiceVkShaders.c $(VIDEODIR_GLN64)/gln64VkShaders.c

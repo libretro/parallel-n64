@@ -48,6 +48,10 @@ struct retro_hw_render_interface_deko3d;
 void gliden64_deko3d_set_interface(const struct retro_hw_render_interface_deko3d *dk);
 /* and whether the frontend has the deko3d library to draw with */
 int gliden64_deko3d_have_library(void);
+/* Or its Metal device and queue, in a build that draws with that too
+ * (HAVE_VKR_METAL) */
+struct retro_hw_render_interface_metal;
+void gliden64_metal_set_interface(const struct retro_hw_render_interface_metal *metal);
 
 /* The vkr_* renderer on the frontend's device, whichever API it is: its
  * pipeline cache of an earlier session lent, as vkr_create_lent takes it

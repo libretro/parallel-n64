@@ -543,6 +543,22 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/dk_renderer.c
 CFLAGS        += -DHAVE_DEKO3D
 CXXFLAGS      += -DHAVE_DEKO3D
 endif
+# Or on the frontend's Metal device and queue, beside Vulkan's (macOS, iOS,
+# tvOS): its SPIR-V as AIR in Metal libraries. It needs the Objective-C
+# runtime's headers and no others; a build that is not for an Apple system
+# says where it has stand-ins (METAL_HEADERS, tools/metal/include)
+ifeq ($(HAVE_VKR_METAL),1)
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/vkr_dispatch.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/MetalContext/air_writer.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/MetalContext/spv_air.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/MetalContext/mtl_renderer.c
+CFLAGS        += -DHAVE_VKR_METAL
+CXXFLAGS      += -DHAVE_VKR_METAL
+ifneq ($(METAL_HEADERS),)
+INCFLAGS      += -I$(METAL_HEADERS)
+endif
+endif
 ifneq ($(HAVE_PARALLEL),1)
 SOURCES_C     += $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/rdp_worker.c
 SOURCES_C     += $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/temporal_upscaler.c
