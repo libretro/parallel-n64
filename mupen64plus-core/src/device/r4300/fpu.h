@@ -66,7 +66,6 @@ static __inline float  truncf(float x) { return (float)(int)x; }
 #define FCR31_FLAG_DIVBYZERO_BIT UINT32_C(0x000020)
 #define FCR31_FLAG_INVALIDOP_BIT UINT32_C(0x000040)
 
-
 M64P_FPU_INLINE void set_rounding(uint32_t fcr31)
 {
 #ifndef VITA
@@ -87,219 +86,37 @@ M64P_FPU_INLINE void set_rounding(uint32_t fcr31)
 #endif
 }
 
-#ifdef ACCURATE_FPU_BEHAVIOR
-M64P_FPU_INLINE void fpu_reset_cause(uint32_t* fcr31)
-{
-    (*fcr31) &= ~FCR31_CAUSE_BITS;
-}
-
-M64P_FPU_INLINE void fpu_reset_exceptions()
-{
-    feclearexcept(FE_ALL_EXCEPT);
-}
-
-M64P_FPU_INLINE int fpu_check_exceptions(uint32_t* fcr31)
-{
-    int fexceptions;
-
-    fexceptions = fetestexcept(FE_ALL_EXCEPT) & FE_ALL_EXCEPT;
-
-    if (fexceptions & FE_DIVBYZERO)
-    {
-        (*fcr31) |= FCR31_CAUSE_DIVBYZERO_BIT;
-        (*fcr31) |= FCR31_FLAG_DIVBYZERO_BIT;
-    }
-    if (fexceptions & FE_INEXACT)
-    {
-        (*fcr31) |= FCR31_CAUSE_INEXACT_BIT;
-        (*fcr31) |= FCR31_FLAG_INEXACT_BIT;
-    }
-    if (fexceptions & FE_UNDERFLOW)
-    {
-        (*fcr31) |= FCR31_CAUSE_UNDERFLOW_BIT;
-        (*fcr31) |= FCR31_FLAG_UNDERFLOW_BIT;
-    }
-    if (fexceptions & FE_OVERFLOW)
-    {
-        (*fcr31) |= FCR31_CAUSE_OVERFLOW_BIT;
-        (*fcr31) |= FCR31_FLAG_OVERFLOW_BIT;
-    }
-    if (fexceptions & FE_INVALID)
-    {
-        (*fcr31) |= FCR31_CAUSE_INVALIDOP_BIT;
-        (*fcr31) |= FCR31_FLAG_INVALIDOP_BIT;
-    }
-
-    return 0; // TODO: exceptions
-}
-
-M64P_FPU_INLINE void fpu_check_input_float(uint32_t* fcr31, const float* value)
-{
-    switch (fpclassify(*value))
-    {
-    default:
-    case FP_SUBNORMAL: // TODO
-        return;
-    case FP_NAN:
-        (*fcr31) |= FCR31_CAUSE_INVALIDOP_BIT;
-        (*fcr31) |= FCR31_FLAG_INVALIDOP_BIT;
-        break;
-    }
-}
-
-M64P_FPU_INLINE void fpu_check_input_double(uint32_t* fcr31, const double* value)
-{
-    switch (fpclassify(*value))
-    {
-    default:
-    case FP_SUBNORMAL: // TODO
-        return;
-    case FP_NAN:
-        (*fcr31) |= FCR31_CAUSE_INVALIDOP_BIT;
-        (*fcr31) |= FCR31_FLAG_INVALIDOP_BIT;
-        break;
-    }
-}
-
-M64P_FPU_INLINE void fpu_check_output_float(uint32_t* fcr31, const float* value)
-{
-    switch (fpclassify(*value))
-    {
-    case FP_SUBNORMAL:
-        (*fcr31) |= FCR31_CAUSE_UNDERFLOW_BIT;
-        (*fcr31) |= FCR31_FLAG_UNDERFLOW_BIT;
-        (*fcr31) |= FCR31_CAUSE_INEXACT_BIT;
-        (*fcr31) |= FCR31_FLAG_INEXACT_BIT;
-        break;
-
-    case FP_NAN:
-        break;
-
-    default:
-        break;
-    }
-}
-
-M64P_FPU_INLINE void fpu_check_output_double(uint32_t* fcr31, const double* value)
-{
-    switch (fpclassify(*value))
-    {
-    case FP_SUBNORMAL:
-        (*fcr31) |= FCR31_CAUSE_UNDERFLOW_BIT;
-        (*fcr31) |= FCR31_FLAG_UNDERFLOW_BIT;
-        (*fcr31) |= FCR31_CAUSE_INEXACT_BIT;
-        (*fcr31) |= FCR31_FLAG_INEXACT_BIT;
-        break;
-
-    case FP_NAN:
-        break;
-
-    default:
-        break;
-    }
-}
-#else
-M64P_FPU_INLINE void fpu_reset_cause(uint32_t* fcr31)
-{
-}
-
-M64P_FPU_INLINE void fpu_reset_exceptions()
-{
-}
-
-M64P_FPU_INLINE int fpu_check_exceptions(uint32_t* fcr31)
-{
-    return 0;
-}
-
-M64P_FPU_INLINE void fpu_check_input_float(uint32_t* fcr31, const float* value)
-{
-}
-
-M64P_FPU_INLINE void fpu_check_input_double(uint32_t* fcr31, const double* value)
-{
-}
-
-M64P_FPU_INLINE void fpu_check_output_float(uint32_t* fcr31, const float* value)
-{
-}
-
-M64P_FPU_INLINE void fpu_check_output_double(uint32_t* fcr31, const double* value)
-{
-}
-#endif /* ACCURATE_FPU_BEHAVIOR */
-
 M64P_FPU_INLINE void cvt_s_w(uint32_t* fcr31, const int32_t* source, float* dest)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_reset_exceptions();
-
     *dest = (float)*source;
-
-    fpu_check_exceptions(fcr31);
-    fpu_check_output_float(fcr31, dest);
 }
 M64P_FPU_INLINE void cvt_d_w(uint32_t* fcr31, const int32_t* source, double* dest)
 {
-    fpu_reset_cause(fcr31);
-    fpu_reset_exceptions();
-
     *dest = (double)*source;
-
-    fpu_check_exceptions(fcr31);
-    fpu_check_output_double(fcr31, dest);
 }
 M64P_FPU_INLINE void cvt_s_l(uint32_t* fcr31, const int64_t* source, float* dest)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_reset_exceptions();
-
     *dest = (float)*source;
-
-    fpu_check_exceptions(fcr31);
-    fpu_check_output_float(fcr31, dest);
 }
 M64P_FPU_INLINE void cvt_d_l(uint32_t* fcr31, const int64_t* source, double* dest)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_reset_exceptions();
-
     *dest = (double)*source;
-
-    fpu_check_exceptions(fcr31);
-    fpu_check_output_double(fcr31, dest);
 }
 M64P_FPU_INLINE void cvt_d_s(uint32_t* fcr31, const float* source, double* dest)
 {
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source);
-
-    fpu_reset_exceptions();
-
     *dest = (double)*source;
-
-    fpu_check_exceptions(fcr31);
-    fpu_check_output_double(fcr31, dest);
 }
 M64P_FPU_INLINE void cvt_s_d(uint32_t* fcr31, const double* source, float* dest)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source);
-
-    fpu_reset_exceptions();
-
     *dest = (float)*source;
-
-    fpu_check_exceptions(fcr31);
-    fpu_check_output_float(fcr31, dest);
 }
 
 M64P_FPU_INLINE void round_l_s(const float* source, int64_t* dest)
@@ -402,7 +219,6 @@ M64P_FPU_INLINE void round_w_d(const double* source, int32_t* dest)
     {
         *dest = (int32_t)round(*source);
     }
-
 }
 M64P_FPU_INLINE void trunc_l_d(const double* source, int64_t* dest)
 {
@@ -431,12 +247,6 @@ M64P_FPU_INLINE void floor_w_d(const double* source, int32_t* dest)
 
 M64P_FPU_INLINE void cvt_w_s(uint32_t* fcr31, const float* source, int32_t* dest)
 {
-    fpu_reset_cause(fcr31);
-
-    fpu_check_input_float(fcr31, source);
-
-    fpu_reset_exceptions();
-
     switch(*fcr31 & 3)
     {
     case 0: round_w_s(source, dest); return;
@@ -444,17 +254,9 @@ M64P_FPU_INLINE void cvt_w_s(uint32_t* fcr31, const float* source, int32_t* dest
     case 2: ceil_w_s (source, dest); return;
     case 3: floor_w_s(source, dest); return;
     }
-
-    fpu_check_exceptions(fcr31);
 }
 M64P_FPU_INLINE void cvt_w_d(uint32_t* fcr31, const double* source, int32_t* dest)
 {
-    fpu_reset_cause(fcr31);
-
-    fpu_check_input_double(fcr31, source);
-
-    fpu_reset_exceptions();
-
     switch(*fcr31 & 3)
     {
     case 0: round_w_d(source, dest); return;
@@ -462,14 +264,9 @@ M64P_FPU_INLINE void cvt_w_d(uint32_t* fcr31, const double* source, int32_t* des
     case 2: ceil_w_d (source, dest); return;
     case 3: floor_w_d(source, dest); return;
     }
-
-    fpu_check_exceptions(fcr31);
 }
 M64P_FPU_INLINE void cvt_l_s(uint32_t* fcr31, const float* source, int64_t* dest)
 {
-    fpu_reset_cause(fcr31);
-    fpu_reset_exceptions();
-
     switch(*fcr31 & 3)
     {
     case 0: round_l_s(source, dest); return;
@@ -477,14 +274,9 @@ M64P_FPU_INLINE void cvt_l_s(uint32_t* fcr31, const float* source, int64_t* dest
     case 2: ceil_l_s (source, dest); return;
     case 3: floor_l_s(source, dest); return;
     }
-
-    fpu_check_exceptions(fcr31);
 }
 M64P_FPU_INLINE void cvt_l_d(uint32_t* fcr31, const double* source, int64_t* dest)
 {
-    fpu_reset_cause(fcr31);
-    fpu_reset_exceptions();
-
     switch(*fcr31 & 3)
     {
     case 0: round_l_d(source, dest); return;
@@ -492,8 +284,6 @@ M64P_FPU_INLINE void cvt_l_d(uint32_t* fcr31, const double* source, int64_t* des
     case 2: ceil_l_d (source, dest); return;
     case 3: floor_l_d(source, dest); return;
     }
-
-    fpu_check_exceptions(fcr31);
 }
 
 /* Compare operands are unordered when either is a NaN.  The core is built
@@ -526,14 +316,10 @@ M64P_FPU_INLINE int fpu_unordered_d(const double* source, const double* target)
 
 M64P_FPU_INLINE void c_f_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     *fcr31 &= ~FCR31_CMP_BIT;
 }
 M64P_FPU_INLINE void c_un_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     *fcr31 = fpu_unordered_s(source, target)
         ? (*fcr31 |  FCR31_CMP_BIT)
         : (*fcr31 & ~FCR31_CMP_BIT);
@@ -541,8 +327,6 @@ M64P_FPU_INLINE void c_un_s(uint32_t* fcr31, const float* source, const float* t
 
 M64P_FPU_INLINE void c_eq_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     { 
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -555,8 +339,6 @@ M64P_FPU_INLINE void c_eq_s(uint32_t* fcr31, const float* source, const float* t
 }
 M64P_FPU_INLINE void c_ueq_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     { 
         (*fcr31) |= FCR31_CMP_BIT; 
@@ -570,8 +352,6 @@ M64P_FPU_INLINE void c_ueq_s(uint32_t* fcr31, const float* source, const float* 
 
 M64P_FPU_INLINE void c_olt_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     { 
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -584,8 +364,6 @@ M64P_FPU_INLINE void c_olt_s(uint32_t* fcr31, const float* source, const float* 
 }
 M64P_FPU_INLINE void c_ult_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     { 
         (*fcr31) |= FCR31_CMP_BIT; 
@@ -599,8 +377,6 @@ M64P_FPU_INLINE void c_ult_s(uint32_t* fcr31, const float* source, const float* 
 
 M64P_FPU_INLINE void c_ole_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     { 
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -613,8 +389,6 @@ M64P_FPU_INLINE void c_ole_s(uint32_t* fcr31, const float* source, const float* 
 }
 M64P_FPU_INLINE void c_ule_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     { 
         (*fcr31) |= FCR31_CMP_BIT; 
@@ -628,8 +402,6 @@ M64P_FPU_INLINE void c_ule_s(uint32_t* fcr31, const float* source, const float* 
 
 M64P_FPU_INLINE void c_sf_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -642,8 +414,6 @@ M64P_FPU_INLINE void c_sf_s(uint32_t* fcr31, const float* source, const float* t
 }
 M64P_FPU_INLINE void c_ngle_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -657,8 +427,6 @@ M64P_FPU_INLINE void c_ngle_s(uint32_t* fcr31, const float* source, const float*
 
 M64P_FPU_INLINE void c_seq_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -673,8 +441,6 @@ M64P_FPU_INLINE void c_seq_s(uint32_t* fcr31, const float* source, const float* 
 }
 M64P_FPU_INLINE void c_ngl_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -690,8 +456,6 @@ M64P_FPU_INLINE void c_ngl_s(uint32_t* fcr31, const float* source, const float* 
 
 M64P_FPU_INLINE void c_lt_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -706,8 +470,6 @@ M64P_FPU_INLINE void c_lt_s(uint32_t* fcr31, const float* source, const float* t
 }
 M64P_FPU_INLINE void c_nge_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -723,8 +485,6 @@ M64P_FPU_INLINE void c_nge_s(uint32_t* fcr31, const float* source, const float* 
 
 M64P_FPU_INLINE void c_le_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -739,8 +499,6 @@ M64P_FPU_INLINE void c_le_s(uint32_t* fcr31, const float* source, const float* t
 }
 M64P_FPU_INLINE void c_ngt_s(uint32_t* fcr31, const float* source, const float* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_s(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -754,16 +512,13 @@ M64P_FPU_INLINE void c_ngt_s(uint32_t* fcr31, const float* source, const float* 
         : (*fcr31 & ~FCR31_CMP_BIT);
 }
 
-M64P_FPU_INLINE void c_f_d(uint32_t* fcr31)
+M64P_FPU_INLINE void c_f_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
     
     *fcr31 &= ~FCR31_CMP_BIT;
 }
 M64P_FPU_INLINE void c_un_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     *fcr31 = fpu_unordered_d(source, target)
         ? (*fcr31 |  FCR31_CMP_BIT)
         : (*fcr31 & ~FCR31_CMP_BIT);
@@ -771,8 +526,6 @@ M64P_FPU_INLINE void c_un_d(uint32_t* fcr31, const double* source, const double*
 
 M64P_FPU_INLINE void c_eq_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     { 
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -785,8 +538,6 @@ M64P_FPU_INLINE void c_eq_d(uint32_t* fcr31, const double* source, const double*
 }
 M64P_FPU_INLINE void c_ueq_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT; 
@@ -800,8 +551,6 @@ M64P_FPU_INLINE void c_ueq_d(uint32_t* fcr31, const double* source, const double
 
 M64P_FPU_INLINE void c_olt_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     { 
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -814,8 +563,6 @@ M64P_FPU_INLINE void c_olt_d(uint32_t* fcr31, const double* source, const double
 }
 M64P_FPU_INLINE void c_ult_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     { 
         (*fcr31) |= FCR31_CMP_BIT; 
@@ -829,8 +576,6 @@ M64P_FPU_INLINE void c_ult_d(uint32_t* fcr31, const double* source, const double
 
 M64P_FPU_INLINE void c_ole_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     { 
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -843,8 +588,6 @@ M64P_FPU_INLINE void c_ole_d(uint32_t* fcr31, const double* source, const double
 }
 M64P_FPU_INLINE void c_ule_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     { 
         (*fcr31) |= FCR31_CMP_BIT; 
@@ -858,8 +601,6 @@ M64P_FPU_INLINE void c_ule_d(uint32_t* fcr31, const double* source, const double
 
 M64P_FPU_INLINE void c_sf_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -872,8 +613,6 @@ M64P_FPU_INLINE void c_sf_d(uint32_t* fcr31, const double* source, const double*
 }
 M64P_FPU_INLINE void c_ngle_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -887,8 +626,6 @@ M64P_FPU_INLINE void c_ngle_d(uint32_t* fcr31, const double* source, const doubl
 
 M64P_FPU_INLINE void c_seq_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -903,8 +640,6 @@ M64P_FPU_INLINE void c_seq_d(uint32_t* fcr31, const double* source, const double
 }
 M64P_FPU_INLINE void c_ngl_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -920,8 +655,6 @@ M64P_FPU_INLINE void c_ngl_d(uint32_t* fcr31, const double* source, const double
 
 M64P_FPU_INLINE void c_lt_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -936,8 +669,6 @@ M64P_FPU_INLINE void c_lt_d(uint32_t* fcr31, const double* source, const double*
 }
 M64P_FPU_INLINE void c_nge_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -953,8 +684,6 @@ M64P_FPU_INLINE void c_nge_d(uint32_t* fcr31, const double* source, const double
 
 M64P_FPU_INLINE void c_le_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) &= ~FCR31_CMP_BIT;
@@ -969,8 +698,6 @@ M64P_FPU_INLINE void c_le_d(uint32_t* fcr31, const double* source, const double*
 }
 M64P_FPU_INLINE void c_ngt_d(uint32_t* fcr31, const double* source, const double* target)
 {
-    fpu_reset_cause(fcr31);
-
     if (fpu_unordered_d(source, target))
     {
         (*fcr31) |= FCR31_CMP_BIT;
@@ -984,94 +711,39 @@ M64P_FPU_INLINE void c_ngt_d(uint32_t* fcr31, const double* source, const double
         : (*fcr31 & ~FCR31_CMP_BIT);
 }
 
-
 M64P_FPU_INLINE void add_s(uint32_t* fcr31, const float* source1, const float* source2, float* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source1);
-    fpu_check_input_float(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 + *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_float(fcr31, target);
 }
 M64P_FPU_INLINE void sub_s(uint32_t* fcr31, const float* source1, const float* source2, float* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source1);
-    fpu_check_input_float(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 - *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_float(fcr31, target);
 }
 M64P_FPU_INLINE void mul_s(uint32_t* fcr31, const float* source1, const float* source2, float* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source1);
-    fpu_check_input_float(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 * *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_float(fcr31, target);
 }
 M64P_FPU_INLINE void div_s(uint32_t* fcr31, const float* source1, const float* source2, float* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source1);
-    fpu_check_input_float(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 / *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_float(fcr31, target);
 }
 M64P_FPU_INLINE void sqrt_s(uint32_t* fcr31, const float* source, float* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source);
-
-    fpu_reset_exceptions();
-
     *target = sqrtf(*source);
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_float(fcr31, target);
 }
 M64P_FPU_INLINE void abs_s(uint32_t* fcr31, const float* source, float* target)
 {
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source);
-
     *target = fabsf(*source);
-
-    fpu_check_output_float(fcr31, target);
 }
 M64P_FPU_INLINE void mov_s(const float* source, float* target)
 {
@@ -1079,105 +751,41 @@ M64P_FPU_INLINE void mov_s(const float* source, float* target)
 }
 M64P_FPU_INLINE void neg_s(uint32_t* fcr31, const float* source, float* target)
 {
-    fpu_reset_cause(fcr31);
-    fpu_check_input_float(fcr31, source);
-
     *target = - *source;
-
-    fpu_check_output_float(fcr31, target);
 }
 M64P_FPU_INLINE void add_d(uint32_t* fcr31, const double* source1, const double* source2, double* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source1);
-    fpu_check_input_double(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 + *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_double(fcr31, target);
 }
 M64P_FPU_INLINE void sub_d(uint32_t* fcr31, const double* source1, const double* source2, double* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source1);
-    fpu_check_input_double(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 - *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_double(fcr31, target);
 }
 M64P_FPU_INLINE void mul_d(uint32_t* fcr31, const double* source1, const double* source2, double* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source1);
-    fpu_check_input_double(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 * *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_double(fcr31, target);
 }
 M64P_FPU_INLINE void div_d(uint32_t* fcr31, const double* source1, const double* source2, double* target)
 {
     set_rounding(*fcr31);
 
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source1);
-    fpu_check_input_double(fcr31, source2);
-
-    fpu_reset_exceptions();
-
     *target = *source1 / *source2;
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_double(fcr31, target);
 }
 M64P_FPU_INLINE void sqrt_d(uint32_t* fcr31, const double* source, double* target)
 {
     set_rounding(*fcr31);
 
-
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source);
-
-    fpu_reset_exceptions();
-
     *target = sqrt(*source);
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_double(fcr31, target);
 }
 M64P_FPU_INLINE void abs_d(uint32_t* fcr31, const double* source, double* target)
 {
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source);
-
-    fpu_reset_exceptions();
-
     *target = fabs(*source);
-
-    fpu_check_exceptions(fcr31);
-
-    fpu_check_output_double(fcr31, target);
 }
 M64P_FPU_INLINE void mov_d(const double* source, double* target)
 {
@@ -1185,12 +793,7 @@ M64P_FPU_INLINE void mov_d(const double* source, double* target)
 }
 M64P_FPU_INLINE void neg_d(uint32_t* fcr31, const double* source, double* target)
 {
-    fpu_reset_cause(fcr31);
-    fpu_check_input_double(fcr31, source);
-
     *target = - *source;
-
-    fpu_check_output_double(fcr31, target);
 }
 
 #endif /* M64P_DEVICE_R4300_FPU_H */

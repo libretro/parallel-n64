@@ -51,7 +51,7 @@
  * If cop1 is nonzero, a COP1 unusable check will be done.
  */
 
-#include "fpu.h"
+#include "vr4300_fpu.h"
 #include "r4300_core.h"
 #include "device/memory/m64p_memory.h"
 #include "device/rcp/mi/mi_controller.h"
@@ -135,6 +135,15 @@ DECLARE_INSTRUCTION(NI)
     *r4300_stop(r4300) = 1;
 }
 
+/* The exception of an FPU operation, whose cause is in FCR31 */
+static void cp1_exception(struct r4300_core* r4300)
+{
+    uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
+
+    cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c)) | CP0_CAUSE_EXCCODE_FPE;
+    exception_general(r4300);
+}
+
 /* Reserved */
 
 DECLARE_INSTRUCTION(RESERVED)
@@ -153,12 +162,9 @@ DECLARE_INSTRUCTION(RESERVED)
      * with the unimplemented-operation cause, as on the VR4300. */
     if ((opcode >> 26) == 0x11)
     {
-        uint32_t* fcr31 = r4300_cp1_fcr31(&r4300->cp1);
         if (check_cop1_unusable(r4300)) { return; }
-        (*fcr31) = ((*fcr31) & ~(FCR31_CAUSE_BITS | FCR31_CAUSE_UNIMPLOP_BIT))
-                 | FCR31_CAUSE_UNIMPLOP_BIT;
-        cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c)) | CP0_CAUSE_EXCCODE_FPE;
-        exception_general(r4300);
+        fpu_unimplemented(r4300_cp1_fcr31(&r4300->cp1));
+        cp1_exception(r4300);
         return;
     }
 
@@ -1631,15 +1637,8 @@ DECLARE_INSTRUCTION(DCFC1)
     DECLARE_R4300
     if (check_cop1_unusable(r4300)) { return; }
 
-    uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
-
-    fpu_reset_cause(r4300_cp1_fcr31(&r4300->cp1));
-
-    /* Unimplemented Operation */
-    (*r4300_cp1_fcr31(&r4300->cp1)) |= FCR31_CAUSE_UNIMPLOP_BIT;
-
-    cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c)) | CP0_CAUSE_EXCCODE_FPE;
-    exception_general(r4300);
+    fpu_unimplemented(r4300_cp1_fcr31(&r4300->cp1));
+    cp1_exception(r4300);
 }
 
 DECLARE_INSTRUCTION(MTC1)
@@ -1672,10 +1671,7 @@ DECLARE_INSTRUCTION(CTC1)
         if ((fcr31 & UINT32_C(0x00020000))
          || ((fcr31 >> 12) & (fcr31 >> 7) & UINT32_C(0x1f)))
         {
-            uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
-            cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c))
-                | CP0_CAUSE_EXCCODE_FPE;
-            exception_general(r4300);
+            cp1_exception(r4300);
             return;
         }
     }
@@ -1687,15 +1683,8 @@ DECLARE_INSTRUCTION(DCTC1)
     DECLARE_R4300
     if (check_cop1_unusable(r4300)) { return; }
 
-    uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
-
-    fpu_reset_cause(r4300_cp1_fcr31(&r4300->cp1));
-
-    /* Unimplemented Operation */
-    (*r4300_cp1_fcr31(&r4300->cp1)) |= FCR31_CAUSE_UNIMPLOP_BIT;
-
-    cp0_regs[CP0_CAUSE_REG] = (cp0_regs[CP0_CAUSE_REG] & ~UINT32_C(0x3000007c)) | CP0_CAUSE_EXCCODE_FPE;
-    exception_general(r4300);
+    fpu_unimplemented(r4300_cp1_fcr31(&r4300->cp1));
+    cp1_exception(r4300);
 }
 
 /* CP2 load/store instructions */
@@ -1748,594 +1737,100 @@ DECLARE_INSTRUCTION(CTC2)
     ADD_TO_PC(1);
 }
 
-/* CP1 computational instructions */
-
-DECLARE_INSTRUCTION(ABS_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    abs_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(ABS_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    abs_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(ADD_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    add_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(ADD_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    add_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(DIV_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    div_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(DIV_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    div_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(MOV_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    mov_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(MOV_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    mov_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(MUL_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    mul_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(MUL_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    mul_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(NEG_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    neg_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(NEG_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    neg_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(SQRT_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    sqrt_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(SQRT_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    sqrt_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(SUB_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    sub_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(SUB_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    sub_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(TRUNC_W_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    trunc_w_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(TRUNC_W_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    trunc_w_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(TRUNC_L_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    trunc_l_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(TRUNC_L_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    trunc_l_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(ROUND_W_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    round_w_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(ROUND_W_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    round_w_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(ROUND_L_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    round_l_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(ROUND_L_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    round_l_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CEIL_W_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    ceil_w_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CEIL_W_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    ceil_w_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CEIL_L_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    ceil_l_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CEIL_L_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    ceil_l_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(FLOOR_W_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    floor_w_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(FLOOR_W_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    floor_w_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(FLOOR_L_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    floor_l_s((r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(FLOOR_L_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    floor_l_d((r4300_cp1_regs_double(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_S_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_s_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_S_W)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_s_w(r4300_cp1_fcr31(&r4300->cp1), (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_S_L)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_s_l(r4300_cp1_fcr31(&r4300->cp1), (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_D_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_d_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_D_W)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_d_w(r4300_cp1_fcr31(&r4300->cp1), (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_D_L)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_d_l(r4300_cp1_fcr31(&r4300->cp1), (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_W_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_w_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_W_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_w_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (int32_t*) (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_L_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_l_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(CVT_L_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    cvt_l_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (int64_t*) (r4300_cp1_regs_double(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-/* CP1 relational instructions */
-
-DECLARE_INSTRUCTION(C_F_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_f_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cffd]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_F_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_f_d(r4300_cp1_fcr31(&r4300->cp1));
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_UN_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_un_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_UN_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_un_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_EQ_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_eq_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_EQ_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_eq_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_UEQ_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ueq_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_UEQ_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ueq_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_OLT_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_olt_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_OLT_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_olt_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_ULT_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ult_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_ULT_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ult_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_OLE_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ole_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_OLE_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ole_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_ULE_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ule_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_ULE_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ule_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_SF_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_sf_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_SF_D)
-{
-    DECLARE_R4300
-    c_sf_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGLE_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ngle_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGLE_D)
-{
-    DECLARE_R4300
-    c_ngle_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_SEQ_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_seq_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_SEQ_D)
-{
-    DECLARE_R4300
-    c_seq_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGL_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ngl_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGL_D)
-{
-    DECLARE_R4300
-    c_ngl_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_LT_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_lt_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_LT_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_lt_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGE_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_nge_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGE_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_nge_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_LE_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_le_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_LE_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_le_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGT_S)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ngt_s(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_simple(&r4300->cp1))[cffs], (r4300_cp1_regs_simple(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
-
-DECLARE_INSTRUCTION(C_NGT_D)
-{
-    DECLARE_R4300
-    if (check_cop1_unusable(r4300)) { return; }
-    c_ngt_d(r4300_cp1_fcr31(&r4300->cp1), (r4300_cp1_regs_double(&r4300->cp1))[cffs], (r4300_cp1_regs_double(&r4300->cp1))[cfft]);
-    ADD_TO_PC(1);
-}
+/* CP1 computational instructions, vr4300_fpu.h's
+ *
+ * Without Status' FR bit the first operand's register loses the lowest bit of
+ * its number, as those of loads, stores and moves do. The second operand's and
+ * the destination's do not. */
+#define CP1_INSTRUCTION(name, operation) \
+DECLARE_INSTRUCTION(name) \
+{ \
+    DECLARE_R4300 \
+    if (check_cop1_unusable(r4300)) { return; } \
+    if (!(operation)) { cp1_exception(r4300); return; } \
+    ADD_TO_PC(1); \
+}
+
+#define CP1_FCR31  (&r4300->cp1.fcr31)
+#define CP1_FS     ((uint64_t)((const cp1_reg*)r4300->cp1.regs_double[cffs])->dword)
+#define CP1_FT     ((uint64_t)r4300->cp1.regs[cfft].dword)
+#define CP1_FD     (&r4300->cp1.regs[cffd].dword)
+
+CP1_INSTRUCTION(ADD_S, fpu_add_s(CP1_FCR31, (uint32_t)CP1_FS, (uint32_t)CP1_FT, CP1_FD))
+CP1_INSTRUCTION(ADD_D, fpu_add_d(CP1_FCR31, CP1_FS, CP1_FT, CP1_FD))
+CP1_INSTRUCTION(SUB_S, fpu_sub_s(CP1_FCR31, (uint32_t)CP1_FS, (uint32_t)CP1_FT, CP1_FD))
+CP1_INSTRUCTION(SUB_D, fpu_sub_d(CP1_FCR31, CP1_FS, CP1_FT, CP1_FD))
+CP1_INSTRUCTION(MUL_S, fpu_mul_s(CP1_FCR31, (uint32_t)CP1_FS, (uint32_t)CP1_FT, CP1_FD))
+CP1_INSTRUCTION(MUL_D, fpu_mul_d(CP1_FCR31, CP1_FS, CP1_FT, CP1_FD))
+CP1_INSTRUCTION(DIV_S, fpu_div_s(CP1_FCR31, (uint32_t)CP1_FS, (uint32_t)CP1_FT, CP1_FD))
+CP1_INSTRUCTION(DIV_D, fpu_div_d(CP1_FCR31, CP1_FS, CP1_FT, CP1_FD))
+CP1_INSTRUCTION(SQRT_S, fpu_sqrt_s(CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(SQRT_D, fpu_sqrt_d(CP1_FCR31, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(ABS_S, fpu_abs_s(CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(ABS_D, fpu_abs_d(CP1_FCR31, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(NEG_S, fpu_neg_s(CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(NEG_D, fpu_neg_d(CP1_FCR31, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(MOV_S, fpu_mov(CP1_FS, CP1_FD))
+CP1_INSTRUCTION(MOV_D, fpu_mov(CP1_FS, CP1_FD))
+
+CP1_INSTRUCTION(ROUND_W_S, fpu_to_w_s(CP1_FCR31, 0, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(ROUND_W_D, fpu_to_w_d(CP1_FCR31, 0, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(ROUND_L_S, fpu_to_l_s(CP1_FCR31, 0, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(ROUND_L_D, fpu_to_l_d(CP1_FCR31, 0, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(TRUNC_W_S, fpu_to_w_s(CP1_FCR31, 1, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(TRUNC_W_D, fpu_to_w_d(CP1_FCR31, 1, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(TRUNC_L_S, fpu_to_l_s(CP1_FCR31, 1, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(TRUNC_L_D, fpu_to_l_d(CP1_FCR31, 1, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CEIL_W_S, fpu_to_w_s(CP1_FCR31, 2, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CEIL_W_D, fpu_to_w_d(CP1_FCR31, 2, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CEIL_L_S, fpu_to_l_s(CP1_FCR31, 2, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CEIL_L_D, fpu_to_l_d(CP1_FCR31, 2, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(FLOOR_W_S, fpu_to_w_s(CP1_FCR31, 3, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(FLOOR_W_D, fpu_to_w_d(CP1_FCR31, 3, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(FLOOR_L_S, fpu_to_l_s(CP1_FCR31, 3, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(FLOOR_L_D, fpu_to_l_d(CP1_FCR31, 3, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_W_S, fpu_to_w_s(CP1_FCR31, *CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_W_D, fpu_to_w_d(CP1_FCR31, *CP1_FCR31, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_L_S, fpu_to_l_s(CP1_FCR31, *CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_L_D, fpu_to_l_d(CP1_FCR31, *CP1_FCR31, CP1_FS, CP1_FD))
+
+CP1_INSTRUCTION(CVT_S_D, fpu_cvt_s_d(CP1_FCR31, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_S_W, fpu_cvt_s_w(CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_S_L, fpu_cvt_s_l(CP1_FCR31, CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_D_S, fpu_cvt_d_s(CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_D_W, fpu_cvt_d_w(CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
+CP1_INSTRUCTION(CVT_D_L, fpu_cvt_d_l(CP1_FCR31, CP1_FS, CP1_FD))
+
+/* CP1 relational instructions. The Hacktarux recompiler has these run here as
+ * well: with its own registers, and like all it compiles without exceptions. */
+#define CP1_COMPARE(name, cond, compiled) \
+CP1_INSTRUCTION(name##_S, r4300->emumode == EMUMODE_DYNAREC \
+    ? (compiled##_s(CP1_FCR31, r4300->cp1.regs_simple[cffs], r4300->cp1.regs_simple[cfft]), 1) \
+    : fpu_compare_s(CP1_FCR31, cond, (uint32_t)CP1_FS, (uint32_t)CP1_FT)) \
+CP1_INSTRUCTION(name##_D, r4300->emumode == EMUMODE_DYNAREC \
+    ? (compiled##_d(CP1_FCR31, r4300->cp1.regs_double[cffs], r4300->cp1.regs_double[cfft]), 1) \
+    : fpu_compare_d(CP1_FCR31, cond, CP1_FS, CP1_FT))
+
+CP1_COMPARE(C_F, 0, c_f)
+CP1_COMPARE(C_UN, 1, c_un)
+CP1_COMPARE(C_EQ, 2, c_eq)
+CP1_COMPARE(C_UEQ, 3, c_ueq)
+CP1_COMPARE(C_OLT, 4, c_olt)
+CP1_COMPARE(C_ULT, 5, c_ult)
+CP1_COMPARE(C_OLE, 6, c_ole)
+CP1_COMPARE(C_ULE, 7, c_ule)
+CP1_COMPARE(C_SF, 8, c_sf)
+CP1_COMPARE(C_NGLE, 9, c_ngle)
+CP1_COMPARE(C_SEQ, 10, c_seq)
+CP1_COMPARE(C_NGL, 11, c_ngl)
+CP1_COMPARE(C_LT, 12, c_lt)
+CP1_COMPARE(C_NGE, 13, c_nge)
+CP1_COMPARE(C_LE, 14, c_le)
+CP1_COMPARE(C_NGT, 15, c_ngt)
+
+#undef CP1_COMPARE
+#undef CP1_INSTRUCTION
+#undef CP1_FCR31
+#undef CP1_FS
+#undef CP1_FT
+#undef CP1_FD
