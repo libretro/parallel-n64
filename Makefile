@@ -1308,7 +1308,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2847,6 +2847,31 @@ test_drako3d_shaders$(EXE_EXT): tools/test_maxwell_shaders.c tools/spv_run.h too
 		-Itools/deko3d $(COMMAND_RING_TEST_INC) -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include -I$(UAM2)/include \
 		$< $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_drako3d.c \
 		$(LIBRETRO_COMM_DIR)/rthreads/rthreads.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -L$(UAM2RT) -Wl,-rpath,$(UAM2RT) -luam2rt -lpthread -lm
+
+# The deko3d renderer's shaders made ahead (dk_baked.h), the Switch's set and
+# the Switch 2's: to be made again when vk_shaders.c, vk_spirv.c, another
+# renderer's shaders or either compiler change. UAM2 and UAM2RT as above.
+BAKE_INC := -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext \
+	-I$(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include
+BAKE_SRC := tools/deko3d/bake_shaders.c $(GLIDEN64_SPIRV_SRC) $(MAXWELL_SHADER_SRC) $(LIBRETRO_COMM_DIR)/encodings/encoding_xxh3.c \
+	$(LIBRETRO_COMM_DIR)/features/features_cpu.c
+BAKED_DIR := $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/baked
+bake_shaders1$(EXE_EXT): $(BAKE_SRC)
+	$(CC) $(CHECK_CFLAGS) $(BAKE_INC) $(BAKE_SRC) -o $@ $(CHECK_LDFLAGS) -lm
+bake_shaders2$(EXE_EXT): $(BAKE_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_drako3d.c
+	$(CC) $(CHECK_CFLAGS) -DBAKE_SWITCH2 -DHAVE_THREADS $(BAKE_INC) -I$(UAM2)/include $(BAKE_SRC) \
+		$(VIDEODIR_GLIDEN64)/src/Graphics/Deko3dContext/spv_drako3d.c $(LIBRETRO_COMM_DIR)/rthreads/rthreads.c \
+		-o $@ $(CHECK_LDFLAGS) -L$(UAM2RT) -Wl,-rpath,$(UAM2RT) -luam2rt -lpthread -lm
+bake_deko3d_shaders: bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT)
+	mkdir -p $(BAKED_DIR)
+	./bake_shaders1$(EXE_EXT) $(BAKED_DIR)/switch1.inc
+	./bake_shaders2$(EXE_EXT) $(BAKED_DIR)/switch2.inc
+.PHONY: bake_deko3d_shaders
+
+# and whether the Switch's set still is what this tree makes (no uam2)
+check_baked_deko3d_shaders: bake_shaders1$(EXE_EXT)
+	./bake_shaders1$(EXE_EXT) switch1.inc.now
+	cmp switch1.inc.now $(BAKED_DIR)/switch1.inc && rm -f switch1.inc.now
 
 # parallel-RDP's compute shaders as D3D12 DXIL (spvg_dxil.c), each through
 # the checker DX_CHECK_DXIL names

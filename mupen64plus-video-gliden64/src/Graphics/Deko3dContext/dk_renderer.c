@@ -48,6 +48,7 @@
 #include "../D3DContext/vkr_names.h"
 #endif
 #include "../D3DContext/vkr_backend.h"
+#include "dk_baked.h"
 #include "dk_library.h"
 #include "dk_renderer.h"
 #ifdef __SWITCH2__
@@ -89,8 +90,6 @@
 #define DKR_SAMPLERS_ANISO  64
 #define DKR_SAMPLERS        (DKR_SAMPLERS_PLAIN + DKR_SAMPLERS_ANISO)
 
-#define DKR_UBO_VALUES 0
-#define DKR_UBO_PUSH   1
 /* combined image samplers keep their SPIR-V bindings as texture ids */
 #define DKR_TEXTURES   VKR_BIND_COUNT
 
@@ -1663,30 +1662,22 @@ static int place_shader(vkr_renderer *r, const void *control, const void *code, 
 }
 
 #ifdef __SWITCH2__
-/* SPIR-V's bindings as this renderer gives them: textures keep theirs */
 static uint32_t slot_of(const void *user, enum dk2_kind kind, uint32_t set, uint32_t binding)
 {
    (void)user;
    (void)set;
-   switch (kind)
-   {
-      case DK2_PUSH:    return DKR_UBO_PUSH;
-      case DK2_UNIFORM: return DKR_UBO_VALUES;
-      case DK2_IMAGE:   return binding == VKR_BIND_DEPTH_Z ? 0 : 1;
-      default: break;
-   }
-   return binding;
+   return DKB_SLOT(kind, binding);
 }
 #endif
 
 /* 0 where it does not translate either */
-static int make_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkr_shader *out)
+static int compile_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkr_shader *out)
 {
    int ok;
 #ifdef __SWITCH2__
    dk2_shader m;
    (void)scratch;
-   if (!words || !dk2_from_spirv(words, count, slot_of, NULL, &m, NULL, 0))
+   if (!dk2_from_spirv(words, count, slot_of, NULL, &m, NULL, 0))
       return 0;
    ok = place_shader(r, m.dk2_control, m.dk2_code, m.dk2_code_size, m.dk2_warp_scratch, out);
    out->dkr_textures = m.dk2_textures;
@@ -1694,13 +1685,27 @@ static int make_shader(vkr_renderer *r, void *scratch, const uint32_t *words, un
    dk2_free(&m);
 #else
    mxw_shader m;
-   if (!words || mxw_from_spirv(scratch, words, count, &r->bindings, &m))
+   if (mxw_from_spirv(scratch, words, count, &r->bindings, &m))
       return 0;
    ok = place_shader(r, m.mxw_control, m.mxw_code, m.mxw_code_size, m.mxw_warp_scratch, out);
    out->dkr_textures = m.mxw_textures;
    out->dkr_images   = m.mxw_images;
 #endif
    return ok;
+}
+
+/* Made ahead (dk_baked.h) or, a combiner's own, now */
+static int make_shader(vkr_renderer *r, void *scratch, const uint32_t *words, unsigned count, dkr_shader *out)
+{
+   const uint8_t *control;
+   const dkb_entry *e;
+   if (!words)
+      return 0;
+   if (!(e = dkb_find(words, count, &control)))
+      return compile_shader(r, scratch, words, count, out);
+   out->dkr_textures = e->dkb_textures;
+   out->dkr_images   = e->dkb_images;
+   return place_shader(r, control, control + e->dkb_control_size, e->dkb_code_size, e->dkb_scratch, out);
 }
 
 static int attribute(dkr_layout *l, unsigned location, uint32_t vk_format, unsigned offset)
@@ -2952,11 +2957,7 @@ vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *d
    r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
 
 #ifndef __SWITCH2__
-   memset(&r->bindings, MXW_NONE, sizeof(r->bindings));
-   r->bindings.mxw_ubo[VKR_BIND_VALUES]     = DKR_UBO_VALUES;
-   r->bindings.mxw_push_ubo                 = DKR_UBO_PUSH;
-   r->bindings.mxw_image[VKR_BIND_DEPTH_Z]  = 0;
-   r->bindings.mxw_image[VKR_BIND_DEPTH_DZ] = 1;
+   DKB_BINDINGS(&r->bindings);
    r->scratch        = malloc(mxw_scratch_size());
    r->worker_scratch = malloc(mxw_scratch_size());
    if (!r->scratch || !r->worker_scratch)
@@ -3092,6 +3093,7 @@ void vkr_destroy(vkr_renderer *r)
    drop_memory(r->code);
    spv_free(&r->spv);
    spv_free(&r->worker_spv);
+   dkb_free();
    free(r->scratch);
    free(r->worker_scratch);
    free(r->images);
