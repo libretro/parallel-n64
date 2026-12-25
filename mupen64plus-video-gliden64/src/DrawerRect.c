@@ -118,10 +118,14 @@ static u32 tile_st(u32 _t, const gli_texrect_params *_p, const gli_tex *_tex,
 	_st[1] = ult - tile->fult;
 	_st[3] = lrt - tile->fult;
 
-	if (_tex->frameBufferTexture == GLI_TEX_FB_NONE &&
-			(gDP.otherMode.textureFilter == G_TF_POINT || gDP.otherMode.cycleType == G_CYC_COPY)) {
-		_st[0] = rdp_texrect_start(_st[0], _p->dsdx * shiftScaleS, _res);
-		_st[1] = rdp_texrect_start(_st[1], _p->dtdy * shiftScaleT, _res);
+	if (_tex->frameBufferTexture == GLI_TEX_FB_NONE) {
+		if (gDP.otherMode.textureFilter == G_TF_POINT || gDP.otherMode.cycleType == G_CYC_COPY) {
+			_st[0] = rdp_texrect_start(_st[0], _p->dsdx * shiftScaleS, _res);
+			_st[1] = rdp_texrect_start(_st[1], _p->dtdy * shiftScaleT, _res);
+		} else {
+			_st[0] = rdp_texrect_start_filtered(_st[0], _p->dsdx * shiftScaleS, _res);
+			_st[1] = rdp_texrect_start_filtered(_st[1], _p->dtdy * shiftScaleT, _res);
+		}
 		_st[2] = _st[0] + _offsetX * shiftScaleS;
 		_st[3] = _st[1] + _offsetY * shiftScaleT;
 	} else {
@@ -146,7 +150,7 @@ static u32 tile_st(u32 _t, const gli_texrect_params *_p, const gli_tex *_tex,
 		const f32 w = (f32)_tex->width;
 		const f32 h = (f32)_tex->height;
 		/* inside the texture, or a non-masked S far out of range */
-		if ((_tex->mirrorS == 0 && _tex->maskS == 0 &&
+		if ((_tex->mirrorS == 0 &&
 				(_st[0] < _st[2] ? _st[0] >= 0.0f && _st[2] <= w : _st[2] >= 0.0f && _st[0] <= w))
 				|| (_tex->maskS == 0 && (_st[0] < -1024.0f || _st[2] > 1023.99f)))
 			clamp |= 1;

@@ -663,6 +663,31 @@ static void rdp_getTexRectParams(uint32_t *w2, uint32_t *w3)
    }
 }
 
+/* A texture rectangle's coordinates along one of them, from its first one at
+ * @_ul: @_size to the last pixel's, @_step a pixel, @_scale of the GPU's
+ * pixels to one. @_wrap: the size of a texture that repeats, else 0 */
+static void texrect_coords(float *_ul, float *_lr, float _size, float _step, float _scale, uint32_t _wrap, bool _point)
+{
+   const float c    = *_ul;
+   const float edge = 0.5f * _step / _scale;
+
+   *_ul = _point ? rdp_texrect_start(c, _step, _scale) : rdp_texrect_start_filtered(c, _step, _scale);
+   *_lr = *_ul + _size + _step;
+   if (_point || !_wrap)
+      return;
+
+   /* where the GPU's outermost pixels would weigh in the texture's other
+    * side, which the RDP's do not: from the first texel's middle to the
+    * last one's */
+   if (c >= 0.0f && c + _size >= 0.0f && c <= (float)_wrap - 1.0f && c + _size <= (float)_wrap - 1.0f
+         && (*_ul + edge < 0.5f || *_ul + edge > (float)_wrap - 0.5f
+            || *_lr - edge < 0.5f || *_lr - edge > (float)_wrap - 0.5f))
+   {
+      *_ul = c + 0.5f;
+      *_lr = c + 0.5f + _size;
+   }
+}
+
 static void rdp_texrect(uint32_t w0, uint32_t w1)
 {
    float ul_x, ul_y, lr_x, lr_y;
@@ -892,25 +917,16 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
          texUV[i].ul_u -= gDP.tiles[tilenum].fuls;
          texUV[i].ul_v -= gDP.tiles[tilenum].fult;
 
-         if (point)
-         {
-            /* all of the rectangle, from the start of a texel */
-            c_off         = 0.0f;
-            texUV[i].ul_u = rdp_texrect_start(texUV[i].ul_u, dsdx * maxs, flip ? rdp.scale_y : rdp.scale_x);
-            texUV[i].ul_v = rdp_texrect_start(texUV[i].ul_v, dtdy * maxt, flip ? rdp.scale_x : rdp.scale_y);
-            texUV[i].lr_u = texUV[i].ul_u + (off_size_x + dsdx) * maxs;
-            texUV[i].lr_v = texUV[i].ul_v + (off_size_y + dtdy) * maxt;
-         }
-         else
-         {
-            /* from the first texel's middle to the last one's */
-            c_off         = rdp.cur_cache[i]->c_off;
-            texUV[i].lr_u = texUV[i].ul_u + off_size_x * maxs;
-            texUV[i].lr_v = texUV[i].ul_v + off_size_y * maxt;
-         }
+         texrect_coords(&texUV[i].ul_u, &texUV[i].lr_u, off_size_x * maxs, dsdx * maxs, flip ? rdp.scale_y : rdp.scale_x,
+               g_gdp.tile[tilenum].mask_s && !g_gdp.tile[tilenum].cs && !g_gdp.tile[tilenum].ms ? rdp.cur_cache[i]->width : 0, point);
+         texrect_coords(&texUV[i].ul_v, &texUV[i].lr_v, off_size_y * maxt, dtdy * maxt, flip ? rdp.scale_x : rdp.scale_y,
+               g_gdp.tile[tilenum].mask_t && !g_gdp.tile[tilenum].ct && !g_gdp.tile[tilenum].mt ? rdp.cur_cache[i]->height : 0, point);
 
+         /* one texel wide or high, scaled by 0: its middle */
+         c_off         = rdp.cur_cache[i]->c_scl_x == 0.0f ? rdp.cur_cache[i]->c_off : 0.0f;
          texUV[i].ul_u = c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].ul_u;
          texUV[i].lr_u = c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].lr_u;
+         c_off         = rdp.cur_cache[i]->c_scl_y == 0.0f ? rdp.cur_cache[i]->c_off : 0.0f;
          texUV[i].ul_v = c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].ul_v;
          texUV[i].lr_v = c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].lr_v;
       }

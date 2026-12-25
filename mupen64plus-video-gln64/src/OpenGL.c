@@ -616,17 +616,14 @@ void OGL_DrawSprite(void)
 
 /* A texture rectangle's coordinates along one of them: @_step to the RDP's
  * pixel, @_len of them, @_scale of the GPU's to one */
-static void texrect_coords(float _ul, float _lr, float _step, float _len, float _scale,
+static void texrect_coords(float _ul, float _step, float _len, float _scale,
       float _shift, float _tile, bool _point, float *_first, float *_last)
 {
-   *_first = _ul * _shift - _tile;
-   if (_point)
-   {
-      *_first = rdp_texrect_start(*_first, _step * _shift, _scale);
-      *_last  = *_first + _step * _shift * _len;
-   }
-   else
-      *_last  = (_lr + 1.0f) * _shift - _tile;
+   const float c = _ul * _shift - _tile;
+
+   _step  *= _shift;
+   *_first = _point ? rdp_texrect_start(c, _step, _scale) : rdp_texrect_start_filtered(c, _step, _scale);
+   *_last  = *_first + _step * _len;
 }
 
 void OGL_AddTriangle(int v0, int v1, int v2)
@@ -1022,9 +1019,9 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 
    if (scProgramCurrent->usesT0 && cache.current[0] && gSP.textureTile[0])
    {
-      texrect_coords(_params->uls, _params->lrs, _params->dsdx, lenS, resS, cache.current[0]->shiftScaleS,
+      texrect_coords(_params->uls, _params->dsdx, lenS, resS, cache.current[0]->shiftScaleS,
             gSP.textureTile[0]->fuls, point, &OGL.rect[0].s0, &OGL.rect[3].s0);
-      texrect_coords(_params->ult, _params->lrt, _params->dtdy, lenT, resT, cache.current[0]->shiftScaleT,
+      texrect_coords(_params->ult, _params->dtdy, lenT, resT, cache.current[0]->shiftScaleT,
             gSP.textureTile[0]->fult, point, &OGL.rect[0].t0, &OGL.rect[3].t0);
 
       if ((cache.current[0]->maskS) && !(cache.current[0]->mirrorS) && (fmod( OGL.rect[0].s0, cache.current[0]->width ) == 0.0f))
@@ -1055,9 +1052,9 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 
    if (scProgramCurrent->usesT1 && cache.current[1] && gSP.textureTile[1])
    {
-      texrect_coords(_params->uls, _params->lrs, _params->dsdx, lenS, resS, cache.current[1]->shiftScaleS,
+      texrect_coords(_params->uls, _params->dsdx, lenS, resS, cache.current[1]->shiftScaleS,
             gSP.textureTile[1]->fuls, point, &OGL.rect[0].s1, &OGL.rect[3].s1);
-      texrect_coords(_params->ult, _params->lrt, _params->dtdy, lenT, resT, cache.current[1]->shiftScaleT,
+      texrect_coords(_params->ult, _params->dtdy, lenT, resT, cache.current[1]->shiftScaleT,
             gSP.textureTile[1]->fult, point, &OGL.rect[0].t1, &OGL.rect[3].t1);
 
       if ((cache.current[1]->maskS) && (fmod( OGL.rect[0].s1, cache.current[1]->width ) == 0.0f) && !(cache.current[1]->mirrorS))

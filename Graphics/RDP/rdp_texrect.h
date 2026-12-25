@@ -32,4 +32,19 @@ static INLINE float rdp_texrect_start(float _c, float _step, float _scale)
    return whole;
 }
 
+/* The same for one that is filtered. At pixel x the RDP weighs texel
+ * floor(_c + x * _step) and the next by the fraction: what a GPU, which weighs
+ * from the texels' middles, reads half a texel on. This has the middle of each
+ * of the RDP's pixels read there. */
+static INLINE float rdp_texrect_start_filtered(float _c, float _step, float _scale)
+{
+   if (_step > _scale || _step < -_scale)
+      _step /= _scale;
+   else if (_step > 1.0f)
+      _step = 1.0f;
+   else if (_step < -1.0f)
+      _step = -1.0f;
+   return _c + 0.5f - 0.5f * _step;
+}
+
 #endif

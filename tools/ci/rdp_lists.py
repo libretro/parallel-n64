@@ -4,8 +4,8 @@
 One list draws a cell for each: triangles in the blend color with either edge
 major, one with its base on the last line, one with shade coefficients; a
 texture whose tile has no size but that of its load; a rectangle and a flipped
-one; where texels end, point sampled; a texture repeated and clamped; one filtered
-(from three texels, where the renderer does); LOD_FRACTION with LOD off, which is
+one; where texels end, point sampled; a texture repeated and clamped; filtered
+ones (from three texels, where the renderer does); LOD_FRACTION with LOD off, which is
 1; the depth test, for triangles with depth of their own and with the
 primitive's, after a fill of the depth image with ones, and between the two;
 coverage times alpha, which cuts texels out only where the coverage is looked at.
@@ -93,6 +93,13 @@ def scene():
     # repeated once by its mask, not mirrored, then clamped
     out += [0x27000000, 0, 0x35100400, 0x000ccc30 | 0x200, 0x32000000, 0x0003c03c] + texrect(280, 150, 16, 16, step=0x04000400)
     CHECKS.append(("a texture its mask repeats, clamped at twice its size", 289, 152, RED))
+    # filtered rectangles: halfway from the red to the blue two pixels in; and one
+    # of the texture as it is, which repeats: its first pixel has no blue in it
+    out += [0x27000000, 0, ONE_CYCLE | 0x2000, 0, 0x32000000, 0x0001c01c]
+    out += texrect(240, 190, 24, 24, st=104 << 16, step=0x00800080) + [0x27000000, 0, 0x35100400, 0x0000c030]
+    out += texrect(280, 190, 8, 8, step=0x04000400)
+    CHECKS.extend([("a filtered rectangle, between two texels", 242, 202, 0x7f007f),
+                   ("a filtered one's first pixel", 280, 192, RED), ("and last", 287, 192, BLUE)])
     # filtered, in the middle of four texels, of which the two the RDP weighs
     # there are blue and the other two red
     out += [0x27000000, 0, 0x3d100007, CHECKER & 0x1fffffff, 0x35100400, 0, 0x34000000, 0x0001c01c, ONE_CYCLE | 0x2000, 0]
