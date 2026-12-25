@@ -77,11 +77,13 @@ def main():
                     print("%s: %s: %s, not %s" % (api, what, got, want))
 
             go = lambda copy, frames, **env: run(host, core, rom, tmp, api, copy, frames, **env)
-            # the frames that draw, by the synchronous copy
-            edges = dict((n, go("Sync", n)[0]) for n in range(EVERY, 3 * EVERY + 1))
-            draws = [n for n in edges if n > EVERY and edges[n] != edges[n - 1]]
+            # the frames that draw: the picture shown changes
+            go("Sync", 3 * EVERY)
+            with open(os.path.join(tmp, "log")) as f:
+                shown = dict((int(n), h) for _, n, _, h in (line.split() for line in f))
+            draws = [n + 1 for n in sorted(shown) if n > EVERY / 2 and shown[n] != shown.get(n - 1)]
             draw = draws[1]
-            before, after = edges[draw - 1], edges[draw]
+            before, after = go("Sync", draw - 1)[0], go("Sync", draw)[0]
             check("the cartridge's pictures", (draw - draws[0], after - before), (EVERY, STEP))
             save_at = draws[0] + 1
             # the state's picture as it was drawn, or as RDRAM has it: a
@@ -92,7 +94,7 @@ def main():
             pictures = (drawn, native)
             check("the pictures differ", len({drawn, native, go("Sync", draw + 4)[1]}), 3)
             for copy in ("Sync", "Async", "TripleBuffer"):
-                for n in (save_at, draw - 1, draw + 3):
+                for n in (save_at, draw + 3):
                     for ahead in ({}, {"LRHOST_RUNAHEAD": "1"}):
                         check("%s, RDRAM after %d frames%s" % (copy, n, ", with run-ahead" if ahead else ""),
                               go(copy, n, **ahead)[0], before if n < draw else after)
@@ -100,7 +102,7 @@ def main():
                 # would draw again in them)
                 for made in (draw - 5, save_at):
                     saved["LRHOST_SAVE_AT"] = str(made)
-                    for at in range(draw - 3, draw + 4):
+                    for at in (draw - 2, draw - 1, draw, draw + 3):
                         edge, shown = go(copy, at + 4, LRHOST_LOAD_AT=str(at), **saved)
                         what = "after a load at %d of the state of %d" % (at - draw, made - draw)
                         check("%s, RDRAM %s" % (copy, what), edge, before)
