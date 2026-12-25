@@ -209,6 +209,20 @@ static void gencheck_interrupt_reg(struct r4300_core* r4300) // addr is in EAX
     jump_end_rel8(r4300);
 }
 
+/* The return address of a jump or branch, there for its delay slot to read
+ * and to write over */
+static void genlink(struct r4300_core* r4300, unsigned long long *reg)
+{
+    uint32_t address = r4300->recomp.dst->addr + 8;
+
+    if (reg == (unsigned long long *)&r4300_regs(r4300)[0])
+        return;
+
+    drop_register(r4300, reg);
+    mov_m32rel_imm32((unsigned int *)reg, address);
+    mov_m32rel_imm32((unsigned int *)reg + 1, (address & 0x80000000) ? 0xFFFFFFFF : 0);
+}
+
 static void gendelayslot(struct r4300_core* r4300)
 {
     mov_m32rel_imm32((void*)(&r4300->delay_slot), 1);
@@ -2047,11 +2061,26 @@ void gen_SRA(struct r4300_core* r4300)
 #ifdef INTERPRET_SRA
     gencallinterp(r4300, (unsigned long long)cached_interp_SRA, 0);
 #else
-    int rt = allocate_register_32(r4300, (unsigned int *)r4300->recomp.dst->f.r.rt);
-    int rd = allocate_register_32_w(r4300, (unsigned int *)r4300->recomp.dst->f.r.rd);
+    int rt, rd;
 
-    mov_reg32_reg32(rd, rt);
-    sar_reg32_imm8(rd, r4300->recomp.dst->f.r.sa);
+    /* The bits shifted in are those above the lower half, which are only
+     * copies of its sign when it was written as 32 bits */
+    if (is64(r4300, (unsigned int *)r4300->recomp.dst->f.r.rt) == 0)
+    {
+        rt = allocate_register_32(r4300, (unsigned int *)r4300->recomp.dst->f.r.rt);
+        rd = allocate_register_32_w(r4300, (unsigned int *)r4300->recomp.dst->f.r.rd);
+
+        mov_reg32_reg32(rd, rt);
+        sar_reg32_imm8(rd, r4300->recomp.dst->f.r.sa);
+    }
+    else
+    {
+        rt = allocate_register_64(r4300, (unsigned long long *)r4300->recomp.dst->f.r.rt);
+        rd = allocate_register_32_w(r4300, (unsigned int *)r4300->recomp.dst->f.r.rd);
+
+        mov_reg64_reg64(rd, rt);
+        sar_reg64_imm8(rd, r4300->recomp.dst->f.r.sa);
+    }
 #endif
 }
 
@@ -2065,6 +2094,20 @@ void gen_SRAV(struct r4300_core* r4300)
 #else
     int rt, rd;
     allocate_register_32_manually(r4300, ECX, (unsigned int *)r4300->recomp.dst->f.r.rs);
+
+    /* as SRA; the count is five bits, of the six that a 64-bit shift takes */
+    if (is64(r4300, (unsigned int *)r4300->recomp.dst->f.r.rt) != 0)
+    {
+        lock_register(r4300, ECX);
+        rt = allocate_register_64(r4300, (unsigned long long *)r4300->recomp.dst->f.r.rt);
+        rd = allocate_register_32_w(r4300, (unsigned int *)r4300->recomp.dst->f.r.rd);
+
+        and_reg32_imm32(ECX, 0x1f);
+        mov_reg64_reg64(rd, rt);
+        sar_reg64_cl(rd);
+        unlock_register(r4300, ECX);
+        return;
+    }
 
     rt = allocate_register_32(r4300, (unsigned int *)r4300->recomp.dst->f.r.rt);
     rd = allocate_register_32_w(r4300, (unsigned int *)r4300->recomp.dst->f.r.rd);
@@ -2414,31 +2457,7 @@ static void gentestl_out(struct r4300_core* r4300)
 
 static void genbranchlink(struct r4300_core* r4300)
 {
-    int r31_64bit = is64(r4300, (unsigned int*)&r4300_regs(r4300)[31]);
-
-    if (r31_64bit == 0)
-    {
-        int r31 = allocate_register_32_w(r4300, (unsigned int *)&r4300_regs(r4300)[31]);
-
-        mov_reg32_imm32(r31, r4300->recomp.dst->addr+8);
-    }
-    else if (r31_64bit == -1)
-    {
-        mov_m32rel_imm32((unsigned int *)&r4300_regs(r4300)[31], r4300->recomp.dst->addr + 8);
-        if (r4300->recomp.dst->addr & 0x80000000) {
-            mov_m32rel_imm32(((unsigned int *)&r4300_regs(r4300)[31])+1, 0xFFFFFFFF);
-        }
-        else {
-            mov_m32rel_imm32(((unsigned int *)&r4300_regs(r4300)[31])+1, 0);
-        }
-    }
-    else
-    {
-        int r31 = allocate_register_64_w(r4300, (unsigned long long *)&r4300_regs(r4300)[31]);
-
-        mov_reg32_imm32(r31, r4300->recomp.dst->addr+8);
-        movsxd_reg64_reg32(r31, r31);
-    }
+    genlink(r4300, (unsigned long long *)&r4300_regs(r4300)[31]);
 }
 
 void gen_J(struct r4300_core* r4300)
@@ -2540,15 +2559,8 @@ void gen_JAL(struct r4300_core* r4300)
         return;
     }
 
+    genbranchlink(r4300);
     gendelayslot(r4300);
-
-    mov_m32rel_imm32((unsigned int *)(r4300_regs(r4300) + 31), r4300->recomp.dst->addr + 4);
-    if (((r4300->recomp.dst->addr + 4) & 0x80000000)) {
-        mov_m32rel_imm32((unsigned int *)(&r4300_regs(r4300)[31])+1, 0xFFFFFFFF);
-    }
-    else {
-        mov_m32rel_imm32((unsigned int *)(&r4300_regs(r4300)[31])+1, 0);
-    }
 
     naddr = ((r4300->recomp.dst-1)->f.j.inst_index<<2) | (r4300->recomp.dst->addr & 0xF0000000);
 
@@ -2575,15 +2587,8 @@ void gen_JAL_OUT(struct r4300_core* r4300)
         return;
     }
 
+    genbranchlink(r4300);
     gendelayslot(r4300);
-
-    mov_m32rel_imm32((unsigned int *)(r4300_regs(r4300) + 31), r4300->recomp.dst->addr + 4);
-    if (((r4300->recomp.dst->addr + 4) & 0x80000000)) {
-        mov_m32rel_imm32((unsigned int *)(&r4300_regs(r4300)[31])+1, 0xFFFFFFFF);
-    }
-    else {
-        mov_m32rel_imm32((unsigned int *)(&r4300_regs(r4300)[31])+1, 0);
-    }
 
     naddr = ((r4300->recomp.dst-1)->f.j.inst_index<<2) | (r4300->recomp.dst->addr & 0xF0000000);
 
@@ -2715,15 +2720,8 @@ void gen_JALR(struct r4300_core* r4300)
     mov_xreg32_m32rel(EAX, (unsigned int *)r4300->recomp.dst->f.r.rs);
     mov_m32rel_xreg32((unsigned int *)&r4300->recomp.local_rs, EAX);
 
+    genlink(r4300, (unsigned long long *)r4300->recomp.dst->f.r.rd);
     gendelayslot(r4300);
-
-    mov_m32rel_imm32((unsigned int *)(r4300->recomp.dst-1)->f.r.rd, r4300->recomp.dst->addr+4);
-    if ((r4300->recomp.dst->addr+4) & 0x80000000) {
-        mov_m32rel_imm32(((unsigned int *)(r4300->recomp.dst-1)->f.r.rd)+1, 0xFFFFFFFF);
-    }
-    else {
-        mov_m32rel_imm32(((unsigned int *)(r4300->recomp.dst-1)->f.r.rd)+1, 0);
-    }
 
     mov_xreg32_m32rel(EAX, (unsigned int *)&r4300->recomp.local_rs);
     mov_m32rel_xreg32((unsigned int *)&r4300->cp0.last_addr, EAX);

@@ -930,7 +930,9 @@ void cached_interp_recompile_block(struct r4300_core* r4300, const uint32_t* iw,
         inst->addr = block->start + i*4;
         inst->ops = cached_interp_FIN_BLOCK;
         ++i;
-        if (i <= length2) // useful when last opcode is a jump
+        /* when the last opcode is a jump, it returns here from its delay slot;
+         * the block has room for it, get_block_memsize() */
+        if (i <= length + (length >> 2))
         {
             inst = block->block + i;
             inst->addr = block->start + i*4;

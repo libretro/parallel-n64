@@ -88,6 +88,25 @@ void free_all_registers(struct r4300_core* r4300)
 #endif
 }
 
+/* Ahead of an instruction that a branch leads to: the branch comes in with
+ * all of each register it finds in use there, so the values written here as
+ * 32 bits have to be whole as well, or the write back that follows would cut
+ * short what the branch brought. */
+void widen_registers(struct r4300_core* r4300)
+{
+    int i;
+    for (i=0; i<8; i++)
+    {
+        if (r4300->recomp.regcache_state.last_access[i] != NULL
+                && r4300->recomp.regcache_state.dirty[i]
+                && !r4300->recomp.regcache_state.is64bits[i])
+        {
+            movsxd_reg64_reg32(i, i);
+            r4300->recomp.regcache_state.is64bits[i] = 1;
+        }
+    }
+}
+
 static void simplify_access(struct r4300_core* r4300)
 {
     int i;
@@ -144,6 +163,21 @@ void free_register(struct r4300_core* r4300, int reg)
 
     r4300->recomp.regcache_state.last_access[reg] = NULL;
     r4300->recomp.regcache_state.free_since[reg] = r4300->recomp.dst+1;
+}
+
+/* frees the X86 GPR that holds the register at @addr, if one does, without
+ * writing it back: for a register about to be written in memory */
+void drop_register(struct r4300_core* r4300, unsigned long long *addr)
+{
+    int i;
+    for (i=0; i<8; i++)
+    {
+        if (r4300->recomp.regcache_state.last_access[i] != NULL && r4300->recomp.regcache_state.reg_content[i] == addr)
+        {
+            r4300->recomp.regcache_state.dirty[i] = 0;
+            free_register(r4300, i);
+        }
+    }
 }
 
 int lru_register(struct r4300_core* r4300)
@@ -204,6 +238,9 @@ void unlock_register(struct r4300_core* r4300, int reg)
 // if there was another value before it's cleanly removed of the
 // register cache. After that, the register number is returned.
 // If data are already cached, the function only returns the register number
+/* A register only read here keeps what is known of its upper half: a copy
+ * of all of it stays one, and one loaded here, clean and not 64 bits, has the
+ * lower half alone, whatever is in memory above it. */
 int allocate_register_32(struct r4300_core* r4300, unsigned int *addr)
 {
     int reg = 0, i;
@@ -223,7 +260,6 @@ int allocate_register_32(struct r4300_core* r4300, unsigned int *addr)
                     last++;
                 }
                 r4300->recomp.regcache_state.last_access[i] = r4300->recomp.dst;
-                r4300->recomp.regcache_state.is64bits[i] = 0;
                 return i;
             }
         }
@@ -282,7 +318,10 @@ int allocate_register_64(struct r4300_core* r4300, unsigned long long *addr)
                 r4300->recomp.regcache_state.last_access[i] = r4300->recomp.dst;
                 if (r4300->recomp.regcache_state.is64bits[i] == 0)
                 {
-                    movsxd_reg64_reg32(i, i);
+                    if (r4300->recomp.regcache_state.dirty[i] || addr == r4300->recomp.regcache_state.r0)
+                        movsxd_reg64_reg32(i, i);
+                    else
+                        mov_xreg64_m64rel(i, addr);
                     r4300->recomp.regcache_state.is64bits[i] = 1;
                 }
                 return i;
@@ -331,6 +370,11 @@ int is64(struct r4300_core* r4300, unsigned int *addr)
     {
         if (r4300->recomp.regcache_state.last_access[i] != NULL && r4300->recomp.regcache_state.reg_content[i] == (unsigned long long *) addr)
         {
+            /* the lower half of a value there in memory: not known, as if
+             * it was not cached */
+            if (!r4300->recomp.regcache_state.is64bits[i] && !r4300->recomp.regcache_state.dirty[i]
+                    && r4300->recomp.regcache_state.reg_content[i] != r4300->recomp.regcache_state.r0)
+                return -1;
             return r4300->recomp.regcache_state.is64bits[i];
         }
     }

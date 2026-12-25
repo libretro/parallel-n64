@@ -49,11 +49,7 @@
 #include "main/profile.h"
 #endif
 
-#if defined(__x86_64__)
-  #include "x86_64/regcache.h"
-#else
-  #include "x86/regcache.h"
-#endif
+#include "hacktarux_dynarec/regcache.h"
 
 static void *malloc_exec(size_t size);
 static void free_exec(void *ptr, size_t length);
@@ -650,6 +646,37 @@ void dynarec_free_block(struct precomp_block* block)
     if (block->riprel_table) { free(block->riprel_table); block->riprel_table = NULL; }
 }
 
+/* Marks the instructions of a block that its own branches and jumps lead to */
+static void recomp_find_targets(const uint32_t* iw, uint32_t start, int length, uint8_t* targets, int count)
+{
+    int i;
+
+    memset(targets, 0, count);
+
+    for (i = 0; i < length; ++i)
+    {
+        uint32_t op = iw[i];
+        uint32_t major = op >> 26;
+        int32_t target;
+
+        if (!recomp_has_delay_slot(op) || major == 0x00)
+            continue;
+        if (major == 0x02 || major == 0x03)
+        {
+            uint32_t offset = (((start + i*4 + 4) & UINT32_C(0xf0000000))
+                    | ((op & UINT32_C(0x3ffffff)) << 2)) - start;
+            if (offset >= (uint32_t)count * 4)
+                continue;
+            target = (int32_t)(offset >> 2);
+        }
+        else
+            target = i + 1 + (int16_t)op;
+
+        if (target >= 0 && target < count)
+            targets[target] = 1;
+    }
+}
+
 /**********************************************************************
  ********************* recompile a block of code **********************
  **********************************************************************/
@@ -657,6 +684,7 @@ void dynarec_recompile_block(struct r4300_core* r4300, const uint32_t* iw, struc
 {
     int i, length, length2, finished;
     enum r4300_opcode opcode;
+    uint8_t targets[0x1000/4 + 0x1000/16];
 
     /* ??? not sure why we need these 2 different tests */
     int block_start_in_tlb = ((block->start & UINT32_C(0xc0000000)) != UINT32_C(0x80000000));
@@ -668,6 +696,8 @@ void dynarec_recompile_block(struct r4300_core* r4300, const uint32_t* iw, struc
 
     length = get_block_length(block);
     length2 = length - 2 + (length >> 2);
+
+    recomp_find_targets(iw, block->start, length, targets, sizeof(targets));
 
     /* reset xxhash */
     block->xxhash = 0;
@@ -690,6 +720,8 @@ void dynarec_recompile_block(struct r4300_core* r4300, const uint32_t* iw, struc
         r4300->recomp.dst = block->block + i;
         r4300->recomp.dst->addr = block->start + i*4;
         r4300->recomp.dst->reg_cache_infos.need_map = 0;
+        if (targets[i])
+            widen_registers(r4300);
         r4300->recomp.dst->local_addr = r4300->recomp.code_length;
 
         if (block_start_in_tlb)
@@ -771,7 +803,9 @@ void dynarec_recompile_block(struct r4300_core* r4300, const uint32_t* iw, struc
         r4300->recomp.dst->ops = dynarec_fin_block;
         genfin_block(r4300);
         ++i;
-        if (i <= length2) // useful when last opcode is a jump
+        /* when the last opcode is a jump, it returns here from its delay slot;
+         * the block has room for it, get_block_memsize() */
+        if (i <= length + (length >> 2))
         {
             r4300->recomp.dst = block->block + i;
             r4300->recomp.dst->addr = block->start + i*4;
