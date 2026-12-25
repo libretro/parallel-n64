@@ -434,9 +434,14 @@ void gen_RESERVED_COP2(struct r4300_core* r4300)
 
 /* Load instructions */
 
+/* The loads of a byte and of a halfword jump further than eight bits say. A
+ * branch likely has a jump of its own open over its delay slot, where one of
+ * these may be, and there is one place to keep where such a jump began: they
+ * leave it as they found it. */
 void gen_LB(struct r4300_core* r4300)
 {
     int gpr1, gpr2, base1, base2;
+    const unsigned int outer_jump = r4300->recomp.jump_start32;
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[24]);
 #endif
@@ -499,6 +504,7 @@ void gen_LB(struct r4300_core* r4300)
 
     /* else (RDRAM read), read byte */
     jump_end_rel32(r4300);
+    r4300->recomp.jump_start32 = outer_jump;
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 3); // 4
@@ -511,6 +517,7 @@ void gen_LB(struct r4300_core* r4300)
 void gen_LBU(struct r4300_core* r4300)
 {
     int gpr1, gpr2, base1, base2;
+    const unsigned int outer_jump = r4300->recomp.jump_start32;
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[28]);
 #endif
@@ -571,6 +578,7 @@ void gen_LBU(struct r4300_core* r4300)
 
     /* else (RDRAM read), read byte */
     jump_end_rel32(r4300);
+    r4300->recomp.jump_start32 = outer_jump;
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 3); // 4
@@ -585,6 +593,7 @@ void gen_LBU(struct r4300_core* r4300)
 void gen_LH(struct r4300_core* r4300)
 {
     int gpr1, gpr2, base1, base2;
+    const unsigned int outer_jump = r4300->recomp.jump_start32;
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[25]);
 #endif
@@ -646,6 +655,7 @@ void gen_LH(struct r4300_core* r4300)
     jmp_imm_short(24); // 2
 
     jump_end_rel32(r4300);
+    r4300->recomp.jump_start32 = outer_jump;
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 2); // 4
@@ -658,6 +668,7 @@ void gen_LH(struct r4300_core* r4300)
 void gen_LHU(struct r4300_core* r4300)
 {
     int gpr1, gpr2, base1, base2;
+    const unsigned int outer_jump = r4300->recomp.jump_start32;
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[29]);
 #endif
@@ -717,6 +728,7 @@ void gen_LHU(struct r4300_core* r4300)
     jmp_imm_short(23); // 2
 
     jump_end_rel32(r4300);
+    r4300->recomp.jump_start32 = outer_jump;
     mov_reg64_imm64(base1, (unsigned long long) r4300->rdram->dram); // 10
     and_reg32_imm32(gpr2, 0x7FFFFF); // 6
     xor_reg8_imm8(gpr2, 2); // 4

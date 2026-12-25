@@ -30,6 +30,8 @@ or_ = lambda rd, rs, rt: special(0x25, rs, rt, rd)
 jalr = lambda rd, rs: special(9, rs, 0, rd)
 jal = lambda to: (3 << 26) | (to >> 2) & 0x3ffffff
 END = [beq(0, 0, -1), 0]
+LOADS = [("LB", 0x20, 7), ("LBU", 0x24, 7), ("LH", 0x21, 6), ("LHU", 0x25, 6), ("LW", 0x23, 4), ("LWU", 0x27, 4),
+         ("LD", 0x37, 0)]
 S = lambda v: v & 0xffffffff | (0xffffffff00000000 if v & 0x80000000 else 0)
 
 
@@ -68,6 +70,11 @@ CASES = [
     ("DCFC2 without COP2", lambda at: [0x48600000, 0], {RAISED: 0x20000000 | 11 << 2, RAISED + 8: lambda at: S(at)}),
     ("DCFC2 with COP2", lambda at: li(1, 0x74000000) + [mtc0(1, STATUS), 0, 0, 0x48600000, 0],
         {RAISED: 0x20000000 | 10 << 2, RAISED + 8: lambda at: S(at + 20)}),
+    *(("a branch likely%s taken over %s" % ("" if taken else " not", name),
+        lambda at, op=op, last=last, taken=taken: [
+            ori(1, 0, 1), sd(1, 0x40), ori(2, 0, 7), ori(3, 0, 5), mips(0x14, 0, 0 if taken else 1, 3),
+            mips(op, BASE, 2, 0x40 + last), ori(3, 0, 9), 0, sd(2, 0), sd(3, 8)],
+        {0: 1 if taken else 7, 8: 5 if taken else 9}) for name, op, last in LOADS for taken in (True, False)),
     ("JAL's delay slot reads the return address",
         lambda at: [ori(RA, 0, 3), jal(at + 16), sd(RA, 0), 0, ori(1, 0, 9), sd(1, 8)],
         {0: lambda at: S(at + 12), 8: 9}),
