@@ -374,7 +374,8 @@ static void upscaler_keep(const float *xyz, const double *planes, const gliden64
       if (view->cull == 3 || (view->cull == 1) == front)
       {
          if (!(flags & RDP_UPSCALER_SECOND_HALF))
-            rdp_upscaler_triangle_culled(up_geometry, signature);
+            rdp_upscaler_triangle_culled(up_geometry, (flags & RDP_UPSCALER_NEAR_CUT) ? NULL : xyz,
+                  signature, texels);
          return;
       }
    }
@@ -462,7 +463,7 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
    }
    if (n < 3)
    {
-      rdp_upscaler_triangle_culled(up_geometry, signature);
+      rdp_upscaler_triangle_culled(up_geometry, NULL, signature, texels);
       return;
    }
    for (i = 0; i < n; i++)

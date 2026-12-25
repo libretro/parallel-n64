@@ -166,6 +166,16 @@ typedef struct upscaler_prim
    double owed[2];
 } upscaler_prim_t;
 
+/* A triangle not drawn as it faced away: its corners, by which it is found
+ * when it turns to face */
+typedef struct upscaler_away
+{
+   uint64_t signature;
+   uint32_t ordinal;
+   uint32_t texels;
+   float cx[3], cy[3];
+} upscaler_away_t;
+
 /* What of a triangle of the frame before a search goes by first. They are in
  * a row by signature and then by ordinal, so that those near a place are
  * next to each other in memory */
@@ -174,7 +184,8 @@ typedef struct upscaler_place
    /* the middle of its corners */
    float x, y;
    uint32_t texels;
-   /* in the frame before, from 1; 0: none is drawn there */
+   /* in the frame before, from 1; 0: none is drawn there. Then @texels is
+    * where the corners of the one that faced away are, from 1, or 0 */
    uint32_t index;
 } upscaler_place_t;
 
@@ -200,6 +211,9 @@ typedef struct upscaler_record
    upscaler_prim_t *prims;
    unsigned num_prims;
    unsigned cap_prims;
+   upscaler_away_t *away;
+   unsigned num_away;
+   unsigned cap_away;
    /* as many of them have their writer, or none */
    unsigned num_named;
    /* signature -> triangles drawn under it so far */
@@ -235,6 +249,11 @@ struct rdp_upscaler
    unsigned prev_count;
    upscaler_prim_t *spare;
    unsigned cap_spare;
+   /* those of it that faced away, as @prev, and the one of them last found */
+   upscaler_away_t *prev_away;
+   upscaler_away_t *spare_away;
+   unsigned cap_spare_away;
+   upscaler_prim_t turned;
    /* and where each is by signature and ordinal: signature -> the first of
     * its places, from 1 */
    upscaler_place_t *places;
@@ -517,9 +536,11 @@ void rdp_upscaler_free(rdp_upscaler_t *u)
    for (i = 0; i < UPSCALER_RECORDS; i++)
    {
       free(u->records[i].prims);
+      free(u->records[i].away);
       upscaler_table_free(&u->records[i].ordinals);
    }
    free(u->spare);
+   free(u->spare_away);
    free(u->places);
    free(u->kin_places);
    upscaler_table_free(&u->kin_table);
@@ -540,9 +561,11 @@ bool rdp_upscaler_reserve(rdp_upscaler_t *u, unsigned triangles)
    {
       upscaler_record_t *rec = &u->records[i];
       ok = upscaler_grow((void**)&rec->prims, &rec->cap_prims, triangles, sizeof(*rec->prims)) && ok;
+      ok = upscaler_grow((void**)&rec->away, &rec->cap_away, triangles, sizeof(*rec->away)) && ok;
       ok = upscaler_table_reserve(&rec->ordinals, triangles) && ok;
    }
    ok = upscaler_grow((void**)&u->spare, &u->cap_spare, triangles, sizeof(*u->spare)) && ok;
+   ok = upscaler_grow((void**)&u->spare_away, &u->cap_spare_away, triangles, sizeof(*u->spare_away)) && ok;
    ok = upscaler_grow((void**)&u->places, &u->cap_places, triangles, sizeof(*u->places)) && ok;
    ok = upscaler_grow((void**)&u->kin_places, &u->cap_kin_places, triangles, sizeof(*u->kin_places)) && ok;
    ok = upscaler_table_reserve(&u->prev_table, triangles) && ok;
@@ -670,13 +693,20 @@ static upscaler_record_t *upscaler_record_for_draw(rdp_upscaler_t *u)
          /* (its triangles stay the frame before) */
          upscaler_prim_t *prims = rec->prims;
          unsigned cap           = rec->cap_prims;
+         upscaler_away_t *away  = rec->away;
+         unsigned cap_away      = rec->cap_away;
          rec->prims     = u->spare;
          rec->cap_prims = u->cap_spare;
          u->spare       = prims;
          u->cap_spare   = cap;
+         rec->away         = u->spare_away;
+         rec->cap_away     = u->cap_spare_away;
+         u->spare_away     = away;
+         u->cap_spare_away = cap_away;
          u->prev_record = NULL;
       }
       rec->num_prims  = 0;
+      rec->num_away   = 0;
       upscaler_table_clear(&rec->ordinals);
       rec->serial     = ++u->serial;
       rec->addr       = u->color_addr;
@@ -1067,12 +1097,28 @@ void rdp_upscaler_rectangle(rdp_upscaler_t *u, uint32_t xh, uint32_t yh,
          (float)xl / 4.0f, (float)yl / 4.0f, signature);
 }
 
-void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature)
+void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, const float *xyz,
+      uint64_t signature, uint32_t texels)
 {
    upscaler_record_t *rec = upscaler_record_for_draw(u);
    uint32_t *count        = rec ? upscaler_table_get(&rec->ordinals, signature) : NULL;
-   if (count)
-      (*count)++;
+   if (!count)
+      return;
+   if (     xyz && rec->num_away < UPSCALER_MAX_PRIMS
+         && upscaler_grow((void**)&rec->away, &rec->cap_away, rec->num_away + 1, sizeof(*rec->away)))
+   {
+      upscaler_away_t *a = &rec->away[rec->num_away++];
+      unsigned i;
+      a->signature = signature;
+      a->ordinal   = *count;
+      a->texels    = texels;
+      for (i = 0; i < 3; i++)
+      {
+         a->cx[i] = xyz[3 * i];
+         a->cy[i] = xyz[3 * i + 1];
+      }
+   }
+   (*count)++;
 }
 
 bool rdp_upscaler_draw_jitter(rdp_upscaler_t *u, float *jitter_x, float *jitter_y)
@@ -1201,6 +1247,47 @@ static float upscaler_area(const upscaler_prim_t *p, const unsigned char *perm)
         - (p->cx[perm[2]] - x) * (p->cy[perm[1]] - y);
 }
 
+/* @p, given by its vertices, as it was in the frame before if it faced away
+ * then: the one not drawn at @ordinal, if that has its texels. NULL, or
+ * what is known of it, its corners, and in @cost how unlike it is as
+ * upscaler_match has it. */
+static const upscaler_prim_t *upscaler_match_away(rdp_upscaler_t *u, const upscaler_prim_t *p,
+      const upscaler_trail_t *trail, long ordinal, const float *limit, float *cost, float *by)
+{
+   const upscaler_away_t *a;
+   float dx[3], dy[3];
+   unsigned i;
+   if (     ordinal < 0 || ordinal >= trail->num_places
+         || trail->places[ordinal].index || !trail->places[ordinal].texels)
+      return NULL;
+   a = &u->prev_away[trail->places[ordinal].texels - 1];
+   if (a->texels != p->texels)
+      return NULL;
+   by[0] = by[1] = *cost = 0.0f;
+   for (i = 0; i < 3; i++)
+   {
+      dx[i] = a->cx[i] - p->cx[i];
+      dy[i] = a->cy[i] - p->cy[i];
+      if (dx[i] * dx[i] + dy[i] * dy[i] > limit[i])
+         return NULL;
+      by[0] += dx[i] / 3.0f;
+      by[1] += dy[i] / 3.0f;
+   }
+   for (i = 0; i < 3; i++)
+      *cost += (dx[i] - by[0]) * (dx[i] - by[0]) + (dy[i] - by[1]) * (dy[i] - by[1]);
+   *cost += UPSCALER_MOVE_COST * ((by[0] - trail->move_x) * (by[0] - trail->move_x)
+         + (by[1] - trail->move_y) * (by[1] - trail->move_y));
+   memset(&u->turned, 0, sizeof(u->turned));
+   u->turned.signature = p->signature;
+   u->turned.kind      = p->kind;
+   u->turned.ordinal   = a->ordinal;
+   u->turned.flags     = UPSCALER_VERTICES;
+   u->turned.texels    = a->texels;
+   memcpy(u->turned.cx, a->cx, sizeof(a->cx));
+   memcpy(u->turned.cy, a->cy, sizeof(a->cy));
+   return &u->turned;
+}
+
 /* The triangle of the frame before that @p is: of those drawn under its
  * signature with an ordinal near its own, the one most like it, its
  * vertices in @perm order; NULL when none is near enough.
@@ -1211,7 +1298,7 @@ static float upscaler_area(const upscaler_prim_t *p, const unsigned char *perm)
  * come in the same order and move alike: @trail is of the one before @p,
  * and then of @p. (The RDP is not given those that face away: as a mesh
  * turns, the order slides.) */
-static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
+static const upscaler_prim_t *upscaler_match(rdp_upscaler_t *u,
       const upscaler_prim_t *p, const rdp_upscaler_framebuffer_t *fb,
       float ox, float oy, int window, upscaler_trail_t *trail, unsigned *perm)
 {
@@ -1362,6 +1449,24 @@ static const upscaler_prim_t *upscaler_match(const rdp_upscaler_t *u,
             perm[1]   = upscaler_perms[i][1];
             perm[2]   = upscaler_perms[i][2];
          }
+      }
+   }
+   /* (what turned to face was not drawn: a neighbour is not it) */
+   for (step = 0; step < 2 && (p->flags & UPSCALER_VERTICES) && !(step && !trail->order); step++)
+   {
+      const int away = step ? 0 : trail->order;
+      float cost, by[2];
+      const upscaler_prim_t *q = upscaler_match_away(u, p, trail, (long)p->ordinal + away, limit, &cost, by);
+      if (q && (!best || cost < best_cost))
+      {
+         best      = q;
+         best_cost = cost;
+         found     = away;
+         found_x   = by[0];
+         found_y   = by[1];
+         perm[0]   = 0;
+         perm[1]   = 1;
+         perm[2]   = 2;
       }
    }
    if (best)
@@ -2569,7 +2674,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   perm[2] = 2;
                }
             }
-            if (q)
+            if (q && q != &u->turned)
                turn = (long)(q - u->prev) - (long)i;
             same = !texels && q && upscaler_same_corners(p, q);
             cut  = upscaler_cut(p, ox, oy, w, h);
@@ -2829,6 +2934,7 @@ static void upscaler_keep(rdp_upscaler_t *u, upscaler_record_t *rec)
    u->prev        = rec->prims;
    u->prev_record = rec;
    u->prev_count  = rec->num_prims;
+   u->prev_away   = rec->away;
    upscaler_table_clear(&u->prev_table);
    upscaler_table_clear(&u->prev_exact);
    upscaler_table_clear(&u->prev_texels);
@@ -2880,6 +2986,14 @@ static void upscaler_keep(rdp_upscaler_t *u, upscaler_record_t *rec)
          break;
       p->kin = *slot;
       *slot  = i + 1;
+   }
+   for (i = 0; i < rec->num_away; i++)
+   {
+      /* (where none of a mesh was drawn, none turns: it comes into view) */
+      const upscaler_away_t *a = &rec->away[i];
+      const uint32_t first     = upscaler_table_find(&u->prev_table, a->signature);
+      if (first && !u->places[first + a->ordinal].index)
+         u->places[first + a->ordinal].texels = i + 1;
    }
 }
 

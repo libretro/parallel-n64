@@ -276,8 +276,11 @@ typedef struct rdp_upscaler_texture
 } rdp_upscaler_texture_t;
 void rdp_upscaler_set_texture(rdp_upscaler_t *u, const rdp_upscaler_texture_t *texture);
 /* A triangle that is not drawn, as it faces away: it has its place in the
- * order of those drawn alike, by which each is found again */
-void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, uint64_t signature);
+ * order of those drawn alike, by which each is found again. @xyz and
+ * @texels as rdp_upscaler_triangle_vertices has them, by which it is itself
+ * when it turns to face; NULL where it is not known. */
+void rdp_upscaler_triangle_culled(rdp_upscaler_t *u, const float *xyz,
+      uint64_t signature, uint32_t texels);
 /* A rectangle by its corners in native pixels. @signature: rectangles
  * that show the same thing at the same size, wherever they are; 0 for one
  * that stands still. Drawn after everything depth has a say in, and with a

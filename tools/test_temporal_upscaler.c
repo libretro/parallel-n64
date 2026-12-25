@@ -1578,7 +1578,7 @@ static void test_mesh(void)
                xyz[3] = (float)bx; xyz[4] = (float)ym;
                xyz[6] = (float)cx; xyz[7] = (float)yl;
                if (frame && i % 3 == 0)
-                  rdp_upscaler_triangle_culled(u, sig(70));
+                  rdp_upscaler_triangle_culled(u, NULL, sig(70), 0);
                else
                   rdp_upscaler_triangle_vertices(u, xyz, NULL, sig(70), 0, 0);
             }
@@ -1962,8 +1962,56 @@ static void test_tip(void)
    rdp_upscaler_free(u);
 }
 
+/* One of a mesh that faced away and turns to face was where its own corners
+ * were, not where the nearest that was drawn is; and the ones after it go by
+ * the mesh's move, not by that */
+static void test_turn(void)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned i;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 4; frame++)
+   {
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      for (i = 0; i < 6; i++)
+      {
+         const float x = 60.0f + 3.0f * (float)frame, y = 40.0f + 25.0f * (float)i;
+         float xyz[9];
+         memset(xyz, 0, sizeof(xyz));
+         xyz[0] = x;         xyz[1] = y;
+         xyz[3] = x + 20.0f; xyz[4] = y + 4.0f;
+         xyz[6] = x + 10.0f; xyz[7] = y + 22.0f;
+         /* the second and the third turn to face in the last */
+         if ((i == 1 || i == 2) && frame < 3)
+         {
+            xyz[6] = x + 10.4f;
+            xyz[7] = y + 1.0f;
+            rdp_upscaler_triangle_culled(u, xyz, sig(90), 7 + i);
+            continue;
+         }
+         if (i == 1 || i == 2)
+         {
+            xyz[6] = x + 9.6f;
+            xyz[7] = y + 3.0f;
+         }
+         rdp_upscaler_triangle_vertices(u, xyz, NULL, sig(90), 7 + i,
+               RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE);
+      }
+      scanout(u, FB, &g);
+   }
+   CHECK(g.num_vertices == 18, "all six are drawn");
+   for (i = 0; i < g.num_vertices; i++)
+      CHECK(near(g.vertices[i].motion_x, -3.0 * SCALE, 1.0 * SCALE)
+            && near(g.vertices[i].motion_y, 0.0, 2.5 * SCALE), "it was where it faced away");
+   rdp_upscaler_free(u);
+}
+
 static void test_all(void)
 {
+   test_turn();
    test_tip();
    test_view();
    unsigned i;
