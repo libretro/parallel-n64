@@ -57,6 +57,12 @@ static void process_cart_command(void* jbd,
     } break;
 
     case JCMD_EEPROM_READ: {
+        /* asked for more (libdragon: 9), it sends the block, then times out */
+        if (*tx == 2 && *rx > 8) {
+            eeprom_read_block(&cart->eeprom, tx_buf[1], &rx_buf[0]);
+            *rx |= 0x40;
+            break;
+        }
         JOYBUS_CHECK_COMMAND_FORMAT(2, 8)
         eeprom_read_block(&cart->eeprom, tx_buf[1], &rx_buf[0]);
     } break;
