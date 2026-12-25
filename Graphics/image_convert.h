@@ -68,7 +68,7 @@ static INLINE uint32_t YUVtoRGBA8888(uint8_t y, uint8_t u, uint8_t v)
 	if (g < 0) g = 0;
 	if (b < 0) b = 0;
 
-	return (0xff << 24) | (b << 16) | (g << 8) | r;
+	return (0xffu << 24) | (b << 16) | (g << 8) | r;
 }
 
 static uint16_t YUVtoRGB565(uint8_t y, uint8_t u, uint8_t v)

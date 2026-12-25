@@ -47,6 +47,8 @@
 #define BLOCK_BYTES     (128u * 1024 * 1024)
 #define MAX_BLOCKS      16
 #define MAX_SPANS       2048
+/* the clears and uploads recorded together, ahead of the draws */
+#define MAX_FILLS       128
 
 #define VKR_DEVICE_FUNCS(X) \
    X(CreateImage) X(DestroyImage) X(CreateImageView) X(DestroyImageView) \
@@ -103,6 +105,8 @@ typedef struct vkr_image
    VkImageLayout layout;
    vkr_alloc   alloc;
    uint32_t    used_serial;
+   uint32_t    fill_batch;  /* where fill_batch is the renderer's: its fill is fills[fill_at] */
+   uint32_t    fill_at;
    uint16_t    gen;
    uint16_t    w, h;
    uint8_t     samples, levels, is_depth, live, attached;
@@ -125,6 +129,7 @@ typedef struct vkr_stock
    VkImageLayout layout;
    vkr_alloc     alloc;
    uint32_t      used_serial;
+   uint32_t      fill_batch, fill_at;
    uint16_t      w, h;
    uint8_t       levels, samples;
    int           fmt;
@@ -165,6 +170,16 @@ typedef struct vkr_fbo
 typedef struct vkr_rp { VkFormat color, depth; uint32_t samples; int writer; VkRenderPass rp, rp_ro; } vkr_rp;
 
 typedef struct vkr_sampler_entry { uint32_t key; float max_lod; float aniso; VkSampler s; } vkr_sampler_entry;
+
+/* A clear or an upload of an image nothing recorded reads yet */
+typedef struct vkr_fill
+{
+   VkImage            image;
+   VkImageLayout      from;
+   VkImageAspectFlags aspect;
+   uint8_t            clear, samples;
+   VkBufferImageCopy  copy;
+} vkr_fill;
 
 enum { G_IMAGE = 0, G_VIEW, G_FB, G_BUFFER, G_MEMORY };
 typedef struct vkr_garbage { int kind; uint64_t handle; vkr_alloc alloc; } vkr_garbage;
@@ -334,6 +349,12 @@ struct vkr_renderer
    int frame_open;
    VkCommandBuffer cmd, xfer;
    int xfer_open;
+   /* what goes ahead of the draws, put into xfer all at once: one barrier
+    * before and one after for all of it. An image is in it once */
+   vkr_fill fills[MAX_FILLS];
+   VkImageMemoryBarrier fill_barriers[MAX_FILLS];
+   unsigned n_fills;
+   uint32_t fill_batch;
    int pass_open;
    int depth_ro;              /* the next pass reads its depth attachment as a texture */
    int pass_depth_ro;         /* the open pass does */
@@ -878,6 +899,8 @@ static void end_pass(vkr_renderer *r)
    r->pass_open = 0;
 }
 
+static void fills_record(vkr_renderer *r);
+
 /* Sends what is recorded. Returns its fence's serial. */
 static uint32_t submit(vkr_renderer *r)
 {
@@ -888,6 +911,7 @@ static uint32_t submit(vkr_renderer *r)
    uint32_t done = r->serial;
 
    end_pass(r);
+   fills_record(r);
    F(EndCommandBuffer)(r->cmd);
    F(EndCommandBuffer)(r->xfer);
    cmds[0] = r->xfer;
@@ -924,10 +948,104 @@ static void flush(vkr_renderer *r)
    begin_cmds(r);
 }
 
-static VkCommandBuffer xfer_cmd(vkr_renderer *r)
+static void fill_barrier_all(vkr_renderer *r, int after)
 {
+   VkPipelineStageFlags src = 0, dst = 0, s, d;
+   unsigned k;
+   memset(r->fill_barriers, 0, r->n_fills * sizeof(r->fill_barriers[0]));
+   for (k = 0; k < r->n_fills; k++)
+   {
+      VkImageMemoryBarrier *b = &r->fill_barriers[k];
+      const vkr_fill *f = &r->fills[k];
+      b->sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+      b->oldLayout = after ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : f->from;
+      b->newLayout = after ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      layout_info(b->oldLayout, &s, &b->srcAccessMask);
+      layout_info(b->newLayout, &d, &b->dstAccessMask);
+      src |= s;
+      dst |= d;
+      b->srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      b->dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      b->image = f->image;
+      b->subresourceRange.aspectMask = f->aspect;
+      b->subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
+      b->subresourceRange.layerCount = 1;
+   }
+   F(CmdPipelineBarrier)(r->xfer, src, dst, 0, 0, NULL, 0, NULL, r->n_fills, r->fill_barriers);
+}
+
+static void clear_image(vkr_renderer *r, VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, unsigned samples)
+{
+   VkImageSubresourceRange range;
+   memset(&range, 0, sizeof(range));
+   range.aspectMask = aspect;
+   range.levelCount = VK_REMAINING_MIP_LEVELS;
+   range.layerCount = 1;
+   if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
+   {
+      VkClearDepthStencilValue v;
+      v.depth = 0.f;
+      v.stencil = 0;
+      F(CmdClearDepthStencilImage)(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &range);
+   }
+   else if (samples <= 1)
+   {
+      VkClearColorValue c;
+      memset(&c, 0, sizeof(c));
+      F(CmdClearColorImage)(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &range);
+   }
+}
+
+static void fills_record(vkr_renderer *r)
+{
+   unsigned k;
+   if (!r->n_fills)
+      return;
    r->xfer_open = 1;
-   return r->xfer;
+   fill_barrier_all(r, 0);
+   for (k = 0; k < r->n_fills; k++)
+   {
+      const vkr_fill *f = &r->fills[k];
+      if (f->clear)
+         clear_image(r, r->xfer, f->image, f->aspect, f->samples);
+      else
+         F(CmdCopyBufferToImage)(r->xfer, r->f->ring, f->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &f->copy);
+   }
+   fill_barrier_all(r, 1);
+   r->n_fills = 0;
+   r->fill_batch++;
+}
+
+/* Ahead of the draws, @i written as @copy says, or cleared: read as a texture
+ * from then on. A clear all of which is written over is not made. */
+static void fill_add(vkr_renderer *r, vkr_image *i, const VkBufferImageCopy *copy)
+{
+   vkr_fill *f;
+   if (i->fill_batch == r->fill_batch)
+   {
+      f = &r->fills[i->fill_at];
+      if (copy && f->clear && i->levels == 1 && copy->imageOffset.x == 0 && copy->imageOffset.y == 0
+            && copy->imageExtent.width == i->w && copy->imageExtent.height == i->h)
+      {
+         f->clear = 0;
+         f->copy  = *copy;
+         return;
+      }
+      fills_record(r);
+   }
+   else if (r->n_fills == MAX_FILLS)
+      fills_record(r);
+   i->fill_batch = r->fill_batch;
+   i->fill_at    = r->n_fills;
+   f = &r->fills[r->n_fills++];
+   f->image   = i->image;
+   f->from    = i->layout;
+   f->aspect  = aspect_of(i);
+   f->samples = i->samples;
+   f->clear   = !copy;
+   if (copy)
+      f->copy = *copy;
+   i->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
 /* ---- ring ---- */
@@ -1093,6 +1211,8 @@ static int stock_keep(vkr_renderer *r, const vkr_image *i)
    s->layout = i->layout;
    s->alloc = i->alloc;
    s->used_serial = i->used_serial;
+   s->fill_batch = i->fill_batch;
+   s->fill_at = i->fill_at;
    s->w = i->w;
    s->h = i->h;
    s->levels = i->levels;
@@ -1165,29 +1285,8 @@ static int color_attachable(int fmt)
 /* @i zeroed in @cmd, from the layout it has, then read as a texture */
 static void image_zero(vkr_renderer *r, vkr_image *i, VkCommandBuffer cmd)
 {
-   const int depth = i->is_depth;
-   const unsigned samples = i->samples;
    image_barrier(r, cmd, i->image, aspect_of(i), i->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-   {
-      VkImageSubresourceRange range;
-      memset(&range, 0, sizeof(range));
-      range.aspectMask = aspect_of(i);
-      range.levelCount = VK_REMAINING_MIP_LEVELS;
-      range.layerCount = 1;
-      if (depth)
-      {
-         VkClearDepthStencilValue v;
-         v.depth = 0.f;
-         v.stencil = 0;
-         F(CmdClearDepthStencilImage)(cmd, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &range);
-      }
-      else if (samples <= 1)
-      {
-         VkClearColorValue c;
-         memset(&c, 0, sizeof(c));
-         F(CmdClearColorImage)(cmd, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &range);
-      }
-   }
+   clear_image(r, cmd, i->image, aspect_of(i), i->samples);
    image_barrier(r, cmd, i->image, aspect_of(i), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
    i->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -1296,10 +1395,11 @@ static int image_make(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples,
    i->fmt = fmt;
    i->layout = VK_IMAGE_LAYOUT_UNDEFINED;
    i->used_serial = 0;
+   i->fill_batch = r->fill_batch - 1;
 
    /* a texture is never garbage until written: zero it, on the side */
    frame_begin(r);
-   image_zero(r, i, xfer_cmd(r));
+   fill_add(r, i, NULL);
    return 1;
 }
 
@@ -1307,20 +1407,29 @@ static int image_make(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples,
 static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples,
       unsigned w, unsigned h, unsigned levels)
 {
-   unsigned k;
+   unsigned k, found = r->n_stock;
    if (!samples)
       samples = 1;
    for (k = 0; k < r->n_stock; k++)
    {
       const vkr_stock *s = &r->stock[k];
-      VkCommandBuffer cmd;
       if (s->fmt != fmt || s->w != w || s->h != h || s->levels != levels || s->samples != samples)
          continue;
+      found = k;
+      /* one that is read by what is being recorded only if there is no other */
+      if (!r->frame_open || s->used_serial != r->serial)
+         break;
+   }
+   if (found < r->n_stock)
+   {
+      const vkr_stock *s = &r->stock[k = found];
       i->image = s->image;
       i->view = s->view;
       i->alloc = s->alloc;
       i->layout = s->layout;
       i->used_serial = s->used_serial;
+      i->fill_batch = s->fill_batch;
+      i->fill_at = s->fill_at;
       i->format = to_vk_format(r, fmt);
       i->w = (uint16_t)w;
       i->h = (uint16_t)h;
@@ -1335,11 +1444,10 @@ static int image_create(vkr_renderer *r, vkr_image *i, int fmt, unsigned samples
       if (i->used_serial == r->serial)
       {
          end_pass(r);
-         cmd = r->cmd;
+         image_zero(r, i, r->cmd);
       }
       else
-         cmd = xfer_cmd(r);
-      image_zero(r, i, cmd);
+         fill_add(r, i, NULL);
       return 1;
    }
    /* one of a larger shape is kept when let go from now on, and the next
@@ -1446,13 +1554,13 @@ static void upload(vkr_renderer *r, vkr_image *i, unsigned level, unsigned x, un
 
    /* Not read yet by what is being recorded: it goes ahead of it, and the
     * render pass stays open. */
-   if (in_this_cmd)
+   if (!in_this_cmd)
    {
-      end_pass(r);
-      cmd = r->cmd;
+      fill_add(r, i, &c);
+      return;
    }
-   else
-      cmd = xfer_cmd(r);
+   end_pass(r);
+   cmd = r->cmd;
    image_barrier(r, cmd, i->image, aspect_of(i), i->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
    F(CmdCopyBufferToImage)(cmd, r->f->ring, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
    image_barrier(r, cmd, i->image, aspect_of(i), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -5240,6 +5348,7 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
       r->cfg.n64_depth_compare = 0;
    r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
 
+   r->fill_batch = 1;
    r->images = (vkr_image*)calloc(MAX_IMAGES, sizeof(vkr_image));
    r->image_free = (uint32_t*)malloc(MAX_IMAGES * sizeof(uint32_t));
    r->fbos = (vkr_fbo*)calloc(MAX_FBOS, sizeof(vkr_fbo));
@@ -5338,6 +5447,7 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    if (r->cfg.n64_depth_compare)
    {
       vkr_image *d = &r->images[r->dummy_storage];
+      fills_record(r);
       image_barrier(r, r->xfer, d->image, VK_IMAGE_ASPECT_COLOR_BIT, d->layout, VK_IMAGE_LAYOUT_GENERAL);
       d->layout = VK_IMAGE_LAYOUT_GENERAL;
    }

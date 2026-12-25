@@ -391,7 +391,8 @@ void gli_tex_decode_bg_rows(const struct gli_tex *t, const gli_tex_format *f,
 	u8 *d = (u8*)dst;
 	if (maxTx > clampS)
 		maxTx = clampS;
-	rowBytes = ((maxTx + 1) << 2) + 4;
+	/* what the row holds, in whole words, and one of slack */
+	rowBytes = ((((maxTx + 1) << t->size >> 1) + 3) & ~3U) + 4;
 	if (rowBytes > sizeof(s_bg_row))
 		rowBytes = sizeof(s_bg_row);
 	for (y = y0; y < y0 + rows; ++y, d += pitch) {
