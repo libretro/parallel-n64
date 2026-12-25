@@ -27,6 +27,7 @@
 #include "Config.h"
 
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RSP/gSP_state.h"
 
 GLInfo OGL;
@@ -336,6 +337,8 @@ static void _setBlendMode(void)
 
 static void _updateStates(void)
 {
+   float offsetS, offsetT;
+
    if (gDP.otherMode.cycleType == G_CYC_COPY)
       Combiner_Set(EncodeCombineMode(0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0), -1);
    else if (gDP.otherMode.cycleType == G_CYC_FILL)
@@ -437,7 +440,8 @@ static void _updateStates(void)
             SC_ForceUniform2f(uTexOffset[0], gSP.textureTile[0]->fuls, gSP.textureTile[0]->fult);
             SC_ForceUniform2f(uCacheShiftScale[0], cache.current[0]->shiftScaleS, cache.current[0]->shiftScaleT);
             SC_ForceUniform2f(uCacheScale[0], cache.current[0]->scaleS, cache.current[0]->scaleT);
-            SC_ForceUniform2f(uCacheOffset[0], cache.current[0]->offsetS, cache.current[0]->offsetT);
+            TextureCache_Offset(cache.current[0], &offsetS, &offsetT);
+            SC_ForceUniform2f(uCacheOffset[0], offsetS, offsetT);
          }
          //else TextureCache_ActivateDummy(0);
 
@@ -449,7 +453,8 @@ static void _updateStates(void)
             SC_ForceUniform2f(uTexOffset[1], gSP.textureTile[1]->fuls, gSP.textureTile[1]->fult);
             SC_ForceUniform2f(uCacheShiftScale[1], cache.current[1]->shiftScaleS, cache.current[1]->shiftScaleT);
             SC_ForceUniform2f(uCacheScale[1], cache.current[1]->scaleS, cache.current[1]->scaleT);
-            SC_ForceUniform2f(uCacheOffset[1], cache.current[1]->offsetS, cache.current[1]->offsetT);
+            TextureCache_Offset(cache.current[1], &offsetS, &offsetT);
+            SC_ForceUniform2f(uCacheOffset[1], offsetS, offsetT);
          }
          //else TextureCache_ActivateDummy(1);
       }
@@ -592,6 +597,35 @@ void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list)
 	frameBufferList().setBufferChanged();
 #endif
 	gSP.changed |= CHANGED_VIEWPORT | CHANGED_GEOMETRYMODE;
+}
+
+/* The sprite in the first four vertices */
+void OGL_DrawSprite(void)
+{
+   const bool point = TextureCache_PointSampled();
+
+   OGL.sprite = true;
+   if (point)
+      gSP.changed |= CHANGED_TEXTURE;
+   OGL_DrawLLETriangle(4, false);
+   OGL.sprite = false;
+   if (point)
+      gSP.changed |= CHANGED_TEXTURE;
+}
+
+/* A texture rectangle's coordinates along one of them: @_step to the RDP's
+ * pixel, @_len of them, @_scale of the GPU's to one */
+static void texrect_coords(float _ul, float _lr, float _step, float _len, float _scale,
+      float _shift, float _tile, bool _point, float *_first, float *_last)
+{
+   *_first = _ul * _shift - _tile;
+   if (_point)
+   {
+      *_first = rdp_texrect_start(*_first, _step * _shift, _scale);
+      *_last  = *_first + _step * _shift * _len;
+   }
+   else
+      *_last  = (_lr + 1.0f) * _shift - _tile;
 }
 
 void OGL_AddTriangle(int v0, int v1, int v2)
@@ -909,7 +943,8 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 {
    struct FrameBuffer *pCurrentBuffer;
    float scaleX, scaleY, Z, W;
-   bool updateArrays;
+   float resS, resT, lenS, lenT;
+   bool updateArrays, point;
 
    if (gSP.changed || gDP.changed)
       _updateStates();
@@ -971,12 +1006,25 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
    OGL.rect[3].z = Z;
    OGL.rect[3].w = W;
 
+   /* the GPU's pixels to one of the RDP's, and the RDP's pixels along S and T */
+   resS  = pCurrentBuffer != NULL ? pCurrentBuffer->m_scaleX : OGL_GetScreenWidth() * gln64VI.rwidth;
+   resT  = pCurrentBuffer != NULL ? pCurrentBuffer->m_scaleY : OGL_GetScreenHeight() * gln64VI.rheight;
+   lenS  = _params->lrx - _params->ulx;
+   lenT  = _params->lry - _params->uly;
+   if (_params->flip)
+   {
+      const float res = resS, len = lenS;
+      resS = resT; resT = res;
+      lenS = lenT; lenT = len;
+   }
+   point = TextureCache_PointSampled() || gDP.otherMode.cycleType == G_CYC_COPY;
+
    if (scProgramCurrent->usesT0 && cache.current[0] && gSP.textureTile[0])
    {
-      OGL.rect[0].s0 = _params->uls * cache.current[0]->shiftScaleS - gSP.textureTile[0]->fuls;
-      OGL.rect[0].t0 = _params->ult * cache.current[0]->shiftScaleT - gSP.textureTile[0]->fult;
-      OGL.rect[3].s0 = (_params->lrs + 1.0f) * cache.current[0]->shiftScaleS - gSP.textureTile[0]->fuls;
-      OGL.rect[3].t0 = (_params->lrt + 1.0f) * cache.current[0]->shiftScaleT - gSP.textureTile[0]->fult;
+      texrect_coords(_params->uls, _params->lrs, _params->dsdx, lenS, resS, cache.current[0]->shiftScaleS,
+            gSP.textureTile[0]->fuls, point, &OGL.rect[0].s0, &OGL.rect[3].s0);
+      texrect_coords(_params->ult, _params->lrt, _params->dtdy, lenT, resT, cache.current[0]->shiftScaleT,
+            gSP.textureTile[0]->fult, point, &OGL.rect[0].t0, &OGL.rect[3].t0);
 
       if ((cache.current[0]->maskS) && !(cache.current[0]->mirrorS) && (fmod( OGL.rect[0].s0, cache.current[0]->width ) == 0.0f))
       {
@@ -1006,10 +1054,10 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 
    if (scProgramCurrent->usesT1 && cache.current[1] && gSP.textureTile[1])
    {
-      OGL.rect[0].s1 = _params->uls * cache.current[1]->shiftScaleS - gSP.textureTile[1]->fuls;
-      OGL.rect[0].t1 = _params->ult * cache.current[1]->shiftScaleT - gSP.textureTile[1]->fult;
-      OGL.rect[3].s1 = (_params->lrs + 1.0f) * cache.current[1]->shiftScaleS - gSP.textureTile[1]->fuls;
-      OGL.rect[3].t1 = (_params->lrt + 1.0f) * cache.current[1]->shiftScaleT - gSP.textureTile[1]->fult;
+      texrect_coords(_params->uls, _params->lrs, _params->dsdx, lenS, resS, cache.current[1]->shiftScaleS,
+            gSP.textureTile[1]->fuls, point, &OGL.rect[0].s1, &OGL.rect[3].s1);
+      texrect_coords(_params->ult, _params->lrt, _params->dtdy, lenT, resT, cache.current[1]->shiftScaleT,
+            gSP.textureTile[1]->fult, point, &OGL.rect[0].t1, &OGL.rect[3].t1);
 
       if ((cache.current[1]->maskS) && (fmod( OGL.rect[0].s1, cache.current[1]->width ) == 0.0f) && !(cache.current[1]->mirrorS))
       {

@@ -16,6 +16,7 @@
 #include "gDP.h"
 #include "VI.h"
 #include "gli_tex.h"
+#include "gli_drawer.h"
 #include "gli_textures.h"
 #include "gli_fb_rdram.h"
 #include "gli_framebuffer.h"
@@ -312,9 +313,15 @@ static void updateTextureParams(CombinerValues * _v, u32 _groups, const gli_tex 
 		}
 
 		if (_cur[t] != NULL) {
+			float half;
 			textureShiftScale(t, _cur[t], &shiftScale[t][0], &shiftScale[t][1]);
 			SET2(scale[t], _cur[t]->scaleS, _cur[t]->scaleT);
-			SET2(cacheOffset[t], _cur[t]->offsetS, _cur[t]->offsetT);
+			/* the half texel is to a texel's middle, which a filter
+			 * weighs from; point sampled, a triangle takes the
+			 * texel its coordinate is in */
+			half = gDP.otherMode.textureFilter == G_TF_POINT && !gli_drawer_is_sprite() &&
+				_cur[t]->frameBufferTexture == GLI_TEX_FB_NONE ? 0.5f : 0.0f;
+			SET2(cacheOffset[t], _cur[t]->offsetS - half, _cur[t]->offsetT - half);
 			nFB[t] = _cur[t]->frameBufferTexture;
 		}
 	}

@@ -94,12 +94,14 @@ typedef struct
     unsigned int    renderState;
 
     GLVertex rect[4];
+    bool sprite; /* what is drawn is one, see TextureCache_Offset */
 } GLInfo;
 
 struct TexturedRectParams
 {
    float ulx, uly, lrx, lry;
    float uls, ult, lrs, lrt;
+   float dsdx, dtdy;
    bool flip;
 };
 
@@ -113,6 +115,7 @@ void OGL_DrawTriangles(void);
 void OGL_DrawDMATriangles(uint32_t _numVtx);
 void OGL_DrawTriangle(struct SPVertex *vertices, int v0, int v1, int v2);
 void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list);
+void OGL_DrawSprite(void);
 void OGL_DrawLine(int v0, int v1, float width);
 void OGL_DrawRect(int ulx, int uly, int lrx, int lry, float *color);
 void OGL_DrawTexturedRect(const struct TexturedRectParams *_params);

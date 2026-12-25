@@ -687,7 +687,7 @@ void gSPDrawObjRect(const ObjCoordinates * _coords)
 	vtx3->s = _coords->lrs;
 	vtx3->t = _coords->lrt;
 
-	gli_drawer_draw_screen_strip(4);
+	gli_drawer_draw_sprite();
 }
 
 static
@@ -856,7 +856,7 @@ void gSPObjSprite(u32 _sp)
 	vtx3->s = lrs;
 	vtx3->t = lrt;
 
-	gli_drawer_draw_screen_strip(4);
+	gli_drawer_draw_sprite();
 
 }
 

@@ -1102,7 +1102,7 @@ void gln64gSPSprite2DBase( uint32_t _base )
       vtx3->s = lrs;
       vtx3->t = lrt;
 
-      OGL_DrawLLETriangle(4, false);
+      OGL_DrawSprite();
    } while (__RSP.nextCmd == 0xBD || __RSP.nextCmd == 0xBE);
 }
 
@@ -1557,7 +1557,7 @@ static void gln64gSPDrawObjRect(const struct ObjCoordinates *_coords)
 	vtx3->s = _coords->lrs;
 	vtx3->t = _coords->lrt;
 
-   OGL_DrawLLETriangle(4, false);
+   OGL_DrawSprite();
 	gDP.colorImage.height = (uint32_t)(MAX(gDP.colorImage.height, (uint32_t)gDP.scissor.lry));
 }
 
@@ -1792,7 +1792,7 @@ void gln64gSPObjSprite( uint32_t _sp )
 	vtx3->s = lrs;
 	vtx3->t = lrt;
 
-   OGL_DrawLLETriangle(4, false);
+   OGL_DrawSprite();
 
 #ifdef NEW
    /* TODO/FIXME */

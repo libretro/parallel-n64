@@ -114,6 +114,8 @@ void TextureCache_Init();
 void TextureCache_Destroy();
 void TextureCache_Update( uint32_t t );
 void TextureCache_ActivateTexture( uint32_t t, CachedTexture *texture );
+bool TextureCache_PointSampled(void);
+void TextureCache_Offset( const CachedTexture *texture, float *s, float *t );
 void TextureCache_ActivateNoise( uint32_t t );
 void TextureCache_ActivateDummy( uint32_t t );
 /* @texture's parameter @which (TEX_PARAM_*), GL's @pname: it is bound to

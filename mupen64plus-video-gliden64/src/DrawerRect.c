@@ -7,6 +7,7 @@
 #include "gDP.h"
 #include "gSP.h"
 #include "gli_drawer.h"
+#include "../../Graphics/RDP/rdp_texrect.h"
 
 /* The four corners of @_rect (ulx, uly, lrx, lry) in clip space */
 static void positions(RectVertex *_v, const f32 *_rect, const f32 *_scale)
@@ -102,7 +103,7 @@ static f32 shifted(s16 _c, u32 _shift, f32 *_shiftScale)
 
 /* Tile @_t's s0, t0, s1, t1; returns its clamp bits */
 static u32 tile_st(u32 _t, const gli_texrect_params *_p, const gli_tex *_tex,
-		f32 _offsetX, f32 _offsetY, f32 *_st)
+		f32 _offsetX, f32 _offsetY, f32 _res, f32 *_st)
 {
 	const gDPTile *tile = gSP.textureTile[_t];
 	f32 shiftScaleS, shiftScaleT;
@@ -117,13 +118,21 @@ static u32 tile_st(u32 _t, const gli_texrect_params *_p, const gli_tex *_tex,
 	_st[1] = ult - tile->fult;
 	_st[3] = lrt - tile->fult;
 
-	if (uls > lrs) {
-		_st[0] -= _p->dsdx * shiftScaleS;
-		_st[2] -= _p->dsdx * shiftScaleS;
-	}
-	if (ult > lrt) {
-		_st[1] -= _p->dtdy * shiftScaleT;
-		_st[3] -= _p->dtdy * shiftScaleT;
+	if (_tex->frameBufferTexture == GLI_TEX_FB_NONE &&
+			(gDP.otherMode.textureFilter == G_TF_POINT || gDP.otherMode.cycleType == G_CYC_COPY)) {
+		_st[0] = rdp_texrect_start(_st[0], _p->dsdx * shiftScaleS, _res);
+		_st[1] = rdp_texrect_start(_st[1], _p->dtdy * shiftScaleT, _res);
+		_st[2] = _st[0] + _offsetX * shiftScaleS;
+		_st[3] = _st[1] + _offsetY * shiftScaleT;
+	} else {
+		if (uls > lrs) {
+			_st[0] -= _p->dsdx * shiftScaleS;
+			_st[2] -= _p->dsdx * shiftScaleS;
+		}
+		if (ult > lrt) {
+			_st[1] -= _p->dtdy * shiftScaleT;
+			_st[3] -= _p->dtdy * shiftScaleT;
+		}
 	}
 
 	if (_tex->frameBufferTexture != GLI_TEX_FB_NONE) {
@@ -154,7 +163,8 @@ static u32 tile_st(u32 _t, const gli_texrect_params *_p, const gli_tex *_tex,
 }
 
 u32 gli_drawer_texrect_vertices(RectVertex *_v, const gli_texrect_params *_p,
-		const gli_tex *const *_tex, const f32 *_scale, int _adjustScreen, f32 _adjustScale)
+		const gli_tex *const *_tex, const f32 *_scale, f32 _res,
+		int _adjustScreen, f32 _adjustScale)
 {
 	/* s0, t0, s1, t1 per tile */
 	f32 st[2][4];
@@ -173,7 +183,7 @@ u32 gli_drawer_texrect_vertices(RectVertex *_v, const gli_texrect_params *_p,
 
 	for (t = 0; t < 2; ++t) {
 		if (_tex[t] != NULL)
-			clamp |= tile_st(t, _p, _tex[t], offsetX, offsetY, st[t]) << (2 * t);
+			clamp |= tile_st(t, _p, _tex[t], offsetX, offsetY, _res, st[t]) << (2 * t);
 		else
 			st[t][0] = st[t][1] = st[t][2] = st[t][3] = 0.0f;
 	}

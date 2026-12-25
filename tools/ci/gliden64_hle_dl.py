@@ -473,12 +473,11 @@ def sampled_exactly(frame, shape, bgra, colour=shaped_texel, second=False):
     for y in range(top, bottom):
         if 180 <= y <= 300:
             continue  # the quad drawn over the middle
-        # Glide64 samples half a texel on (its c_off)
-        fv = (y - top + 0.5) * th / float(bottom - top) + 0.5
+        fv = (y - top + 0.5) * th / float(bottom - top)
         if fv % 1 < 0.25 or fv % 1 > 0.75:
             continue
         for x in range(left, right, 2):
-            fu = (x - left + 0.5) * tw / float(right - left) + 0.5
+            fu = (x - left + 0.5) * tw / float(right - left)
             if fu % 1 < 0.25 or fu % 1 > 0.75:
                 continue
             t = colour(int(fu) % tw, int(fv) % th)

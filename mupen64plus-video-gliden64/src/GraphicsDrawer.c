@@ -56,6 +56,7 @@ typedef bool (*texrect_special)(const gli_texrect_params *_params);
 static struct
 {
 	u32 drawingState;
+	bool sprite;
 	f32 texrectRect[4]; /* the last texrect, ulx, uly, lrx, lry */
 	f32 maxLineWidth;
 	bool flatColors;
@@ -451,6 +452,22 @@ void gli_drawer_draw_screen_strip(u32 _numVtx)
 	draw_screen_space_triangle(_numVtx, GLI_DM_TRIANGLE_STRIP);
 }
 
+bool gli_drawer_is_sprite(void)
+{
+	return drw.sprite;
+}
+
+void gli_drawer_draw_sprite(void)
+{
+	/* the texture's values are set for it, and again for what follows */
+	const u32 changed = gDP.otherMode.textureFilter == G_TF_POINT ? CHANGED_TEXTURE : 0;
+	drw.sprite = true;
+	gSP.changed |= changed;
+	gli_drawer_draw_screen_strip(4);
+	drw.sprite = false;
+	gSP.changed |= changed;
+}
+
 void gli_drawer_draw_dma_triangles(u32 _numVtx)
 {
 	bool clip = 0;
@@ -742,7 +759,8 @@ void gli_drawer_draw_textured_rect(const gli_texrect_params *_params, const stru
 			tex[t] = current[t];
 	}
 
-	clamp = gli_drawer_texrect_vertices(drw.rect, _params, tex, scale, g_window.adjustScreen, g_window.adjustScale);
+	clamp = gli_drawer_texrect_vertices(drw.rect, _params, tex, scale, buf != NULL ? buf->m_scale : g_window.scaleX,
+		g_window.adjustScreen, g_window.adjustScale);
 	for (t = 0; t < 2; ++t) {
 		const u32 c = (clamp >> (2 * t)) & 3;
 		gli_tex_parameters texParams = GLI_TEX_PARAMETERS_DEFAULT;

@@ -927,8 +927,8 @@ void gln64gDPTextureRectangle( float ulx, float uly, float lrx, float lry, int32
 
    if (flip)
    {
-      lrs = s + (lry - uly - 1) * dtdy;
-      lrt = t + (lrx - ulx - 1) * dsdx;
+      lrs = s + (lry - uly - 1) * dsdx;
+      lrt = t + (lrx - ulx - 1) * dtdy;
    }
    else
    {
@@ -947,6 +947,8 @@ void gln64gDPTextureRectangle( float ulx, float uly, float lrx, float lry, int32
    params.ult  = t;
    params.lrs  = lrs;
    params.lrt  = lrt;
+   params.dsdx = dsdx;
+   params.dtdy = dtdy;
    params.flip = flip;
    OGL_DrawTexturedRect(&params);
 

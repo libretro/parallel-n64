@@ -396,6 +396,8 @@ static const float *fog_color(void)
 
 static void force_uniforms(void)
 {
+   float offsetS, offsetT;
+
    SC_ForceUniform1i(uTex0, 0);
    SC_ForceUniform1i(uTex1, 1);
    SC_ForceUniform1i(uTexNoise, 2);
@@ -426,7 +428,8 @@ static void force_uniforms(void)
    {
       SC_ForceUniform2f(uCacheShiftScale[0], cache.current[0]->shiftScaleS, cache.current[0]->shiftScaleT);
       SC_ForceUniform2f(uCacheScale[0], cache.current[0]->scaleS, cache.current[0]->scaleT);
-      SC_ForceUniform2f(uCacheOffset[0], cache.current[0]->offsetS, cache.current[0]->offsetT);
+      TextureCache_Offset(cache.current[0], &offsetS, &offsetT);
+      SC_ForceUniform2f(uCacheOffset[0], offsetS, offsetT);
    }
    else
    {
@@ -439,7 +442,8 @@ static void force_uniforms(void)
    {
       SC_ForceUniform2f(uCacheShiftScale[1], cache.current[1]->shiftScaleS, cache.current[1]->shiftScaleT);
       SC_ForceUniform2f(uCacheScale[1], cache.current[1]->scaleS, cache.current[1]->scaleT);
-      SC_ForceUniform2f(uCacheOffset[1], cache.current[1]->offsetS, cache.current[1]->offsetT);
+      TextureCache_Offset(cache.current[1], &offsetS, &offsetT);
+      SC_ForceUniform2f(uCacheOffset[1], offsetS, offsetT);
    }
    else
    {

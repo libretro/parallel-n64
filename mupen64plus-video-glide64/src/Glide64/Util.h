@@ -78,8 +78,19 @@ float ScaleZ(float z);
 // rotate left
 #define __ROL__(value, count, nbits) ((value << (count % (nbits))) | (value >> ((nbits) - (count % (nbits)))))
 
+/* Is the texel a coordinate is in drawn, unfiltered? The coordinates then go
+ * without the half texel to its middle, which is what a filter weighs from. */
+static INLINE bool point_sampled(void)
+{
+   if (settings.filtering != 0)
+      return settings.filtering == 2;
+   return gDP.otherMode.textureFilter != 2 || gDP.otherMode.cycleType == 2; /* G_TF_BILERP, G_CYC_COPY */
+}
+
 static INLINE void draw_tri_uv_calculation_update_shift(unsigned cur_tile, unsigned index, VERTEX *v)
 {
+   float c_off;
+
    if (g_gdp.tile[cur_tile].shift_s)
    {
       if (g_gdp.tile[cur_tile].shift_s > 10)
@@ -98,8 +109,9 @@ static INLINE void draw_tri_uv_calculation_update_shift(unsigned cur_tile, unsig
 
    v->u[index]   -= gDP.tiles[cur_tile].fuls;
    v->v[index]   -= gDP.tiles[cur_tile].fult;
-   v->u[index]    = rdp.cur_cache[index]->c_off + rdp.cur_cache[index]->c_scl_x * v->u[index];
-   v->v[index]    = rdp.cur_cache[index]->c_off + rdp.cur_cache[index]->c_scl_y * v->v[index];
+   c_off          = point_sampled() ? 0.0f : rdp.cur_cache[index]->c_off;
+   v->u[index]    = c_off + rdp.cur_cache[index]->c_scl_x * v->u[index];
+   v->v[index]    = c_off + rdp.cur_cache[index]->c_scl_y * v->v[index];
    v->u_w[index]  = v->u[index] / v->w;
    v->v_w[index]  = v->v[index] / v->w;
 }

@@ -4,10 +4,11 @@
 One list draws a cell for each: triangles in the blend color with either edge
 major, one with its base on the last line, one with shade coefficients; a
 texture whose tile has no size but that of its load; a rectangle and a flipped
-one; LOD_FRACTION with LOD off, which is 1; the depth test, for triangles with
-depth of their own and with the primitive's, after a fill of the depth image
-with ones, and between the two; coverage times alpha, which cuts texels out only
-where the coverage is looked at. A pixel or two of each is what the RDP makes it.
+one; where texels end, point sampled; LOD_FRACTION with LOD off, which is 1; the
+depth test, for triangles with depth of their own and with the primitive's, after
+a fill of the depth image with ones, and between the two; coverage times alpha,
+which cuts texels out only where the coverage is looked at. A pixel or two of
+each is what the RDP makes it.
 
   rdp_lists.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
@@ -51,8 +52,8 @@ def box(op, x, y, tail=()):
     return triangle(op, y, y + SIZE, y + SIZE, x, 0, x + SIZE, 0, x + SIZE, 0, tail=tail)
 
 
-def texrect(x, y, w, h, flip=0):
-    return [(0x25 if flip else 0x24) << 24 | (x + w) * 4 << 12 | (y + h) * 4, x * 4 << 12 | y * 4, 0, 0x01000100]
+def texrect(x, y, w, h, flip=0, st=0, step=0x01000100):
+    return [(0x25 if flip else 0x24) << 24 | (x + w) * 4 << 12 | (y + h) * 4, x * 4 << 12 | y * 4, st, step]
 
 
 def blend(rgb):
@@ -75,6 +76,18 @@ def scene():
     out += texrect(40, 80, 32, 32) + texrect(100, 80, 32, 32, flip=1)
     CHECKS.extend([("a loaded tile's left", 48, 104, RED), ("and right", 64, 88, BLUE),
                    ("flipped, its top", 124, 88, RED), ("and bottom", 108, 104, BLUE)])
+    # point sampled, the pixel either side of where the red ends: a triangle, a
+    # mirrored rectangle, one from the middle of a texel, a flipped one of two steps
+    out += box(10, 200, 80, [0, 0, 0x00080000, 0] + [0] * 12)
+    out += texrect(240, 80, 32, 32, st=0x00ff0000, step=0xff000100) + texrect(280, 80, 7, 32, st=0x00100000, step=0x04000100)
+    out += texrect(240, 120, 8, 16, flip=1, step=0x02000400)
+    # (the VI scales lines, so two of them apart down the screen)
+    for what, x, y, dx, dy, first, then in (("rectangle", 55, 104, 1, 0, RED, BLUE), ("triangle", 215, 92, 1, 0, RED, BLUE),
+                                            ("mirrored rectangle", 255, 104, 1, 0, BLUE, RED),
+                                            ("rectangle from a texel's middle", 283, 104, 1, 0, RED, BLUE),
+                                            ("flipped rectangle", 244, 127, 0, 2, RED, BLUE)):
+        CHECKS.append((what + "'s last of a texel", x, y, first))
+        CHECKS.append((what + "'s first of the next", x + dx, y + dy, then))
     # an 8-bit white texture, drawn at LOD_FRACTION times its alpha
     out += [0x27000000, 0, 0x3d880007, GREY & 0x1fffffff, 0x35880200, 0, 0x34000000, 0x0001c01c]
     out += [ONE_CYCLE, FORCE_IN_ALPHA] + LOD_ALPHA + box(10, 160, 80, [0] * 16)

@@ -558,7 +558,7 @@ CachedTexture *TextureCache_AddTop(void)
          TextureCache_Remove( cache.dummy->higher );
    }
 
-   newtop = (CachedTexture*)malloc( sizeof( CachedTexture ) );
+   newtop = (CachedTexture*)calloc( 1, sizeof( CachedTexture ) );
 
    GLN_GenTextures( 1, &newtop->glName );
    memset(newtop->glParams, 0xff, sizeof(newtop->glParams));
@@ -1089,13 +1089,29 @@ void TextureCache_SetParam( CachedTexture *texture, int which, GLenum pname, GLi
 
 #define SET_PARAM(which, pname, value) TextureCache_SetParam(_pTexture, TEX_PARAM_##which, pname, value)
 
+bool TextureCache_PointSampled(void)
+{
+   return (gDP.otherMode.textureFilter | (gSP.objRendermode&G_OBJRM_BILERP)) == 0;
+}
+
+/* What is added to a triangle's texture coordinates. The half texel is where
+ * the GPU has the middle of a texel, which the RDP filters from; point
+ * sampled, it takes the texel a coordinate is in. A sprite's coordinates end
+ * at its last texel, and have the half texel to be from middle to middle. */
+void TextureCache_Offset( const CachedTexture *_pTexture, float *_s, float *_t )
+{
+   const float half = !OGL.sprite && !_pTexture->frameBufferTexture && TextureCache_PointSampled() ? 0.5f : 0.0f;
+   *_s = _pTexture->offsetS - half;
+   *_t = _pTexture->offsetT - half;
+}
+
 void TextureCache_ActivateTexture( uint32_t t, CachedTexture *_pTexture )
 {
    bool bUseBilinear;
    GLN_ActiveTexture( GL_TEXTURE0 + t );
    GLN_BindTexture( GL_TEXTURE_2D, _pTexture->glName );
 
-   bUseBilinear = (gDP.otherMode.textureFilter | (gSP.objRendermode&G_OBJRM_BILERP)) != 0;
+   bUseBilinear = !TextureCache_PointSampled();
 
    if (config.texture.bilinearMode == BILINEAR_STANDARD)
    {

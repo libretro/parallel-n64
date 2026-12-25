@@ -54,6 +54,7 @@
 #include "../../Graphics/RSP/gSP_funcs_C.h"
 #include "../../Graphics/RDP/RDP_state.h"
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/rdp_coverage.h"
 
@@ -676,6 +677,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    VERTEX *vptr = NULL, vstd[4];
    /* an RDP list has the command without the top bits */
    const bool flip = ((__RSP.w0 >> 24) & 0x3f) == (G_TEXRECTFLIP & 0x3f);
+   const bool point = point_sampled();
    
    rdp_getTexRectParams(&__RDP.w2, &__RDP.w3);
    if (g_gdp.fb_size == G_IM_SIZ_8b)
@@ -847,6 +849,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
          unsigned tilenum = rdp.cur_tile + i;
          float maxs       = 1;
          float maxt       = 1;
+         float c_off;
          int x_i          = off_x_i;
          int y_i          = off_y_i;
 
@@ -889,13 +892,27 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
          texUV[i].ul_u -= gDP.tiles[tilenum].fuls;
          texUV[i].ul_v -= gDP.tiles[tilenum].fult;
 
-         texUV[i].lr_u = texUV[i].ul_u + off_size_x * maxs;
-         texUV[i].lr_v = texUV[i].ul_v + off_size_y * maxt;
+         if (point)
+         {
+            /* all of the rectangle, from the start of a texel */
+            c_off         = 0.0f;
+            texUV[i].ul_u = rdp_texrect_start(texUV[i].ul_u, dsdx * maxs, flip ? rdp.scale_y : rdp.scale_x);
+            texUV[i].ul_v = rdp_texrect_start(texUV[i].ul_v, dtdy * maxt, flip ? rdp.scale_x : rdp.scale_y);
+            texUV[i].lr_u = texUV[i].ul_u + (off_size_x + dsdx) * maxs;
+            texUV[i].lr_v = texUV[i].ul_v + (off_size_y + dtdy) * maxt;
+         }
+         else
+         {
+            /* from the first texel's middle to the last one's */
+            c_off         = rdp.cur_cache[i]->c_off;
+            texUV[i].lr_u = texUV[i].ul_u + off_size_x * maxs;
+            texUV[i].lr_v = texUV[i].ul_v + off_size_y * maxt;
+         }
 
-         texUV[i].ul_u = rdp.cur_cache[i]->c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].ul_u;
-         texUV[i].lr_u = rdp.cur_cache[i]->c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].lr_u;
-         texUV[i].ul_v = rdp.cur_cache[i]->c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].ul_v;
-         texUV[i].lr_v = rdp.cur_cache[i]->c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].lr_v;
+         texUV[i].ul_u = c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].ul_u;
+         texUV[i].lr_u = c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].lr_u;
+         texUV[i].ul_v = c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].ul_v;
+         texUV[i].lr_v = c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].lr_v;
       }
    }
    rdp.cur_tile = prev_tile;

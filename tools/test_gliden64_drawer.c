@@ -232,9 +232,9 @@ int gli_drawer_fill_rect(RectVertex *_v, const s32 *_r, const f32 *_scale, int _
 static u32 clampOut;
 static const gli_tex *texrectTex[2];
 u32 gli_drawer_texrect_vertices(RectVertex *_v, const gli_texrect_params *_p, const gli_tex *const *_tex,
-	const f32 *_scale, int _adj, f32 _as)
+	const f32 *_scale, f32 _res, int _adj, f32 _as)
 {
-	(void)_v; (void)_p; (void)_scale; (void)_adj; (void)_as;
+	(void)_v; (void)_p; (void)_scale; (void)_res; (void)_adj; (void)_as;
 	texrectTex[0] = _tex[0];
 	texrectTex[1] = _tex[1];
 	say("texrect-vertices");

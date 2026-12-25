@@ -18,6 +18,10 @@ void gli_drawer_draw_screen_triangles(u32 _numVtx);
 SPVertex *gli_drawer_take_dma_vertices(u32 _n);
 void gli_drawer_draw_dma_pending(void);
 void gli_drawer_draw_screen_strip(u32 _numVtx);
+/* the strip of a sprite's four vertices; whether what is drawn is one: its
+ * coordinates end at its last texel, and count from texels' middles */
+void gli_drawer_draw_sprite(void);
+bool gli_drawer_is_sprite(void);
 void gli_drawer_clear_depth(void);
 /* drawing an S2DEX background, whose texrects are not to be merged */
 void gli_drawer_set_background_mode(bool _on);
@@ -105,10 +109,11 @@ typedef struct gli_texrect_params
 void gli_drawer_draw_textured_rect(const gli_texrect_params *_p, const struct FrameBuffer *_pBuffer);
 
 /* Fills the four vertices of textured rect @_p, positions and both tiles'
- * coordinates; @_tex[t] is NULL for a tile not sampled. Returns two bits per
- * tile, bit 2t to clamp S to the edge and bit 2t + 1 to clamp T */
+ * coordinates, for @_res of the GPU's pixels to one of the RDP's; @_tex[t] is
+ * NULL for a tile not sampled. Returns two bits per tile, bit 2t to clamp S to
+ * the edge and bit 2t + 1 to clamp T */
 u32 gli_drawer_texrect_vertices(RectVertex *_v, const gli_texrect_params *_p,
-		const gli_tex *const *_tex, const f32 *_scale, int _adjustScreen, f32 _adjustScale);
+		const gli_tex *const *_tex, const f32 *_scale, f32 _res, int _adjustScreen, f32 _adjustScale);
 
 /* Writes the four screen space vertices of a line from vertex @_v0 to @_v1,
  * @_halfWidth either side, into @_out; colors the ends by the shading mode,

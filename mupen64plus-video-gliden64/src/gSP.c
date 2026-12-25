@@ -2083,7 +2083,7 @@ void gli_gSPSprite2DBase(u32 _base)
 		vtx3->t = lrt;
 
 		if (pSprite->stride > 0)
-			gli_drawer_draw_screen_strip(4);
+			gli_drawer_draw_sprite();
 	} while (RSP.nextCmd == 0xBD || RSP.nextCmd == 0xBE);
 }
 
