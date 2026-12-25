@@ -776,8 +776,9 @@ static void declare_resources(spvg_ctx *c)
                v->what = SPVG_V_INPUT;
                v->is_float = t->scalar == SPVG_C_FLOAT;
                if ((d->flags & 4) && d->builtin == 42 && c->stage == 0 && t->scalars == 1) /* VertexIndex */
+                  /* (the last row there is: the attributes have the first) */
                   v->element = (uint8_t)dxil_signature(m, 0, "SV_VertexID", 0, DXIL_SEM_VERTEX_ID, DXIL_COMP_U32,
-                        DXIL_INTERP_NONE, 1, 0);
+                        DXIL_INTERP_NONE, 1, 31);
                else if ((d->flags & 4) && d->builtin == 15 && c->stage == 4 && t->scalars == 4) /* FragCoord */
                   v->element = (uint8_t)dxil_signature(m, 0, "SV_Position", 0, DXIL_SEM_POSITION, DXIL_COMP_F32,
                         DXIL_INTERP_NOPERSPECTIVE, 4, 0);
