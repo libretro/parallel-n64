@@ -62,6 +62,8 @@
 
 /* rdp_upscaler_vertex_t's writer_high for one with no history */
 #define UPSCALER_FRESH         256u
+/* and for one in front of the scene, a score or a map */
+#define UPSCALER_FRONT         512u
 
 /* What a backdrop shows goes no further in a frame, in native pixels: it is
  * another part of it then */
@@ -2620,6 +2622,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       rdp_upscaler_vertex_t *v = vertices ? &vertices[num_vertices] : NULL;
       unsigned count           = 3;
       bool fresh               = false;
+      uint32_t novelty;
       bool blended;
       unsigned flags           = p->flags
          & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TRANSLUCENT
@@ -2679,6 +2682,13 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   fresh = true;
             }
          }
+         /* In front of the scene, on the pixels it wrote: an upscaler
+          * takes the motion of the nearest thing around a pixel, which at
+          * the edge of a score or a map was that of what is behind it */
+         flags = i >= overlay && p->writer
+            ? RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT : 0;
+         /* (without a scene there is nothing for it to be in front of) */
+         novelty = (fresh ? UPSCALER_FRESH : 0u) | (flags && overlay ? UPSCALER_FRONT : 0u);
          if (outlines)
          {
             const double wide = p->x[1] - p->x[0], high = p->y[1] - p->y[0];
@@ -2695,7 +2705,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             shape.motion[4] = high != 0.0 ? (move[3] - move[2]) / high : 0.0;
             shape.motion[5] = move[2] * s - shape.motion[4] * shape.y[0];
             upscaler_put_outline(&outlines[num_vertices], &shape, NULL, (float)(p->writer & 0xffffu),
-                  (float)(((p->writer >> 16) & 0xffu) | (fresh ? UPSCALER_FRESH : 0u)));
+                  (float)(((p->writer >> 16) & 0xffu) | novelty));
          }
          for (j = 0; j < 6 && v; j++)
          {
@@ -2706,14 +2716,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             v[j].motion_y = (float)move[corners[j][1] + 2] * s;
             memset(v[j].plane, 0, sizeof(v[j].plane));
             v[j].writer_low  = (float)(p->writer & 0xffffu);
-            v[j].writer_high = (float)(((p->writer >> 16) & 0xffu) | (fresh ? UPSCALER_FRESH : 0u));
+            v[j].writer_high = (float)(((p->writer >> 16) & 0xffu) | novelty);
          }
          count = outlines ? 1 : 6;
-         /* In front of the scene, on the pixels it wrote: an upscaler
-          * takes the motion of the nearest thing around a pixel, which at
-          * the edge of a score or a map was that of what is behind it */
-         flags = i >= overlay && p->writer
-            ? RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT : 0;
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
             flags |= RDP_UPSCALER_CUT_OUT | (blended ? RDP_UPSCALER_BLENDED : 0);
       }
@@ -2994,6 +2999,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          /* (a sky's clouds may still let through what cleared the screen) */
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
             flags |= blended ? RDP_UPSCALER_BLENDED : RDP_UPSCALER_CUT_OUT;
+         novelty = (fresh ? UPSCALER_FRESH : 0u) | (front && overlay ? UPSCALER_FRONT : 0u);
          if (outlines)
          {
             upscaler_shape_t shape;
@@ -3016,7 +3022,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                m[2] = (m[0] * ox + m[1] * oy + a[2]) * s - m[0] * out->jitter_x - m[1] * out->jitter_y;
             }
             upscaler_put_outline(&outlines[num_vertices], &shape, pl, (float)(p->writer & 0xffffu),
-                  (float)(((p->writer >> 16) & 0xffu) | (fresh ? UPSCALER_FRESH : 0u)));
+                  (float)(((p->writer >> 16) & 0xffu) | novelty));
          }
          for (j = 0; j < count && v; j++)
          {
@@ -3030,7 +3036,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             v[j].motion_y = moved ? (affine[3] * x + affine[4] * y + affine[5] - y) * s : 0.0f;
             memcpy(v[j].plane, pl, sizeof(pl));
             v[j].writer_low  = (float)(p->writer & 0xffffu);
-            v[j].writer_high = (float)(((p->writer >> 16) & 0xffu) | (fresh ? UPSCALER_FRESH : 0u));
+            v[j].writer_high = (float)(((p->writer >> 16) & 0xffu) | novelty);
          }
       }
 

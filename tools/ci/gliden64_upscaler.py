@@ -93,6 +93,8 @@ STEP = 8
 
 # the scissor of a scene with black round it: left, top, right, bottom
 SCENE = (8, 16, 304, 220)
+# and what is drawn over it last, in front of it
+SCORE = (140, 100, 180, 130)
 
 
 def display_list(cut_out=False, veil=None, slides=False, bars=False):
@@ -112,7 +114,7 @@ def display_list(cut_out=False, veil=None, slides=False, bars=False):
     if bars:
         cmd(0xED000000 | (SCENE[0] << 14) | (SCENE[1] << 2), (SCENE[2] << 14) | (SCENE[3] << 2))
         cmd(0xFE000000, hle.FB + 0x40000)                                    # SETZIMG
-        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A4020)                   # writes depth
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A0020)                   # writes depth
         cmd(0xB7000000, 0x00000001)                                          # with a z-buffer
     cmd(0x03800010, hle.VP)                                                  # viewport
     cmd(0x01030040, hle.MTX)                                                 # projection, load
@@ -136,6 +138,11 @@ def display_list(cut_out=False, veil=None, slides=False, bars=False):
             cmd(0x04300040, hle.VTX)
         cmd(0xBF000000, (0 << 16) | (10 << 8) | 20)
         cmd(0xBF000000, (0 << 16) | (20 << 8) | 30)
+    if bars:
+        cmd(0xE7000000)
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A0000)                   # a score: no depth
+        cmd(0xFA000000, 0x20E020FF)
+        cmd(0xF6000000 | (SCORE[2] << 14) | (SCORE[3] << 2), (SCORE[0] << 14) | (SCORE[1] << 2))
     cmd(0xE9000000)                                                          # FULLSYNC
     cmd(0xB8000000)                                                          # ENDDL
     return struct.pack(">%dI" % len(c), *c)
@@ -335,12 +342,43 @@ def in_front(dump):
     with open(os.path.join(dump, "%04d.depth.raw" % LAST), "rb") as f:
         depth = struct.unpack("<%df" % (640 * 480), f.read(4 * 640 * 480))
     left, top, right, bottom = (2 * v for v in SCENE)
+    s_left, s_top, s_right, s_bottom = (2 * v for v in SCORE)
     for y in range(480):
         for x in range(640):
+            # (its edges go with the jitter)
+            if s_left - 1 <= x <= s_right and s_top - 1 <= y <= s_bottom:
+                continue
             bar = not (left <= x < right and top <= y < bottom)
             if (depth[y * 640 + x] == 0.0) != bar:
                 return "depth %f at %d,%d" % (depth[y * 640 + x], x, y)
     return None
+
+
+def came_out(dump, count=lambda n: n > 100):
+    """What comes out from behind a score has no history: the score's is
+    there. The score has all of its own."""
+    seen = 0
+    before = colour = None
+    for n in range(FIRST - 1, LAST + 1):
+        w, h, px = frame(dump, n)
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        with open("%s/%04d.mv.raw" % (dump, n), "rb") as f:
+            moved = struct.unpack("<%de" % (w * h * 2), f.read())
+        if mask[h // 2 * w - h // 100 * w + w // 2] != 2:
+            return "frame %d: the score has a mask of %d" % (n, mask[h // 2 * w - h // 100 * w + w // 2])
+        if before and px != colour:
+            for at in range(w * h):
+                mx, my = moved[2 * at], moved[2 * at + 1]
+                if mask[at] == 2 or max(abs(mx), abs(my)) < 0.5:
+                    continue
+                x, y = int(at % w + 0.5 + mx), int(at // w + 0.5 + my)
+                if 0 <= x < w and 0 <= y < h and before[y * w + x] == 2:
+                    seen += 1
+                    if mask[at] != 255:
+                        return "frame %d: a mask of %d at %d, %d, which was behind the score" % (n, mask[at], at % w, at // w)
+        before, colour = mask, px
+    return None if count(seen) else "%d pixels came out from behind the score" % seen
 
 
 def main():
@@ -387,8 +425,11 @@ def main():
             failures += report("%s: under a cut-out" % mode, checker(dump, log, "--moving"))
             barred = os.path.join(tmp, "bars.z64")
             cartridge(barred, True, bars=True)
+            ENV["LRHOST_SYNC_SLOTS"] = "3,0,1"
             dump, log = run(host, core, barred, tmp, "640,480", fb)
+            del ENV["LRHOST_SYNC_SLOTS"]
             failures += report("%s: black round the scene is in front" % mode, in_front(dump))
+            failures += report("%s: what comes out from behind a score" % mode, came_out(dump))
             for alpha in (0x00, 0x40, 0xF0):
                 for slides in (False, True):
                     veil = os.path.join(tmp, "veil%02x%d.z64" % (alpha, slides))

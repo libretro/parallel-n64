@@ -121,7 +121,8 @@ typedef struct rdp_upscaler_vertex
     * the name's low 16 bits and its next 8, each a whole number a float
     * holds exactly, as the motion pass's shaders take them. Both 0: it has
     * no such name. 256 more in @writer_high: it shows a picture that was
-    * not in the frame before, and has no history. */
+    * not in the frame before, and has no history; 512 more: it is in front
+    * of the scene, and what comes out from behind it has none. */
    float writer_low, writer_high;
 } rdp_upscaler_vertex_t;
 

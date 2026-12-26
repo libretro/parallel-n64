@@ -43,14 +43,16 @@ BACKDROP = (0x10, 0x20, 0x40)
 BACK = 0x10214107  # RGBA5551 twice: fill colour
 ALPHAS = (0xFF, 0x40, 0xF0)  # the backdrop's
 STEP = 4           # pixels a frame
+SCORE = (140, 100, 180, 130)
 
 
-def own_list(alpha, slides=False):
+def own_list(alpha, slides=False, score=False):
     """The frame cleared; a triangle (0x08, the major edge on the left)
     with its corners at (40, 60), (120, 120) and (40, 180), and where the
     words its three edges begin at are; then the rectangle over the whole
     frame that writes nothing. @slides: the backdrop moves with the
-    triangle."""
+    triangle. @score: the triangle writes depth, a scene, and the rectangle is
+    small, and drawn."""
     c = [0x3F000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB,
          0x2D000000, ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4),
          0x27000000, 0,
@@ -75,25 +77,34 @@ def own_list(alpha, slides=False):
     c += [0x08800000 | (hle.HEIGHT * 4), ((120 * 4) << 16) | 0,
          520 << 16, -(1 << 16) & 0xffffffff, (-200 << 16) & 0xffffffff if slides else 0, 0, 400 << 16, 1 << 16,
          0x27000000, 0,
-         0x2F000000 | (6 << 9), 0x0F0A0000,                                  # one cycle, not blended
+         0x3E000000, hle.FB + 0x40000,                                       # SETZIMG
+         0x2F000000 | (6 << 9), 0x0F0A0020 if score else 0x0F0A0000,         # one cycle, not blended
          0x3CFFFFFF, 0xFFFDF6FB,                                             # PRIMITIVE
          0x3A000000, (QUAD[0] << 24) | (QUAD[1] << 16) | (QUAD[2] << 8) | 0xff,
-         0x08800000 | (180 * 4), ((120 * 4) << 16) | (60 * 4)]
+         (0x09800000 if score else 0x08800000) | (180 * 4), ((120 * 4) << 16) | (60 * 4)]
     edges = len(c)
     slope = (80 << 16) // 60
-    c += [120 << 16, -slope & 0xffffffff, 40 << 16, 0, 40 << 16, slope,
+    c += [120 << 16, -slope & 0xffffffff, 40 << 16, 0, 40 << 16, slope]
+    if score:
+        c += [0x40000000, 0, 0, 0,                                           # half way off
+              0x27000000, 0,
+              0x2F000000 | (6 << 9), 0x0F0A0000,
+              0x3A000000, 0x20E020FF,
+              0x36000000 | ((SCORE[2] * 4) << 12) | (SCORE[3] * 4), ((SCORE[0] * 4) << 12) | (SCORE[1] * 4)]
+    else:
+        c += [
           0x27000000, 0,
           0x39000000, 0x00000080,                                            # SETBLENDCOLOR: the threshold
           0x3A000000, 0xFFFFFF00,                                            # SETPRIMCOLOR: alpha 0
           0x2F000000 | (6 << 9), 0x0F0A0001,                                 # one cycle, alpha compare
-          0x36000000 | ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4), 0,        # the whole frame
-          0x29000000, 0]
+          0x36000000 | ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4), 0]        # the whole frame
+    c += [0x29000000, 0]
     moves = [edges] + ([backdrop + 2] if slides else [])
     return struct.pack(">%dI" % len(c), *c), [hle.OWN + 4 * (e + k) for e in moves for k in (0, 2, 4)], 4 * backdrop
 
 
-def cartridge(path, alone=False, alpha=0xFF, slides=False):
-    own, edges, backdrop = own_list(alpha, slides)
+def cartridge(path, alone=False, alpha=0xFF, slides=False, score=False):
+    own, edges, backdrop = own_list(alpha, slides, score)
     if alone:
         # (the backdrop's command and the rectangle's become ones that do nothing)
         own = own[:backdrop] + bytes(32) + own[backdrop + 32:-16] + bytes(8) + own[-8:]
@@ -102,11 +113,11 @@ def cartridge(path, alone=False, alpha=0xFF, slides=False):
                   step=[(e, STEP << 16) for e in edges])
 
 
-def run(core, host, alone, alpha, slides=False):
+def run(core, host, alone, alpha, slides=False, score=False):
     with tempfile.TemporaryDirectory() as tmp:
         rom, dump, log = os.path.join(tmp, "writers.z64"), os.path.join(tmp, "dump"), os.path.join(tmp, "upscaler.log")
         os.mkdir(dump)
-        cartridge(rom, alone, alpha, slides)
+        cartridge(rom, alone, alpha, slides, score)
         env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
                    LRHOST_DUMP_FROM=str(moving.FIRST - 1), LRHOST_DUMP_TO=str(moving.LAST), LRHOST_DUMP_EVERY="1",
                    LRHOST_UPSCALER="640,480", LRHOST_UPSCALER_LOG=log)
@@ -117,6 +128,10 @@ def run(core, host, alone, alpha, slides=False):
             sys.stdout.write(p.stdout.decode("utf-8", "replace")[-2000:])
             print("FAIL: exit %d" % p.returncode)
             return 1
+        if score:
+            error = moving.came_out(dump)
+            print("what comes out from behind a score has no history: %s" % ("FAIL (%s)" % error if error else "ok"))
+            return 1 if error else 0
         check = subprocess.run([sys.executable, upscaler_check.__file__, dump, log, str(moving.FIRST),
                                 str(moving.LAST), "--moving"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         text = check.stdout.decode("utf-8", "replace").strip()
@@ -166,7 +181,7 @@ def main():
     a = ap.parse_args()
     if a.alone:
         return run(a.core, a.host, True, ALPHAS[0])
-    return max([run(a.core, a.host, False, alpha, slides) for alpha in ALPHAS for slides in (False, True)])
+    return max([run(a.core, a.host, False, ALPHAS[0], score=True)] + [run(a.core, a.host, False, alpha, slides) for alpha in ALPHAS for slides in (False, True)])
 
 
 if __name__ == "__main__":

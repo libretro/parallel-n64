@@ -1534,6 +1534,13 @@ static void test_overlay(void)
          "a map drawn over the scene is in front of it");
    CHECK(g.num_draws == 4 && g.draws[3].flags == (RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT)
          && (as_outlines ? g.draws[3].count >= 15 : g.draws[3].count == 24), "with the score");
+   {
+      unsigned d, i, wrong = 0;
+      for (d = 0; d < g.num_draws && !as_outlines; d++)
+         for (i = 0; i < g.draws[d].count; i++)
+            wrong += (g.vertices[g.draws[d].first + i].writer_high >= 512.0f) != (d == 3);
+      CHECK(!wrong, "the map and the score alone are told to be in front");
+   }
    rdp_upscaler_free(u);
 }
 

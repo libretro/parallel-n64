@@ -53,17 +53,19 @@ void main()
 	uint mine = (uint(vWriter.x) | (uint(vWriter.y) << 16u)) & 0xffffffu;
 	float seen = float(word >> 24u) / 255.0;
 	/* (its pixel's writer, new: all of it is) */
-	if (vWriter.y >= 256.0 && mine == (word & 0xffffffu))
+	bool fresh = ((uint(vWriter.y) >> 8u) & 1u) != 0u;
+	if (fresh && mine == (word & 0xffffffu))
 		seen = 1.0;
 	/* most are hidden, or whole */
 	if (seen == 0.0)
 		discard;
-	if (vWriter.y < 256.0)
+	if (!fresh)
 	{
 		/* (a twentieth of a pixel is nothing, a quarter is all) */
 		vec2 apart = abs(upscaler_motion() - texelFetch(uBehind, pixel, 0).xy);
 		seen *= clamp(max(apart.x, apart.y) * 5.0 - 0.25, 0.0, 1.0);
 	}
-	/* (even: upscaler_writer.frag) */
-	FragSeen = float(uint(seen * 127.0 + 0.5) * 2u) / 255.0;
+	/* (even, and not 2: upscaler_writer.frag) */
+	uint level = uint(seen * 127.0 + 0.5);
+	FragSeen = level < 2u ? 0.0 : float(level * 2u) / 255.0;
 }

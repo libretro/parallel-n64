@@ -18,7 +18,8 @@ layout(location = 4) flat in vec3 vPlaneD0;
 layout(location = 5) flat in vec3 vPlaneD1;
 layout(location = 6) flat in vec3 vPlaneDW;
 /* the low 16 bits of the primitive's name as a writer, and the high 8, with
- * 256 more for one that shows what was not in the frame before */
+ * 256 more for one that shows what was not in the frame before and 512 for
+ * one in front of the scene */
 layout(location = 7) flat in vec2 vWriter;
 layout(location = 0) out vec2 FragMotion;
 /* The mask, but what upscaler_seen.frag has of it, in even levels up to
@@ -27,7 +28,9 @@ layout(location = 0) out vec2 FragMotion;
  * had something mixed over it that is gone now, smoke or a flame, or a
  * letter's shadow: that went into the history too, and what the mask was
  * there it is here, for this one frame: one level more, which makes it odd,
- * says that it is from there and goes no further. */
+ * says that it is from there and goes no further. A level of 2, too little to
+ * be one, is what is in front of the scene: the history of what comes out from
+ * behind a score or a map is the score's. */
 layout(location = 1) out float FragTranslucent;
 
 layout(push_constant, std430) uniform Registers
@@ -88,10 +91,12 @@ void main()
 	else if (registers.translucent > -0.5 && mine != writer)
 		discard;
 	vec2 motion = upscaler_motion();
-	float mask = 0.0;
+	uint novelty = uint(vWriter.y) >> 8u;
+	bool front = novelty >= 2u;
+	float mask = front ? 2.0 : 0.0;
 	if (registers.before > 1.5)
 		mask = texelFetch(uBefore, ivec2(gl_FragCoord.xy), 0).x * 255.0;
-	else if (vWriter.y >= 256.0)
+	else if ((novelty & 1u) != 0u)
 		mask = 254.0;
 	else if (registers.before > 0.5 && registers.translucent < 0.5 && (word >> 24u) == 0u)
 	{
@@ -106,7 +111,14 @@ void main()
 			if (part.x >= 0.0 && part.y >= 0.0 && part.x < 1.0 && part.y < 1.0)
 			{
 				uint level = uint(texelFetch(uBefore, ivec2(was), 0).x * 255.0 + 0.5);
-				if (level != 0u && (level & 1u) == 0u)
+				if (level == 2u)
+				{
+					/* (what stands still by its edge is behind it and
+					 * beside it in turns, as the frames are jittered) */
+					if (!front && max(abs(motion.x), abs(motion.y)) >= 0.5)
+						mask = 255.0;
+				}
+				else if (level != 0u && (level & 1u) == 0u)
 					mask = float(level + 1u);
 			}
 		}
