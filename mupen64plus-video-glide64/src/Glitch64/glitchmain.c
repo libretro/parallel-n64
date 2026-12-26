@@ -260,12 +260,7 @@ void grLfbWriteRegion(uint32_t dst_x, uint32_t dst_y,
    const uint16_t *frameBuffer = (const uint16_t*)src_data;
 
    /* (depth images go through grDepthImageWrite) */
-   if (glitch64_vulkan)
-   {
-      if (glitch64_vk_ready())
-         vk_grLfbWriteRegion(dst_x, dst_y, src_width, src_height, src_stride, src_data);
-      return;
-   }
+   GLITCH64_VK(vk_grLfbWriteRegion(dst_x, dst_y, src_width, src_height, src_stride, src_data));
    {
       /* An LFB write bypasses the pixel pipeline: the frame's clip window,
        * cull mode, depth test and blending do not apply to it. */

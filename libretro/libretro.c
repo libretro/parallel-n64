@@ -119,6 +119,10 @@ extern void riceRomClosed(void);
 #include "../mupen64plus-video-gln64/src/gln64Vk.h"
 #endif
 
+#if defined(HAVE_PARALLEL)
+#include "../mupen64plus-video-paraLLEl/parallel.h"
+#endif
+
 #if defined(HAVE_PARALLEL) || defined(HAVE_GLIDEN64)
 static struct retro_hw_render_callback hw_render;
 static struct retro_hw_render_context_negotiation_interface_vulkan hw_context_negotiation;
@@ -159,8 +163,6 @@ static bool vkr_metal_asked = false;
 #endif
 
 #if defined(HAVE_PARALLEL)
-#include "../mupen64plus-video-paraLLEl/parallel.h"
-
 static const struct retro_hw_render_interface_vulkan *vulkan;
 static void reset_upscaler_options(void);
 #endif
@@ -1622,7 +1624,11 @@ static void reinit_gfx_plugin(void)
          * until then goes into the target the frames after it use, to be
          * shown by the first retro_run: a program may draw once and stop. */
         bool bound;
+#ifdef HAVE_GLIDEN64
         first_field_kept = VRMode == VR_MODE_OFF;
+#else
+        first_field_kept = true;
+#endif
         bound            = (gfx_plugin == GFX_GLIDE64 || gfx_plugin == GFX_GLN64
               || gfx_plugin == GFX_RICE || (gfx_plugin == GFX_GLIDEN64 && first_field_kept)) && glsm_enter();
 #endif
