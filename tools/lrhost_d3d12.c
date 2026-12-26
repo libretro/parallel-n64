@@ -133,6 +133,7 @@ static unsigned up_log_format(unsigned dxgi)
       case DXGI_FORMAT_R16G16_FLOAT: return 83;  /* VK_FORMAT_R16G16_SFLOAT */
       case DXGI_FORMAT_R32G32_FLOAT: return 103; /* VK_FORMAT_R32G32_SFLOAT */
       case DXGI_FORMAT_D32_FLOAT:    return 126; /* VK_FORMAT_D32_SFLOAT */
+      case DXGI_FORMAT_R32_FLOAT:    return 100; /* VK_FORMAT_R32_SFLOAT */
       case DXGI_FORMAT_D16_UNORM:    return 124; /* VK_FORMAT_D16_UNORM */
       case DXGI_FORMAT_R8_UNORM:     return 9;   /* VK_FORMAT_R8_UNORM */
       default: break;
@@ -463,7 +464,7 @@ static void up_frame(long n, unsigned w, unsigned h)
             format = DXGI_FORMAT_R32_FLOAT;
          else if (format == DXGI_FORMAT_R8_UNORM)
             bytes = 1;
-         else if (format != DXGI_FORMAT_R16G16_FLOAT)
+         else if (format != DXGI_FORMAT_R16G16_FLOAT && format != DXGI_FORMAT_R32_FLOAT)
             continue;
          copy_back((ID3D12Resource*)(uintptr_t)img->image, img->state, format, bytes, img->width, img->height, up_pixels);
          sprintf(fn, "%s/%04ld.%s.raw", getenv("LRHOST_DUMPDIR"), n, names[k]);

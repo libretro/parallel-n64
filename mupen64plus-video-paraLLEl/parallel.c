@@ -801,6 +801,8 @@ static void drop_targets(rdp_upscaler_targets_t *t)
 		granite_image_unref(t->motion_vectors);
 	if (t->depth)
 		granite_image_unref(t->depth);
+	if (t->depth_steps)
+		granite_image_unref(t->depth_steps);
 	if (t->translucent)
 		granite_image_unref(t->translucent);
 	memset(t, 0, sizeof(*t));
@@ -877,7 +879,14 @@ static void complete_frame(void)
 
 	if (upscaler_policy.on && frame.motion_vectors && frame.depth && frame.translucent)
 	{
-		/* (the frame's images live as long as its color) */
+		/* (the frame's images live as long as its color; the depth drawn is
+		 * the processor's own, where there is one in steps to give) */
+		if (frame.depth_steps)
+		{
+			granite_image_unref(frame.depth);
+			frame.depth = frame.depth_steps;
+			frame.depth_steps = NULL;
+		}
 		upscaler_policy.native_width = image->info.width / processor_factor;
 		upscaler_policy.native_height = image->info.height / processor_factor;
 		memset(&upscaler_inputs, 0, sizeof(upscaler_inputs));

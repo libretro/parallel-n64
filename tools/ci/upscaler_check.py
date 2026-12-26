@@ -56,8 +56,11 @@ def load(dumpdir, n, w, h, mv_fmt, depth_fmt):
         mv = struct.unpack("<%d%s" % (w * h * 2, "f" if mv_fmt == 103 else "e"), f.read())
     with open("%s/%04d.depth.raw" % (dumpdir, n), "rb") as f:
         raw = f.read()
-    depth = struct.unpack("<%df" % (w * h), raw) if depth_fmt == 126 else \
+    # D32F, or R32F, which is that in steps
+    depth = struct.unpack("<%df" % (w * h), raw) if depth_fmt in (126, 100) else \
         [v / 65535.0 for v in struct.unpack("<%dH" % (w * h), raw)]
+    if depth_fmt == 100 and len(set(depth)) > 400:
+        raise ValueError("%d depths, which are not in steps" % len(set(depth)))
     px = [color[i * 4:i * 4 + 4] for i in range(w * h)]
     return px, mv, depth
 

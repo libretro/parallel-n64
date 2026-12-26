@@ -216,12 +216,13 @@ typedef struct vkr_frame
     * reads it at video_refresh and again for every frame duped after */
    struct retro_vulkan_image handed;
    /* beside the window, for a temporal upscaler: motion vectors, the
-    * translucency mask and depth, of its size */
-   VkImage         up_image[3];
-   VkImageView     up_view[3];
-   VkDeviceMemory  up_mem[3];
-   VkFramebuffer   up_fb, up_seen_fb;
+    * translucency mask, depth and the depth handed over, of its size */
+   VkImage         up_image[4];
+   VkImageView     up_view[4];
+   VkDeviceMemory  up_mem[4];
+   VkFramebuffer   up_fb, up_seen_fb, up_steps_fb;
    unsigned        up_w, up_h;
+   int             up_stepped; /* the depth handed over is the one in steps */
 } vkr_frame;
 
 struct vkr_program
@@ -442,7 +443,7 @@ struct vkr_renderer
    const void *open_frame;
 
    /* the temporal upscaler's motion pass */
-   VkRenderPass up_rp, up_over_rp, up_seen_rp;
+   VkRenderPass up_rp, up_over_rp, up_seen_rp, up_steps_rp;
    VkPipelineLayout up_layout;
    VkPipeline up_pipe[4]; /* depth test, depth write */
    /* with who wrote each pixel: what is solid by its outline, then every
@@ -450,10 +451,11 @@ struct vkr_renderer
    VkDescriptorSetLayout up_set_layout;
    VkPipelineLayout up_writer_layout;
    VkDescriptorPool up_dpool;
-   VkDescriptorSet up_set[MAX_FRAMES][2]; /* [1]: for the mask alone */
+   VkDescriptorSet up_set[MAX_FRAMES][3]; /* [1]: for the mask alone, [2]: for the depth in steps */
    /* the frame whose mask is of the frame before the next, plus 1 */
    unsigned up_before;
    VkPipeline up_solid[4], up_writer[4];
+   VkPipeline up_steps;
    VkPipeline up_over[4], up_seen; /* and of what may be seen through: its motion, and the mask */
    int up_writer_ready;
    VkFormat up_depth_format;
@@ -4119,24 +4121,28 @@ void vkr_set_window(vkr_renderer *r, unsigned w, unsigned h)
 #define UP_MV    0
 #define UP_MASK  1
 #define UP_DEPTH 2
+#define UP_STEPS 3 /* the depth as it is handed over (DXQ_MOTION_STEPS_FS) */
+#define UP_COUNT 4
+#define UP_SETS  3 /* a frame */
 
 /* what a kind of the motion pass's pipelines draws */
 enum
 {
    UP_DRAWS_ALL = 0,   /* the motion and the mask */
    UP_DRAWS_MOTION,    /* the mask is left as it is */
-   UP_DRAWS_SEEN       /* the mask alone, in a pass of its own, the largest kept */
+   UP_DRAWS_SEEN,      /* the mask alone, in a pass of its own, the largest kept */
+   UP_DRAWS_STEPS      /* the depth handed over, in one too */
 };
 
 /* The motion pass's four pipelines, a depth state each (test, write), or
- * the one of UP_DRAWS_SEEN, of @vs and @fs into @out. @names: the
+ * the one of UP_DRAWS_SEEN or UP_DRAWS_STEPS, of @vs and @fs into @out. @names: the
  * primitives' names are read too. */
 static int upscaler_pipelines(vkr_renderer *r, VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
       int names, int draws, VkPipeline *out)
 {
    unsigned i;
    int ok = 1;
-   for (i = 0; i < (draws == UP_DRAWS_SEEN ? 1u : 4u); i++)
+   for (i = 0; i < (draws >= UP_DRAWS_SEEN ? 1u : 4u); i++)
    {
       static const VkDynamicState dyn[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
       VkPipelineShaderStageCreateInfo stages[2];
@@ -4218,7 +4224,7 @@ static int upscaler_pipelines(vkr_renderer *r, VkShaderModule vs, VkShaderModule
       }
       memset(&cb, 0, sizeof(cb));
       cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-      cb.attachmentCount = draws == UP_DRAWS_SEEN ? 1 : 2;
+      cb.attachmentCount = draws >= UP_DRAWS_SEEN ? 1 : 2;
       cb.pAttachments = cba;
       memset(&dy, 0, sizeof(dy));
       dy.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
@@ -4238,7 +4244,7 @@ static int upscaler_pipelines(vkr_renderer *r, VkShaderModule vs, VkShaderModule
       info.pColorBlendState = &cb;
       info.pDynamicState = &dy;
       info.layout = layout;
-      info.renderPass = draws == UP_DRAWS_SEEN ? r->up_seen_rp : r->up_rp;
+      info.renderPass = draws == UP_DRAWS_SEEN ? r->up_seen_rp : draws == UP_DRAWS_STEPS ? r->up_steps_rp : r->up_rp;
       if (F(CreateGraphicsPipelines)(r->device, r->cache, 1, &info, NULL, &out[i]) != VK_SUCCESS)
          ok = 0;
    }
@@ -4254,9 +4260,9 @@ static const uint32_t up_reads[UP_READS] = { VKR_BIND_TEX0, VKR_BIND_TEX1, VKR_B
 
 static int upscaler_writer_init(vkr_renderer *r)
 {
-   static const int kinds[5] = { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS, DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS,
-         DXQ_MOTION_SEEN_FS };
-   VkShaderModule mod[5];
+   static const int kinds[6] = { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS, DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS,
+         DXQ_MOTION_SEEN_FS, DXQ_MOTION_STEPS_FS };
+   VkShaderModule mod[6];
    VkDescriptorSetLayoutBinding b[UP_READS];
    VkDescriptorSetLayoutCreateInfo dsl;
    VkDescriptorPoolSize size;
@@ -4283,10 +4289,10 @@ static int upscaler_writer_init(vkr_renderer *r)
    if (F(CreateDescriptorSetLayout)(r->device, &dsl, NULL, &r->up_set_layout) != VK_SUCCESS)
       return 0;
    size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-   size.descriptorCount = 2 * UP_READS * r->n_frames;
+   size.descriptorCount = UP_SETS * UP_READS * r->n_frames;
    memset(&dp, 0, sizeof(dp));
    dp.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-   dp.maxSets = 2 * r->n_frames;
+   dp.maxSets = UP_SETS * r->n_frames;
    dp.poolSizeCount = 1;
    dp.pPoolSizes = &size;
    if (F(CreateDescriptorPool)(r->device, &dp, NULL, &r->up_dpool) != VK_SUCCESS)
@@ -4296,8 +4302,8 @@ static int upscaler_writer_init(vkr_renderer *r)
    ai.descriptorPool = r->up_dpool;
    ai.descriptorSetCount = 1;
    ai.pSetLayouts = &r->up_set_layout;
-   for (i = 0; i < 2 * r->n_frames; i++)
-      if (F(AllocateDescriptorSets)(r->device, &ai, &r->up_set[i / 2][i & 1]) != VK_SUCCESS)
+   for (i = 0; i < UP_SETS * r->n_frames; i++)
+      if (F(AllocateDescriptorSets)(r->device, &ai, &r->up_set[i / UP_SETS][i % UP_SETS]) != VK_SUCCESS)
          return 0;
    range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
    range.offset = 0;
@@ -4313,7 +4319,7 @@ static int upscaler_writer_init(vkr_renderer *r)
 
    if (!spv_init(&spv))
       return 0;
-   for (i = 0; i < 5; i++)
+   for (i = 0; i < 6; i++)
    {
       const uint32_t *w = dxq_write_motion(&spv, kinds[i], &count);
       mod[i] = w ? make_module(r, w, count) : VK_NULL_HANDLE;
@@ -4322,8 +4328,9 @@ static int upscaler_writer_init(vkr_renderer *r)
    ok = ok && upscaler_pipelines(r, mod[0], mod[1], r->up_writer_layout, 1, UP_DRAWS_ALL, r->up_solid)
       && upscaler_pipelines(r, mod[2], mod[3], r->up_writer_layout, 1, UP_DRAWS_ALL, r->up_writer)
       && upscaler_pipelines(r, mod[2], mod[3], r->up_writer_layout, 1, UP_DRAWS_MOTION, r->up_over)
-      && upscaler_pipelines(r, mod[2], mod[4], r->up_writer_layout, 1, UP_DRAWS_SEEN, &r->up_seen);
-   for (i = 0; i < 5; i++)
+      && upscaler_pipelines(r, mod[2], mod[4], r->up_writer_layout, 1, UP_DRAWS_SEEN, &r->up_seen)
+      && upscaler_pipelines(r, mod[2], mod[5], r->up_writer_layout, 1, UP_DRAWS_STEPS, &r->up_steps);
+   for (i = 0; i < 6; i++)
       if (mod[i] != VK_NULL_HANDLE)
          F(DestroyShaderModule)(r->device, mod[i], NULL);
    spv_free(&spv);
@@ -4331,7 +4338,8 @@ static int upscaler_writer_init(vkr_renderer *r)
 }
 
 /* The passes the inputs are drawn in: of all three, cleared; of all three as
- * the ones before left them; and of the mask alone, so. Each leaves them to
+ * the ones before left them; of the mask alone, so; and of the depth handed
+ * over, which is all drawn. Each leaves them to
  * be read, by the next or the frontend. */
 static int upscaler_passes(vkr_renderer *r)
 {
@@ -4339,24 +4347,25 @@ static int upscaler_passes(vkr_renderer *r)
       | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
    static const VkAccessFlags writes = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
    static const VkAccessFlags reads = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
-   VkAttachmentDescription att[3];
-   VkAttachmentReference refs[3];
+   VkAttachmentDescription att[UP_COUNT];
+   VkAttachmentReference refs[UP_COUNT];
    VkSubpassDependency dep[2];
    VkSubpassDescription sub;
    VkRenderPassCreateInfo rpi;
    unsigned i, k;
-   for (k = 0; k < 3; k++)
+   for (k = 0; k < 4; k++)
    {
-      VkRenderPass *out = k == 0 ? &r->up_rp : k == 1 ? &r->up_over_rp : &r->up_seen_rp;
+      VkRenderPass *out = k == 0 ? &r->up_rp : k == 1 ? &r->up_over_rp : k == 2 ? &r->up_seen_rp : &r->up_steps_rp;
+      const int alone = k >= 2;
       memset(att, 0, sizeof(att));
-      for (i = 0; i < 3; i++)
+      for (i = 0; i < UP_COUNT; i++)
       {
          att[i].samples = VK_SAMPLE_COUNT_1_BIT;
-         att[i].loadOp = k ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+         att[i].loadOp = k == 3 ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : k ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
          att[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
          att[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
          att[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-         att[i].initialLayout = k ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+         att[i].initialLayout = k && k < 3 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
          att[i].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
          refs[i].attachment = i;
          refs[i].layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -4364,12 +4373,13 @@ static int upscaler_passes(vkr_renderer *r)
       att[UP_MV].format = VK_FORMAT_R16G16_SFLOAT;
       att[UP_MASK].format = VK_FORMAT_R8_UNORM;
       att[UP_DEPTH].format = r->up_depth_format;
+      att[UP_STEPS].format = VK_FORMAT_R32_SFLOAT;
       refs[UP_DEPTH].layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
       memset(&sub, 0, sizeof(sub));
       sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-      sub.colorAttachmentCount = k == 2 ? 1 : 2;
+      sub.colorAttachmentCount = alone ? 1 : 2;
       sub.pColorAttachments = refs;
-      sub.pDepthStencilAttachment = k == 2 ? NULL : &refs[UP_DEPTH];
+      sub.pDepthStencilAttachment = alone ? NULL : &refs[UP_DEPTH];
       memset(dep, 0, sizeof(dep));
       dep[0].srcSubpass = VK_SUBPASS_EXTERNAL;
       dep[0].srcStageMask = drawn | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
@@ -4383,8 +4393,8 @@ static int upscaler_passes(vkr_renderer *r)
       dep[1].dstAccessMask = reads | writes | VK_ACCESS_SHADER_READ_BIT;
       memset(&rpi, 0, sizeof(rpi));
       rpi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-      rpi.attachmentCount = k == 2 ? 1 : 3;
-      rpi.pAttachments = k == 2 ? &att[UP_MASK] : att;
+      rpi.attachmentCount = alone ? 1 : 3;
+      rpi.pAttachments = k == 2 ? &att[UP_MASK] : k == 3 ? &att[UP_STEPS] : att;
       rpi.subpassCount = 1;
       rpi.pSubpasses = &sub;
       rpi.dependencyCount = 2;
@@ -4461,8 +4471,15 @@ static void upscaler_images_free(vkr_renderer *r, vkr_frame *f, int now)
       else
          trash(r, G_FB, (uint64_t)(uintptr_t)f->up_seen_fb, NULL);
    }
-   f->up_fb = f->up_seen_fb = VK_NULL_HANDLE;
-   for (i = 0; i < 3; i++)
+   if (f->up_steps_fb != VK_NULL_HANDLE)
+   {
+      if (now)
+         F(DestroyFramebuffer)(r->device, f->up_steps_fb, NULL);
+      else
+         trash(r, G_FB, (uint64_t)(uintptr_t)f->up_steps_fb, NULL);
+   }
+   f->up_fb = f->up_seen_fb = f->up_steps_fb = VK_NULL_HANDLE;
+   for (i = 0; i < UP_COUNT; i++)
    {
       if (now)
       {
@@ -4492,7 +4509,7 @@ static void upscaler_images_free(vkr_renderer *r, vkr_frame *f, int now)
 /* Of the window's size, made when it changes: never while it stands */
 static int upscaler_images(vkr_renderer *r, vkr_frame *f)
 {
-   VkFormat formats[3];
+   VkFormat formats[UP_COUNT];
    VkFramebufferCreateInfo fbi;
    unsigned i;
 
@@ -4502,7 +4519,8 @@ static int upscaler_images(vkr_renderer *r, vkr_frame *f)
    formats[UP_MV] = VK_FORMAT_R16G16_SFLOAT;
    formats[UP_MASK] = VK_FORMAT_R8_UNORM;
    formats[UP_DEPTH] = r->up_depth_format;
-   for (i = 0; i < 3; i++)
+   formats[UP_STEPS] = VK_FORMAT_R32_SFLOAT;
+   for (i = 0; i < UP_COUNT; i++)
    {
       VkImageCreateInfo info;
       VkImageViewCreateInfo view;
@@ -4558,6 +4576,10 @@ static int upscaler_images(vkr_renderer *r, vkr_frame *f)
    fbi.pAttachments = &f->up_view[UP_MASK];
    if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up_seen_fb) != VK_SUCCESS)
       goto fail;
+   fbi.renderPass = r->up_steps_rp;
+   fbi.pAttachments = &f->up_view[UP_STEPS];
+   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up_steps_fb) != VK_SUCCESS)
+      goto fail;
    f->up_w = f->win_w;
    f->up_h = f->win_h;
    return 1;
@@ -4611,8 +4633,8 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
  * sets given this frame's, and @before's mask and depth. Zero where that is not kept. */
 static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *before, const vkr_upscaler_frame *u)
 {
-   VkDescriptorImageInfo ii[2 * UP_READS];
-   VkWriteDescriptorSet wr[2 * UP_READS];
+   VkDescriptorImageInfo ii[UP_SETS * UP_READS];
+   VkWriteDescriptorSet wr[UP_SETS * UP_READS];
    vkr_image *w;
    unsigned i;
    if (!r->writers || !u->shown || u->shown >= MAX_IMAGES || !r->images[u->shown].writer)
@@ -4626,11 +4648,12 @@ static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *
     * without a frame before what is bound is not read, and one shown again
     * has the mask it had) */
    memset(wr, 0, sizeof(wr));
-   for (i = 0; i < 2 * UP_READS; i++)
+   for (i = 0; i < UP_SETS * UP_READS; i++)
    {
       const unsigned what = i % UP_READS;
       ii[i].sampler = r->samplers[0].s;
-      ii[i].imageView = what == 1 && i > UP_READS && !(before && u->still) ? f->up_view[UP_MV]
+      ii[i].imageView = i / UP_READS == 2 ? f->up_view[UP_DEPTH]
+         : what == 1 && i > UP_READS && !(before && u->still) ? f->up_view[UP_MV]
          : what && before ? before->up_view[what == 1 ? UP_MASK : UP_DEPTH] : w->view;
       ii[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -4640,7 +4663,7 @@ static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *
       wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
       wr[i].pImageInfo = &ii[i];
    }
-   F(UpdateDescriptorSets)(r->device, 2 * UP_READS, wr, 0, NULL);
+   F(UpdateDescriptorSets)(r->device, UP_SETS * UP_READS, wr, 0, NULL);
    return 1;
 }
 
@@ -4813,6 +4836,21 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       upscaler_draw(r, u, &how, &pc);
       F(CmdEndRenderPass)(r->cmd);
    }
+   f->up_stepped = names && u->num_vertices;
+   if (f->up_stepped)
+   {
+      /* The depth as it is handed over; the one drawn stays for the frame
+       * after, which tells by it what was hidden */
+      info.renderPass = r->up_steps_rp;
+      info.framebuffer = f->up_steps_fb;
+      info.clearValueCount = 0;
+      F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
+      F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
+            &r->up_set[f - r->frames][2], 0, NULL);
+      F(CmdBindPipeline)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_steps);
+      F(CmdDraw)(r->cmd, 3, 1, u->num_vertices, 0);
+      F(CmdEndRenderPass)(r->cmd);
+   }
 
    /* this command buffer's state is the pass's now */
    r->dirty = D_ALL;
@@ -4878,7 +4916,10 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
       memset(in, 0, sizeof(*in));
       in->flags = u->reset ? RETRO_HW_UPSCALER_RESET : 0;
       upscaler_image(&in->motion_vectors, f, UP_MV, VK_FORMAT_R16G16_SFLOAT);
-      upscaler_image(&in->depth, f, UP_DEPTH, r->up_depth_format);
+      if (f->up_stepped)
+         upscaler_image(&in->depth, f, UP_STEPS, VK_FORMAT_R32_SFLOAT);
+      else
+         upscaler_image(&in->depth, f, UP_DEPTH, r->up_depth_format);
       upscaler_image(&in->transparency_mask, f, UP_MASK, VK_FORMAT_R8_UNORM);
       in->jitter_x = u->jitter[0];
       in->jitter_y = u->jitter[1];
@@ -5673,12 +5714,16 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       F(DestroyPipelineLayout)(r->device, r->up_layout, NULL);
    if (r->up_seen != VK_NULL_HANDLE)
       F(DestroyPipeline)(r->device, r->up_seen, NULL);
+   if (r->up_steps != VK_NULL_HANDLE)
+      F(DestroyPipeline)(r->device, r->up_steps, NULL);
    if (r->up_rp != VK_NULL_HANDLE)
       F(DestroyRenderPass)(r->device, r->up_rp, NULL);
    if (r->up_over_rp != VK_NULL_HANDLE)
       F(DestroyRenderPass)(r->device, r->up_over_rp, NULL);
    if (r->up_seen_rp != VK_NULL_HANDLE)
       F(DestroyRenderPass)(r->device, r->up_seen_rp, NULL);
+   if (r->up_steps_rp != VK_NULL_HANDLE)
+      F(DestroyRenderPass)(r->device, r->up_steps_rp, NULL);
    for (i = 0; i < r->n_rps; i++)
    {
       F(DestroyRenderPass)(r->device, r->rps[i].rp, NULL);

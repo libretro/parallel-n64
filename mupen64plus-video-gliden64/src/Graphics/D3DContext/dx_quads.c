@@ -211,6 +211,28 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
    uint32_t push;
    unsigned k;
 
+   if (kind == DXQ_MOTION_STEPS_FS)
+   {
+      uint32_t depth;
+      spv_v    fc, away, step;
+      spv_var  out;
+      spv_begin(m, SPV_STAGE_FRAGMENT);
+      fc    = spv_builtin_in(m, T_F4, SPV_BUILTIN_FRAGCOORD);
+      out   = spv_output(m, T_F1, 0);
+      depth = declare_sampler(m, 0, VKR_BIND_TEX0);
+      spv_begin_main(m);
+      /* 1 less the depth is as one over how far it is */
+      away = spv_sub(m, spv_f(m, 1.f), spv_x(m, spv_fetch(m, spv_load_sampler(m, depth, spv_sampled_image(m, 0, 0)),
+                  spv_to_int(m, spv_xy(m, load_input(m, fc)))), 0));
+      step = spv_floor(m, spv_add(m, spv_mul(m, spv_log2(m, spv_max(m, away, spv_f(m, 1e-7f))), spv_f(m, 16.f)),
+               spv_f(m, 0.5f)));
+      step = spv_pow(m, spv_f(m, 2.f), spv_mul(m, step, spv_f(m, 1.f / 16.f)));
+      /* (what is as far as can be stays there) */
+      spv_store(m, out, spv_sub(m, spv_f(m, 1.f), spv_mul(m, step, spv_step(m, spv_f(m, 2e-7f), away))));
+      spv_end_main(m);
+      return spv_finish(m, count);
+   }
+
    if (kind != DXQ_MOTION_FS && kind != DXQ_MOTION_WRITER_FS && !seen)
    {
       spv_var pos, motion, out[6], name;

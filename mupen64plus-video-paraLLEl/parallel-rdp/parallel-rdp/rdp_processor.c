@@ -313,6 +313,8 @@ static void clear_upscaler_frame(rdp_processor_t *p)
 		granite_image_unref(t->motion_vectors);
 	if (t->depth)
 		granite_image_unref(t->depth);
+	if (t->depth_steps)
+		granite_image_unref(t->depth_steps);
 	if (t->translucent)
 		granite_image_unref(t->translucent);
 	memset(t, 0, sizeof(*t));
@@ -703,6 +705,8 @@ void rdp_processor_upscaler_frame(rdp_processor_t *p, rdp_upscaler_targets_t *fr
 		granite_image_ref(frame->motion_vectors);
 	if (frame->depth)
 		granite_image_ref(frame->depth);
+	if (frame->depth_steps)
+		granite_image_ref(frame->depth_steps);
 	if (frame->translucent)
 		granite_image_ref(frame->translucent);
 }

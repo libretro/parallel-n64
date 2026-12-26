@@ -69,7 +69,9 @@
  * vectors a frontend's temporal upscaler is given */
 #define D12_FMT_MOTION     VKR_FMT_COUNT
 /* what a frame brings such an upscaler */
-enum { D12_UP_MOTION = 0, D12_UP_MASK, D12_UP_DEPTH, D12_UP_COUNT };
+enum { D12_UP_MOTION = 0, D12_UP_MASK, D12_UP_DEPTH,
+   D12_UP_STEPS, /* the depth as it is handed over (DXQ_MOTION_STEPS_FS) */
+   D12_UP_COUNT };
 /* read by any shader, ours or a frontend's */
 #define D12_STATE_READ     ((uint32_t)(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE \
          | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
@@ -338,7 +340,9 @@ typedef struct d12_push
  * outlines; by those that are solid; and by who wrote each pixel */
 enum { D12_MOTION_OUTLINES = 0, D12_MOTION_SOLID, D12_MOTION_WRITER,
    /* of what may be seen through: its motion, and the mask alone, the largest kept */
-   D12_MOTION_OVER, D12_MOTION_SEEN, D12_MOTION_COUNT };
+   D12_MOTION_OVER, D12_MOTION_SEEN,
+   D12_MOTION_STEPS, /* and the depth handed over */
+   D12_MOTION_COUNT };
 
 struct vkr_renderer
 {
@@ -448,6 +452,7 @@ struct vkr_renderer
    /* frames */
    d12_tex   frames[D12_MAX_FRAMES];
    d12_tex   upscaler_tex[D12_MAX_FRAMES][D12_UP_COUNT];
+   int       upscaler_stepped; /* the depth handed over is the one in steps */
    unsigned  upscaler_before; /* the frame whose mask is of the frame before the next, plus 1 */
    unsigned  n_frames;
    d12_tex  *f;
@@ -1258,6 +1263,9 @@ static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned sampl
       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
    if (fmt == VKR_FMT_R32F && r->caps.storage_images && !ms)
       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+   /* (told what it is cleared to: a target) */
+   if (fmt == VKR_FMT_R32F && cleared_to)
+      desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
    /* D3D12 has no multisampled image that is no target */
    if (ms && !depth)
       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -3726,7 +3734,7 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
    static const int shaders[D12_MOTION_COUNT][2] = {
       { DXQ_MOTION_VS, DXQ_MOTION_FS }, { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS },
       { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS }, { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS },
-      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_SEEN_FS }
+      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_SEEN_FS }, { DXQ_MOTION_WRITER_VS, DXQ_MOTION_STEPS_FS }
    };
    d12_code *vs = &r->upscaler_vs[kind], *fs = &r->upscaler_fs[kind];
    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
@@ -3751,7 +3759,7 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
    /* (by its number: a layout's names are pointers) */
    shape = elements | (uint64_t)kind << 8;
 
-   for (i = 0; i < (kind == D12_MOTION_SEEN ? 1u : 4u); i++)
+   for (i = 0; i < (kind >= D12_MOTION_SEEN ? 1u : 4u); i++)
    {
       memset(&d, 0, sizeof(d));
       d.pRootSignature = r->root;
@@ -3793,6 +3801,13 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
          d.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
          d.DSVFormat = DXGI_FORMAT_UNKNOWN;
       }
+      if (kind == D12_MOTION_STEPS)
+      {
+         d.NumRenderTargets = 1;
+         d.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
+         d.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+         d.DSVFormat = DXGI_FORMAT_UNKNOWN;
+      }
       /* (no client's key names one: a state's top bits are its program's) */
       r->upscaler_pso[kind][i] = described_pipeline(r, &d, vs, fs, ~(uint64_t)i, shape);
       if (!r->upscaler_pso[kind][i])
@@ -3814,17 +3829,17 @@ int vkr_upscaler_init(vkr_renderer *r)
    r->upscaler_ready = upscaler_pipelines(r, D12_MOTION_OUTLINES);
    r->writers_ready = r->upscaler_ready && r->cfg.writers && upscaler_pipelines(r, D12_MOTION_SOLID)
       && upscaler_pipelines(r, D12_MOTION_WRITER) && upscaler_pipelines(r, D12_MOTION_OVER)
-      && upscaler_pipelines(r, D12_MOTION_SEEN);
+      && upscaler_pipelines(r, D12_MOTION_SEEN) && upscaler_pipelines(r, D12_MOTION_STEPS);
    if (r->writers_ready)
       prewarm_writers(r);
    return r->upscaler_ready;
 }
 
-/* The frame's three images, of the window's size: made the first time a
+/* The frame's images, of the window's size: made the first time a
  * frame of that size is handed over, as the window's own is. */
 static int upscaler_images(vkr_renderer *r, d12_tex *t, unsigned w, unsigned h)
 {
-   static const int formats[D12_UP_COUNT] = { D12_FMT_MOTION, VKR_FMT_R8, VKR_FMT_DEPTH };
+   static const int formats[D12_UP_COUNT] = { D12_FMT_MOTION, VKR_FMT_R8, VKR_FMT_DEPTH, VKR_FMT_R32F };
    d12_tex made[D12_UP_COUNT];
    unsigned i;
    if (t[D12_UP_DEPTH].res && t[D12_UP_DEPTH].w == w && t[D12_UP_DEPTH].h == h)
@@ -4077,6 +4092,18 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    /* (the frame after reads both) */
    want_state(r, &t[D12_UP_MASK], D12_STATE_READ);
    want_state(r, &t[D12_UP_DEPTH], D12_STATE_READ);
+   r->upscaler_stepped = names && u->num_vertices && u->num_draws;
+   if (r->upscaler_stepped)
+   {
+      /* The depth as it is handed over; the one drawn stays for the frame
+       * after, which tells by it what was hidden */
+      targets[0] = RTV_CPU(r, t[D12_UP_STEPS].slot);
+      want_state(r, &t[D12_UP_STEPS], D3D12_RESOURCE_STATE_RENDER_TARGET);
+      ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 1, targets, FALSE, NULL);
+      set_unit(r, 0, t[D12_UP_DEPTH].slot, r->point_clamp);
+      ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[D12_MOTION_STEPS][0]);
+      ID3D12GraphicsCommandList_DrawInstanced(r->list, 3, 1, u->num_vertices, 0);
+   }
    if (names)
       r->upscaler_before = (unsigned)(r->f - r->frames) + 1;
    r->geo.hold = D12_NO_HOLD;
@@ -4126,7 +4153,10 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
       memset(in, 0, sizeof(*in));
       in->flags = u->reset ? RETRO_HW_UPSCALER_RESET : 0;
       upscaler_image(&in->motion_vectors, &t[D12_UP_MOTION], dxgi_format(D12_FMT_MOTION, 2));
-      upscaler_image(&in->depth, &t[D12_UP_DEPTH], DXGI_FORMAT_D32_FLOAT);
+      if (r->upscaler_stepped)
+         upscaler_image(&in->depth, &t[D12_UP_STEPS], DXGI_FORMAT_R32_FLOAT);
+      else
+         upscaler_image(&in->depth, &t[D12_UP_DEPTH], DXGI_FORMAT_D32_FLOAT);
       upscaler_image(&in->transparency_mask, &t[D12_UP_MASK], dxgi_format(VKR_FMT_R8, 2));
       in->jitter_x = u->jitter[0];
       in->jitter_y = u->jitter[1];

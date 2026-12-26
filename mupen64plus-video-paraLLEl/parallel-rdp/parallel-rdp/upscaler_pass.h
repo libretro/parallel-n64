@@ -33,13 +33,16 @@ RETRO_BEGIN_DECLS
 
 /* What a frame scanned out for a temporal upscaler brings beside its
  * color, all of the color's size, in SHADER_READ_ONLY_OPTIMAL. Each
- * image is a reference of the holder's, or all three are NULL. */
+ * image is a reference of the holder's, or all are NULL. */
 typedef struct rdp_upscaler_targets
 {
 	/* R16G16_SFLOAT render pixels, from where a surface is to where it was */
 	granite_image_t *motion_vectors;
 	/* D32_SFLOAT (D16_UNORM without it), 0 near */
 	granite_image_t *depth;
+	/* R32_SFLOAT, that as an upscaler is given it: in steps
+	 * (upscaler_steps.frag). NULL without writers. */
+	granite_image_t *depth_steps;
 	/* R8_UNORM, 1 where a translucent primitive (RDP_UPSCALER_TRANSLUCENT)
 	 * is the last drawn */
 	granite_image_t *translucent;

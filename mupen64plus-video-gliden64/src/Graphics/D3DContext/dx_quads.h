@@ -68,7 +68,14 @@ enum
    DXQ_MOTION_SOLID_VS,
    DXQ_MOTION_WRITER_VS,
    DXQ_MOTION_WRITER_FS,
-   DXQ_MOTION_SEEN_FS
+   DXQ_MOTION_SEEN_FS,
+   /* The depth an upscaler is given, of the pass's own, VKR_BIND_TEX0, over
+    * the image (rdp_upscaler_ground's triangle, WRITER's vertex shader): how
+    * far it is in steps, sixteen a doubling. An upscaler takes the motion of the
+    * nearest of the pixels around, for the edges of things; on a floor that
+    * is always the row below's, which goes faster. On one step none is
+    * nearer (parallel-RDP's upscaler_steps.frag). */
+   DXQ_MOTION_STEPS_FS
 };
 #define DXQ_CUT_OUT 0x10000u
 #define DXQ_FRESH   256.f /* and twice that: in front of the scene (upscaler_writer.frag) */
