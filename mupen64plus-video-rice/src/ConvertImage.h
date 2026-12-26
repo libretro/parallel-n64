@@ -237,6 +237,8 @@ uint32_t RiceRDP_TextTlut(void);
 
 
 int YUVMode(const TxtrInfo *tinfo);
+int RGBMode(const TxtrInfo *tinfo);
+void ConvertRGB(CTexture *pTexture, const TxtrInfo *tinfo, int mode);
 
 
 typedef void    ( * ConvertFunction )( CTexture * p_texture, const TxtrInfo * ti );

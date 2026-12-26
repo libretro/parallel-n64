@@ -981,8 +981,17 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
    }
 }
 
+/* How the RDP converts a texture of @_format for the texel @_t (rdp_yuv.h) */
+static int conversion(uint32_t _format, uint32_t _t)
+{
+   return _format == G_IM_FMT_YUV ? rdp_yuv_mode(gDP.otherMode.h, (int)_t) : rdp_rgb_mode(gDP.otherMode.h, (int)_t);
+}
+
 static void _load(uint32_t _tile, CachedTexture *_pTexture)
 {
+	const int convert = conversion(_pTexture->format, _tile);
+	/* the texels are read again to convert them */
+	const bool again = _pTexture->format != G_IM_FMT_YUV && convert != RDP_YUV_RAW;
 	uint32_t *pDest, *pScratch;
    uint16_t line;
 	GetRowFunc Row;
@@ -994,7 +1003,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
 	CachedTexture tmptex = {0};
 
 	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)&imageFormat[LUT_ROWS(TEXTURE_LUT)][_pTexture->size][_pTexture->format];
-	if (loadParams->autoFormat == GL_RGBA)
+	if (loadParams->autoFormat == GL_RGBA || again)
    {
 		sizeShift = 2;
 		_pTexture->textureBytes = (_pTexture->realWidth * _pTexture->realHeight) << sizeShift;
@@ -1035,10 +1044,13 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
       struct gDPTile *mipTile;
       bool bLoaded = false;
       /* on Vulkan each level decoded straight into the ring */
-      pDest = GLN64_ON_VK ? (uint32_t*)gln64_vk_texture_lend((size_t)(tmptex.realWidth * tmptex.realHeight) << sizeShift) : NULL;
+      pDest = GLN64_ON_VK && !again ? (uint32_t*)gln64_vk_texture_lend((size_t)(tmptex.realWidth * tmptex.realHeight) << sizeShift) : NULL;
       if (pDest == NULL)
          pDest = pScratch;
-      TextureCache_getTextureDestData(&tmptex, pDest, glInternalFormat, Row, &line, rdp_yuv_mode(gDP.otherMode.h, (int)_tile));
+      TextureCache_getTextureDestData(&tmptex, pDest, glInternalFormat, Row, &line, convert);
+      if (again)
+         rdp_rgb_convert(pDest, tmptex.realWidth * tmptex.realHeight, convert, 0,
+               gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
 
 #if 0
       if (m_toggleDumpTex && config.textureFilter.txHiresEnable != 0 && config.textureFilter.txDump != 0) {
@@ -1123,7 +1135,8 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
    struct crc_of
    {
       uint32_t loads, tmem, bytes;
-      uint32_t palette[2]; /* what reads it, and its checksum; or how YUV is converted */
+      uint32_t palette[2]; /* what reads it, and its checksum */
+      uint32_t converted[2]; /* how its colors are (rdp_yuv.h) */
       struct TextureParams params;
    } of;
    static struct crc_of last[2];
@@ -1143,9 +1156,7 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
       of.palette[0] = TEXTURE_LUT;
       of.palette[1] = tile->size == G_IM_SIZ_4b ? gDP.paletteCRC16[tile->palette] : gDP.paletteCRC256;
    }
-
-   else if (tile->format == G_IM_FMT_YUV)
-      rdp_yuv_key(of.palette, rdp_yuv_mode(gDP.otherMode.h, (int)t), gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
+   rdp_yuv_key(of.converted, conversion(tile->format, t), gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
 
    if (known[t] && !memcmp(&of, &last[t], sizeof(of)))
       return last_crc[t];
@@ -1154,6 +1165,7 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
    if (tile->size == G_IM_SIZ_32b || tile->format == G_IM_FMT_YUV) /* in both halves */
       crc = tmem_crc(crc, of.tmem + 256, of.bytes);
    crc = Hash_Calculate(crc, of.palette, sizeof(of.palette));
+   crc = Hash_Calculate(crc, of.converted, sizeof(of.converted));
    crc = Hash_Calculate(crc, _params, sizeof(*_params));
 
    last[t]     = of;

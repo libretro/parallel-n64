@@ -49,6 +49,11 @@ struct rsp_othermode
    uint32_t h, l;
 };
 
+/* The upper word of the RDP's modes until a game sets them, less the command's
+ * number: that of the microcodes' data. One of 0 would have the RDP convert
+ * the texels it filters, as if of YUV. */
+#define RSP_OTHERMODE_FIRST_H 0x00080cffu
+
 /* What it is as a task starts, or as a list loads another microcode: in the
  * microcode's data, at physical address @data of the @size bytes of @rdram, as
  * the command that sets it. One build has it elsewhere. */
@@ -57,7 +62,7 @@ static INLINE void rsp_othermode_start(struct rsp_othermode *own, const void *rd
    const uint32_t *words = (const uint32_t*)rdram;
    unsigned k;
 
-   own->h = 0xef080cff;
+   own->h = 0xef000000 | RSP_OTHERMODE_FIRST_H;
    own->l = 0;
    data  &= 0x1ffffffc;
    for (k = 0; k < 2 && data; k++)

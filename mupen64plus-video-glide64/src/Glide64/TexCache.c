@@ -205,6 +205,45 @@ static uint32_t textureCRC(uint32_t crc, uint8_t *addr, int width, int height, i
 }
 
 /* Gets information for either t0 or t1, checks if in cache & fills tex_found */
+/* How a texture that is not YUV is converted for the texel @id, as it is
+ * loaded. (TEXEL1 made of TEXEL0 is the shader's: GLITCH64_N64_CONVERT1.) */
+static int rgb_mode(int id)
+{
+   return rdp_rgb_mode(gDP.otherMode.h & ~0x200u, id);
+}
+
+/* @count texels as a loader left them, to 32 bits in place: from the last on */
+static void widen_texels(void *data, uint32_t count, uint32_t format)
+{
+   uint32_t *to        = (uint32_t*)data;
+   const uint16_t *t16 = (const uint16_t*)data;
+   const uint8_t *t8   = (const uint8_t*)data;
+   uint32_t n          = count;
+
+   switch (format)
+   {
+      case GR_TEXFMT_ALPHA_8:
+         while (n--)
+            to[n] = t8[n] * 0x01010101u;
+         break;
+      case GR_TEXFMT_ALPHA_INTENSITY_44:
+         while (n--)
+            to[n] = (uint32_t)(t8[n] >> 4) * 0x11000000u | (uint32_t)(t8[n] & 15) * 0x111111u;
+         break;
+      case GR_TEXFMT_ALPHA_INTENSITY_88:
+         while (n--)
+            to[n] = (uint32_t)(t16[n] >> 8) << 24 | (uint32_t)(t16[n] & 0xFF) * 0x010101u;
+         break;
+      case GR_TEXFMT_ARGB_1555:
+         while (n--)
+         {
+            const uint32_t c = t16[n], r = c >> 10 & 31, g = c >> 5 & 31, b = c & 31;
+            to[n] = ((c & 0x8000) ? 0xFF000000u : 0) | (r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2);
+         }
+         break;
+   }
+}
+
 static void GetTexInfo (int id, int tile)
 {
    int t, tile_width, tile_height, mask_width, mask_height, width, height, wid_64, line;
@@ -368,11 +407,12 @@ static void GetTexInfo (int id, int tile)
       addr = (uint8_t*)((((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem << 3)));
       if (crc_height > 0) // Check the CRC
       {
+         /* how its colors are converted */
+         uint32_t key[2];
+         rdp_yuv_key(key, yuv ? rdp_yuv_mode(gDP.otherMode.h, id) : rgb_mode(id), g_gdp.k0, g_gdp.k1, g_gdp.k2, g_gdp.k3);
+         crc ^= key[0] * 16777619u ^ key[1];
          if (yuv)
          {
-            uint32_t key[2];
-            rdp_yuv_key(key, rdp_yuv_mode(gDP.otherMode.h, id), g_gdp.k0, g_gdp.k1, g_gdp.k2, g_gdp.k3);
-            crc = key[0] * 16777619u ^ key[1];
             /* TMEM round, all of it */
             if (g_gdp.tile[tile].tmem + g_gdp.tile[tile].line * (crc_height - 1) + wid_64 > 256)
                crc = textureCRC(crc, (uint8_t*)g_gdp.tmem, 512, 1, 0);
@@ -670,6 +710,14 @@ static void LoadTex(int id, int tmu)
       result = load_table[g_gdp.tile[td].size][g_gdp.tile[td].format]
          ((uintptr_t)(texture), (uintptr_t)(g_gdp.tmem)+(g_gdp.tile[td].tmem<<3),
           texinfo[id].wid_64, texinfo[id].height, texinfo[id].line, real_x, td);
+
+      if (g_gdp.tile[td].format != G_IM_FMT_YUV && rgb_mode(id) != RDP_YUV_RAW)
+      {
+         const uint32_t count = real_x * texinfo[id].height;
+         widen_texels(texture, count, LOWORD(result));
+         rdp_rgb_convert((uint32_t*)texture, count, rgb_mode(id), 16, g_gdp.k0, g_gdp.k1, g_gdp.k2, g_gdp.k3);
+         result = (2 << 16) | GR_TEXFMT_ARGB_8888;
+      }
 
       size = HIWORD(result);
 

@@ -235,6 +235,9 @@ static float alpha_in(unsigned slot, unsigned v, col comb, col t0, col t1)
    return v == 6 ? 1.0f : 0.0f;
 }
 
+/* round at 9 bits, from -128 on */
+static int round9(int v) { return ((v + 128) & 0x1FF) - 128; }
+
 /* the second texel: tile 1's, or tile 0's converted, at the RDP's 8-bit
  * steps (an arithmetic shift right, rounding at 0x80) */
 static col second_texel(const glitch64_n64_combiner *m)
@@ -244,9 +247,9 @@ static col second_texel(const glitch64_n64_combiner *m)
       return all(T0[2] / 255.0f);
    if (!(m->flags & GLITCH64_N64_CONVERT1))
       return rgba(T1);
-   r.c[0] = (T0[2] + ((KTF[0] * T0[1] + 0x80) >> 8)) / 255.0f;
-   r.c[1] = (T0[2] + ((KTF[1] * T0[0] + KTF[2] * T0[1] + 0x80) >> 8)) / 255.0f;
-   r.c[2] = (T0[2] + ((KTF[3] * T0[0] + 0x80) >> 8)) / 255.0f;
+   r.c[0] = round9(T0[2] + ((KTF[0] * T0[1] + 0x80) >> 8)) / 255.0f;
+   r.c[1] = round9(T0[2] + ((KTF[1] * T0[0] + KTF[2] * T0[1] + 0x80) >> 8)) / 255.0f;
+   r.c[2] = round9(T0[2] + ((KTF[3] * T0[0] + 0x80) >> 8)) / 255.0f;
    r.c[3] = T0[2] / 255.0f;
    return r;
 }

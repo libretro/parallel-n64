@@ -286,6 +286,7 @@ static void reset(void)
    memset(&g_curRomInfo, 0, sizeof(g_curRomInfo));
    memset(g_textures, 0, sizeof(g_textures));
    memset(&gDP, 0, sizeof(gDP));
+   gDP.otherMode.h = 0x0C00; /* no texel converted */
    rt_idx = -1;
    rt_addr = 0xFFFFFFFF;
    made_cap = 1024;

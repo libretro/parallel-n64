@@ -202,7 +202,10 @@ static spv_v convert_texel(g64_emit *e, spv_v t0, spv_v t1)
       spv_v g = spv_add(m, yb, spv_floor(m, spv_add(m, spv_add(m, spv_mul(m, spv_x(m, k, 1), yr),
                         spv_mul(m, spv_x(m, k, 2), yg)), half)));
       spv_v bl = spv_add(m, yb, spv_floor(m, spv_add(m, spv_mul(m, spv_x(m, k, 3), yr), half)));
-      spv_store(m, out, spv_div(m, spv_vec4(m, r, g, bl, yb), spv_spread(m, spv_f(m, 255.f), 4)));
+      /* round at 9 bits, from -128 on */
+      spv_v c = spv_vec4(m, r, g, bl, yb), size = splat4(m, spv_f(m, 512.f));
+      c = spv_sub(m, c, spv_mul(m, size, spv_floor(m, spv_div(m, spv_add(m, c, splat4(m, spv_f(m, 128.f))), size))));
+      spv_store(m, out, spv_div(m, c, spv_spread(m, spv_f(m, 255.f), 4)));
    }
    spv_endif(m, &b);
    if (spv_if(m, &b, flag(e, G64VK_CONVERT1_Y)))

@@ -56,6 +56,7 @@
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RSP/RSP_state.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 #include "../../Graphics/rdp_coverage.h"
 
 /* ---- coverage the game reads back (Graphics/rdp_coverage.h) ---- */
@@ -358,6 +359,8 @@ void rdp_reset(void)
          240            /* lry  */
          );
 
+   gDP.otherMode.h      = RSP_OTHERMODE_FIRST_H;
+   gDP.otherMode.l      = 0;
    rdp.vi_org_reg       = *gfx_info.VI_ORIGIN_REG;
    gSP.viewport.vscale[2]    = 32.0f * 511.0f;
    gSP.viewport.vtrans[2]    = 32.0f * 511.0f;

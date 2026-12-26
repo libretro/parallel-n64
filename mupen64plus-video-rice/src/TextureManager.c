@@ -848,12 +848,12 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
       dwPalCRC = PaletteCRC(pgti, (uint32_t)maxCI, fromTMEM);
    }
 
-   else if (pgti->Format == G_IM_FMT_YUV)
+   if (doCRCCheck)
    {
-      /* or how it is converted */
+      /* and how its colors are converted */
       uint32_t key[2];
-      rdp_yuv_key(key, YUVMode(pgti), gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
-      dwPalCRC = key[0] * 16777619u ^ key[1];
+      rdp_yuv_key(key, pgti->Format == G_IM_FMT_YUV ? YUVMode(pgti) : RGBMode(pgti), gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
+      dwPalCRC ^= key[0] * 16777619u ^ key[1];
    }
 
    if (pEntry && doCRCCheck)
@@ -912,6 +912,8 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
                ConvertTexture(pEntry, fromTMEM);
             else
                ConvertTexture_16(pEntry, fromTMEM);
+            if (pEntry->ti.Format != G_IM_FMT_YUV)
+               ConvertRGB(pEntry->pTexture, &pEntry->ti, RGBMode(pgti));
          }
       }
 

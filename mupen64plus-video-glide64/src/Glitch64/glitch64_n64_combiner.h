@@ -89,12 +89,14 @@ void glitch64_n64_key(const glitch64_n64_combiner *c, uint32_t key[GLITCH64_N64_
 void glitch64_n64_from_key(const uint32_t key[GLITCH64_N64_KEY_WORDS], glitch64_n64_combiner *c);
 
 /* TEXEL1 from TEXEL0 through the YUV matrix, as GLSL: the RDP's 8-bit
- * steps, rounded as it rounds them, and not wrapped at 9 bits */
+ * steps, rounded as it rounds them, going round at 9 bits as its combiner
+ * takes them: -128 to 383 */
 #define GLITCH64_N64_CONVERT_GLSL \
    "  { vec3 n64Y = floor(n64T0.rgb * 255.0 + 0.5); \n" \
    "    n64T1 = vec4(n64Y.b + floor(n64Convert.x * n64Y.g + 0.5), \n" \
    "        n64Y.b + floor(n64Convert.y * n64Y.r + n64Convert.z * n64Y.g + 0.5), \n" \
-   "        n64Y.b + floor(n64Convert.w * n64Y.r + 0.5), n64Y.b) / 255.0; } \n"
+   "        n64Y.b + floor(n64Convert.w * n64Y.r + 0.5), n64Y.b); \n" \
+   "    n64T1 = (n64T1 - 512.0 * floor((n64T1 + 128.0) / 512.0)) / 255.0; } \n"
 
 /* GLSL statements for main(): from the two tiles' texels (tile 0 in
  * readtex1, tile 1 in readtex0, Glitch64's units), vFrontColor and the

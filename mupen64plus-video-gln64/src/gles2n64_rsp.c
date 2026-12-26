@@ -17,6 +17,7 @@
 #include "Turbo3D.h"
 #include "Textures.h"
 #include "Config.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 
 void RSP_LoadMatrix( float mtx[4][4], uint32_t address )
 {
@@ -153,6 +154,7 @@ void RSP_SetDefaultState(void)
    gSP.matrix.modelView[0][3][3] = 1.0f;
 
    gDP.otherMode._u64 = 0U;
+   gDP.otherMode.h = RSP_OTHERMODE_FIRST_H;
 }
 
 uint32_t gles2n64_DepthClearColor = 0xfffcfffc;

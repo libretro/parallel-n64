@@ -180,7 +180,32 @@ static void known(void)
    gDP.otherMode.h = 1 << 20 | 5 << 9;
    CALL(ConvertYUV, &tex, &ti);
    CHECK(px32(0, 0) == (100u << 24 | 62u << 16 | 115u << 8 | 121u));
+   /* a texture that is not YUV: red as U, green as V, blue as Y */
    gDP.otherMode.h = 0;
+   gDP.convert.k0 = 60; gDP.convert.k1 = -20; gDP.convert.k2 = -40; gDP.convert.k3 = 70;
+   ti.Format = G_IM_FMT_RGBA;
+   ti.WidthToLoad = ti.HeightToLoad = 1;
+   ti.tileNo = 0;
+   ((uint32_t *)tex.m_pTexture)[0] = 0x12204080;
+   ConvertRGB(&tex, &ti, RGBMode(&ti));
+   CHECK(px32(0, 0) == (128u << 24 | 158u << 16 | 103u << 8 | 146u));
+   /* round at nine bits, past 383 */
+   ((uint32_t *)tex.m_pTexture)[0] = 0x12FF00FF;
+   ConvertRGB(&tex, &ti, RGBMode(&ti));
+   CHECK((px32(0, 0) & 0xFF) == 0);
+   /* what Rice loads itself, or with a filter alone: as it is */
+   ((uint32_t *)tex.m_pTexture)[0] = 0x12204080;
+   ti.tileNo = -1;
+   ConvertRGB(&tex, &ti, RGBMode(&ti));
+   CHECK(px32(0, 0) == 0x12204080);
+   ti.tileNo = 0;
+   gDP.otherMode.h = 6 << 9;
+   ConvertRGB(&tex, &ti, RGBMode(&ti));
+   CHECK(px32(0, 0) == 0x12204080);
+   gDP.otherMode.h = 0;
+   ti.Format = G_IM_FMT_YUV;
+   ti.WidthToLoad = 8;
+   ti.HeightToLoad = 2;
    memset(&gDP.convert, 0, sizeof(gDP.convert));
    ti.bSwapped = true;
    ti.LeftToLoad = 2;

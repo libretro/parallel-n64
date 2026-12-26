@@ -37,6 +37,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "../../Graphics/GBI.h"
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 
 #ifdef _MSC_VER
 #define noinline __declspec(noinline)
@@ -194,7 +195,7 @@ void InitRenderBase(void)
 
     gSP.geometryMode    = 0;
     gDP.otherMode.l     = 0;
-    gDP.otherMode.h     = 0;
+    gDP.otherMode.h     = RSP_OTHERMODE_FIRST_H;
     gRDP.fillColor      = 0xFFFFFFFF;
     gRDP.originalFillColor  =0;
 
@@ -208,6 +209,7 @@ void InitRenderBase(void)
     gRDP.colorsAreReloaded = false;
 
     memset(&gRDP.otherMode,0,sizeof(RDP_OtherMode));
+    gRDP.otherMode._u32[1] = RSP_OTHERMODE_FIRST_H;
     memset(&gRDP.tilesinfo,0,sizeof(TileAdditionalInfo)*8);
     memset(&gDP.tiles,0,sizeof(struct gDPTile)*8);
 

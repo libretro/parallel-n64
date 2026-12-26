@@ -1148,6 +1148,42 @@ int YUVMode(const TxtrInfo *tinfo)
     return rdp_yuv_mode(gDP.otherMode.h, tinfo->tileNo > (int)gRSP.curTile);
 }
 
+/* and of one that is not: what Rice loads itself is as it is */
+int RGBMode(const TxtrInfo *tinfo)
+{
+    return tinfo->tileNo < 0 ? RDP_YUV_RAW : rdp_rgb_mode(gDP.otherMode.h, tinfo->tileNo > (int)gRSP.curTile);
+}
+
+/* the texels of a texture that is not YUV by such a @mode, in place */
+void ConvertRGB(CTexture *pTexture, const TxtrInfo *tinfo, int mode)
+{
+    DrawInfo dInfo;
+    uint32_t x, y;
+    if (mode == RDP_YUV_RAW || !CTexture_StartUpdate(pTexture, &dInfo))
+        return;
+
+    for (y = 0; y < tinfo->HeightToLoad; y++)
+    {
+        uint8_t *row = (uint8_t *)dInfo.lpSurface + y * dInfo.lPitch;
+        if (CTexture_GetSurfaceFormat(pTexture) == TEXTURE_FMT_A8R8G8B8)
+            rdp_rgb_convert((uint32_t *)row, tinfo->WidthToLoad, mode, 16,
+                    gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
+        else
+        {
+            uint16_t *texels = (uint16_t *)row;
+            for (x = 0; x < tinfo->WidthToLoad; x++)
+            {
+                const uint32_t t = texels[x];
+                uint32_t c = ((t & 0xF000) << 12 | (t & 0xF00) << 8 | (t & 0xF0) << 4 | (t & 0xF)) * 0x11u;
+                rdp_rgb_convert(&c, 1, mode, 16, gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
+                texels[x] = (uint16_t)((c >> 28) << 12 | (c >> 20 & 0xF) << 8 | (c >> 12 & 0xF) << 4 | (c >> 4 & 0xF));
+            }
+        }
+    }
+
+    CTexture_EndUpdate(pTexture);
+}
+
 void ConvertYUV(CTexture *pTexture, const TxtrInfo *tinfo)
 {
     const int mode = YUVMode(tinfo);

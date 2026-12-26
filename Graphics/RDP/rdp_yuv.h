@@ -98,13 +98,25 @@ static INLINE int rdp_yuv_mode(uint32_t modes, int second)
    return (modes & ((second && (modes & 0x00100000u)) ? 0x400 : 0x800)) ? RDP_YUV_RAW : RDP_YUV_CONVERTED;
 }
 
+/* of nine bits that go round, as the combiner takes them: the last quarter is
+ * below 0 */
 static INLINE uint32_t rdp_yuv_clamp(int32_t c)
 {
-   return c < 0 ? 0 : c > 255 ? 255 : (uint32_t)c;
+   c &= 0x1ff;
+   return c >= 0x180 ? 0 : c > 255 ? 255 : (uint32_t)c;
 }
 
-/* @c of rdp_yuv_texel as the combiner gets it, A << 24 | B << 16 | G << 8 | R:
- * by @mode, and K0 to K3 with their signs. Its alpha is Y. */
+/* A texel's three colors as @u, @v and @y, by K0 to K3 with their signs:
+ * A << 24 | B << 16 | G << 8 | R. Its alpha is Y. */
+static INLINE uint32_t rdp_yuv_convert(int32_t u, int32_t v, int32_t y, int32_t k0, int32_t k1, int32_t k2, int32_t k3)
+{
+   return (uint32_t)y << 24
+      | rdp_yuv_clamp(y + (((2 * k3 + 1) * u + 0x80) >> 8)) << 16
+      | rdp_yuv_clamp(y + (((2 * k1 + 1) * u + (2 * k2 + 1) * v + 0x80) >> 8)) << 8
+      | rdp_yuv_clamp(y + (((2 * k0 + 1) * v + 0x80) >> 8));
+}
+
+/* @c of rdp_yuv_texel as the combiner gets it, by @mode, in that order */
 static INLINE uint32_t rdp_yuv_rgba(uint32_t c, int mode, int32_t k0, int32_t k1, int32_t k2, int32_t k3)
 {
    const int32_t y = (int32_t)(c >> 16 & 0xff);
@@ -114,17 +126,47 @@ static INLINE uint32_t rdp_yuv_rgba(uint32_t c, int mode, int32_t k0, int32_t k1
    if (mode == RDP_YUV_LUMA)
       return (uint32_t)y * 0x01010101u;
    if (mode == RDP_YUV_RAW)
-      return (uint32_t)y << 24 | (uint32_t)y << 16 | rdp_yuv_clamp(v) << 8 | rdp_yuv_clamp(u);
-   return (uint32_t)y << 24
-      | rdp_yuv_clamp(y + (((2 * k3 + 1) * u + 0x80) >> 8)) << 16
-      | rdp_yuv_clamp(y + (((2 * k1 + 1) * u + (2 * k2 + 1) * v + 0x80) >> 8)) << 8
-      | rdp_yuv_clamp(y + (((2 * k0 + 1) * v + 0x80) >> 8));
+      return (uint32_t)y << 24 | (uint32_t)y << 16 | (v < 0 ? 0u : (uint32_t)v) << 8 | (u < 0 ? 0u : (uint32_t)u);
+   return rdp_yuv_convert(u, v, y, k0, k1, k2, k3);
 }
 
-/* What a cache tells textures of the same YUV texels apart by, in two words */
+/* The modes convert a texture of any format, red as U, green as V and blue as
+ * Y: how one that is not YUV is, RDP_YUV_RAW for as it is. (One that is copied
+ * is, where YUV is made RGB all the same.) */
+static INLINE int rdp_rgb_mode(uint32_t modes, int second)
+{
+   return (modes & 0x00200000u) ? RDP_YUV_RAW : rdp_yuv_mode(modes, second);
+}
+
+/* @count texels of 32 bits by such a @mode, in place; red is the byte @red
+ * bits up, 0 or 16, and blue the other */
+static INLINE void rdp_rgb_convert(uint32_t *texels, uint32_t count, int mode, int red,
+      int32_t k0, int32_t k1, int32_t k2, int32_t k3)
+{
+   const int blue = 16 - red;
+   uint32_t i;
+   if (mode == RDP_YUV_RAW)
+      return;
+   for (i = 0; i < count; i++)
+   {
+      const uint32_t c = texels[i];
+      const uint32_t y = c >> blue & 0xff;
+      uint32_t to;
+      if (mode == RDP_YUV_LUMA)
+      {
+         texels[i] = y * 0x01010101u;
+         continue;
+      }
+      to = rdp_yuv_convert((int32_t)(c >> red & 0xff), (int32_t)(c >> 8 & 0xff), (int32_t)y, k0, k1, k2, k3);
+      texels[i] = (to & 0xff00ff00u) | (to & 0xff) << red | (to >> 16 & 0xff) << blue;
+   }
+}
+
+/* What a cache tells textures of the same texels apart by, in two words: 0 for
+ * RDP_YUV_RAW */
 static INLINE void rdp_yuv_key(uint32_t key[2], int mode, int32_t k0, int32_t k1, int32_t k2, int32_t k3)
 {
-   key[0] = (uint32_t)mode << 18;
+   key[0] = (uint32_t)(mode == RDP_YUV_RAW ? 0 : mode + 1) << 18;
    key[1] = 0;
    if (mode == RDP_YUV_CONVERTED)
    {

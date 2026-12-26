@@ -832,7 +832,7 @@ int main(void)
       run_init, run_vertices, run_special, run_triangles, run_edges, run_setters
    };
    static const uint32_t golden[] = {
-      0xa0c9a6c6u, 0xc9efc4a0u, 0x93306c48u, 0xa0391b5au, 0x26635b2fu,
+      0xa4a6f2d6u, 0xc9efc4a0u, 0x93306c48u, 0xa0391b5au, 0x26635b2fu,
       0x0507f023u
    };
    unsigned i;
