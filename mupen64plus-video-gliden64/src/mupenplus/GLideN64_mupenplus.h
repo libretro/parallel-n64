@@ -10,6 +10,8 @@
 
 #ifdef __cplusplus
 extern "C"
+#else
+extern
 #endif
 void (*renderCallback)(int);
 

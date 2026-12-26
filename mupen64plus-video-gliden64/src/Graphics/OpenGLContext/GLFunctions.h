@@ -12,7 +12,7 @@
 #undef GL_GLEXT_PROTOTYPES
 #endif /* GL_GLEXT_PROTOTYPES */
 
-#if defined(HAVE_OPENGLES3)
+#if defined(HAVE_OPENGLES3) || defined(HAVE_OPENGLES2)
 /* Desktop <GL/gl.h> must stay out: it declares glEnable and friends as real
  * functions, and glsmsym.h has already turned those names into macros.
  * glcorearb.h has PFNGL*PROC typedefs this file needs and declares
@@ -20,7 +20,7 @@
  * glX -> g_glX macros below, or their prototypes expand into bogus
  * declarations. */
 #include <glsym/rglgen_headers.h>
-#include <GL/glcorearb.h>
+#include "../../inc/GL/glcorearb.h" /* a GLES SDK has none */
 #elif defined(OS_MAC_OS_X)
 #include <OpenGL/OpenGL.h>
 #include <stddef.h>

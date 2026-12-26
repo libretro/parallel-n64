@@ -82,6 +82,10 @@ jobs:
       - name: GL unit tests
         run: |
           for t in $GL_TESTS; do env EGL_PLATFORM=surfaceless ${{ matrix.sanitizer_env }} ./$t || exit 1; done
+          # (Mesa gives a newer GLES than the GLES 2 asked for: once more on GLES 2)
+          for t in test_glitch64_textures_gles test_glitch64_depth_image_gles test_glsm_draw_target_gles test_glsm_state_gles; do
+            env EGL_PLATFORM=surfaceless MESA_GLES_VERSION_OVERRIDE=2.0 ${{ matrix.sanitizer_env }} ./$t || exit 1
+          done
           python3 tools/test_glsm_frame_boundary.py
 
       - name: Renderer context replacement and content reload

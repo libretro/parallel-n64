@@ -130,6 +130,9 @@ GLuint glsm_get_current_framebuffer(void);
 
 bool glsm_context_is_core(void);
 
+/* Whether the context the frontend agreed to is GLES 2 */
+bool glsm_context_is_gles2(void);
+
 /* For renderers that draw straight on into the next frame after a swap:
  * draw into a width x height target of the core's own from the next
  * GLSM_CTL_STATE_BIND (0, 0: into the frontend's framebuffer); keep each

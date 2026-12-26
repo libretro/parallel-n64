@@ -45,15 +45,9 @@ else
 	HAVE_RICE     = 0
 endif
 
-# GLideN64 needs OpenGL 3.3 Core or OpenGL ES 3.x (UBOs, integer textures,
-# glcorearb.h, etc.) and does not work on GLES2-only targets. GLES=1 maps to
-# -DHAVE_OPENGLES2, so force it off there. GLES3=1 selects the GLES 3.x path
-# below and does satisfy GLideN64, so it is left enabled in that case.
-ifeq ($(GLES),1)
-ifneq ($(GLES3),1)
-	HAVE_GLIDEN64 = 0
-endif
-endif
+# GLES=1 links to GLES 2 alone, and runs on GLES 2, on GLES 3 (its functions
+# found at run time) and, through GLideN64's renderer, on Vulkan: every
+# plugin is in it. GLES3=1 is for a platform that has GLES 3 for certain.
 
 INCFLAGS += -I$(VIDEODIR_GLIDE)/Glitch64/inc
 endif

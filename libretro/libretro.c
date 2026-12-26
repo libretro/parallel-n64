@@ -2418,6 +2418,11 @@ static bool retro_init_gl(bool core)
          params.minor = 3;
       }
    }
+#else
+   /* GLideN64 runs on GLES 2, and better on GLES 3 where the frontend has
+    * it: glsm asks for that first */
+   if (core)
+      params.major              = 3;
 #endif
 
    params.framebuffer_lock      = context_framebuffer_lock;
@@ -2778,13 +2783,12 @@ static void vr_set_views(void)
    vr_views_sent = environ_cb(RETRO_ENVIRONMENT_SET_VIDEO_VIEWS, &map);
 }
 
-/* The mode for this content: only with GLideN64, and not on GLES2, which
- * cannot blit the left eye aside. Restart required. */
+/* The mode for this content: only with GLideN64, and not on a GLES 2 context,
+ * which cannot blit the left eye aside. Restart required. */
 static void vr_read_mode(void)
 {
    VRMode = VR_MODE_OFF;
-#ifndef HAVE_OPENGLES2
-   if (gfx_plugin == GFX_GLIDEN64)
+   if (gfx_plugin == GFX_GLIDEN64 && !(gl_inited && glsm_context_is_gles2()))
    {
       struct retro_variable var = { CORE_NAME "-vr-mode", NULL };
       if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
@@ -2795,7 +2799,6 @@ static void vr_read_mode(void)
             VRMode = VR_MODE_IMMERSIVE;
       }
    }
-#endif
 }
 
 /* The depth settings, live; and the frame, both eyes side by side */
@@ -3860,17 +3863,12 @@ void update_variables(bool startup)
       EnableFXAA = atoi(var.value);
    }
 
-   /* Declared in libretro_core_options.h under the same guard. Querying it
-    * unconditionally makes the frontend log "Invalid value" on every launch of
-    * a GLES2 build, for an option the core never offered. */
-#ifndef HAVE_OPENGLES2
    var.key = CORE_NAME "-gliden64-MultiSampling";
    var.value = NULL;
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
    {
       MultiSampling = atoi(var.value);
    }
-#endif
 
    var.key = CORE_NAME "-gliden64-EnableLODEmulation";
    var.value = NULL;
@@ -4079,7 +4077,7 @@ void update_variables(bool startup)
       EnableFragmentDepthWrite = !strcmp(var.value, "False") ? 0 : 1;
    }
 
-#if !defined(VC) && !defined(HAVE_OPENGLES2)
+#if !defined(VC)
    var.key = CORE_NAME "-gliden64-EnableShadersStorage";
    var.value = NULL;
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)

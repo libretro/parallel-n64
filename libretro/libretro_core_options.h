@@ -106,7 +106,7 @@ struct retro_core_option_v2_category option_cats_us[] = {
       "Input",
       "Configure input & Controller Pak options."
    },
-#if defined(HAVE_GLIDEN64) && !defined(HAVE_OPENGLES2)
+#if defined(HAVE_GLIDEN64)
    {
       "vr",
       "VR",
@@ -884,7 +884,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "standard"
     },
-#ifndef HAVE_OPENGLES2
     {
         CORE_NAME "-gliden64-MultiSampling",
         "GLideN64: MSAA Level",
@@ -902,7 +901,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "0"
     },
-#endif
     {
         CORE_NAME "-gliden64-FXAA",
         "GLideN64: FXAA",
@@ -973,17 +971,11 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         {
             {"Off", "disabled"},
             {"Sync", NULL},
-#ifndef HAVE_OPENGLES2
             {"Async", "DoubleBuffer"},
             {"TripleBuffer", "TripleBuffer"},
-#endif // HAVE_OPENGLES2
             { NULL, NULL },
         },
-#ifndef HAVE_OPENGLES2
         "Async"
-#else
-        "Sync"
-#endif // HAVE_OPENGLES2
     },
     {
         CORE_NAME "-gliden64-EnableCopyColorFromRDRAM",
@@ -1131,15 +1123,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             {"True", "enabled"},
             { NULL, NULL },
         },
-/* GLES2 only. GLSL ES 1.00 has no gl_FragDepth without GL_EXT_frag_depth, and
- * GLideN64 declines to emit writeDepth() there at all, so the setting cannot
- * work on GLES2. GLSL ES 3.00 makes gl_FragDepth core, and a GLES 3.x target is
- * no less capable than the desktop one this already defaults to True for. */
-#ifdef HAVE_OPENGLES2
-        "False"
-#else
+        /* (GLSL ES 1.00 has no gl_FragDepth: nothing is written on GLES 2,
+         * whatever this is) */
         "True"
-#endif
     },
     {
         CORE_NAME "-gliden64-API",
@@ -1291,7 +1277,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "False"
     },
-#if !defined(VC) && !defined(HAVE_OPENGLES2)
+#if !defined(VC)
     {
         CORE_NAME "-gliden64-EnableShadersStorage",
         "GLideN64: Cache GPU Shaders",
@@ -1869,7 +1855,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         { MOUSE_MAP_VALUES },
         "R"
     },
-#if defined(HAVE_GLIDEN64) && !defined(HAVE_OPENGLES2)
+#if defined(HAVE_GLIDEN64)
     {
         CORE_NAME "-vr-mode",
         "VR Mode",

@@ -207,7 +207,11 @@ void Config_LoadConfig(void)
 
 	config.frameBufferEmulation.bufferSwapMode = bsOnVerticalInterrupt;
 
+#ifdef HAVE_OPENGLES2
+	config.generalEmulation.enableFragmentDepthWrite = 0;
+#else
 	config.generalEmulation.enableFragmentDepthWrite = EnableFragmentDepthWrite;
+#endif
 #ifdef VC
 	config.generalEmulation.enableShadersStorage = 0;
 #else

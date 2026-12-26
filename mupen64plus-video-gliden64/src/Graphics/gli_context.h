@@ -182,7 +182,10 @@ typedef struct gli_fb_formats
 /* Each backend's formats (Graphics/FramebufferFormats.c), over the unset ones */
 #define GLI_FB_GL     0  /* desktop GL */
 #define GLI_FB_GLES3  1  /* GLES 3 */
+#define GLI_FB_GLES2  2  /* GLES 2 */
 #define GLI_FB_ADRENO530   1u  /* GLES 3 on Adreno 530: float color */
+#define GLI_FB_OES_DEPTH   2u  /* GLES 2 GL_OES_depth_texture */
+#define GLI_FB_OES_RGBA8   4u  /* GLES 2 GL_OES_rgb8_rgba8 */
 void gli_fb_formats_gl(gli_fb_formats *_formats, u32 _api, u32 _flags);
 void gli_fb_formats_vk(gli_fb_formats *_formats);
 
@@ -239,6 +242,7 @@ typedef struct gli_context_ops
 	 * what the driver says is free; 0 where it says nothing */
 	u64 (*getTextureMemoryBudget)(const void *_impl);
 	void (*bindImageTexture)(void *_impl, const gli_bind_image_texture_params *_params);
+	u32 (*convertInternalTextureFormat)(const void *_impl, u32 _format);
 	void (*textureBarrier)(void *_impl);
 	/* frame buffers: the backend sets the formats it has in @_formats */
 	void (*getFramebufferTextureFormats)(void *_impl, gli_fb_formats *_formats);
@@ -299,7 +303,8 @@ typedef struct gli_context
 	bool shaderProgramBinary;
 	bool imageTextures;
 	bool integerTextures;
-	/* the targets to bind a frame buffer to draw and to read */
+	/* the targets to bind a frame buffer to draw and to read: on GLES2,
+	 * which has one, both GLI_BT_FRAMEBUFFER */
 	u32 drawFramebuffer;
 	u32 readFramebuffer;
 	bool clipControl;

@@ -22,6 +22,7 @@ static int gln64_on_vulkan = 0;
 static unsigned screen_width = 16, screen_height = 16;
 enum gfx_plugin_type gfx_plugin = GFX_GLIDEN64;
 static int first_time;
+static int first_field_kept;
 static bool patch_manager_timing_dirty;
 static retro_environment_t environ_cb;
 static GLint program_at_step;
@@ -31,6 +32,7 @@ static void gfx_set_filtering(void) {}
 static void patch_manager_sync(void) {}
 #ifdef HAVE_PARALLEL
 static void parallel_begin_frame(void) {}
+static void n64video_finish(void) {}
 static void update_upscaler_options(void) {}
 #endif
 void retro_get_system_av_info(struct retro_system_av_info *info) { (void)info; }

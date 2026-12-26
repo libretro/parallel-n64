@@ -1286,7 +1286,7 @@ static void own_buffer_attach(FrameBuffer *_pBuffer, u32 _filter)
 
 	initParams.width = pTexture->realWidth;
 	initParams.height = pTexture->realHeight;
-	initParams.internalFormat = GLI_ICF_RGBA8;
+	initParams.internalFormat = gli_ctx.ops->convertInternalTextureFormat(gli_ctx.impl, GLI_ICF_RGBA8);
 	initParams.format = GLI_CF_RGBA;
 	initParams.dataType = GLI_DT_UNSIGNED_BYTE;
 	reused = gli_textures_fb_storage(pTexture, &initParams);

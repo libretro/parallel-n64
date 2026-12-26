@@ -19,7 +19,7 @@ def main():
                         default=root / "libretro/libretro.c")
     args = parser.parse_args()
     source = args.libretro_source.read_text()
-    start = source.index("static bool glsm_enter(void)")
+    start = source.index("static bool glsm_enter(void)\n{")
     end = source.index("/* RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE", start)
     # Remove only the surrounding HAVE_OPENGL/HAVE_OPENGLES closing #endif.
     functions = source[start:end].rstrip()

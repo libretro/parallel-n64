@@ -36,7 +36,8 @@ unsigned combinerValueGroups(const CombinerNeeds * _n)
 		g |= CVG_UsesTile0;
 	if (_n->usesTile1)
 		g |= CVG_UsesTile1;
-	g |= CVG_DepthScale;
+	if (_n->depthScale)
+		g |= CVG_DepthScale;
 
 	if (_n->usesTexture) {
 		if (config.video.multisampling != 0)
@@ -50,6 +51,8 @@ unsigned combinerValueGroups(const CombinerNeeds * _n)
 			g |= CVG_TextureFetch;
 		}
 		g |= CVG_TexturePersp;
+		if (_n->textureSize)
+			g |= CVG_TextureSize;
 		if (!_n->isRect)
 			g |= CVG_TextureParams;
 	}
@@ -348,7 +351,7 @@ void updateCombinerValues(CombinerValues * _v, unsigned _groups)
 	/* what is drawn into, and, when any group reads them, the textures */
 	const gli_fb * const fb = gli_fb_current_info();
 	const gli_tex * cur[2];
-	if (_groups & (CVG_FrameBuffer | CVG_TextureParams))
+	if (_groups & (CVG_FrameBuffer | CVG_TextureSize | CVG_TextureParams))
 		gli_textures_current(cur);
 
 	if (_groups & CVG_DepthScale) {
@@ -379,6 +382,13 @@ void updateCombinerValues(CombinerValues * _v, unsigned _groups)
 
 	if (_groups & CVG_TexturePersp)
 		_v->texturePersp = (RSP.LLE || gli_GBI->texturePersp) ? gDP.otherMode.texturePersp : 1U;
+
+	if (_groups & CVG_TextureSize) {
+		if ((_groups & CVG_UsesTile0) && cur[0] != NULL)
+			SET2(_v->textureSize0, (f32)cur[0]->realWidth, (f32)cur[0]->realHeight);
+		if ((_groups & CVG_UsesTile1) && cur[1] != NULL)
+			SET2(_v->textureSize1, (f32)cur[1]->realWidth, (f32)cur[1]->realHeight);
+	}
 
 	if (_groups & CVG_TextureParams)
 		updateTextureParams(_v, _groups, cur);

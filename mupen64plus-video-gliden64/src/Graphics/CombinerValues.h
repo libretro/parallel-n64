@@ -37,6 +37,8 @@ extern "C" {
 		float cacheScale1[2];
 		float cacheOffset0[2];
 		float cacheOffset1[2];
+		float textureSize0[2];
+		float textureSize1[2];
 		int fbMonochrome[2];
 		int fbFixedAlpha[2];
 		int msTexEnabled[2];
@@ -92,6 +94,7 @@ extern "C" {
 		CVG_Mipmap2       = 1 << 5,
 		CVG_TextureFetch  = 1 << 6,
 		CVG_TexturePersp  = 1 << 7,
+		CVG_TextureSize   = 1 << 8,
 		CVG_TextureParams = 1 << 9,
 		CVG_Blend1Cycle   = 1 << 10,
 		CVG_Blend2Cycle   = 1 << 11,
@@ -114,6 +117,8 @@ extern "C" {
 		int usesTile0;
 		int usesTile1;
 		int usesHwLighting;
+		int textureSize;   /* shaders that cannot ask a texture its size */
+		int depthScale;
 		int clampOffset;   /* shaders that work out clipping themselves */
 		int cycleType;
 		int isRect;

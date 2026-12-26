@@ -26,6 +26,7 @@ typedef struct gli_gl_info
 {
 	GLint majorVersion;
 	GLint minorVersion;
+	bool isGLES2;
 	bool isGLESX;
 	bool imageTextures;
 	bool bufferStorage;
@@ -39,6 +40,7 @@ typedef struct gli_gl_info
 	bool dsa;
 	bool shaderStorage;
 	bool msaa;
+	bool depthTexture;
 	bool noPerspective;
 	bool fetch_depth;
 	bool texture_barrier;

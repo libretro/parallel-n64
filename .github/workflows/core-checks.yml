@@ -72,14 +72,14 @@ jobs:
         run: make platform=unix check-savestate-code
 
   gles2:
-    name: Builds without GLideN64 (${{ matrix.name }})
+    name: GLES 2 builds (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          # what webOS and the other GLES 2 boards build
+          # what webOS and the GLES 2 boards build
           - name: GLES 2
             flags: ""
           # what Android builds

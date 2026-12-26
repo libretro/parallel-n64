@@ -215,6 +215,189 @@ struct gl_framebuffers
 static GLuint default_framebuffer;
 static GLint glsm_max_textures;
 struct retro_hw_render_callback hw_render;
+
+/* GLES 3's functions in a build for GLES 2 (HAVE_OPENGLES2), which links to
+ * GLES 2 alone: found at run time, where the context is a GLES 3 one, which
+ * only GLideN64 asks for. In every other build they are there. */
+#ifndef GL_READ_FRAMEBUFFER
+#define GL_READ_FRAMEBUFFER               0x8CA8
+#endif
+#ifndef GL_DRAW_FRAMEBUFFER
+#define GL_DRAW_FRAMEBUFFER               0x8CA9
+#endif
+#ifndef GL_DEPTH_COMPONENT24
+#define GL_DEPTH_COMPONENT24              0x81A6
+#endif
+
+#ifdef HAVE_OPENGLES2
+/* (glsym names some of them for GLES 2 extensions) */
+#undef glBeginQuery
+#undef glBindBufferBase
+#undef glBindSampler
+#undef glBindVertexArray
+#undef glBlitFramebuffer
+#undef glClearBufferfi
+#undef glClearBufferfv
+#undef glClientWaitSync
+#undef glDeleteQueries
+#undef glDeleteSync
+#undef glDeleteVertexArrays
+#undef glDrawBuffers
+#undef glEndQuery
+#undef glFenceSync
+#undef glFlushMappedBufferRange
+#undef glGenQueries
+#undef glGenSamplers
+#undef glGenVertexArrays
+#undef glGetActiveUniformBlockiv
+#undef glGetActiveUniformsiv
+#undef glGetInteger64v
+#undef glGetProgramBinary
+#undef glGetQueryObjectuiv
+#undef glGetStringi
+#undef glGetUniformBlockIndex
+#undef glGetUniformIndices
+#undef glMapBufferRange
+#undef glProgramBinary
+#undef glProgramParameteri
+#undef glReadBuffer
+#undef glRenderbufferStorageMultisample
+#undef glSamplerParameteri
+#undef glTexImage3D
+#undef glTexStorage2D
+#undef glUniform1ui
+#undef glUniform2ui
+#undef glUniform2uiv
+#undef glUniform3ui
+#undef glUniform4ui
+#undef glUniformBlockBinding
+#undef glUnmapBuffer
+#undef glVertexAttribIPointer
+#undef glWaitSync
+#define GLSM_ES3_FUNCTIONS(F) \
+   F(void, glBeginQuery, (GLenum target, GLuint id)) \
+   F(void, glBindBufferBase, (GLenum target, GLuint index, GLuint buffer)) \
+   F(void, glBindSampler, (GLuint unit, GLuint sampler)) \
+   F(void, glBindVertexArray, (GLuint array)) \
+   F(void, glBlitFramebuffer, (GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)) \
+   F(void, glClearBufferfi, (GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil)) \
+   F(void, glClearBufferfv, (GLenum buffer, GLint drawbuffer, const GLfloat *value)) \
+   F(GLenum, glClientWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout)) \
+   F(void, glDeleteQueries, (GLsizei n, const GLuint *ids)) \
+   F(void, glDeleteSync, (GLsync sync)) \
+   F(void, glDeleteVertexArrays, (GLsizei n, const GLuint *arrays)) \
+   F(void, glDrawBuffers, (GLsizei n, const GLenum *bufs)) \
+   F(void, glEndQuery, (GLenum target)) \
+   F(GLsync, glFenceSync, (GLenum condition, GLbitfield flags)) \
+   F(void, glFlushMappedBufferRange, (GLenum target, GLintptr offset, GLsizeiptr length)) \
+   F(void, glGenQueries, (GLsizei n, GLuint *ids)) \
+   F(void, glGenSamplers, (GLsizei count, GLuint *samplers)) \
+   F(void, glGenVertexArrays, (GLsizei n, GLuint *arrays)) \
+   F(void, glGetActiveUniformBlockiv, (GLuint program, GLuint uniformBlockIndex, GLenum pname, GLint *params)) \
+   F(void, glGetActiveUniformsiv, (GLuint program, GLsizei uniformCount, const GLuint *uniformIndices, GLenum pname, GLint *params)) \
+   F(void, glGetInteger64v, (GLenum pname, GLint64 *data)) \
+   F(void, glGetProgramBinary, (GLuint program, GLsizei bufSize, GLsizei *length, GLenum *binaryFormat, void *binary)) \
+   F(void, glGetQueryObjectuiv, (GLuint id, GLenum pname, GLuint *params)) \
+   F(const GLubyte*, glGetStringi, (GLenum name, GLuint index)) \
+   F(GLuint, glGetUniformBlockIndex, (GLuint program, const GLchar *uniformBlockName)) \
+   F(void, glGetUniformIndices, (GLuint program, GLsizei uniformCount, const GLchar *const*uniformNames, GLuint *uniformIndices)) \
+   F(void*, glMapBufferRange, (GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access)) \
+   F(void, glProgramBinary, (GLuint program, GLenum binaryFormat, const void *binary, GLsizei length)) \
+   F(void, glProgramParameteri, (GLuint program, GLenum pname, GLint value)) \
+   F(void, glReadBuffer, (GLenum src)) \
+   F(void, glRenderbufferStorageMultisample, (GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height)) \
+   F(void, glSamplerParameteri, (GLuint sampler, GLenum pname, GLint param)) \
+   F(void, glTexImage3D, (GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void *pixels)) \
+   F(void, glTexStorage2D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height)) \
+   F(void, glUniform1ui, (GLint location, GLuint v0)) \
+   F(void, glUniform2ui, (GLint location, GLuint v0, GLuint v1)) \
+   F(void, glUniform2uiv, (GLint location, GLsizei count, const GLuint *value)) \
+   F(void, glUniform3ui, (GLint location, GLuint v0, GLuint v1, GLuint v2)) \
+   F(void, glUniform4ui, (GLint location, GLuint v0, GLuint v1, GLuint v2, GLuint v3)) \
+   F(void, glUniformBlockBinding, (GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding)) \
+   F(GLboolean, glUnmapBuffer, (GLenum target)) \
+   F(void, glVertexAttribIPointer, (GLuint index, GLint size, GLenum type, GLsizei stride, const void *pointer)) \
+   F(void, glWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout))
+
+struct glsm_es3_functions
+{
+#define GLSM_ES3_FIELD(ret, name, args) ret (GL_APIENTRY *name) args;
+   GLSM_ES3_FUNCTIONS(GLSM_ES3_FIELD)
+#undef GLSM_ES3_FIELD
+};
+
+static struct glsm_es3_functions glsm_es3_fn;
+static bool glsm_es3; /* the context is GLES 3 */
+#define GLSM_ES3 glsm_es3
+
+/* Whether the context is GLES 3, all it needs found */
+static bool glsm_es3_load(void)
+{
+   const char *version = (const char*)glGetString(GL_VERSION);
+   memset(&glsm_es3_fn, 0, sizeof(glsm_es3_fn));
+   if (!version || strncmp(version, "OpenGL ES ", 10) || version[10] < '3')
+      return false;
+#define GLSM_ES3_LOAD(ret, name, args) \
+   { \
+      retro_proc_address_t proc = hw_render.get_proc_address ? hw_render.get_proc_address(#name) : NULL; \
+      if (!proc) \
+      { \
+         memset(&glsm_es3_fn, 0, sizeof(glsm_es3_fn)); \
+         return false; \
+      } \
+      memcpy(&glsm_es3_fn.name, &proc, sizeof(proc)); \
+   }
+   GLSM_ES3_FUNCTIONS(GLSM_ES3_LOAD)
+#undef GLSM_ES3_LOAD
+   return true;
+}
+
+#define glBeginQuery                     glsm_es3_fn.glBeginQuery
+#define glBindBufferBase                 glsm_es3_fn.glBindBufferBase
+#define glBindSampler                    glsm_es3_fn.glBindSampler
+#define glBindVertexArray                glsm_es3_fn.glBindVertexArray
+#define glBlitFramebuffer                glsm_es3_fn.glBlitFramebuffer
+#define glClearBufferfi                  glsm_es3_fn.glClearBufferfi
+#define glClearBufferfv                  glsm_es3_fn.glClearBufferfv
+#define glClientWaitSync                 glsm_es3_fn.glClientWaitSync
+#define glDeleteQueries                  glsm_es3_fn.glDeleteQueries
+#define glDeleteSync                     glsm_es3_fn.glDeleteSync
+#define glDeleteVertexArrays             glsm_es3_fn.glDeleteVertexArrays
+#define glDrawBuffers                    glsm_es3_fn.glDrawBuffers
+#define glEndQuery                       glsm_es3_fn.glEndQuery
+#define glFenceSync                      glsm_es3_fn.glFenceSync
+#define glFlushMappedBufferRange         glsm_es3_fn.glFlushMappedBufferRange
+#define glGenQueries                     glsm_es3_fn.glGenQueries
+#define glGenSamplers                    glsm_es3_fn.glGenSamplers
+#define glGenVertexArrays                glsm_es3_fn.glGenVertexArrays
+#define glGetActiveUniformBlockiv        glsm_es3_fn.glGetActiveUniformBlockiv
+#define glGetActiveUniformsiv            glsm_es3_fn.glGetActiveUniformsiv
+#define glGetInteger64v                  glsm_es3_fn.glGetInteger64v
+#define glGetProgramBinary               glsm_es3_fn.glGetProgramBinary
+#define glGetQueryObjectuiv              glsm_es3_fn.glGetQueryObjectuiv
+#define glGetStringi                     glsm_es3_fn.glGetStringi
+#define glGetUniformBlockIndex           glsm_es3_fn.glGetUniformBlockIndex
+#define glGetUniformIndices              glsm_es3_fn.glGetUniformIndices
+#define glMapBufferRange                 glsm_es3_fn.glMapBufferRange
+#define glProgramBinary                  glsm_es3_fn.glProgramBinary
+#define glProgramParameteri              glsm_es3_fn.glProgramParameteri
+#define glReadBuffer                     glsm_es3_fn.glReadBuffer
+#define glRenderbufferStorageMultisample glsm_es3_fn.glRenderbufferStorageMultisample
+#define glSamplerParameteri              glsm_es3_fn.glSamplerParameteri
+#define glTexImage3D                     glsm_es3_fn.glTexImage3D
+#define glTexStorage2D                   glsm_es3_fn.glTexStorage2D
+#define glUniform1ui                     glsm_es3_fn.glUniform1ui
+#define glUniform2ui                     glsm_es3_fn.glUniform2ui
+#define glUniform2uiv                    glsm_es3_fn.glUniform2uiv
+#define glUniform3ui                     glsm_es3_fn.glUniform3ui
+#define glUniform4ui                     glsm_es3_fn.glUniform4ui
+#define glUniformBlockBinding            glsm_es3_fn.glUniformBlockBinding
+#define glUnmapBuffer                    glsm_es3_fn.glUnmapBuffer
+#define glVertexAttribIPointer           glsm_es3_fn.glVertexAttribIPointer
+#define glWaitSync                       glsm_es3_fn.glWaitSync
+#else
+#define GLSM_ES3 1
+#endif
 static struct gl_cached_state gl_state;
 
 /* each program's uniform values, allocated as it first sets one; all 0,
@@ -310,15 +493,17 @@ void glsm_abandon_objects(bool abandon)
 
 static void bindFBO(GLenum target)
 {
-#ifdef HAVE_OPENGLES2
-   if (target == GL_FRAMEBUFFER && (gl_state.framebuf[0].desired_location != gl_state.framebuf[0].location || gl_state.framebuf[1].desired_location != gl_state.framebuf[1].location))
+   if (!GLSM_ES3)
    {
-      glBindFramebuffer(GL_FRAMEBUFFER, gl_state.framebuf[0].desired_location);
-      gl_state.framebuf[0].location = gl_state.framebuf[0].desired_location;
-      gl_state.framebuf[1].location = gl_state.framebuf[1].desired_location;
+      /* GLES 2 has the one binding, drawn to and read from */
+      if (gl_state.framebuf[0].desired_location != gl_state.framebuf[0].location || gl_state.framebuf[1].desired_location != gl_state.framebuf[1].location)
+      {
+         glBindFramebuffer(GL_FRAMEBUFFER, gl_state.framebuf[0].desired_location);
+         gl_state.framebuf[0].location = gl_state.framebuf[0].desired_location;
+         gl_state.framebuf[1].location = gl_state.framebuf[1].desired_location;
+      }
    }
-#else
-   if ((target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) && gl_state.framebuf[0].desired_location != gl_state.framebuf[0].location)
+   else if ((target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) && gl_state.framebuf[0].desired_location != gl_state.framebuf[0].location)
    {
       glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gl_state.framebuf[0].desired_location);
       gl_state.framebuf[0].location = gl_state.framebuf[0].desired_location;
@@ -328,7 +513,6 @@ static void bindFBO(GLenum target)
       glBindFramebuffer(GL_READ_FRAMEBUFFER, gl_state.framebuf[1].desired_location);
       gl_state.framebuf[1].location = gl_state.framebuf[1].desired_location;
    }
-#endif
 }
 
 /* GL wrapper-side */
@@ -365,9 +549,8 @@ void rglProvokingVertex(	GLenum provokeMode)
  */
 void rglGetInteger64v(	GLenum pname, int64_t *data)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGetInteger64v(pname, (GLint64*)data);
-#endif
+   if (GLSM_ES3)
+      glGetInteger64v(pname, (GLint64*)data);
 }
 
 /*
@@ -380,25 +563,22 @@ void rglSamplerParameteri(	GLuint sampler,
  	GLenum pname,
  	GLint param)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glSamplerParameteri(sampler, pname, param);
-#endif
+   if (GLSM_ES3)
+      glSamplerParameteri(sampler, pname, param);
 }
 
 void rglGenSamplers(	GLsizei n,
  	GLuint *samplers)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGenSamplers(n, samplers);
-#endif
+   if (GLSM_ES3)
+      glGenSamplers(n, samplers);
 }
 
 void rglBindSampler(	GLuint unit,
  	GLuint sampler)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glBindSampler(unit, sampler);
-#endif
+   if (GLSM_ES3)
+      glBindSampler(unit, sampler);
 }
 
 /*
@@ -486,11 +666,7 @@ void rglReadPixels(	GLint x,
  	GLenum type,
  	GLvoid * data)
 {
-#ifdef HAVE_OPENGLES2
-   bindFBO(GL_FRAMEBUFFER);
-#else
    bindFBO(GL_READ_FRAMEBUFFER);
-#endif
    glReadPixels(x, y, width, height, format, type, data);
 }
 
@@ -501,14 +677,14 @@ void rglReadPixels(	GLint x,
  */
 void rglReadBuffer(GLenum mode)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
+   if (!GLSM_ES3)
+      return;
    glReadBuffer(mode);
    if (gl_state.framebuf[1].desired_location == default_framebuffer)
    {
       gl_state.readbuffer.used = true;
       gl_state.readbuffer.mode = mode;
    }
-#endif
 }
 
 /*
@@ -970,11 +1146,7 @@ void rglLinkProgram(GLuint program)
 /* the framebuffer binding target names: 0 draw, 1 read */
 static int glsm_fb_slot(GLenum target)
 {
-#ifndef HAVE_OPENGLES2
-   if (target == GL_READ_FRAMEBUFFER)
-      return 1;
-#endif
-   return 0;
+   return target == GL_READ_FRAMEBUFFER ? 1 : 0;
 }
 
 void rglFramebufferTexture2D(GLenum target, GLenum attachment,
@@ -1226,9 +1398,8 @@ void rglProgramParameteri( 	GLuint program,
   	GLenum pname,
   	GLint value)
 {
-#if !defined(HAVE_OPENGLES) || defined(HAVE_OPENGLES) && (defined(HAVE_OPENGLES3) || defined(HAVE_OPENGLES_3_1))
-   glProgramParameteri(program, pname, value);
-#endif
+   if (GLSM_ES3)
+      glProgramParameteri(program, pname, value);
 }
 
 /*
@@ -1245,18 +1416,16 @@ void rglGetActiveUniform(GLuint program, GLuint index, GLsizei bufsize,
 void rglGenQueries(	GLsizei n,
  	GLuint * ids)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGenQueries(n, ids);
-#endif
+   if (GLSM_ES3)
+      glGenQueries(n, ids);
 }
 
 void rglGetQueryObjectuiv(	GLuint id,
  	GLenum pname,
  	GLuint * params)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGetQueryObjectuiv(id, pname, params);
-#endif
+   if (GLSM_ES3)
+      glGetQueryObjectuiv(id, pname, params);
 }
 
 void rglDeleteQueries(	GLsizei n,
@@ -1264,24 +1433,21 @@ void rglDeleteQueries(	GLsizei n,
 {
    if (resetting_context)
       return;
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glDeleteQueries(n, ids);
-#endif
+   if (GLSM_ES3)
+      glDeleteQueries(n, ids);
 }
 
 void rglBeginQuery(	GLenum target,
  	GLuint id)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glBeginQuery(target, id);
-#endif
+   if (GLSM_ES3)
+      glBeginQuery(target, id);
 }
 
 void rglEndQuery(	GLenum target)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glEndQuery(target);
-#endif
+   if (GLSM_ES3)
+      glEndQuery(target);
 }
 
 /*
@@ -1297,10 +1463,9 @@ void rglGetActiveUniformBlockiv(GLuint program,
   	GLenum pname,
   	GLint *params)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGetActiveUniformBlockiv(program, uniformBlockIndex,
-         pname, params);
-#endif
+   if (GLSM_ES3)
+      glGetActiveUniformBlockiv(program, uniformBlockIndex,
+            pname, params);
 }
 
 /*
@@ -1315,10 +1480,9 @@ void rglGetActiveUniformsiv( 	GLuint program,
   	GLenum pname,
   	GLint *params)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGetActiveUniformsiv(program, uniformCount,
-         uniformIndices, pname, params);
-#endif
+   if (GLSM_ES3)
+      glGetActiveUniformsiv(program, uniformCount,
+            uniformIndices, pname, params);
 }
 
 /*
@@ -1329,10 +1493,9 @@ void rglGetActiveUniformsiv( 	GLuint program,
  */
 void rglGetUniformIndices(GLuint program, GLsizei uniformCount, const GLchar *const*uniformNames, GLuint *uniformIndices)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGetUniformIndices(program, uniformCount,
-         uniformNames, uniformIndices);
-#endif
+   if (GLSM_ES3)
+      glGetUniformIndices(program, uniformCount,
+            uniformNames, uniformIndices);
 }
 
 /*
@@ -1346,9 +1509,8 @@ void rglBindBufferBase( 	GLenum target,
   	GLuint index,
   	GLuint buffer)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glBindBufferBase(target, index, buffer);
-#endif
+   if (GLSM_ES3)
+      glBindBufferBase(target, index, buffer);
 }
 
 /*
@@ -1362,11 +1524,7 @@ void rglBindBufferBase( 	GLenum target,
 GLuint rglGetUniformBlockIndex( 	GLuint program,
   	const GLchar *uniformBlockName)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   return glGetUniformBlockIndex(program, uniformBlockName);
-#else
-   return 0;
-#endif
+   return GLSM_ES3 ? glGetUniformBlockIndex(program, uniformBlockName) : 0;
 }
 
 /*
@@ -1380,10 +1538,9 @@ void rglUniformBlockBinding( 	GLuint program,
   	GLuint uniformBlockIndex,
   	GLuint uniformBlockBinding)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glUniformBlockBinding(program, uniformBlockIndex,
-         uniformBlockBinding);
-#endif
+   if (GLSM_ES3)
+      glUniformBlockBinding(program, uniformBlockIndex,
+            uniformBlockBinding);
 }
 
 /*
@@ -1394,9 +1551,8 @@ void rglUniformBlockBinding( 	GLuint program,
  */
 void rglUniform1ui(GLint location, GLuint v)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glUniform1ui(location ,v);
-#endif
+   if (GLSM_ES3)
+      glUniform1ui(location ,v);
 }
 
 /*
@@ -1407,9 +1563,8 @@ void rglUniform1ui(GLint location, GLuint v)
  */
 void rglUniform2ui(GLint location, GLuint v0, GLuint v1)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glUniform2ui(location, v0, v1);
-#endif
+   if (GLSM_ES3)
+      glUniform2ui(location, v0, v1);
 }
 
 /*
@@ -1420,9 +1575,8 @@ void rglUniform2ui(GLint location, GLuint v0, GLuint v1)
  */
 void rglUniform3ui(GLint location, GLuint v0, GLuint v1, GLuint v2)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glUniform3ui(location, v0, v1, v2);
-#endif
+   if (GLSM_ES3)
+      glUniform3ui(location, v0, v1, v2);
 }
 
 /*
@@ -1433,9 +1587,8 @@ void rglUniform3ui(GLint location, GLuint v0, GLuint v1, GLuint v2)
  */
 void rglUniform4ui(GLint location, GLuint v0, GLuint v1, GLuint v2, GLuint v3)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glUniform4ui(location, v0, v1, v2, v3);
-#endif
+   if (GLSM_ES3)
+      glUniform4ui(location, v0, v1, v2, v3);
 }
 
 /*
@@ -1616,9 +1769,8 @@ void rglVertexAttribIPointer(
       GLsizei stride,
       const GLvoid * pointer)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glVertexAttribIPointer(index, size, type, stride, pointer);
-#endif
+   if (GLSM_ES3)
+      glVertexAttribIPointer(index, size, type, stride, pointer);
 }
 
 void rglVertexAttribLPointer(
@@ -1829,9 +1981,8 @@ void rglClearBufferfv( 	GLenum buffer,
   	const GLfloat * value)
 {
    bindFBO(GL_FRAMEBUFFER);
-#if defined(HAVE_OPENGL) || (defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3))
-   glClearBufferfv(buffer, drawBuffer, value);
-#endif
+   if (GLSM_ES3)
+      glClearBufferfv(buffer, drawBuffer, value);
 }
 
 void rglTexBuffer(GLenum target, GLenum internalFormat, GLuint buffer)
@@ -1849,11 +2000,7 @@ void rglTexBuffer(GLenum target, GLenum internalFormat, GLuint buffer)
  */
 const GLubyte* rglGetStringi(GLenum name, GLuint index)
 {
-#if defined(HAVE_OPENGL) || (defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3))
-   return glGetStringi(name, index);
-#else
-   return NULL;
-#endif
+   return GLSM_ES3 ? glGetStringi(name, index) : NULL;
 }
 
 void rglClearBufferfi( 	GLenum buffer,
@@ -1861,9 +2008,8 @@ void rglClearBufferfi( 	GLenum buffer,
   	GLfloat depth,
   	GLint stencil)
 {
-#if defined(HAVE_OPENGL) || (defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3))
-   glClearBufferfi(buffer, drawBuffer, depth, stencil);
-#endif
+   if (GLSM_ES3)
+      glClearBufferfi(buffer, drawBuffer, depth, stencil);
 }
 
 /*
@@ -1878,9 +2024,8 @@ void rglRenderbufferStorageMultisample( 	GLenum target,
   	GLsizei width,
   	GLsizei height)
 {
-#if defined(HAVE_OPENGL) || (defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3))
-   glRenderbufferStorageMultisample(target, samples, internalformat, width, height);
-#endif
+   if (GLSM_ES3)
+      glRenderbufferStorageMultisample(target, samples, internalformat, width, height);
 }
 
 /*
@@ -2095,14 +2240,12 @@ void rglBindFramebuffer(GLenum target, GLuint framebuffer)
          gl_state.framebuf[0].desired_location = framebuffer;
          gl_state.framebuf[1].desired_location = framebuffer;
    }
-#ifndef HAVE_OPENGLES2
    else if (target == GL_DRAW_FRAMEBUFFER) {
          gl_state.framebuf[0].desired_location = framebuffer;
    }
    else if (target == GL_READ_FRAMEBUFFER) {
          gl_state.framebuf[1].desired_location = framebuffer;
    }
-#endif
 }
 
 /*
@@ -2114,8 +2257,10 @@ void rglBindFramebuffer(GLenum target, GLuint framebuffer)
  */
 void rglDrawBuffers(GLsizei n, const GLenum *bufs)
 {
-#ifndef HAVE_OPENGLES2
-   struct gl_framebuffers *fb = glsm_fb(gl_state.framebuf[0].desired_location);
+   struct gl_framebuffers *fb;
+   if (!GLSM_ES3)
+      return;
+   fb = glsm_fb(gl_state.framebuf[0].desired_location);
    if (fb && n > 0 && n <= 4)
    {
       if (fb->draw_buffers_n == n
@@ -2128,7 +2273,6 @@ void rglDrawBuffers(GLsizei n, const GLenum *bufs)
       fb->draw_buffers_n = 0;
    bindFBO(GL_DRAW_FRAMEBUFFER);
    glDrawBuffers(n, bufs);
-#endif
 }
 
 /*
@@ -2143,11 +2287,7 @@ void *rglMapBufferRange( 	GLenum target,
   	GLsizeiptr length,
   	GLbitfield access)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   return glMapBufferRange(target, offset, length, access);
-#else
-   return NULL;
-#endif
+   return GLSM_ES3 ? glMapBufferRange(target, offset, length, access) : NULL;
 }
 
 /*
@@ -2177,9 +2317,8 @@ void rglTexStorage2DMultisample(GLenum target, GLsizei samples,
 void rglTexStorage2D(GLenum target, GLsizei levels, GLenum internalFormat,
       GLsizei width, GLsizei height)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glTexStorage2D(target, levels, internalFormat, width, height);
-#endif
+   if (GLSM_ES3)
+      glTexStorage2D(target, levels, internalFormat, width, height);
 }
 /*
  *
@@ -2246,9 +2385,8 @@ void rglGetProgramBinary( 	GLuint program,
   	GLenum *binaryFormat,
   	void *binary)
 {
-#if !defined(HAVE_OPENGLES) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGetProgramBinary(program, bufsize, length, binaryFormat, binary);
-#endif
+   if (GLSM_ES3)
+      glGetProgramBinary(program, bufsize, length, binaryFormat, binary);
 }
 
 /*
@@ -2262,9 +2400,8 @@ void rglProgramBinary(GLuint program,
   	const void *binary,
   	GLsizei length)
 {
-#if !defined(HAVE_OPENGLES) || defined(HAVE_OPENGLES) && (defined(HAVE_OPENGLES3) || defined(HAVE_OPENGLES_3_1))
-   glProgramBinary(program, binaryFormat, binary, length);
-#endif
+   if (GLSM_ES3)
+      glProgramBinary(program, binaryFormat, binary, length);
 }
 
 void rglTexImage2DMultisample( 	GLenum target,
@@ -2290,9 +2427,8 @@ void rglTexImage3D(	GLenum target,
  	GLenum type,
  	const GLvoid * data)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, data);
-#endif
+   if (GLSM_ES3)
+      glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, data);
 }
 
 /*
@@ -2318,7 +2454,10 @@ GLboolean rglUnmapBuffer( 	GLenum target)
 {
    if (resetting_context)
       return GL_TRUE;
-#if defined(HAVE_OPENGLES)
+#if defined(HAVE_OPENGLES2)
+   /* GLES 3 has it by its own name, whether or not it has OES_mapbuffer */
+   return glsm_es3 ? glUnmapBuffer(target) : glUnmapBufferOES(target);
+#elif defined(HAVE_OPENGLES)
    return glUnmapBufferOES(target);
 #else
    return glUnmapBuffer(target);
@@ -2430,12 +2569,12 @@ void rglBlitFramebuffer(
       GLint dstX1, GLint dstY1,
       GLbitfield mask, GLenum filter)
 {
-#ifndef HAVE_OPENGLES2
+   if (!GLSM_ES3)
+      return;
    bindFBO(GL_DRAW_FRAMEBUFFER);
    bindFBO(GL_READ_FRAMEBUFFER);
    glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1,
          dstX0, dstY0, dstX1, dstY1, mask, filter);
-#endif
 }
 
 /*
@@ -2447,7 +2586,8 @@ void rglBlitFramebuffer(
  */
 void rglBindVertexArray(GLuint array)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
+   if (!GLSM_ES3)
+      return;
    if (array == 0)
       array = gl_state.vao; /* glsm's own, where it needs one */
    if (gl_state.bindvertex.array == array)
@@ -2456,7 +2596,6 @@ void rglBindVertexArray(GLuint array)
    glBindVertexArray(array);
    /* the element buffer binding is the vertex array's */
    gl_state.index_buffer = GLSM_UNKNOWN_BUFFER;
-#endif
 }
 
 /*
@@ -2468,9 +2607,8 @@ void rglBindVertexArray(GLuint array)
  */
 void rglGenVertexArrays(GLsizei n, GLuint *arrays)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glGenVertexArrays(n, arrays);
-#endif
+   if (GLSM_ES3)
+      glGenVertexArrays(n, arrays);
 }
 
 /*
@@ -2482,9 +2620,8 @@ void rglGenVertexArrays(GLsizei n, GLuint *arrays)
  */
 void rglDeleteVertexArrays(GLsizei n, const GLuint *arrays)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
    int i;
-   if (resetting_context)
+   if (!GLSM_ES3 || resetting_context)
       return;
    for (i = 0; i < n; ++i)
    {
@@ -2501,7 +2638,6 @@ void rglDeleteVertexArrays(GLsizei n, const GLuint *arrays)
       glBindVertexArray(gl_state.vao);
       gl_state.bindvertex.array = gl_state.vao;
    }
-#endif
 }
 
 /*
@@ -2512,11 +2648,7 @@ void rglDeleteVertexArrays(GLsizei n, const GLuint *arrays)
  */
 void *rglFenceSync(GLenum condition, GLbitfield flags)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   return (GLsync)glFenceSync(condition, flags);
-#else
-   return NULL;
-#endif
+   return GLSM_ES3 ? (GLsync)glFenceSync(condition, flags) : NULL;
 }
 
 /*
@@ -2529,9 +2661,8 @@ void rglDeleteSync(GLsync sync)
 {
    if (resetting_context)
       return;
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-  glDeleteSync((GLsync)sync);
-#endif
+   if (GLSM_ES3)
+      glDeleteSync((GLsync)sync);
 }
 
 /*
@@ -2542,9 +2673,8 @@ void rglDeleteSync(GLsync sync)
  */
 void rglWaitSync(void *sync, GLbitfield flags, uint64_t timeout)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glWaitSync((GLsync)sync, flags, (GLuint64)timeout);
-#endif
+   if (GLSM_ES3)
+      glWaitSync((GLsync)sync, flags, (GLuint64)timeout);
 }
 
 /*
@@ -2587,9 +2717,8 @@ void rglUniform2uiv(	GLint location,
  	GLsizei count,
  	const GLuint *value)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-   glUniform2uiv(location, count, value);
-#endif
+   if (GLSM_ES3)
+      glUniform2uiv(location, count, value);
 }
 
 /*
@@ -2620,9 +2749,8 @@ void rglTextureView(	GLuint texture,
  */
 void rglFlushMappedBufferRange(GLenum target, GLintptr offset, GLsizeiptr length)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-  glFlushMappedBufferRange(target, offset, length);
-#endif
+   if (GLSM_ES3)
+      glFlushMappedBufferRange(target, offset, length);
 }
 
 #ifndef GL_WAIT_FAILED
@@ -2637,11 +2765,7 @@ void rglFlushMappedBufferRange(GLenum target, GLintptr offset, GLsizeiptr length
  */
 GLenum rglClientWaitSync(GLsync sync, GLbitfield flags, GLuint64 timeout)
 {
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) && defined(HAVE_OPENGLES3)
-  return glClientWaitSync((GLsync)sync, flags, (GLuint64)timeout);
-#else
-  return GL_WAIT_FAILED;
-#endif
+   return GLSM_ES3 ? glClientWaitSync((GLsync)sync, flags, (GLuint64)timeout) : GL_WAIT_FAILED;
 }
 
 /*
@@ -2712,6 +2836,9 @@ static void glsm_state_setup(void)
    m_glCopyImageSubData = (PFNGLCOPYIMAGESUBDATAPROC)glsm_get_proc_address("glCopyImageSubData");
    if (m_glCopyImageSubData == NULL)
       m_glCopyImageSubData = (PFNGLCOPYIMAGESUBDATAPROC)glsm_get_proc_address("glCopyImageSubDataEXT");
+#endif
+#ifdef HAVE_OPENGLES2
+   glsm_es3 = glsm_es3_load();
 #endif
 
    unsigned i;
@@ -2861,11 +2988,9 @@ static void glsm_state_setup(void)
  * one drawn over it, and is handed a frame every slice. */
 
 /* GLES 3 has the blit; desktop GL from 3.0 or ARB_framebuffer_object */
-#if defined(HAVE_OPENGLES3)
-#define GLSM_HAVE_BLIT
-#define GLSM_BLIT_AVAILABLE 1
-#elif !defined(HAVE_OPENGLES)
-#define GLSM_HAVE_BLIT
+#if defined(HAVE_OPENGLES)
+#define GLSM_BLIT_AVAILABLE GLSM_ES3
+#else
 #define GLSM_BLIT_AVAILABLE (glBlitFramebuffer != NULL)
 #endif
 
@@ -2914,7 +3039,7 @@ static void glsm_draw_target_alloc(void)
    bool complete;
 
    glsm_draw_target_free();
-#ifdef GLSM_HAVE_BLIT
+#ifndef HAVE_OPENGLES
    if (!GLSM_BLIT_AVAILABLE)
    {
       /* nothing to put the frames in the frontend's with */
@@ -2928,12 +3053,9 @@ static void glsm_draw_target_alloc(void)
    draw_color  = glsm_colour_texture(draw_want_w, draw_want_h);
    front_color = glsm_colour_texture(draw_want_w, draw_want_h);
 
-#if defined(HAVE_OPENGLES) && !defined(HAVE_OPENGLES3)
-   if (gl_query_extension("GL_OES_depth24"))
-      depth_format = 0x81A6; /* GL_DEPTH_COMPONENT24_OES */
-#else
-   depth_format = GL_DEPTH_COMPONENT24;
-#endif
+   /* (GL_DEPTH_COMPONENT24_OES is the same number) */
+   if (GLSM_ES3 || gl_query_extension("GL_OES_depth24"))
+      depth_format = GL_DEPTH_COMPONENT24;
    glGenRenderbuffers(1, &draw_depth);
    glBindRenderbuffer(GL_RENDERBUFFER, draw_depth);
    glRenderbufferStorage(GL_RENDERBUFFER, depth_format,
@@ -3001,14 +3123,24 @@ void glsm_draw_target(unsigned width, unsigned height)
  * left as they were. */
 void glsm_draw_target_present(void)
 {
-#ifdef GLSM_HAVE_BLIT
    int scissor_on;
-#else
-   GLint prev_tex = 0;
-#endif
    if (!draw_fbo)
       return;
-#ifdef GLSM_HAVE_BLIT
+#ifdef HAVE_OPENGLES
+   if (!GLSM_BLIT_AVAILABLE)
+   {
+      /* GLES 2 has no blit: a copy into the front texture */
+      GLint prev_tex = 0;
+      glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+      glBindFramebuffer(GL_FRAMEBUFFER, draw_fbo);
+      glBindTexture(GL_TEXTURE_2D, front_color);
+      glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, (GLsizei)draw_w, (GLsizei)draw_h);
+      glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex);
+      glBindFramebuffer(GL_FRAMEBUFFER, gl_state.framebuf[0].location);
+      front_valid = front_shown = true;
+      return;
+   }
+#endif
    scissor_on = gl_state.cap_state[SGL_SCISSOR_TEST];
    if (scissor_on)
       glDisable(gl_state.cap_translate[SGL_SCISSOR_TEST]);
@@ -3020,15 +3152,6 @@ void glsm_draw_target_present(void)
    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gl_state.framebuf[0].location);
    if (scissor_on)
       glEnable(gl_state.cap_translate[SGL_SCISSOR_TEST]);
-#else
-   /* GLES 2 has no blit: a copy into the front texture */
-   glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
-   glBindFramebuffer(GL_FRAMEBUFFER, draw_fbo);
-   glBindTexture(GL_TEXTURE_2D, front_color);
-   glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, (GLsizei)draw_w, (GLsizei)draw_h);
-   glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex);
-   glBindFramebuffer(GL_FRAMEBUFFER, gl_state.framebuf[0].location);
-#endif
    front_valid = front_shown = true;
 }
 
@@ -3040,36 +3163,38 @@ void glsm_draw_target_present(void)
  * has since handed out for another. */
 bool glsm_draw_target_show(void)
 {
-#ifndef GLSM_HAVE_BLIT
-   GLint type = 0, tex = 0;
-#endif
    if (!draw_fbo || !front_valid)
       return false;
-#ifdef GLSM_HAVE_BLIT
+#ifdef HAVE_OPENGLES
+   if (!GLSM_BLIT_AVAILABLE)
+   {
+      /* GLES 2: a copy into the texture the frontend's framebuffer draws to */
+      GLint type = 0, tex = 0;
+      glBindFramebuffer(GL_FRAMEBUFFER, frontend_framebuffer);
+      glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+      if (type == GL_TEXTURE)
+         glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+               GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &tex);
+      if (!tex)
+      {
+         /* nothing to copy into: draw into it from the next bind */
+         draw_failed = true;
+         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+         return false;
+      }
+      glBindFramebuffer(GL_FRAMEBUFFER, front_fbo);
+      glBindTexture(GL_TEXTURE_2D, (GLuint)tex);
+      glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, (GLsizei)draw_w, (GLsizei)draw_h);
+      glBindTexture(GL_TEXTURE_2D, 0);
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      return true;
+   }
+#endif
    glBindFramebuffer(GL_READ_FRAMEBUFFER, front_fbo);
    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frontend_framebuffer);
    glBlitFramebuffer(0, 0, (GLint)draw_w, (GLint)draw_h,
          0, 0, (GLint)draw_w, (GLint)draw_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-#else
-   /* GLES 2: a copy into the texture the frontend's framebuffer draws to */
-   glBindFramebuffer(GL_FRAMEBUFFER, frontend_framebuffer);
-   glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-         GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
-   if (type == GL_TEXTURE)
-      glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &tex);
-   if (!tex)
-   {
-      /* nothing to copy into: draw into it from the next bind */
-      draw_failed = true;
-      glBindFramebuffer(GL_FRAMEBUFFER, 0);
-      return false;
-   }
-   glBindFramebuffer(GL_FRAMEBUFFER, front_fbo);
-   glBindTexture(GL_TEXTURE_2D, (GLuint)tex);
-   glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, (GLsizei)draw_w, (GLsizei)draw_h);
-   glBindTexture(GL_TEXTURE_2D, 0);
-#endif
    glBindFramebuffer(GL_FRAMEBUFFER, 0);
    return true;
 }
@@ -3186,18 +3311,14 @@ static void glsm_state_bind(void)
    else if (draw_fbo)
       glsm_draw_target_free();
    default_framebuffer = draw_fbo ? draw_fbo : frontend_framebuffer;
-#ifndef HAVE_OPENGLES2
    if (gl_state.bindvertex.array != 0) {
       glBindVertexArray(gl_state.bindvertex.array);
    } else
-#endif
    {
-#ifndef HAVE_OPENGLES2
       /* Select glsm's VAO (zero for GLES/compatibility contexts) rather
        * than the frontend's. Each pointer captures ARRAY_BUFFER below. */
       if (glBindVertexArray)
          glBindVertexArray(gl_state.vao);
-#endif
       for (i = 0; i < MAX_ATTRIB; i++)
       {
          if (gl_state.vertex_attrib_pointer.enabled[i])
@@ -3263,10 +3384,8 @@ static void glsm_state_bind(void)
     * the default above, so this targets the right framebuffer. Without this the
     * core's glReadPixels/glBlitFramebuffer read from whatever buffer the
     * frontend last selected. */
-#if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES3)
    if (gl_state.readbuffer.used)
       glReadBuffer(gl_state.readbuffer.mode);
-#endif
 
    glsm_apply_render_state(&gl_state);
    /* (the capabilities just applied turned blending off for every buffer
@@ -3294,9 +3413,7 @@ static void glsm_state_bind(void)
 
    /* The draw/read bindings can differ after framebuffer presentation. */
    bindFBO(GL_FRAMEBUFFER);
-#ifndef HAVE_OPENGLES2
    bindFBO(GL_READ_FRAMEBUFFER);
-#endif
 }
 
 static void glsm_state_unbind(void)
@@ -3327,11 +3444,9 @@ static void glsm_state_unbind(void)
 
    /* Detach the core VAO before resetting element-buffer state: the
     * element binding is part of the VAO and must survive presentation. */
-#ifndef HAVE_OPENGLES2
    if (gl_state.bindvertex.array != 0 || gl_state.vao != 0)
       glBindVertexArray(0);
    else
-#endif
    {
       for (i = 0; i < MAX_ATTRIB; i++)
       {
@@ -3387,7 +3502,10 @@ static bool glsm_state_ctx_init(glsm_ctx_params_t *params)
 #elif defined(HAVE_OPENGLES3)
    hw_render.context_type       = RETRO_HW_CONTEXT_OPENGLES3;
 #else
-   hw_render.context_type       = RETRO_HW_CONTEXT_OPENGLES2;
+   /* GLES 3 where it is asked for (major 3) and the frontend has it, which
+    * is tried first below; the functions it adds are found at run time */
+   hw_render.context_type       = params->major >= 3
+      ? RETRO_HW_CONTEXT_OPENGLES3 : RETRO_HW_CONTEXT_OPENGLES2;
 #endif
 #else
 #if !defined(HAVE_LIBNX)
@@ -3415,10 +3533,16 @@ static bool glsm_state_ctx_init(glsm_ctx_params_t *params)
    hw_render.bottom_left_origin = true;
    hw_render.cache_context      = true;
 
-   if (!params->environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
-      return false;
-
-   return true;
+   if (params->environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
+      return true;
+#ifdef HAVE_OPENGLES2
+   if (hw_render.context_type == RETRO_HW_CONTEXT_OPENGLES3)
+   {
+      hw_render.context_type    = RETRO_HW_CONTEXT_OPENGLES2;
+      return params->environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render);
+   }
+#endif
+   return false;
 }
 
 GLuint glsm_get_current_framebuffer(void)
@@ -3434,6 +3558,11 @@ GLuint glsm_get_current_framebuffer(void)
 bool glsm_context_is_core(void)
 {
    return hw_render.context_type == RETRO_HW_CONTEXT_OPENGL_CORE;
+}
+
+bool glsm_context_is_gles2(void)
+{
+   return hw_render.context_type == RETRO_HW_CONTEXT_OPENGLES2;
 }
 
 void* glsm_get_proc_address(const char* sym)

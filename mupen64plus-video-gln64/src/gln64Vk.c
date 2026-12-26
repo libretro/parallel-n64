@@ -32,6 +32,11 @@ GLN64_HIDDEN gln64_gl_calls gln64_gl = GLSM_CALLS;
 #include <file/file_path.h>
 #include <retro_miscellaneous.h>
 
+/* (GLES 2 has none: gln64 sets it on this renderer all the same) */
+#ifndef GL_TEXTURE_MAX_LEVEL
+#define GL_TEXTURE_MAX_LEVEL 0x813D
+#endif
+
 const char *retro_get_system_directory(void);
 
 /* glsm's, given back as glN64 closes on Vulkan */
