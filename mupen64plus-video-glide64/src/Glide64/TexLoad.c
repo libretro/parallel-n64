@@ -694,6 +694,7 @@ static uint32_t Load16bIA(uintptr_t dst, uintptr_t src, int wid_64, int height, 
 static uint32_t Load16bYUV(uintptr_t dst, uintptr_t src,
                            int wid_64, int height, int line, int real_width, int tile)
 {
+    const int mode  = rdp_yuv_mode(gDP.otherMode.h, tile != rdp.cur_tile);
     const int width = MIN(real_width, wid_64 << 3);
     uint32_t *tex   = (uint32_t*)dst;
     int s, t;
@@ -704,9 +705,8 @@ static uint32_t Load16bYUV(uintptr_t dst, uintptr_t src,
         for (s = 0; s < width; s++)
         {
             const uint32_t c = rdp_yuv_texel(g_gdp.tmem, at, s, t);
-            const uint32_t p = YUVtoRGBA8888((uint8_t)(c >> 16), (uint8_t)c, (uint8_t)(c >> 8));
-            /* its alpha is Y */
-            tex[s] = (c >> 16) << 24 | (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF);
+            const uint32_t p = rdp_yuv_rgba(c, mode, g_gdp.k0, g_gdp.k1, g_gdp.k2, g_gdp.k3);
+            tex[s] = (p & 0xFF00FF00) | (p & 0xFF) << 16 | (p >> 16 & 0xFF);
         }
     }
     return (2 << 16) | GR_TEXFMT_ARGB_8888;

@@ -11,6 +11,7 @@
 #include "gli_tex.h"
 #include "gli_texlru.h"
 #include "gli_texdecode.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "gli_fb_list.h"
 #include "gli_drawer.h"
 #include "Graphics/gli_context.h"
@@ -882,7 +883,8 @@ static void load(u32 _tile, gli_tex *_tex)
 		dest = take_decode(((u32)level.realWidth * level.realHeight) << sizeShift, lend);
 		if (dest == NULL)
 			return;
-		gli_tex_decode_tmem(&level, fmt, out32, GDP_TEXTURE_LUT, line, dest);
+		gli_tex_decode_tmem(&level, fmt, out32, GDP_TEXTURE_LUT, line,
+				rdp_yuv_mode(gDP.otherMode.h, (int)_tile) == RDP_YUV_RAW, dest);
 
 		if ((config.generalEmulation.hacks & hack_LoadDepthTextures) != 0 && gDP.colorImage.address == gDP.depthImageAddress) {
 			load_depth_texture(_tex, (u16 *)dest);

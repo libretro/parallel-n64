@@ -866,7 +866,7 @@ static void _loadBackground( CachedTexture *pTexture )
 	GLN_PixelStorei(GL_UNPACK_ALIGNMENT, 1);
 }
 
-static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32_t* pDest, GLuint glInternalFormat, GetRowFunc Row, uint16_t* pLine)
+static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32_t* pDest, GLuint glInternalFormat, GetRowFunc Row, uint16_t* pLine, int yuv_mode)
 {
 	uint64_t *pSrc;
 	uint32_t x, y, j, tx, ty;
@@ -946,8 +946,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
                tx ^= maskSMask;
 
             c = rdp_yuv_texel((const uint8_t*)TMEM, tmptex->tMem + *pLine * ty, tx, ty);
-            /* its alpha is Y */
-            c = (YUVtoRGBA8888(c >> 16 & 0xff, c & 0xff, c >> 8 & 0xff) & 0xffffff) | (c >> 16) << 24;
+            c = rdp_yuv_rgba(c, yuv_mode, gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
             if (glInternalFormat == GL_RGBA)
                pDest[j++] = c;
             else
@@ -1039,7 +1038,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
       pDest = GLN64_ON_VK ? (uint32_t*)gln64_vk_texture_lend((size_t)(tmptex.realWidth * tmptex.realHeight) << sizeShift) : NULL;
       if (pDest == NULL)
          pDest = pScratch;
-      TextureCache_getTextureDestData(&tmptex, pDest, glInternalFormat, Row, &line);
+      TextureCache_getTextureDestData(&tmptex, pDest, glInternalFormat, Row, &line, rdp_yuv_mode(gDP.otherMode.h, (int)_tile));
 
 #if 0
       if (m_toggleDumpTex && config.textureFilter.txHiresEnable != 0 && config.textureFilter.txDump != 0) {
@@ -1124,7 +1123,7 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
    struct crc_of
    {
       uint32_t loads, tmem, bytes;
-      uint32_t palette[2]; /* what reads it, and its checksum */
+      uint32_t palette[2]; /* what reads it, and its checksum; or how YUV is converted */
       struct TextureParams params;
    } of;
    static struct crc_of last[2];
@@ -1144,6 +1143,9 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
       of.palette[0] = TEXTURE_LUT;
       of.palette[1] = tile->size == G_IM_SIZ_4b ? gDP.paletteCRC16[tile->palette] : gDP.paletteCRC256;
    }
+
+   else if (tile->format == G_IM_FMT_YUV)
+      rdp_yuv_key(of.palette, rdp_yuv_mode(gDP.otherMode.h, (int)t), gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
 
    if (known[t] && !memcmp(&of, &last[t], sizeof(of)))
       return last_crc[t];

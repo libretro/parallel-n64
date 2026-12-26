@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RenderBase.h"
 #include "OGLTexture.h"
 #include "TextureManager.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 
 #define S_FLAG  0
 #define T_FLAG  1
@@ -845,6 +846,14 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
          maxCI = pEntry->maxCI;
 
       dwPalCRC = PaletteCRC(pgti, (uint32_t)maxCI, fromTMEM);
+   }
+
+   else if (pgti->Format == G_IM_FMT_YUV)
+   {
+      /* or how it is converted */
+      uint32_t key[2];
+      rdp_yuv_key(key, YUVMode(pgti), gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
+      dwPalCRC = key[0] * 16777619u ^ key[1];
    }
 
    if (pEntry && doCRCCheck)

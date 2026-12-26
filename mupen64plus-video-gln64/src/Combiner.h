@@ -164,6 +164,8 @@ extern "C" {
 #define SC_BLENDERS             (SC_BLENDCOLOR | SC_BLENDFROM | SC_BLENDTO)
 /* LOD_FRACTION is 1: LOD is off and there is one level */
 #define SC_LODONE               0x20
+/* TEXEL1 is TEXEL0, converted (rdp_yuv.h) */
+#define SC_TEXEL1_IS_0          0x100
 /* a line of the journal has room for four flags: the others are kept above
  * the mux, from this bit on */
 #define SC_KEY_FLAGS            56

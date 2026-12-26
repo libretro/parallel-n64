@@ -6,12 +6,14 @@ a line of a tile holds twice the texels its size says. One RDP list, the CPU's
 own, draws a cell for each: a texture of 16 by 16 by LoadTile and by LoadBlock,
 from the middle of a wider image, not at the start of TMEM, with the lines of
 the tile further apart than they need be, clamped, repeated and mirrored, and
-two in TMEM together. The combiner is (TEXEL0 - K4) * K5 + TEXEL0.
+two in TMEM together. The combiner is (TEXEL0 - K4) * K5 + TEXEL0. Another list
+draws one texture by other constants of SetConvert, converted as it is read in
+one cycle, in the second of two (TEXEL1 is TEXEL0's then) and not at all.
 
 angrylion is the reference: each cell's texels, each four pixels across and
 three down, are held to the pixel in their middle.
 
-  rdp_yuv.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
+  rdp_yuv.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk] [--show]
 """
 import argparse, os, random, sys, tempfile
 
@@ -67,12 +69,44 @@ CELLS = [
 ]
 
 
-def scene():
-    k0, k1, k2, k3, k4, k5 = 175, -43 & 511, -89 & 511, 222, 114, 42
+USUAL = (175, -43, -89, 222, 114, 42)
+ONE, TWO = 0, 1 << 20
+CONV, FILTCONV, FILT = 0, 5 << 9, 6 << 9
+YUV2RGB_0 = [[1, 7, 15, 1], [7, 7, 7, 1]] * 2                      # (TEXEL0 - K4) * K5 + TEXEL0
+YUV2RGB_1 = [[2, 7, 15, 2], [7, 7, 7, 1], [15, 15, 31, 0], [7, 7, 7, 0]]
+TEXEL_0 = [[15, 15, 31, 1], [7, 7, 7, 1]] * 2
+TEXEL_1 = [[15, 15, 31, 2], [7, 7, 7, 1], [15, 15, 31, 0], [7, 7, 7, 0]]
+WHOLE = settile(0, 2, 0) + tilesize(0, 16, 16)
+# one texture, by other constants and modes: K0 to K5, the mode, the combiner
+CONVERSIONS = [
+    ("the usual constants", USUAL, ONE | CONV, YUV2RGB_0),
+    ("full range's", (179, -44, -91, 227, 0, 0), ONE | CONV, YUV2RGB_0),
+    ("others", (90, 30, -120, -100, 60, 80), ONE | CONV, YUV2RGB_0),
+    ("none", (0, 0, 0, 0, 0, 0), ONE | CONV, TEXEL_0),
+    ("the largest", (255, -256, 255, -256, 0, 0), ONE | CONV, TEXEL_0),
+    ("two cycles", USUAL, TWO | CONV, [[1, 7, 15, 1], [7, 7, 7, 1], [15, 15, 31, 0], [7, 7, 7, 0]]),
+    ("filtered, then converted", USUAL, TWO | FILTCONV, YUV2RGB_1),
+    ("that by others", (90, 30, -120, -100, 60, 80), TWO | FILTCONV, YUV2RGB_1),
+    ("that, and the combiner's nothing", USUAL, TWO | FILTCONV, TEXEL_1),
+    ("not converted", USUAL, ONE | FILT, TEXEL_0),
+    ("the usual again", USUAL, ONE | CONV, YUV2RGB_0),
+]
+
+
+def constants(k):
+    k = [v & 511 for v in k]
+    return [0x2c000000 | k[0] << 13 | k[1] << 4 | k[2] >> 5, (k[2] & 31) << 27 | k[3] << 18 | k[4] << 9 | k[5]]
+
+
+def scene(conversions):
     out = [0x2d000000, 0x005003c0, 0x2f300000, 0, 0x3f10013f, IMAGE, 0x37000000, 0x00010001, 0x364fc3bc, 0] + SYNC
-    out += [0x2c000000 | k0 << 13 | k1 << 4 | k2 >> 5, (k2 & 31) << 27 | k3 << 18 | k4 << 9 | k5, 0x2f000000, 0]
-    out += encode([[1, 7, 15, 1], [7, 7, 7, 1]] * 2)
-    for k, (_, commands, st) in enumerate(CELLS):
+    if conversions:
+        out += loadtile(2, 0, 16, 16) + WHOLE
+        cells = [(SYNC + constants(k) + [0x2f000000 | mode, 0] + encode(combiner), 0) for _, k, mode, combiner in CONVERSIONS]
+    else:
+        out += constants(USUAL) + [0x2f000000, 0] + encode(YUV2RGB_0)
+        cells = [cell[1:] for cell in CELLS]
+    for k, (commands, st) in enumerate(cells):
         out += SYNC + commands + texrect(16 + k % 4 * 72, k // 4 * 56, 64, 48, st=st, step=0x01000155)
     return out + SYNC + [0x29000000, 0]
 
@@ -83,50 +117,58 @@ def texels():
     return bytes(rnd.randrange(108, 149) if k & 1 == 0 else rnd.randrange(70, 180) for k in range(0x2000))
 
 
+def texels_of(got, count, api):
+    """the pixel in the middle of each texel, by cell"""
+    frame, w, h = got
+    cells = []
+    for k in range(count):
+        pixels = []
+        for t in range(CELL):
+            for s in range(CELL):
+                x, y = 16 + k % 4 * 72 + s * 4 + 1, k // 4 * 56 + t * 3 + 2
+                at = 4 * (y * h // 240 * w + x * w // 320)
+                # Vulkan's images have red first
+                pixels.append(frame[at:at + 3] if api == "vk" else frame[at:at + 3][::-1])
+        cells.append(pixels)
+    return cells
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
     ap.add_argument("--host", required=True)
     ap.add_argument("--gl")
     ap.add_argument("--vk")
+    ap.add_argument("--show", action="store_true", help="the first texel wrong of each")
     a = ap.parse_args()
     runs = [("sw", a.host, "angrylion", [])] + ([("vk", a.vk, "parallel", [])] if a.vk else [])
     runs += [(api, host, gfx, options) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
              for gfx, options in (("gliden64", []), ("glide64", []), ("gln64", []),
                                   ("rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]]))]
-    want, failed = None, 0
+    lists = [[cell[0] for cell in CELLS], ["converted by " + cell[0] for cell in CONVERSIONS]]
+    want, failed = [None, None], 0
     with tempfile.TemporaryDirectory() as tmp:
-        rom = os.path.join(tmp, "yuv.z64")
-        image(rom, b"RDP YUV", scene_of(scene()) + [(TEXELS, texels())], [], scene_of([])[0][0])
+        roms = [os.path.join(tmp, "yuv%d.z64" % n) for n in (0, 1)]
+        for n in (0, 1):
+            image(roms[n], b"RDP YUV", scene_of(scene(n)) + [(TEXELS, texels())], [], scene_of([])[0][0])
         for api, host, gfx, options in runs:
-            got = run(host, a.core, rom, tmp, gfx, options)
-            if isinstance(got, str):
-                print("%s %-9s %s" % (api, gfx, got))
-                failed += 1
-                continue
-            frame, w, h = got
-            cells = []
-            for k in range(len(CELLS)):
-                pixels = []
-                for t in range(CELL):
-                    for s in range(CELL):
-                        x, y = 16 + k % 4 * 72 + s * 4 + 1, k // 4 * 56 + t * 3 + 2
-                        at = 4 * (y * h // 240 * w + x * w // 320)
-                        # Vulkan's images have red first
-                        pixels.append(frame[at:at + 3] if api == "vk" else frame[at:at + 3][::-1])
-                cells.append(pixels)
-            if want is None:
-                want = cells
-                # each a picture of its own
-                blank = [CELLS[k][0] for k in range(len(CELLS)) if len(set(cells[k])) < 32]
-                print("%s %-9s %s" % (api, gfx, "nothing in: " + ", ".join(blank) if blank else "ok"))
-                failed += bool(blank)
-                continue
             wrong = []
-            for k in range(len(CELLS)):
-                n = sum(any(abs(p - q) > NEAR for p, q in zip(g, r)) for g, r in zip(cells[k], want[k]))
-                if n:
-                    wrong.append("%s (%d of %d)" % (CELLS[k][0], n, CELL * CELL))
+            for n, names in enumerate(lists):
+                got = run(host, a.core, roms[n], tmp, gfx, options)
+                if isinstance(got, str):
+                    wrong.append(got)
+                    continue
+                cells = texels_of(got, len(names), api)
+                if want[n] is None:
+                    want[n] = cells
+                    # each a picture of its own
+                    wrong += ["nothing in " + names[k] for k in range(len(names)) if len(set(cells[k])) < 8]
+                    continue
+                for k, name in enumerate(names):
+                    bad = [m for m in range(CELL * CELL) if any(abs(p - q) > NEAR for p, q in zip(cells[k][m], want[n][k][m]))]
+                    if bad:
+                        wrong.append("%s (%d of %d%s)" % (name, len(bad), CELL * CELL, "; %s, not %s" % (
+                            tuple(cells[k][bad[0]]), tuple(want[n][k][bad[0]])) if a.show else ""))
             print("%s %-9s %s" % (api, gfx, "WRONG: " + ", ".join(wrong) if wrong else "ok"))
             failed += bool(wrong)
     print("%d failed" % failed)

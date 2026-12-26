@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RDP/RDP_state.h"
 #include "../../Graphics/RDP/rdp_triangle.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
 #include "../../Graphics/rdp_coverage.h"
@@ -971,11 +972,22 @@ void DLParser_SetKeyR(Gfx *gfx)
 
 void DLParser_SetConvert(Gfx *gfx)
 {
-    /* the combiner's two, of nine bits with a sign. (The texture unit's,
-     * K0 to K3, are taken to be the usual ones: ConvertYUV16ToR8G8B8.) */
+    /* of nine bits with a sign: the texture unit's, K0 to K3, and the
+     * combiner's two */
+    const int k0 = SIGN(((gfx->words.w0)>>13)&0x1FF, 9);
+    const int k1 = SIGN(((gfx->words.w0)>>4)&0x1FF, 9);
+    const int k2 = SIGN((((gfx->words.w0)&0xF)<<5)|(((gfx->words.w1)>>27)&0x1F), 9);
+    const int k3 = SIGN(((gfx->words.w1)>>18)&0x1FF, 9);
     int k4 = ((gfx->words.w1)>>9)&0x1FF;
     int k5 = (gfx->words.w1)&0x1FF;
     DP_Timing(DLParser_SetConvert);
+
+    if (gDP.convert.k0 != k0 || gDP.convert.k1 != k1 || gDP.convert.k2 != k2 || gDP.convert.k3 != k3)
+        gRDP.textureIsChanged = true; /* a YUV texture's colors */
+    gDP.convert.k0 = k0;
+    gDP.convert.k1 = k1;
+    gDP.convert.k2 = k2;
+    gDP.convert.k3 = k3;
 
     gRDP.fvKeyCenter[3] = (k4 > 0xFF ? k4 - 0x200 : k4)/255.0f;
     gRDP.fvKeyScale[3]  = (k5 > 0xFF ? k5 - 0x200 : k5)/255.0f;
@@ -1005,6 +1017,8 @@ void DLParser_RDPSetOtherMode(Gfx *gfx)
     if( gDP.otherMode.h != ((gfx->words.w0) & 0x0FFFFFFF) )
     {
         uint32_t dwTextFilt;
+        if( (gDP.otherMode.h ^ (gfx->words.w0)) & RDP_YUV_MODE_BITS )
+            gRDP.textureIsChanged = true;
         gDP.otherMode.h = ((gfx->words.w0) & 0x0FFFFFFF);
 
         dwTextFilt = (gDP.otherMode.h >> G_MDSFT_TEXTFILT)&0x3;

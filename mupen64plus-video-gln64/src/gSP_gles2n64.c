@@ -26,6 +26,7 @@
 #include "../../Graphics/3dmath.h"
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RDP/rdp_texrect.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/image_convert.h"
 
@@ -1341,6 +1342,8 @@ void gln64gSPClearGeometryMode( uint32_t mode )
 /* @_mask: what is cleared for @_data, all of which is set (rsp_othermode.h) */
 void gln64gSPSetOtherMode_H(uint32_t _mask, uint32_t _data)
 {
+	if ((gDP.otherMode.h ^ ((gDP.otherMode.h & ~_mask) | _data)) & RDP_YUV_MODE_BITS)
+		gDP.changed |= CHANGED_TILE;
 	gDP.otherMode.h = (gDP.otherMode.h & ~_mask) | _data;
 
 	if ((_mask | _data) & 0x00300000)  // cycle type

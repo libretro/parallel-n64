@@ -194,7 +194,7 @@ static float *RiceRender_BlendColorMux(int kind, uint32_t *mux0, uint32_t *mux1)
     if (kind == BLENDCOLOR_ALONE || kind == BLENDCOLOR_OVER)
     {
         /* the color of both cycles (0 - 0) * 0 + PRIMITIVE, the alphas as they are */
-        *mux0 = (w0 & (0x00007e00 | MUX_TWO_CYCLES)) | 15 << 20 | 31 << 15 | 15 << 5 | 31;
+        *mux0 = (w0 & (0x00007e00 | MUX_TWO_CYCLES | MUX_TEXEL1_IS_0)) | 15 << 20 | 31 << 15 | 15 << 5 | 31;
         *mux1 = (w1 & 0x00fc7e3f) | 0xff000000 | (PRIMITIVE << 15 | PRIMITIVE << 6);
         return gRDP.fvPrimitiveColor;
     }
@@ -231,7 +231,7 @@ static float *RiceRender_BlendColorMux(int kind, uint32_t *mux0, uint32_t *mux1)
     /* them first, then (to - from) * COMBINED_ALPHA + from */
     from  = kind == BLENDCOLOR_FROM ? COMBINED : color;
     to    = kind == BLENDCOLOR_FROM ? color : COMBINED;
-    *mux0 = MUX_TWO_CYCLES | ca << 20 | cc << 15 | aa << 12 | ac << 9 | to << 5 | COMBINED_ALPHA;
+    *mux0 = MUX_TWO_CYCLES | (w0 & MUX_TEXEL1_IS_0) | ca << 20 | cc << 15 | aa << 12 | ac << 9 | to << 5 | COMBINED_ALPHA;
     *mux1 = cb << 28 | from << 24 | 7 << 21 | 7 << 18 | cd << 15 | ab << 12 | ad << 9 | from << 6 | 7 << 3 | COMBINED;
     return color == PRIMITIVE ? gRDP.fvPrimitiveColor : gRDP.fvEnvColor;
 }

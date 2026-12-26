@@ -12,6 +12,7 @@
 #include "Config.h"
 #include "gli_texdecode.h"
 #include "gli_tex.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 
 static u32 pow2(u32 dim)
 {
@@ -179,7 +180,8 @@ u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 		(pTile->clampt << 11) |
 		(pTile->size << 12) |
 		(pTile->format << 14) |
-		(GDP_TEXTURE_LUT << 17);
+		(GDP_TEXTURE_LUT << 17) |
+		((yuv && rdp_yuv_mode(gDP.otherMode.h, (int)_t) == RDP_YUV_RAW ? 1u : 0u) << 19);
 	params.width = (u16)_sizes->realWidth;
 	params.height = (u16)_sizes->realHeight;
 

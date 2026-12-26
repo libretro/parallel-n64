@@ -124,6 +124,8 @@ void gdp_set_convert(uint32_t w0, uint32_t w1)
    g_gdp.k1 = SIGN(g_gdp.k1, 9);
    g_gdp.k2 = SIGN(g_gdp.k2, 9);
    g_gdp.k3 = SIGN(g_gdp.k3, 9);
+
+   g_gdp.flags |= UPDATE_TEXTURE; /* a YUV texture's colors, and the combiner's K4 and K5 */
 }
 
 void gdp_set_key_gb(uint32_t w0, uint32_t w1)

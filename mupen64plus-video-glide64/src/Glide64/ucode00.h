@@ -38,6 +38,7 @@
 //****************************************************************
 #include "../../../Graphics/GBI.h"
 #include "../../../Graphics/HLE/Microcode/Fast3D.h"
+#include "../../../Graphics/RDP/rdp_yuv.h"
 #include "../../../Graphics/RSP/rsp_othermode.h"
 
 /* uc0:vertex - loads vertices */
@@ -205,7 +206,7 @@ static void othermode_h_set(uint32_t touched, uint32_t mode)
 {
    gDP.otherMode.h = mode;
 
-   if (touched & 0x00003000) /* filter mode */
+   if (touched & (0x00003000 | RDP_YUV_MODE_BITS)) /* filter mode, and how YUV is converted */
       g_gdp.flags |= UPDATE_TEXTURE;
 
    if (touched & 0x0000C000) /* tlut mode	*/

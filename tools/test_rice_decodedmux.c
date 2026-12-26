@@ -1071,6 +1071,13 @@ int main(void)
     for (i = 0; i < 4; i++)
         CHECK(mux.splitType[i] == CM_FMT_TYPE_NOT_CHECKED);
 
+    /* TEXEL1 made of TEXEL0: (TEXEL1 - K4) * K5 + TEXEL1 is tile 0's */
+    DecodedMux_Init(&mux);
+    DecodedMux_Decode(&mux, 0x0027fe1f | MUX_TWO_CYCLES | MUX_TEXEL1_IS_0, 0x7f13f03f);
+    CHECK(mux.m_bTexel1IsUsed);
+    DecodedMux_Simplify(&mux);
+    CHECK(mux.m_bTexel0IsUsed && !mux.m_bTexel1IsUsed);
+
     for (n = 0; n < sizeof(cases) / sizeof(cases[0]); n++)
     {
         int ok = 1;
@@ -1079,8 +1086,8 @@ int main(void)
         g_curRomInfo.bTexture1Hack = cases[n].texture1_hack != 0;
 
         DecodedMux_Init(&mux);
-        DecodedMux_Decode(&mux, cases[n].mux0 | MUX_TWO_CYCLES, cases[n].mux1);
-        ok &= mux.m_dwMux0 == (cases[n].mux0 | MUX_TWO_CYCLES) && mux.m_dwMux1 == cases[n].mux1;
+        DecodedMux_Decode(&mux, (cases[n].mux0 & 0x00FFFFFF) | MUX_TWO_CYCLES, cases[n].mux1);
+        ok &= mux.m_dwMux0 == ((cases[n].mux0 & 0x00FFFFFF) | MUX_TWO_CYCLES) && mux.m_dwMux1 == cases[n].mux1;
         ok &= mux.m_bTexel0IsUsed == DecodedMux_IsUsed(&mux, MUX_TEXEL0, MUX_MASK);
         ok &= mux.m_bTexel1IsUsed == DecodedMux_IsUsed(&mux, MUX_TEXEL1, MUX_MASK);
         DecodedMux_Hack(&mux);

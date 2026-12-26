@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <stdint.h>
 
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RSP/RSP_state.h"
 #include "osal_opengl.h"
 #include "Config.h"
@@ -216,7 +217,8 @@ void RiceRender_SetMux(uint32_t dwMux0, uint32_t dwMux1)
 void RiceRender_UpdateMux(void)
 {
     const uint32_t two = gRDP.otherMode.cycle_type == G_CYC_2CYCLE ? MUX_TWO_CYCLES : 0;
-    RiceCombiner_Update((uint32_t)(rice_render.mux >> 32) | two, (uint32_t)rice_render.mux);
+    const uint32_t converted = rdp_yuv_texel1_is_0(gRDP.otherMode._u32[1]) ? MUX_TEXEL1_IS_0 : 0;
+    RiceCombiner_Update((uint32_t)(rice_render.mux >> 32) | two | converted, (uint32_t)rice_render.mux);
 }
 
 /* a rectangle's depth in an RDP list, -1 to 1 as a triangle's: none of its own is the nearest */

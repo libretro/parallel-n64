@@ -51,6 +51,7 @@
 
 #include "../../../Graphics/GBI.h"
 #include "../../../Graphics/RDP/gDP_state.h"
+#include "../../../Graphics/RDP/rdp_yuv.h"
 #include "../../../Graphics/image_convert.h"
 
 static void LoadTex (int id, int tmu);
@@ -369,6 +370,9 @@ static void GetTexInfo (int id, int tile)
       {
          if (yuv)
          {
+            uint32_t key[2];
+            rdp_yuv_key(key, rdp_yuv_mode(gDP.otherMode.h, id), g_gdp.k0, g_gdp.k1, g_gdp.k2, g_gdp.k3);
+            crc = key[0] * 16777619u ^ key[1];
             /* TMEM round, all of it */
             if (g_gdp.tile[tile].tmem + g_gdp.tile[tile].line * (crc_height - 1) + wid_64 > 256)
                crc = textureCRC(crc, (uint8_t*)g_gdp.tmem, 512, 1, 0);

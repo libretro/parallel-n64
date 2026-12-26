@@ -115,14 +115,33 @@ void Combine(void)
       c.alpha[1][0] = 7; c.alpha[1][1] = 7; c.alpha[1][2] = 7; c.alpha[1][3] = 1;
    }
    c.flags = gDP.otherMode.textureLOD ? GLITCH64_N64_LOD : 0;
-   if (convert_one)
+   if (convert_one && g_gdp.tile[rdp.cur_tile].format == G_IM_FMT_YUV)
+   {
+      /* its texture is converted as it is loaded: tile 0's texel for TEXEL1,
+       * which the second cycle has the other way about */
+      for (i = 0; i < 2; i++)
+      {
+         const uint8_t from = i ? 1 : 2, to = i ? 2 : 1;
+         unsigned k;
+         for (k = 0; k < 4; k++)
+         {
+            if (c.rgb[i][k] == from)
+               c.rgb[i][k] = to;
+            if (c.alpha[i][k] == from)
+               c.alpha[i][k] = to;
+         }
+         if (c.rgb[i][2] == from + 7) /* their alphas */
+            c.rgb[i][2] = to + 7;
+      }
+   }
+   else if (convert_one)
       c.flags |= (gDP.otherMode.h & (1u << 10)) ? GLITCH64_N64_CONVERT1_Y : GLITCH64_N64_CONVERT1;
 
    cmb.tex = 0;
    for (i = two ? 0 : 1; i < 2; i++)
       cmb.tex |= n64_tiles(&c, i, two && i == 1);
    /* the second texel read from the first's tile: tile 1 is not loaded */
-   if (convert_one && (cmb.tex & 2))
+   if ((c.flags & (GLITCH64_N64_CONVERT1 | GLITCH64_N64_CONVERT1_Y)) && (cmb.tex & 2))
       cmb.tex = 1;
 
 

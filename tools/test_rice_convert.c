@@ -34,6 +34,7 @@ static void set_text_tlut(uint32_t t) { gRDP.otherMode.text_tlut = t; }
 #define CALL(f, tex, ti) f(tex, *(ti))
 #else
 #include "ConvertImage.h"
+#include "RenderBase.h"
 TmemType g_Tmem;
 bool conkerSwapHack;
 static bool full_tmem;
@@ -46,6 +47,7 @@ static void set_text_tlut(uint32_t t) { text_tlut = t; }
 #endif
 
 struct gDPInfo gDP;
+RSP_Options gRSP;
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
@@ -162,6 +164,26 @@ static void known(void)
    texture(8, 2, TEXTURE_FMT_A4R4G4B4);
    CALL(ConvertYUV_16, &tex, &ti);
    CHECK(px16(4, 1) == 0x1111 && px16(0, 1) == 0x3333);
+   /* by SetConvert's K0 to K3: Y 100, U 140 and V 100 are 12 and -28 of them */
+   ti.bSwapped = false;
+   ti.LeftToLoad = 0;
+   put8(SRC, 0, 140); put8(SRC, 1, 100); put8(SRC, 2, 100); put8(SRC, 3, 100);
+   gDP.convert.k0 = 175; gDP.convert.k1 = -43; gDP.convert.k2 = -89; gDP.convert.k3 = 222;
+   texture(8, 2, TEXTURE_FMT_A8R8G8B8);
+   CALL(ConvertYUV, &tex, &ti);
+   CHECK(px32(0, 0) == (100u << 24 | 62u << 16 | 115u << 8 | 121u));
+   /* filtered, and not converted: U, V and Y, none below 0 */
+   gDP.otherMode.h = 6 << 9;
+   CALL(ConvertYUV, &tex, &ti);
+   CHECK(px32(0, 0) == (100u << 24 | 12u << 16 | 0u << 8 | 100u));
+   /* converted in the second of two cycles */
+   gDP.otherMode.h = 1 << 20 | 5 << 9;
+   CALL(ConvertYUV, &tex, &ti);
+   CHECK(px32(0, 0) == (100u << 24 | 62u << 16 | 115u << 8 | 121u));
+   gDP.otherMode.h = 0;
+   memset(&gDP.convert, 0, sizeof(gDP.convert));
+   ti.bSwapped = true;
+   ti.LeftToLoad = 2;
    /* past RDRAM's end: black, and nothing read */
    ti.Address = sizeof(rdram) - 44;
    ti.pPhysicalAddress = rdram + sizeof(rdram) - 44;
@@ -354,7 +376,7 @@ static const uint32_t expected[] = {
    0x4228a09du, /* ConvertCI4_IA16 */
    0xdf76e73fu, /* ConvertCI8_RGBA16 */
    0x696932aau, /* ConvertCI8_IA16 */
-   0xea020833u, /* ConvertYUV */
+   0x4c43a7c6u, /* ConvertYUV */
    0x4e5e2567u, /* Convert4b */
    0x1c6afa12u, /* Convert8b */
    0x97bb5ae5u, /* Convert16b */
@@ -371,7 +393,7 @@ static const uint32_t expected[] = {
    0x6fc899ddu, /* ConvertCI4_IA16_16 */
    0x8ebbdd91u, /* ConvertCI8_RGBA16_16 */
    0x3ad1031fu, /* ConvertCI8_IA16_16 */
-   0x429f6ba6u, /* ConvertYUV_16 */
+   0xe2ffdd91u, /* ConvertYUV_16 */
    0x20b243fau, /* Convert4b_16 */
    0xcd288eaau, /* Convert8b_16 */
    0x453b2a64u, /* Convert16b_16 */

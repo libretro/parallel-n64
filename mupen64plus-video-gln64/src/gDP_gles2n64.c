@@ -32,6 +32,8 @@
 
 void gln64gDPSetOtherMode( uint32_t mode0, uint32_t mode1 )
 {
+   if ((gDP.otherMode.h ^ mode0) & RDP_YUV_MODE_BITS)
+      gDP.changed |= CHANGED_TILE;
    gDP.otherMode.h = mode0;
    gDP.otherMode.l = mode1;
 
@@ -874,6 +876,7 @@ void gln64gDPSetConvert( int32_t k0, int32_t k1, int32_t k2, int32_t k3, int32_t
 	gDP.convert.k3 = SIGN(k3, 9);
 	gDP.convert.k4 = SIGN(k4, 9);
 	gDP.convert.k5 = SIGN(k5, 9);
+	gDP.changed |= CHANGED_TILE; /* a YUV texture's colors */
 
    ShaderCombiner_UpdateConvertColor();
 }

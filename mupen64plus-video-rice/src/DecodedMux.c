@@ -213,6 +213,8 @@ static void check_combine_in_cycle1(DecodedMux *mux)
 
 void DecodedMux_Simplify(DecodedMux *mux)
 {
+    if (mux->m_dwMux0 & MUX_TEXEL1_IS_0)
+        replace_val(mux, MUX_TEXEL1, MUX_TEXEL0, -1, MUX_MASK);
     if (g_curRomInfo.bTexture1Hack)
     {
         replace_val(mux, MUX_TEXEL1, MUX_TEXEL0, 2, MUX_MASK);

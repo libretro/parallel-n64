@@ -136,6 +136,7 @@ GameSetting g_curRomInfo;
 GFX_INFO gfx_info;
 uint32_t g_dwRamSize = sizeof(ram);
 struct gDPInfo gDP;
+RSP_Options gRSP;
 TmemType g_Tmem;
 bool conkerSwapHack;
 bool RiceConfig_UseFullTMEM(void) { return options.bUseFullTMEM; }

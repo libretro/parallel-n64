@@ -10,6 +10,7 @@
 #include "Common.h"
 #include "Textures.h"
 #include "Config.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 
 //(sa - sb) * m + a
 static const uint32_t saRGBExpanded[] =
@@ -181,6 +182,14 @@ static void mux_init(DecodedMux *mux, uint64_t dmux, int flags)
       //texel 0/1 are swapped in 2nd cycle.
       mux_swap(mux, 1, TEXEL0, TEXEL1);
       mux_swap(mux, 1, TEXEL0_ALPHA, TEXEL1_ALPHA);
+
+      if (flags & SC_TEXEL1_IS_0)
+      {
+         mux_replace(mux, G_CYC_1CYCLE, TEXEL1, TEXEL0);
+         mux_replace(mux, G_CYC_1CYCLE, TEXEL1_ALPHA, TEXEL0_ALPHA);
+         mux_replace(mux, G_CYC_2CYCLE, TEXEL1, TEXEL0);
+         mux_replace(mux, G_CYC_2CYCLE, TEXEL1_ALPHA, TEXEL0_ALPHA);
+      }
    }
 
    //simplifying mux:
@@ -350,6 +359,9 @@ void Combiner_Set(uint64_t mux, int flags)
 
       if (gDP.otherMode.cycleType == G_CYC_2CYCLE)
          flags |= SC_2CYCLE;
+
+      if (rdp_yuv_texel1_is_0(gDP.otherMode.h))
+         flags |= SC_TEXEL1_IS_0;
 
       if (!gDP.otherMode.textureLOD && !gDP.otherMode.textureSharpen && !gDP.otherMode.textureDetail
             && gSP.texture.level == 0 && reads_lod_fraction(mux, (flags & SC_2CYCLE) != 0))

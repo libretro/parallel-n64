@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <stdint.h>
 #include <stddef.h>
 #include "ConvertImage.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 
 /* Still to be swapped: */
 /* IA16 */
@@ -921,6 +922,7 @@ void ConvertCI8_IA16_16(CTexture *pTexture, const TxtrInfo *tinfo)
 
 void ConvertYUV_16(CTexture *pTexture, const TxtrInfo *tinfo)
 {
+    const int mode = YUVMode(tinfo);
     DrawInfo dInfo;
     uint32_t x, y;
     if (!CTexture_StartUpdate(pTexture, &dInfo))
@@ -932,8 +934,9 @@ void ConvertYUV_16(CTexture *pTexture, const TxtrInfo *tinfo)
 
         for (x = 0; x < tinfo->WidthToLoad; x++)
         {
-            const uint32_t c = ReadYUV(tinfo, x, y);
-            dst[x] = ConvertYUV16ToR4G4B4(c >> 16, c & 0xFF, c >> 8 & 0xFF);
+            const uint32_t c = rdp_yuv_rgba(ReadYUV(tinfo, x, y), mode,
+                    gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
+            dst[x] = (uint16_t)((c >> 28) << 12 | (c >> 4 & 0xF) << 8 | (c >> 12 & 0xF) << 4 | (c >> 20 & 0xF));
         }
     }
 
@@ -941,11 +944,6 @@ void ConvertYUV_16(CTexture *pTexture, const TxtrInfo *tinfo)
     CTexture_SetOthersVariables(pTexture);
 }
 
-uint16_t ConvertYUV16ToR4G4B4(int Y, int U, int V)
-{
-    const uint32_t c = ConvertYUV16ToR8G8B8(Y, U, V);
-    return (uint16_t)((c >> 28 & 0xF) << 12 | (c >> 20 & 0xF) << 8 | (c >> 12 & 0xF) << 4 | (c >> 4 & 0xF));
-}
 
 
 /* Used by Starfox intro */

@@ -236,8 +236,7 @@ bool RiceConfig_UseFullTMEM(void);
 uint32_t RiceRDP_TextTlut(void);
 
 
-uint32_t ConvertYUV16ToR8G8B8(int Y, int U, int V);
-uint16_t ConvertYUV16ToR4G4B4(int Y, int U, int V);
+int YUVMode(const TxtrInfo *tinfo);
 
 
 typedef void    ( * ConvertFunction )( CTexture * p_texture, const TxtrInfo * ti );

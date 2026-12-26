@@ -209,7 +209,10 @@ static void updateDither(CombinerValues * _v, bool _usesNoise)
 static void updateTextureFetch(CombinerValues * _v)
 {
 	_v->textureFilterMode = gDP.otherMode.textureFilter;
-	SET2(_v->textureFormat, gSP.textureTile[0]->format, gSP.textureTile[1]->format);
+	/* (the second texel, converted from the first, is of the first's format,
+	 * and of none if that is converted already) */
+	SET2(_v->textureFormat, gSP.textureTile[0]->format, !gDP.otherMode.convert_one ? gSP.textureTile[1]->format :
+			gDP.otherMode.bi_lerp0 ? gSP.textureTile[0]->format : G_IM_FMT_RGBA);
 	_v->textureConvert = gDP.otherMode.convert_one;
 	if (gDP.otherMode.bi_lerp0 == 0 || gDP.otherMode.bi_lerp1 == 0)
 		SET4(_v->convertParams, gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);

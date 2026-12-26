@@ -72,4 +72,65 @@ static INLINE uint32_t rdp_yuv_texel(const uint8_t *tmem, uint32_t at, uint32_t 
    return (uint32_t)tmem[(from & 0x7ff) | 0x800] << 16 | (uint32_t)tmem[uv + 1] << 8 | tmem[uv];
 }
 
+/* What the combiner gets of a YUV texel */
+#define RDP_YUV_CONVERTED 0 /* RGB, by K0 to K3 */
+#define RDP_YUV_RAW       1 /* U, V and Y, as they are filtered */
+#define RDP_YUV_LUMA      2 /* Y alone */
+
+/* the bits of the RDP's modes, the upper word, that say it */
+#define RDP_YUV_MODE_BITS 0x00300e00u
+
+/* In the second of two cycles, is TEXEL1 made of TEXEL0, and no tile's? */
+static INLINE int rdp_yuv_texel1_is_0(uint32_t modes)
+{
+   return (modes & 0x00300200u) == 0x00100200u;
+}
+
+/* by the modes' upper word, for tile @second or the first. Where TEXEL1 is
+ * made of TEXEL0, what TEXEL1 is: a texture that is filtered and converted
+ * then is as good converted first. */
+static INLINE int rdp_yuv_mode(uint32_t modes, int second)
+{
+   if (modes & 0x00200000u) /* copied */
+      return RDP_YUV_CONVERTED;
+   if (rdp_yuv_texel1_is_0(modes))
+      return (modes & 0x400) ? RDP_YUV_LUMA : RDP_YUV_CONVERTED;
+   return (modes & ((second && (modes & 0x00100000u)) ? 0x400 : 0x800)) ? RDP_YUV_RAW : RDP_YUV_CONVERTED;
+}
+
+static INLINE uint32_t rdp_yuv_clamp(int32_t c)
+{
+   return c < 0 ? 0 : c > 255 ? 255 : (uint32_t)c;
+}
+
+/* @c of rdp_yuv_texel as the combiner gets it, A << 24 | B << 16 | G << 8 | R:
+ * by @mode, and K0 to K3 with their signs. Its alpha is Y. */
+static INLINE uint32_t rdp_yuv_rgba(uint32_t c, int mode, int32_t k0, int32_t k1, int32_t k2, int32_t k3)
+{
+   const int32_t y = (int32_t)(c >> 16 & 0xff);
+   const int32_t v = (int32_t)(c >> 8 & 0xff) - 128;
+   const int32_t u = (int32_t)(c & 0xff) - 128;
+
+   if (mode == RDP_YUV_LUMA)
+      return (uint32_t)y * 0x01010101u;
+   if (mode == RDP_YUV_RAW)
+      return (uint32_t)y << 24 | (uint32_t)y << 16 | rdp_yuv_clamp(v) << 8 | rdp_yuv_clamp(u);
+   return (uint32_t)y << 24
+      | rdp_yuv_clamp(y + (((2 * k3 + 1) * u + 0x80) >> 8)) << 16
+      | rdp_yuv_clamp(y + (((2 * k1 + 1) * u + (2 * k2 + 1) * v + 0x80) >> 8)) << 8
+      | rdp_yuv_clamp(y + (((2 * k0 + 1) * v + 0x80) >> 8));
+}
+
+/* What a cache tells textures of the same YUV texels apart by, in two words */
+static INLINE void rdp_yuv_key(uint32_t key[2], int mode, int32_t k0, int32_t k1, int32_t k2, int32_t k3)
+{
+   key[0] = (uint32_t)mode << 18;
+   key[1] = 0;
+   if (mode == RDP_YUV_CONVERTED)
+   {
+      key[0] |= (uint32_t)(k0 & 0x1ff) << 9 | (uint32_t)(k1 & 0x1ff);
+      key[1]  = (uint32_t)(k2 & 0x1ff) << 9 | (uint32_t)(k3 & 0x1ff);
+   }
+}
+
 #endif

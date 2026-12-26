@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <stddef.h>
 #include "ConvertImage.h"
+#include "RenderBase.h"
 #include "Video.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
 
@@ -1141,8 +1142,15 @@ uint32_t ReadYUV(const TxtrInfo *tinfo, uint32_t x, uint32_t y)
     }
 }
 
+/* what the combiner gets of a YUV texture (rdp_yuv.h) */
+int YUVMode(const TxtrInfo *tinfo)
+{
+    return rdp_yuv_mode(gDP.otherMode.h, tinfo->tileNo > (int)gRSP.curTile);
+}
+
 void ConvertYUV(CTexture *pTexture, const TxtrInfo *tinfo)
 {
+    const int mode = YUVMode(tinfo);
     DrawInfo dInfo;
     uint32_t x, y;
     if (!CTexture_StartUpdate(pTexture, &dInfo))
@@ -1154,8 +1162,9 @@ void ConvertYUV(CTexture *pTexture, const TxtrInfo *tinfo)
 
         for (x = 0; x < tinfo->WidthToLoad; x++)
         {
-            const uint32_t c = ReadYUV(tinfo, x, y);
-            dst[x] = ConvertYUV16ToR8G8B8(c >> 16, c & 0xFF, c >> 8 & 0xFF);
+            const uint32_t c = rdp_yuv_rgba(ReadYUV(tinfo, x, y), mode,
+                    gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
+            dst[x] = COLOR_RGBA(c & 0xFF, c >> 8 & 0xFF, c >> 16 & 0xFF, c >> 24);
         }
     }
 
@@ -1163,20 +1172,6 @@ void ConvertYUV(CTexture *pTexture, const TxtrInfo *tinfo)
     CTexture_SetOthersVariables(pTexture);
 }
 
-/* as the RDP's texture unit has it, by the usual K0 to K3; K4 and K5 are the
- * combiner's */
-uint32_t ConvertYUV16ToR8G8B8(int Y, int U, int V)
-{
-    int R = (int)(Y + (1.370705f * (V-128)));
-    int G = (int)(Y - (0.698001f * (V-128)) - (0.337633f * (U-128)));
-    int B = (int)(Y + (1.732446f * (U-128)));
-
-    R = R < 0 ? 0 : (R>255 ? 255 : R);
-    G = G < 0 ? 0 : (G>255 ? 255 : G);
-    B = B < 0 ? 0 : (B>255 ? 255 : B);
-
-    return COLOR_RGBA(R, G, B, Y); /* its alpha is Y */
-}
 
 
 /* Used by Starfox intro */

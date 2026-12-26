@@ -226,7 +226,7 @@ const gli_tex_format *gli_tex_format_get(u32 tlut, u32 size, u32 format)
 }
 
 void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f,
-		int out32, u32 tlut, u16 line, void *dst)
+		int out32, u32 tlut, u16 line, int yuv_raw, void *dst)
 {
 	u16 mirrorSBit, maskSMask, clampSClamp;
 	u16 mirrorTBit, maskTMask, clampTClamp;
@@ -298,7 +298,11 @@ void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f,
 				u16 tx = (u16)((x < clampSClamp ? x : clampSClamp) & maskSMask);
 				if (x & mirrorSBit)
 					tx ^= maskSMask;
-				*d++ = 0xFF000000U | rdp_yuv_texel((const u8*)TMEM, at, tx, ty);
+				/* the shader converts it, unless it is not to be */
+				if (yuv_raw)
+					*d++ = rdp_yuv_rgba(rdp_yuv_texel((const u8*)TMEM, at, tx, ty), RDP_YUV_RAW, 0, 0, 0, 0);
+				else
+					*d++ = 0xFF000000U | rdp_yuv_texel((const u8*)TMEM, at, tx, ty);
 			}
 		}
 	} else {
