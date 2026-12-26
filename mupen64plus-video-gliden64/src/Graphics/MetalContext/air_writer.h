@@ -1,7 +1,7 @@
 #ifndef AIR_WRITER_H
 #define AIR_WRITER_H
 
-/* A Metal library with one vertex or fragment function, written directly:
+/* A Metal library with one vertex, fragment or kernel function, written directly:
  * the function as AIR (Apple Intermediate Representation), which is LLVM
  * bitcode with functions and metadata of Apple's, in the .metallib
  * container Metal loads. No Metal source, no compiler. C89.
@@ -49,7 +49,9 @@ enum
    AIR_T_CLIP,             /* an array of one float */
    AIR_T_SDK,              /* and of two ints */
    AIR_T_METADATA,
-   AIR_T_FIXED
+   AIR_T_FIXED,
+   /* only in a function that takes words, atomics or an array of textures */
+   AIR_T_WORDS_DEVICE = 0xf0, AIR_T_WORDS_CONSTANT, AIR_T_WORDS_SHARED, AIR_T_TEX_ARRAY_STRUCT, AIR_T_TEX_ARRAY
 };
 
 /* Metal's functions, those the shaders call */
@@ -60,6 +62,15 @@ enum
    AIR_FN_SAMPLE, AIR_FN_READ, AIR_FN_READ_UINT, AIR_FN_READ_MS, AIR_FN_WIDTH, AIR_FN_HEIGHT,
    AIR_FN_WIDTH_MS, AIR_FN_HEIGHT_MS, AIR_FN_DISCARD,
    AIR_FN_F32_OF_S32, AIR_FN_F32_OF_U32, AIR_FN_S32_OF_F32, AIR_FN_U32_OF_F32,   /* (air_convert) */
+   AIR_FN_BASE_COUNT,
+   /* these, each with its arguments: (x, false) for CLZ and CTZ; (array,
+    * where, layer, level); (texture, where, four values, level) for WRITE;
+    * the atomics are air_atomic's and BARRIER air_barrier's */
+   AIR_FN_FABS = AIR_FN_BASE_COUNT, AIR_FN_CLZ, AIR_FN_CTZ, AIR_FN_POPCOUNT, AIR_FN_READ_ARRAY_UINT, AIR_FN_READ_ARRAY,
+   AIR_FN_WRITE_UINT, AIR_FN_WRITE,
+   AIR_FN_ATOMIC_ADD, AIR_FN_ATOMIC_AND, AIR_FN_ATOMIC_OR, AIR_FN_ATOMIC_XOR, AIR_FN_ATOMIC_XCHG,
+   AIR_FN_SHARED_ADD, AIR_FN_SHARED_AND, AIR_FN_SHARED_OR, AIR_FN_SHARED_XOR, AIR_FN_SHARED_XCHG,
+   AIR_FN_BARRIER,
    AIR_FN_COUNT
 };
 
@@ -75,7 +86,8 @@ enum { AIR_TRUNC = 0, AIR_ZEXT = 1, AIR_SEXT = 2, AIR_BITCAST = 11 };
 enum
 {
    AIR_FCMP_OEQ = 1, AIR_FCMP_OGT = 2, AIR_FCMP_OGE = 3, AIR_FCMP_OLT = 4, AIR_FCMP_OLE = 5,
-   AIR_FCMP_UNE = 14, AIR_ICMP_EQ = 32, AIR_ICMP_NE = 33, AIR_ICMP_SGT = 38, AIR_ICMP_SGE = 39,
+   AIR_FCMP_UNE = 14, AIR_ICMP_EQ = 32, AIR_ICMP_NE = 33, AIR_ICMP_UGT = 34, AIR_ICMP_UGE = 35,
+   AIR_ICMP_ULT = 36, AIR_ICMP_ULE = 37, AIR_ICMP_SGT = 38, AIR_ICMP_SGE = 39,
    AIR_ICMP_SLT = 40, AIR_ICMP_SLE = 41
 };
 
@@ -83,7 +95,8 @@ enum
 enum { AIR_SMOOTH = 0, AIR_LINEAR /* on the screen */, AIR_FLAT };
 
 size_t air_module_size(void);
-/* @stage: 0 a vertex function, 4 a fragment function (SPIR-V's numbers) */
+/* @stage: 0 a vertex function, 4 a fragment function, 5 a kernel (SPIR-V's
+ * numbers) */
 void air_begin(air_module *m, int stage, int system);
 
 /* The arguments, in this order: what comes from the vertex or the stage
@@ -99,6 +112,17 @@ air_ref air_color(air_module *m, unsigned index);
 air_ref air_buffer(air_module *m, unsigned index);
 air_ref air_texture(air_module *m, unsigned index, int multisampled, int is_uint);
 air_ref air_sampler(air_module *m, unsigned index);
+/* Which vertex this is, from 0: an int. */
+air_ref air_vertex_id(air_module *m);
+/* What a kernel is told of its thread; three ints, but the last one int */
+enum { AIR_THREAD_IN_GRID = 0, AIR_THREADGROUP_IN_GRID, AIR_THREAD_IN_THREADGROUP, AIR_THREAD_INDEX_IN_THREADGROUP };
+air_ref air_thread(air_module *m, int what);
+/* a buffer of 32-bit words: a constant one, or one of the device's */
+enum { AIR_WORDS_CONSTANT = 0, AIR_WORDS_READ, AIR_WORDS_READ_WRITE };
+air_ref air_words(air_module *m, unsigned index, int access);
+air_ref air_texture_array(air_module *m, unsigned index, int is_uint);
+/* a texture that is only written */
+air_ref air_texture_written(air_module *m, unsigned index, int is_uint);
 
 /* The results, in this order: a vertex function's position, what it hands
  * on and its clip distance; a fragment function's colours and its depth.
@@ -108,6 +132,8 @@ unsigned air_out_varying(air_module *m, unsigned type, unsigned location);
 unsigned air_out_clip_distance(air_module *m);
 unsigned air_out_color(air_module *m, unsigned type, unsigned index);
 unsigned air_out_depth(air_module *m);
+/* four unsigned ints */
+unsigned air_out_color_uint(air_module *m, unsigned index);
 
 /* constants */
 air_ref air_i32(air_module *m, int32_t v);
@@ -138,13 +164,34 @@ air_ref air_load(air_module *m, air_ref pointer, unsigned align);
 void    air_store(air_module *m, air_ref pointer, air_ref value, unsigned align);
 /* a buffer's row, loaded: a vector of four floats */
 air_ref air_row(air_module *m, air_ref buffer, air_ref index);
+/* &words[index] of a buffer of words */
+air_ref air_word(air_module *m, air_ref words, air_ref index);
+/* a word of the memory a threadgroup shares: its pointer */
+air_ref air_shared_word(air_module *m);
+/* What the word at @pointer was before @fn (AIR_FN_ATOMIC_*, or
+ * AIR_FN_SHARED_* for a shared word) made it another with @value. Relaxed. */
+air_ref air_atomic(air_module *m, unsigned fn, air_ref pointer, air_ref value);
+/* The threadgroup meets here, and what its threads wrote before is seen
+ * after: AIR_MEM_* or'ed */
+enum { AIR_MEM_DEVICE = 1, AIR_MEM_SHARED = 2, AIR_MEM_TEXTURE = 4 };
+void    air_barrier(air_module *m, int memory);
 /* a call's value; AIR_NONE for a function returning nothing */
 air_ref air_call(air_module *m, unsigned fn, const air_ref *args, unsigned count);
 /* One of two values by the block control came from: first in its block */
 air_ref air_phi(air_module *m, unsigned type, air_ref a, unsigned block_a, air_ref b, unsigned block_b);
+/* One of @count values by the block control came from, said once they all
+ * are there: air_phi_from(m, *@list, 0 to @count - 1, value, block) */
+air_ref air_phi_list(air_module *m, unsigned type, unsigned count, uint32_t *list);
+void    air_phi_from(air_module *m, uint32_t list, unsigned at, air_ref value, unsigned block);
 void    air_br(air_module *m, unsigned block);
+/* and to one of @count blocks by an int's value, each then said with
+ * air_switch_case(m, *@list, 0 to @count - 1, value, block) */
+void    air_switch(air_module *m, air_ref value, unsigned block_default, unsigned count, uint32_t *list);
+void    air_switch_case(air_module *m, uint32_t list, unsigned at, int32_t value, unsigned block);
+void    air_unreachable(air_module *m);
 void    air_br_if(air_module *m, air_ref cond, unsigned block_true, unsigned block_false);
-/* The results: vectors where they are, a clip distance the scalar */
+/* The results: vectors where they are, a clip distance the scalar. A
+ * kernel has none. */
 void    air_ret(air_module *m, const air_ref *results);
 
 /* The library; 0 on success. @out is grown where it is too small. The

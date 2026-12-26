@@ -23,6 +23,7 @@
 #define AIR_MAX_ARGS       32
 #define AIR_MAX_OUTS       12
 #define AIR_MAX_FIELDS     16           /* of a metadata node */
+#define AIR_MAX_SHARED     16
 
 /* value references */
 #define AIR_REF_KIND       0xc0000000u
@@ -30,6 +31,7 @@
 #define AIR_REF_VALUE      0x00000000u
 #define AIR_REF_CONST      0x40000000u
 #define AIR_REF_ARG        0x80000000u
+#define AIR_REF_SHARED     0xc0000000u
 
 /* constants */
 enum { AIR_K_INT = 0, AIR_K_FLOAT, AIR_K_UNDEF, AIR_K_ZERO, AIR_K_SDK };
@@ -39,7 +41,7 @@ enum
 {
    AIR_I_BINOP = 1, AIR_I_CAST, AIR_I_CMP, AIR_I_SELECT, AIR_I_EXTRACT, AIR_I_INSERT, AIR_I_ALLOCA,
    AIR_I_ELEMENT, AIR_I_LOAD, AIR_I_STORE, AIR_I_ROW, AIR_I_CALL, AIR_I_PHI, AIR_I_BR, AIR_I_BR_IF,
-   AIR_I_PUT, AIR_I_RET
+   AIR_I_PUT, AIR_I_RET, AIR_I_PHI_LIST, AIR_I_SWITCH, AIR_I_UNREACHABLE
 };
 /* an instruction's code and how many operands follow, in its first word */
 #define AIR_I_CODE(w)     ((w) & 0xffu)
@@ -49,7 +51,8 @@ enum
 enum
 {
    AIR_A_MAIN = 1, AIR_A_MATH, AIR_A_SAMPLE, AIR_A_READ, AIR_A_DISCARD, AIR_A_QUERY,
-   AIR_A_READS, AIR_A_QUERIES
+   AIR_A_READS, AIR_A_QUERIES,
+   AIR_A_WRITE, AIR_A_ATOMIC, AIR_A_ATOMICS  /* (only where m->air_words_too) */
 };
 
 typedef struct air_fn_desc
@@ -60,7 +63,8 @@ typedef struct air_fn_desc
 } air_fn_desc;
 
 /* v void, f float, i i32, b i1, U two floats, I two ints, F and J four,
- * T a texture, M a multisampled one, S a sampler */
+ * T a texture, M a multisampled one, A an array of them, S a sampler,
+ * P a word of the device's, L one a threadgroup shares */
 static const air_fn_desc air_fns[AIR_FN_COUNT] = {
    { AIR_FUNCTION_NAME, "v", AIR_A_MAIN, 0 },
    { "air.floor.f32", "ff", AIR_A_MATH, AIR_A_MATH },
@@ -84,7 +88,27 @@ static const air_fn_desc air_fns[AIR_FN_COUNT] = {
    { "air.convert.f.f32.s.i32", "fi", AIR_A_MATH, AIR_A_MATH },
    { "air.convert.f.f32.u.i32", "fi", AIR_A_MATH, AIR_A_MATH },
    { "air.convert.s.i32.f.f32", "if", AIR_A_MATH, AIR_A_MATH },
-   { "air.convert.u.i32.f.f32", "if", AIR_A_MATH, AIR_A_MATH }
+   { "air.convert.u.i32.f.f32", "if", AIR_A_MATH, AIR_A_MATH },
+   { "air.fabs.f32", "ff", AIR_A_MATH, AIR_A_MATH },
+   { "air.clz.i32", "iib", AIR_A_MATH, AIR_A_MATH },
+   { "air.ctz.i32", "iib", AIR_A_MATH, AIR_A_MATH },
+   { "air.popcount.i32", "ii", AIR_A_MATH, AIR_A_MATH },
+   { "air.read_texture_2d_array.u.v4i32", "JAIii", AIR_A_READ, AIR_A_READS },
+   { "air.read_texture_2d_array.v4f32", "FAIii", AIR_A_READ, AIR_A_READS },
+   { "air.write_texture_2d.u.v4i32", "vTIJi", AIR_A_WRITE, AIR_A_DISCARD },
+   { "air.write_texture_2d.v4f32", "vTIFi", AIR_A_WRITE, AIR_A_DISCARD },
+   /* a word, the value, the order, the scope, volatile */
+   { "air.atomic.global.add.u.i32", "iPiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.global.and.u.i32", "iPiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.global.or.u.i32", "iPiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.global.xor.u.i32", "iPiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.global.xchg.i32", "iPiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.local.add.u.i32", "iLiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.local.and.u.i32", "iLiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.local.or.u.i32", "iLiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.local.xor.u.i32", "iLiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.atomic.local.xchg.i32", "iLiiib", AIR_A_ATOMIC, AIR_A_ATOMICS },
+   { "air.wg.barrier", "vii", AIR_A_DISCARD, AIR_A_DISCARD }
 };
 
 typedef struct air_constant
@@ -92,14 +116,20 @@ typedef struct air_constant
    uint32_t air_type, air_kind, air_bits;
 } air_constant;
 
-enum { AIR_ARG_ATTRIBUTE = 0, AIR_ARG_VARYING, AIR_ARG_FRAG_COORD, AIR_ARG_COLOR, AIR_ARG_BUFFER, AIR_ARG_TEXTURE, AIR_ARG_SAMPLER };
+/* (from AIR_ARG_BUFFER on they are pointers) */
+enum
+{
+   AIR_ARG_ATTRIBUTE = 0, AIR_ARG_VARYING, AIR_ARG_FRAG_COORD, AIR_ARG_COLOR, AIR_ARG_VERTEX_ID, AIR_ARG_THREAD,
+   AIR_ARG_BUFFER, AIR_ARG_TEXTURE, AIR_ARG_SAMPLER, AIR_ARG_WORDS
+};
 enum { AIR_OUT_POSITION = 0, AIR_OUT_VARYING, AIR_OUT_CLIP, AIR_OUT_COLOR, AIR_OUT_DEPTH };
 
 typedef struct air_io
 {
    uint8_t air_kind, air_type;
    uint8_t air_where;                  /* its location or index */
-   uint8_t air_how;                    /* interpolation; a texture: 1 multisampled, 2 of uints */
+   uint8_t air_how;                    /* interpolation; a texture: 1 multisampled, 2 of uints, 4 an
+                                        * array, 8 written; words: their access; a colour: 1 uints */
 } air_io;
 
 /* a metadata node's operand: its type and value */
@@ -127,7 +157,9 @@ struct air_module
    uint32_t  air_n_words;
    uint32_t  air_n_values;   /* results so far */
    uint32_t  air_n_blocks;   /* terminators so far */
-   uint32_t  air_fn_used;    /* bit per function called */
+   uint8_t   air_fn_used[AIR_FN_COUNT];   /* called */
+   int       air_words_too;  /* it has types and functions after the base ones */
+   unsigned  air_n_shared;
    uint16_t  air_const_slot[AIR_CONST_SLOTS];
    unsigned  air_n_constants;
    struct { uint8_t air_element; uint32_t air_length; } air_arrays[AIR_MAX_ARRAYS];
@@ -192,6 +224,32 @@ air_ref air_texture(air_module *m, unsigned index, int multisampled, int is_uint
          (multisampled ? 1u : 0u) | (is_uint ? 2u : 0u));
 }
 
+air_ref air_texture_array(air_module *m, unsigned index, int is_uint)
+{
+   m->air_words_too = 1;
+   return add_arg(m, AIR_ARG_TEXTURE, AIR_T_TEX_ARRAY, index, 4u | (is_uint ? 2u : 0u));
+}
+
+air_ref air_texture_written(air_module *m, unsigned index, int is_uint)
+{
+   m->air_words_too = 1;
+   return add_arg(m, AIR_ARG_TEXTURE, AIR_T_TEX, index, 8u | (is_uint ? 2u : 0u));
+}
+
+air_ref air_vertex_id(air_module *m) { return add_arg(m, AIR_ARG_VERTEX_ID, AIR_T_I32, 0, 0); }
+
+air_ref air_thread(air_module *m, int what)
+{
+   return add_arg(m, AIR_ARG_THREAD, what == AIR_THREAD_INDEX_IN_THREADGROUP ? AIR_T_I32 : AIR_T_I3, (unsigned)what, 0);
+}
+
+air_ref air_words(air_module *m, unsigned index, int access)
+{
+   m->air_words_too = 1;
+   return add_arg(m, AIR_ARG_WORDS, access == AIR_WORDS_CONSTANT ? AIR_T_WORDS_CONSTANT : AIR_T_WORDS_DEVICE, index,
+         (unsigned)access);
+}
+
 air_ref air_sampler(air_module *m, unsigned index) { return add_arg(m, AIR_ARG_SAMPLER, AIR_T_SAMPLER, index, 0); }
 
 static unsigned add_out(air_module *m, unsigned kind, unsigned type, unsigned where)
@@ -213,6 +271,14 @@ unsigned air_out_position(air_module *m) { return add_out(m, AIR_OUT_POSITION, A
 unsigned air_out_varying(air_module *m, unsigned type, unsigned location) { return add_out(m, AIR_OUT_VARYING, type, location); }
 unsigned air_out_clip_distance(air_module *m) { return add_out(m, AIR_OUT_CLIP, AIR_T_CLIP, 0); }
 unsigned air_out_color(air_module *m, unsigned type, unsigned index) { return add_out(m, AIR_OUT_COLOR, type, index); }
+
+unsigned air_out_color_uint(air_module *m, unsigned index)
+{
+   const unsigned at = add_out(m, AIR_OUT_COLOR, AIR_T_I4, index);
+   m->air_outs[at].air_how = 1;
+   return at;
+}
+
 unsigned air_out_depth(air_module *m) { return add_out(m, AIR_OUT_DEPTH, AIR_T_F1, 0); }
 
 static int reads_colors(const air_module *m)
@@ -276,10 +342,20 @@ air_ref air_zero(air_module *m, unsigned type)  { return constant(m, type, AIR_K
 /* ---- types ---- */
 
 /* after the fixed types: each array and its pointer, the results'
- * structure, then each function's type and its pointer */
+ * structure, the words' and arrays' (where air_words_too), then each
+ * function's type and its pointer */
 #define AIR_T_RESULTS(m)  (AIR_T_FIXED + 2 * (m)->air_n_arrays)
-#define AIR_T_FN(m, fn)   (AIR_T_RESULTS(m) + 1 + 2 * (fn))
-#define AIR_T_COUNT(m)    (AIR_T_RESULTS(m) + 1 + 2 * AIR_FN_COUNT)
+#define AIR_N_WORD_TYPES  5
+#define AIR_N_FNS(m)      ((m)->air_words_too ? (unsigned)AIR_FN_COUNT : (unsigned)AIR_FN_BASE_COUNT)
+#define AIR_T_FN(m, fn)   (AIR_T_RESULTS(m) + 1 + ((m)->air_words_too ? AIR_N_WORD_TYPES : 0) + 2 * (fn))
+#define AIR_T_COUNT(m)    AIR_T_FN(m, AIR_N_FNS(m))
+
+/* a type's number in the bitcode: what those of words and arrays are is
+ * only known once the arrays' are */
+static unsigned type_number(const air_module *m, unsigned type)
+{
+   return type >= AIR_T_WORDS_DEVICE ? AIR_T_RESULTS(m) + 1 + type - AIR_T_WORDS_DEVICE : type;
+}
 
 unsigned air_array_type(air_module *m, unsigned element, unsigned length)
 {
@@ -376,16 +452,56 @@ air_ref air_row(air_module *m, air_ref buffer, air_ref index)
    return air_load(m, value(m), 16);
 }
 
+air_ref air_word(air_module *m, air_ref words, air_ref index)
+{
+   uint32_t *w = instruction(m, AIR_I_ROW, 2);
+   w[0] = words; w[1] = index;
+   return value(m);
+}
+
+air_ref air_shared_word(air_module *m)
+{
+   if (m->air_n_shared >= AIR_MAX_SHARED)
+   {
+      m->air_overflow = 1;
+      return AIR_REF_SHARED;
+   }
+   m->air_words_too = 1;
+   (void)air_undef(m, AIR_T_I32); /* what it holds at first */
+   return AIR_REF_SHARED | m->air_n_shared++;
+}
+
 air_ref air_call(air_module *m, unsigned fn, const air_ref *args, unsigned count)
 {
    uint32_t *w = instruction(m, AIR_I_CALL, 1 + count);
    w[0] = fn;
    if (count)
       memcpy(w + 1, args, count * sizeof(*args));
-   m->air_fn_used |= 1u << fn;
+   m->air_fn_used[fn] = 1;
+   if (fn >= AIR_FN_BASE_COUNT)
+      m->air_words_too = 1;
    if (air_fns[fn].air_sig[0] == 'v')
       return AIR_NONE;
    return value(m);
+}
+
+air_ref air_atomic(air_module *m, unsigned fn, air_ref pointer, air_ref v)
+{
+   air_ref args[5];
+   args[0] = pointer;
+   args[1] = v;
+   args[2] = air_i32(m, 0);
+   args[3] = air_i32(m, fn >= AIR_FN_SHARED_ADD ? 1 : 2);
+   args[4] = air_i1(m, 1);
+   return air_call(m, fn, args, 5);
+}
+
+void air_barrier(air_module *m, int memory)
+{
+   air_ref args[2];
+   args[0] = air_i32(m, memory);
+   args[1] = air_i32(m, 1);
+   air_call(m, AIR_FN_BARRIER, args, 2);
 }
 
 air_ref air_convert(air_module *m, unsigned fn, air_ref a)
@@ -422,6 +538,46 @@ air_ref air_phi(air_module *m, unsigned type, air_ref a, unsigned block_a, air_r
    return value(m);
 }
 
+air_ref air_phi_list(air_module *m, unsigned type, unsigned count, uint32_t *list)
+{
+   uint32_t *w = instruction(m, AIR_I_PHI_LIST, 1 + 2 * count);
+   unsigned i;
+   w[0] = type;
+   for (i = 0; i < 2 * count; i++)
+      w[1 + i] = 0;
+   *list = (uint32_t)(w + 1 - m->air_words);
+   return value(m);
+}
+
+void air_phi_from(air_module *m, uint32_t list, unsigned at, air_ref v, unsigned block)
+{
+   m->air_words[list + 2 * at]     = v;
+   m->air_words[list + 2 * at + 1] = block;
+}
+
+void air_switch(air_module *m, air_ref v, unsigned block_default, unsigned count, uint32_t *list)
+{
+   uint32_t *w = instruction(m, AIR_I_SWITCH, 2 + 2 * count);
+   unsigned i;
+   w[0] = v; w[1] = block_default;
+   for (i = 0; i < 2 * count; i++)
+      w[2 + i] = 0;
+   *list = (uint32_t)(w + 2 - m->air_words);
+   m->air_n_blocks++;
+}
+
+void air_switch_case(air_module *m, uint32_t list, unsigned at, int32_t v, unsigned block)
+{
+   m->air_words[list + 2 * at]     = air_i32(m, v);
+   m->air_words[list + 2 * at + 1] = block;
+}
+
+void air_unreachable(air_module *m)
+{
+   instruction(m, AIR_I_UNREACHABLE, 0);
+   m->air_n_blocks++;
+}
+
 void air_br(air_module *m, unsigned block)
 {
    uint32_t *w = instruction(m, AIR_I_BR, 1);
@@ -441,6 +597,12 @@ void air_ret(air_module *m, const air_ref *results)
    air_ref whole;
    uint32_t *w;
    unsigned i;
+   if (m->air_stage == 5)
+   {
+      instruction(m, AIR_I_RET, 0);
+      m->air_n_blocks++;
+      return;
+   }
    if (!m->air_n_outs)
       m->air_overflow = 1;     /* a function with no result is none of ours */
    if (returns_plain(m))
@@ -570,7 +732,7 @@ enum
 };
 enum
 {
-   MODULE_VERSION = 1, MODULE_TRIPLE = 2, MODULE_DATALAYOUT = 3, MODULE_FUNCTION = 8,
+   MODULE_VERSION = 1, MODULE_TRIPLE = 2, MODULE_DATALAYOUT = 3, MODULE_GLOBALVAR = 7, MODULE_FUNCTION = 8,
    PARAMATTR_ENTRY = 2, PARAMATTR_GROUP_ENTRY = 3,
    TYPE_NUMENTRY = 1, TYPE_VOID = 2, TYPE_FLOAT = 3, TYPE_OPAQUE = 6, TYPE_INTEGER = 7, TYPE_POINTER = 8,
    TYPE_VECTOR = 12, TYPE_ARRAY = 11, TYPE_METADATA = 16, TYPE_STRUCT_ANON = 18, TYPE_STRUCT_NAME = 19,
@@ -579,13 +741,18 @@ enum
    MD_STRING = 1, MD_NAME = 4, MD_NODE = 8, MD_NAMED_NODE = 10,
    VST_ENTRY = 1,
    FUNC_DECLAREBLOCKS = 1, FUNC_BINOP = 2, FUNC_CAST = 3, FUNC_EXTRACTELT = 6, FUNC_INSERTELT = 7,
-   FUNC_RET = 10, FUNC_BR = 11, FUNC_PHI = 16, FUNC_ALLOCA = 19, FUNC_LOAD = 20, FUNC_STORE = 24,
+   FUNC_RET = 10, FUNC_BR = 11, FUNC_SWITCH = 12, FUNC_UNREACHABLE = 15, FUNC_PHI = 16, FUNC_ALLOCA = 19, FUNC_LOAD = 20, FUNC_STORE = 24,
    FUNC_INSERTVAL = 27, FUNC_CMP2 = 28, FUNC_VSELECT = 29, FUNC_INBOUNDS_GEP = 30, FUNC_CALL = 34
 };
 /* attributes */
 enum { ATTR_NOCAPTURE = 11, ATTR_NODUPLICATE = 12, ATTR_NOUNWIND = 18, ATTR_READNONE = 20, ATTR_READONLY = 21 };
-/* attribute groups: these, then one for each argument's place */
-enum { GROUP_MAIN = 1, GROUP_MATH, GROUP_READS, GROUP_DISCARD, GROUP_QUERIES, GROUP_ARG };
+/* attribute groups: these, then one for each argument's place, what is
+ * only read through it, then one for each that may be written */
+enum
+{
+   GROUP_MAIN = 1, GROUP_MATH, GROUP_READS, GROUP_DISCARD, GROUP_QUERIES, GROUP_ARG,
+   GROUP_WRITTEN = GROUP_ARG + AIR_MAX_ARGS, GROUP_NOUNWIND = GROUP_WRITTEN + AIR_MAX_ARGS
+};
 
 static unsigned sig_type(char c)
 {
@@ -601,6 +768,9 @@ static unsigned sig_type(char c)
       case 'T': return AIR_T_TEX;
       case 'M': return AIR_T_TEX_MS;
       case 'S': return AIR_T_SAMPLER;
+      case 'A': return AIR_T_TEX_ARRAY;
+      case 'P': return AIR_T_WORDS_DEVICE;
+      case 'L': return AIR_T_WORDS_SHARED;
       default: break;
    }
    return AIR_T_VOID;
@@ -618,6 +788,13 @@ static void group(air_stream *s, unsigned id, uint32_t where, unsigned a, unsign
 
 #define ATTR_FUNCTION 0xffffffffu /* what a group is of: an argument's number from 1, or this */
 
+/* whether an argument is a pointer the function writes through */
+static int is_written(const air_io *a)
+{
+   return (a->air_kind == AIR_ARG_WORDS && a->air_how == AIR_WORDS_READ_WRITE)
+      || (a->air_kind == AIR_ARG_TEXTURE && (a->air_how & 8));
+}
+
 static void write_attributes(air_module *m)
 {
    /* what Apple's compiler says of a function that is not to be made fast
@@ -629,7 +806,7 @@ static void write_attributes(air_module *m)
       { "stack-protector-buffer-size", "8" }, { "unsafe-fp-math", "false" }, { "use-soft-float", "false" }
    };
    air_stream *s = &m->air_s;
-   const int fragment = m->air_stage == 4;
+   const int fragment = m->air_stage != 0; /* or a kernel */
    unsigned i, k, n = fragment ? 6 : 4, args = 0;
    size_t c;
 
@@ -660,6 +837,13 @@ static void write_attributes(air_module *m)
    for (i = 0; i < AIR_MAX_ARGS; i++)
       if (i < 2 || (i < m->air_n_args && m->air_args[i].air_kind >= AIR_ARG_BUFFER))
          group(s, GROUP_ARG + i, i + 1, ATTR_NOCAPTURE, ATTR_READONLY, 0);
+   if (m->air_words_too)
+   {
+      for (i = 0; i < AIR_MAX_ARGS; i++)
+         if (!i || (i < m->air_n_args && is_written(&m->air_args[i])))
+            group(s, GROUP_WRITTEN + i, i + 1, ATTR_NOCAPTURE, 0, 0);
+      group(s, GROUP_NOUNWIND, ATTR_FUNCTION, ATTR_NOUNWIND, 0, 0);
+   }
    exit_block(s);
 
    enter_block(s, BLOCK_PARAMATTR, 3);
@@ -668,7 +852,7 @@ static void write_attributes(air_module *m)
    record(s, PARAMATTR_ENTRY, args + 1); /* AIR_A_MAIN */
    for (i = 0; i < m->air_n_args; i++)
       if (m->air_args[i].air_kind >= AIR_ARG_BUFFER)
-         put_op(s, GROUP_ARG + i);
+         put_op(s, (is_written(&m->air_args[i]) ? GROUP_WRITTEN : GROUP_ARG) + i);
    put_op(s, GROUP_MAIN);
    record1(s, PARAMATTR_ENTRY, GROUP_MATH);
    record(s, PARAMATTR_ENTRY, 3);                        /* AIR_A_SAMPLE */
@@ -678,6 +862,12 @@ static void write_attributes(air_module *m)
    record2(s, PARAMATTR_ENTRY, GROUP_ARG, GROUP_QUERIES); /* AIR_A_QUERY */
    record1(s, PARAMATTR_ENTRY, GROUP_READS);
    record1(s, PARAMATTR_ENTRY, GROUP_QUERIES);
+   if (m->air_words_too)
+   {
+      record2(s, PARAMATTR_ENTRY, GROUP_WRITTEN, GROUP_DISCARD);  /* AIR_A_WRITE */
+      record2(s, PARAMATTR_ENTRY, GROUP_WRITTEN, GROUP_NOUNWIND); /* AIR_A_ATOMIC */
+      record1(s, PARAMATTR_ENTRY, GROUP_NOUNWIND);
+   }
    exit_block(s);
 }
 
@@ -718,15 +908,23 @@ static void write_types(air_module *m)
    put_op(s, 1); /* packed */
    for (i = 0; i < m->air_n_outs; i++)
       put_op(s, m->air_outs[i].air_type);
-   for (fn = 0; fn < AIR_FN_COUNT; fn++)
+   if (m->air_words_too)
+   {
+      for (i = 1; i <= 3; i++) /* AIR_T_WORDS_DEVICE, _CONSTANT, _SHARED */
+         record2(s, TYPE_POINTER, AIR_T_I32, i);
+      record_string(s, TYPE_STRUCT_NAME, "struct._texture_2d_array_t");
+      record1(s, TYPE_OPAQUE, 0);
+      record2(s, TYPE_POINTER, type_number(m, AIR_T_TEX_ARRAY_STRUCT), 1);
+   }
+   for (fn = 0; fn < AIR_N_FNS(m); fn++)
    {
       if (fn == AIR_FN_MAIN)
       {
          record(s, TYPE_FUNCTION, 2 + m->air_n_args);
          put_op(s, 0); /* not variadic */
-         put_op(s, returns_plain(m) ? m->air_outs[0].air_type : AIR_T_RESULTS(m));
+         put_op(s, m->air_stage == 5 ? (unsigned)AIR_T_VOID : returns_plain(m) ? m->air_outs[0].air_type : AIR_T_RESULTS(m));
          for (i = 0; i < m->air_n_args; i++)
-            put_op(s, m->air_args[i].air_type);
+            put_op(s, type_number(m, m->air_args[i].air_type));
       }
       else
       {
@@ -735,19 +933,20 @@ static void write_types(air_module *m)
          record(s, TYPE_FUNCTION, 1 + n);
          put_op(s, 0);
          for (i = 0; i < n; i++)
-            put_op(s, sig_type(sig[i]));
+            put_op(s, type_number(m, sig_type(sig[i])));
       }
       record2(s, TYPE_POINTER, AIR_T_FN(m, fn), 0);
    }
    exit_block(s);
 }
 
-/* The functions declared: main, then those called. Their value numbers. */
+/* The shared words, then the functions declared: main, then those called.
+ * The functions' value numbers. */
 static unsigned fn_value(const air_module *m, unsigned fn)
 {
-   unsigned i, n = 0;
+   unsigned i, n = m->air_n_shared;
    for (i = 0; i < fn; i++)
-      if (i == AIR_FN_MAIN || ((m->air_fn_used >> i) & 1u))
+      if (i == AIR_FN_MAIN || m->air_fn_used[i])
          n++;
    return n;
 }
@@ -756,9 +955,21 @@ static void write_functions(air_module *m)
 {
    air_stream *s = &m->air_s;
    unsigned fn, i;
+   for (i = 0; i < m->air_n_shared; i++)
+   {
+      /* pointer type, a constant?, its first value plus one, internal,
+       * aligned to 4, no section */
+      record(s, MODULE_GLOBALVAR, 6);
+      put_op(s, type_number(m, AIR_T_WORDS_SHARED));
+      put_op(s, 0);
+      put_op(s, fn_value(m, AIR_FN_COUNT) + (air_undef(m, AIR_T_I32) & AIR_REF_INDEX) + 1);
+      put_op(s, 3);
+      put_op(s, 3);
+      put_op(s, 0);
+   }
    for (fn = 0; fn < AIR_FN_COUNT; fn++)
    {
-      if (fn != AIR_FN_MAIN && !((m->air_fn_used >> fn) & 1u))
+      if (fn != AIR_FN_MAIN && !m->air_fn_used[fn])
          continue;
       /* type, calling convention, a declaration, linkage, attributes, then
        * the rest, all default */
@@ -930,7 +1141,8 @@ static air_md md_out(air_module *m, const air_io *o)
          break;
    }
    f[n++] = md_string(m, "air.arg_type_name");
-   f[n++] = md_string(m, o->air_kind == AIR_OUT_CLIP ? "float" : type_name(o->air_type));
+   f[n++] = md_string(m, o->air_kind == AIR_OUT_CLIP ? "float" : o->air_kind == AIR_OUT_COLOR && o->air_how ? "uint4"
+         : type_name(o->air_type));
    if (!returns_plain(m)) /* (a colour returned as it is has no name) */
    {
       f[n++] = md_string(m, "air.arg_name");
@@ -980,6 +1192,34 @@ static air_md md_arg(air_module *m, unsigned number)
          what = "color#";
          called = a->air_where;
          break;
+      case AIR_ARG_VERTEX_ID:
+         f[n++] = md_string(m, "air.vertex_id");
+         type = "uint";
+         break;
+      case AIR_ARG_THREAD:
+      {
+         static const char *const names[4] = {
+            "air.thread_position_in_grid", "air.threadgroup_position_in_grid", "air.thread_position_in_threadgroup",
+            "air.thread_index_in_threadgroup"
+         };
+         f[n++] = md_string(m, names[a->air_where]);
+         type = a->air_where == AIR_THREAD_INDEX_IN_THREADGROUP ? "uint" : "uint3";
+         break;
+      }
+      case AIR_ARG_WORDS:
+         f[n++] = md_string(m, "air.buffer");
+         f[n++] = md_string(m, "air.location_index");
+         f[n++] = md_i32(m, a->air_where);
+         f[n++] = md_i32(m, 1);
+         f[n++] = md_string(m, a->air_how == AIR_WORDS_READ_WRITE ? "air.read_write" : "air.read");
+         f[n++] = md_string(m, "air.arg_type_size");
+         f[n++] = md_i32(m, 4);
+         f[n++] = md_string(m, "air.arg_type_align_size");
+         f[n++] = md_i32(m, 4);
+         type = "uint";
+         what = "buffer#";
+         called = a->air_where;
+         break;
       case AIR_ARG_BUFFER:
          f[n++] = md_string(m, "air.buffer");
          f[n++] = md_string(m, "air.location_index");
@@ -998,8 +1238,10 @@ static air_md md_arg(air_module *m, unsigned number)
          f[n++] = md_string(m, "air.location_index");
          f[n++] = md_i32(m, a->air_where);
          f[n++] = md_i32(m, 1);
-         f[n++] = md_string(m, (a->air_how & 1) ? "air.read" : "air.sample");
-         type = (a->air_how & 1) ? "texture2d_ms<float, read>"
+         f[n++] = md_string(m, (a->air_how & 1) ? "air.read" : (a->air_how & 8) ? "air.write" : "air.sample");
+         type = (a->air_how & 4) ? ((a->air_how & 2) ? "texture2d_array<uint, sample>" : "texture2d_array<float, sample>")
+            : (a->air_how & 8) ? ((a->air_how & 2) ? "texture2d<uint, write>" : "texture2d<float, write>")
+            : (a->air_how & 1) ? "texture2d_ms<float, read>"
             : (a->air_how & 2) ? "texture2d<uint, sample>" : "texture2d<float, sample>";
          what = "texture#";
          called = a->air_where;
@@ -1071,7 +1313,7 @@ static void write_metadata(air_module *m, int dry)
    md_named(m, "air.version", &version, 1);
    md_named(m, "air.language_version", &language, 1);
    md_named(m, "air.compile_options", options, 3);
-   md_named(m, m->air_stage == 4 ? "air.fragment" : "air.vertex", &entry, 1);
+   md_named(m, m->air_stage == 5 ? "air.kernel" : m->air_stage == 4 ? "air.fragment" : "air.vertex", &entry, 1);
    if (!dry)
       exit_block(&m->air_s);
 }
@@ -1082,10 +1324,19 @@ static void write_symbols(air_module *m)
    unsigned fn;
    size_t i;
    enter_block(s, BLOCK_VALUE_SYMTAB, 4);
+   for (fn = 0; fn < m->air_n_shared; fn++)
+   {
+      char name[16];
+      numbered(name, "shared#", fn);
+      record(s, VST_ENTRY, 1 + (unsigned)strlen(name));
+      put_op(s, fn);
+      for (i = 0; name[i]; i++)
+         put_op(s, (uint8_t)name[i]);
+   }
    for (fn = 0; fn < AIR_FN_COUNT; fn++)
    {
       const char *name = air_fns[fn].air_name;
-      if (fn != AIR_FN_MAIN && !((m->air_fn_used >> fn) & 1u))
+      if (fn != AIR_FN_MAIN && !m->air_fn_used[fn])
          continue;
       record(s, VST_ENTRY, 1 + (unsigned)strlen(name));
       put_op(s, fn_value(m, fn));
@@ -1108,7 +1359,8 @@ static void write_code(air_module *m)
 
 /* a value's number, and as an instruction names it: how far back it is */
 #define NUMBER(ref) (((ref) & AIR_REF_KIND) == AIR_REF_CONST ? first_const + ((ref) & AIR_REF_INDEX) \
-      : ((ref) & AIR_REF_KIND) == AIR_REF_ARG ? first_arg + ((ref) & AIR_REF_INDEX) : first_value + (ref))
+      : ((ref) & AIR_REF_KIND) == AIR_REF_ARG ? first_arg + ((ref) & AIR_REF_INDEX) \
+      : ((ref) & AIR_REF_KIND) == AIR_REF_SHARED ? ((ref) & AIR_REF_INDEX) : first_value + (ref))
 #define BACK(ref) (here - NUMBER(ref))
 
    enter_block(s, BLOCK_FUNCTION, 4);
@@ -1177,6 +1429,31 @@ static void write_code(air_module *m)
             put_op(s, (uint64_t)BACK(w[3]) << 1); put_op(s, w[4]);
             here++;
             break;
+         case AIR_I_PHI_LIST:
+            record(s, FUNC_PHI, n);
+            put_op(s, w[0]);
+            for (i = 1; i < n; i += 2)
+            {
+               /* (the sign lowest: one ahead has it) */
+               const uint32_t from = NUMBER(w[i]);
+               put_op(s, from <= here ? (uint64_t)(here - from) << 1 : (uint64_t)(from - here) << 1 | 1);
+               put_op(s, w[i + 1]);
+            }
+            here++;
+            break;
+         case AIR_I_SWITCH:
+            /* (the cases are values' numbers themselves) */
+            record(s, FUNC_SWITCH, 1 + n);
+            put_op(s, AIR_T_I32); put_op(s, BACK(w[0])); put_op(s, w[1]);
+            for (i = 2; i < n; i += 2)
+            {
+               put_op(s, NUMBER(w[i]));
+               put_op(s, w[i + 1]);
+            }
+            break;
+         case AIR_I_UNREACHABLE:
+            record(s, FUNC_UNREACHABLE, 0);
+            break;
          case AIR_I_BR:
             record1(s, FUNC_BR, w[0]);
             break;
@@ -1195,6 +1472,11 @@ static void write_code(air_module *m)
             break;
          }
          default:
+            if (!n)
+            {
+               record(s, FUNC_RET, 0);
+               break;
+            }
             record1(s, FUNC_RET, BACK(w[0]));
             break;
       }
@@ -1334,7 +1616,7 @@ int air_finish(air_module *m, air_blob *out)
    memcpy(p, AIR_FUNCTION_NAME, sizeof(AIR_FUNCTION_NAME));
    p += sizeof(AIR_FUNCTION_NAME);
    p = put_tag(p, "TYPE", 1);
-   *p++ = m->air_stage == 4 ? 1 : 0;
+   *p++ = m->air_stage == 5 ? 2 : m->air_stage == 4 ? 1 : 0;
    hash = p = put_tag(p, "HASH", 32);
    p = put_tag(p + 32, "MDSZ", 8);               /* the bitcode's size, below */
    p = put_tag(p + 8, "OFFT", 24);
