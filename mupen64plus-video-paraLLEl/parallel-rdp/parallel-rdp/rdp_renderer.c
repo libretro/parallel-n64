@@ -145,6 +145,11 @@ bool rdp_renderer_init_renderer(rdp_renderer_t *r, const rdp_renderer_options_t 
 			device_range(r->device)))
 		return false;
 	r->caps.no_storage_16bit = options->no_storage_16bit;
+	/* The split rasterizer dispatches as many groups as tile binning counted.
+	 * Every Vulkan device can (the least this limit is there is 1); of
+	 * Metal's the oldest cannot (metal/vk_on_metal.c). */
+	if (r->device->gpu_props.limits.maxDrawIndirectCount == 0)
+		r->caps.ubershader = true;
 	if (!rdp_caps_init_features(&r->caps, &r->device->ext))
 		return false;
 

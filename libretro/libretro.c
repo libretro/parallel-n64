@@ -1469,6 +1469,11 @@ static bool parallel_initialized = false;
  * gives no Vulkan */
 static bool parallel_on_d3d12 = false;
 #endif
+#ifdef HAVE_RDP_METAL
+#include "../mupen64plus-video-paraLLEl/parallel_metal.h"
+/* and on its Metal device, where that is its driver */
+static bool parallel_on_metal = false;
+#endif
 
 /* Brings parallel-RDP up once per Vulkan context. It has to be running
  * before the guest executes a single instruction: an RDP list submitted
@@ -1499,6 +1504,27 @@ static void init_parallel_plugin(void)
          parallel_set_upscaler_interface(frontend_upscaler());
          parallel_initialized = true;
       }
+      return;
+   }
+#endif
+#ifdef HAVE_RDP_METAL
+   if (parallel_on_metal)
+   {
+      const struct retro_hw_render_interface_metal *metal = NULL;
+      if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &metal) || !metal
+            || metal->interface_type != RETRO_HW_RENDER_INTERFACE_METAL
+            || metal->interface_version < RETRO_HW_RENDER_INTERFACE_METAL_VERSION)
+      {
+         if (log_cb)
+            log_cb(RETRO_LOG_ERROR, "Failed to obtain the Metal interface.\n");
+      }
+      else if (!parallel_metal_init(metal))
+      {
+         if (log_cb)
+            log_cb(RETRO_LOG_ERROR, "parallel-RDP init failed on Metal; nothing will be rendered.\n");
+      }
+      else
+         parallel_initialized = true;
       return;
    }
 #endif
@@ -1687,6 +1713,11 @@ void deinit_gfx_plugin(void)
 #ifdef HAVE_RDP_D3D12
           if (parallel_on_d3d12)
              parallel_d3d12_deinit();
+          else
+#endif
+#ifdef HAVE_RDP_METAL
+          if (parallel_on_metal)
+             parallel_metal_deinit();
           else
 #endif
           parallel_deinit();
@@ -4426,6 +4457,17 @@ bool retro_load_game(const struct retro_game_info *game)
          {
             vkr_on_d3d12      = false;
             parallel_on_d3d12 = true;
+            vulkan_inited     = true;
+         }
+#endif
+#if defined(HAVE_RDP_METAL) && defined(HAVE_GLIDEN64)
+         /* And one whose driver is Metal. PARALLEL_N64_NO_RDP_METAL leaves
+          * it to GLideN64 as before. */
+         parallel_on_metal = false;
+         if (!vulkan_inited && !getenv("PARALLEL_N64_NO_RDP_METAL")
+               && frontend_video_context() == RETRO_HW_CONTEXT_METAL && retro_init_vkr_metal())
+         {
+            parallel_on_metal = true;
             vulkan_inited     = true;
          }
 #endif

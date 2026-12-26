@@ -780,6 +780,14 @@ ifeq ($(HAVE_PARALLEL),1)
 		CFLAGS   += -DHAVE_RDP_D3D12
 		CXXFLAGS += -DHAVE_RDP_D3D12
 	endif
+	# and on its Metal device: its SPIR-V as AIR (with the Metal renderer's
+	# library writer)
+	ifeq ($(HAVE_VKR_METAL),1)
+		SOURCES_C += $(VIDEODIR_PARALLEL)/parallel-rdp/metal/vk_on_metal.c $(VIDEODIR_PARALLEL)/parallel_metal.c \
+			$(VIDEODIR_GLIDEN64)/src/Graphics/MetalContext/spvg_air.c
+		CFLAGS   += -DHAVE_RDP_METAL
+		CXXFLAGS += -DHAVE_RDP_METAL
+	endif
 endif
 
 # rthreads and its eventcount: angrylion's worker pool, parallel-rdp's

@@ -3803,6 +3803,7 @@ static VKAPI_ATTR void VKAPI_CALL vkd12_GetPhysicalDeviceProperties(VkPhysicalDe
    props->limits.maxComputeWorkGroupInvocations = 1024;
    props->limits.maxComputeWorkGroupSize[0] = props->limits.maxComputeWorkGroupSize[1] = 1024;
    props->limits.maxComputeWorkGroupSize[2] = 64;
+   props->limits.maxDrawIndirectCount = 1;
    props->limits.maxViewports = 1;
    props->limits.maxViewportDimensions[0] = props->limits.maxViewportDimensions[1] = 16384;
    props->limits.maxFramebufferWidth = props->limits.maxFramebufferHeight = 16384;

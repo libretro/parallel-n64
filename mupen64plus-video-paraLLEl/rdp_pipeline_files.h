@@ -55,6 +55,8 @@ RETRO_BEGIN_DECLS
 /* on a D3D12 frontend: its pipeline cache is not one a Vulkan driver
  * takes, nor the other way, and each keeps its own */
 #define RDP_PIPELINE_FILE_D3D12 "parallel_rdp_d3d12.cache"
+/* and on a Metal one */
+#define RDP_PIPELINE_FILE_METAL "parallel_rdp_metal.cache"
 #define RDP_PIPELINE_MAGIC 0x43445250u /* "PRDC" */
 #define RDP_PIPELINE_VERSION 1u
 #define RDP_PIPELINE_HEAD 24
