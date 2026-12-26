@@ -27,6 +27,16 @@
  *   colour targets 1 and 2 and as textures, and a depth buffer beside
  *   them (depth_plan).
  *
+ * A device of shader model 2 (one whose vertex or pixel shaders are below
+ * 3.0: the two are of one model) has all of this with shaders of that
+ * model (dx9_shaders.c), which are short: a combiner has one for each
+ * state it is drawn in, the integers among its values, with what fits of
+ * it (state_ps). What else such a device may lack has another way: vertex
+ * buffers set at an offset (offset_first), four bytes as a vertex reads
+ * them (r->bytes_bgra), a depth buffer a shader reads (r->fmt_depth), and
+ * a texture's level copied to another (r->stretches). It has no N64 depth
+ * compare.
+ *
  * The device is taken (lock_context) from the first call of a frame until
  * the frame is handed over (vkr_present), and every state and binding is
  * set again when the frontend had it in between. The frame is one texture
@@ -54,7 +64,10 @@
 #include "vk_renderer.h"
 #include "vkr_backend.h"
 #include "dx_shader.h"
+#include "dx9_shaders.h"
 #include "dx_quads.h"
+
+extern retro_log_printf_t log_cb;
 
 /* ---- capacity: fixed at creation ---- */
 #define D9_MAX_IMAGES     8192
@@ -87,8 +100,19 @@
 #define D9_REGS           (D9_C_POSITION + 1u)
 #define D9_MAX_REGS       96     /* D9_REGS, checked at creation */
 
+/* shader model 2: one more for the vertex shader, where the target's
+ * pixels are; the shaders for a state, and what is worked out for one */
+#define D9_C_SCREEN       D9_REGS
+#define D9_MAX_STATES     2048
+#define D9_MAX_ASKED      64
+#define D9_MAX_SENDS      (D9_MAX_STATES + 512)
+#define D9_STATE_OPS      16
+
 #define D9_FOURCC_INTZ ((D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z'))
 #define D9_FOURCC_NULL ((D3DFORMAT)MAKEFOURCC('N', 'U', 'L', 'L'))
+/* ATI's before INTZ: a depth buffer read as a texture */
+#define D9_FOURCC_DF24 ((D3DFORMAT)MAKEFOURCC('D', 'F', '2', '4'))
+#define D9_FOURCC_DF16 ((D3DFORMAT)MAKEFOURCC('D', 'F', '1', '6'))
 
 /* AMD's, and Intel's and others' since: this value as the point size has
  * the depth buffer bound resolved into the texture of sampler 0 */
@@ -163,6 +187,19 @@ typedef struct d9_uses
    uint8_t  writes_depth;
 } d9_uses;
 
+/* a pixel shader's constants of shader model 2: which of the renderer's
+ * registers each of its own has, or which result of what is worked out of
+ * them for it (sm3_info.constant) */
+typedef struct d9_send
+{
+   struct d9_send *next;       /* while it is nobody's */
+   sm3_host_op    *op;
+   unsigned        ops, room;
+   unsigned        count;
+   uint16_t        from[32];
+   uint8_t         linear;     /* the tiles whose samplers filter for it */
+} d9_send;
+
 typedef struct d9_vs
 {
    IDirect3DVertexShader9 *of[SM3_DEPTH_COUNT];
@@ -174,9 +211,22 @@ typedef struct d9_ps
 {
    IDirect3DPixelShader9 *ps;
    d9_uses uses;
+   d9_send *send;              /* NULL: shader model 3 */
 } d9_ps;
 
-enum { D9_PS_EMPTY = 0, D9_PS_READY, D9_PS_FAILED, D9_PS_ANY };
+enum { D9_PS_EMPTY = 0, D9_PS_READY, D9_PS_FAILED, D9_PS_ANY, D9_PS_STATES };
+
+/* a program's pixel shader for some of its values: what they are, as they
+ * lie among them */
+typedef struct d9_state
+{
+   vkr_program     *of;
+   struct d9_state *next;
+   d9_ps            own;
+   unsigned         asked;
+   uint16_t         at[D9_MAX_ASKED];
+   uint32_t         value[D9_MAX_ASKED];
+} d9_state;
 
 /* what a draw does with the N64's depth images (depth_plan) */
 typedef struct d9_depth
@@ -207,7 +257,7 @@ struct vkr_program
    int  is_special;
    int  is_client;
    int  status;               /* D9_PS_*; ANY: drawn by a variant for its ops */
-   d9_vs *client_vs;
+   d9_vs *client_vs;         /* a combiner's: its triangles' */
    int  owns_vs;
    IDirect3DVertexDeclaration9 *client_decl;
    vkr_client_layout layout;
@@ -220,6 +270,11 @@ struct vkr_program
    size_t   last_bytes;
    uint32_t version;          /* of its values: another each time they change */
    int      in_pool;
+   /* shader model 2 */
+   d9_state *states, *state;  /* its shaders, and the one for its values of */
+   uint32_t  state_version;   /* this version */
+   const uint8_t *unit, *known; /* the client's (vkr_client_desc) */
+   unsigned  described, unit_in;
 };
 
 /* a shader of a program that draws any combiner, for one of them */
@@ -271,7 +326,30 @@ struct vkr_renderer
    vkr_shader_config cfg;
    vkr_caps caps;
    D3DFORMAT fmt_uint;
+   D3DFORMAT fmt_depth;       /* 0: a depth buffer is no texture */
+   int       float_targets;
    unsigned max_slots;
+
+   /* shader model 2 */
+   int      two;
+   int      offset_first;     /* vertices start at a whole one: no offset in bytes */
+   size_t   whole;            /* a multiple of every vertex's size there is */
+   int      stretches;        /* from a texture's level too */
+   int      bytes_bgra;       /* four bytes as D3DCOLOR alone */
+   int      odd_plain;        /* textures not of powers of two: no levels, and not repeated */
+   dx9_two  tiers;
+   sm3_two  two_vs;
+   uint8_t  unit[256], known[256];
+   float    known_value[D9_MAX_REGS][4];
+   d9_state *states;
+   unsigned  n_states, next_state;
+   d9_send  *sends, *send_free;
+   sm3_host_op *send_ops;
+   float    screen[4];
+   int      screen_known;
+   IDirect3DTexture9 *level;  /* what a shader finds the level of detail by (vkr_level) */
+   int      level_set;
+   float    host_out[SM3_HOST_OPS][4];
 
    /* shaders */
    void *scratch;
@@ -279,6 +357,7 @@ struct vkr_renderer
    sm3_options opts;
    dx_blob blob;
    d9_vs vs[VKR_VS_COUNT];
+   d9_vs lit_vs;              /* shader model 2: the triangle's, that lights */
    d9_vs quad_vs;
    d9_ps special_ps[VKR_FS_COUNT];
    d9_ps quad_ps[DXQ_COUNT];
@@ -358,6 +437,7 @@ struct vkr_renderer
    IDirect3DPixelShader9 *set_ps;
    IDirect3DVertexDeclaration9 *set_decl;
    UINT     set_vb_offset, set_vb_stride;
+   UINT     first_vertex;    /* the draw's, where the buffer is not set at it */
    int      set_ib;
    float    consts[2][D9_MAX_REGS][4];     /* vertex, pixel */
    uint8_t  const_known[2][D9_MAX_REGS];
@@ -391,7 +471,7 @@ static D3DFORMAT d3d_format(const vkr_renderer *r, int fmt)
       case VKR_FMT_R32F:     return D3DFMT_R32F;
       case VKR_FMT_R32UI:
       case VKR_FMT_R16UI:    return r->fmt_uint;
-      case VKR_FMT_DEPTH:    return D9_FOURCC_INTZ;
+      case VKR_FMT_DEPTH:    return r->fmt_depth;
       /* RGBA8, RGB8, BGRA8, and R8, which is drawn into */
       default: break;
    }
@@ -484,6 +564,12 @@ static void store_texels(const vkr_renderer *r, int fmt, const uint8_t *src, uin
             uint16_t s;
             memcpy(&s, src + i * from, 2);
             v = s;
+            if (r->fmt_uint == D3DFMT_R32F)
+            {
+               /* (as the part of one the others are read as) */
+               const float part = (float)s / 65535.f;
+               memcpy(&v, &part, 4);
+            }
             memcpy(dst + i * to, &v, to);
          }
          return;
@@ -545,6 +631,7 @@ static void forget_bindings(vkr_renderer *r)
    memset(r->rs_known, 0, sizeof(r->rs_known));
    memset(r->ss_known, 0, sizeof(r->ss_known));
    memset(r->const_known, 0, sizeof(r->const_known));
+   r->screen_known = r->level_set = 0;
    r->set_vs = NULL;
    r->set_ps = NULL;
    r->set_decl = NULL;
@@ -664,13 +751,22 @@ static void ring_moved(size_t *offset, size_t from)
       *offset -= from;
 }
 
+/* what a vertex of @stride starts at a multiple of */
+static size_t vertex_align(const vkr_renderer *r, size_t stride)
+{
+   return r->offset_first ? stride : sizeof(float);
+}
+
 /* @bytes in the ring, at a multiple of @align; NULL if they cannot fit */
 static uint8_t *ring_reserve(vkr_renderer *r, d9_ring *g, size_t bytes, size_t align, size_t *offset)
 {
-   size_t at, kept = 0;
+   size_t at, kept = 0, base = 0;
    frame_begin(r);
    if (bytes > g->bytes / 2)
       return NULL;
+   if (r->offset_first && g->vb && g->pending != D9_NONE_PENDING)
+      /* (what comes along to the start stays at a multiple) */
+      base = g->pending % r->whole;
    at = (g->at + align - 1) / align * align;
    if (at + bytes > g->bytes)
    {
@@ -702,22 +798,25 @@ static uint8_t *ring_reserve(vkr_renderer *r, d9_ring *g, size_t bytes, size_t a
       {
          if (kept)
          {
-            memcpy(g->read ? g->read : g->map, r->keep, kept);
+            memcpy((g->read ? g->read : g->map) + base, r->keep, kept);
             if (g->vb)
             {
-               ring_moved(&r->vb_offset, g->pending);
-               ring_moved(&r->open_at, g->pending);
-               ring_moved(&r->open_end, g->pending);
+               ring_moved(&r->vb_offset, g->pending - base);
+               ring_moved(&r->open_at, g->pending - base);
+               ring_moved(&r->open_end, g->pending - base);
             }
             else
-               ring_moved(&r->ib_offset, g->pending);
-            g->pending = 0;
+               ring_moved(&r->ib_offset, g->pending - base);
+            g->pending = base;
          }
          else
+         {
             g->pending = D9_NONE_PENDING;
-         g->at = kept;
+            base = 0;
+         }
+         g->at = base + kept;
          g->sent = 0;
-         at = (kept + align - 1) / align * align;
+         at = (base + kept + align - 1) / align * align;
       }
       g->discard = 0;
    }
@@ -1011,11 +1110,13 @@ static void image_clear(vkr_renderer *r, d9_image *i, int written)
    i->untested = 1;
 }
 
+static int odd_size(unsigned w, unsigned h) { return (w & (w - 1u)) || (h & (h - 1u)); }
+
 static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, unsigned w, unsigned h,
       unsigned levels, int written)
 {
    const int depth  = fmt == VKR_FMT_DEPTH;
-   const int target = !depth && levels == 1 && color_attachable(fmt);
+   const int target = !depth && levels == 1 && color_attachable(fmt) && (fmt != VKR_FMT_R32F || r->float_targets);
    IDirect3DSurface9 **level = samples > 1 ? &i->resolved : &i->surf;
 
    frame_begin(r);
@@ -1023,7 +1124,7 @@ static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, u
    i->surf = i->tested = i->resolved = NULL;
    i->samples = (uint8_t)samples;
    i->unresolved = i->nv_known = 0;
-   if (samples > 1 && FAILED(depth
+   if ((samples > 1 || (depth && !r->fmt_depth)) && FAILED(depth
             ? IDirect3DDevice9_CreateDepthStencilSurface(r->dev, w, h, D3DFMT_D24X8, sample_type(samples), 0, FALSE,
                &i->surf, NULL)
             : IDirect3DDevice9_CreateRenderTarget(r->dev, w, h, d3d_format(r, fmt), sample_type(samples), 0, FALSE,
@@ -1032,7 +1133,8 @@ static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, u
       i->surf = NULL;
       return 0;
    }
-   if (!(depth && samples > 1) && FAILED(IDirect3DDevice9_CreateTexture(r->dev, w, h, levels,
+   if (!(depth && (samples > 1 || !r->fmt_depth)) && FAILED(IDirect3DDevice9_CreateTexture(r->dev, w, h,
+               r->odd_plain && odd_size(w, h) ? 1 : levels,
                depth ? D3DUSAGE_DEPTHSTENCIL : target ? D3DUSAGE_RENDERTARGET : 0,
                d3d_format(r, fmt), D3DPOOL_DEFAULT, &i->tex, NULL)))
    {
@@ -1452,6 +1554,20 @@ static void set_position(vkr_renderer *r, float sx, float ox, float sy, float oy
    c[3] = sx;
 }
 
+/* And where a pixel of that viewport is, which shader model 2's vertices
+ * say: by clip space's x and y, and w */
+static void set_screen(vkr_renderer *r, float x, float y, float w, float h)
+{
+   float to[4];
+   to[0] = 0.5f * w;
+   to[1] = -0.5f * h;
+   to[2] = x + 0.5f * w + 0.5f;
+   to[3] = y + 0.5f * h + 0.5f;
+   if (memcmp(r->screen, to, sizeof(to)))
+      r->screen_known = 0;
+   memcpy(r->screen, to, sizeof(to));
+}
+
 /* GL's viewport and scissor, bottom-up, as top-down rectangles of the
  * target: offscreen targets keep GL's rows, the window is flipped. Pixels
  * are drawn inside both. */
@@ -1513,6 +1629,8 @@ static void flush_viewport(vkr_renderer *r)
    IDirect3DDevice9_SetViewport(r->dev, &v);
    IDirect3DDevice9_SetScissorRect(r->dev, &s);
    r->area = s;
+   if (r->two)
+      set_screen(r, (float)v.X, (float)v.Y, (float)v.Width, (float)v.Height);
 }
 
 /* ---- state ---- */
@@ -1593,10 +1711,268 @@ static int translate(vkr_renderer *r, const uint32_t *words, unsigned count, d9_
    return 1;
 }
 
+/* GLideN64's shade colour is interpolated across the screen */
+#define D9_SHADE_LINEAR 1u
+
+/* ---- shader model 2 ---- */
+
+static d9_send *send_take(vkr_renderer *r, unsigned ops)
+{
+   d9_send *s = r->send_free;
+   if (s)
+      r->send_free = s->next;
+   else if (!(s = (d9_send*)calloc(1, sizeof(*s))))
+      return NULL;
+   s->next = NULL;
+   if (ops > s->room)
+   {
+      /* (few are of more than there is room for beforehand) */
+      sm3_host_op *more = (sm3_host_op*)malloc(ops * sizeof(sm3_host_op));
+      if (!more)
+      {
+         s->next = r->send_free;
+         r->send_free = s;
+         return NULL;
+      }
+      if (s->room > D9_STATE_OPS)
+         free(s->op);
+      s->op   = more;
+      s->room = ops;
+   }
+   return s;
+}
+
+static void ps_release(vkr_renderer *r, d9_ps *p)
+{
+   RELEASE(p->ps);
+   if (p->send)
+   {
+      p->send->next = r->send_free;
+      r->send_free  = p->send;
+   }
+   p->send = NULL;
+}
+
+/* what @write writes, as much of it as the device takes */
+static int make_two(vkr_renderer *r, d9_ps *p, dx9_writer write, void *ctx, unsigned linear, unsigned unit_in,
+      const uint8_t *unit, const uint8_t *known, sm3_info *info)
+{
+   const sm3_host *host;
+   unsigned less, k;
+   int      x;
+   p->ps   = NULL;
+   p->send = NULL;
+   r->opts.linear        = (uint16_t)linear;
+   r->tiers.plain.unit   = r->tiers.more.unit  = unit;
+   r->tiers.plain.known  = r->tiers.more.known = known;
+   r->tiers.plain.value  = r->tiers.more.value = (const float (*)[4])r->known_value;
+   r->tiers.plain.unit_in = r->tiers.more.unit_in = (uint16_t)unit_in;
+   if (dx9_fit(r->scratch, &r->spv, &r->opts, &r->tiers, write, ctx, &r->blob, info, &less, &x))
+      return 0;
+   host = sm3_host_of(r->scratch);
+   if (FAILED(IDirect3DDevice9_CreatePixelShader(r->dev, (const DWORD*)r->blob.data, &p->ps)))
+   {
+      p->ps = NULL;
+      return 0;
+   }
+   if (!(p->send = send_take(r, host->count)))
+   {
+      RELEASE(p->ps);
+      return 0;
+   }
+   memcpy(p->send->op, host->op, host->count * sizeof(sm3_host_op));
+   p->send->ops    = host->count;
+   p->send->count  = info->constants;
+   p->send->linear = (uint8_t)r->spv.linear;
+   memcpy(p->send->from, info->constant, sizeof(p->send->from));
+   for (k = 0; k < D9_REGS; k++)
+   {
+      p->uses.reads[k] = info->reads[k];
+      p->uses.ints[k]  = info->ints[k];
+   }
+   p->uses.samplers     = info->samplers;
+   p->uses.sizes        = info->sizes;
+   p->uses.writes_depth = info->writes_depth;
+   return 1;
+}
+
+/* The writer of one whose words are there already. (They are the short
+ * way of it only where whoever wrote them was told.) */
+typedef struct d9_words { const uint32_t *w; unsigned count; } d9_words;
+static const uint32_t *words_written(void *ctx, spv_module *m, unsigned *count)
+{
+   const d9_words *w = (const d9_words*)ctx;
+   (void)m;
+   *count = w->count;
+   return w->w;
+}
+
+static const uint32_t *combiner_written(void *ctx, spv_module *m, unsigned *count)
+{
+   const vkr_program *p = (const vkr_program*)ctx;
+   return vkr_write_combiner(m, &p->r->cfg, &p->desc, 0, count);
+}
+
+typedef struct d9_client_words { vkr_client_writer write; const int *key; } d9_client_words;
+static const uint32_t *client_written(void *ctx, spv_module *m, unsigned *count)
+{
+   const d9_client_words *c = (const d9_client_words*)ctx;
+   return c->write(m, c->key, count);
+}
+
+/* A shader for the values @p has: of the switches among them, for what
+ * they are */
+static d9_state *make_state(vkr_renderer *r, vkr_program *p)
+{
+   d9_state *s;
+   sm3_info  info;
+   uint8_t   unit[D9_MAX_REGS], known[D9_MAX_REGS];
+   uint32_t  words[(D9_MAX_REGS - D9_C_VALUES) * 4];
+   unsigned  i, k;
+   int       made;
+
+   if (r->n_states < D9_MAX_STATES)
+      s = &r->states[r->n_states++];
+   else
+   {
+      /* the oldest's place */
+      s = &r->states[r->next_state++ % D9_MAX_STATES];
+      if (s->of)
+      {
+         d9_state **at = &s->of->states;
+         while (*at && *at != s)
+            at = &(*at)->next;
+         if (*at)
+            *at = s->next;
+         if (s->of->state == s)
+            s->of->state = NULL;
+      }
+      if (r->set_ps == s->own.ps)
+         r->set_ps = NULL;
+      r->want_uses[1] = NULL;
+      ps_release(r, &s->own);
+   }
+   memset(s, 0, sizeof(*s));
+   s->of     = p;
+   s->next   = p->states;
+   p->states = s;
+
+   memset(words, 0, sizeof(words));
+   memcpy(words, &p->last, p->last_bytes);
+   memset(unit, 0, sizeof(unit));
+   memset(known, 0, sizeof(known));
+   if (p->is_client)
+      for (i = 0; i < p->described; i++)
+      {
+         unit[D9_C_VALUES + i]  = p->unit ? p->unit[i] : 0;
+         known[D9_C_VALUES + i] = p->known ? p->known[i] : 0;
+      }
+   else
+      dx9_combiner_registers(unit, known, D9_C_VALUES);
+   for (i = D9_C_VALUES; i < D9_C_TEXTURE; i++)
+      for (k = 0; k < 4; k++)
+      {
+         const uint32_t w = words[4 * (i - D9_C_VALUES) + k];
+         if (p->is_client)
+            memcpy(&r->known_value[i][k], &w, 4);
+         else
+            r->known_value[i][k] = (float)(int32_t)w;
+      }
+   memcpy(r->unit, unit, sizeof(unit));
+   memcpy(r->known, known, sizeof(known));
+   frame_begin(r);
+   if (p->is_client)
+   {
+      d9_client_words c;
+      c.write = p->write_fs;
+      c.key   = p->client_key;
+      made = make_two(r, &s->own, client_written, &c, p->client_vs->linear, p->unit_in, r->unit, r->known, &info);
+   }
+   else
+      made = make_two(r, &s->own, combiner_written, p, D9_SHADE_LINEAR, D9_SHADE_LINEAR, r->unit, r->known, &info);
+   if (!made)
+   {
+      /* (for these values then, and not asked for again) */
+      for (i = 0; i < D9_MAX_REGS; i++)
+         info.asked[i] = known[i];
+   }
+   for (i = D9_C_VALUES; i < D9_C_TEXTURE; i++)
+      for (k = 0; k < 4; k++)
+         if (((info.asked[i] >> k) & 1) && s->asked < D9_MAX_ASKED)
+         {
+            s->at[s->asked]      = (uint16_t)(4 * (i - D9_C_VALUES) + k);
+            s->value[s->asked++] = words[4 * (i - D9_C_VALUES) + k];
+         }
+   return s;
+}
+
+/* The shader for the values the program was last given: known by the
+ * switches each of its shaders was written for */
+static const d9_ps *state_ps(vkr_renderer *r, vkr_program *p)
+{
+   d9_state *s = p->state;
+   if (!s || p->state_version != p->version)
+   {
+      const uint8_t *values = (const uint8_t*)&p->last;
+      for (s = p->states; s; s = s->next)
+      {
+         unsigned i;
+         for (i = 0; i < s->asked && !memcmp(values + 4 * s->at[i], &s->value[i], 4); i++)
+            ;
+         if (i == s->asked)
+            break;
+      }
+      if (!s)
+         s = make_state(r, p);
+      p->state         = s;
+      p->state_version = p->version;
+   }
+   return s->own.ps ? &s->own : NULL;
+}
+
+/* the pixel shader's constants, side by side, that are not what it wants */
+static void send_constants(vkr_renderer *r, const d9_send *s)
+{
+   float   (*have)[4] = r->consts[1];
+   uint8_t  *known    = r->const_known[1];
+   unsigned  i, first = 0, n = 0;
+   if (s->ops)
+      sm3_host_run(s->op, s->ops, (const float (*)[4])r->want, r->host_out);
+   for (i = 0; i <= s->count; i++)
+   {
+      const float *want = i == s->count || s->from[i] == 0xffff ? NULL
+         : s->from[i] >= SM3_HOST ? r->host_out[s->from[i] - SM3_HOST] : r->want[s->from[i]];
+      if (want && !(known[i] && !memcmp(have[i], want, 16)))
+      {
+         if (!n++)
+            first = i;
+         memcpy(have[i], want, 16);
+         known[i] = 1;
+         continue;
+      }
+      if (n)
+         IDirect3DDevice9_SetPixelShaderConstantF(r->dev, first, have[first], n);
+      n = 0;
+   }
+   if (!r->screen_known)
+      IDirect3DDevice9_SetVertexShaderConstantF(r->dev, D9_C_SCREEN, r->screen, 1);
+   r->screen_known = 1;
+}
+
+/* ---- both ---- */
+
 static int make_ps(vkr_renderer *r, d9_ps *p, const uint32_t *words, unsigned count, unsigned linear)
 {
    sm3_info info;
    p->ps = NULL;
+   p->send = NULL;
+   if (r->two)
+   {
+      d9_words w;
+      w.w     = words;
+      w.count = count;
+      return words && make_two(r, p, words_written, &w, linear, 0, NULL, NULL, &info);
+   }
    r->opts.linear = (uint16_t)linear;
    if (!translate(r, words, count, &p->uses, &info) || info.slots > r->max_slots
          || FAILED(IDirect3DDevice9_CreatePixelShader(r->dev, (const DWORD*)r->blob.data, &p->ps)))
@@ -1611,12 +1987,15 @@ static void release_vs(d9_vs *v)
       RELEASE(v->of[k]);
 }
 
-static int make_vs(vkr_renderer *r, d9_vs *v, const uint32_t *words, unsigned count, unsigned linear)
+static int make_vs(vkr_renderer *r, d9_vs *v, const uint32_t *words, unsigned count, unsigned linear, unsigned bgra)
 {
    sm3_info info;
    unsigned k;
    memset(v, 0, sizeof(*v));
    r->opts.linear = (uint16_t)linear;
+   r->two_vs.bgra = (uint16_t)(r->bytes_bgra ? bgra : 0);
+   r->opts.two    = r->two ? &r->two_vs : NULL;
+   r->opts.c_free = (uint16_t)(D9_REGS + r->two);
    for (k = 0; k < SM3_DEPTH_COUNT; k++)
    {
       r->opts.depth = (uint8_t)k;
@@ -1628,6 +2007,7 @@ static int make_vs(vkr_renderer *r, d9_vs *v, const uint32_t *words, unsigned co
          return 0;
       }
    }
+   r->opts.two = NULL;
    v->linear = info.linear;
    return 1;
 }
@@ -1668,10 +2048,29 @@ static int attr_type(uint32_t vk_format)
    return -1;
 }
 
-/* GLideN64's shade colour is interpolated across the screen */
-#define D9_SHADE_LINEAR 1u
-
 static unsigned vs_linear(int kind) { return kind == VKR_VS_TRIANGLE || kind == VKR_VS_RECT ? D9_SHADE_LINEAR : 0; }
+
+/* vkr_level's texture: each level its own number */
+static int create_level(vkr_renderer *r)
+{
+   d9_image i;
+   unsigned k;
+   uint8_t *texels = (uint8_t*)malloc(VKR_LEVEL_SIZE * VKR_LEVEL_SIZE * 4);
+   memset(&i, 0, sizeof(i));
+   i.fmt = VKR_FMT_BGRA8;
+   if (texels && SUCCEEDED(IDirect3DDevice9_CreateTexture(r->dev, VKR_LEVEL_SIZE, VKR_LEVEL_SIZE, VKR_LEVEL_COUNT, 0,
+               D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &r->level, NULL)))
+   {
+      i.tex = r->level;
+      for (k = 0; k < VKR_LEVEL_COUNT; k++)
+      {
+         memset(texels, (int)(k * VKR_LEVEL_STEP), VKR_LEVEL_SIZE * VKR_LEVEL_SIZE * 4);
+         upload(r, &i, k, 0, 0, VKR_LEVEL_SIZE >> k, VKR_LEVEL_SIZE >> k, texels);
+      }
+   }
+   free(texels);
+   return r->level != NULL;
+}
 
 static int create_shaders(vkr_renderer *r)
 {
@@ -1681,20 +2080,30 @@ static int create_shaders(vkr_renderer *r)
    unsigned count = 0;
    int k;
 
+   if (r->two)
+   {
+      vkr_shader_config lit = r->cfg;
+      lit.vertex_lights = 1;
+      w = vkr_write_vertex(m, &lit, VKR_VS_TRIANGLE, &count);
+      if (!make_vs(r, &r->lit_vs, w, count, vs_linear(VKR_VS_TRIANGLE), 1u << 3))
+         return 0;
+   }
    for (k = 0; k < VKR_VS_COUNT; k++)
    {
       w = vkr_write_vertex(m, &r->cfg, k, &count);
-      if (!make_vs(r, &r->vs[k], w, count, vs_linear(k)))
+      if (!make_vs(r, &r->vs[k], w, count, vs_linear(k), k == VKR_VS_TRIANGLE ? 1u << 3 : 0))
          return 0;
    }
    for (k = 0; k < VKR_FS_COUNT; k++)
    {
+      m->terse = r->two;
       w = vkr_write_special(m, &r->cfg, k, &count);
       if (!make_ps(r, &r->special_ps[k], w, count, 0))
          return 0;
    }
+   m->terse = 0;
    w = dxq_write(m, DXQ_VS, 1, &count);
-   if (!make_vs(r, &r->quad_vs, w, count, 0))
+   if (!make_vs(r, &r->quad_vs, w, count, 0, 0))
       return 0;
    for (k = DXQ_FS_COPY; k < DXQ_COUNT; k++)
    {
@@ -1709,7 +2118,7 @@ static int create_shaders(vkr_renderer *r)
    element(&e[1], 1, D3DDECLTYPE_FLOAT4, offsetof(vkr_tri_vertex, r));
    element(&e[2], 2, D3DDECLTYPE_FLOAT2, offsetof(vkr_tri_vertex, s));
    /* (signed bytes elsewhere: the shader asks whether each is zero) */
-   element(&e[3], 3, D3DDECLTYPE_UBYTE4N, offsetof(vkr_tri_vertex, modify));
+   element(&e[3], 3, r->bytes_bgra ? D3DDECLTYPE_D3DCOLOR : D3DDECLTYPE_UBYTE4N, offsetof(vkr_tri_vertex, modify));
    element(&e[4], 4, D3DDECLTYPE_FLOAT1, offsetof(vkr_tri_vertex, num_lights));
    if (!(r->decl_tri = make_decl(r, e, 5)))
       return 0;
@@ -1726,7 +2135,13 @@ static void make_combiner(vkr_renderer *r, vkr_program *p)
 {
    vkr_shader_config cfg = r->cfg;
    unsigned count = 0;
-   const uint32_t *w = vkr_write_combiner(&r->spv, &cfg, &p->desc, 0, &count);
+   const uint32_t *w;
+   if (r->two)
+   {
+      p->status = D9_PS_STATES;
+      return;
+   }
+   w = vkr_write_combiner(&r->spv, &cfg, &p->desc, 0, &count);
    frame_begin(r);
    if (!make_ps(r, &p->own, w, count, D9_SHADE_LINEAR))
    {
@@ -1740,7 +2155,15 @@ static void make_combiner(vkr_renderer *r, vkr_program *p)
 static void make_client(vkr_renderer *r, vkr_program *p)
 {
    unsigned count = 0;
-   const uint32_t *w = p->write_fs(&r->spv, p->client_key, &count);
+   const uint32_t *w;
+   if (r->two)
+   {
+      p->status = D9_PS_STATES;
+      if (!p->known)
+         state_ps(r, p);
+      return;
+   }
+   w = p->write_fs(&r->spv, p->client_key, &count);
    frame_begin(r);
    make_ps(r, &p->own, w, count, p->client_vs->linear);
    p->status = p->own.ps ? D9_PS_READY : D9_PS_FAILED;
@@ -1771,13 +2194,27 @@ static const d9_ps *variant(vkr_renderer *r, const vkr_program *p)
       if (r->set_ps == v->own.ps)
          r->set_ps = NULL;
       r->want_uses[1] = NULL;
-      release(v->own.ps);
+      ps_release(r, &v->own);
    }
    memset(v, 0, sizeof(*v));
    v->of = p;
    memcpy(v->key, key, sizeof(v->key));
-   w = p->write_fs(&r->spv, key, &count);
-   make_ps(r, &v->own, w, count, p->client_vs->linear);
+   if (r->two)
+   {
+      d9_client_words c;
+      sm3_info info;
+      c.write = p->write_fs;
+      c.key   = key;
+      memset(r->unit, 0, sizeof(r->unit));
+      for (i = 0; i < p->described && p->unit; i++)
+         r->unit[D9_C_VALUES + i] = p->unit[i];
+      make_two(r, &v->own, client_written, &c, p->client_vs->linear, p->unit_in, r->unit, NULL, &info);
+   }
+   else
+   {
+      w = p->write_fs(&r->spv, key, &count);
+      make_ps(r, &v->own, w, count, p->client_vs->linear);
+   }
    return v->own.ps ? &v->own : NULL;
 }
 
@@ -1787,6 +2224,8 @@ static const d9_ps *program_ps(vkr_renderer *r, vkr_program *p)
       make_client(r, p);
    if (p->status == D9_PS_ANY)
       return variant(r, p);
+   if (p->status == D9_PS_STATES)
+      return state_ps(r, p);
    return p->status == D9_PS_READY ? &p->own : NULL;
 }
 
@@ -1973,6 +2412,12 @@ static void set_shaders(vkr_renderer *r, IDirect3DVertexShader9 *vs, IDirect3DPi
 
 static void set_vertices(vkr_renderer *r, UINT stride, size_t offset, int indexed)
 {
+   if (r->offset_first)
+   {
+      /* (every vertex in the ring is at a multiple of its size) */
+      r->first_vertex = (UINT)(offset / stride);
+      offset = 0;
+   }
    unmap_ring(&r->vring);
    unmap_ring(&r->iring);
    r->vring.pending = r->iring.pending = D9_NONE_PENDING;
@@ -2089,6 +2534,52 @@ static void depth_state(vkr_renderer *r, int write)
    set_rs(r, D3DRS_COLORWRITEENABLE2, mask);
 }
 
+/* What shader model 2's tiles are sampled as beside what they are given:
+ * linear where there was no room for the filter in the shader, and not
+ * repeated where the device cannot (what the N64 repeats is of a power of
+ * two) */
+static void two_samplers(vkr_renderer *r, const vkr_program *p, const d9_ps *ps)
+{
+   /* (a tile's levels are filtered whatever the state says) */
+   const unsigned levels = ps->uses.samplers >> D9_UNITS;
+   const unsigned linear = p->is_client || p->last.textureFilterMode || levels ? ps->send->linear : 0;
+   unsigned k;
+   if (levels && !r->level_set)
+   {
+      for (k = D9_UNITS; k < D9_UNITS + 2; k++)
+      {
+         IDirect3DDevice9_SetTexture(r->dev, k, (IDirect3DBaseTexture9*)r->level);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_MIPFILTER, k == D9_UNITS ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_SRGBTEXTURE, FALSE);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_MIPMAPLODBIAS, 0);
+         IDirect3DDevice9_SetSamplerState(r->dev, k, D3DSAMP_MAXMIPLEVEL, 0);
+      }
+      r->level_set = 1;
+   }
+   if (!linear && !r->odd_plain)
+      return;
+   for (k = 0; k < 2; k++)
+   {
+      const unsigned h = r->bound[VKR_BIND_TEX0 + k];
+      if (!((ps->uses.samplers >> k) & 1))
+         continue;
+      if ((linear >> k) & 1)
+      {
+         set_ss(r, k, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+         set_ss(r, k, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+      }
+      if (r->odd_plain && h && odd_size(r->images[h].w, r->images[h].h))
+      {
+         set_ss(r, k, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+         set_ss(r, k, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+      }
+   }
+}
+
 static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
 {
    vkr_program *p = r->current;
@@ -2119,7 +2610,7 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
    }
    else
    {
-      vs = &r->vs[rect ? VKR_VS_RECT : VKR_VS_TRIANGLE];
+      vs = rect ? &r->vs[VKR_VS_RECT] : p->client_vs;
       ps = program_ps(r, p);
       decl = rect ? r->decl_rect : r->decl_tri;
       stride = rect ? sizeof(vkr_rect_vertex) : sizeof(vkr_tri_vertex);
@@ -2145,6 +2636,8 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
       depth_state(r, r->depth.update && !r->depth.again);
    set_shaders(r, vs->of[depth_mode(r, ps)], ps->ps, decl);
    set_units(r, p, &vs->uses, &ps->uses);
+   if (ps->send)
+      two_samplers(r, p, ps);
    /* (after a shader that reads it had it resolved) */
    if (r->draw_fbo && r->fbos[r->draw_fbo].color && r->images[r->fbos[r->draw_fbo].color].samples > 1)
       r->images[r->fbos[r->draw_fbo].color].unresolved = 1;
@@ -2181,19 +2674,24 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
       r->want_uses[1] = &ps->uses;
    }
    set_constants(r, 0, &vs->uses);
-   set_constants(r, 1, &ps->uses);
+   if (ps->send)
+      send_constants(r, ps->send);
+   else
+      set_constants(r, 1, &ps->uses);
    set_vertices(r, stride, r->vb_offset, indexed);
    return 1;
 }
 
 vkr_tri_vertex *vkr_tri_reserve(vkr_renderer *r, unsigned count)
 {
-   return (vkr_tri_vertex*)ring_reserve(r, &r->vring, count * sizeof(vkr_tri_vertex), sizeof(float), &r->vb_offset);
+   return (vkr_tri_vertex*)ring_reserve(r, &r->vring, count * sizeof(vkr_tri_vertex), vertex_align(r, sizeof(vkr_tri_vertex)),
+         &r->vb_offset);
 }
 
 vkr_rect_vertex *vkr_rect_reserve(vkr_renderer *r, unsigned count)
 {
-   return (vkr_rect_vertex*)ring_reserve(r, &r->vring, count * sizeof(vkr_rect_vertex), sizeof(float), &r->vb_offset);
+   return (vkr_rect_vertex*)ring_reserve(r, &r->vring, count * sizeof(vkr_rect_vertex), vertex_align(r, sizeof(vkr_rect_vertex)),
+         &r->vb_offset);
 }
 
 uint16_t *vkr_index_reserve(vkr_renderer *r, unsigned count)
@@ -2203,7 +2701,7 @@ uint16_t *vkr_index_reserve(vkr_renderer *r, unsigned count)
 
 void *vkr_vertex_reserve(vkr_renderer *r, unsigned count, size_t stride)
 {
-   return ring_reserve(r, &r->vring, (size_t)count * stride, sizeof(float), &r->vb_offset);
+   return ring_reserve(r, &r->vring, (size_t)count * stride, vertex_align(r, stride), &r->vb_offset);
 }
 
 void *vkr_vertex_open(vkr_renderer *r, unsigned count, size_t stride)
@@ -2374,10 +2872,10 @@ static void primitive(vkr_renderer *r, int topology, UINT vertices, int indexed,
 {
    const UINT each = topology == VKR_TOPO_TRIANGLES ? 3 : 1;
    if (indexed)
-      IDirect3DDevice9_DrawIndexedPrimitive(r->dev, topologies[topology], 0, 0, vertices,
+      IDirect3DDevice9_DrawIndexedPrimitive(r->dev, topologies[topology], (INT)r->first_vertex, 0, vertices,
             (UINT)(r->ib_offset / sizeof(uint16_t)) + first * each, n);
    else
-      IDirect3DDevice9_DrawPrimitive(r->dev, topologies[topology], first * each, n);
+      IDirect3DDevice9_DrawPrimitive(r->dev, topologies[topology], r->first_vertex + first * each, n);
 }
 
 /* What draw_begin set up. In parts where the shader reads what it writes,
@@ -2562,7 +3060,7 @@ static void quad(vkr_renderer *r, unsigned tw, unsigned th, float x0, float y0, 
    unsigned k;
    float xs[4], ys[4];
 
-   v = (vkr_rect_vertex*)ring_reserve(r, &r->vring, 4 * sizeof(vkr_rect_vertex), sizeof(float), &offset);
+   v = (vkr_rect_vertex*)ring_reserve(r, &r->vring, 4 * sizeof(vkr_rect_vertex), vertex_align(r, sizeof(vkr_rect_vertex)), &offset);
    if (!v || !ps->ps)
       return;
    xs[0] = xs[2] = x0; xs[1] = xs[3] = x1;
@@ -2590,11 +3088,16 @@ static void quad(vkr_renderer *r, unsigned tw, unsigned th, float x0, float y0, 
    scene(r);
    whole_target(r, tw, th);
    set_position(r, 1.f, 0.f, -1.f, 0.f, (float)tw, (float)th);
+   if (r->two)
+      set_screen(r, 0.f, 0.f, (float)tw, (float)th);
    set_shaders(r, r->quad_vs.of[SM3_DEPTH_AS_IS], ps->ps, r->decl_rect);
    set_constants(r, 0, &r->quad_vs.uses);
-   set_constants(r, 1, &ps->uses);
+   if (ps->send)
+      send_constants(r, ps->send);
+   else
+      set_constants(r, 1, &ps->uses);
    set_vertices(r, sizeof(vkr_rect_vertex), offset, 0);
-   IDirect3DDevice9_DrawPrimitive(r->dev, D3DPT_TRIANGLESTRIP, 0, 2);
+   IDirect3DDevice9_DrawPrimitive(r->dev, D3DPT_TRIANGLESTRIP, r->first_vertex, 2);
 }
 
 static void quad_state(vkr_renderer *r, int rgb, int alpha, int depth_write)
@@ -2889,6 +3392,17 @@ int vkr_blit(vkr_renderer *r, unsigned read, unsigned draw,
       dst = &r->images[r->fbos[draw].depth];
       if (src->samples > 1 && dst->samples == 1)
          return depth_resolve(r, src, dst) || color;
+      if (!r->fmt_depth)
+      {
+         /* no texture to draw it from: the whole of it, as it is */
+         if (!src->surf || !dst->surf || src == dst || src->w != dst->w || src->h != dst->h
+               || !whole_of(src, sx0, sy0, sx1, sy1) || !whole_of(dst, dx0, dy0, dx1, dy1))
+            return color;
+         if (r->in_scene)
+            IDirect3DDevice9_EndScene(r->dev);
+         r->in_scene = 0;
+         return SUCCEEDED(IDirect3DDevice9_StretchRect(r->dev, src->surf, NULL, dst->surf, NULL, D3DTEXF_NONE)) || color;
+      }
       if (!src->tex || !dst->surf || src == dst || !(rt = null_target(r, dst->w, dst->h, dst->samples)))
          return color;
       blit_clip_axis(src->w, &sx0, &sx1, &dx0, &dx1);
@@ -2954,6 +3468,15 @@ void vkr_readback_tex(vkr_renderer *r, vkr_readback *rb, unsigned tex, int x, in
    if (!i->surf || i->samples > 1 || x < 0 || y < 0 || !w || !hgt || x + (int)w > i->w || y + (int)hgt > i->h)
       return;
    frame_begin(r);
+   if (i->is_depth && (!i->tex || !r->float_targets))
+   {
+      /* a depth buffer nothing reads: as if nothing were in front */
+      const float farthest = 1.f;
+      size_t k;
+      for (k = 0; k < (size_t)w * hgt && (k + 1) * 4 <= rb->bytes; k++)
+         memcpy(rb->data + 4 * k, &farthest, 4);
+      return;
+   }
    format = i->is_depth || i->fmt == VKR_FMT_R32F ? D3DFMT_R32F : D3DFMT_A8R8G8B8;
    if (!rb->memory || rb->format != format || rb->room_w != w || rb->room_h != hgt)
    {
@@ -2974,7 +3497,7 @@ void vkr_readback_tex(vkr_renderer *r, vkr_readback *rb, unsigned tex, int x, in
       rb->room_w = w;
       rb->room_h = hgt;
    }
-   if (i->is_depth)
+   if (i->is_depth || !r->stretches)
    {
       float a[5];
       a[0] = (float)x / (float)i->w;
@@ -3082,6 +3605,7 @@ vkr_program *vkr_combiner_new(vkr_renderer *r, const vkr_combiner_desc *desc, in
       return NULL;
    p->desc = *desc;
    p->rect = rect;
+   p->client_vs = r->two && (desc->flags & VKR_CF_HWLIGHT) ? &r->lit_vs : &r->vs[VKR_VS_TRIANGLE];
    make_combiner(r, p);
    return p;
 }
@@ -3098,6 +3622,18 @@ vkr_program *vkr_special_new(vkr_renderer *r, int vs_kind, int fs_kind)
    return p;
 }
 
+static size_t common_multiple(size_t a, size_t b)
+{
+   size_t x = a, y = b;
+   while (y)
+   {
+      const size_t t = x % y;
+      x = y;
+      y = t;
+   }
+   return x ? a / x * b : a;
+}
+
 vkr_program *vkr_client_new(vkr_renderer *r, const vkr_client_desc *desc)
 {
    vkr_program *p;
@@ -3110,6 +3646,12 @@ vkr_program *vkr_client_new(vkr_renderer *r, const vkr_client_desc *desc)
    p->is_client = 1;
    p->layout = desc->layout;
    p->fallback = desc->fallback;
+   p->unit = desc->unit;
+   p->known = desc->known;
+   p->described = desc->described < D9_C_TEXTURE - D9_C_VALUES ? desc->described : D9_C_TEXTURE - D9_C_VALUES;
+   p->unit_in = desc->unit_in;
+   if (r->offset_first)
+      r->whole = common_multiple(r->whole, desc->layout.stride);
    if (desc->fallback && !desc->vs)
    {
       p->client_vs = desc->fallback->client_vs;
@@ -3118,17 +3660,21 @@ vkr_program *vkr_client_new(vkr_renderer *r, const vkr_client_desc *desc)
    else
    {
       D3DVERTEXELEMENT9 e[VKR_CLIENT_ATTRS + 1];
-      unsigned k;
+      unsigned k, bgra = 0;
       p->owns_vs = 1;
       p->client_vs = (d9_vs*)calloc(1, sizeof(d9_vs));
-      if (p->client_vs && !make_vs(r, p->client_vs, desc->vs, desc->vs_words, 0))
+      for (k = 0; k < desc->layout.count; k++)
+         if (desc->layout.attrs[k].format == 37 && desc->layout.attrs[k].location < 16)
+            bgra |= 1u << desc->layout.attrs[k].location;
+      if (p->client_vs && !make_vs(r, p->client_vs, desc->vs, desc->vs_words, 0, bgra))
       {
          free(p->client_vs);
          p->client_vs = NULL;
       }
       for (k = 0; k < desc->layout.count; k++)
       {
-         const int type = attr_type(desc->layout.attrs[k].format);
+         const int type = r->bytes_bgra && desc->layout.attrs[k].format == 37 ? D3DDECLTYPE_D3DCOLOR
+            : attr_type(desc->layout.attrs[k].format);
          if (type < 0)
             break;
          element(&e[k], desc->layout.attrs[k].location, (unsigned)type, desc->layout.attrs[k].offset);
@@ -3172,8 +3718,15 @@ void vkr_client_push(vkr_renderer *r, vkr_program *p, const int ops[16], int fla
 
 static void program_release(vkr_program *p)
 {
+   d9_state *s;
    if (!p->is_special)
-      RELEASE(p->own.ps);
+      ps_release(p->r, &p->own);
+   for (s = p->states; s; s = s->next)
+   {
+      ps_release(p->r, &s->own);
+      s->of = NULL;
+   }
+   p->states = p->state = NULL;
    if (p->owns_vs)
    {
       if (p->client_vs)
@@ -3201,7 +3754,7 @@ void vkr_program_delete(vkr_renderer *r, vkr_program *p)
    for (i = 0; i < r->n_variants;)
       if (r->variants[i].of == p)
       {
-         release(r->variants[i].own.ps);
+         ps_release(r, &r->variants[i].own);
          r->variants[i] = r->variants[--r->n_variants];
       }
       else
@@ -3305,8 +3858,12 @@ static int check_formats(vkr_renderer *r, const D3DCAPS9 *caps)
 {
    static const struct { D3DFORMAT f; DWORD usage; } needed[] = {
       { D3DFMT_A8R8G8B8, D3DUSAGE_RENDERTARGET }, { D3DFMT_A4R4G4B4, 0 }, { D3DFMT_A1R5G5B5, 0 },
-      { D3DFMT_R5G6B5, 0 }, { D3DFMT_R32F, D3DUSAGE_RENDERTARGET }, { D9_FOURCC_INTZ, D3DUSAGE_DEPTHSTENCIL }
+      { D3DFMT_R5G6B5, 0 }, { D3DFMT_R32F, 0 },
+      /* (what a device of shader model 2 may be without) */
+      { D3DFMT_R32F, D3DUSAGE_RENDERTARGET }, { D9_FOURCC_INTZ, D3DUSAGE_DEPTHSTENCIL }
    };
+   static const D3DFORMAT depths[3] = { D9_FOURCC_INTZ, D9_FOURCC_DF24, D9_FOURCC_DF16 };
+   const unsigned n = sizeof(needed) / sizeof(needed[0]) - (r->two ? 2 : 0);
    D3DDEVICE_CREATION_PARAMETERS cp;
    D3DDISPLAYMODE mode;
    IDirect3D9 *d3d = NULL;
@@ -3318,12 +3875,26 @@ static int check_formats(vkr_renderer *r, const D3DCAPS9 *caps)
    if (SUCCEEDED(IDirect3DDevice9_GetCreationParameters(r->dev, &cp))
          && SUCCEEDED(IDirect3D9_GetAdapterDisplayMode(d3d, cp.AdapterOrdinal, &mode)))
    {
-      for (ok = 1, i = 0; i < sizeof(needed) / sizeof(needed[0]); i++)
+      r->fmt_depth     = D9_FOURCC_INTZ;
+      r->float_targets = 1;
+      if (r->two)
+      {
+         for (i = 0; i < 3 && FAILED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal, cp.DeviceType, mode.Format,
+                     D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, depths[i])); i++)
+            ;
+         r->fmt_depth     = i < 3 ? depths[i] : (D3DFORMAT)0;
+         r->float_targets = SUCCEEDED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal, cp.DeviceType, mode.Format,
+                  D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, D3DFMT_R32F));
+      }
+      for (ok = 1, i = 0; i < n; i++)
          if (FAILED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal, cp.DeviceType, mode.Format,
                      needed[i].usage, D3DRTYPE_TEXTURE, needed[i].f)))
             ok = 0;
       r->fmt_uint = SUCCEEDED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal, cp.DeviceType, mode.Format,
                0, D3DRTYPE_TEXTURE, D3DFMT_L16)) ? D3DFMT_L16 : D3DFMT_G16R16;
+      if (r->two && r->fmt_uint == D3DFMT_G16R16 && FAILED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal,
+                  cp.DeviceType, mode.Format, 0, D3DRTYPE_TEXTURE, D3DFMT_G16R16)))
+         r->fmt_uint = D3DFMT_R32F;
       r->blends_depth = SUCCEEDED(IDirect3D9_CheckDeviceFormat(d3d, cp.AdapterOrdinal, cp.DeviceType, mode.Format,
                D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, D3DRTYPE_TEXTURE, D3DFMT_R32F))
          && (caps->PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING);
@@ -3446,9 +4017,62 @@ static void find_depth_resolve(vkr_renderer *r)
    r->cfg.msaa = 0;
 }
 
+/* what a device of shader model 2 must have all the same: NULL, all of it */
+static const char *two_lacks(const D3DCAPS9 *caps)
+{
+   if (caps->PixelShaderVersion < D3DPS_VERSION(2, 0) || caps->VertexShaderVersion < D3DVS_VERSION(2, 0))
+      return "shader model 2";
+   if (!(caps->RasterCaps & D3DPRASTERCAPS_SCISSORTEST))
+      return "a scissor";
+   /* (frame buffers and the window are of any size, and never repeated) */
+   if ((caps->TextureCaps & D3DPTEXTURECAPS_POW2) && !(caps->TextureCaps & D3DPTEXTURECAPS_NONPOW2CONDITIONAL))
+      return "textures of any size";
+   if (caps->TextureCaps & D3DPTEXTURECAPS_SQUAREONLY)
+      return "textures that are not square";
+   return NULL;
+}
+
+/* Shader model 2: what the device has of it, and room for the shaders */
+static int two_init(vkr_renderer *r, const D3DCAPS9 *caps)
+{
+   unsigned i;
+   /* (2.0 says nothing of the rest) */
+   if (caps->PixelShaderVersion > D3DPS_VERSION(2, 0) || caps->PS20Caps.NumInstructionSlots > 96)
+      dx9_two_for(&r->tiers, caps->PS20Caps.Caps, (unsigned)caps->PS20Caps.NumTemps,
+            (unsigned)caps->PS20Caps.NumInstructionSlots);
+   else
+      dx9_two_for(&r->tiers, 0, 12, 96);
+   memset(&r->two_vs, 0, sizeof(r->two_vs));
+   r->two_vs.temps    = 12;
+   r->two_vs.slots    = 256;
+   r->two_vs.order    = 0xff;
+   r->two_vs.swizzles = 1;
+   r->two_vs.screen   = D9_C_SCREEN;
+   r->offset_first = !(caps->DevCaps2 & D3DDEVCAPS2_STREAMOFFSET);
+   r->stretches    = (caps->DevCaps2 & D3DDEVCAPS2_CAN_STRETCHRECT_FROM_TEXTURES) != 0;
+   r->odd_plain    = (caps->TextureCaps & D3DPTEXTURECAPS_NONPOW2CONDITIONAL) != 0
+      && (caps->TextureCaps & D3DPTEXTURECAPS_POW2) != 0;
+   r->bytes_bgra   = !(caps->DeclTypes & D3DDTCAPS_UBYTE4N);
+   r->whole        = common_multiple(sizeof(vkr_tri_vertex), sizeof(vkr_rect_vertex));
+   r->states   = (d9_state*)calloc(D9_MAX_STATES, sizeof(d9_state));
+   r->sends    = (d9_send*)calloc(D9_MAX_SENDS, sizeof(d9_send));
+   r->send_ops = (sm3_host_op*)malloc(D9_MAX_SENDS * D9_STATE_OPS * sizeof(sm3_host_op));
+   if (!r->states || !r->sends || !r->send_ops)
+      return 0;
+   for (i = D9_MAX_SENDS; i-- > 0; )
+   {
+      r->sends[i].op   = r->send_ops + i * D9_STATE_OPS;
+      r->sends[i].room = D9_STATE_OPS;
+      r->sends[i].next = r->send_free;
+      r->send_free     = &r->sends[i];
+   }
+   return 1;
+}
+
 vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, const vkr_shader_config *cfg)
 {
    vkr_renderer *r;
+   const char *why = NULL;
    D3DCAPS9 caps;
    unsigned i;
    int k;
@@ -3468,9 +4092,22 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
          r->n_frames = i + 1;
    /* the renderer's from here: the device answers nobody else meanwhile */
    frame_begin(r);
-   if (FAILED(IDirect3DDevice9_GetDeviceCaps(r->dev, &caps))
-         || caps.PixelShaderVersion < D3DPS_VERSION(3, 0) || caps.VertexShaderVersion < D3DVS_VERSION(3, 0)
-         || !(caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET) || !check_formats(r, &caps))
+   if (FAILED(IDirect3DDevice9_GetDeviceCaps(r->dev, &caps)))
+      goto fail;
+   r->stretches = 1;
+   r->two = caps.PixelShaderVersion < D3DPS_VERSION(3, 0) || caps.VertexShaderVersion < D3DVS_VERSION(3, 0);
+   if ((r->two ? (why = two_lacks(&caps)) != NULL : !(caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET))
+         || !check_formats(r, &caps))
+   {
+      if (log_cb)
+         log_cb(RETRO_LOG_ERROR, "The renderer cannot draw on this Direct3D 9 device (vertex shaders %u.%u, pixel shaders"
+               " %u.%u): it lacks %s\n", (unsigned)(caps.VertexShaderVersion >> 8) & 255u,
+               (unsigned)caps.VertexShaderVersion & 255u, (unsigned)(caps.PixelShaderVersion >> 8) & 255u,
+               (unsigned)caps.PixelShaderVersion & 255u, why ? why : r->two || (caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET)
+               ? "a texture format" : "vertex buffers set at an offset");
+      goto fail;
+   }
+   if (r->two && !two_init(r, &caps))
       goto fail;
    r->max_slots = caps.MaxPixelShader30InstructionSlots < 512 ? 512 : caps.MaxPixelShader30InstructionSlots;
 
@@ -3480,7 +4117,7 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    r->cfg.ms_resolved = 1;
    /* its two images as targets beside the colour's, and written or not */
    r->cfg.depth_targets = 1;
-   if (caps.NumSimultaneousRTs < 3 || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS))
+   if (r->two || caps.NumSimultaneousRTs < 3 || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS))
       r->cfg.n64_depth_compare = 0;
    r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
    r->caps.max_texture_size = (int)(caps.MaxTextureWidth < caps.MaxTextureHeight ? caps.MaxTextureWidth
@@ -3496,6 +4133,11 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    memset(r->opts.sampler, DX_NONE, sizeof(r->opts.sampler));
    for (k = VKR_BIND_TEX0; k < VKR_BIND_COUNT; k++)
       r->opts.sampler[k] = (uint8_t)(k - VKR_BIND_TEX0);
+   if (r->two)
+   {
+      r->opts.sampler[VKR_BIND_LEVEL]       = D9_UNITS;
+      r->opts.sampler[VKR_BIND_LEVEL_WHOLE] = D9_UNITS + 1;
+   }
    r->opts.c_push     = D9_C_PUSH;
    r->opts.c_values   = D9_C_VALUES;
    r->opts.c_texture  = D9_C_TEXTURE;
@@ -3556,7 +4198,7 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
          if (!pages_of(r, texels[i]) && i < 4)
             goto fail;
    }
-   if (!create_shaders(r))
+   if (!create_shaders(r) || (r->two && !create_level(r)))
       goto fail;
    r->dummy_color = make_dummy(r, VKR_FMT_RGBA8);
    r->dummy_uint  = make_dummy(r, VKR_FMT_R16UI);
@@ -3607,7 +4249,7 @@ void vkr_destroy(vkr_renderer *r)
    r->d3d->set_texture(r->d3d->handle, NULL);
 
    for (i = 0; i < r->n_variants; i++)
-      release(r->variants[i].own.ps);
+      ps_release(r, &r->variants[i].own);
    for (i = 0; r->programs && i < r->n_programs; i++)
       program_release(&r->programs[i]);
    for (i = 0; r->images && i < D9_MAX_IMAGES; i++)
@@ -3628,10 +4270,12 @@ void vkr_destroy(vkr_renderer *r)
    for (i = 0; i < VKR_VS_COUNT; i++)
       release_vs(&r->vs[i]);
    for (i = 0; i < VKR_FS_COUNT; i++)
-      release(r->special_ps[i].ps);
+      ps_release(r, &r->special_ps[i]);
    for (i = 0; i < DXQ_COUNT; i++)
-      release(r->quad_ps[i].ps);
+      ps_release(r, &r->quad_ps[i]);
    release_vs(&r->quad_vs);
+   release_vs(&r->lit_vs);
+   release(r->level);
    release(r->decl_tri);
    release(r->decl_rect);
    release(r->vring.vb);
@@ -3652,6 +4296,18 @@ void vkr_destroy(vkr_renderer *r)
    free(r->vring.read);
    free(r->iring.read);
    free(r->tris);
+   while (r->send_free)
+   {
+      d9_send *s = r->send_free;
+      r->send_free = s->next;
+      if (s->room > D9_STATE_OPS)
+         free(s->op);
+      if (s < r->sends || s >= r->sends + D9_MAX_SENDS)
+         free(s);
+   }
+   free(r->sends);
+   free(r->send_ops);
+   free(r->states);
    free(r);
 }
 

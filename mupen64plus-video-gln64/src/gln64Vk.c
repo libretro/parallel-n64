@@ -640,6 +640,8 @@ static vk_own *own_find(const int *key)
          d.layout = vk.layout;
          d.fallback = vk.prog;
          d.write_fs = gln64_vk_fragment_own;
+         d.known = gln64_vk_known;
+         d.described = GLN64_VK_FLOATS / 4;
          memcpy(d.key, key, GLN64_VK_KEY * sizeof(int));
          if (!(o->p = vkr_client_new(vk.r, &d)))
             return NULL;
@@ -895,6 +897,8 @@ static vkr_program *make_program(void)
    d.vs_words = n;
    d.fs = gln64_vk_fragment(&vk.spv, config.texture.bilinearMode == BILINEAR_3POINT, &d.fs_words);
    d.write_fs = gln64_vk_fragment_own;
+   d.known = gln64_vk_known;
+   d.described = GLN64_VK_FLOATS / 4;
    d.layout.stride = GLN64_VK_VERTEX_STRIDE;
    d.layout.count = 4;
    for (i = 0; i < 4; i++)

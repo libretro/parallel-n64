@@ -337,6 +337,31 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
   `libretro/glsym/nogl`, and asks for no GL context (`HAVE_VKR_ALONE`). On
   another driver than Metal or Vulkan such a build runs Angrylion.
 
+### The same renderer on Direct3D 9
+
+- `src/Graphics/D3DContext/dx9_renderer.c`, all four plugins through it, its
+  shaders the same SPIR-V as shader model 3 tokens (`spv_sm3.c`), or as shader
+  model 2 on a device whose vertex or pixel shaders are below 3.0. There is no
+  HLSL and no compiler. Shader model 3's tokens do not change for the sake of
+  2: what is only for 2 is behind `sm3_options.two`.
+- Shader model 2 has 64 arithmetic instructions. A shader for it is written the
+  short way (`spv_module.terse`, the same values), for the switches among its
+  uniforms as they are (`sm3_two.known`), and what reads only uniforms is done
+  by the CPU (`sm3_host_run`). One that still does not fit is written again
+  with less in it (`SPV_LESS_*`, `dx9_fit`): none is left without a shader.
+  Something new in a combiner has to have a short way too, or something to
+  leave out.
+- `test_sm2_shaders` holds the tokens to every rule of the model and says how
+  many of what fit; with `D3DCOMPILER_DLL` set to Microsoft's
+  `d3dcompiler_47.dll` its validator has to take them as well. A device's
+  other lacks are in `two_init`; `lrhost_d3d9` with `LRHOST_D3D9_SM2` is such
+  a device, and complains of what one would not do.
+- A debt, not precedent: the device is one thread's at a time, so no worker
+  makes shaders. A combiner's is made with its program, a client's at its
+  first draw, and shader model 2's at the first draw in each state of its
+  switches, on the draw path.
+- Not there on shader model 2: the N64 depth compare.
+
 ### paraLLEl RSP JIT
 
 Blocks are keyed by a hash of IMEM and built on first use on the emulation

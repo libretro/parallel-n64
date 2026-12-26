@@ -110,6 +110,13 @@ typedef struct vkr_client_desc
    vkr_program *fallback;
    vkr_client_writer write_fs;
    int key[VKR_CLIENT_KEY];
+   /* What is so of the values and the shader's inputs, for a device whose
+    * shaders have room for few instructions (D3D9's shader model 2; NULL
+    * and 0: nothing). By vec4 of the @described there are, a bit a
+    * component: those between 0 and 1, and the switches a shader may be
+    * written for what they are. And the locations between 0 and 1. */
+   const uint8_t *unit, *known;
+   unsigned described, unit_in;
 } vkr_client_desc;
 
 /* NULL on a device that cannot do it, or out of memory. The driver's

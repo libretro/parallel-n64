@@ -212,6 +212,14 @@ static vk_own *own_lookup(const uint32_t *key)
    return NULL;
 }
 
+/* the values that are colours, and the shade */
+static void describe(vkr_client_desc *d)
+{
+   d->unit      = glitch64_vk_unit;
+   d->described = GLITCH64_VK_VEC4S;
+   d->unit_in   = 1u;
+}
+
 /* The program of these ops and flags: its own, written and built by the
  * renderer's worker while the shared one draws for it; nothing compiles
  * here. A table of fixed size, made at load. */
@@ -234,6 +242,7 @@ static vk_own *own_find(const int *key)
          d.layout = vk.layout;
          d.fallback = vk.combiner;
          d.write_fs = glitch64_vk_write_own;
+         describe(&d);
          memcpy(d.key, key, G64VK_KEY_WORDS * sizeof(int));
          o->p = vkr_client_new(vk.r, &d);
          if (!o->p)
@@ -774,6 +783,8 @@ static vkr_program *make_program(int depth)
    d.vs_words = n;
    d.fs = glitch64_vk_fragment(&vk.spv, depth, NULL, &d.fs_words);
    d.write_fs = depth ? NULL : glitch64_vk_write_own;
+   if (!depth)
+      describe(&d);
    d.layout.stride = G64VK_VERTEX_STRIDE;
    d.layout.count = 4;
    for (i = 0; i < 4; i++)
