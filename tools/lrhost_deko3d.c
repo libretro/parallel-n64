@@ -383,6 +383,7 @@ int main(int argc, char **argv)
       r_run();
    }
    printf("frames: %ld presented, %ld duped\n", frames_presented, frames_duped);
+   printf("waits between draws: %lu\n", dk_software_waits());
    if (hw.context_destroy)
       hw.context_destroy();
    r_unload();

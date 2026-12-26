@@ -517,6 +517,7 @@ static void vk_tex_image_2d(GLenum target, GLint level, GLint internal, GLsizei 
 {
    vk_tex *t;
    int fmt = vk_format(internal, format);
+   int written = 0;
    (void)target;
    (void)border;
    (void)type;
@@ -548,7 +549,13 @@ static void vk_tex_image_2d(GLenum target, GLint level, GLint internal, GLsizei 
             t->h = vkr_texture_new(vk.r);
             if (!t->h)
                return;
-            vkr_texture_init(vk.r, t->h, fmt, 1, (unsigned)w, (unsigned)h, 0, levels, NULL, 0);
+            /* its texels with it, where they are all of it: not cleared first */
+            if (levels == 1 && pixels)
+               vkr_texture_init(vk.r, t->h, fmt, 1, (unsigned)w, (unsigned)h, 0, 1, pixels,
+                     (size_t)w * h * texel_bytes(fmt));
+            else
+               vkr_texture_init(vk.r, t->h, fmt, 1, (unsigned)w, (unsigned)h, 0, levels, NULL, 0);
+            written = levels == 1;
          }
          t->w = (uint16_t)w;
          t->hgt = (uint16_t)h;
@@ -562,7 +569,7 @@ static void vk_tex_image_2d(GLenum target, GLint level, GLint internal, GLsizei 
       return;
    /* the texels as glN64 decoded them: into the ring, or decoded there
     * already (gln64_vk_texture_lend), from where the GPU takes them */
-   if (pixels)
+   if (pixels && !written)
       vkr_texture_update(vk.r, t->h, (unsigned)level, 0, 0, (unsigned)w, (unsigned)h, pixels,
             (size_t)w * h * texel_bytes(fmt));
 }

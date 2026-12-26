@@ -23,10 +23,14 @@ the ring shrunk to go round many times (GLIDEN64_RING_BYTES), and the
 context destroyed and made anew in the middle, whose own frame is not
 compared.
 
+The display lists' runs also fail where draws were made to wait for the ones
+before them more than WAITS times a frame: every draw with a depth image it
+neither tested nor wrote once did, hundreds a frame in a 2D game.
+
   deko3d_renderers.py --deko3d-core build-deko3d/parallel_n64_libretro.so --vk-core parallel_n64_libretro.so
                       [--deko3d ./lrhost_deko3d] [--vk ./lrhost_vk] [--roms krom-roms] [--quick]
 """
-import argparse, os, subprocess, sys, tempfile
+import argparse, os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gliden64_ubershader as cart  # noqa: E402
@@ -40,6 +44,7 @@ BASE = ["parallel-n64-rspplugin=hle", "parallel-n64-cpucore=cached_interpreter",
         "parallel-n64-screensize=320x240"]  # (a pixel takes hundreds of instructions, each interpreted)
 TOLERANCE = 1
 EDGE = 16
+WAITS = 3
 WIDTH = 320
 TIES = 320 * 240 // 100
 FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
@@ -51,7 +56,8 @@ RESET = ("reset", {"LRHOST_RESET_AT": "4"})
 ALL = (OWN, GENERIC, RINGS)
 
 
-def run(host, core, rom, tmp, name, frames, options, env_extra):
+def run(host, core, rom, tmp, name, frames, options, env_extra, waits=None):
+    """the frames presented; @waits, a list, has how many waits there were added"""
     sysdir = os.path.join(tmp, "sys-" + os.path.basename(host))
     dump = os.path.join(tmp, name)
     os.makedirs(sysdir, exist_ok=True)
@@ -64,6 +70,8 @@ def run(host, core, rom, tmp, name, frames, options, env_extra):
         sys.stdout.write(p.stdout.decode("utf-8", "replace")[-2000:])
         print("%s: exit code %d" % (name, p.returncode))
         return None
+    if waits is not None:
+        waits += [int(n) for n in re.findall(rb"^waits between draws: (\d+)", p.stdout, re.M)]
     out = {}
     for f in sorted(os.listdir(dump)):
         if f.endswith(".raw"):
@@ -90,7 +98,7 @@ def worst(a, b):
     return len(off), max(apart)
 
 
-def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False):
+def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False, waits=False):
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -102,7 +110,8 @@ def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False)
             if label == "rings" and plugin == "glide64":
                 # (it opens its vertices all at once, a quarter of the ring at most)
                 env = {"GLIDEN64_RING_BYTES": "2097152"}
-            dk = run(a.deko3d, a.deko3d_core, rom, tmp, label, frames, opts, env)
+            waited = []
+            dk = run(a.deko3d, a.deko3d_core, rom, tmp, label, frames, opts, env, waited)
             if dk is None:
                 print("%-14s %-8s %-8s FAILED" % (name, plugin, label))
                 failures += 1
@@ -120,6 +129,9 @@ def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False)
                 most = max(most, w)
                 seen += 1
                 bad += w > EDGE
+            if waits and (not waited or waited[0] > WAITS * frames):
+                print("%-14s %-8s %-8s draws waited %s times in %d frames" % (name, plugin, label, waited, frames))
+                bad += 1
             # a run that compared nothing shows nothing, unless Vulkan's has no picture either
             bad += not seen and not empty
             print("%-14s %-8s %-8s %s (%d frames, worst channel %d, %d pixels)" % (name, plugin, label,
@@ -173,7 +185,8 @@ def main():
             toggle = kw.pop("toggle", False)
             lists.cartridge(rom, toggle, "DEKO3D " + name.upper(), **kw)
             for plugin in ("gliden64", "glide64", "rice", "gln64"):
-                failures += compare(a, "list " + name, rom, 12, plugin, (), ALL + (RESET,) if name == "plain" else (OWN, GENERIC))
+                failures += compare(a, "list " + name, rom, 12, plugin, (),
+                                    ALL + (RESET,) if name == "plain" else (OWN, GENERIC), waits=True)
         # Glide64's blend modes, and texels converted
         glide64_blender.cartridge(rom)
         failures += compare(a, "blender", rom, 8, "glide64", (), (OWN, GENERIC))

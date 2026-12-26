@@ -1457,8 +1457,14 @@ static int read_since(const vkr_renderer *r, const dkr_store *s)
    return s && s->dkr_used == r->serial && s->dkr_read_epoch == r->epoch;
 }
 
+/* How a draw uses an image. DKR_KEPT: a target it leaves as it is, which no
+ * draw after it has to wait for */
+#define DKR_READ    0
+#define DKR_WRITTEN 1
+#define DKR_KEPT    2
+
 /* that a draw recorded now uses it */
-static void note_use(const vkr_renderer *r, dkr_store *s, int written)
+static void note_use(const vkr_renderer *r, dkr_store *s, int use)
 {
    if (!s)
       return;
@@ -1467,9 +1473,9 @@ static void note_use(const vkr_renderer *r, dkr_store *s, int written)
       s->dkr_used = r->serial;
       s->dkr_drawn_epoch = s->dkr_read_epoch = 0;
    }
-   if (written)
+   if (use == DKR_WRITTEN)
       s->dkr_drawn_epoch = r->epoch;
-   else
+   else if (use == DKR_READ)
       s->dkr_read_epoch = r->epoch;
    s->dkr_full_epoch = r->full_epoch;
 }
@@ -2089,17 +2095,18 @@ static int draw_begin(vkr_renderer *r, int rect, int topology, int indexed)
       wait = drawn_since(r, depth) || read_since(r, color) || wait;
    if (wait)
       fragments_wait(r, cmd);
-   note_use(r, color, 1);
+   note_use(r, color, DKR_WRITTEN);
    if (depth)
-      note_use(r, depth, !r->depth_ro && r->enable[VKR_CAP_DEPTH_TEST] && r->depth_write_on);
+      note_use(r, depth, r->depth_ro ? DKR_READ
+            : r->enable[VKR_CAP_DEPTH_TEST] && r->depth_write_on ? DKR_WRITTEN : DKR_KEPT);
    for (u = 0; u < DKR_TEXTURES; u++)
       if (fs->dkr_textures & (1u << u))
-         note_use(r, &unit_image(r, u)->dkr_s, 0);
+         note_use(r, &unit_image(r, u)->dkr_s, DKR_READ);
    for (u = 0; u < 2; u++)
       if (zimg[u])
       {
          uint32_t handle = dkMakeImageHandle(zimg[u]->dkr_desc_rw);
-         note_use(r, zimg[u], 1);
+         note_use(r, zimg[u], DKR_WRITTEN);
          if (handle != r->set_images[u])
          {
             dkCmdBufBindImages(cmd, DkStage_Fragment, u, &handle, 1);
@@ -2386,9 +2393,9 @@ static void quad(vkr_renderer *r, dkr_store *color, dkr_store *depth, const dkr_
    copies_wait(r, cmd);
    if (drawn_since(r, source) || read_since(r, color) || read_since(r, depth))
       fragments_wait(r, cmd);
-   note_use(r, source, 0);
-   note_use(r, color, 1);
-   note_use(r, depth, 1);
+   note_use(r, source, DKR_READ);
+   note_use(r, color, DKR_WRITTEN);
+   note_use(r, depth, DKR_WRITTEN);
    bind_targets(r, cmd, color, depth);
    vp.x = vp.y = 0.f;
    vp.width  = (float)t->dkr_w;
@@ -2429,8 +2436,8 @@ static void clear_targets(vkr_renderer *r, dkr_store *color, dkr_store *depth, c
    copies_wait(r, cmd);
    if (read_since(r, color) || read_since(r, depth))
       fragments_wait(r, cmd);
-   note_use(r, color, 1);
-   note_use(r, depth, 1);
+   note_use(r, color, DKR_WRITTEN);
+   note_use(r, depth, DKR_WRITTEN);
    bind_targets(r, cmd, color, depth);
    sc.x = sc.y = 0;
    sc.width = sc.height = 16384;
@@ -2670,7 +2677,7 @@ void vkr_readback_tex(vkr_renderer *r, vkr_readback *rb, unsigned tex, int x, in
    to.rowLength   = w * bpp;
    to.imageHeight = 0;
    dkCmdBufCopyImageToBuffer(cmd, &v, &from, &to, 0);
-   note_use(r, s, 0);
+   note_use(r, s, DKR_READ);
    r->copied = 1; /* what is drawn next may write over it */
    r->read_by_cpu = 1;
    rb->dkr_serial  = r->serial;

@@ -83,6 +83,8 @@ enum { D12_UP_MOTION = 0, D12_UP_MASK, D12_UP_DEPTH, D12_UP_COUNT };
 #define D12_MAX_BIAS       8
 #define D12_MAX_BLOCKS     16
 #define D12_MAX_SPANS      2048
+/* the uploads that go ahead of a list's draws; past them they go among those */
+#define D12_MAX_FILLS      1024
 #define D12_BLOCK_BYTES    ((UINT64)128 * 1024 * 1024)
 #define D12_GEO_BYTES      (32u * 1024 * 1024)
 #define D12_CB_BYTES       (8u * 1024 * 1024)
@@ -182,7 +184,19 @@ typedef struct d12_tex
    uint16_t w, h;
    uint8_t  samples, levels, is_depth, has_rtv, has_uav;
    int      fmt;
+   UINT64   used;        /* the last list with it in, by the value it signals */
+   UINT64   filled;      /* and the last one a fill of it goes ahead of */
 } d12_tex;
+
+/* An upload of an image nothing in the list being recorded has used */
+typedef struct d12_fill
+{
+   ID3D12Resource *res;
+   uint32_t from;        /* the state it is in; D12_FILL_AGAIN: the fill before is of it too */
+   unsigned level, x, y;
+   D3D12_PLACED_SUBRESOURCE_FOOTPRINT at;
+} d12_fill;
+#define D12_FILL_AGAIN    (~(uint32_t)0)
 
 typedef struct d12_image
 {
@@ -337,6 +351,12 @@ struct vkr_renderer
 
    /* commands */
    ID3D12GraphicsCommandList *list;
+   /* and one that runs before it: the uploads, one barrier before and one
+    * after for all of them */
+   ID3D12GraphicsCommandList *ahead;
+   d12_fill *fills;
+   D3D12_RESOURCE_BARRIER *fill_barriers;
+   unsigned n_fills;
    IUnknown *list9;          /* dynamic depth bias; NULL: in the key */
    struct { ID3D12CommandAllocator *a; UINT64 value; } allocators[D12_MAX_ALLOCATORS];
    unsigned n_allocators, allocator;
@@ -752,16 +772,69 @@ static void begin_cmds(vkr_renderer *r)
    reclaim(r);
 }
 
+/* Every image filled, from the state it is in to be written, or then to be read */
+static void fill_barriers(vkr_renderer *r, int after)
+{
+   unsigned k, n = 0;
+   memset(r->fill_barriers, 0, r->n_fills * sizeof(r->fill_barriers[0]));
+   for (k = 0; k < r->n_fills; k++)
+   {
+      const d12_fill *f = &r->fills[k];
+      D3D12_RESOURCE_BARRIER *b = &r->fill_barriers[n];
+      if (f->from == D12_FILL_AGAIN || (!after && f->from == D3D12_RESOURCE_STATE_COPY_DEST))
+         continue;
+      b->Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      b->Transition.pResource = f->res;
+      b->Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+      b->Transition.StateBefore = after ? D3D12_RESOURCE_STATE_COPY_DEST : (D3D12_RESOURCE_STATES)f->from;
+      b->Transition.StateAfter = after ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_COPY_DEST;
+      n++;
+   }
+   if (n)
+      ID3D12GraphicsCommandList_ResourceBarrier(r->ahead, n, r->fill_barriers);
+}
+
+/* The fills into the list ahead, of the allocator of the one just closed */
+static void fills_record(vkr_renderer *r)
+{
+   unsigned k;
+   ID3D12GraphicsCommandList_Reset(r->ahead, r->allocators[r->allocator].a, NULL);
+   fill_barriers(r, 0);
+   for (k = 0; k < r->n_fills; k++)
+   {
+      const d12_fill *f = &r->fills[k];
+      D3D12_TEXTURE_COPY_LOCATION from, to;
+      memset(&from, 0, sizeof(from));
+      memset(&to, 0, sizeof(to));
+      from.pResource = r->up.buf;
+      from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+      from.PlacedFootprint = f->at;
+      to.pResource = f->res;
+      to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      to.SubresourceIndex = f->level;
+      ID3D12GraphicsCommandList_CopyTextureRegion(r->ahead, &to, f->x, f->y, 0, &from, NULL);
+   }
+   fill_barriers(r, 1);
+   ID3D12GraphicsCommandList_Close(r->ahead);
+   r->n_fills = 0;
+}
+
 /* The list so far to the queue. The value the fence has once it has run. */
 static UINT64 submit(vkr_renderer *r)
 {
-   ID3D12CommandList *lists[1];
+   ID3D12CommandList *lists[2];
+   unsigned n = 0;
    d12_submit *s;
    if (!r->recording)
       return r->submitted;
    ID3D12GraphicsCommandList_Close(r->list);
-   lists[0] = (ID3D12CommandList*)r->list;
-   ID3D12CommandQueue_ExecuteCommandLists(r->queue, 1, lists);
+   if (r->n_fills)
+   {
+      fills_record(r);
+      lists[n++] = (ID3D12CommandList*)r->ahead;
+   }
+   lists[n++] = (ID3D12CommandList*)r->list;
+   ID3D12CommandQueue_ExecuteCommandLists(r->queue, n, lists);
    r->submitted++;
    ID3D12CommandQueue_Signal(r->queue, r->fence, r->submitted);
    r->allocators[r->allocator].value = r->submitted;
@@ -1115,6 +1188,7 @@ unsigned vkr_blocks_grown(const vkr_renderer *r) { return r->grown; }
 static void want_state(vkr_renderer *r, d12_tex *t, uint32_t state)
 {
    D3D12_RESOURCE_BARRIER b;
+   t->used = r->submitted + 1;
    if (t->state == state)
       return;
    memset(&b, 0, sizeof(b));
@@ -1150,7 +1224,7 @@ static void tex_zero(vkr_renderer *r, d12_tex *t)
  * values the plugins clear to most, depth 1 and colour 0, and a clear to
  * another is the ordinary one it was. */
 static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsigned w, unsigned h,
-      unsigned levels, const D3D12_CLEAR_VALUE *cleared_to)
+      unsigned levels, const D3D12_CLEAR_VALUE *cleared_to, int written)
 {
    D3D12_RESOURCE_DESC desc;
    D3D12_RESOURCE_ALLOCATION_INFO info;
@@ -1211,8 +1285,10 @@ static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned sampl
    if (!mem_alloc(r, kind, info.SizeInBytes, info.Alignment ? info.Alignment : 65536, &t->mem_block, &t->mem_offset))
       return 0;
    t->mem_size = info.SizeInBytes;
+   /* (a target copied into first is made as that: a barrier from the state it
+    * would be cleared in is a use of it too, before anything is in it) */
    state = depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE
-      : (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) ? D3D12_RESOURCE_STATE_RENDER_TARGET
+      : (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && !written ? D3D12_RESOURCE_STATE_RENDER_TARGET
       : D3D12_RESOURCE_STATE_COPY_DEST;
    if (FAILED(ID3D12Device_CreatePlacedResource(r->dev, r->blocks[t->mem_block].heap, t->mem_offset, &desc,
                (D3D12_RESOURCE_STATES)state, cleared_to, &d12_iid_resource, (void**)&t->res)))
@@ -1257,15 +1333,16 @@ static int tex_make_cleared(vkr_renderer *r, d12_tex *t, int fmt, unsigned sampl
       ID3D12Device_CreateUnorderedAccessView(r->dev, t->res, NULL, NULL, UAV_CPU(r, t->slot));
       t->has_uav = 1;
    }
-   /* a target is never garbage until written */
-   if (zeroed)
+   /* a target is never garbage until written: @written, it is next, all of it */
+   if (zeroed && !written)
       tex_zero(r, t);
    return 1;
 }
 
-static int tex_make(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsigned w, unsigned h, unsigned levels)
+static int tex_make(vkr_renderer *r, d12_tex *t, int fmt, unsigned samples, unsigned w, unsigned h, unsigned levels,
+      int written)
 {
-   return tex_make_cleared(r, t, fmt, samples, w, h, levels, NULL);
+   return tex_make_cleared(r, t, fmt, samples, w, h, levels, NULL, written);
 }
 
 static void tex_free(vkr_renderer *r, d12_tex *t)
@@ -1296,25 +1373,34 @@ static void image_let_go(vkr_renderer *r, d12_image *i)
    tex_free(r, &i->t);
 }
 
+/* @written: all of it is by what comes next, and it is not zeroed for that */
 static int image_create(vkr_renderer *r, d12_image *i, int fmt, unsigned samples,
-      unsigned w, unsigned h, unsigned levels)
+      unsigned w, unsigned h, unsigned levels, int written)
 {
-   unsigned k;
+   unsigned k, found = r->n_stock;
    if (!samples)
       samples = 1;
    for (k = 0; k < r->n_stock; k++)
    {
-      d12_tex *s = &r->stock[k];
+      const d12_tex *s = &r->stock[k];
       if (s->fmt != fmt || s->w != w || s->h != h || s->levels != levels || s->samples != samples)
          continue;
-      i->t = *s;
-      *s = r->stock[--r->n_stock];
-      tex_zero(r, &i->t);
+      found = k;
+      /* one the list being recorded uses only if there is no other */
+      if (s->used != r->submitted + 1)
+         break;
+   }
+   if (found < r->n_stock)
+   {
+      i->t = r->stock[found];
+      r->stock[found] = r->stock[--r->n_stock];
+      if (!written)
+         tex_zero(r, &i->t);
       return 1;
    }
    if (r->shape_made && levels == 1 && small_shape(fmt, samples, w, h, levels))
       r->shape_made(r->shape_made_ctx, fmt, samples, w, h);
-   return tex_make(r, &i->t, fmt, samples, w, h, levels);
+   return tex_make(r, &i->t, fmt, samples, w, h, levels, written);
 }
 
 void vkr_on_shape_made(vkr_renderer *r, vkr_shape_made_t cb, void *ctx)
@@ -1373,6 +1459,38 @@ void vkr_texture_delete(vkr_renderer *r, unsigned h)
          r->bound[u] = 0;
 }
 
+/* @from of the upload ring to texel @x, @y of level @level: ahead of the list,
+ * where nothing in it uses the image yet and there is room, else in it */
+static void copy_in(vkr_renderer *r, d12_tex *t, unsigned level, unsigned x, unsigned y,
+      const D3D12_PLACED_SUBRESOURCE_FOOTPRINT *from)
+{
+   const UINT64 list = r->submitted + 1;
+   D3D12_TEXTURE_COPY_LOCATION at, to;
+   if (t->used != list && r->n_fills < D12_MAX_FILLS && r->ahead)
+   {
+      d12_fill *f = &r->fills[r->n_fills++];
+      f->res   = t->res;
+      f->from  = t->filled == list ? D12_FILL_AGAIN : t->state;
+      f->level = level;
+      f->x     = x;
+      f->y     = y;
+      f->at    = *from;
+      t->filled = list;
+      t->state  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+      return;
+   }
+   want_state(r, t, D3D12_RESOURCE_STATE_COPY_DEST);
+   memset(&at, 0, sizeof(at));
+   memset(&to, 0, sizeof(to));
+   at.pResource = r->up.buf;
+   at.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+   at.PlacedFootprint = *from;
+   to.pResource = t->res;
+   to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+   to.SubresourceIndex = level;
+   ID3D12GraphicsCommandList_CopyTextureRegion(r->list, &to, x, y, 0, &at, NULL);
+}
+
 /* Texels from the upload ring into rows @y.. of level @level. Lent memory
  * of a pitch the device copies from is read where it lies; anything else
  * is written to the ring once, a chunk of rows at a time. */
@@ -1385,37 +1503,23 @@ static void upload(vkr_renderer *r, d12_tex *t, unsigned level, unsigned x, unsi
    const int lent = src >= r->up.map && src < r->up.map + r->up.bytes;
    const int convert = t->fmt == VKR_FMT_RGB5A1;
    const size_t pitch = r->free_pitch ? tight : (tight + 255u) & ~(size_t)255u;
-   D3D12_TEXTURE_COPY_LOCATION from, to;
-   D3D12_BOX box;
+   D3D12_PLACED_SUBRESOURCE_FOOTPRINT from;
    unsigned done, rows;
 
    frame_begin(r);
-   want_state(r, t, D3D12_RESOURCE_STATE_COPY_DEST);
    memset(&from, 0, sizeof(from));
-   memset(&to, 0, sizeof(to));
-   to.pResource = t->res;
-   to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-   to.SubresourceIndex = level;
-   from.pResource = r->up.buf;
-   from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-   from.PlacedFootprint.Footprint.Format = dxgi_format(t->fmt, 0);
-   from.PlacedFootprint.Footprint.Width = w;
-   from.PlacedFootprint.Footprint.Depth = 1;
-   box.left = 0;
-   box.right = w;
-   box.top = 0;
-   box.front = 0;
-   box.back = 1;
+   from.Footprint.Format = dxgi_format(t->fmt, 0);
+   from.Footprint.Width = w;
+   from.Footprint.Depth = 1;
 
    if (lent && pitch == tight && (r->free_pitch || (size_t)(src - r->up.map) % 512u == 0))
    {
       if (convert)
          convert_rgb5a1(src, (uint8_t*)(size_t)src, (size_t)w * h);
-      from.PlacedFootprint.Offset = (UINT64)(src - r->up.map);
-      from.PlacedFootprint.Footprint.Height = h;
-      from.PlacedFootprint.Footprint.RowPitch = (UINT)pitch;
-      box.bottom = h;
-      ID3D12GraphicsCommandList_CopyTextureRegion(r->list, &to, x, y, 0, &from, &box);
+      from.Offset = (UINT64)(src - r->up.map);
+      from.Footprint.Height = h;
+      from.Footprint.RowPitch = (UINT)pitch;
+      copy_in(r, t, level, x, y, &from);
       if (src >= r->lent_last)
          r->up.hold = D12_NO_HOLD;
       return;
@@ -1431,8 +1535,6 @@ static void upload(vkr_renderer *r, d12_tex *t, unsigned level, unsigned x, unsi
       unsigned row;
       if (!dst)
          break;
-      /* the ring may have had to wait, and the list is then a new one */
-      want_state(r, t, D3D12_RESOURCE_STATE_COPY_DEST);
       if (pitch == tight && !convert)
          memcpy(dst, src + (size_t)done * tight, tight * n);
       else
@@ -1443,11 +1545,10 @@ static void upload(vkr_renderer *r, d12_tex *t, unsigned level, unsigned x, unsi
             else
                memcpy(dst + (size_t)row * pitch, src + (size_t)(done + row) * tight, tight);
          }
-      from.PlacedFootprint.Offset = at % r->up.bytes;
-      from.PlacedFootprint.Footprint.Height = n;
-      from.PlacedFootprint.Footprint.RowPitch = (UINT)pitch;
-      box.bottom = n;
-      ID3D12GraphicsCommandList_CopyTextureRegion(r->list, &to, x, y + done, 0, &from, &box);
+      from.Offset = at % r->up.bytes;
+      from.Footprint.Height = n;
+      from.Footprint.RowPitch = (UINT)pitch;
+      copy_in(r, t, level, x, y + done, &from);
    }
    if (lent && src >= r->lent_last)
       r->up.hold = D12_NO_HOLD;
@@ -1469,7 +1570,10 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
             || i->t.samples != (samples ? samples : 1) || i->t.levels != levels))
    {
       image_let_go(r, i);
-      if (!image_create(r, i, fmt, samples, w, hgt, levels))
+      if (!image_create(r, i, fmt, samples, w, hgt, levels,
+               /* (in one copy: a part of it is no first write of a target) */
+               data && data_bytes && samples <= 1 && levels == 1 && fmt != VKR_FMT_DEPTH
+               && (((size_t)w * texel_bytes(fmt) + 255u) & ~(size_t)255u) * hgt <= D12_CHUNK_BYTES))
          return;
       r->dirty_targets = 1;
    }
@@ -1488,7 +1592,7 @@ void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, u
    for (k = 0; k < count && r->n_stock < D12_MAX_STOCK; k++)
    {
       d12_tex t;
-      if (!tex_make(r, &t, fmt, samples, w, h, 1))
+      if (!tex_make(r, &t, fmt, samples, w, h, 1, 0))
          return;
       r->stock[r->n_stock++] = t;
    }
@@ -1698,7 +1802,7 @@ static int window_image(vkr_renderer *r, d12_tex *f)
       r->window_w = 320;
       r->window_h = 240;
    }
-   if (!tex_make(r, &t, VKR_FMT_RGBA8, 1, r->window_w, r->window_h, 1))
+   if (!tex_make(r, &t, VKR_FMT_RGBA8, 1, r->window_w, r->window_h, 1, 0))
       return f->res != NULL;
    tex_free(r, f);
    *f = t;
@@ -3666,7 +3770,7 @@ static int upscaler_images(vkr_renderer *r, d12_tex *t, unsigned w, unsigned h)
       clear.Format = dxgi_format(formats[i], 2);
       if (formats[i] == VKR_FMT_DEPTH)
          clear.DepthStencil.Depth = 1.f;
-      if (!tex_make_cleared(r, &made[i], formats[i], 1, w, h, 1, &clear))
+      if (!tex_make_cleared(r, &made[i], formats[i], 1, w, h, 1, &clear, 0))
       {
          while (i--)
             tex_free(r, &made[i]);
@@ -4536,6 +4640,13 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
                &d12_iid_list, (void**)&r->list)))
       goto fail;
    ID3D12GraphicsCommandList_Close(r->list);
+   r->fills = (d12_fill*)malloc(D12_MAX_FILLS * sizeof(r->fills[0]));
+   r->fill_barriers = (D3D12_RESOURCE_BARRIER*)malloc(D12_MAX_FILLS * sizeof(r->fill_barriers[0]));
+   if (!r->fills || !r->fill_barriers
+         || FAILED(ID3D12Device_CreateCommandList(r->dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, r->allocators[0].a, NULL,
+               &d12_iid_list, (void**)&r->ahead)))
+      goto fail;
+   ID3D12GraphicsCommandList_Close(r->ahead);
    if (r->dynamic_bias && FAILED(ID3D12GraphicsCommandList_QueryInterface(r->list, &d12_iid_list9, (void**)&r->list9)))
    {
       r->list9 = NULL;
@@ -4767,6 +4878,9 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
    release(r->dsv_heap);
    release(r->list9);
    release(r->list);
+   release(r->ahead);
+   free(r->fills);
+   free(r->fill_barriers);
    for (i = 0; i < r->n_allocators; i++)
       release(r->allocators[i].a);
    release(r->fence);

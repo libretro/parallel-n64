@@ -18,4 +18,7 @@ void dk_software_draws(int on);
  * missing; each is printed. */
 unsigned dk_software_complaints(void);
 
+/* How many times a list had draws wait for the ones before them. */
+unsigned long dk_software_waits(void);
+
 #endif

@@ -419,7 +419,7 @@ GLuint rice_vk_texture_new(unsigned w, unsigned h)
         t = vkr_texture_new(vk.r);
         if (!t || t >= VK_HANDLES)
             return 0;
-        vkr_texture_init(vk.r, t, VKR_FMT_BGRA8, 1, w, h, 0, 1, NULL, 0);
+        /* (its image is made with its first texels: not cleared for them) */
     }
     /* GL's defaults for a new texture */
     vk.tex[t].w = (uint16_t)w;
@@ -437,7 +437,7 @@ void rice_vk_texture_upload(GLuint tex, unsigned w, unsigned h, const void *texe
         return;
     /* the texels as Rice converted them: the one copy is into the ring,
      * from where the GPU takes them */
-    vkr_texture_update(vk.r, tex, 0, 0, 0, w, h, texels, (size_t)w * h * 4);
+    vkr_texture_init(vk.r, tex, VKR_FMT_BGRA8, 1, w, h, 0, 1, texels, (size_t)w * h * 4);
 }
 
 void rice_vk_texture_delete(GLuint tex)

@@ -37,6 +37,9 @@ static void sw_complain(const char *what, unsigned long a, unsigned long b)
 
 unsigned dk_software_complaints(void) { return sw_complaints; }
 
+static unsigned long sw_waits;
+unsigned long dk_software_waits(void) { return sw_waits; }
+
 static int sw_drawing = 1;
 void dk_software_draws(int on) { sw_drawing = on; }
 
@@ -395,6 +398,8 @@ void dkCmdBufBarrier(DkCmdBuf c, DkBarrier mode, uint32_t flags)
       c->copied  = 0;
       c->pieces += 2;
    }
+   else
+      sw_waits++;
    q->mode  = mode;
    q->flags = flags;
 }
