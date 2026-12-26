@@ -33,6 +33,7 @@
 #include <stdint.h>
 
 #include "dx_shader.h"
+#include "spvg_spec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,20 +41,13 @@ extern "C" {
 
 #define SPVG_PUSH_SPACE 15
 
-/* a specialization constant's value, by its SpecId */
-typedef struct spvg_spec
-{
-   uint32_t id;
-   uint32_t value;
-} spvg_spec;
-
 /* Bytes of scratch a translation needs: allocated once by the caller. */
 size_t spvg_scratch_size(void);
 
 /* Names the translator: what it writes for a module changes only when
  * this does, so DXIL kept on disk under it can be used again. The CRC-32
  * of the sources (tools/ci/spvg_dxil_stamp.py checks it, and writes it). */
-#define SPVG_DXIL_SOURCES 0xf5ca7aadu
+#define SPVG_DXIL_SOURCES 0xf5e49d82u
 
 /* A vertex shader's position keeps Vulkan's clip space (y down), where
  * D3D's has y up: for what goes back to Vulkan (the tests). */

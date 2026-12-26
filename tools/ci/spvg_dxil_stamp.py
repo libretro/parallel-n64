@@ -15,7 +15,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.join(HERE, "..", "..", "mupen64plus-video-gliden64", "src", "Graphics", "D3DContext")
-SOURCES = ("spvg_dxil.c", "dxil_writer.c", "dxil_writer.h", "dx_container.c", "dx_shader.h")
+SOURCES = ("spvg_dxil.c", "spvg_module.h", "dxil_writer.c", "dxil_writer.h", "dx_container.c", "dx_shader.h")
 HEADER = os.path.join(DIR, "spvg_dxil.h")
 DEFINE = re.compile(rb"(#define SPVG_DXIL_SOURCES )0x([0-9a-f]{8})u")
 
