@@ -21,6 +21,11 @@ typedef struct g64_emit
    const int *key;
 } g64_emit;
 
+/* glitch64_vk_values' members made of bytes over 255 */
+const uint8_t glitch64_vk_unit[GLITCH64_VK_VEC4S] = {
+   15, 15, 1 << 2, 0, 7, 7, 15, 0, 0, 0, 0, 15, 0
+};
+
 static void declare_values(g64_emit *e)
 {
    spv_module *m = e->m;
@@ -151,6 +156,13 @@ static spv_v read_texel(g64_emit *e, uint32_t var, spv_v tc, spv_v size, int bit
    uint32_t s = spv_load_sampler(m, var, spv_sampled_image(m, 0, 0));
    spv_var out = spv_local(m, T_F4);
    spv_if_t b;
+   if (m->terse && e->key && (e->key[16] & bit))
+   {
+      if (!(m->less & SPV_LESS_TAPS))
+         return vkr_terse_filter(m, s, tc, size, 0);
+      m->linear |= bit == G64VK_3POINT0 ? 1u : 2u;
+      return spv_sample(m, s, tc);
+   }
    if (spv_if(m, &b, flag(e, bit)))
    {
       spv_v off = spv_fract(m, spv_sub(m, spv_mul(m, tc, size), spv_vec(m, T_F2, 0.5f, 0.5f, 0, 0)));
@@ -268,12 +280,40 @@ static spv_v bl_cycle(g64_emit *e, int shift, spv_c whole, spv_v rgb, spv_v in_a
    return spv_load(m, res);
 }
 
+/* The level's fraction of tile 0's coordinates @st, in texels, where a
+ * shader has no derivatives (SPV_LESS_SLOPES): as below, from the power of
+ * two a sampler finds */
+static spv_v level_of_samplers(g64_emit *e, const uint32_t *names, spv_v st)
+{
+   spv_module *m = e->m;
+   spv_v level = u(e, U_LEVEL);
+   spv_v l      = vkr_level(m, names, st), whole = spv_x(m, l, 1);
+   spv_v detail = spv_gt(m, spv_x(m, level, 2), spv_f(m, 0.5f));
+   spv_v n      = spv_pow(m, spv_f(m, 2.f), spv_sub(m, spv_x(m, l, 0), spv_max(m, whole, spv_f(m, 0.f))));
+   spv_var frac = spv_local(m, T_F1);
+   spv_if_t mg, w;
+   if (spv_if(m, &mg, spv_cond(spv_lt(m, whole, spv_f(m, -0.5f)))))
+   {
+      spv_v last = spv_select(m, spv_lt(m, spv_x(m, level, 1), spv_f(m, 0.5f)), spv_f(m, 1.f), spv_f(m, 0.f));
+      spv_store(m, frac, spv_select(m, detail, spv_max(m, n, spv_x(m, level, 0)), last));
+   }
+   if (spv_else(m, &mg))
+   {
+      spv_store(m, frac, spv_clamp(m, spv_sub(m, n, spv_f(m, 1.f)), 0.f, 1.f));
+      if (spv_if(m, &w, spv_and(m, spv_cond(spv_ge(m, whole, spv_x(m, level, 1))), spv_not(m, spv_cond(detail)))))
+         spv_store(m, frac, spv_f(m, 1.f));
+      spv_endif(m, &w);
+   }
+   spv_endif(m, &mg);
+   return spv_load(m, frac);
+}
+
 const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, unsigned *count)
 {
    g64_emit e;
    spv_v v_shade, v_tc0, v_tc1, v_xy, frag;
    spv_var color, depth_out;
-   uint32_t tex0, tex1;
+   uint32_t tex0, tex1, names[2];
 
    e.m = m;
    e.key = depth ? NULL : key;
@@ -300,6 +340,8 @@ const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, u
    }
 
    tex1    = declare_sampler(m, VKR_BIND_TEX1);
+   if (m->less & SPV_LESS_SLOPES)
+      vkr_level_samplers(m, names);
    color   = spv_output(m, T_F4, 0);
    v_shade = spv_input(m, T_F4, 0);
    v_tc0   = spv_input(m, T_F2, 1);
@@ -317,7 +359,7 @@ const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, u
       spv_v testu = u(&e, U_TEST);
       spv_if_t b;
 
-      if (spv_if(m, &b, flag(&e, G64VK_DITHER)))
+      if (spv_if(m, &b, (m->less & SPV_LESS_NOISE) ? spv_known(0) : flag(&e, G64VK_DITHER)))
       {
          spv_v p = load_in(m, v_xy);
          spv_v px = spv_x(m, p, 0), py = spv_x(m, p, 1);
@@ -354,7 +396,9 @@ const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, u
          int c;
 
          spv_store(m, lod, spv_x(m, consts, 3));
-         if (spv_if(m, &l, flag(&e, G64VK_LOD_PIXEL)))
+         if (e.key && (e.key[16] & G64VK_LOD_PIXEL) && (m->less & (SPV_LESS_LEVELS | SPV_LESS_SLOPES)) == SPV_LESS_SLOPES)
+            spv_store(m, lod, level_of_samplers(&e, names, spv_mul(m, tc0, xy_(m, exact))));
+         else if (spv_if(m, &l, (m->less & (SPV_LESS_LEVELS | SPV_LESS_SLOPES)) ? spv_known(0) : flag(&e, G64VK_LOD_PIXEL)))
          {
             /* the RDP's LOD: the largest step of tile 0's texel
              * coordinates to the next pixel across or down */
@@ -384,11 +428,13 @@ const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, u
                }
             }
             spv_endif(m, &mg);
+            spv_endif(m, &l);
          }
-         spv_endif(m, &l);
 
          spv_store(m, noise, spv_f(m, 0.f));
-         if (spv_if(m, &l, flag(&e, G64VK_NOISE)))
+         if (m->less & SPV_LESS_NOISE)
+            spv_store(m, noise, spv_f(m, 0.5f));
+         if (spv_if(m, &l, (m->less & SPV_LESS_NOISE) ? spv_known(0) : flag(&e, G64VK_NOISE)))
          {
             spv_v fc = spv_add(m, spv_xy(m, load_in(m, frag)), spv_spread(m, spv_x(m, level, 3), 2));
             spv_v d = spv_dot(m, fc, spv_vec(m, T_F2, 12.9898f, 78.233f, 0, 0));

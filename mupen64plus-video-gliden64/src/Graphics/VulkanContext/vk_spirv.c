@@ -960,6 +960,15 @@ spv_v spv_sample(spv_module *m, uint32_t s, spv_v coord)
    return mk(id, T_F4);
 }
 
+spv_v spv_sample_bias(spv_module *m, uint32_t s, spv_v coord, spv_v bias)
+{
+   uint32_t id = spv_id(m);
+   uint32_t w[6];
+   w[0] = spv_type(m, T_F4); w[1] = id; w[2] = s; w[3] = coord.id; w[4] = 1; w[5] = bias.id;
+   opn(m, &m->code, OP_SAMPLE_IMPLICIT, w, 6);
+   return mk(id, T_F4);
+}
+
 spv_v spv_sample_lod(spv_module *m, uint32_t s, spv_v coord, spv_v lod)
 {
    uint32_t id = spv_id(m);

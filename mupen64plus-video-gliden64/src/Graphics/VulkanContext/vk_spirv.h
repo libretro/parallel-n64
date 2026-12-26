@@ -80,7 +80,27 @@ typedef struct spv_module
    unsigned n_consts;
    struct { uint32_t storage; uint32_t type; uint32_t id; } ptrs[SPV_MAX_PTRS];
    unsigned n_ptrs;
+   /* Set by who asks for a shader, before the writer is called, and left
+    * by all here: the shader is for a device with room for few
+    * instructions (Direct3D 9's shader model 2), so what it does is
+    * written the short way; and what it is to do without, SPV_LESS_*, for
+    * one that did not fit as it was. */
+   int      terse;
+   unsigned less;
+   unsigned linear; /* by the writer: the tiles left to their samplers (SPV_LESS_TAPS), a bit each */
 } spv_module;
+
+/* in the order they are given up */
+enum
+{
+   SPV_LESS_SLOPES = 1 << 0,  /* derivatives: the level of detail as the samplers find it (vkr_level) */
+   SPV_LESS_DITHER = 1 << 1,  /* noise in the lowest bits of what is written */
+   SPV_LESS_HALOS  = 1 << 2,  /* a filter that goes by the texels' alpha: the plain one */
+   SPV_LESS_WRAP   = 1 << 3,  /* the combiner's overflow told to the last step */
+   SPV_LESS_TAPS   = 1 << 4,  /* a filter of the shader's own: the sampler's, which is to be linear */
+   SPV_LESS_LEVELS = 1 << 5,  /* the level of detail: a tile each, no fraction from the pixels */
+   SPV_LESS_NOISE  = 1 << 6   /* the combiner's noise, and the noise that kills pixels */
+};
 
 /* Once per module object; 0 when out of memory. */
 int  spv_init(spv_module *m);
@@ -188,6 +208,8 @@ spv_c spv_not(spv_module *m, spv_c a);
 
 uint32_t spv_load_sampler(spv_module *m, uint32_t variable, uint32_t type);
 spv_v spv_sample(spv_module *m, uint32_t s, spv_v coord);
+/* (the level the sampler picks, moved by @bias) */
+spv_v spv_sample_bias(spv_module *m, uint32_t s, spv_v coord, spv_v bias);
 spv_v spv_sample_lod(spv_module *m, uint32_t s, spv_v coord, spv_v lod);
 spv_v spv_fetch(spv_module *m, uint32_t s, spv_v coord);
 spv_v spv_fetch_ms(spv_module *m, uint32_t s, spv_v coord, int32_t sample);

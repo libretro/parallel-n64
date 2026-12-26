@@ -61,6 +61,7 @@ typedef struct emit_t
    uint32_t tex[2], ms[2], noise, depth;
    uint32_t zimg, dzimg;
    uint32_t zimg_v, dzimg_v;
+   uint32_t level[2];              /* SPV_LESS_SLOPES */
    spv_var writer_out;             /* writers */
    spv_var zimg_out, dzimg_out;    /* depth_targets */
 
@@ -276,9 +277,86 @@ static spv_v tex_at(E *e, uint32_t s, spv_v tc, spv_v size, spv_v off)
    return spv_sample(m, s, spv_sub(m, tc, spv_div(m, off, size)));
 }
 
+/* What tex_filter and the like do in twice as many instructions: the
+ * texel the three are counted from is a corner of the four, whose way to
+ * the others is one texel by a sign. The places of the texels, three or
+ * with @four four, and how much of the second and third there is */
+static void terse_taps(spv_module *m, spv_v tc, spv_v size, int four, spv_v *at, spv_v *wx, spv_v *wy)
+{
+   spv_v inv = spv_div(m, spv_vec(m, T_F2, 1.f, 1.f, 0, 0), size);
+   spv_v f   = spv_fract(m, spv_sub(m, spv_mul(m, tc, size), spv_vec(m, T_F2, 0.5f, 0.5f, 0, 0)));
+   if (!four)
+   {
+      spv_var way = spv_local(m, T_F2), w = spv_local(m, T_F2);
+      spv_if_t b;
+      if (spv_if(m, &b, spv_cond(spv_ge(m, spv_add(m, spv_x(m, f, 0), spv_x(m, f, 1)), spv_f(m, 1.f)))))
+      {
+         spv_store(m, way, spv_neg(m, inv));
+         spv_store(m, w, spv_sub(m, spv_vec(m, T_F2, 1.f, 1.f, 0, 0), f));
+      }
+      if (spv_else(m, &b))
+      {
+         spv_store(m, way, inv);
+         spv_store(m, w, f);
+      }
+      spv_endif(m, &b);
+      f   = spv_load(m, w);
+      inv = spv_load(m, way);
+   }
+   *wx   = spv_x(m, f, 0);
+   *wy   = spv_x(m, f, 1);
+   at[0] = spv_sub(m, tc, spv_mul(m, f, inv));
+   at[1] = spv_add(m, at[0], spv_mul(m, inv, spv_vec(m, T_F2, 1.f, 0.f, 0, 0)));
+   at[2] = spv_add(m, at[0], spv_mul(m, inv, spv_vec(m, T_F2, 0.f, 1.f, 0, 0)));
+   if (four)
+      at[3] = spv_add(m, at[0], inv);
+}
+
+static spv_v terse_mixed(spv_module *m, const spv_v *t, int four, spv_v wx, spv_v wy)
+{
+   if (four)
+      return spv_mix(m, spv_mix(m, t[0], t[1], wx), spv_mix(m, t[2], t[3], wx), wy);
+   return spv_add(m, spv_add(m, t[0], spv_mul(m, spv_sub(m, t[1], t[0]), wx)), spv_mul(m, spv_sub(m, t[2], t[0]), wy));
+}
+
+spv_v vkr_terse_filter(spv_module *m, uint32_t s, spv_v tc, spv_v size, int four)
+{
+   spv_v at[4], wx, wy;
+   int   i;
+   terse_taps(m, tc, size, four, at, &wx, &wy);
+   for (i = 0; i < (four ? 4 : 3); i++)
+      at[i] = spv_sample(m, s, at[i]);
+   return terse_mixed(m, at, four, wx, wy);
+}
+
+void vkr_level_samplers(spv_module *m, uint32_t names[2])
+{
+   unsigned k;
+   for (k = 0; k < 2; k++)
+   {
+      names[k] = spv_global(m, spv_sampled_image(m, 0, 0), SPV_UNIFORM_CONSTANT);
+      spv_decorate1(m, names[k], SPV_DEC_SET, 0);
+      spv_decorate1(m, names[k], SPV_DEC_BINDING, k ? VKR_BIND_LEVEL_WHOLE : VKR_BIND_LEVEL);
+   }
+}
+
+spv_v vkr_level(spv_module *m, const uint32_t names[2], spv_v tc)
+{
+   const uint32_t type = spv_sampled_image(m, 0, 0);
+   /* (four times as many: a texture that is magnified has a level too) */
+   const spv_v at = spv_mul(m, tc, spv_f(m, 4.f / (float)VKR_LEVEL_SIZE));
+   const spv_v blended = spv_sample(m, spv_load_sampler(m, names[0], type), at);
+   const spv_v whole   = spv_sample_bias(m, spv_load_sampler(m, names[1], type), at, spv_f(m, -0.5f));
+   return spv_sub(m, spv_mul(m, spv_vec2(m, spv_x(m, blended, 0), spv_x(m, whole, 0)), spv_f(m, 255.f / (float)VKR_LEVEL_STEP)),
+         spv_vec(m, T_F2, 2.f, 2.f, 0.f, 0.f));
+}
+
 static spv_v fetch_frag(E *e, uint32_t s)
 {
    spv_module *m = e->m;
+   if (m->terse)
+      return spv_sample(m, s, spv_mul(m, spv_xy(m, e->frag_coord),
+               spv_div(m, spv_vec(m, T_F2, 1.f, 1.f, 0, 0), spv_to_float(m, spv_texture_size(m, s, spv_i(m, 0))))));
    return spv_fetch(m, s, spv_to_int(m, spv_xy(m, e->frag_coord)));
 }
 
@@ -293,6 +371,18 @@ static void tex_filter(E *e, uint32_t s, spv_v tc, spv_var out)
    spv_if_t b;
    int mode = e->cfg->filter_mode;
 
+   if (m->less & SPV_LESS_HALOS)
+      mode &= 1;
+   if (m->less & SPV_LESS_TAPS)
+   {
+      spv_store(m, out, spv_sample(m, s, tc));
+      return;
+   }
+   if (m->terse && mode < 2)
+   {
+      spv_store(m, out, vkr_terse_filter(m, s, tc, size, mode));
+      return;
+   }
    off = spv_fract(m, spv_sub(m, spv_mul(m, tc, size), spv_vec(m, T_F2, 0.5f, 0.5f, 0, 0)));
    off = spv_sub(m, off, spv_step(m, spv_f(m, 1.0f), spv_add(m, spv_x(m, off, 0), spv_x(m, off, 1))));
    ox = spv_x(m, off, 0);
@@ -460,6 +550,8 @@ static void read_tex(E *e, int tile, spv_var out, int filtering, int copy_mode)
             spv_store(m, out, spv_sample(m, s, tc));
          if (spv_else(m, &f))
          {
+            if (m->less & SPV_LESS_TAPS)
+               m->linear |= 1u << tile;
             if (filtering)
                tex_filter(e, s, tc, out);
          }
@@ -489,7 +581,15 @@ static void read_tex_ms(E *e, int tile, spv_var out)
                   : spv_texture_size_ms(m, s)), e->tc[tile])));
    spv_endif(m, &b);
 
-   if (resolved)
+   if (resolved && m->terse)
+   {
+      if (spv_if(m, &b, eq_i(e, mono, 3)))
+         spv_store(m, out, fetch_frag(e, s));
+      if (spv_else(m, &b))
+         spv_store(m, out, spv_sample(m, s, e->tc[tile]));
+      spv_endif(m, &b);
+   }
+   else if (resolved)
       spv_store(m, out, spv_fetch(m, s, spv_load(m, coord)));
    else
    {
@@ -517,6 +617,28 @@ static void read_filtered(E *e, int tile, spv_var out, int copy_mode)
       read_tex(e, tile, out, 1, copy_mode);
 }
 
+/* yuv_convert, its three sums at once */
+static void yuv_convert_terse(E *e, spv_var out, spv_v format)
+{
+   spv_module *m = e->m;
+   spv_v params  = spv_to_float(m, u(e, U_convertParams));
+   spv_v zero    = spv_f(m, 0.f), c, sum;
+   spv_v p0 = spv_x(m, params, 0), p1 = spv_x(m, params, 1), p2 = spv_x(m, params, 2), p3 = spv_x(m, params, 3);
+   spv_var ic = spv_local(m, T_F3);
+   spv_if_t b;
+   spv_store(m, ic, spv_floor(m, spv_mul(m, spv_xyz(m, spv_load(m, out)), spv_f(m, 255.f))));
+   if (spv_if(m, &b, eq_i(e, format, 1)))
+      spv_store(m, ic, spv_sub(m, spv_load(m, ic), spv_vec(m, T_F3, 128.f, 128.f, 0.f, 0.f)));
+   spv_endif(m, &b);
+   c   = spv_load(m, ic);
+   sum = spv_add(m, spv_mul(m, spv_vec3(m, zero, spv_mul(m, p1, spv_f(m, 1.f / 256.f)), spv_mul(m, p3, spv_f(m, 1.f / 256.f))),
+                  spv_x(m, c, 0)), spv_vec(m, T_F3, 0.5f, 0.5f, 0.5f, 0.f));
+   sum = spv_add(m, spv_mul(m, spv_vec3(m, spv_mul(m, p0, spv_f(m, 1.f / 256.f)), spv_mul(m, p2, spv_f(m, 1.f / 256.f)), zero),
+                  spv_x(m, c, 1)), sum);
+   sum = spv_to_float(m, spv_to_int(m, sum));
+   spv_store(m, out, spv_mul(m, spv_add(m, spv_vec3_1(m, sum, zero), spv_x(m, c, 2)), spv_f(m, 1.f / 255.f)));
+}
+
 static void yuv_convert(E *e, spv_var out, spv_v format)
 {
    spv_module *m = e->m;
@@ -526,6 +648,11 @@ static void yuv_convert(E *e, spv_var out, spv_v format)
    spv_v p0, p1, p2, p3, half, shift;
    spv_if_t b;
 
+   if (m->terse)
+   {
+      yuv_convert_terse(e, out, format);
+      return;
+   }
    spv_store(m, icolor, spv_to_int(m, spv_mul(m, spv_load(m, out), spv_f(m, 255.0f))));
    if (spv_if(m, &b, eq_i(e, format, 1)))
    {
@@ -591,8 +718,10 @@ static void read_tile1(E *e)
 static spv_v lod_read(E *e, uint32_t s, spv_v tc, spv_v lod, int explicit_lod)
 {
    spv_module *m = e->m;
-   if (!e->cfg->three_point)
+   if (!e->cfg->three_point || (m->less & SPV_LESS_TAPS))
       return explicit_lod ? spv_sample_lod(m, s, tc, lod) : spv_sample(m, s, tc);
+   if (m->terse && !explicit_lod)
+      return vkr_terse_filter(m, s, tc, spv_to_float(m, spv_texture_size(m, s, spv_i(m, 0))), 0);
    {
       spv_v size = spv_to_float(m, spv_texture_size(m, s, spv_to_int(m, lod)));
       spv_v off  = spv_fract(m, spv_sub(m, spv_mul(m, tc, size), spv_vec(m, T_F2, 0.5f, 0.5f, 0, 0)));
@@ -615,6 +744,100 @@ static spv_v lod_read(E *e, uint32_t s, spv_v tc, spv_v lod, int explicit_lod)
    }
 }
 
+/* mipmap() where a shader has no derivatives and names no level: which
+ * level it is a sampler says (vkr_level), and the two about it are what
+ * tile 1's own picks half a level either way. All of them go by the same
+ * steps of the coordinates, so none is on the other side of a level from
+ * the rest. (The steps down the screen too, where mipmap has those across
+ * it alone.) */
+static spv_v mipmap_by_samplers(E *e)
+{
+   spv_module *m = e->m;
+   uint32_t s0 = load_tex(e, e->tex[0], 0, 0);
+   uint32_t s1 = load_tex(e, e->tex[1], 0, 0);
+   spv_v zero = spv_f(m, 0.f), one = spv_f(m, 1.f);
+   spv_v l       = vkr_level(m, e->level, spv_mul(m, e->lod_tc, u(e, U_screenScale)));
+   spv_v whole   = spv_x(m, l, 1);
+   spv_v detail  = u(e, U_textureDetail);
+   spv_v fmax    = spv_to_float(m, u(e, U_maxTile));
+   spv_c magnify = spv_cond(spv_lt(m, whole, spv_f(m, -0.5f)));
+   spv_c first   = spv_cond(spv_lt(m, whole, spv_f(m, 0.5f)));
+   spv_c det2    = ne0(e, spv_band(m, detail, spv_i(m, 2)));
+   spv_c levels  = spv_not(m, eq_i(e, u(e, U_maxTile), 0));
+   spv_var frac  = spv_local(m, T_F1);
+   /* (the levels are by the N64's pixels, the samplers go by the screen's) */
+   spv_v finer   = spv_log2(m, u_x(e, U_screenScale, 0));
+   spv_if_t b, b2, b3;
+
+   m->linear |= 2u;
+   spv_store(m, e->rt0, lod_read(e, s0, e->tc[0], zero, 0));
+   spv_store(m, frac, spv_clamp(m, spv_sub(m, spv_pow(m, spv_f(m, 2.f), spv_sub(m, spv_x(m, l, 0), spv_max(m, whole, zero))),
+                  spv_step(m, zero, whole)), 0.f, 1.f));
+   if (spv_if(m, &b, eq_i(e, detail, 0)))
+   {
+      if (spv_if(m, &b2, magnify))
+         spv_store(m, frac, zero);
+      spv_endif(m, &b2);
+      if (spv_if(m, &b2, spv_cond(spv_ge(m, spv_max(m, whole, zero), fmax))))
+         spv_store(m, frac, one);
+      spv_endif(m, &b2);
+   }
+   if (spv_else(m, &b))
+   {
+      if (spv_if(m, &b2, magnify))
+      {
+         spv_store(m, frac, spv_max(m, spv_load(m, frac), u(e, U_minLod)));
+         if (spv_if(m, &b3, ne0(e, spv_band(m, detail, spv_i(m, 1)))))
+            spv_store(m, frac, spv_sub(m, one, spv_load(m, frac)));
+         spv_endif(m, &b3);
+      }
+      spv_endif(m, &b2);
+   }
+   spv_endif(m, &b);
+
+   if (spv_if(m, &b, spv_and(m, levels, ne0(e, u(e, U_enableLod)))))
+   {
+      if (spv_if(m, &b2, det2))
+      {
+         spv_v lo = spv_sample_bias(m, s1, e->tc[1], spv_add(m, finer, spv_f(m, 0.5f)));
+         spv_store(m, e->rt1, spv_sample_bias(m, s1, e->tc[1], spv_add(m, finer, spv_f(m, 1.5f))));
+         spv_store(m, e->rt0, lo);
+      }
+      if (spv_else(m, &b2))
+      {
+         spv_v lo = spv_sample_bias(m, s1, e->tc[1], spv_add(m, finer, spv_f(m, -0.5f)));
+         spv_store(m, e->rt1, spv_sample_bias(m, s1, e->tc[1], spv_add(m, finer, spv_f(m, 0.5f))));
+         if (spv_if(m, &b3, spv_and(m, magnify, eq_i(e, detail, 0))))
+            spv_store(m, e->rt1, spv_load(m, e->rt0));
+         spv_endif(m, &b3);
+         if (spv_if(m, &b3, spv_not(m, first)))
+            spv_store(m, e->rt0, lo);
+         spv_endif(m, &b3);
+      }
+      spv_endif(m, &b2);
+   }
+   if (spv_else(m, &b))
+   {
+      spv_store(m, e->rt1, lod_read(e, s1, e->tc[1], zero, 0));
+      if (spv_if(m, &b2, spv_and(m, ne0(e, u(e, U_enableLod)), spv_not(m, levels))))
+      {
+         if (spv_if(m, &b3, spv_not(m, det2)))
+            spv_store(m, e->rt1, spv_load(m, e->rt0));
+         if (spv_else(m, &b3))
+         {
+            spv_if_t b4;
+            if (spv_if(m, &b4, spv_not(m, magnify)))
+               spv_store(m, e->rt0, spv_load(m, e->rt1));
+            spv_endif(m, &b4);
+         }
+         spv_endif(m, &b3);
+      }
+      spv_endif(m, &b2);
+   }
+   spv_endif(m, &b);
+   return spv_load(m, frac);
+}
+
 /* Writes readtex0, readtex1 and returns the LOD fraction. */
 static spv_v mipmap(E *e)
 {
@@ -624,16 +847,28 @@ static spv_v mipmap(E *e)
    spv_var ret = spv_local(m, T_F1);
    spv_if_t b, b2;
 
-   if (!e->cfg->enable_lod)
+   if (!e->cfg->enable_lod || (m->less & SPV_LESS_LEVELS))
    {
-      spv_store(m, e->rt0, spv_sample(m, s0, e->tc[0]));
-      spv_store(m, e->rt1, spv_sample(m, s1, e->tc[1]));
+      if (e->cfg->enable_lod)
+      {
+         if (e->cfg->three_point && (m->less & SPV_LESS_TAPS))
+            m->linear |= 3u;
+         spv_store(m, e->rt0, lod_read(e, s0, e->tc[0], spv_f(m, 0.f), 0));
+         spv_store(m, e->rt1, lod_read(e, s1, e->tc[1], spv_f(m, 0.f), 0));
+      }
+      else
+      {
+         spv_store(m, e->rt0, spv_sample(m, s0, e->tc[0]));
+         spv_store(m, e->rt1, spv_sample(m, s1, e->tc[1]));
+      }
       spv_store(m, ret, u(e, U_minLod));
       if (spv_if(m, &b, eq_i(e, u(e, U_maxTile), 0)))
          spv_store(m, ret, spv_f(m, 1.0f));
       spv_endif(m, &b);
       return spv_load(m, ret);
    }
+   if (m->less & SPV_LESS_SLOPES)
+      return mipmap_by_samplers(e);
 
    {
       spv_v zero   = spv_f(m, 0.0f);
@@ -749,11 +984,11 @@ static spv_v mipmap(E *e)
    }
 }
 
-static spv_v calc_light(E *e, spv_v shade_rgb)
+static spv_v calc_light(E *e, spv_v num_lights, spv_v shade_rgb)
 {
    spv_module *m = e->m;
    spv_var out   = spv_local(m, T_F3);
-   spv_v n       = spv_to_int(m, spv_floor(m, spv_add(m, e->num_lights, spv_f(m, 0.5f))));
+   spv_v n       = spv_to_int(m, spv_floor(m, spv_add(m, num_lights, spv_f(m, 0.5f))));
    spv_if_t b;
    int i;
 
@@ -1018,7 +1253,7 @@ static void noise_dither(E *e, spv_var clamped)
    spv_module *m = e->m;
    spv_if_t b;
 
-   if (!e->cfg->noise)
+   if (!e->cfg->noise || (m->less & SPV_LESS_DITHER))
       return;
    if (spv_if(m, &b, eq_i(e, u(e, U_colorDitherMode), 2)))
    {
@@ -1238,6 +1473,8 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       e->ms[0] = declare_sampler(e, 0, !cfg->ms_resolved, VKR_BIND_MS0);
       e->ms[1] = declare_sampler(e, 0, !cfg->ms_resolved, VKR_BIND_MS1);
    }
+   if (m->less & SPV_LESS_SLOPES)
+      vkr_level_samplers(m, e->level);
    if (cfg->n64_depth_compare && cfg->depth_targets)
    {
       e->zimg_v  = declare_sampler(e, 0, 0, VKR_BIND_DEPTH_Z);
@@ -1331,15 +1568,37 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       if (spv_else(m, &b))
       {
          spv_v scale = u(e, U_depthScale);
+         if (m->terse)
+            /* (z * 2 - 1) * scale + offset, by one multiplication */
+            spv_store(m, depth_v, spv_clamp(m, spv_add(m, spv_mul(m, spv_x(m, e->frag_coord, 2),
+                           spv_mul(m, spv_x(m, scale, 0), spv_f(m, 2.f))),
+                        spv_sub(m, spv_x(m, scale, 1), spv_x(m, scale, 0))), 0.f, 1.f));
+         else
+         {
          spv_v z     = spv_sub(m, spv_mul(m, spv_x(m, e->frag_coord, 2), spv_f(m, 2.f)), spv_f(m, 1.f));
          spv_store(m, depth_v, spv_clamp(m, spv_add(m, spv_mul(m, z, spv_x(m, scale, 0)), spv_x(m, scale, 1)), 0.f, 1.f));
+         }
       }
       spv_endif(m, &b);
    }
    frag_depth_val = spv_load(m, depth_v);
 
    /* snoise(): always read, the alpha test may want it */
-   if (cfg->noise)
+   if (cfg->noise && (m->less & SPV_LESS_NOISE))
+      e->snoise = spv_f(m, 0.5f);
+   else if (cfg->noise && m->terse)
+   {
+      /* The same texel, by its place in a picture that repeats (a sixty-
+       * fourth of one on: where a pixel's centre falls between two) */
+      spv_v size = spv_vec(m, T_F2, (float)cfg->noise_width, (float)cfg->noise_height, 0, 0);
+      spv_v from = spv_add(m, spv_to_float(m, spv_to_int(m, u(e, U_noiseOffset))),
+            spv_vec(m, T_F2, 0.015625f, 0.015625f, 0, 0));
+      spv_v p    = spv_add(m, spv_mul(m, spv_xy(m, e->frag_coord),
+                     spv_div(m, spv_vec(m, T_F2, 1.f, 1.f, 0, 0), spv_mul(m, u(e, U_screenScale), size))),
+            spv_div(m, from, size));
+      e->snoise  = spv_x(m, spv_sample(m, load_tex(e, e->noise, 0, 0), spv_fract(m, p)), 0);
+   }
+   else if (cfg->noise)
    {
       uint32_t ns = load_tex(e, e->noise, 0, 0);
       spv_v    p  = spv_add(m, spv_to_int(m, spv_div(m, spv_xy(m, e->frag_coord), u(e, U_screenScale))),
@@ -1392,8 +1651,9 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
    {
       spv_var input = spv_local(m, T_F3);
       spv_if_t l;
-      if (spv_if(m, &l, fl(e, VKR_CF_HWLIGHT)))
-         spv_store(m, input, calc_light(e, spv_xyz(m, e->shade)));
+      /* (done by the vertices, as the N64 does, where pixels have no room) */
+      if (spv_if(m, &l, m->terse ? spv_known(0) : fl(e, VKR_CF_HWLIGHT)))
+         spv_store(m, input, calc_light(e, e->num_lights, spv_xyz(m, e->shade)));
       if (spv_else(m, &l))
          spv_store(m, input, spv_xyz(m, e->shade));
       spv_endif(m, &l);
@@ -1485,9 +1745,16 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
          spv_v r = spv_load(m, res);
          if (spv_if(m, &wrap, cycle_lt(e, CYC_COPY)))
          {
+            if (m->less & SPV_LESS_WRAP)
+               /* (past 1.49 here, 1.51 there) */
+               spv_store(m, clamped, spv_clamp(m, spv_sub(m, spv_mul(m, spv_fract(m, spv_add(m, spv_mul(m, r, spv_f(m, 0.5f)),
+                              spv_f(m, 0.255f))), spv_f(m, 2.f)), spv_f(m, 0.51f)), 0.f, 1.f));
+            else
+            {
             spv_v w = spv_sub(m, spv_add(m, r, spv_mul(m, spv_step(m, r, spv_spread(m, spv_f(m, -0.51f), 4)), spv_f(m, 2.f))),
                   spv_mul(m, spv_step(m, spv_spread(m, spv_f(m, 1.51f), 4), r), spv_f(m, 2.f)));
             spv_store(m, clamped, spv_clamp(m, w, 0.f, 1.f));
+            }
          }
          if (spv_else(m, &wrap))
             spv_store(m, clamped, spv_clamp(m, r, 0.f, 1.f));
@@ -1716,6 +1983,12 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
          spv_store(m, numl, spv_f(m, 0.f));
       spv_endif(m, &b);
 
+      if (cfg->vertex_lights)
+      {
+         spv_v c = spv_load(m, shade);
+         spv_store(m, shade, spv_vec3_1(m, calc_light(e, spv_load(m, numl), spv_xyz(m, c)), spv_x(m, c, 3)));
+      }
+
       /* gl_Position.y = -gl_Position.y */
       {
          spv_v q = spv_load(m, p);
@@ -1866,6 +2139,27 @@ static void texrect_filter(E *e, uint32_t s, spv_v tc, spv_var out, spv_v test)
    spv_v taps[4];
    int i;
 
+   if (m->terse)
+   {
+      /* the same, and of the texel's difference from @test one sum asked */
+      const int four = !e->cfg->three_point;
+      if (spv_if(m, &b, spv_cond(spv_le(m, spv_dot(m, spv_abs(m, spv_sub(m, c, test)),
+                        spv_vec(m, T_F4, 1.f, 1.f, 1.f, 1.f)), spv_f(m, 0.f)))))
+         spv_kill(m);
+      spv_endif(m, &b);
+      if (spv_if(m, &b, spv_and(m, spv_cond(spv_ge(m, spv_x(m, pc_special(e), 0), spv_f(m, 1.f))),
+                  spv_cond(spv_le(m, spv_x(m, c, 3), spv_f(m, 0.f))))))
+         spv_kill(m);
+      spv_endif(m, &b);
+      terse_taps(m, tc, spv_to_float(m, spv_texture_size(m, s, spv_i(m, 0))), four, taps, &ox, &oy);
+      for (i = 0; i < 3 + four; i++)
+      {
+         spv_v t = spv_sample(m, s, taps[i]);
+         taps[i] = spv_select(m, spv_eq(m, t, test), c, t);
+      }
+      spv_store(m, out, terse_mixed(m, taps, four, ox, oy));
+      return;
+   }
    if (spv_if(m, &b, spv_cond(spv_all(m, spv_eq(m, c, test)))))
       spv_kill(m);
    spv_endif(m, &b);

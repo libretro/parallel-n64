@@ -1331,7 +1331,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) test_sm2_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2853,7 +2853,7 @@ GLIDEN64_C89 := N64.c TxFilterStub.c GLideNHQ/TextureFilters.c GLideNHQ/TextureF
 	uCodes/F3DEX095.c uCodes/F3DZEX2.c uCodes/F3DPD.c uCodes/F3DTEXA.c uCodes/F3DGOLDEN.c uCodes/S2DEX2.c uCodes/F3DBETA.c uCodes/F3DAM.c uCodes/F3DEX.c uCodes/F3DSETA.c uCodes/F3DDKR.c uCodes/F3DEX2CBFD.c uCodes/F3D.c \
 	Graphics/VulkanContext/vk_spirv.c Graphics/VulkanContext/vk_shaders.c \
 	Graphics/D3DContext/spv_parse.c Graphics/D3DContext/spv_dxbc.c Graphics/D3DContext/dx_container.c Graphics/D3DContext/dx_quads.c \
-	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c Graphics/D3DContext/spv_sm3.c Graphics/Deko3dContext/spv_maxwell.c \
+	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c Graphics/D3DContext/spv_sm3.c Graphics/D3DContext/dx9_shaders.c Graphics/Deko3dContext/spv_maxwell.c \
 	Graphics/MetalContext/air_writer.c Graphics/MetalContext/spv_air.c \
 	Graphics/VulkanContext/vk_renderer.c Graphics/VulkanContext/vk_device.c Graphics/VulkanContext/vk_upscaler.c Graphics/VulkanContext/vkr_states.c
 check_gliden64_c89:
@@ -2889,6 +2889,11 @@ SM3_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VID
 	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
 test_sm3_shaders$(EXE_EXT): tools/test_sm3_shaders.c tools/spv_run.h $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(filter .exe,$(EXE_EXT)),-ld3d9) -lm
+
+# And as shader model 2, with less where a device takes no more (dx9_shaders.c)
+SM2_SHADER_SRC := $(SM3_SHADER_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx9_shaders.c
+test_sm2_shaders$(EXE_EXT): tools/test_sm2_shaders.c tools/spv_run.h $(GLIDEN64_SPIRV_SRC) $(SM2_SHADER_SRC)
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(SM2_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(filter .exe,$(EXE_EXT)),-ld3d9) -lm
 
 # The Switch's code cache for the recompiler, on a libnx in software
 SWITCH_JIT_DIR := $(CORE_DIR)/src/device/r4300/new_dynarec/arm64

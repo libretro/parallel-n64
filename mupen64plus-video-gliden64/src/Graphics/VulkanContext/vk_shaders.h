@@ -24,8 +24,19 @@ enum
    VKR_BIND_TLUT,
    VKR_BIND_DEPTH_Z,
    VKR_BIND_DEPTH_DZ,
-   VKR_BIND_COUNT
+   VKR_BIND_COUNT,
+   /* what a shader without derivatives (SPV_LESS_SLOPES) finds the level
+    * of detail by, for the renderer that has such: vkr_level */
+   VKR_BIND_LEVEL = VKR_BIND_COUNT,
+   VKR_BIND_LEVEL_WHOLE
 };
+
+/* A square texture whose texels are the number of their level times
+ * VKR_LEVEL_STEP (over 255), read once with its levels blended and once
+ * with the nearest alone. */
+#define VKR_LEVEL_SIZE   256
+#define VKR_LEVEL_COUNT  9
+#define VKR_LEVEL_STEP   31
 
 enum
 {
@@ -120,6 +131,10 @@ typedef struct vkr_shader_config
    int folded;
    int noise_width;
    int noise_height;
+   /* a triangle's vertices are lit, as on the N64: for a combiner that
+    * lights its pixels (VKR_CF_HWLIGHT) where those are written the short
+    * way (spv_module.terse) and do not */
+   int vertex_lights;
 } vkr_shader_config;
 
 /* A combiner: its stages as op * 256 + input, four words a stage, stage 0
@@ -150,6 +165,17 @@ enum
    VKR_FS_FXAA,
    VKR_FS_COUNT
 };
+
+/* The N64's filter of three texels, or with @four a bilinear one, of a
+ * texture sampled as nearest: @size its size in texels. The short way
+ * (spv_module.terse), for every plugin. */
+/* How many texels of @tc, in texels, there are to a pixel, as the power of
+ * two that is: what the sampler finds of it, from -2 to 6, in x; and in y
+ * the whole number it takes it for when it picks a level, half a level
+ * back. By the module's own samplers, @names their variables. */
+spv_v vkr_level(spv_module *m, const uint32_t names[2], spv_v tc);
+void vkr_level_samplers(spv_module *m, uint32_t names[2]);
+spv_v vkr_terse_filter(spv_module *m, uint32_t s, spv_v tc, spv_v size, int four);
 
 /* NULL only if the module would not fit. Valid until the next call on @m. */
 const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,

@@ -17,6 +17,10 @@
 extern "C" {
 #endif
 
+/* the values that are switches, a bit a component of each vec4: a shader
+ * may be written for what they are (vkr_client_desc.known) */
+extern const uint8_t gln64_vk_known[GLN64_VK_FLOATS / 4];
+
 /* NULL if it did not fit. Valid until the next call on @m. @zhack:
  * config.zHack's depth for the triangles */
 const uint32_t *gln64_vk_vertex(spv_module *m, int zhack, unsigned *count);

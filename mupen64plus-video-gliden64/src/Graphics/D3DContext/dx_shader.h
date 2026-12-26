@@ -78,6 +78,48 @@ enum
    SM3_DEPTH_COUNT
 };
 
+/* Shader model 2, of which a device may have the plain one (2.0) or more
+ * of it (2.x, of so many instructions and what its capabilities say). A
+ * pixel shader has 32 constants then and 8 sets of coordinates, nobody
+ * tells it where its pixel is, and all of its instructions are few. */
+typedef struct sm3_two
+{
+   uint8_t  x;            /* 2.x: the version the shader is written as */
+   uint8_t  temps;
+   uint8_t  order;        /* the most texture reads that hang on each other; 0xff: any */
+   uint8_t  swizzles;     /* any there is */
+   uint8_t  gradients;    /* dsx, dsy, texldd */
+   uint16_t slots;        /* arithmetic, and as many texture ones, 2.0's 32 aside */
+   uint16_t textures;
+   /* by float constant register, a bit a component: the uniforms between 0
+    * and 1, and the integers (as floats, in @value) this shader is for */
+   const uint8_t *unit;
+   const uint8_t *known;
+   const float  (*value)[4];
+   uint16_t unit_in;      /* and the pixel shader's inputs between 0 and 1, a bit a location */
+   uint16_t screen;       /* vertex shaders': (a, b, c, d), x a + w c and y b + w d the pixel's place, times w */
+   uint16_t bgra;         /* vertex inputs that come as D3DCOLOR for UBYTE4N: x and z are each other's */
+} sm3_two;
+
+/* what is worked out of the uniforms alone, before the draw */
+#define SM3_HOST        256     /* a result's number among the constants is this and its own */
+#define SM3_HOST_OPS    96
+#define SM3_HOST_IMM    0xffffu
+#define SM3_HOST_GATHER 0xffu
+typedef struct sm3_host_op
+{
+   uint8_t  op, lanes;
+   uint8_t  mod[4];
+   uint8_t  swz[3][4];
+   uint16_t reg[4];
+   float    imm[3][4];
+} sm3_host_op;
+typedef struct sm3_host
+{
+   unsigned    count;
+   sm3_host_op op[SM3_HOST_OPS];
+} sm3_host;
+
 typedef struct sm3_options
 {
    /* the locations interpolated without the perspective, a bit each: the
@@ -95,6 +137,7 @@ typedef struct sm3_options
     * clip space; the first free. */
    uint16_t c_values, c_push, c_texture, c_position, c_free;
    uint8_t  sampler[DX_MAX_BINDINGS];
+   const sm3_two *two;  /* shader model 2; NULL: 3 */
 } sm3_options;
 
 typedef struct sm3_info
@@ -109,7 +152,18 @@ typedef struct sm3_info
    uint8_t  writes_depth;
    unsigned slots;         /* instruction slots, as the device counts them */
    unsigned temps;
+   /* shader model 2 (there @slots is of the arithmetic alone): */
+   unsigned textures;      /* texture instructions */
+   unsigned order;
+   uint8_t  asked[256];    /* the integers known that the shader is what it is by */
+   unsigned constants;     /* a pixel shader's registers: which of the uniforms (or SM3_HOST and on) each has */
+   uint16_t constant[32];
 } sm3_info;
+
+/* Shader model 2: what sm3_from_spirv found to be worked out ahead (valid
+ * until its next call), and the doing of @count of it, a result each */
+const sm3_host *sm3_host_of(const void *scratch);
+void sm3_host_run(const sm3_host_op *op, unsigned count, const float (*uniforms)[4], float (*out)[4]);
 
 size_t sm3_scratch_size(void);
 int sm3_from_spirv(void *scratch, const uint32_t *spv, unsigned words,

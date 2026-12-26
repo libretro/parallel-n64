@@ -39,12 +39,20 @@ static float level_size(float size, float level)
    return s < 1.0f ? 1.0f : s;
 }
 
+/* textures read as their sampler reads them, the texel there and no other */
+static unsigned nearest_;
+
 /* smooth across a texel: a coordinate a rounding away reads the same */
 static void sample_at(unsigned unit, float u, float v, float level, float *rgba)
 {
    float w = level_size(tex_[unit][0], level), h = level_size(tex_[unit][1], level);
    float x = u * w - 0.5f, y = v * h - 0.5f, fx, fy, t[4][4];
    int   ix = (int)floor(x), iy = (int)floor(y), k;
+   if ((nearest_ >> unit) & 1)
+   {
+      texel(unit, (int)floor(u * w), (int)floor(v * h), (int)level, rgba);
+      return;
+   }
    fx = x - (float)ix;
    fy = y - (float)iy;
    for (k = 0; k < 4; k++)
@@ -53,8 +61,36 @@ static void sample_at(unsigned unit, float u, float v, float level, float *rgba)
       rgba[k] = (t[0][k] * (1.0f - fx) + t[1][k] * fx) * (1.0f - fy) + (t[2][k] * (1.0f - fx) + t[3][k] * fx) * fy;
 }
 
+/* What a sampler makes of a draw's steps, for a shader that is to do
+ * without them (SPV_LESS_SLOPES): tile 0's texels to a pixel as a power of
+ * two. Tile 1's are half as many, and the two that are only looked up for
+ * it have the level's number (vkr_level). */
+static float level_;
+static int   by_level_;
+static void sample_by_level(unsigned unit, unsigned binding, float u, float v, float bias, float *rgba)
+{
+   float at = binding == VKR_BIND_TEX1 ? level_ - 1.0f + bias : 0.0f, most = 7.0f;
+   unsigned k;
+   if (by_level_ && (binding == VKR_BIND_LEVEL || binding == VKR_BIND_LEVEL_WHOLE))
+   {
+      at   = level_ + 2.0f + bias;
+      most = (float)(VKR_LEVEL_COUNT - 1);
+      if (binding == VKR_BIND_LEVEL_WHOLE)
+         at = (float)floor(at + 0.5f);
+      at = at < 0.0f ? 0.0f : (at > most ? most : at);
+      for (k = 0; k < 4; k++)
+         rgba[k] = at * (float)VKR_LEVEL_STEP / 255.0f;
+      return;
+   }
+   if (!by_level_)
+      at = 0.0f;
+   at = (float)floor(at + 0.5f);
+   sample_at(unit, u, v, at < 0.0f ? 0.0f : (at > most ? most : at), rgba);
+}
+
 /* a derivative: something of the value alone */
-static float slope(float x, int y) { return x * (y ? 0.0625f : 0.03125f); }
+static float steep_ = 1.0f;
+static float slope(float x, int y) { return x * steep_ * (y ? 0.0625f : 0.03125f); }
 
 /* the noise multiplies a sine by 43758 and keeps the fraction: of a sine
  * in steps, so that what is lost bringing its angle in range is not all
@@ -231,7 +267,11 @@ static int run_spirv(void)
          {
             float rgba[4];
             a = read_id(w[4]);
-            sample_at(SPV_RUN_UNIT(image_unit_[w[3]]), a.w[0].f, a.w[1].f, op == 88 ? read_id(w[6]).w[0].f : 0.0f, rgba);
+            if (op == 88)
+               sample_at(SPV_RUN_UNIT(image_unit_[w[3]]), a.w[0].f, a.w[1].f, read_id(w[6]).w[0].f, rgba);
+            else
+               sample_by_level(SPV_RUN_UNIT(image_unit_[w[3]]), image_unit_[w[3]], a.w[0].f, a.w[1].f,
+                     len > 6 ? read_id(w[6]).w[0].f : 0.0f, rgba);
             for (k = 0; k < 4; k++)
                values_[w[2]].w[k].f = rgba[k];
             break;

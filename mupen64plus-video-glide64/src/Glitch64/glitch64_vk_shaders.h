@@ -32,6 +32,9 @@ typedef struct glitch64_vk_values
    float blend_color[4]; /* the blender's blend colour */
    float convert[4];     /* K0 to K3, 2k + 1 over 256 (GLITCH64_N64_CONVERT1) */
 } glitch64_vk_values;
+#define GLITCH64_VK_VEC4S 13
+/* which of them lie between 0 and 1: a bit a component (vkr_client_desc.unit) */
+extern const uint8_t glitch64_vk_unit[GLITCH64_VK_VEC4S];
 
 
 /* ops[8 * cycle + slot]: slots 0-3 the colour's a, b, c, d, 4-7 the alpha's */

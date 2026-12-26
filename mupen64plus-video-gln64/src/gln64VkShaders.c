@@ -10,6 +10,11 @@ enum { PC_OPS = 0, PC_FLAGS, PC_COUNT };
 
 #define U_VEC4S (GLN64_VK_FLOATS / 4)
 
+/* (GLN64_VK_THREE_POINT's two, in the sixth) */
+const uint8_t gln64_vk_known[U_VEC4S] = {
+   0, 0, 0, 0, 0, 3 << (GLN64_VK_THREE_POINT & 3), 0, 0, 0, 0
+};
+
 static uint32_t declare_values(spv_module *m)
 {
    uint32_t members[U_VEC4S];
@@ -175,7 +180,9 @@ static spv_v read_texel(spv_module *m, uint32_t ubo, uint32_t tex, spv_v tc, int
    uint32_t s = spv_load_sampler(m, tex, spv_sampled_image(m, 0, 0));
    spv_var out;
    spv_if_t b;
-   if (!three_point)
+   if (m->less & SPV_LESS_TAPS)
+      m->linear |= three_point ? 1u << t : 0u;
+   if (!three_point || (m->less & SPV_LESS_TAPS))
       return spv_sample(m, s, tc);
    out = spv_local(m, T_F4);
    if (spv_if(m, &b, spv_cond(spv_ne(m, value(m, ubo, GLN64_VK_THREE_POINT + t), spv_f(m, 0.0f)))))
@@ -183,15 +190,20 @@ static spv_v read_texel(spv_module *m, uint32_t ubo, uint32_t tex, spv_v tc, int
       spv_v scale = value2(m, ubo, GLN64_VK_CACHE_SCALE + 2 * t);
       spv_v off = spv_fract(m, spv_sub(m, spv_div(m, tc, scale), spv_vec(m, T_F2, 0.5f, 0.5f, 0, 0)));
       spv_v x, y, c0, c1, c2;
-      off = spv_sub(m, off, spv_spread(m, spv_step(m, spv_f(m, 1.0f),
-                  spv_add(m, spv_x(m, off, 0), spv_x(m, off, 1))), 2));
-      x  = spv_x(m, off, 0);
-      y  = spv_x(m, off, 1);
-      c0 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, off, scale)));
-      c1 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, spv_vec2(m, spv_sub(m, x, spv_sign(m, x)), y), scale)));
-      c2 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, spv_vec2(m, x, spv_sub(m, y, spv_sign(m, y))), scale)));
-      spv_store(m, out, spv_add(m, spv_add(m, c0, spv_mul(m, spv_abs(m, x), spv_sub(m, c1, c0))),
-               spv_mul(m, spv_abs(m, y), spv_sub(m, c2, c0))));
+      if (m->terse)
+         spv_store(m, out, vkr_terse_filter(m, s, tc, spv_div(m, spv_vec(m, T_F2, 1.f, 1.f, 0, 0), scale), 0));
+      else
+      {
+         off = spv_sub(m, off, spv_spread(m, spv_step(m, spv_f(m, 1.0f),
+                     spv_add(m, spv_x(m, off, 0), spv_x(m, off, 1))), 2));
+         x  = spv_x(m, off, 0);
+         y  = spv_x(m, off, 1);
+         c0 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, off, scale)));
+         c1 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, spv_vec2(m, spv_sub(m, x, spv_sign(m, x)), y), scale)));
+         c2 = spv_sample(m, s, spv_sub(m, tc, spv_mul(m, spv_vec2(m, x, spv_sub(m, y, spv_sign(m, y))), scale)));
+         spv_store(m, out, spv_add(m, spv_add(m, c0, spv_mul(m, spv_abs(m, x), spv_sub(m, c1, c0))),
+                  spv_mul(m, spv_abs(m, y), spv_sub(m, c2, c0))));
+      }
    }
    if (spv_else(m, &b))
       spv_store(m, out, spv_sample(m, s, tc));

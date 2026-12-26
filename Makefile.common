@@ -528,6 +528,7 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_dxil.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dxil_writer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx12_renderer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_sm3.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx9_shaders.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx9_renderer.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/vkr_dispatch.c
 CFLAGS        += -DHAVE_VKR_D3D -DHAVE_VKR_D3D12
