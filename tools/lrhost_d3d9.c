@@ -12,6 +12,15 @@
  * kept anything of it, and context_reset. LRHOST_D3D9_EX=1: a
  * Direct3D9Ex device.
  *
+ * LRHOST_D3D9_SM2=2.0 (or 2.b, 2.a: ATI's X800, NVIDIA's FX): the device
+ * is one of shader model 2. It says so in its capabilities, and complains
+ * of whatever such a one has not: another model's shaders or more of them
+ * than it takes, constants past its last, a vertex buffer at an offset,
+ * vertex types and render targets it lacks, textures not of powers of two
+ * repeated or with levels, a copy from a texture's level. With ",bare"
+ * after it, it has no texture of a depth buffer and no float target
+ * either.
+ *
  * LRHOST_DUMPDIR, LRHOST_DUMP_FROM, LRHOST_DUMP_TO, LRHOST_DUMP_EVERY:
  * frames written as NNNN.raw (RGBA, rows top-down) with NNNN.raw.size, as
  * lrhost_vk writes them, so the two can be compared frame for frame.
@@ -19,6 +28,7 @@
  * save and assets folder. C89. */
 #define COBJMACROS
 #define CINTERFACE
+#include <initguid.h>
 #include <windows.h>
 #include <d3d9.h>
 #include <stdio.h>
@@ -81,6 +91,275 @@ static void log_cb(enum retro_log_level lvl, const char *fmt, ...)
    va_start(ap, fmt);
    vfprintf(stderr, fmt, ap);
    va_end(ap);
+}
+
+/* ---- a device of shader model 2 ---- */
+
+/* (with those after them that only the driver knows of) */
+#define SM2_BEYOND 64
+static struct { struct IDirect3DDevice9Vtbl own; void *more[SM2_BEYOND]; } sm2_calls;
+static struct { struct IDirect3D9Vtbl own; void *more[SM2_BEYOND]; } sm2_d3d_calls;
+#define sm2_vtbl     sm2_calls.own
+#define sm2_d3d_vtbl sm2_d3d_calls.own
+static const struct IDirect3DDevice9Vtbl *real;
+static const struct IDirect3D9Vtbl *real_d3d;
+static char sm2_tier;             /* '0', 'b', 'a'; 0: the device as it is */
+static int  sm2_bare;
+#define SM2_TRACKED 8192
+static struct { IDirect3DPixelShader9 *ps; unsigned samplers; } sm2_ps[SM2_TRACKED];
+static unsigned sm2_n_ps, sm2_samplers, sm2_made, sm2_drawn;
+static struct { DWORD u, v; int odd; } sm2_stage[16];
+
+static void sm2_not(const char *what)
+{
+   static unsigned told;
+   if (told++ < 20)
+      fprintf(stderr, "sm2 device: %s\n", what);
+}
+
+static int sm2_odd(UINT w, UINT h) { return (w & (w - 1)) || (h & (h - 1)); }
+
+static HRESULT WINAPI sm2_caps(IDirect3DDevice9 *d, D3DCAPS9 *c)
+{
+   HRESULT hr = real->GetDeviceCaps(d, c);
+   c->VertexShaderVersion = D3DVS_VERSION(2, 0);
+   c->PixelShaderVersion  = D3DPS_VERSION(2, 0);
+   c->MaxVertexShader30InstructionSlots = c->MaxPixelShader30InstructionSlots = 0;
+   memset(&c->VS20Caps, 0, sizeof(c->VS20Caps));
+   memset(&c->PS20Caps, 0, sizeof(c->PS20Caps));
+   c->PS20Caps.NumTemps            = sm2_tier == 'b' ? 32 : sm2_tier == 'a' ? 22 : 12;
+   c->PS20Caps.NumInstructionSlots = sm2_tier == '0' ? 96 : 512;
+   c->PS20Caps.Caps                = sm2_tier == 'a' ? 31 : sm2_tier == 'b' ? D3DPS20CAPS_NOTEXINSTRUCTIONLIMIT : 0;
+   c->NumSimultaneousRTs   = 1;
+   c->PrimitiveMiscCaps   &= ~(DWORD)(D3DPMISCCAPS_INDEPENDENTWRITEMASKS | D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING);
+   c->TextureCaps         |= D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_NONPOW2CONDITIONAL;
+   c->DevCaps2            &= ~(DWORD)(D3DDEVCAPS2_STREAMOFFSET | D3DDEVCAPS2_CAN_STRETCHRECT_FROM_TEXTURES);
+   c->DeclTypes            = 0;
+   c->MaxVertexShaderConst = 256;
+   c->MaxVertexIndex       = 0xffff;
+   if (c->MaxTextureWidth > 2048)
+      c->MaxTextureWidth = 2048;
+   if (c->MaxTextureHeight > 2048)
+      c->MaxTextureHeight = 2048;
+   return hr;
+}
+
+/* its version, and that there is no more of it than the device takes (what
+ * the rest of the rules are, test_sm2_shaders holds them to) */
+static unsigned sm2_tokens(const DWORD *t, int pixel)
+{
+   unsigned slots = 0, textures = 0, samplers = 0;
+   const unsigned temps = !pixel || sm2_tier == '0' ? 12 : sm2_tier == 'b' ? 32 : 22;
+   const int x = *t == 0xffff0201u && sm2_tier != '0';
+   if (*t != (pixel ? 0xffff0200u : 0xfffe0200u) && !(pixel && x))
+      sm2_not(pixel ? "a pixel shader of another model" : "a vertex shader of another model");
+   for (t++; (*t & 0xffffu) != 0xffffu; t += 1 + ((*t >> 24) & 15u))
+   {
+      const unsigned op = *t & 0xffffu, type = ((t[1] >> 28) & 7u) | ((t[1] >> 8) & 0x18u);
+      if (op == 31)
+      {
+         if (((t[2] >> 28) & 7u) == 2 && ((t[2] >> 11) & 3u) == 1)
+            samplers |= 1u << (t[2] & 15u);
+         continue;
+      }
+      if (op == 81)
+      {
+         if (pixel && (t[1] & 0x7ffu) > 31)
+            sm2_not("a constant defined past the last");
+         continue;
+      }
+      if (type == 0 && (t[1] & 0x7ffu) >= temps)
+         sm2_not("a register past the last");
+      if (op == 65 || op == 66 || op == 93)
+         textures++;
+      slots += op == 65 || op == 66 ? 0 : op == 90 || op == 91 || op == 92 || op == 93 ? 2 : op == 32 ? 3 : op == 37 ? 8 : 1;
+   }
+   if (slots > (pixel ? (x ? 512u : 64u) : 256u) || (pixel && textures > (x ? 512u : 32u)))
+      sm2_not("a shader of too many instructions");
+   return samplers;
+}
+
+static HRESULT WINAPI sm2_create_vs(IDirect3DDevice9 *d, const DWORD *t, IDirect3DVertexShader9 **s)
+{
+   sm2_tokens(t, 0);
+   return real->CreateVertexShader(d, t, s);
+}
+
+static HRESULT WINAPI sm2_create_ps(IDirect3DDevice9 *d, const DWORD *t, IDirect3DPixelShader9 **s)
+{
+   const unsigned samplers = sm2_tokens(t, 1);
+   sm2_made++;
+   HRESULT hr = real->CreatePixelShader(d, t, s);
+   unsigned i;
+   for (i = 0; i < sm2_n_ps && sm2_ps[i].ps != *s; i++)
+      ;
+   if (SUCCEEDED(hr) && i < SM2_TRACKED)
+   {
+      sm2_ps[i].ps       = *s;
+      sm2_ps[i].samplers = samplers;
+      if (i == sm2_n_ps)
+         sm2_n_ps++;
+   }
+   return hr;
+}
+
+static HRESULT WINAPI sm2_set_ps(IDirect3DDevice9 *d, IDirect3DPixelShader9 *s)
+{
+   unsigned i;
+   for (i = 0, sm2_samplers = 0; s && i < sm2_n_ps; i++)
+      if (sm2_ps[i].ps == s)
+         sm2_samplers = sm2_ps[i].samplers;
+   return real->SetPixelShader(d, s);
+}
+
+static HRESULT WINAPI sm2_ps_constants(IDirect3DDevice9 *d, UINT first, const float *v, UINT n)
+{
+   if (first + n > 32)
+      sm2_not("a pixel shader's constant past the last");
+   return real->SetPixelShaderConstantF(d, first, v, n);
+}
+
+static HRESULT WINAPI sm2_stream(IDirect3DDevice9 *d, UINT stream, IDirect3DVertexBuffer9 *b, UINT offset, UINT stride)
+{
+   if (offset)
+      sm2_not("a vertex buffer set at an offset");
+   return real->SetStreamSource(d, stream, b, offset, stride);
+}
+
+static HRESULT WINAPI sm2_target(IDirect3DDevice9 *d, DWORD i, IDirect3DSurface9 *s)
+{
+   if (i && s)
+      sm2_not("a second render target");
+   return real->SetRenderTarget(d, i, s);
+}
+
+static HRESULT WINAPI sm2_texture(IDirect3DDevice9 *d, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT f, D3DPOOL pool,
+      IDirect3DTexture9 **t, HANDLE *shared)
+{
+   if (sm2_odd(w, h) && levels != 1)
+      sm2_not("a texture of any size with levels");
+   if (w > 2048 || h > 2048)
+      sm2_not("a texture larger than the largest");
+   if (sm2_bare && ((usage & D3DUSAGE_DEPTHSTENCIL) || (f == D3DFMT_R32F && (usage & D3DUSAGE_RENDERTARGET))))
+      return D3DERR_INVALIDCALL;
+   return real->CreateTexture(d, w, h, levels, usage, f, pool, t, shared);
+}
+
+static HRESULT WINAPI sm2_set_texture(IDirect3DDevice9 *d, DWORD stage, IDirect3DBaseTexture9 *t)
+{
+   if (stage < 16)
+   {
+      D3DSURFACE_DESC desc;
+      sm2_stage[stage].odd = t && SUCCEEDED(IDirect3DTexture9_GetLevelDesc((IDirect3DTexture9*)t, 0, &desc))
+         && sm2_odd(desc.Width, desc.Height);
+   }
+   return real->SetTexture(d, stage, t);
+}
+
+static HRESULT WINAPI sm2_sampler(IDirect3DDevice9 *d, DWORD stage, D3DSAMPLERSTATETYPE s, DWORD v)
+{
+   if (stage < 16 && s == D3DSAMP_ADDRESSU)
+      sm2_stage[stage].u = v;
+   if (stage < 16 && s == D3DSAMP_ADDRESSV)
+      sm2_stage[stage].v = v;
+   return real->SetSamplerState(d, stage, s, v);
+}
+
+static HRESULT WINAPI sm2_stretch(IDirect3DDevice9 *d, IDirect3DSurface9 *from, const RECT *fr, IDirect3DSurface9 *to,
+      const RECT *tr, D3DTEXTUREFILTERTYPE f)
+{
+   IDirect3DTexture9 *t = NULL;
+   if (SUCCEEDED(IDirect3DSurface9_GetContainer(from, &IID_IDirect3DTexture9, (void**)&t)) && t)
+   {
+      sm2_not("a copy from a texture's level");
+      IDirect3DTexture9_Release(t);
+   }
+   return real->StretchRect(d, from, fr, to, tr, f);
+}
+
+static HRESULT WINAPI sm2_declaration(IDirect3DDevice9 *d, const D3DVERTEXELEMENT9 *e, IDirect3DVertexDeclaration9 **v)
+{
+   unsigned i;
+   for (i = 0; e[i].Stream != 0xff; i++)
+      if (e[i].Type > D3DDECLTYPE_D3DCOLOR && e[i].Type != D3DDECLTYPE_SHORT2 && e[i].Type != D3DDECLTYPE_SHORT4)
+         sm2_not("a vertex type it lacks");
+   return real->CreateVertexDeclaration(d, e, v);
+}
+
+static HRESULT WINAPI sm2_indices(IDirect3DDevice9 *d, UINT n, DWORD usage, D3DFORMAT f, D3DPOOL pool, IDirect3DIndexBuffer9 **b,
+      HANDLE *shared)
+{
+   if (f != D3DFMT_INDEX16)
+      sm2_not("indices of 32 bits");
+   return real->CreateIndexBuffer(d, n, usage, f, pool, b, shared);
+}
+
+static void sm2_draws(void)
+{
+   unsigned i;
+   sm2_drawn++;
+   for (i = 0; i < 16; i++)
+      if (((sm2_samplers >> i) & 1) && sm2_stage[i].odd
+            && (sm2_stage[i].u != D3DTADDRESS_CLAMP || sm2_stage[i].v != D3DTADDRESS_CLAMP))
+         sm2_not("a texture of any size repeated");
+}
+
+static HRESULT WINAPI sm2_draw(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, UINT first, UINT n)
+{
+   sm2_draws();
+   return real->DrawPrimitive(d, t, first, n);
+}
+
+static HRESULT WINAPI sm2_draw_indexed(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, INT base, UINT least, UINT vertices, UINT first,
+      UINT n)
+{
+   sm2_draws();
+   return real->DrawIndexedPrimitive(d, t, base, least, vertices, first, n);
+}
+
+static HRESULT WINAPI sm2_format(IDirect3D9 *d, UINT a, D3DDEVTYPE type, D3DFORMAT mode, DWORD usage, D3DRESOURCETYPE r, D3DFORMAT f)
+{
+   if (sm2_bare && r == D3DRTYPE_TEXTURE
+         && ((usage & D3DUSAGE_DEPTHSTENCIL) || (f == D3DFMT_R32F && (usage & D3DUSAGE_RENDERTARGET))))
+      return D3DERR_NOTAVAILABLE;
+   return real_d3d->CheckDeviceFormat(d, a, type, mode, usage, r, f);
+}
+
+/* the device's calls by way of these, whoever makes them */
+static void sm2_wrap(void)
+{
+   const char *e = getenv("LRHOST_D3D9_SM2");
+   IDirect3D9 *d3d = NULL;
+   if (!e || strncmp(e, "2.", 2))
+      return;
+   sm2_tier = e[2];
+   sm2_bare = strstr(e, "bare") != NULL;
+   real     = dev->lpVtbl;
+   memcpy(&sm2_calls, real, sizeof(sm2_calls));
+   sm2_vtbl.GetDeviceCaps           = sm2_caps;
+   sm2_vtbl.CreateVertexShader      = sm2_create_vs;
+   sm2_vtbl.CreatePixelShader       = sm2_create_ps;
+   sm2_vtbl.SetPixelShader          = sm2_set_ps;
+   sm2_vtbl.SetPixelShaderConstantF = sm2_ps_constants;
+   sm2_vtbl.SetStreamSource         = sm2_stream;
+   sm2_vtbl.SetRenderTarget         = sm2_target;
+   sm2_vtbl.CreateTexture           = sm2_texture;
+   sm2_vtbl.SetTexture              = sm2_set_texture;
+   sm2_vtbl.SetSamplerState         = sm2_sampler;
+   sm2_vtbl.StretchRect             = sm2_stretch;
+   sm2_vtbl.CreateVertexDeclaration = sm2_declaration;
+   sm2_vtbl.CreateIndexBuffer       = sm2_indices;
+   sm2_vtbl.DrawPrimitive           = sm2_draw;
+   sm2_vtbl.DrawIndexedPrimitive    = sm2_draw_indexed;
+   *(const struct IDirect3DDevice9Vtbl**)dev = &sm2_vtbl;
+   if (SUCCEEDED(IDirect3DDevice9_GetDirect3D(dev, &d3d)))
+   {
+      real_d3d     = d3d->lpVtbl;
+      memcpy(&sm2_d3d_calls, real_d3d, sizeof(sm2_d3d_calls));
+      sm2_d3d_vtbl.CheckDeviceFormat = sm2_format;
+      *(const struct IDirect3D9Vtbl**)d3d = &sm2_d3d_vtbl;
+      IDirect3D9_Release(d3d);
+   }
 }
 
 static bool env_cb(unsigned cmd, void *data)
@@ -226,7 +505,7 @@ static void leave_untidy(void)
    for (i = 0; i < 96 * 4; i++)
       junk[i] = 0.37f * (float)i;
    IDirect3DDevice9_SetVertexShaderConstantF(dev, 0, junk, 96);
-   IDirect3DDevice9_SetPixelShaderConstantF(dev, 0, junk, 96);
+   IDirect3DDevice9_SetPixelShaderConstantF(dev, 0, junk, sm2_tier ? 32 : 96);
    IDirect3DDevice9_SetVertexShader(dev, NULL);
    IDirect3DDevice9_SetPixelShader(dev, NULL);
    IDirect3DDevice9_SetVertexDeclaration(dev, NULL);
@@ -468,6 +747,7 @@ int main(int argc, char **argv)
       fprintf(stderr, "no Direct3D 9 device\n");
       return 1;
    }
+   sm2_wrap();
 
    h = LoadLibraryA(argv[1]);
    if (!h)
@@ -546,6 +826,8 @@ int main(int argc, char **argv)
          fprintf(stderr, "frame %ld: retro_run returned with the lock held\n", i);
    }
    printf("frames: %ld presented, %ld duped\n", frames_presented, frames_duped);
+   if (sm2_tier)
+      printf("shader model 2: %u pixel shaders made, %u draws\n", sm2_made, sm2_drawn);
    if (hw.context_destroy)
       hw.context_destroy();
    r_unload();

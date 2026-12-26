@@ -48,7 +48,7 @@ def run(host, core, rom, tmp, name, frames, api, env_extra, options=()):
     return out
 
 
-def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False, feedback=False):
+def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False, feedback=False, levels=False):
     """An F3D task, run by the HLE RSP: triangles of both windings, under each
     cull mode, both faces culled among them. The other test content goes straight to the RDP and never culls.
     With resize the game's image changes width every few frames. With shadow
@@ -61,7 +61,10 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
     blended or not; one is drawn into the depth image itself; and more go
     through all of it, which show what depths it left; then rects of a depth
     of their own. (The texrect is left out.) With feedback two texrects read
-    frame buffers: one drawn before this one, and this one itself."""
+    frame buffers: one drawn before this one, and this one itself. With levels
+    there are none of the triangles but a floor and a wall that go off into
+    the distance, of a texture with four levels of detail, each mostly of a
+    colour of its own, mixed by the level as games mix them."""
     t0, t1, t2, t3, t4, t5, t6, t7 = 8, 9, 10, 11, 12, 13, 14, 15
     mips = cart.mips
     FB, FB2, ZB, DATA = 0x100000, 0x140000, 0x180000, 0x200000
@@ -74,7 +77,7 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
     beq = lambda rs, rt, off: mips(0x04, rs, rt, off)
     li = lambda rt, v: [lui(rt, (v >> 16) & 0xffff), ori(rt, rt, v & 0xffff)]
 
-    UCODE_TEXT, PROJ, VIEWPORT, MODEL, VERTS, PAL, DLIST = 0x0, 0x1000, 0x1040, 0x1060, 0x1100, 0x2000, 0x2800
+    UCODE_TEXT, PROJ, VIEWPORT, MODEL, VERTS, PAL, DLIST, TEXELS = 0x0, 0x1000, 0x1040, 0x1060, 0x1100, 0x2000, 0x2800, 0x6000
     text = b"RSP SW Version: 2.0D, 04-01-96\n".ljust(0x800, b"\0")
     proj = struct.pack(">32H", *([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 100] + [0] * 16))  # units of 1%
     model = struct.pack(">32H", *([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] + [0] * 16))
@@ -99,6 +102,16 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
             for p in ((a, b, d) if c == 0 else (a, d, b)):
                 verts += vtx(p[0], p[1], *colour, z=(40 * r - 40) if shadow else 0)
         tris.append(cull)
+    if levels:
+        # w is 100 more than z. (The texture's steps are across the screen
+        # rather than down it: Vulkan's shader has the level of those alone,
+        # and a sampler of either.)
+        proj = struct.pack(">32H", *([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 100] + [0] * 16))
+        tris, verts = [], b""
+        for corners in (((-1000, -90, 0, -1000, 0), (1000, -90, 0, 1000, 0), (1000, -90, 900, 1000, 20), (-1000, -90, 900, -1000, 20)),
+                        ((-80, -40, 0, 0, 0), (-80, 90, 0, 0, 30), (300, 500, 900, 900, 30), (300, -40, 900, 900, 0))):
+            for x, y, z, s, t in corners:
+                verts += struct.pack(">3hH2h4B", x, y, z, 0, s * 32, t * 32, 255, 255, 255, 255)
     # over each row, a pair a layer: the planes of the row before, further or nearer by a little
     layers = []
     if modes:
@@ -198,6 +211,33 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
                  0xE4000000 | (((x + 64) * 4) << 12) | (220 * 4), (x * 4) << 12 | (156 * 4),
                  0xB4000000, ((s * 32) << 16) | (t * 32),
                  0xB3000000, (0x200 << 16) | 0x200]
+    texels = b""
+    if levels:
+        # each level a tile, half the size of the one before
+        cmds += [0xE7000000, 0]
+        words = 0
+        for k in range(4):
+            size = 32 >> k
+            line = max(1, size // 4)
+            cmds += [0xFD100000 | (size - 1), DATA + TEXELS + len(texels),
+                     0xF5100000 | (line << 9) | words, 7 << 24, 0xE6000000, 0,
+                     0xF4000000, (7 << 24) | ((size - 1) * 4) << 12 | (size - 1) * 4, 0xE7000000, 0,
+                     0xF5100000 | (line << 9) | words, (k << 24) | (5 - k) << 14 | k << 10 | (5 - k) << 4 | k,
+                     0xF2000000, (k << 24) | ((size - 1) * 4) << 12 | (size - 1) * 4]
+            words += line * size
+            r_, g_, b_ = ((28, 8, 6), (8, 26, 6), (6, 8, 29), (28, 26, 8))[k]
+            texels += b"".join(struct.pack(">H", (r_ ^ (7 if (u ^ v) & 1 else 0)) << 11 | (g_ ^ (u * 7 // size)) << 6
+                                           | (b_ ^ (v * 5 // size)) << 1 | 1) for v in range(size) for u in range(size))
+            texels += b"\0" * (-len(texels) % 8)
+        a, b, c, d = 2, 1, 13, 1  # (texel 1 - texel 0) * the level's fraction + texel 0, then as it is
+        cmds += [0xEF000000 | 1 << 20 | 1 << 19 | 1 << 16 | 2 << 12 | 6 << 9, 0,
+                 0xFC000000 | a << 20 | c << 15 | 7 << 12 | 7 << 9 | 15 << 5 | 31,
+                 b << 28 | d << 15 | 7 << 12 | 6 << 9 | 15 << 24 | 7 << 21 | 7 << 18 | 0 << 6 | 7 << 3 | 0,
+                 0xBB000000 | 3 << 11 | 1, 0xFFFFFFFF,
+                 0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x0204]
+        for quad in range(2):
+            cmds += [0x04000000 | (3 << 20) | 64, DATA + VERTS + 64 * quad,
+                     0xBF000000, (0 << 16) | (10 << 8) | 20, 0xBF000000, (0 << 16) | (20 << 8) | 30]
     if shadow and not modes:
         cmds += [0xE7000000, 0,
                  0xFD100000, DATA + PAL,              # the TLUT, to TMEM's upper half
@@ -219,6 +259,9 @@ def culling_cartridge(path, resize=False, shadow=False, gamma=False, modes=False
     data[VERTS:VERTS + len(verts)] = verts
     data[PAL:PAL + 512] = struct.pack(">256H", *(((i * 7) & 0xff) << 8 | i for i in range(256)))
     data[DLIST:] = struct.pack(">%dI" % len(cmds), *cmds)
+    if texels:
+        assert len(data) <= TEXELS
+        data += bytes(TEXELS - len(data)) + texels
 
     prog = li(t0, 0xA4600000) + li(t1, DATA) + [sw(t1, 0, t0)]
     prog += li(t1, 0x10000000 + cart.PAYLOAD) + [sw(t1, 4, t0)]

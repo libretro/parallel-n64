@@ -115,6 +115,13 @@ jobs:
           make platform=unix test_sm3_shaders CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
           ./test_sm3_shaders 1500
 
+      # And as shader model 2, which has few instructions: every one fits,
+      # with less in it where it has to, and breaks no rule of the model
+      - name: Shader model 2 has every shader
+        run: |
+          make platform=unix test_sm2_shaders CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          ./test_sm2_shaders 300
+
       # parallel-RDP's shaders (compute, and the VI's vertex and pixel
       # shaders), as SPIR-V a compiler wrote, to DXIL (spvg_dxil.c): each
       # through the validator and dxil-spirv. The DXIL is kept on disk
@@ -246,23 +253,26 @@ jobs:
           python3 tools/ci/d3d_renderers.py --api 11 --core ./parallel_n64_libretro.dll --vk ./lrhost_vk.exe \
             --d3d ./d3d/lrhost_d3d11.exe --wine /usr/lib/wine/wine64
 
-      # Shader model 3 given to two Direct3D 9s, DXVK's and Wine's own: each
-      # must make a shader of every one
+      # Shader models 3 and 2 given to two Direct3D 9s, DXVK's and Wine's own:
+      # each must make a shader of every one
       - name: Direct3D 9 takes the shaders
         run: |
           pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
           export DISPLAY=:99 WINEDEBUG=-all VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
-          make $WIN_FLAGS EXE_EXT=.exe test_sm3_shaders.exe
+          make $WIN_FLAGS EXE_EXT=.exe test_sm3_shaders.exe test_sm2_shaders.exe
           mkdir -p d3d9
-          cp test_sm3_shaders.exe dxvk-dlls/d3d9.dll d3d9/
+          cp test_sm3_shaders.exe test_sm2_shaders.exe dxvk-dlls/d3d9.dll d3d9/
           for of in n b; do
-            # (into a file, not a pipe: Wine's services keep a pipe open)
-            (cd d3d9 && WINEDLLOVERRIDES="d3d9=$of" /usr/lib/wine/wine64 ./test_sm3_shaders.exe > log 2>&1) || { cat d3d9/log; exit 1; }
-            grep -a "sm3 shaders" d3d9/log
+            for model in 3 2; do
+              # (into a file, not a pipe: Wine's services keep a pipe open)
+              (cd d3d9 && WINEDLLOVERRIDES="d3d9=$of" /usr/lib/wine/wine64 ./test_sm${model}_shaders.exe > log 2>&1) || { cat d3d9/log; exit 1; }
+              grep -a "sm$model shaders" d3d9/log
+            done
           done
 
       # And the renderer on it, against Vulkan: all of it through DXVK, and
-      # a little on Wine's own, which is another driver altogether
+      # a little on Wine's own, which is another driver altogether; on each
+      # as a device of shader model 2 too
       - name: D3D9 against Vulkan
         run: |
           pgrep Xvfb >/dev/null || (Xvfb :99 -screen 0 1024x768x24 &)
