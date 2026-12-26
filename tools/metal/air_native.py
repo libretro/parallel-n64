@@ -208,8 +208,7 @@ def native(number, name, stage, bitcode, attributes, path):
     if os.environ.get("AIR_OPT35"):
         if subprocess.run([os.environ["AIR_OPT35"], "-verify", "-O2", "-o", os.devnull], input=bitcode).returncode:
             fail(path + ": LLVM 3.5 refuses it")
-    # Apple's compiler has a function for these, and what it never writes
-    # its systems may not take
+    # Apple's compiler writes a call for these, and so does air_writer
     raw = re.search(r"= (sitofp|uitofp|fptosi|fptoui) ", text)
     if raw:
         fail("%s: a %s, which is air.convert's" % (path, raw.group(1)))
