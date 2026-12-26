@@ -4,6 +4,7 @@
 #include "RDP.h"
 #include "N64.h"
 #include "uCodes/F3D.h"
+#include "uCodes/F3DEX2.h"
 #include "uCodes/Turbo3D.h"
 #include "uCodes/T3DUX.h"
 #include "VI.h"
@@ -167,6 +168,7 @@ void _runDisplayList(void)
 		if ((uc_start != RSP.uc_start) || (uc_dstart != RSP.uc_dstart))
 			gli_gSPLoadUcodeEx(uc_start, uc_dstart, uc_dsize);
 		gli_F3D_StartOtherMode(uc_dstart);
+		gli_F3DEX2_StartOtherMode(uc_dstart);
 		/* the microcode's data segment, the clip ratio in it, comes with every task */
 		gSP.clipRatio = gli_tri_clip_default_ratio(gli_GBI->type);
 

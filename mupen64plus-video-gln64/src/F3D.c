@@ -16,6 +16,9 @@
 #include "../../Graphics/RSP/gSP_funcs_C.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
 
+/* The microcode's own copy of the RDP's modes (rsp_othermode.h) */
+static struct rsp_othermode l_own;
+
 void F3D_SPNoOp( uint32_t w0, uint32_t w1 )
 {
    gln64gSPNoOp();
@@ -49,6 +52,7 @@ void F3D_DList( uint32_t w0, uint32_t w1 )
 
 void F3D_Sprite2D_Base( uint32_t w0, uint32_t w1 )
 {
+	rsp_othermode_sprite2d(&l_own, gfx_info.RDRAM, RDRAMSize, RSP_SegmentToPhysical( w1 ));
 	gln64gSPSprite2DBase( w1 );
 }
 
@@ -143,9 +147,6 @@ void F3D_Texture( uint32_t w0, uint32_t w1 )
          _SHIFTR( w0, 8, 3 ),
          _SHIFTR( w0, 0, 8 ) );
 }
-
-/* The microcode's own copy of the RDP's modes (rsp_othermode.h) */
-static struct rsp_othermode l_own;
 
 void F3D_StartOtherMode( uint32_t uc_dstart )
 {

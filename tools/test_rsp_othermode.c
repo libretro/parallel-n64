@@ -7,7 +7,10 @@
  *
  *  - S2DEX's is Fast3D's, but for all 32 bits;
  *  - Fast3D's own copy of the modes starts as the microcode's data has it, or
- *    as Fast3D's does where that has none, or lies outside RDRAM.
+ *    as Fast3D's does where that has none, or lies outside RDRAM;
+ *  - F3DEX2's as its data has it, or as the RDP's are;
+ *  - a Sprite2D leaves the palette on in Fast3D's if it has one, and is not of
+ *    colours.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
@@ -115,6 +118,32 @@ int main(void)
       if (own.h != want[i] || own.l != (i == 0 || i == 2 ? 7u : 0u))
       {
          printf("the copy at start, %u: %08x %08x\n", (unsigned)i, (unsigned)own.h, (unsigned)own.l);
+         failures++;
+      }
+   }
+   for (i = 0; i < 4; i++)
+   {
+      uint32_t ram[0x100];
+      struct rsp_othermode own;
+      memset(ram, 0, sizeof(ram));
+      /* as it is; without the command; past the end; no address */
+      ram[(0x200 + 0xc8) / 4] = i == 1 ? 0x2f111111u : 0xef111111u;
+      ram[(0x200 + 0xcc) / 4] = 7;
+      rsp_othermode_start_f3dex2(&own, ram, sizeof(ram), i == 2 ? 0x334u : i == 3 ? 0 : 0x80000200u, 5, 6);
+      if (own.h != (i ? 5u : 0xef111111u) || own.l != (i ? 6u : 7u))
+      {
+         printf("F3DEX2's copy at start, %u: %08x %08x\n", (unsigned)i, (unsigned)own.h, (unsigned)own.l);
+         failures++;
+      }
+      /* CI with a palette; CI without; RGBA with one; past the end */
+      memset(ram, 0, sizeof(ram));
+      ram[0x10 + 1] = i == 1 ? 0 : 0x1000;
+      ram[0x10 + 3] = i == 2 ? 0x00200002u : 0x00200201u;
+      own.h = 0xef00c0ffu;
+      rsp_othermode_sprite2d(&own, ram, i == 3 ? 0x4c : sizeof(ram), 0x40);
+      if (own.h != (i ? 0xef00c0ffu : 0xef0080ffu))
+      {
+         printf("a Sprite2D, %u: %08x\n", (unsigned)i, (unsigned)own.h);
          failures++;
       }
    }

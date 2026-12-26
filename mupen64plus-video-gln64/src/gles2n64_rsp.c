@@ -6,6 +6,7 @@
 #include "RDP.h"
 #include "N64.h"
 #include "F3D.h"
+#include "F3DEX2.h"
 #include "3DMath.h"
 #include "VI.h"
 #include "ShaderCombiner.h"
@@ -82,6 +83,7 @@ void RSP_ProcessDList(void)
    gln64gDPSetTexturePersp(G_TP_PERSP);
    gln64gDPSetCycleType(G_CYC_1CYCLE);
    gln64gDPPipelineMode(G_PM_NPRIMITIVE);
+   F3DEX2_StartOtherMode( uc_dstart );
 
 #ifdef NEW
 	depthBufferList().setNotCleared();

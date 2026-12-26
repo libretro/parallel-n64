@@ -1080,7 +1080,7 @@ static void uc6_loaducode(uint32_t w0, uint32_t w1)
    memcpy (microcode, gfx_info.RDRAM+addr, size);
 
    microcheck ();
-   uc0_startothermode(RSP_SegmentToPhysical(gDP.half_1));
+   uc0_loadothermode(RSP_SegmentToPhysical(gDP.half_1));
 }
 
 static void uc6_sprite2d(uint32_t w0, uint32_t w1)
@@ -1095,6 +1095,7 @@ static void uc6_sprite2d(uint32_t w0, uint32_t w1)
    if ( (cmd0>>24) != 0xBE )
       return;
 
+   rsp_othermode_sprite2d(&uc0_own, gfx_info.RDRAM, BMASK + 1, RSP_SegmentToPhysical(w1));
    addr = RSP_SegmentToPhysical(w1) >> 1;
 
    d.imagePtr = RSP_SegmentToPhysical(((uint32_t*)gfx_info.RDRAM)[(addr+0)>>1]); // 0,1

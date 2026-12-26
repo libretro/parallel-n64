@@ -17,10 +17,10 @@
  *
  * @mode is the RSP's own copy, which goes to the RDP whole, both words of it,
  * with every such command. In F3DEX2 and S2DEX the command that sets the whole
- * modes (G_RDPSETOTHERMODE) sets the copy as well, so that it is what the RDP
- * has. In Fast3D and F3DEX 1.x that command goes by it, straight to the RDP,
- * and the next one of these brings back what it had set: there the copy has
- * to be kept apart (struct rsp_othermode). */
+ * modes (G_RDPSETOTHERMODE) sets the copy as well. In Fast3D and F3DEX 1.x
+ * that command goes by it, straight to the RDP, and the next one of these
+ * brings back what it had set. In all of them the copy starts anew with each
+ * task, which the RDP does not (struct rsp_othermode). */
 
 /* Fast3D and F3DEX 1.x: the length and the place of the lowest bit. Their
  * shifts take five bits, so that a length of 32 is one of 0 and clears
@@ -43,7 +43,7 @@ static INLINE uint32_t rsp_othermode_mask_s2dex(uint32_t w0)
    return (w0 & 0xff) >= 32 ? 0xffffffff : rsp_othermode_mask_f3d(w0);
 }
 
-/* Fast3D's and F3DEX 1.x's own copy */
+/* A microcode's own copy */
 struct rsp_othermode
 {
    uint32_t h, l;
@@ -72,6 +72,34 @@ static INLINE void rsp_othermode_start(struct rsp_othermode *own, const void *rd
    }
 }
 
+/* F3DEX2's and S2DEX2's as a task starts, which another microcode loaded by
+ * the list leaves as it is. One without it in its data goes on from what the
+ * RDP has, @h and @l. */
+static INLINE void rsp_othermode_start_f3dex2(struct rsp_othermode *own, const void *rdram, uint32_t size,
+      uint32_t data, uint32_t h, uint32_t l)
+{
+   const uint32_t *words = (const uint32_t*)rdram;
+
+   own->h = h;
+   own->l = l;
+   data  &= 0x1ffffffc;
+   if (data && data + 0xd0 <= size && (words[(data + 0xc8) >> 2] >> 24) == 0xef)
+   {
+      own->h = words[(data + 0xc8) >> 2];
+      own->l = words[(data + 0xcc) >> 2];
+   }
+}
+
+/* Fast3D's and F3DEX 1.x's Sprite2D, at physical address @sprite: one whose
+ * texels go through a palette turns that on (G_TT_RGBA16) and leaves it so */
+static INLINE void rsp_othermode_sprite2d(struct rsp_othermode *own, const void *rdram, uint32_t size, uint32_t sprite)
+{
+   const uint32_t *words = (const uint32_t*)rdram + (sprite >> 2);
+
+   if (sprite + 16 <= size && words[1] && ((words[3] >> 8) & 0xff))
+      own->h = (own->h & ~0x0000c000) | 0x00008000;
+}
+
 static INLINE void rsp_othermode_h_f3d(struct rsp_othermode *own, uint32_t w0, uint32_t w1)
 {
    own->h = (own->h & ~rsp_othermode_mask_f3d(w0)) | w1;
@@ -80,6 +108,16 @@ static INLINE void rsp_othermode_h_f3d(struct rsp_othermode *own, uint32_t w0, u
 static INLINE void rsp_othermode_l_f3d(struct rsp_othermode *own, uint32_t w0, uint32_t w1)
 {
    own->l = (own->l & ~rsp_othermode_mask_f3d(w0)) | w1;
+}
+
+static INLINE void rsp_othermode_h_f3dex2(struct rsp_othermode *own, uint32_t w0, uint32_t w1)
+{
+   own->h = (own->h & ~rsp_othermode_mask_f3dex2(w0)) | w1;
+}
+
+static INLINE void rsp_othermode_l_f3dex2(struct rsp_othermode *own, uint32_t w0, uint32_t w1)
+{
+   own->l = (own->l & ~rsp_othermode_mask_f3dex2(w0)) | w1;
 }
 
 #endif

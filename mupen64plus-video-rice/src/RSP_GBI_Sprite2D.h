@@ -33,6 +33,7 @@ void RSP_GBI_Sprite2DBase(Gfx *gfx)
    /* RSP_RDP_NOIMPL("RDP: Sprite2D (0x%08x 0x%08x)", (gfx->words.w0), (gfx->words.w1)); */
 
    g_Sprite2DInfo.spritePtr = (SpriteStruct *)(rdram_s8 + dwAddr);
+   rsp_othermode_sprite2d(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, dwAddr);
 }
 
 typedef struct{

@@ -17,8 +17,12 @@
 
 #include "Config.h"
 
+#include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RSP/gSP_funcs_C.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
+
+/* The microcode's own copy of the RDP's modes (rsp_othermode.h) */
+static struct rsp_othermode l_own;
 
 void F3DEX2_Mtx( uint32_t w0, uint32_t w1 )
 {
@@ -105,7 +109,10 @@ void F3DEX2_MoveWord( uint32_t w0, uint32_t w1 )
 			//offset must be 0 for move_fog, but it can be non zero in Nushi Zuri 64 - Shiokaze ni Notte
 			//low-level display list has setothermode commands in this place, so this is obviously not move_fog.
 			if (_SHIFTR(w0, 0, 16) == 0x04)
+			{
 				gln64gDPSetTextureLUT((w1 == 0xffffffff) ? G_TT_NONE : G_TT_RGBA16);
+				l_own.h = (l_own.h & ~0x0000C000) | (gDP.otherMode.h & 0x0000C000);
+			}
          break;
       case G_MW_LIGHTCOL:
          gln64gSPLightColor((_SHIFTR( w0, 0, 16 ) / 24) + 1, w1 );
@@ -125,14 +132,28 @@ void F3DEX2_Texture( uint32_t w0, uint32_t w1 )
          _SHIFTR( w0, 1, 7 ) );
 }
 
+void F3DEX2_StartOtherMode( uint32_t uc_dstart )
+{
+	rsp_othermode_start_f3dex2(&l_own, gfx_info.RDRAM, RDRAMSize, uc_dstart, gDP.otherMode.h, gDP.otherMode.l);
+}
+
+/* G_RDPSETOTHERMODE sets it as well */
+void F3DEX2_WholeOtherMode( uint32_t w0, uint32_t w1 )
+{
+	l_own.h = w0;
+	l_own.l = w1;
+}
+
 void F3DEX2_SetOtherMode_H( uint32_t w0, uint32_t w1 )
 {
-	gln64gSPSetOtherMode_H(rsp_othermode_mask_f3dex2(w0), w1);
+	rsp_othermode_h_f3dex2(&l_own, w0, w1);
+	gln64gSPSendOtherMode(l_own.h, l_own.l);
 }
 
 void F3DEX2_SetOtherMode_L( uint32_t w0, uint32_t w1 )
 {
-	gln64gSPSetOtherMode_L(rsp_othermode_mask_f3dex2(w0), w1);
+	rsp_othermode_l_f3dex2(&l_own, w0, w1);
+	gln64gSPSendOtherMode(l_own.h, l_own.l);
 }
 
 void F3DEX2_GeometryMode( uint32_t w0, uint32_t w1 )

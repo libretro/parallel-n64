@@ -6,9 +6,11 @@ word over it. A cartridge built here, for each family of microcodes, fills
 boxes, each after one such command, and must show the frame that the whole
 modes (G_RDPSETOTHERMODE) of the same values give:
 
-  start     the first of a list. Fast3D and F3DEX 1.x go on from a copy of
-            their own, which starts as their data has it; the others here
-            from what the whole modes were set to
+  (all)     the background is filled in the modes a list starts with: but for
+            S2DEX 1.x's, those the microcode's data has, sent with the first
+            such command. The plugins had what the last list left there
+  start     the first after the whole modes. Fast3D and F3DEX 1.x go on from
+            a copy of their own, which those do not set; the others from them
   whole     one after the whole modes: Fast3D and F3DEX 1.x bring back those
             of their copy, and all four plugins went on from the whole ones
   field     the cycle type changed, as every game does
@@ -78,7 +80,10 @@ def display_list(kind, whole):
     cmd(0xFF10013F, g.FB)
     cmd(0xED000000, 0x005003C0)
     cmd(0xE7000000)
-    cmd(0xEF000000 | FILL)
+    if whole or kind == "S2DEX":
+        cmd(0xEF000000 | FILL, OPAQUE)
+    else:
+        part(False, 0, 2, 0)
     cmd(0xF7000000, 0x003F003F)                                              # the background: blue
     rect(0, 0, 319, 239)
     cmd(0xE7000000)
@@ -113,8 +118,9 @@ def display_list(kind, whole):
 def cartridge(path, kind, whole):
     name, total, own = MICROCODES[kind]
     data = bytearray((b"\0" * 0x40 + name + b"\0").ljust(0x800, b"\0"))
-    if own:
-        data[0x118:0x120] = struct.pack(">2I", 0xEF000000 | FILL, OPAQUE)
+    if kind != "S2DEX":
+        at = 0x118 if own else 0xC8
+        data[at:at + 8] = struct.pack(">2I", 0xEF000000 | FILL, OPAQUE)
     g.cartridge(path, False, "OTHER MODES", areas={g.DL: display_list(kind, whole), g.UDATA: bytes(data),
                                                    g.UCODE: struct.pack(">I", total).ljust(0x1000, b"\0")})
 

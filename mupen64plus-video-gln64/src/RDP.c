@@ -7,6 +7,7 @@
 #include "RSP.h"
 #include "GBI.h"
 #include "gDP.h"
+#include "F3DEX2.h"
 #include "Debug.h"
 #include "Common.h"
 #include "gSP.h"
@@ -256,6 +257,7 @@ void RDP_SetOtherMode( uint32_t w0, uint32_t w1 )
 {
     gln64gDPSetOtherMode( _SHIFTR( w0, 0, 24 ),  // mode0
                      w1 );                  // mode1
+    F3DEX2_WholeOtherMode( w0, w1 );
 }
 
 void RDP_SetPrimDepth( uint32_t w0, uint32_t w1 )

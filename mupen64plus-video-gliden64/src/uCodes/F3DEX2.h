@@ -78,6 +78,8 @@ void gli_F3DEX2_Tri1( u32 w0, u32 w1 );
 void gli_F3DEX2_PopMtx( u32 w0, u32 w1 );
 void gli_F3DEX2_MoveWord( u32 w0, u32 w1 );
 void gli_F3DEX2_Texture( u32 w0, u32 w1 );
+void gli_F3DEX2_StartOtherMode( u32 uc_dstart );
+void gli_F3DEX2_WholeOtherMode( u32 w0, u32 w1 );
 void gli_F3DEX2_SetOtherMode_H( u32 w0, u32 w1 );
 void gli_F3DEX2_SetOtherMode_L( u32 w0, u32 w1 );
 void gli_F3DEX2_GeometryMode( u32 w0, u32 w1 );

@@ -78,6 +78,8 @@ void F3DEX2_Tri1( uint32_t w0, uint32_t w1 );
 void F3DEX2_PopMtx( uint32_t w0, uint32_t w1 );
 void F3DEX2_MoveWord( uint32_t w0, uint32_t w1 );
 void F3DEX2_Texture( uint32_t w0, uint32_t w1 );
+void F3DEX2_StartOtherMode( uint32_t uc_dstart );
+void F3DEX2_WholeOtherMode( uint32_t w0, uint32_t w1 );
 void F3DEX2_SetOtherMode_H( uint32_t w0, uint32_t w1 );
 void F3DEX2_SetOtherMode_L( uint32_t w0, uint32_t w1 );
 void F3DEX2_GeometryMode( uint32_t w0, uint32_t w1 );

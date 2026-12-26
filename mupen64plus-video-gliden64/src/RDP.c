@@ -6,6 +6,7 @@
 #include "RDP.h"
 #include "GBI.h"
 #include "gDP.h"
+#include "uCodes/F3DEX2.h"
 #include "gSP.h"
 #include "Config.h"
 #include "VI.h"
@@ -176,6 +177,7 @@ void RDP_SetOtherMode(u32 w0, u32 w1 )
 {
 	gli_gDPSetOtherMode( _SHIFTR( w0, 0, 24 ),	/* mode0 */
 					 w1 );					/* mode1 */
+	gli_F3DEX2_WholeOtherMode( w0, w1 );
 }
 
 static

@@ -119,6 +119,7 @@ static void uc0_popmatrix(uint32_t w0, uint32_t w1);
 static void uc0_moveword(uint32_t w0, uint32_t w1);
 static void uc0_texture(uint32_t w0, uint32_t w1);
 static void uc0_startothermode(uint32_t data);
+static void uc0_loadothermode(uint32_t data);
 static void uc0_setothermode_h(uint32_t w0, uint32_t w1);
 static void uc0_setothermode_l(uint32_t w0, uint32_t w1);
 static void uc0_setgeometrymode(uint32_t w0, uint32_t w1);

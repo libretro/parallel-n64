@@ -1166,6 +1166,8 @@ static void rdp_setscissor(uint32_t w0, uint32_t w1)
 static void rdp_setothermode(uint32_t w0, uint32_t w1)
 {
    gdp_set_other_modes(w0, w1);
+   uc2_own.h = w0;
+   uc2_own.l = w1;
    othermode_l_set(0xFFFFFFFF, w1);
    othermode_h_set(0xFFFFFFFF, w0 & 0x00FFFFFF);
 }

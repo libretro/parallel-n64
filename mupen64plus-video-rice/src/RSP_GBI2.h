@@ -675,41 +675,24 @@ void RSP_GBI2_DL(Gfx *gfx)
 void RSP_GBI2_SetOtherModeL(Gfx *gfx)
 {
     Gfx tempgfx;
-    uint32_t modeL;
-    uint32_t dwMask;
-    uint32_t dwData;
     SP_Timing(RSP_GBI1_SetOtherModeL);
 
-    dwData = (gfx->words.w1);
-
-    dwMask = rsp_othermode_mask_f3dex2(gfx->words.w0);
-
-    modeL = gDP.otherMode.l;
-    modeL = (modeL&(~dwMask)) | dwData;
-
-    tempgfx.words.w0 = gDP.otherMode.h;
-    tempgfx.words.w1 = modeL;
-    DLParser_RDPSetOtherMode(&tempgfx );
+    rsp_othermode_l_f3dex2(&g_ownOtherMode2, gfx->words.w0, gfx->words.w1);
+    tempgfx.words.w0 = g_ownOtherMode2.h;
+    tempgfx.words.w1 = g_ownOtherMode2.l;
+    DLParser_RDPSetOtherMode(&tempgfx);
 }
 
 
 void RSP_GBI2_SetOtherModeH(Gfx *gfx)
 {
     Gfx tempgfx;
-    uint32_t dwModeH;
-    uint32_t dwMask2;
-    uint32_t dwData;
     SP_Timing(RSP_GBI1_SetOtherModeH);
 
-    dwData = (gfx->words.w1);
-
-    dwMask2 = rsp_othermode_mask_f3dex2(gfx->words.w0);
-    dwModeH = gDP.otherMode.h;
-    dwModeH = (dwModeH&(~dwMask2)) | dwData;
-
-    tempgfx.words.w0 = dwModeH;
-    tempgfx.words.w1 = gDP.otherMode.l;
-    DLParser_RDPSetOtherMode(&tempgfx );
+    rsp_othermode_h_f3dex2(&g_ownOtherMode2, gfx->words.w0, gfx->words.w1);
+    tempgfx.words.w0 = g_ownOtherMode2.h;
+    tempgfx.words.w1 = g_ownOtherMode2.l;
+    DLParser_RDPSetOtherMode(&tempgfx);
 }
 
 

@@ -236,62 +236,75 @@ static void othermode_l_set(uint32_t touched, uint32_t mode)
    // there is not one setothermode_l that's not handled :)
 }
 
-/* Fast3D's and F3DEX 1.x's own copy of them (rsp_othermode.h) */
+/* The microcodes' own copies of them (rsp_othermode.h): Fast3D's and F3DEX
+ * 1.x's, and F3DEX2's */
 static struct rsp_othermode uc0_own;
+static struct rsp_othermode uc2_own;
 
-static void uc0_startothermode(uint32_t data)
+/* a microcode loaded by a list, its data at @data */
+static void uc0_loadothermode(uint32_t data)
 {
    rsp_othermode_start(&uc0_own, gfx_info.RDRAM, BMASK + 1, data);
 }
 
-/* and both words of it as they send them, with a command that set @h and @l */
-static void uc0_sendothermode(uint32_t h, uint32_t l)
+/* a task */
+static void uc0_startothermode(uint32_t data)
 {
-   const uint32_t mode = uc0_own.h & 0x00FFFFFF;
-
-   othermode_h_set(h | (gDP.otherMode.h ^ mode) | 0x0000C000, mode);
-   othermode_l_set(l | (gDP.otherMode.l ^ uc0_own.l), uc0_own.l);
+   uc0_loadothermode(data);
+   rsp_othermode_start_f3dex2(&uc2_own, gfx_info.RDRAM, BMASK + 1, data, gDP.otherMode.h, gDP.otherMode.l);
 }
 
-/* what a microcode that goes on from what the RDP has clears, or 0: Fast3D
- * and F3DEX 1.x do not */
-static int uc0_othermode_mask(uint32_t w0, uint32_t *mask)
+/* both words of a copy as they send them, with a command that set @h and @l */
+static void uc0_sendothermode(const struct rsp_othermode *own, uint32_t h, uint32_t l)
 {
-   switch (settings.ucode)
-   {
-      case ucode_F3DEX2:
-      case ucode_CBFD:
-         *mask = rsp_othermode_mask_f3dex2(w0);
-         return 1;
-      case ucode_S2DEX:
-      case ucode_zSort:
-         *mask = rsp_othermode_mask_s2dex(w0);
-         return 1;
-   }
-   return 0;
+   const uint32_t mode = own->h & 0x00FFFFFF;
+
+   othermode_h_set(h | (gDP.otherMode.h ^ mode) | 0x0000C000, mode);
+   othermode_l_set(l | (gDP.otherMode.l ^ own->l), own->l);
 }
 
 static void uc0_setothermode_h(uint32_t w0, uint32_t w1)
 {
    uint32_t mask;
-   if (uc0_othermode_mask(w0, &mask))
-      othermode_h_set(mask | w1, (gDP.otherMode.h & ~mask) | w1);
-   else
+   switch (settings.ucode)
    {
-      rsp_othermode_h_f3d(&uc0_own, w0, w1);
-      uc0_sendothermode(rsp_othermode_mask_f3d(w0) | w1, 0);
+      case ucode_F3DEX2:
+      case ucode_CBFD:
+         rsp_othermode_h_f3dex2(&uc2_own, w0, w1);
+         uc0_sendothermode(&uc2_own, rsp_othermode_mask_f3dex2(w0) | w1, 0);
+         break;
+      case ucode_S2DEX:
+      case ucode_zSort:
+         /* (these go on from what the RDP has) */
+         mask = rsp_othermode_mask_s2dex(w0);
+         othermode_h_set(mask | w1, (gDP.otherMode.h & ~mask) | w1);
+         break;
+      default:
+         rsp_othermode_h_f3d(&uc0_own, w0, w1);
+         uc0_sendothermode(&uc0_own, rsp_othermode_mask_f3d(w0) | w1, 0);
+         break;
    }
 }
 
 static void uc0_setothermode_l(uint32_t w0, uint32_t w1)
 {
    uint32_t mask;
-   if (uc0_othermode_mask(w0, &mask))
-      othermode_l_set(mask | w1, (gDP.otherMode.l & ~mask) | w1);
-   else
+   switch (settings.ucode)
    {
-      rsp_othermode_l_f3d(&uc0_own, w0, w1);
-      uc0_sendothermode(0, rsp_othermode_mask_f3d(w0) | w1);
+      case ucode_F3DEX2:
+      case ucode_CBFD:
+         rsp_othermode_l_f3dex2(&uc2_own, w0, w1);
+         uc0_sendothermode(&uc2_own, 0, rsp_othermode_mask_f3dex2(w0) | w1);
+         break;
+      case ucode_S2DEX:
+      case ucode_zSort:
+         mask = rsp_othermode_mask_s2dex(w0);
+         othermode_l_set(mask | w1, (gDP.otherMode.l & ~mask) | w1);
+         break;
+      default:
+         rsp_othermode_l_f3d(&uc0_own, w0, w1);
+         uc0_sendothermode(&uc0_own, 0, rsp_othermode_mask_f3d(w0) | w1);
+         break;
    }
 }
 

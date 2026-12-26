@@ -115,14 +115,31 @@ void gli_F3DEX2_Texture( u32 w0, u32 w1 )
 				_SHIFTR( w0, 1, 7 ) );
 }
 
+/* The microcode's own copy of the RDP's modes (rsp_othermode.h) */
+static struct rsp_othermode l_own;
+
+void gli_F3DEX2_StartOtherMode( u32 uc_dstart )
+{
+	rsp_othermode_start_f3dex2(&l_own, RDRAM, RDRAMSize, uc_dstart, gDP.otherMode.h, gDP.otherMode.l);
+}
+
+/* G_RDPSETOTHERMODE sets it as well */
+void gli_F3DEX2_WholeOtherMode( u32 w0, u32 w1 )
+{
+	l_own.h = w0;
+	l_own.l = w1;
+}
+
 void gli_F3DEX2_SetOtherMode_H( u32 w0, u32 w1 )
 {
-	gli_gSPSetOtherMode_H(rsp_othermode_mask_f3dex2(w0), w1);
+	rsp_othermode_h_f3dex2(&l_own, w0, w1);
+	gli_gSPSendOtherMode(l_own.h, l_own.l);
 }
 
 void gli_F3DEX2_SetOtherMode_L( u32 w0, u32 w1 )
 {
-	gli_gSPSetOtherMode_L(rsp_othermode_mask_f3dex2(w0), w1);
+	rsp_othermode_l_f3dex2(&l_own, w0, w1);
+	gli_gSPSendOtherMode(l_own.h, l_own.l);
 }
 
 void gli_F3DEX2_GeometryMode( u32 w0, u32 w1 )

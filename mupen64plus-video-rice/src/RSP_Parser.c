@@ -258,9 +258,11 @@ static UcodeData g_UcodeData[] =
 
 FiddledVtx * g_pVtxBase=NULL;
 
-/* Fast3D's and F3DEX 1.x's own copy of the RDP's modes (rsp_othermode.h), and
- * whether the microcode is S2DEX or ZSort, which go on from what the RDP has */
+/* The microcodes' own copies of the RDP's modes (rsp_othermode.h), Fast3D's and
+ * F3DEX 1.x's and F3DEX2's, and whether the microcode is S2DEX or ZSort, which
+ * go on from what the RDP has */
 static struct rsp_othermode g_ownOtherMode;
+static struct rsp_othermode g_ownOtherMode2;
 static bool g_otherModeOfRDP;
 
 SetImgInfo g_TI = { G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, 0 };
@@ -841,6 +843,8 @@ void DLParser_Process(OSTask * pTask)
     }
 
     rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data);
+    rsp_othermode_start_f3dex2(&g_ownOtherMode2, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data,
+          gDP.otherMode.h, gDP.otherMode.l);
 
     /* Initialize stack */
     status.bN64FrameBufferIsUsed = false;
@@ -1005,6 +1009,8 @@ void DLParser_RDPSetOtherMode(Gfx *gfx)
     const RDP_BlenderSetting *bl;
     uint16_t blender;
     DP_Timing(DLParser_RDPSetOtherMode);
+    g_ownOtherMode2.h      = (gfx->words.w0);
+    g_ownOtherMode2.l      = (gfx->words.w1);
     gRDP.otherMode._u32[1] = (gfx->words.w0);   /* High */
     gRDP.otherMode._u32[0] = (gfx->words.w1);   /* Low */
 
