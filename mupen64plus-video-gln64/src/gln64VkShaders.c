@@ -318,6 +318,16 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, int three_p
          spv_store(m, out, spv_vec3_1(m, spv_xyz(m, vec4_of(m, ubo, GLN64_VK_FOG_COLOR)),
                   spv_x(m, spv_load(m, out), 3)));
       spv_endif(m, &f);
+      for (i = 0; i < 2; i++)
+      {
+         if (spv_if(m, &f, flag(m, flags, key, i ? GLN64_VK_BLENDTO : GLN64_VK_BLENDFROM)))
+         {
+            spv_v c = spv_load(m, out), a = spv_x(m, c, 3);
+            spv_v in = spv_xyz(m, c), blend = spv_xyz(m, vec4_of(m, ubo, GLN64_VK_FOG_COLOR));
+            spv_store(m, out, spv_vec3_1(m, spv_mix(m, i ? blend : in, i ? in : blend, spv_spread(m, a, 3)), a));
+         }
+         spv_endif(m, &f);
+      }
       if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_ALPHA)))
       {
          spv_v a = spv_x(m, spv_load(m, out), 3), ref = spv_x(m, k, 0);

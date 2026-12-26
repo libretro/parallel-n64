@@ -134,7 +134,11 @@ static const char *_uber_body =
 "if (uUsed.z > 0.5) lFragColor.rgb = " UBER_STAGE(2, "rgb")
 "if (uUsed.w > 0.5) lFragColor.a = " UBER_STAGE(3, "a")
 "gl_FragColor = lFragColor;                                 \n"
-"if (uTest.x > 1.5)                                         \n"
+"if (uTest.x > 3.5)                                         \n"
+"   gl_FragColor.rgb = mix(uFogColor.rgb, gl_FragColor.rgb, gl_FragColor.a); \n"
+"else if (uTest.x > 2.5)                                    \n"
+"   gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, gl_FragColor.a); \n"
+"else if (uTest.x > 1.5)                                    \n"
 "   gl_FragColor.rgb = uFogColor.rgb;                       \n"
 "else if (uTest.x > 0.5)                                    \n"
 "   gl_FragColor = mix(gl_FragColor, uFogColor, vFactor);   \n"
@@ -379,6 +383,10 @@ static void vk_combiner(ShaderProgram *prog, const DecodedMux *dmux, int flags)
       prog->vk_flags |= GLN64_VK_FOG;
    if (flags & SC_BLENDCOLOR)
       prog->vk_flags |= GLN64_VK_BLENDCOLOR;
+   if (flags & SC_BLENDFROM)
+      prog->vk_flags |= GLN64_VK_BLENDFROM;
+   if (flags & SC_BLENDTO)
+      prog->vk_flags |= GLN64_VK_BLENDTO;
    if (flags & SC_ALPHAENABLED)
    {
       prog->vk_flags |= GLN64_VK_ALPHA;
@@ -417,7 +425,6 @@ static void locate_uniforms(ShaderProgram *p)
    LocateUniform(uCacheOffset[1]);
 }
 
-/* what uFogColor holds: with SC_BLENDCOLOR, the color drawn */
 /* uThreePoint, once the textures the program reads are set */
 void ShaderCombiner_UpdateThreePoint(void)
 {
@@ -427,6 +434,7 @@ void ShaderCombiner_UpdateThreePoint(void)
             cache.current[1] && TextureCache_ThreePoint(cache.current[1]) ? 1.0f : 0.0f);
 }
 
+/* what uFogColor holds: with one of SC_BLENDERS, the blender's own color */
 static const float *fog_color(void)
 {
    const float *c = Combiner_BlendColor();
@@ -514,6 +522,7 @@ static void uber_upload(const ShaderProgram *prog)
          (prog->vk_flags & (GLN64_VK_USED0 << 2)) ? 1.0f : 0.0f,
          (prog->vk_flags & (GLN64_VK_USED0 << 3)) ? 1.0f : 0.0f);
    glUniform4f(uber_test_loc,
+         (prog->vk_flags & GLN64_VK_BLENDTO) ? 4.0f : (prog->vk_flags & GLN64_VK_BLENDFROM) ? 3.0f :
          (prog->vk_flags & GLN64_VK_BLENDCOLOR) ? 2.0f : (prog->vk_flags & GLN64_VK_FOG) ? 1.0f : 0.0f,
          (prog->vk_flags & GLN64_VK_ALPHA) ? 1.0f : 0.0f,
          (prog->vk_flags & GLN64_VK_GREATER) ? 1.0f : 0.0f,
@@ -655,6 +664,10 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
 
    if (flags&SC_BLENDCOLOR)
       buffer += sprintf(buffer, "gl_FragColor.rgb = uFogColor.rgb; \n");
+   if (flags&SC_BLENDFROM)
+      buffer += sprintf(buffer, "gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, gl_FragColor.a); \n");
+   if (flags&SC_BLENDTO)
+      buffer += sprintf(buffer, "gl_FragColor.rgb = mix(uFogColor.rgb, gl_FragColor.rgb, gl_FragColor.a); \n");
 
    //alpha function
    if (flags&SC_ALPHAENABLED)
@@ -918,6 +931,9 @@ void ShaderCombiner_Set(DecodedMux *dmux, int flags)
    if (scProgramCurrent && program_compare(scProgramCurrent, dmux, flags)
          && (scProgramCurrent->pending != 1 || !own_ready(scProgramCurrent)))
    {
+      /* (the blend color now, where it was the fog's) */
+      if (flags & SC_BLENDERS)
+         ShaderCombiner_UpdateFogColor();
       scProgramChanged = 0;
       return;
    }

@@ -284,15 +284,47 @@ void Combiner_Destroy(void)
    ShaderCombiner_Destroy();
 }
 
-/* The RDP writes P*A + M*B only where a pixel is blended; without FORCE_BL
- * that is an edge, and any other pixel is P alone. */
+/* What the blender does with a color of its own that the shader has to: one of
+ * SC_BLENDERS, or 0.
+ *
+ * The RDP writes P*A + M*B only where a pixel is blended; without FORCE_BL
+ * that is an edge, and any other pixel is P alone. The first cycle of two
+ * always blends. Where M is the memory, the blend function is left that part. */
+static int blender_color(void)
+{
+   enum { FROM_COMBINER, FROM_MEMORY, FROM_BLEND, FROM_FOG };
+   const struct gDPOtherMode *o = &gDP.otherMode;
+   const bool two = o->cycleType == G_CYC_2CYCLE;
+   const unsigned p = two ? o->c2_m1a : o->c1_m1a;
+   const unsigned m = two ? o->c2_m2a : o->c1_m2a;
+   const unsigned a = two ? o->c2_m1b : o->c1_m1b;
+   const unsigned b = two ? o->c2_m2b : o->c1_m2b;
+   /* the coverage in the alpha's place: a whole pixel's is 1 */
+   const bool one = o->alphaCvgSel && !o->cvgXAlpha;
+
+   if (o->cycleType >= G_CYC_COPY)
+      return 0;
+   if (!o->forceBlender && (p == FROM_BLEND || p == FROM_FOG))
+      return SC_BLENDCOLOR;
+   if (o->forceBlender && p == FROM_BLEND && a == 0 && b == 0 && (m == FROM_MEMORY || one))
+      return SC_BLENDCOLOR;
+   if ((two || o->forceBlender) && o->c1_m1b == 0 && o->c1_m2b == 0 && !one)
+   {
+      if (o->c1_m1a == FROM_BLEND && o->c1_m2a == FROM_COMBINER)
+         return SC_BLENDFROM;
+      if (o->c1_m1a == FROM_COMBINER && o->c1_m2a == FROM_BLEND)
+         return SC_BLENDTO;
+   }
+   return 0;
+}
+
 const float *Combiner_BlendColor(void)
 {
-   unsigned p;
-   if (gDP.otherMode.cycleType >= G_CYC_COPY || gDP.otherMode.forceBlender)
+   const unsigned p = gDP.otherMode.cycleType == G_CYC_2CYCLE ? gDP.otherMode.c2_m1a : gDP.otherMode.c1_m1a;
+   const int kind = blender_color();
+   if (!kind)
       return NULL;
-   p = gDP.otherMode.cycleType == G_CYC_2CYCLE ? gDP.otherMode.c2_m1a : gDP.otherMode.c1_m1a;
-   return p == 2 ? &gDP.blendColor.r : p == 3 ? &gDP.fogColor.r : NULL;
+   return kind == SC_BLENDCOLOR && p == 3 ? &gDP.fogColor.r : &gDP.blendColor.r;
 }
 
 /* does a cycle that runs multiply by LOD_FRACTION? */
@@ -311,9 +343,9 @@ void Combiner_Set(uint64_t mux, int flags)
    //determine flags
    if (flags == -1)
    {
-      flags = 0;
-      if (Combiner_BlendColor())
-         flags |= SC_BLENDCOLOR;
+      flags = blender_color();
+      if (flags)
+         ;
       else if ((gSP.geometryMode & G_FOG))
          flags |= SC_FOGENABLED;
 

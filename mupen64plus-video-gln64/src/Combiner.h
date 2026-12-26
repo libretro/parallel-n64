@@ -157,6 +157,11 @@ extern "C" {
 #define SC_2CYCLE               0x8
 /* the color is the blender's P, the blend or the fog color, not the combiner's */
 #define SC_BLENDCOLOR           0x10
+/* the color is from the combiner's to the blend color, or from that to it, by
+ * the combiner's alpha */
+#define SC_BLENDFROM            0x40
+#define SC_BLENDTO              0x80
+#define SC_BLENDERS             (SC_BLENDCOLOR | SC_BLENDFROM | SC_BLENDTO)
 /* LOD_FRACTION is 1: LOD is off and there is one level */
 #define SC_LODONE               0x20
 /* a line of the journal has room for four flags: the others are kept above
@@ -187,7 +192,7 @@ extern int ACEncodeD[];
 void Combiner_Init(void);
 void Combiner_Destroy(void);
 void Combiner_Set(uint64_t mux, int flags);
-/* the color SC_BLENDCOLOR gives now, NULL if the blender passes the pixel */
+/* the color one of SC_BLENDERS draws now, NULL if the blender passes the pixel */
 const float *Combiner_BlendColor(void);
 
 void ShaderCombiner_Init(void);

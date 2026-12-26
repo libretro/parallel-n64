@@ -120,6 +120,17 @@ def scene():
     # a rectangle's too; and PRIM_LOD_FRAC, a half
     out += texrect(288, 56, 16, 16) + [0x27000000, 0, 0x3a000080, 0xffffffff, 0x3c0000c1, 0x0f3801ff] + texrect(264, 56, 16, 16)
     CHECKS.extend([("a rectangle's LOD_FRACTION", 296, 64, WHITE), ("PRIM_LOD_FRAC", 272, 64, 0x7f7f7f)])
+    # the blend color by the alpha, a quarter: over the image, over the combiner's
+    # color, and that over it; and alone, where a texel's alpha is not cut
+    out += [0x27000000, 0, 0x3a000000, 0xff000040, 0x37000000, 0xffffffff]
+    prim = combine((15, 15, 31, 3), (7, 7, 7, 3))
+    for x, mode, seen in ((136, 0x80404000, 0x0000ff), (154, 0x80004000, 0xbf0000), (172, 0x00804000, 0x3f0000)):
+        out += [0x27000000, 0, ONE_CYCLE, P_BLEND] + blend(BLACK) + [0x27000000, 0, ONE_CYCLE, mode] + prim
+        out += [0x39000000, BLUE << 8 | 0xff] + texrect(x, 56, 16, 16)
+        CHECKS.append(("blend color, mode %x" % mode, x + 8, 64, (seen & 0xff0000) | {0x80404000: 0x40, 0x80004000: 0x40, 0x00804000: 0xbf}[mode]))
+    # and the first of two cycles from it to the combiner's
+    out += [0x27000000, 0, ONE_CYCLE | 0x100000, 0x00800000 | 0x03020000] + prim + [0x39000000, BLUE << 8 | 0xff] + texrect(190, 56, 16, 16)
+    CHECKS.append(("blend color, the first of two cycles", 198, 64, 0x3f00bf))
     # the near one first, then the far; and the other way about
     near, far = 0x01000000, 0x04000000
     for x, order in ((40, (near, far)), (100, (far, near))):

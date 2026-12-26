@@ -952,9 +952,11 @@ static void prewarm(void)
 static int own_record(const uint32_t *rec)
 {
    const uint32_t known = 0xfu | GLN64_VK_FOG | GLN64_VK_ALPHA | GLN64_VK_GREATER | GLN64_VK_HACK
-      | GLN64_VK_BLENDCOLOR;
+      | GLN64_VK_BLENDCOLOR | GLN64_VK_BLENDFROM | GLN64_VK_BLENDTO | GLN64_VK_3POINT;
+   const uint32_t three_point = config.texture.bilinearMode == BILINEAR_3POINT ? GLN64_VK_3POINT : 0;
    unsigned k;
-   if (rec[GLN64_VK_KEY - 1] & ~known)
+   /* (one filtered otherwise than this session does is not drawn with) */
+   if ((rec[GLN64_VK_KEY - 1] & ~known) || (rec[GLN64_VK_KEY - 1] & GLN64_VK_3POINT) != three_point)
       return 0;
    for (k = 0; k < 16 && rec[k] < GLN64_VK_INPUTS; k++)
       ;

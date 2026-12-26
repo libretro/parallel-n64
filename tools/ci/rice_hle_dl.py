@@ -21,7 +21,8 @@ cartridges, is the reference:
     the share of pixels within eight steps of GLideN64's too (lower:
     Rice samples these half a texel off, and its 16-bit texels through
     the palette look up other colours than the hardware);
-  * LOD_FRACTION and PRIM_LOD_FRAC, in the colour and the alpha: the
+  * LOD_FRACTION and PRIM_LOD_FRAC, in the colour and the alpha, and the
+    blend color, by Rice and by glN64: the
     pixel in the middle of both quads within eight steps of GLideN64's;
   * the frames the same from one run to the next;
   * on GL with Rice's shared shader option on, the same frame to the
@@ -68,9 +69,12 @@ SHAPES = [("s3216", {"shape": (32, 16)}, 0.75), ("s832", {"shape": (8, 32)}, 0.7
 # two drawn larger than it is (0). In the alpha of a surface that blends.
 LOD_COLOR = combine((5, 1, 13, 1), (7, 7, 7, 6))
 LOD_ALPHA, PRIM_LOD_ALPHA = (combine((15, 15, 31, 1), (6, 7, k, 7)) for k in (0, 6))
+HALF = combine((15, 15, 31, 1), (7, 7, 7, 3))
 OPAQUE, BLENDED = 0x0F0A4000, 0x00504240
 FRACTIONS = [("lod", LOD_COLOR, 0, OPAQUE), ("lod levels", LOD_COLOR, 1, OPAQUE), ("lod alpha", LOD_ALPHA, 0, BLENDED),
-             ("lod alpha levels", LOD_ALPHA, 1, BLENDED), ("prim lod alpha", PRIM_LOD_ALPHA, 0, BLENDED)]
+             ("lod alpha levels", LOD_ALPHA, 1, BLENDED), ("prim lod alpha", PRIM_LOD_ALPHA, 0, BLENDED),
+             # the blender's blend color, half: over the image, and from TEXEL0 to it
+             ("blend color over", HALF, 0, 0x80504240), ("blend color from", HALF, 0, 0x80004200)]
 
 
 def fractions(mux, level, mode):
@@ -81,7 +85,7 @@ def fractions(mux, level, mode):
     c[at:at + 2] = [0xC0000000 | mux[0], mux[1]]
     c[c.index(0xBB000001)] |= level << 11
     # (the colors, before the combine's own list goes on)
-    c[at:at] = [0xFB000000, 0xFF0000FF, 0xFA000060, 0xFFFFFFFF]
+    c[at:at] = [0xFB000000, 0xFF0000FF, 0xFA000060, 0xFFFFFF80, 0xF9000000, 0x00FF00FF]
     return {g.DL: struct.pack(">%dI" % len(c), *c)}
 
 
@@ -214,6 +218,10 @@ def main():
             pairs = [(g.pixel(rice, x, 230), g.pixel(ref, x, 230)) for x in (100, 500)]
             check(all(abs(p - q) <= 8 for r, n in pairs for p, q in zip(r, n)),
                   "%s: %s" % (name, " ".join("%s for %s" % (tuple(r[:3]), tuple(n[:3])) for r, n in pairs)))
+            if name.startswith("blend"):
+                other = g.run(gl, core, rom, tmp, "opengl", "gln64")
+                check(all(abs(p - q) <= 8 for x in (100, 500) for p, q in zip(g.pixel(other, x, 230), g.pixel(ref, x, 230))),
+                      "%s: glN64 too" % name)
             on_vulkan(name, rice, rom, True)
 
         for name, kw, least in SHAPES:
