@@ -259,7 +259,7 @@ void rdp_vi_scanout_options_init(rdp_vi_scanout_options_t *o)
 /* ---- the command processor ---- */
 static unsigned processors_made, processors_freed, processor_factor_given, idles, aheads, enqueued, timeline_waits;
 static uint32_t last_quirks, vi_regs[RDP_VI_REGISTER_COUNT];
-static bool processor_unsupported, scanout_none, without_mask;
+static bool processor_unsupported, scanout_none, scanout_again, without_mask;
 static uint64_t timeline;
 static rdp_vi_scanout_options_t last_options;
 static rdp_upscaler_targets_t held_targets;
@@ -348,6 +348,12 @@ granite_image_t *rdp_processor_scanout(rdp_processor_t *p, const rdp_vi_scanout_
 		held_targets.jitter_x = 0.25f;
 	}
 	return scanout_none ? NULL : new_image(320 * processor_factor_given, 240 * processor_factor_given);
+}
+
+bool rdp_processor_scanout_again(const rdp_processor_t *p)
+{
+	(void)p;
+	return scanout_again;
 }
 
 void rdp_processor_upscaler_frame(rdp_processor_t *p, rdp_upscaler_targets_t *frame)
@@ -561,7 +567,19 @@ int main(void)
 	frame();
 	CHECK(created_images == before + 1 && blank_submits == 1 && images_set == 5 && parallel_frame_width() == 1,
 			"a blank image when there is none");
-	scanout_none = false;
+
+	/* the picture the frontend has shown: the processor makes none */
+	scanout_again = true;
+	parallel_frame_presented();
+	before = images_set;
+	frame();
+	CHECK(last_options.upscaler.shown && images_set == before && blank_submits == 1 && !parallel_frame_is_valid(),
+			"the same picture again: none handed over, and no blank one");
+	scanout_none = scanout_again = false;
+	frame();
+	CHECK(images_set == before + 1 && parallel_frame_is_valid(), "the next one is");
+	frame();
+	CHECK(!last_options.upscaler.shown, "which it has not shown yet");
 
 	/* the upscaler */
 	upscaler_wants = true;
