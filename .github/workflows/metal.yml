@@ -5,6 +5,11 @@
 # (tools/metal/mtlsim.c), presents the frames the Vulkan one does
 # (tools/ci/metal_renderers.py). A Mac then says whether Apple's Metal takes
 # those shaders and draws the same with them.
+#
+# And parallel-RDP's shaders, made AIR by spvg_air.c: each runs on Vulkan and
+# as native code (tools/test_rdp_air.c), and on the Mac's GPU
+# (tools/test_rdp_metal.c), on the same buffers. The renderer that is to use
+# them on Metal is not there yet.
 name: metal
 
 on:
@@ -40,6 +45,15 @@ jobs:
         run: |
           make platform=unix test_air_shaders CHECK_SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all"
           ./test_air_shaders 40 air-shaders
+
+      - name: parallel-RDP's shaders
+        run: |
+          make platform=unix test_rdp_air
+          rc=0
+          ./test_rdp_air 12 rdp-air > said.txt 2>&1 || rc=$?
+          cat said.txt
+          [ "$rc" = 0 ] || eval "$ANNOTATE"
+          exit "$rc"
 
       - name: Build the core for Metal
         run: |
@@ -87,6 +101,9 @@ jobs:
           name: metal-reference
           path: |
             air-shaders/*.metallib
+            rdp-air/*.metallib
+            rdp-air/*.cases
+            rdp-air/pairs.txt
             reference
 
   sanitized:
@@ -161,7 +178,21 @@ jobs:
           [ "$rc" = 0 ] || eval "$ANNOTATE"
           exit "$rc"
 
-      # (what a Mac turns down is said by both steps)
+      - name: parallel-RDP's shaders, on its GPU
+        if: ${{ !cancelled() }}
+        run: |
+          make platform=osx test_rdp_metal
+          rc=0
+          ./test_rdp_metal from-linux/rdp-air > said.txt 2>&1 || rc=$?
+          cat said.txt
+          if [ "$rc" = 77 ]; then
+            echo "::warning::no Metal device on this runner"
+            exit 0
+          fi
+          [ "$rc" = 0 ] || eval "$ANNOTATE"
+          exit "$rc"
+
+      # (what a Mac turns down is said by each of these steps)
       - name: Frames, under Metal's API validation
         if: ${{ !cancelled() }}
         run: |

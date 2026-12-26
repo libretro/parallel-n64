@@ -40,6 +40,9 @@ new_dynarec_disasm.txt
 
 # check-core executables
 /test_gb_cart_banks
+/test_rdp_air
+/test_rdp_metal
+/rdp-air/
 /test_gb_cart_clock
 /test_gb_save_batch
 /test_rsp_othermode

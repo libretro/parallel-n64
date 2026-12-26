@@ -31,13 +31,24 @@ enum
    MTLSIM_VARYING,           /* index: 0 with the perspective, 1 flat, 2 on the screen; comps; uint; name */
    MTLSIM_POSITION,
    MTLSIM_BUFFER,            /* index */
-   MTLSIM_TEXTURE,           /* index; comps: multisampled; uint */
+   MTLSIM_TEXTURE,           /* index; comps: 1 multisampled, 2 an array, 3 written; uint */
    MTLSIM_SAMPLER,           /* index */
    MTLSIM_CLIP,
    MTLSIM_TARGET,            /* index; comps; uint */
    MTLSIM_DEPTH,
-   MTLSIM_COLOR              /* index: what the pixel has in that attachment */
+   MTLSIM_COLOR,             /* index: what the pixel has in that attachment */
+   MTLSIM_WORDS,             /* index; comps: 1 read, 2 written too; its pointer is an mtlsim_words_t's */
+   MTLSIM_THREAD,            /* index: in the grid, the group's in it, in the group, its number there; comps */
+   MTLSIM_VERTEX_ID
 };
+
+/* a buffer of words, and how many there are: @words NULL, or one asked for
+ * past the last, is mtlsim_word's to answer */
+typedef struct mtlsim_words
+{
+   uint32_t *words;
+   uint32_t  count;
+} mtlsim_words_t;
 
 typedef struct mtlsim_arg
 {
@@ -48,7 +59,7 @@ typedef struct mtlsim_arg
 typedef struct mtlsim_function
 {
    const char *file, *name;
-   int stage;                       /* 0 vertex, 1 fragment */
+   int stage;                       /* 0 vertex, 1 fragment, 2 kernel */
    /* the library it is in, as the core made it: its size, its FNV-1a */
    unsigned lib_size;
    uint64_t lib_hash;
@@ -71,5 +82,11 @@ float mtlsim_derivative(int down, float x);
 float mtlsim_sine(float x);
 void mtlsim_discard(void);
 void mtlsim_expect(_Bool is);
+/* and by kernels, and by what reads buffers of words */
+uint32_t *mtlsim_word(const mtlsim_words_t *buffer, int index);
+int mtlsim_element(int index, int count); /* of an array of the kernel's own: one there is */
+void mtlsim_read_layer(const void *texture, int x, int y, int layer, int level, void *out);
+void mtlsim_write(const void *texture, int x, int y, int level, const void *in);
+void mtlsim_barrier(int memory, int scope);
 
 #endif

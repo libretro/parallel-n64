@@ -1331,7 +1331,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) test_sm2_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_rdp_air$(EXE_EXT) test_rdp_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) test_sm2_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -1398,6 +1398,7 @@ lrhost_d3d12$(EXE_EXT): tools/lrhost_d3d12.c
 	$(CC) -std=c89 -O1 -I$(LIBRETRO_COMM_DIR)/include $< -o $@ -ld3d12 -static
 
 # SPIR-V to DXIL for parallel-RDP's shaders, and what writes the container
+# (its header spvg_module.h reads the SPIR-V, here and for Metal's)
 RDP_DXIL_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_dxil.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dxil_writer.c \
 	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c
 
@@ -2854,7 +2855,7 @@ GLIDEN64_C89 := N64.c TxFilterStub.c GLideNHQ/TextureFilters.c GLideNHQ/TextureF
 	Graphics/VulkanContext/vk_spirv.c Graphics/VulkanContext/vk_shaders.c \
 	Graphics/D3DContext/spv_parse.c Graphics/D3DContext/spv_dxbc.c Graphics/D3DContext/dx_container.c Graphics/D3DContext/dx_quads.c \
 	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c Graphics/D3DContext/spv_sm3.c Graphics/D3DContext/dx9_shaders.c Graphics/Deko3dContext/spv_maxwell.c \
-	Graphics/MetalContext/air_writer.c Graphics/MetalContext/spv_air.c \
+	Graphics/MetalContext/air_writer.c Graphics/MetalContext/spv_air.c Graphics/MetalContext/spvg_air.c Graphics/D3DContext/spvg_dxil.c \
 	Graphics/VulkanContext/vk_renderer.c Graphics/VulkanContext/vk_device.c Graphics/VulkanContext/vk_upscaler.c Graphics/VulkanContext/vkr_states.c
 check_gliden64_c89:
 	@if grep -rn "pragma GCC diagnostic" $(VIDEODIR_GLIDEN64)/src --include=*.h --include=*.c --exclude-dir=inc; then echo "no diagnostic pragmas: they turn this check off"; exit 1; fi
@@ -2920,6 +2921,20 @@ test_air_shaders$(EXE_EXT): tools/test_air_shaders.c tools/spv_run.h tools/metal
 test_air_metal$(EXE_EXT): tools/test_air_metal.c
 	$(CC) -std=gnu89 -Wall -O1 $< -o $@ -framework Metal -framework Foundation -lobjc
 
+# parallel-RDP's shaders as AIR (spvg_air.c): each on Vulkan and, through
+# tools/metal/air_native.py, as this machine's code. (Not CHECK_SANITIZE: a
+# threadgroup's threads have stacks of their own, which the address
+# sanitizer does not follow.)
+RDP_AIR_SANITIZE := -fsanitize=undefined -fno-sanitize-recover=all
+RDP_AIR_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/MetalContext/spvg_air.c $(VIDEODIR_GLIDEN64)/src/Graphics/MetalContext/air_writer.c
+test_rdp_air$(EXE_EXT): tools/test_rdp_air.c tools/rdp_air_case.h tools/metal/mtlsim.h $(RDP_AIR_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_module.h
+	$(CC) -std=gnu89 -Wall -Wdeclaration-after-statement -O1 $(RDP_AIR_SANITIZE) -Itools -I$(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include \
+		$< $(RDP_AIR_SRC) -o $@ $(RDP_AIR_SANITIZE) -rdynamic -ldl -lm
+
+# and what a Mac's Metal makes of the folder that test left (on a Mac)
+test_rdp_metal$(EXE_EXT): tools/test_rdp_metal.c tools/rdp_air_case.h
+	$(CC) -std=gnu89 -Wall -O1 -Itools $< -o $@ -framework Metal -framework Foundation -lobjc
+
 # And through uam2, as on the Switch 2 (spv_drako3d.c). UAM2=<a checkout of
 # github.com/ouncebrew/uam2>, UAM2RT=<where libuam2rt is, built for this
 # machine with -Druntime=true>
@@ -2965,7 +2980,7 @@ check_baked_deko3d_shaders: bake_shaders1$(EXE_EXT)
 
 # parallel-RDP's compute shaders as D3D12 DXIL (spvg_dxil.c), each through
 # the checker DX_CHECK_DXIL names
-test_rdp_dxil$(EXE_EXT): tools/test_rdp_dxil.c $(RDP_DXIL_SRC)
+test_rdp_dxil$(EXE_EXT): tools/test_rdp_dxil.c $(RDP_DXIL_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spvg_module.h
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext $< $(RDP_DXIL_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 # A Vulkan layer for tools/ci/parallel_rdp_dxil.py: compute shaders go to

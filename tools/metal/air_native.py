@@ -173,6 +173,36 @@ def define_air(name, result, args):
             return head + "  %%r = %sitofp i32 %%a0 to float\n  ret float %%r\n}\n" % m.group(3)
         llvm = "llvm.fpto%si.sat.i32.f32" % m.group(1)
         return head + "  %%r = call i32 @%s(float %%a0)\n  ret i32 %%r\n}\ndeclare i32 @%s(float)\n" % (llvm, llvm)
+    if name == "air.fabs.f32":
+        return head + ("  %%r = call float @llvm.fabs.f32(%s)\n  ret float %%r\n}\n"
+                       "declare float @llvm.fabs.f32(float)\n" % given)
+    m = re.match(r"air\.(clz|ctz)\.i32$", name)
+    if m:
+        llvm = "llvm.ctlz.i32" if m.group(1) == "clz" else "llvm.cttz.i32"
+        return head + ("  %%no = icmp eq i1 %%a1, false\n  call void @mtlsim_expect(i1 %%no)\n"
+                       "  %%r = call i32 @%s(i32 %%a0, i1 false)\n  ret i32 %%r\n}\ndeclare i32 @%s(i32, i1)\n" % (llvm, llvm))
+    if name == "air.popcount.i32":
+        return head + "  %r = call i32 @llvm.ctpop.i32(i32 %a0)\n  ret i32 %r\n}\ndeclare i32 @llvm.ctpop.i32(i32)\n"
+    m = re.match(r"air\.read_texture_2d_array\.(v4f32|u\.v4i32)$", name)
+    if m:
+        kind = "float" if m.group(1) == "v4f32" else "i32"
+        return head + "  %o = alloca [4 x float], align 16\n" + two % ("i32", "%a1", "i32", "%a1") + (
+            "  call void @mtlsim_read_layer(ptr %%a0, i32 %%x, i32 %%y, i32 %%a2, i32 %%a3, ptr %%o)\n"
+            "  %%r = load <4 x %s>, ptr %%o, align 4\n  ret <4 x %s> %%r\n}\n" % (kind, kind))
+    m = re.match(r"air\.write_texture_2d\.(v4f32|u\.v4i32)$", name)
+    if m:
+        return head + "  %o = alloca [4 x float], align 16\n" + two % ("i32", "%a1", "i32", "%a1") + (
+            "  store %s %%a2, ptr %%o, align 4\n"
+            "  call void @mtlsim_write(ptr %%a0, i32 %%x, i32 %%y, i32 %%a3, ptr %%o)\n  ret void\n}\n" % args[2])
+    m = re.match(r"air\.atomic\.(global|local)\.(add|and|or|xor|xchg)(\.u)?\.i32$", name)
+    if m:
+        # relaxed, of the device's scope or the threadgroup's
+        return head + ("  %%o = icmp eq i32 %%a2, 0\n  call void @mtlsim_expect(i1 %%o)\n"
+                       "  %%s = icmp eq i32 %%a3, %d\n  call void @mtlsim_expect(i1 %%s)\n"
+                       "  %%r = atomicrmw volatile %s ptr %%a0, i32 %%a1 monotonic\n  ret i32 %%r\n}\n"
+                       % (2 if m.group(1) == "global" else 1, m.group(2)))
+    if name == "air.wg.barrier":
+        return head + "  call void @mtlsim_barrier(i32 %a0, i32 %a1)\n  ret void\n}\n"
     if name == "air.discard_fragment":
         return head + "  call void @mtlsim_discard()\n  ret void\n}\n"
     fail("the shaders call %s, which this does not have" % name)
@@ -185,9 +215,17 @@ declare float @mtlsim_derivative(i32, float)
 declare float @mtlsim_sine(float)
 declare void @mtlsim_discard()
 declare void @mtlsim_expect(i1)
+declare void @mtlsim_read_layer(ptr, i32, i32, i32, i32, ptr)
+declare void @mtlsim_write(ptr, i32, i32, i32, ptr)
+declare void @mtlsim_barrier(i32, i32)
+declare ptr @mtlsim_word(ptr, i32)
+declare i32 @mtlsim_element(i32, i32)
 """
 
-ENTRY = ("!air.vertex", "!air.fragment")
+ENTRY = ("!air.vertex", "!air.fragment", "!air.kernel")
+# what a kernel is told of its thread, as MTLSIM_THREAD numbers them
+THREAD = ["air.thread_position_in_grid", "air.threadgroup_position_in_grid", "air.thread_position_in_threadgroup",
+          "air.thread_index_in_threadgroup"]
 # MTLDataType
 DATA_TYPES = {3: "float", 4: "<2 x float>", 5: "<3 x float>", 6: "<4 x float>"}
 SYSTEMS = ("air64-apple-macosx10.11.0", "air64-apple-ios9.0.0")
@@ -289,15 +327,34 @@ def native(number, name, stage, bitcode, attributes, path):
             if not fetches or stage != 1 or kind != "<4 x float>" or ints(node)[2:] != ([0] if later else []):
                 fail("%s: a colour that cannot be read" % path)
             args.append(("MTLSIM_COLOR", ints(node)[1], comps(kind), uint, ""))
+        elif what == "air.vertex_id":
+            if stage != 0 or kind != "i32":
+                fail("%s: a vertex's number" % path)
+            args.append(("MTLSIM_VERTEX_ID", 0, 1, 1, ""))
+        elif what in THREAD:
+            if stage != 2 or comps(kind) != (1 if what.endswith("index_in_threadgroup") else 3):
+                fail("%s: a thread's place" % path)
+            args.append(("MTLSIM_THREAD", THREAD.index(what), comps(kind), 1, ""))
+        elif what == "air.buffer" and said == "uint":
+            # words: what is only read says so twice, and no other
+            reads = "air.read" in words
+            if reads == ("air.read_write" in words) or reads != ("readonly" in declared[i]) \
+                    or space.group(1) not in (("1", "2") if reads else ("1",)) or ints(node)[3:] != [4, 4]:
+                fail("%s: a buffer of words that is said to be another" % path)
+            args.append(("MTLSIM_WORDS", ints(node)[1], 1 if reads else 2, 1, ""))
         elif what == "air.buffer":
             if space.group(1) != "2" or "air.read" not in words or said != "float4":
                 fail("%s: a buffer that is not constant rows" % path)
             args.append(("MTLSIM_BUFFER", ints(node)[1], 0, 0, ""))
         elif what == "air.texture":
-            m = re.match(r"(texture2d|texture2d_ms)<(float|uint), (sample|read)>$", said)
+            m = re.match(r"(texture2d|texture2d_ms|texture2d_array)<(float|uint), (sample|read|write)>$", said)
             if not m or "air." + m.group(3) not in words or space.group(1) != "1":
                 fail("%s: a %s texture" % (path, said))
-            args.append(("MTLSIM_TEXTURE", ints(node)[1], m.group(1) == "texture2d_ms", m.group(2) == "uint", ""))
+            if (m.group(3) == "write") == ("readonly" in declared[i]) or (m.group(3) == "write" and stage != 2):
+                fail("%s: a texture that is written and only read" % path)
+            args.append(("MTLSIM_TEXTURE", ints(node)[1], 3 if m.group(3) == "write" else
+                         2 if m.group(1) == "texture2d_array" else int(m.group(1) == "texture2d_ms"),
+                         m.group(2) == "uint", ""))
         elif what == "air.sampler":
             args.append(("MTLSIM_SAMPLER", ints(node)[1], 0, 0, ""))
         else:
@@ -308,7 +365,9 @@ def native(number, name, stage, bitcode, attributes, path):
     table, store = [], []
     refs = split_args(nodes[outs])
     plain = not result.startswith("<{")
-    out_kinds = [result] if plain else split_args(result[2:-2].strip())
+    out_kinds = [] if result == "void" else [result] if plain else split_args(result[2:-2].strip())
+    if (result == "void") != (stage == 2):
+        fail("%s: a kernel gives nothing, and only that" % path)
     if len(refs) != len(out_kinds):
         fail("%s: the metadata has another number of results" % path)
     for i, ref in enumerate(refs):
@@ -316,6 +375,8 @@ def native(number, name, stage, bitcode, attributes, path):
         uint = 0 if "float" in kind else 1
         said = words[words.index("air.arg_type_name") + 1]
         wanted = "float" if kind == "[1 x float]" else "float%s" % (comps(kind) if comps(kind) > 1 else "")
+        if uint and stage == 1:
+            wanted = "uint4"
         if said != wanted:
             fail("%s: a result that is %s said to be %s" % (path, kind, said))
         if words[0] == "air.position":
@@ -355,6 +416,15 @@ def native(number, name, stage, bitcode, attributes, path):
                      for a in split_args(re.sub(r" addrspace\(\d\)", "", m.group(3)))]
             body.append(define_air(m.group(2), m.group(1), types))
             continue
+        # a word of a buffer is one that is there, or none
+        line = re.sub(r"= getelementptr inbounds i32, ptr addrspace\([12]\) (%\w+), i32 (\S+)$",
+                      r"= call ptr @mtlsim_word(ptr \1, i32 \2)", line)
+        # and so is an element of an array of the function's own, in a kernel
+        m = re.match(r"(\s+)(%\w+) = getelementptr inbounds \[(\d+) x i32\], ptr (%\w+), i32 0, i32 (%\w+)$", line)
+        if m and stage == 2:
+            line = ("%s%%e%s = call i32 @mtlsim_element(i32 %s, i32 %s)\n%s%s = getelementptr inbounds [%s x i32], ptr %s, i32 0, i32 %%e%s"
+                    % (m.group(1), m.group(2)[1:], m.group(5), m.group(3), m.group(1), m.group(2), m.group(3), m.group(4), m.group(2)[1:]))
+        line = re.sub(r"^(@\w+ = internal) addrspace\(3\)", r"\1", line)
         line = re.sub(r" addrspace\(\d\)", "", line)
         line = re.sub(r"\) #\d+( \{)?$", lambda g: ")" + (g.group(1) or ""), line)
         if line.startswith("define "):
@@ -362,8 +432,8 @@ def native(number, name, stage, bitcode, attributes, path):
         body.append(line)
     body.append(HELPERS)
     body.append("define void @sim_%d(ptr %%in, ptr %%res, ptr %%out) {\n%s"
-                "  %%r = call %s @%s(%s)\n%s  ret void\n}\n"
-                % (number, "".join(load), result, name, ", ".join(call), "".join(store)))
+                "  %scall %s @%s(%s)\n%s  ret void\n}\n"
+                % (number, "".join(load), "" if result == "void" else "%r = ", result, name, ", ".join(call), "".join(store)))
     return "\n".join(body), args, table
 
 
