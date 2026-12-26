@@ -996,19 +996,23 @@ static void unbind_image(vkr_renderer *r, const d9_image *i)
       r->targets_known = 0;
 }
 
-/* a texture is never garbage until written */
-static void image_clear(vkr_renderer *r, d9_image *i)
+/* A texture is never garbage until written. @written: all of it is by what
+ * comes next, and it is not cleared for that */
+static void image_clear(vkr_renderer *r, d9_image *i, int written)
 {
    frame_begin(r);
-   if (i->is_depth)
-      clear_depth_surface(r, i, 0.f);
-   else if (i->surf)
-      clear_color_surface(r, i, 0);
+   if (!written)
+   {
+      if (i->is_depth)
+         clear_depth_surface(r, i, 0.f);
+      else if (i->surf)
+         clear_color_surface(r, i, 0);
+   }
    i->untested = 1;
 }
 
 static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, unsigned w, unsigned h,
-      unsigned levels)
+      unsigned levels, int written)
 {
    const int depth  = fmt == VKR_FMT_DEPTH;
    const int target = !depth && levels == 1 && color_attachable(fmt);
@@ -1046,7 +1050,7 @@ static int image_make(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, u
    i->levels = (uint8_t)levels;
    i->is_depth = (uint8_t)depth;
    i->fmt = fmt;
-   image_clear(r, i);
+   image_clear(r, i, written);
    return 1;
 }
 
@@ -1074,7 +1078,7 @@ static void image_let_go(vkr_renderer *r, d9_image *i)
 }
 
 static int image_create(vkr_renderer *r, d9_image *i, int fmt, unsigned samples, unsigned w, unsigned h,
-      unsigned levels)
+      unsigned levels, int written)
 {
    unsigned k;
    for (k = 0; k < r->n_stock && levels == 1; k++)
@@ -1095,12 +1099,12 @@ static int image_create(vkr_renderer *r, d9_image *i, int fmt, unsigned samples,
       i->is_depth = (uint8_t)(fmt == VKR_FMT_DEPTH);
       i->fmt = fmt;
       *s = r->stock[--r->n_stock];
-      image_clear(r, i);
+      image_clear(r, i, written);
       return 1;
    }
    if (r->shape_made && small_shape(fmt, samples, w, h, levels))
       r->shape_made(r->shape_made_ctx, fmt, 1, w, h);
-   return image_make(r, i, fmt, samples, w, h, levels);
+   return image_make(r, i, fmt, samples, w, h, levels, written);
 }
 
 void vkr_on_shape_made(vkr_renderer *r, vkr_shape_made_t cb, void *ctx)
@@ -1173,7 +1177,8 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
             || i->levels != levels))
    {
       image_let_go(r, i);
-      if (!image_create(r, i, fmt, samples, w, hgt, levels))
+      if (!image_create(r, i, fmt, samples, w, hgt, levels,
+               data && data_bytes && samples == 1 && levels == 1 && fmt != VKR_FMT_DEPTH))
          return;
       made = 1;
    }
@@ -1196,7 +1201,7 @@ void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, u
    {
       d9_image i;
       memset(&i, 0, sizeof(i));
-      if (!image_make(r, &i, fmt, samples, w, h, 1))
+      if (!image_make(r, &i, fmt, samples, w, h, 1, 0))
          return;
       image_let_go(r, &i);
    }

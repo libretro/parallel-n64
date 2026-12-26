@@ -698,8 +698,22 @@ static void unbind_views_of(vkr_renderer *r, const d11_image *i)
    }
 }
 
+/* a texture is never garbage until written */
+static void image_clear(vkr_renderer *r, d11_image *i)
+{
+   frame_begin(r);
+   if (i->dsv)
+      ID3D11DeviceContext_ClearDepthStencilView(r->ctx, i->dsv, D3D11_CLEAR_DEPTH, 0.f, 0);
+   else if (i->rtv)
+   {
+      static const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
+      ID3D11DeviceContext_ClearRenderTargetView(r->ctx, i->rtv, zero);
+   }
+}
+
+/* @written: all of it is by what comes next, and it is not cleared for that */
 static int image_make(vkr_renderer *r, d11_image *i, int fmt, unsigned samples,
-      unsigned w, unsigned h, unsigned levels)
+      unsigned w, unsigned h, unsigned levels, int written)
 {
    D3D11_TEXTURE2D_DESC desc;
    D3D11_SHADER_RESOURCE_VIEW_DESC sv;
@@ -760,16 +774,8 @@ static int image_make(vkr_renderer *r, d11_image *i, int fmt, unsigned samples,
    i->levels = (uint8_t)levels;
    i->is_depth = (uint8_t)depth;
    i->fmt = fmt;
-
-   /* a texture is never garbage until written */
-   frame_begin(r);
-   if (i->dsv)
-      ID3D11DeviceContext_ClearDepthStencilView(r->ctx, i->dsv, D3D11_CLEAR_DEPTH, 0.f, 0);
-   else if (i->rtv)
-   {
-      static const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
-      ID3D11DeviceContext_ClearRenderTargetView(r->ctx, i->rtv, zero);
-   }
+   if (!written)
+      image_clear(r, i);
    return 1;
 
 fail:
@@ -814,7 +820,7 @@ static void image_let_go(vkr_renderer *r, d11_image *i)
 }
 
 static int image_create(vkr_renderer *r, d11_image *i, int fmt, unsigned samples,
-      unsigned w, unsigned h, unsigned levels)
+      unsigned w, unsigned h, unsigned levels, int written)
 {
    unsigned k;
    if (!samples)
@@ -837,19 +843,13 @@ static int image_create(vkr_renderer *r, d11_image *i, int fmt, unsigned samples
       i->is_depth = (uint8_t)(fmt == VKR_FMT_DEPTH);
       i->fmt = fmt;
       *s = r->stock[--r->n_stock];
-      frame_begin(r);
-      if (i->dsv)
-         ID3D11DeviceContext_ClearDepthStencilView(r->ctx, i->dsv, D3D11_CLEAR_DEPTH, 0.f, 0);
-      else if (i->rtv)
-      {
-         static const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
-         ID3D11DeviceContext_ClearRenderTargetView(r->ctx, i->rtv, zero);
-      }
+      if (!written)
+         image_clear(r, i);
       return 1;
    }
    if (r->shape_made && levels == 1 && small_shape(fmt, samples, w, h, levels))
       r->shape_made(r->shape_made_ctx, fmt, samples, w, h);
-   return image_make(r, i, fmt, samples, w, h, levels);
+   return image_make(r, i, fmt, samples, w, h, levels, written);
 }
 
 void vkr_on_shape_made(vkr_renderer *r, vkr_shape_made_t cb, void *ctx)
@@ -960,7 +960,8 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
             || i->samples != (samples ? samples : 1) || i->levels != levels))
    {
       image_let_go(r, i);
-      if (!image_create(r, i, fmt, samples, w, hgt, levels))
+      if (!image_create(r, i, fmt, samples, w, hgt, levels,
+               data && data_bytes && samples <= 1 && levels == 1 && fmt != VKR_FMT_DEPTH))
          return;
    }
    if (data && data_bytes && i->samples == 1)
@@ -979,7 +980,7 @@ void vkr_texture_stock(vkr_renderer *r, int fmt, unsigned samples, unsigned w, u
    {
       d11_image i;
       memset(&i, 0, sizeof(i));
-      if (!image_make(r, &i, fmt, samples, w, h, 1))
+      if (!image_make(r, &i, fmt, samples, w, h, 1, 0))
          return;
       image_let_go(r, &i);
    }
