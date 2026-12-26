@@ -3158,6 +3158,13 @@ CORE_CHECKS += test_gln64_scale$(EXE_EXT)
 CORE_CHECKS += test_rsp_othermode$(EXE_EXT)
 CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT)
 
+# A test's rule names its sources and few of the headers: one built before the
+# newest of them is built again, not run as it was.
+ifneq ($(filter check-core test_%,$(MAKECMDGOALS)),)
+$(shell n=`find . -name '*.h' -type f | { n=Makefile.common; while read h; do [ "$$h" -nt "$$n" ] && n=$$h; done; echo "$$n"; }`; \
+	find . -maxdepth 1 -name 'test_*' -type f ! -newer "$$n" -exec rm -f {} +)
+endif
+
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done
 

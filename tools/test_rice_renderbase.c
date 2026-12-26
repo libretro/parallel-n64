@@ -373,7 +373,9 @@ static uint32_t run_init(void)
    memset(&gRSP, 0x5A, sizeof(gRSP));
    InitRenderBase();
    fold(&gRSP, sizeof(gRSP));
-   fold(&gRDP, sizeof(gRDP));
+   /* (without the key's center and scale, which the C++ did not have) */
+   fold(&gRDP, offsetof(RDP_Options, fvKeyCenter));
+   fold(gRDP.fvKeyScale + 4, sizeof(gRDP) - offsetof(RDP_Options, fvKeyScale) - sizeof(gRDP.fvKeyScale));
    fold(&windowSetting, sizeof(windowSetting));
    /* (without what glN64 alone keeps of a background's edges, which the C++
     * did not have: Rice reads none of it) */
