@@ -59,16 +59,19 @@ enum
    AIR_FN_FLOOR, AIR_FN_FMIN, AIR_FN_FMAX, AIR_FN_LOG2, AIR_FN_POW, AIR_FN_SIN, AIR_FN_DFDX, AIR_FN_DFDY,
    AIR_FN_SAMPLE, AIR_FN_READ, AIR_FN_READ_UINT, AIR_FN_READ_MS, AIR_FN_WIDTH, AIR_FN_HEIGHT,
    AIR_FN_WIDTH_MS, AIR_FN_HEIGHT_MS, AIR_FN_DISCARD,
+   AIR_FN_F32_OF_S32, AIR_FN_F32_OF_U32, AIR_FN_S32_OF_F32, AIR_FN_U32_OF_F32,   /* (air_convert) */
    AIR_FN_COUNT
 };
 
-/* LLVM's binary operators, casts and predicates, as bitcode numbers them */
+/* LLVM's binary operators, casts and predicates, as bitcode numbers them.
+ * (Its casts between floats and integers are not among them: Apple's
+ * compiler never writes one, but calls a function of Metal's.) */
 enum
 {
    AIR_ADD = 0, AIR_SUB = 1, AIR_MUL = 2, AIR_UDIV = 3, AIR_SDIV = 4, AIR_UREM = 5, AIR_SREM = 6,
    AIR_SHL = 7, AIR_LSHR = 8, AIR_ASHR = 9, AIR_AND = 10, AIR_OR = 11, AIR_XOR = 12
 };
-enum { AIR_TRUNC = 0, AIR_ZEXT = 1, AIR_SEXT = 2, AIR_FPTOUI = 3, AIR_FPTOSI = 4, AIR_UITOFP = 5, AIR_SITOFP = 6, AIR_BITCAST = 11 };
+enum { AIR_TRUNC = 0, AIR_ZEXT = 1, AIR_SEXT = 2, AIR_BITCAST = 11 };
 enum
 {
    AIR_FCMP_OEQ = 1, AIR_FCMP_OGT = 2, AIR_FCMP_OGE = 3, AIR_FCMP_OLT = 4, AIR_FCMP_OLE = 5,
@@ -119,6 +122,9 @@ unsigned air_array_type(air_module *m, unsigned element, unsigned length);
 /* instructions */
 air_ref air_binop(air_module *m, unsigned op, air_ref a, air_ref b);
 air_ref air_cast(air_module *m, unsigned op, air_ref a, unsigned type);
+/* A float of an integer, or an integer of a float: @fn is AIR_FN_F32_OF_S32
+ * to AIR_FN_U32_OF_F32. A constant is converted here. */
+air_ref air_convert(air_module *m, unsigned fn, air_ref a);
 air_ref air_cmp(air_module *m, unsigned predicate, air_ref a, air_ref b);
 air_ref air_select(air_module *m, air_ref cond, air_ref a, air_ref b);
 /* one scalar of a vector, and a vector with one of its scalars another */

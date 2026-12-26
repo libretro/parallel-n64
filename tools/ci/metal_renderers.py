@@ -61,6 +61,8 @@ GENERIC = ("generic", {"GLIDEN64_VULKAN": "generic"})
 RINGS = ("rings", {"GLIDEN64_RING_BYTES": "65536"})
 RESET = ("reset", {"LRHOST_RESET_AT": "4"})
 # what the undefined behaviour sanitizer says of the renderer fails the run
+TURNED_DOWN = re.compile(r"Metal: .*(refused|not translated|no function|could not be made)|in this renderer's place|"
+                         r"gave this renderer no context")
 OURS = re.compile(r"MetalContext|vkr_dispatch|spv_parse|dx_quads")
 AMD = ("amd", {"MTLSIM_GPU": "amd"})
 NO_FETCH = ("no fetch", {"MTLSIM_NO_FETCH": "1"})
@@ -81,6 +83,15 @@ def run(host, core, rom, tmp, name, frames, options, env_extra):
              if "AddressSanitizer" in l or ("runtime error" in l and OURS.search(l))]
     if found:
         print("\n".join(found[:20]))
+        return None
+    # What Metal turned down, each once, in its own words; and a core that drew
+    # by other means than Metal has shown nothing of it.
+    turned_down = []
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
+        if TURNED_DOWN.search(line) and line not in turned_down:
+            turned_down.append(line)
+    if turned_down and "Metal" in os.path.basename(host).title() and "MTLSIM_NO_FETCH" not in env_extra:
+        print("\n".join("FAIL " + l for l in turned_down))
         return None
     if p.returncode != 0:
         sys.stdout.write(p.stdout.decode("utf-8", "replace")[-2000:])

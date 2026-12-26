@@ -80,7 +80,11 @@ static const air_fn_desc air_fns[AIR_FN_COUNT] = {
    { "air.get_height_texture_2d", "iTi", AIR_A_QUERY, AIR_A_QUERIES },
    { "air.get_width_texture_2d_ms", "iM", AIR_A_QUERY, AIR_A_QUERIES },
    { "air.get_height_texture_2d_ms", "iM", AIR_A_QUERY, AIR_A_QUERIES },
-   { "air.discard_fragment", "v", AIR_A_DISCARD, AIR_A_DISCARD }
+   { "air.discard_fragment", "v", AIR_A_DISCARD, AIR_A_DISCARD },
+   { "air.convert.f.f32.s.i32", "fi", AIR_A_MATH, AIR_A_MATH },
+   { "air.convert.f.f32.u.i32", "fi", AIR_A_MATH, AIR_A_MATH },
+   { "air.convert.s.i32.f.f32", "if", AIR_A_MATH, AIR_A_MATH },
+   { "air.convert.u.i32.f.f32", "if", AIR_A_MATH, AIR_A_MATH }
 };
 
 typedef struct air_constant
@@ -382,6 +386,33 @@ air_ref air_call(air_module *m, unsigned fn, const air_ref *args, unsigned count
    if (air_fns[fn].air_sig[0] == 'v')
       return AIR_NONE;
    return value(m);
+}
+
+air_ref air_convert(air_module *m, unsigned fn, air_ref a)
+{
+   if ((a & AIR_REF_KIND) == AIR_REF_CONST)
+   {
+      const air_constant *k = &m->air_constants[a & AIR_REF_INDEX];
+      const int from_float = fn == AIR_FN_S32_OF_F32 || fn == AIR_FN_U32_OF_F32;
+      float f;
+      if (k->air_kind == (from_float ? AIR_K_FLOAT : AIR_K_INT))
+      {
+         if (!from_float)
+         {
+            uint32_t bits;
+            f = fn == AIR_FN_F32_OF_S32 ? (float)(int32_t)k->air_bits : (float)k->air_bits;
+            memcpy(&bits, &f, sizeof(bits));
+            return air_f32(m, bits);
+         }
+         memcpy(&f, &k->air_bits, sizeof(f));
+         /* (what does not fit is left to Metal) */
+         if (fn == AIR_FN_S32_OF_F32 && f > -2147483648.f && f < 2147483648.f)
+            return air_i32(m, (int32_t)f);
+         if (fn == AIR_FN_U32_OF_F32 && f >= 0.f && f < 4294967296.f)
+            return air_i32(m, (int32_t)(uint32_t)f);
+      }
+   }
+   return air_call(m, fn, &a, 1);
 }
 
 air_ref air_phi(air_module *m, unsigned type, air_ref a, unsigned block_a, air_ref b, unsigned block_b)

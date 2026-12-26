@@ -40,6 +40,7 @@
 
 #include <stddef.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <TargetConditionals.h>
@@ -1577,14 +1578,17 @@ static id build_pipeline(vkr_renderer *r, id vs, id fs, uint32_t key, const vkr_
    return pso;
 }
 
-/* SPIR-V as a Metal function */
-static id make_function(vkr_renderer *r, void *scratch, air_blob *blob, const uint32_t *words, unsigned count)
+/* SPIR-V as a Metal function. @what and @number: said of one refused. */
+static id make_function(vkr_renderer *r, void *scratch, air_blob *blob, const uint32_t *words, unsigned count,
+      const char *what, int number)
 {
+   char said[80];
    id pool, data, lib, name, fn = NULL, error = NULL;
    if (!words || air_from_spirv(scratch, words, count, TARGET_OS_IPHONE ? AIR_IOS : AIR_MACOS, blob))
    {
       if (log_cb)
-         log_cb(RETRO_LOG_ERROR, "Metal: a shader was not translated (line %d)\n", words ? air_refused_at(scratch) : 0);
+         log_cb(RETRO_LOG_ERROR, "Metal: %s shader %d was not translated (line %d)\n", what, number,
+               words ? air_refused_at(scratch) : 0);
       return NULL;
    }
    pool = mtr_pool_new();
@@ -1592,7 +1596,10 @@ static id make_function(vkr_renderer *r, void *scratch, air_blob *blob, const ui
    lib  = MTR_SEND(id, (id, SEL, id, id*))(r->dev, MTR_SEL("newLibraryWithData:error:"), data, &error);
    mtr_release(data);
    if (!lib)
-      log_error("a shader library was refused", error);
+   {
+      sprintf(said, "the library of %.32s shader %d was refused", what, number);
+      log_error(said, error);
+   }
    else
    {
       name = MTR_SEND(id, (id, SEL, const char*))((id)objc_getClass("NSString"), MTR_SEL("stringWithUTF8String:"),
@@ -1600,7 +1607,10 @@ static id make_function(vkr_renderer *r, void *scratch, air_blob *blob, const ui
       fn = mtr_send_id(lib, "newFunctionWithName:", name);
       mtr_release(lib);
       if (!fn)
-         log_error("a shader library has no function", NULL);
+      {
+         sprintf(said, "the library of %.32s shader %d has no function", what, number);
+         log_error(said, NULL);
+      }
    }
    mtr_pool_drain(pool);
    return fn;
@@ -1612,32 +1622,34 @@ static int create_shaders(vkr_renderer *r)
    vkr_combiner_desc none;
    const uint32_t *w;
    unsigned count = 0;
-   int k;
+   int k, all = 1;
 
-#define MAKE(into) do { if (!((into) = make_function(r, r->scratch, &r->blob, w, count))) return 0; } while (0)
+   /* (every one, so that each that is refused is said) */
+#define MAKE(into, what, number) \
+   do { if (!((into) = make_function(r, r->scratch, &r->blob, w, count, what, number))) all = 0; } while (0)
    for (k = 0; k < VKR_VS_COUNT; k++)
    {
       w = vkr_write_vertex(m, &r->cfg, k, &count);
-      MAKE(r->vs[k]);
+      MAKE(r->vs[k], "vertex", k);
    }
    for (k = 0; k < VKR_FS_COUNT; k++)
    {
       /* (one refused is said, and what it would draw left out) */
       w = vkr_write_special(m, &r->cfg, k, &count);
-      r->special_fs[k] = make_function(r, r->scratch, &r->blob, w, count);
+      r->special_fs[k] = make_function(r, r->scratch, &r->blob, w, count, "special", k);
    }
    memset(&none, 0, sizeof(none));
    w = vkr_write_combiner(m, &r->cfg, &none, 1, &count);
-   MAKE(r->generic_fs);
+   MAKE(r->generic_fs, "generic", 0);
    for (k = DXQ_FS_COPY; k < DXQ_COUNT; k++)
    {
       w = dxq_write(m, k, (unsigned)(r->cfg.msaa > 1 ? r->cfg.msaa : 1), &count);
-      MAKE(r->quad_fs[k]);
+      MAKE(r->quad_fs[k], "rect", k);
    }
    w = dxq_write(m, DXQ_VS, 1, &count);
-   MAKE(r->quad_vs);
+   MAKE(r->quad_vs, "rect", DXQ_VS);
 #undef MAKE
-   return 1;
+   return all;
 }
 
 static void free_shaders(vkr_renderer *r)
@@ -1701,7 +1713,8 @@ static void pipeline_work(void *user, mpsc_stack_node_t *node)
          const uint32_t *w = p->is_client
             ? (p->write_fs ? p->write_fs(&r->worker_spv, p->client_key, &count) : NULL)
             : vkr_write_combiner(&r->worker_spv, &r->cfg, &p->desc, 0, &count);
-         p->fs = make_function(r, r->worker_scratch, &r->worker_blob, w, count);
+         p->fs = make_function(r, r->worker_scratch, &r->worker_blob, w, count,
+               p->is_client ? "client" : "combiner", (int)p->id);
          p->fs_failed = !p->fs;
       }
       if (p->fs)
@@ -2827,12 +2840,12 @@ vkr_program *vkr_client_new(vkr_renderer *r, const vkr_client_desc *desc)
       p->client_vs = desc->fallback->client_vs;
    else
    {
-      p->client_vs = make_function(r, r->scratch, &r->blob, desc->vs, desc->vs_words);
+      p->client_vs = make_function(r, r->scratch, &r->blob, desc->vs, desc->vs_words, "client vertex", (int)p->id);
       p->owns_vs = 1;
    }
    if (desc->fs)
       /* made now: a client's given shader is part of its load */
-      p->fs = make_function(r, r->scratch, &r->blob, desc->fs, desc->fs_words);
+      p->fs = make_function(r, r->scratch, &r->blob, desc->fs, desc->fs_words, "client", (int)p->id);
    else
    {
       p->write_fs = desc->write_fs;

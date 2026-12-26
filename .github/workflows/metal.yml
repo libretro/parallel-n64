@@ -19,7 +19,8 @@ permissions:
 # is read without the log)
 env:
   ANNOTATE: |
-    grep -E 'error|rror:|FAIL|DIFFERENT|refused|undefined|ld:' said.txt | grep -v -- ' -c ' | tail -n 30 | cut -c1-240 \
+    grep -E 'error|rror:|FAIL|DIFFERENT|refused|undefined|ld:' said.txt | grep -v -- ' -c ' | awk '!said[$0]++' \
+      | head -n 150 | cut -c1-400 \
       | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 } END { print "" }' | sed 's/^/::error::/'
 
 jobs:
@@ -148,7 +149,9 @@ jobs:
           [ "$rc" = 0 ] || eval "$ANNOTATE"
           exit "$rc"
 
+      # (what a Mac turns down is said by both steps)
       - name: Frames, under Metal's API validation
+        if: ${{ !cancelled() }}
         run: |
           rc=0
           MTL_DEBUG_LAYER=1 python3 tools/ci/metal_renderers.py --quick --gpu \

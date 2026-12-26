@@ -1006,7 +1006,7 @@ static void instruction(spa_ctx *c, unsigned op, unsigned len, const uint32_t *w
          a = *get(c, w[3]);
          d = result(c, w[2], n);
          for (k = 0; k < n; k++)
-            d->r[k] = air_cast(m, op == 110 ? AIR_FPTOSI : AIR_SITOFP, comp(&a, k), op == 110 ? AIR_T_I32 : AIR_T_F1);
+            d->r[k] = air_convert(m, op == 110 ? AIR_FN_S32_OF_F32 : AIR_FN_F32_OF_S32, comp(&a, k));
          break;
       case 124: /* OpBitcast: between the integers, the same bits */
       {

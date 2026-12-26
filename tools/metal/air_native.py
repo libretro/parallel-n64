@@ -165,6 +165,14 @@ def define_air(name, result, args):
     if m:
         return head + ("  %%r = call i32 @mtlsim_size(ptr %%a0, i32 %d, i32 %s)\n  ret i32 %%r\n}\n" % (
             m.group(1) == "height", "%a1" if len(args) > 1 else "0"))
+    m = re.match(r"air\.convert\.([fsu])\.(f32|i32)\.([fsu])\.(f32|i32)$", name)
+    if m and (m.group(1) == "f") == (m.group(2) == "f32") and (m.group(3) == "f") == (m.group(4) == "f32") \
+            and (m.group(1) == "f") != (m.group(3) == "f"):
+        # (out of range, Metal's nearest there is; no number, 0)
+        if m.group(1) == "f":
+            return head + "  %%r = %sitofp i32 %%a0 to float\n  ret float %%r\n}\n" % m.group(3)
+        llvm = "llvm.fpto%si.sat.i32.f32" % m.group(1)
+        return head + "  %%r = call i32 @%s(float %%a0)\n  ret i32 %%r\n}\ndeclare i32 @%s(float)\n" % (llvm, llvm)
     if name == "air.discard_fragment":
         return head + "  call void @mtlsim_discard()\n  ret void\n}\n"
     fail("the shaders call %s, which this does not have" % name)
@@ -200,6 +208,11 @@ def native(number, name, stage, bitcode, attributes, path):
     if os.environ.get("AIR_OPT35"):
         if subprocess.run([os.environ["AIR_OPT35"], "-verify", "-O2", "-o", os.devnull], input=bitcode).returncode:
             fail(path + ": LLVM 3.5 refuses it")
+    # Apple's compiler has a function for these, and what it never writes
+    # its systems may not take
+    raw = re.search(r"= (sitofp|uitofp|fptosi|fptoui) ", text)
+    if raw:
+        fail("%s: a %s, which is air.convert's" % (path, raw.group(1)))
     later = '"%s"' % LATER in text
     if not later and not any('"%s"' % s in text for s in SYSTEMS):
         fail(path + ": AIR for another system")

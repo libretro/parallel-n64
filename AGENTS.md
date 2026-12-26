@@ -307,6 +307,8 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
   writer starts to use goes in there too, and `test_air_shaders` runs every
   shader against its SPIR-V. An AIR form that is new to it is one only a Mac
   can say yes to: put it where the macOS lane loads it.
+- What Apple's compiler writes a call of its own for is that call: a float of
+  an integer is `air.convert`, never LLVM's cast (`air_native.py` refuses it).
 - `objc_msgSend` is called as what the method is (`MTR_SEND`), every selector
   a system may lack is asked for first (`mtr_responds`), and what Metal hands
   out without a reference has an autorelease pool round it.
