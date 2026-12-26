@@ -223,6 +223,8 @@ def refused(a):
     with tempfile.TemporaryDirectory() as tmp:
         for plugin in ("gliden64", "glide64", "rice", "gln64"):
             env = dict(os.environ, LRHOST_SYSTEM_DIR=tmp, MTLSIM_REFUSE="1")
+            # (as in run(): and a host that ends over a leak loses what it said last)
+            env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
             p = subprocess.run([a.metal, a.metal_core, rom, "8", "parallel-n64-gfxplugin=" + plugin] + BASE, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             ok = b"frames: 0 presented" in p.stdout and b"Metal: the renderer could not be made" in p.stdout

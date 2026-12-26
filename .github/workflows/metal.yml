@@ -15,7 +15,7 @@ on:
 permissions:
   contents: read
 
-# (what went wrong on a Mac is also an annotation on the run's page, where it
+# (what went wrong is also an annotation on the run's page, where it
 # is read without the log)
 env:
   ANNOTATE: |
@@ -65,13 +65,21 @@ jobs:
 
       - name: Frames
         run: |
+          rc=0
           python3 tools/ci/metal_renderers.py --quick --metal-core metal-core/parallel_n64_libretro.so \
-            --vk-core ./parallel_n64_libretro.so --keep reference
+            --vk-core ./parallel_n64_libretro.so --keep reference > said.txt 2>&1 || rc=$?
+          cat said.txt
+          [ "$rc" = 0 ] || eval "$ANNOTATE"
+          exit "$rc"
 
       - name: Frames of the build for Metal alone
         run: |
+          rc=0
           python3 tools/ci/metal_renderers.py --quick --only "list plain" \
-            --metal-core alone-core/parallel_n64_libretro.so --vk-core ./parallel_n64_libretro.so
+            --metal-core alone-core/parallel_n64_libretro.so --vk-core ./parallel_n64_libretro.so > said.txt 2>&1 || rc=$?
+          cat said.txt
+          [ "$rc" = 0 ] || eval "$ANNOTATE"
+          exit "$rc"
 
       - name: The shaders and the pictures, for the Mac
         uses: actions/upload-artifact@v4
@@ -108,8 +116,12 @@ jobs:
 
       - name: Frames
         run: |
+          rc=0
           python3 tools/ci/metal_renderers.py --quick --only list \
-            --metal-core metal-core/parallel_n64_libretro.so --vk-core ./parallel_n64_libretro.so
+            --metal-core metal-core/parallel_n64_libretro.so --vk-core ./parallel_n64_libretro.so > said.txt 2>&1 || rc=$?
+          cat said.txt
+          [ "$rc" = 0 ] || eval "$ANNOTATE"
+          exit "$rc"
 
   mac:
     name: A Mac's GPU
