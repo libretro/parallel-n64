@@ -83,8 +83,10 @@ typedef unsigned long mtr_uint;   /* NSUInteger */
 #define MTR_FORMAT_RGBA8         70
 #define MTR_FORMAT_BGRA8         80
 #define MTR_FORMAT_DEPTH32       252
+#define MTR_FORMAT_R32F          55
 #define MTR_STORAGE_SHARED       0
 #define MTR_STORAGE_PRIVATE      2
+#define MTR_STORAGE_MEMORYLESS   3
 #define MTR_RESOURCE_STORAGE(m)  ((mtr_uint)(m) << 4)
 #define MTR_USAGE_SHADER_READ    1
 #define MTR_USAGE_RENDER_TARGET  4
@@ -105,6 +107,7 @@ typedef unsigned long mtr_uint;   /* NSUInteger */
 #define MTR_INDEX_UINT16         0
 #define MTR_LOAD                 1
 #define MTR_LOAD_CLEAR           2
+#define MTR_STORE_NOT            0
 #define MTR_STORE                1
 #define MTR_WINDING_CCW          1
 #define MTR_MASK_ALPHA           1
@@ -151,6 +154,7 @@ typedef struct mtr_tex
    id       obj;
    uint16_t w, h;
    uint8_t  samples, levels, is_depth, target;
+   uint8_t  no_memory;   /* a pass's alone: zeroes as it begins, gone at its end */
    uint8_t  to_clear;    /* cleared, once something looks at it, to: */
    float    clear[4];
    int      fmt;
@@ -261,6 +265,11 @@ struct vkr_readback
    int      pending;
 };
 
+/* The N64 depth compare's two images, colours 1 and 2 of every pass a frame
+ * buffer or the window is drawn into with it: not there; there, and not
+ * written; written */
+enum { MTR_IMAGES_NONE = 0, MTR_IMAGES_KEPT, MTR_IMAGES_WRITTEN };
+
 /* what a pipeline state is built from, packed into its key */
 typedef struct mtr_state
 {
@@ -268,6 +277,7 @@ typedef struct mtr_state
    unsigned no_rgb, no_alpha;
    unsigned shape;       /* 0 triangles' or a client's vertices, 1 rects' */
    unsigned rt, depth, ms;
+   unsigned images;      /* MTR_IMAGES_* */
 } mtr_state;
 
 struct vkr_renderer
@@ -319,6 +329,7 @@ struct vkr_renderer
    struct { uint32_t key; float aniso; } aniso[MTR_MAX_ANISO];
    unsigned n_aniso;
    unsigned dummy_color, dummy_ms, dummy_uint, dummy_depth;
+   mtr_tex  no_images[2];    /* in the depth images' place where none are bound */
    uint32_t writes;          /* numbers what is written into depth images */
 
    /* frames */
@@ -358,8 +369,8 @@ struct vkr_renderer
    float jitter[2];
 
    /* the pass that is open */
-   const mtr_tex *pass_color, *pass_depth;
-   id  pass_color_obj, pass_depth_obj;
+   const mtr_tex *pass_color, *pass_depth, *pass_images[2];
+   id  pass_color_obj, pass_depth_obj, pass_images_obj[2];
    unsigned pass_w, pass_h;
 
    /* what its encoder has: set again when it changed or the pass is new */
@@ -761,6 +772,7 @@ static void mtr_let_go(mtr_pool *g)
 
 /* ---- textures ---- */
 
+/* @target: something is drawn into it; 2: and nothing else done with it */
 static id texture_new(vkr_renderer *r, int fmt, unsigned samples, unsigned w, unsigned h, unsigned levels, int target)
 {
    id desc = mtr_make("MTLTextureDescriptor"), tex;
@@ -773,8 +785,8 @@ static id texture_new(vkr_renderer *r, int fmt, unsigned samples, unsigned w, un
    mtr_set_uint(desc, "setWidth:", w);
    mtr_set_uint(desc, "setHeight:", h);
    mtr_set_uint(desc, "setMipmapLevelCount:", levels);
-   mtr_set_uint(desc, "setStorageMode:", MTR_STORAGE_PRIVATE);
-   mtr_set_uint(desc, "setUsage:", MTR_USAGE_SHADER_READ | (target ? MTR_USAGE_RENDER_TARGET : 0));
+   mtr_set_uint(desc, "setStorageMode:", target == 2 ? MTR_STORAGE_MEMORYLESS : MTR_STORAGE_PRIVATE);
+   mtr_set_uint(desc, "setUsage:", (target == 2 ? 0 : MTR_USAGE_SHADER_READ) | (target ? MTR_USAGE_RENDER_TARGET : 0));
    tex = mtr_send_id(r->dev, "newTextureWithDescriptor:", desc);
    mtr_release(desc);
    return tex;
@@ -796,7 +808,7 @@ static int tex_make(vkr_renderer *r, mtr_tex *t, int fmt, unsigned samples, unsi
    if (!samples)
       samples = 1;
    t->is_depth = fmt == VKR_FMT_DEPTH;
-   t->target   = t->is_depth || rt_kind(fmt) != MTR_RT_NONE;
+   t->target   = t->is_depth || rt_kind(fmt) != MTR_RT_NONE || (fmt == VKR_FMT_R32F && r->cfg.n64_depth_compare);
    if (!w || !h || !(t->obj = texture_new(r, fmt, samples, w, h, levels, t->target)))
       return 0;
    t->w       = (uint16_t)w;
@@ -868,11 +880,11 @@ static int image_create(vkr_renderer *r, mtr_tex *t, int fmt, unsigned samples, 
 static void mtr_attach(id a, mtr_tex *t)
 {
    mtr_set_id(a, "setTexture:", t->obj);
-   mtr_set_uint(a, "setLoadAction:", t->to_clear ? MTR_LOAD_CLEAR : MTR_LOAD);
-   mtr_set_uint(a, "setStoreAction:", MTR_STORE);
+   mtr_set_uint(a, "setLoadAction:", t->to_clear || t->no_memory ? MTR_LOAD_CLEAR : MTR_LOAD);
+   mtr_set_uint(a, "setStoreAction:", t->no_memory ? MTR_STORE_NOT : MTR_STORE);
    if (t->to_clear && t->is_depth)
       MTR_SEND(void, (id, SEL, double))(a, MTR_SEL("setClearDepth:"), t->clear[0]);
-   else if (t->to_clear)
+   else if (t->to_clear || t->no_memory)
    {
       mtr_color c;
       c.red   = t->clear[0];
@@ -884,13 +896,17 @@ static void mtr_attach(id a, mtr_tex *t)
    t->to_clear = 0;
 }
 
-static id pass_encoder(vkr_renderer *r, id cmd, mtr_tex *color, mtr_tex *depth)
+/* @images: the two depth images, or NULL */
+static id pass_encoder(vkr_renderer *r, id cmd, mtr_tex *color, mtr_tex *depth, mtr_tex *const *images)
 {
    id pool = mtr_pool_new(), enc;
    id desc = mtr_send((id)objc_getClass("MTLRenderPassDescriptor"), "renderPassDescriptor");
+   unsigned k;
    (void)r;
    if (color)
       mtr_attach(mtr_send_uint(mtr_send(desc, "colorAttachments"), "objectAtIndexedSubscript:", 0), color);
+   for (k = 0; images && k < 2; k++)
+      mtr_attach(mtr_send_uint(mtr_send(desc, "colorAttachments"), "objectAtIndexedSubscript:", k + 1), images[k]);
    if (depth)
       mtr_attach(mtr_send(desc, "depthAttachment"), depth);
    enc = mtr_retain(mtr_send_id(cmd, "renderCommandEncoderWithDescriptor:", desc));
@@ -914,7 +930,7 @@ static void mtr_settle(vkr_renderer *r, mtr_tex *t, int ahead)
       passes(r);
       t->used = r->serial;
    }
-   enc = pass_encoder(r, ahead ? r->copies : r->cmd, t->is_depth ? NULL : t, t->is_depth ? t : NULL);
+   enc = pass_encoder(r, ahead ? r->copies : r->cmd, t->is_depth ? NULL : t, t->is_depth ? t : NULL, NULL);
    end_encoder(&enc);
 }
 
@@ -963,16 +979,35 @@ static void forget_bindings(vkr_renderer *r)
    memset(&r->set_push, 0, sizeof(r->set_push));
 }
 
-/* @color and/or @depth as what is drawn into: the pass that is open, or a
- * new one */
-static void set_targets(vkr_renderer *r, mtr_tex *color, mtr_tex *depth)
+/* whether the open pass has these depth images, as they are */
+static int has_images(const vkr_renderer *r, mtr_tex *const *images)
 {
+   unsigned k;
+   for (k = 0; k < 2; k++)
+      if (r->pass_images[k] != (images ? images[k] : NULL)
+            || (images && (r->pass_images_obj[k] != images[k]->obj || images[k]->to_clear)))
+         return 0;
+   return 1;
+}
+
+/* @color and/or @depth as what is drawn into, and the two depth images
+ * @images has or NULL: the pass that is open, or a new one */
+static void set_targets(vkr_renderer *r, mtr_tex *color, mtr_tex *depth, mtr_tex *const *images)
+{
+   unsigned k;
    if (r->enc && r->pass_color == color && r->pass_depth == depth
          && (!color || (r->pass_color_obj == color->obj && !color->to_clear))
-         && (!depth || (r->pass_depth_obj == depth->obj && !depth->to_clear)))
+         && (!depth || (r->pass_depth_obj == depth->obj && !depth->to_clear)) && has_images(r, images))
       return;
    end_pass(r);
-   r->enc = pass_encoder(r, passes(r), color, depth);
+   r->enc = pass_encoder(r, passes(r), color, depth, images);
+   for (k = 0; k < 2; k++)
+   {
+      r->pass_images[k]     = images ? images[k] : NULL;
+      r->pass_images_obj[k] = images ? images[k]->obj : NULL;
+      if (images)
+         images[k]->used = r->serial;
+   }
    r->pass_color = color;
    r->pass_depth = depth;
    r->pass_color_obj = color ? color->obj : NULL;
@@ -1038,7 +1073,7 @@ void vkr_texture_delete(vkr_renderer *r, unsigned h)
    if (!h || h >= MTR_MAX_IMAGES || !r->images[h].live)
       return;
    i = &r->images[h];
-   if (r->pass_color == &i->t || r->pass_depth == &i->t)
+   if (r->pass_color == &i->t || r->pass_depth == &i->t || r->pass_images[0] == &i->t || r->pass_images[1] == &i->t)
       end_pass(r);
    image_let_go(r, &i->t);
    image_let_go(r, &i->copy);
@@ -1157,7 +1192,7 @@ void vkr_texture_init(vkr_renderer *r, unsigned h, int fmt, unsigned samples,
    if (level == 0 && (!t->obj || t->w != w || t->h != hgt || t->fmt != fmt
             || t->samples != samples || t->levels != levels))
    {
-      if (r->pass_color == t || r->pass_depth == t)
+      if (r->pass_color == t || r->pass_depth == t || r->pass_images[0] == t || r->pass_images[1] == t)
          end_pass(r);
       image_let_go(r, t);
       image_let_go(r, &r->images[h].copy);
@@ -1319,6 +1354,8 @@ void vkr_fbo_bind(vkr_renderer *r, int read, int draw, unsigned h)
    }
 }
 
+static int no_images_fit(vkr_renderer *r, unsigned w, unsigned h);
+
 void vkr_fbo_color(vkr_renderer *r, unsigned fbo, unsigned tex)
 {
    if (!fbo || fbo >= MTR_MAX_FBOS)
@@ -1326,7 +1363,10 @@ void vkr_fbo_color(vkr_renderer *r, unsigned fbo, unsigned tex)
    r->fbos[fbo].color = tex;
    r->dirty_vp = 1;
    if (tex && tex < MTR_MAX_IMAGES)
+   {
       r->images[tex].attached = 1;
+      no_images_fit(r, r->images[tex].t.w, r->images[tex].t.h);
+   }
 }
 
 void vkr_fbo_depth(vkr_renderer *r, unsigned fbo, unsigned tex)
@@ -1357,6 +1397,7 @@ static int window_image(vkr_renderer *r)
       end_pass(r);
    tex_free(r->f);
    *r->f = t;
+   no_images_fit(r, t.w, t.h);
    return 1;
 }
 
@@ -1373,7 +1414,8 @@ static int targets_pick(vkr_renderer *r, mtr_tex **color, mtr_tex **depth)
    else
    {
       const mtr_fbo *o = &r->fbos[r->draw_fbo];
-      if (o->color && r->images[o->color].t.obj && rt_kind(r->images[o->color].t.fmt) != MTR_RT_NONE)
+      /* (a depth image is one too: to be cleared) */
+      if (o->color && r->images[o->color].t.obj && !r->images[o->color].t.is_depth && r->images[o->color].t.target)
          c = &r->images[o->color].t;
       if (o->depth && r->images[o->depth].t.obj && r->images[o->depth].t.is_depth)
          d = &r->images[o->depth].t;
@@ -1392,7 +1434,7 @@ static uint32_t pack_state(const mtr_state *s)
 {
    return s->blend | s->src << 1 | s->dst << 5 | s->src_a << 9 | s->dst_a << 13
       | s->no_rgb << 17 | s->no_alpha << 18 | s->shape << 19 | s->rt << 20 | s->depth << 22
-      | s->ms << 23;
+      | s->ms << 23 | s->images << 24;
 }
 
 static void unpack_state(uint32_t key, mtr_state *s)
@@ -1408,10 +1450,11 @@ static void unpack_state(uint32_t key, mtr_state *s)
    s->rt       = (key >> 20) & 3u;
    s->depth    = (key >> 22) & 1u;
    s->ms       = (key >> 23) & 1u;
+   s->images   = (key >> 24) & 3u;
 }
 
 /* The key of the pipeline the state draws into @rt with */
-static uint32_t state_key(const vkr_renderer *r, int rect, unsigned rt, int depth, int ms)
+static uint32_t state_key(const vkr_renderer *r, int rect, unsigned rt, int depth, int ms, unsigned images)
 {
    mtr_state s;
    memset(&s, 0, sizeof(s));
@@ -1430,6 +1473,7 @@ static uint32_t state_key(const vkr_renderer *r, int rect, unsigned rt, int dept
    s.rt    = rt;
    s.depth = depth ? 1 : 0;
    s.ms    = ms ? 1 : 0;
+   s.images = images;
    return pack_state(&s);
 }
 
@@ -1519,6 +1563,12 @@ static id build_pipeline(vkr_renderer *r, id vs, id fs, uint32_t key, const vkr_
          mtr_set_uint(color, "setDestinationAlphaBlendFactor:", factors[s.dst_a]);
       }
    }
+   for (i = 1; s.images != MTR_IMAGES_NONE && i < 3; i++)
+   {
+      color = mtr_send_uint(mtr_send(desc, "colorAttachments"), "objectAtIndexedSubscript:", i);
+      mtr_set_uint(color, "setPixelFormat:", MTR_FORMAT_R32F);
+      mtr_set_uint(color, "setWriteMask:", s.images == MTR_IMAGES_WRITTEN ? MTR_MASK_RGB | MTR_MASK_ALPHA : 0u);
+   }
    pso = MTR_SEND(id, (id, SEL, id, id*))(r->dev, MTR_SEL("newRenderPipelineStateWithDescriptor:error:"), desc, &error);
    if (!pso)
       log_error("a pipeline state was refused", error);
@@ -1588,6 +1638,49 @@ static int create_shaders(vkr_renderer *r)
    MAKE(r->quad_vs);
 #undef MAKE
    return 1;
+}
+
+static void free_shaders(vkr_renderer *r)
+{
+   int k;
+   for (k = 0; k < VKR_VS_COUNT; k++)
+      mtr_release(r->vs[k]);
+   for (k = 0; k < VKR_FS_COUNT; k++)
+      mtr_release(r->special_fs[k]);
+   for (k = 0; k < DXQ_COUNT; k++)
+      mtr_release(r->quad_fs[k]);
+   mtr_release(r->generic_fs);
+   mtr_release(r->quad_vs);
+   memset(r->vs, 0, sizeof(r->vs));
+   memset(r->special_fs, 0, sizeof(r->special_fs));
+   memset(r->quad_fs, 0, sizeof(r->quad_fs));
+   r->generic_fs = r->quad_vs = NULL;
+}
+
+static void find_caps(vkr_renderer *r);
+
+/* Whether this system makes a pipeline of a shader that reads its pixel's
+ * depth images, at load. One that will not has the plain depth test, as a
+ * GPU that cannot has: every shader again, without. */
+static int depth_compare_taken(vkr_renderer *r, int msaa)
+{
+   id pso;
+   if (!r->cfg.n64_depth_compare)
+      return 1;
+   pso = build_pipeline(r, r->vs[VKR_VS_TRIANGLE], r->generic_fs,
+         state_key(r, 0, MTR_RT_RGBA8, 1, 0, MTR_IMAGES_WRITTEN), NULL);
+   if (pso)
+   {
+      mtr_release(pso);
+      return 1;
+   }
+   if (log_cb)
+      log_cb(RETRO_LOG_WARN, "Metal: the N64 depth compare is not taken here: the plain depth test instead\n");
+   free_shaders(r);
+   r->cfg.n64_depth_compare = 0;
+   r->cfg.msaa = msaa;
+   find_caps(r);
+   return create_shaders(r);
 }
 
 /* The worker: a program's function once, then its pipeline states. */
@@ -1929,9 +2022,10 @@ static int filters(const mtr_tex *t)
 }
 
 /* Each unit's texture where the draw can read it, a dummy where it cannot:
- * none bound, one of the wrong kind, or the colour the draw writes. Before
+ * none bound, one of the wrong kind, or a colour the draw writes. Before
  * the pass: what one needs done to it (a clear, a copy) is done first. */
-static void pick_units(vkr_renderer *r, const mtr_tex *color, const mtr_tex *depth, id *tex, id *smp)
+static void pick_units(vkr_renderer *r, const mtr_tex *color, const mtr_tex *depth, mtr_tex *const *images,
+      id *tex, id *smp)
 {
    unsigned u;
    for (u = VKR_BIND_TEX0; u < VKR_BIND_DEPTH_Z; u++)
@@ -1942,7 +2036,7 @@ static void pick_units(vkr_renderer *r, const mtr_tex *color, const mtr_tex *dep
       mtr_tex *t = h ? &im->t : NULL;
       const int ms = u == VKR_BIND_MS0 || u == VKR_BIND_MS1;
       const int whole = u == VKR_BIND_ZLUT || u == VKR_BIND_TLUT;
-      if (t && (!t->obj || t == color || (t->samples > 1) != ms
+      if (t && (!t->obj || t == color || (images && (t == images[0] || t == images[1])) || (t->samples > 1) != ms
                || whole != (t->fmt == VKR_FMT_R32UI || t->fmt == VKR_FMT_R16UI)))
          t = NULL;
       if (t && t == depth)
@@ -1994,13 +2088,67 @@ static int write_push(vkr_renderer *r, const vkr_push *p)
    return 1;
 }
 
+/* Something for shaders that read depth images to find where none are bound:
+ * zeroes, as Vulkan's have there. At least as large as what is drawn into;
+ * they have no memory. */
+static int no_images_fit(vkr_renderer *r, unsigned w, unsigned h)
+{
+   unsigned k;
+   if (!r->cfg.n64_depth_compare || (r->no_images[1].obj && r->no_images[1].w >= w && r->no_images[1].h >= h))
+      return 1;
+   end_pass(r);
+   if (w < r->no_images[0].w)
+      w = r->no_images[0].w;
+   if (h < r->no_images[0].h)
+      h = r->no_images[0].h;
+   for (k = 0; k < 2; k++)
+   {
+      mtr_tex *t = &r->no_images[k];
+      tex_free(t);
+      if (!(t->obj = texture_new(r, VKR_FMT_R32F, 1, w, h, 1, 2)))
+         return 0;
+      t->w         = (uint16_t)w;
+      t->h         = (uint16_t)h;
+      t->samples   = t->levels = t->target = t->no_memory = 1;
+      t->fmt       = VKR_FMT_R32F;
+   }
+   return 1;
+}
+
+/* The depth images a draw into @color and @depth has in its pass, and
+ * whether it writes them. A special shader reads one at most; a combiner's
+ * keeps the order by itself: Metal gives each fragment what those before it
+ * left, which is all Vulkan's interlock is for. */
+static unsigned images_pick(vkr_renderer *r, const mtr_tex *color, const mtr_tex *depth, mtr_tex **images)
+{
+   const mtr_tex *t = color ? color : depth;
+   unsigned k;
+   if (!r->cfg.n64_depth_compare || r->current->is_client)
+      return MTR_IMAGES_NONE;
+   for (k = 0; k < 2; k++)
+   {
+      const unsigned h = r->bound[VKR_BIND_DEPTH_Z + k];
+      images[k] = &r->images[h].t;
+      if (!h || !images[k]->obj || images[k]->fmt != VKR_FMT_R32F || images[k] == color || images[k]->w != t->w
+            || images[k]->h != t->h)
+         break;
+   }
+   if (k == 2 && images[0] != images[1])
+      return r->current->is_special ? MTR_IMAGES_KEPT : MTR_IMAGES_WRITTEN;
+   if (!no_images_fit(r, t->w, t->h))
+      return MTR_IMAGES_NONE;
+   images[0] = &r->no_images[0];
+   images[1] = &r->no_images[1];
+   return MTR_IMAGES_KEPT;
+}
+
 static int draw_begin(vkr_renderer *r, int rect, int lines)
 {
    vkr_program *p = r->current;
-   mtr_tex *color = NULL, *depth = NULL;
+   mtr_tex *color = NULL, *depth = NULL, *images[2];
    id tex[MTR_UNITS], smp[MTR_UNITS], pso;
    vkr_push push;
-   unsigned k, compare = 0;
+   unsigned k, compare = 0, with;
    int generic = 0, write = 0;
 
    frame_begin(r);
@@ -2010,10 +2158,11 @@ static int draw_begin(vkr_renderer *r, int rect, int lines)
     * such state. */
    if (!lines && r->enable[VKR_CAP_CULL] && r->cull_mode == VKR_CULL_BOTH)
       return 0;
-   if (!targets_pick(r, &color, &depth))
+   if (!targets_pick(r, &color, &depth) || (color && rt_kind(color->fmt) == MTR_RT_NONE))
       return 0;
+   with = images_pick(r, color, depth, images);
    pso = pipeline_for_draw(r, rect, state_key(r, rect, color ? rt_kind(color->fmt) : MTR_RT_NONE, depth != NULL,
-            (color ? color : depth)->samples > 1), &generic);
+            (color ? color : depth)->samples > 1, with), &generic);
    if (!pso)
       return 0;
    r->depth_ro = samples_depth_attachment(r);
@@ -2040,8 +2189,8 @@ static int draw_begin(vkr_renderer *r, int rect, int lines)
    if (!r->values.c)
       r->values = r->push_at; /* (a program that reads none) */
 
-   pick_units(r, color, depth, tex, smp);
-   set_targets(r, color, depth);
+   pick_units(r, color, depth, with == MTR_IMAGES_NONE ? NULL : images, tex, smp);
+   set_targets(r, color, depth, with == MTR_IMAGES_NONE ? NULL : images);
    if (r->dirty_vp)
       flush_viewport(r);
    if (r->vp_empty)
@@ -2279,7 +2428,7 @@ static void mtr_quad(vkr_renderer *r, mtr_tex *color, mtr_tex *depth, float x0, 
       mtr_settle(r, src, 0);
       src->used = r->serial;
    }
-   set_targets(r, color, depth);
+   set_targets(r, color, depth, NULL);
    xs[0] = xs[2] = x0; xs[1] = xs[3] = x1;
    ys[0] = ys[1] = y0; ys[2] = ys[3] = y1;
    for (k = 0; k < 4; k++)
@@ -2707,7 +2856,8 @@ static int client_prewarm(vkr_renderer *r, vkr_program *p, int wait)
    frame_begin(r);
    if (!targets_pick(r, &c, &d))
       return 1;
-   key = state_key(r, 0, c ? rt_kind(c->fmt) : MTR_RT_NONE, d != NULL, (c ? c : d)->samples > 1);
+   key = state_key(r, 0, c ? rt_kind(c->fmt) : MTR_RT_NONE, d != NULL, (c ? c : d)->samples > 1,
+         MTR_IMAGES_NONE);
    e = pipe_lookup(r, p->id, key);
    if (!e || retro_atomic_load_acquire_int(&e->status) != MTR_PS_EMPTY)
       return 1;
@@ -2916,7 +3066,8 @@ static int fixed_shaders(const vkr_renderer *r, uint32_t prog, uint32_t key, id 
 {
    mtr_state s;
    unpack_state(key, &s);
-   if (key >> 24 || (s.ms && r->cfg.msaa <= 1) || s.src > 10 || s.dst > 10 || s.src_a > 10
+   if (key >> 26 || s.images > MTR_IMAGES_WRITTEN || (s.images != MTR_IMAGES_NONE) != (r->cfg.n64_depth_compare != 0)
+         || (s.ms && r->cfg.msaa <= 1) || s.src > 10 || s.dst > 10 || s.src_a > 10
          || s.dst_a > 10 || (s.rt == MTR_RT_NONE && !s.depth))
       return 0;
    if (prog == 0)
@@ -2928,7 +3079,7 @@ static int fixed_shaders(const vkr_renderer *r, uint32_t prog, uint32_t key, id 
    if ((prog & 0xffff0000u) == 0x80000000u && ((prog >> 8) & 0xff) < VKR_VS_COUNT && (prog & 0xff) < VKR_FS_COUNT)
    {
       /* (each is of a rect's vertices) */
-      if (!s.shape)
+      if (!s.shape || s.images == MTR_IMAGES_WRITTEN)
          return 0;
       *vs = r->vs[(prog >> 8) & 0xff];
       *fs = r->special_fs[prog & 0xff];
@@ -2974,11 +3125,12 @@ static void prewarm(vkr_renderer *r, const uint8_t *cache, size_t cache_size)
          {
             const int rect = d.shape == VKR_SHAPE_RECTS;
             const unsigned rt = t.mono ? MTR_RT_R8 : MTR_RT_RGBA8;
+            const unsigned images = r->cfg.n64_depth_compare ? MTR_IMAGES_KEPT : MTR_IMAGES_NONE;
             uint32_t key;
             r->enable[VKR_CAP_BLEND]      = d.blend;
             r->blend_src = r->blend_src_a = d.src;
             r->blend_dst = r->blend_dst_a = d.dst;
-            key = state_key(r, rect, rt, t.depth, t.ms);
+            key = state_key(r, rect, rt, t.depth, t.ms, images);
             if (draws != VKR_DRAWS_GENERIC)
             {
                for (i = draws == VKR_DRAWS_SHADOW ? 0 : 1; i < (draws == VKR_DRAWS_SHADOW ? 1u : (unsigned)VKR_FS_COUNT); i++)
@@ -2987,6 +3139,9 @@ static void prewarm(vkr_renderer *r, const uint8_t *cache, size_t cache_size)
                continue;
             }
             prewarm_one(r, 0, r->vs[rect ? VKR_VS_RECT : VKR_VS_TRIANGLE], r->generic_fs, key);
+            if (images != MTR_IMAGES_NONE)
+               prewarm_one(r, 0, r->vs[rect ? VKR_VS_RECT : VKR_VS_TRIANGLE], r->generic_fs,
+                     state_key(r, rect, rt, t.depth, t.ms, MTR_IMAGES_WRITTEN));
          }
    r->enable[VKR_CAP_BLEND] = 0;
    r->blend_src = r->blend_dst = r->blend_src_a = r->blend_dst_a = 0;
@@ -3007,7 +3162,14 @@ static void find_caps(vkr_renderer *r)
    r->caps.max_anisotropy = 16.f;
    r->caps.max_line_width = 0.f; /* (every line a quad: they are one pixel wide) */
    r->caps.max_samples = 1;
-   for (count = 8; count > 1; count >>= 1)
+   /* The N64's own depth compare: a fragment reads what its pixel has in the
+    * depth images, which Apple's GPUs keep at hand and no other Metal GPU
+    * does. (Nor are the images multisampled.) */
+   if (r->cfg.n64_depth_compare && !gpu_family(r, MTR_FAMILY_APPLE1))
+      r->cfg.n64_depth_compare = 0;
+   if (r->cfg.n64_depth_compare)
+      r->cfg.msaa = 0;
+   for (count = r->cfg.n64_depth_compare ? 1 : 8; count > 1; count >>= 1)
       if (MTR_SEND(BOOL, (id, SEL, mtr_uint))(r->dev, MTR_SEL("supportsTextureSampleCount:"), count))
       {
          r->caps.max_samples = (int)count;
@@ -3121,7 +3283,7 @@ vkr_renderer *vkr_create_metal(const struct retro_hw_render_interface_metal *met
    r->dev     = mtr_retain((id)metal->device);
    r->queue   = mtr_retain((id)metal->command_queue);
    r->cfg     = *cfg;
-   r->cfg.interlock = r->cfg.n64_depth_compare = r->cfg.depth_targets = r->cfg.writers = r->cfg.ms_resolved = 0;
+   r->cfg.interlock = r->cfg.depth_targets = r->cfg.writers = r->cfg.ms_resolved = 0;
    r->force_generic = getenv("GLIDEN64_VULKAN") != NULL && strcmp(getenv("GLIDEN64_VULKAN"), "generic") == 0;
    r->strict     = getenv("GLIDEN64_VULKAN_STRICT") != NULL;
    r->wait_fixed = getenv("PARALLEL_RDP_TEST_WAIT_PIPELINES") != NULL;
@@ -3170,8 +3332,10 @@ vkr_renderer *vkr_create_metal(const struct retro_hw_render_interface_metal *met
    r->vp[2] = r->vp[3] = 1.f;
    r->depth_write_on = 1;
 
-   if (!create_states(r) || !create_pools(r) || !create_shaders(r) || !create_quad_pipelines(r))
+   if (!create_states(r) || !create_pools(r) || !create_shaders(r) || !depth_compare_taken(r, cfg->msaa)
+         || !create_quad_pipelines(r))
       goto end;
+   r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
    r->dummy_color = make_dummy(r, VKR_FMT_RGBA8, 1);
    r->dummy_uint  = make_dummy(r, VKR_FMT_R32UI, 1);
    r->dummy_depth = make_dummy(r, VKR_FMT_R32F, 1);
@@ -3181,7 +3345,7 @@ vkr_renderer *vkr_create_metal(const struct retro_hw_render_interface_metal *met
       mtr_tex *t = &r->images[r->dummy_color].t;
       if (!t->obj)
          goto end;
-      set_targets(r, t, NULL);
+      set_targets(r, t, NULL, NULL);
       r->has_clip_mode = mtr_responds(r->enc, "setDepthClipMode:");
       end_pass(r);
    }
@@ -3209,7 +3373,6 @@ end:
 static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
 {
    unsigned i, a, b, c, d;
-   int k;
    id vs, fs;
    if (cache)
    {
@@ -3286,14 +3449,9 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       mtr_release(r->depth_state[i][0]);
       mtr_release(r->depth_state[i][1]);
    }
-   for (k = 0; k < VKR_VS_COUNT; k++)
-      mtr_release(r->vs[k]);
-   for (k = 0; k < VKR_FS_COUNT; k++)
-      mtr_release(r->special_fs[k]);
-   for (k = 0; k < DXQ_COUNT; k++)
-      mtr_release(r->quad_fs[k]);
-   mtr_release(r->quad_vs);
-   mtr_release(r->generic_fs);
+   mtr_release(r->no_images[0].obj);
+   mtr_release(r->no_images[1].obj);
+   free_shaders(r);
    for (i = 0; i < MTR_MAX_CHUNKS; i++)
    {
       mtr_release(r->geo.chunks[i].buf);

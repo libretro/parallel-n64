@@ -331,6 +331,7 @@ id dispatch_data_create(const void *buffer, size_t size, void *queue, void *dest
 
 #define STORAGE_SHARED 0
 #define STORAGE_PRIVATE 2
+#define STORAGE_MEMORYLESS 3
 #define USAGE_READ 1
 #define USAGE_TARGET 4
 #define TYPE_2D 2
@@ -595,7 +596,7 @@ static id device_new_texture(id dev, SEL s, id desc)
       mtlsim_error("a texture of type %u with %u samples", d->type, d->samples);
       return NULL;
    }
-   if (d->storage != STORAGE_PRIVATE)
+   if (d->storage != STORAGE_PRIVATE && (d->storage != STORAGE_MEMORYLESS || !gpu_apple() || d->usage != USAGE_TARGET))
       mtlsim_error("a texture that is not the GPU's alone");
    most = d->w > d->h ? d->w : d->h;
    if (!d->levels || d->levels > MAX_LEVELS || (d->levels > 1 && (!(most >> (d->levels - 1)) || d->samples > 1)))
@@ -614,7 +615,8 @@ static id device_new_texture(id dev, SEL s, id desc)
    {
       size_t n = (size_t)side_of(t->w, i) * side_of(t->h, i) * t->samples * f->bytes;
       t->level[i] = (unsigned char *)malloc(n);
-      memset(t->level[i], 0xa5, n);        /* (nor is a new texture black) */
+      if (t->storage != STORAGE_MEMORYLESS)
+         memset(t->level[i], 0xa5, n);     /* (nor is a new texture black) */
    }
    return &t->o;
 }
@@ -1034,6 +1036,19 @@ static id device_new_pso(id dev, SEL s, id desc, id *error)
          if (fs->outs[j].kind == MTLSIM_TARGET && fs->outs[j].index == (int)i && fs->outs[j].uint != (f->cls == C_UINT))
             snprintf(why, sizeof(why), "%s writes another type than a %s target has", fs->name, f->name);
    }
+   for (j = 0; !why[0] && j < fs->num_args; j++)
+      if (fs->args[j].kind == MTLSIM_COLOR && (!gpu_apple() || fs->args[j].index >= MAX_COLORS
+            || !d->color[fs->args[j].index].format || d->samples != 1))
+         snprintf(why, sizeof(why), "%s reads colour %d: not of this GPU, or the pipeline state has none there", fs->name,
+               fs->args[j].index);
+   for (j = 0; !why[0] && getenv("MTLSIM_NO_FETCH") && j < fs->num_args; j++)
+      if (fs->args[j].kind == MTLSIM_COLOR)
+      {
+         /* (a system that does not take such a function, which is no fault) */
+         if (error)
+            *error = string_make("not on this system");
+         return NULL;
+      }
    for (j = 0; !why[0] && j < fs->num_outs; j++)
       if (fs->outs[j].kind == MTLSIM_DEPTH && !d->depth_format)
          snprintf(why, sizeof(why), "a fragment function that gives a depth, and nothing to put it in");
@@ -1300,11 +1315,18 @@ static void target_take(sim_target_t *t, const sim_att_t *a, sim_pass_t *p, sim_
       mtlsim_error("a pass into level %u of %u", a->level, x->levels);
       return;
    }
-   if (p->samples && (p->samples != x->samples || p->w != side_of(x->w, a->level) || p->h != side_of(x->h, a->level)))
-      mtlsim_error("a pass into textures of different sizes or samples");
+   if (p->samples && p->samples != x->samples)
+      mtlsim_error("a pass into textures of different samples");
+   if (p->samples && x->storage != STORAGE_MEMORYLESS && (p->w != side_of(x->w, a->level) || p->h != side_of(x->h, a->level)))
+      mtlsim_error("a pass into textures of different sizes");
+   if (x->storage == STORAGE_MEMORYLESS && (a->load == 1 || a->store))
+      mtlsim_error("a pass that loads or stores what has no memory");
+   /* (what is drawn into is as large as the smallest) */
+   if (!p->samples || side_of(x->w, a->level) < p->w)
+      p->w = side_of(x->w, a->level);
+   if (!p->samples || side_of(x->h, a->level) < p->h)
+      p->h = side_of(x->h, a->level);
    p->samples = x->samples;
-   p->w = side_of(x->w, a->level);
-   p->h = side_of(x->h, a->level);
    if (a->load > 2 || a->store > 1 || a->resolve)
       mtlsim_error("a load or store action this renderer has no use for");
    t->tex = a->tex; t->load = a->load; t->store = a->store; t->level = a->level;
@@ -1466,7 +1488,7 @@ static int bound_ok(const mtlsim_function_t *f, const sim_stage_t *b, const sim_
          const char *what = !t ? "none is set" : !(t->usage & USAGE_READ) ? "it was not made for that"
             : (t->type == TYPE_2D_MS) != a->comps ? "it is of another shape"
             : (t->f->cls == C_UINT) != a->uint ? "it is of another type"
-            : pass->color[0].tex == t ? "it is what the pass draws into"
+            : pass->color[0].tex == t || pass->color[1].tex == t || pass->color[2].tex == t ? "it is what the pass draws into"
             : pass->depth.tex == t ? "it is the pass's depth" : NULL;
          if (what)
          {
@@ -1919,6 +1941,12 @@ static void run_fragment(const tri_t *t, int x, int y, float (*out)[4])
          float *v = in[nin++];
          v[0] = (float)x + 0.5f; v[1] = (float)y + 0.5f; v[2] = plane_at(&t->z, fx, fy); v[3] = over_w;
       }
+      else if (arg->kind == MTLSIM_COLOR)
+      {
+         /* (a pixel run only for its neighbour may lie outside) */
+         const sim_target_t *c = &t->op->pass->color[arg->index];
+         mtlsim_read(c->tex, x, y, (int)c->level, 0, in[nin++]);
+      }
    }
    note_no   = 0;
    discarded = 0;
@@ -2326,9 +2354,12 @@ static void run_draw(const sim_op_t *op)
 
 /* --- running ------------------------------------------------------------ */
 
-static void target_begin(const sim_target_t *t, unsigned samples)
+static void target_begin(const sim_target_t *t, const sim_pass_t *p)
 {
-   const unsigned w = t->tex ? side_of(t->tex->w, t->level) : 0, h = t->tex ? side_of(t->tex->h, t->level) : 0;
+   /* (of what has no memory only what the pass reaches is there) */
+   const int whole = t->tex && t->tex->storage != STORAGE_MEMORYLESS;
+   const unsigned w = !t->tex ? 0 : whole ? side_of(t->tex->w, t->level) : p->w;
+   const unsigned h = !t->tex ? 0 : whole ? side_of(t->tex->h, t->level) : p->h, samples = p->samples;
    float c[4];
    unsigned x, y, s;
    if (!t->tex || t->load == 1)
@@ -2358,7 +2389,7 @@ static void target_begin(const sim_target_t *t, unsigned samples)
 
 static void target_end(const sim_target_t *t, unsigned samples)
 {
-   if (t->tex && t->store == 0)
+   if (t->tex && t->store == 0 && t->tex->storage != STORAGE_MEMORYLESS)
       memset(t->tex->level[t->level], 0xe7, (size_t)side_of(t->tex->w, t->level) * side_of(t->tex->h, t->level) *
             samples * t->tex->f->bytes);
 }
@@ -2376,8 +2407,8 @@ static void cmd_run(sim_cmd_t *c)
          case OP_BEGIN:
             mtlsim_passes++;
             for (k = 0; k < MAX_COLORS; k++)
-               target_begin(&op->pass->color[k], op->pass->samples);
-            target_begin(&op->pass->depth, op->pass->samples);
+               target_begin(&op->pass->color[k], op->pass);
+            target_begin(&op->pass->depth, op->pass);
             break;
          case OP_END:
             for (k = 0; k < MAX_COLORS; k++)

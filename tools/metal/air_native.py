@@ -183,6 +183,9 @@ ENTRY = ("!air.vertex", "!air.fragment")
 # MTLDataType
 DATA_TYPES = {3: "float", 4: "<2 x float>", 5: "<3 x float>", 6: "<4 x float>"}
 SYSTEMS = ("air64-apple-macosx10.11.0", "air64-apple-ios9.0.0")
+# a Mac's functions that read what their pixel has: Metal 2.3's, the first
+# there with that
+LATER = "air64-apple-macosx11.0.0"
 
 
 def native(number, name, stage, bitcode, attributes, path):
@@ -197,13 +200,27 @@ def native(number, name, stage, bitcode, attributes, path):
     if os.environ.get("AIR_OPT35"):
         if subprocess.run([os.environ["AIR_OPT35"], "-verify", "-O2", "-o", os.devnull], input=bitcode).returncode:
             fail(path + ": LLVM 3.5 refuses it")
-    if not any('"%s"' % s in text for s in SYSTEMS):
+    later = '"%s"' % LATER in text
+    if not later and not any('"%s"' % s in text for s in SYSTEMS):
         fail(path + ": AIR for another system")
     nodes = dict(re.findall(r"^(!\d+) = !\{(.*)\}$", text, re.M))
     named = dict(re.findall(r"^(![\w.]+) = !\{(.*)\}$", text, re.M))
     for needed in ("!llvm.module.flags", "!air.version", "!air.language_version", "!air.compile_options"):
         if needed not in named:
             fail(path + ": no " + needed)
+    def strings(node):
+        return re.findall(r'!"([^"]*)"', node)
+
+    def ints(node):
+        return [int(i) for i in re.findall(r"i32 (-?\d+)", node)]
+
+    def named_node(what):
+        return nodes[split_args(named[what])[0]]
+
+    if named_node("!air.language_version") != '!"Metal", i32 %s, i32 0' % ("2, i32 3" if later else "1, i32 1") \
+            or named_node("!air.version") != "i32 %s, i32 0" % ("2, i32 3" if later else "1, i32 8"):
+        fail(path + ": a version that is not its system's")
+    fetches = "air.compile.framebuffer_fetch_enable" in [strings(nodes[o])[0] for o in split_args(named["!air.compile_options"])]
     root = named.get(ENTRY[stage])
     if not root:
         fail(path + ": no entry point of its stage")
@@ -214,12 +231,6 @@ def native(number, name, stage, bitcode, attributes, path):
     result = define.group(1)
     declared = split_args(define.group(2))
     kinds = [re.match(r"(<\d x \w+>|float|i32|ptr)", a).group(1) for a in declared]
-
-    def strings(node):
-        return re.findall(r'!"([^"]*)"', node)
-
-    def ints(node):
-        return [int(i) for i in re.findall(r"i32 (-?\d+)", node)]
 
     args, load, call = [], [], []
     nin = nptr = 0
@@ -262,6 +273,10 @@ def native(number, name, stage, bitcode, attributes, path):
                          comps(kind), uint, words[1]))
         elif what == "air.position":
             args.append(("MTLSIM_POSITION", 0, comps(kind), uint, ""))
+        elif what == "air.render_target":
+            if not fetches or stage != 1 or kind != "<4 x float>" or ints(node)[2:] != ([0] if later else []):
+                fail("%s: a colour that cannot be read" % path)
+            args.append(("MTLSIM_COLOR", ints(node)[1], comps(kind), uint, ""))
         elif what == "air.buffer":
             if space.group(1) != "2" or "air.read" not in words or said != "float4":
                 fail("%s: a buffer that is not constant rows" % path)
@@ -300,6 +315,8 @@ def native(number, name, stage, bitcode, attributes, path):
                 fail("%s: the clip distances" % path)
             table.append(("MTLSIM_CLIP", 0, 1, 0, ""))
         elif words[0] == "air.render_target":
+            if ints(nodes[ref])[1:] != ([0] if later else []):
+                fail("%s: a colour given with other numbers than its version has" % path)
             table.append(("MTLSIM_TARGET", ints(nodes[ref])[0], comps(kind), uint, ""))
         elif words[0] == "air.depth":
             if words[1:3] != ["air.depth_qualifier", "air.any"]:

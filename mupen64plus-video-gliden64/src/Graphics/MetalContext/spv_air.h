@@ -12,8 +12,14 @@
  * n is texture n - 1 and, where it is sampled, sampler n - 1.
  *
  * A pixel discarded goes on to the end, as Metal lets it, so that its
- * neighbours' derivatives are still what they were. Storage images are
- * refused: nothing here writes one. */
+ * neighbours' derivatives are still what they were.
+ *
+ * The storage images of VKR_BIND_DEPTH_Z and VKR_BIND_DEPTH_DZ, which the N64
+ * depth compare reads and writes, are colour attachments 1 and 2: read, each
+ * is what its pixel has, and written, it is a result, which where the shader
+ * does not write it is what was there. The pixel is the one drawn and no
+ * other: the coordinates given are not looked at. Interlock is refused, as
+ * Metal keeps the order by itself, and any other storage image. */
 
 #include "air_writer.h"
 

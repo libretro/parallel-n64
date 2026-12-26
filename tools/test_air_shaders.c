@@ -4,7 +4,8 @@
  * and then run, the SPIR-V by an interpreter (spv_run.h) and the AIR as this
  * machine's code (tools/metal/air_native.py, which takes the library apart
  * as Metal would and has LLVM check it), on the same random inputs, uniforms
- * and textures: the results must be the same.
+ * and textures: the results must be the same. The storage images of the N64
+ * depth compare are colours the pixel has and is given.
  *
  *   test_air_shaders [combiners a renderer] [folder for the libraries]
  *
@@ -34,7 +35,7 @@
 
 static spv_module module_;
 static void *scratch_;
-static unsigned checked_, failures_, compared_, killed_;
+static unsigned checked_, failures_, compared_, killed_, stored_all_, kept_;
 static size_t most_bytes_, bytes_sum_;
 static float worst_;
 static const char *folder_ = "air-shaders";
@@ -176,6 +177,15 @@ static int close_to(float a, float b)
    return d < 0.002f;
 }
 
+/* what the pixel has in a colour attachment above the first: the texel of
+ * the storage image that is one, as the interpreter reads it */
+static void pixel_has(int index, float *rgba)
+{
+   texel((unsigned)(VKR_BIND_DEPTH_Z + index - 1), (int)frag_[0], (int)frag_[1], 0, rgba);
+   rgba[1] = rgba[2] = 0.0f;
+   rgba[3] = 1.0f;
+}
+
 /* one shader, both ways; what is wrong in @why, or 0 */
 static int run_both(const job *j, const mtlsim_function_t *f, char *why)
 {
@@ -188,6 +198,7 @@ static int run_both(const job *j, const mtlsim_function_t *f, char *why)
       unsigned nin = 0, nres = 0, seen = 0;
       int gone;
       random_inputs(j, pixel);
+      memset(stores_, 0, sizeof(stores_));
       gone = run_spirv();
       memset(given, 0, sizeof(given));
       memset(got, 0, sizeof(got));
@@ -199,6 +210,7 @@ static int run_both(const job *j, const mtlsim_function_t *f, char *why)
             case MTLSIM_VERTEX_INPUT: memcpy(given[nin++], in_[a->index], 16); break;
             case MTLSIM_VARYING:      memcpy(given[nin++], in_[atoi(a->name + 9)], 16); break; /* user(locnN) */
             case MTLSIM_POSITION:     memcpy(given[nin++], frag_, 12); break;
+            case MTLSIM_COLOR:        pixel_has(a->index, given[nin++]); break;
             case MTLSIM_BUFFER:
                res[nres++] = a->index == AIR_BUFFER_FLIP ? flip_ : block_[a->index == AIR_BUFFER_PUSH];
                break;
@@ -254,6 +266,27 @@ static int run_both(const job *j, const mtlsim_function_t *f, char *why)
                return 1;
             }
          }
+      }
+      for (i = 0; pixel && i < f->num_outs; i++)
+      {
+         const mtlsim_arg_t *a = &f->outs[i];
+         const unsigned u = (unsigned)(VKR_BIND_DEPTH_Z + a->index - 1);
+         float want[4];
+         if (a->kind != MTLSIM_TARGET || !a->index)
+            continue;
+         seen++;
+         stored_all_ += stores_[u] != 0;
+         kept_ += stores_[u] == 0;
+         if (stores_[u])
+            memcpy(want, &stored_[u][2], sizeof(want));
+         else
+            pixel_has(a->index, want);
+         for (k = 0; k < 4; k++)
+            if (!close_to(want[k], got[i][k]))
+            {
+               sprintf(why, "colour %d.%c is %g and not %g", a->index, "xyzw"[k], got[i][k], want[k]);
+               return 1;
+            }
       }
       if (seen != f->num_outs)
       {
@@ -482,6 +515,7 @@ int main(int argc, char **argv)
       cfg.noise                = rnd(2);
       cfg.fragment_depth_write = rnd(2);
       cfg.msaa                 = rnd(2) ? 4 : 0;
+      cfg.n64_depth_compare    = rnd(2);
       cfg.enable_lod           = rnd(2);
       cfg.filter_mode          = rnd(4);
       cfg.three_point          = (cfg.filter_mode & 1) == 0;
@@ -507,10 +541,11 @@ int main(int argc, char **argv)
       words = vkr_write_vertex(&module_, &cfg, k, &count);
       check(words, count, what);
    }
-   for (bits = 0; bits < 4; bits++)
+   for (bits = 0; bits < 8; bits++)
    {
       cfg.fragment_depth_write = (bits & 1) != 0;
       cfg.three_point          = (bits & 2) != 0;
+      cfg.n64_depth_compare    = (bits & 4) != 0;
       for (k = 0; k < VKR_FS_COUNT; k++)
       {
          sprintf(what, "special %d bits %u", k, bits);
@@ -528,13 +563,19 @@ int main(int argc, char **argv)
 
    spv_free(&module_);
    free(scratch_);
+   if (!stored_all_ || !kept_)
+   {
+      printf("FAIL no depth image was written, or none left as it was\n");
+      failures_++;
+   }
    if (failures_)
    {
       printf("AIR shaders: %u failures of %u\n", failures_, checked_);
       return 1;
    }
-   printf("AIR shaders: %u do what their SPIR-V does (within %g) in %u runs, %u more discarded by both; "
+   printf("AIR shaders: %u do what their SPIR-V does (within %g) in %u runs, %u more discarded by both, "
+         "%u depth images written and %u left; "
          "%u bytes a library on average, %u at most\n",
-         checked_, worst_, compared_, killed_, (unsigned)(bytes_sum_ / checked_), (unsigned)most_bytes_);
+         checked_, worst_, compared_, killed_, stored_all_, kept_, (unsigned)(bytes_sum_ / checked_), (unsigned)most_bytes_);
    return 0;
 }

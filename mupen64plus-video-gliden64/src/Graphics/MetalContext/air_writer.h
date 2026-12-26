@@ -8,7 +8,9 @@
  *
  * It is the AIR of Metal 1.1, for macOS 10.11, iOS 9 and tvOS 9 and later
  * (a system takes the AIR of every one before it), and the bitcode of LLVM
- * 3.5, which those systems read and the later ones still do.
+ * 3.5, which those systems read and the later ones still do. On macOS a
+ * function that reads what its pixel has (air_color) is of Metal 2.3, for
+ * macOS 11, the first where that can be asked of a Mac.
  *
  * The function is built in order: its arguments and results, then its
  * instructions, block after block, each block ended by its terminator;
@@ -82,11 +84,14 @@ size_t air_module_size(void);
 void air_begin(air_module *m, int stage, int system);
 
 /* The arguments, in this order: what comes from the vertex or the stage
- * before, buffers, textures, samplers. Each is the argument's value: a
+ * before, colours, buffers, textures, samplers. Each is the argument's value: a
  * vector where @type is one. */
 air_ref air_attribute(air_module *m, unsigned type, unsigned location);
 air_ref air_varying(air_module *m, unsigned type, unsigned location, int interpolation);
 air_ref air_frag_coord(air_module *m);
+/* What the pixel has in colour attachment @index, four floats: all that was
+ * drawn there before, in order. Apple's GPUs have it. */
+air_ref air_color(air_module *m, unsigned index);
 /* a constant buffer: a pointer to its rows of 16 bytes */
 air_ref air_buffer(air_module *m, unsigned index);
 air_ref air_texture(air_module *m, unsigned index, int multisampled, int is_uint);

@@ -52,7 +52,8 @@ EDGE = 0
 WIDTH = 320
 TIES = 0
 FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
-# Not on Metal, where the plain depth test is drawn in its place: what Vulkan
+# The N64's own depth compare, which an Apple GPU draws; any other, and a
+# system that does not take the shaders, has the plain depth test: what Vulkan
 # draws without the option.
 ZCOMPARE = ["parallel-n64-gliden64-EnableN64DepthCompare=True"]
 OWN = ("own", {})
@@ -62,6 +63,7 @@ RESET = ("reset", {"LRHOST_RESET_AT": "4"})
 # what the undefined behaviour sanitizer says of the renderer fails the run
 OURS = re.compile(r"MetalContext|vkr_dispatch|spv_parse|dx_quads")
 AMD = ("amd", {"MTLSIM_GPU": "amd"})
+NO_FETCH = ("no fetch", {"MTLSIM_NO_FETCH": "1"})
 ALL = (OWN, GENERIC, RINGS)
 
 
@@ -84,6 +86,10 @@ def run(host, core, rom, tmp, name, frames, options, env_extra):
         sys.stdout.write(p.stdout.decode("utf-8", "replace")[-2000:])
         print("%s: exit code %d" % (name, p.returncode))
         return None
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
+        # (a Mac that turns down shaders of its own GPU's kind: to be looked at)
+        if "depth compare is not taken" in line and "MTLSIM_NO_FETCH" not in env_extra:
+            print("::warning::" + line)
     out = {}
     for f in sorted(os.listdir(dump)):
         if f.endswith(".raw"):
@@ -131,13 +137,17 @@ def taken(folder):
     return out
 
 
-def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False):
+def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False, plain=None):
+    """@plain: Vulkan's is drawn without the N64 depth compare. Not said, on a
+    Mac: either, by what its GPU has."""
     if a.only and a.only not in name + " " + plugin:
         return 0
+    if a.gpu and plain is None and ZCOMPARE[0] in options:
+        return min(compare(a, name, rom, frames, plugin, options, modes, empty, p) for p in (False, True))
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
-        vk_opts = [o for o in opts if o not in ZCOMPARE]
+        vk_opts = [o for o in opts if not plain or o not in ZCOMPARE]
         if a.reference:
             vk = taken(kept(a.reference, name, plugin, vk_opts))
         else:
@@ -148,7 +158,7 @@ def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False)
             print("FAILED: %s on Vulkan presented nothing" % name)
             return 1
         for label, env in modes:
-            if a.gpu and label == "amd":
+            if a.gpu and label in ("amd", "no fetch"):
                 continue  # (the stand-in's)
             if label == "rings" and plugin == "glide64":
                 # (it opens its vertices all at once, a quarter of the ring at most)
@@ -259,12 +269,15 @@ def main():
         failures += compare(a, "shadow", rom, 8, "gliden64", FB, ALL)
         for fb in ("True", "False"):
             failures += compare(a, "shadow z", rom, 8, "gliden64",
-                                ["parallel-n64-gliden64-EnableFBEmulation=" + fb] + ZCOMPARE, (OWN, GENERIC))
+                                ["parallel-n64-gliden64-EnableFBEmulation=" + fb] + ZCOMPARE, ALL)
+            failures += compare(a, "shadow z", rom, 8, "gliden64",
+                                ["parallel-n64-gliden64-EnableFBEmulation=" + fb] + ZCOMPARE, (AMD, NO_FETCH), plain=True)
         # texrects that read frame buffers, the one drawn into among them
         culling_cartridge(rom, feedback=True)
         failures += compare(a, "feedback", rom, 8, "gliden64", FB, (OWN, RINGS))
         culling_cartridge(rom, shadow=True, modes=True)
-        failures += compare(a, "depth modes", rom, 8, "gliden64", FB + ZCOMPARE, (OWN, GENERIC))
+        failures += compare(a, "depth modes", rom, 8, "gliden64", FB + ZCOMPARE, ALL)
+        failures += compare(a, "depth modes", rom, 8, "gliden64", FB + ZCOMPARE, (AMD,), plain=True)
         failures += compare(a, "depth off", rom, 8, "gliden64", FB)
         culling_cartridge(rom, shadow=True)
         failures += compare(a, "msaa", rom, 8, "gliden64", FB + ["parallel-n64-gliden64-MultiSampling=4"], (OWN, GENERIC))
@@ -275,6 +288,7 @@ def main():
             lists.cartridge(rom, toggle, "METAL " + name.upper(), **kw)
             for plugin in ("gliden64", "glide64", "rice", "gln64"):
                 failures += compare(a, "list " + name, rom, 12, plugin, (), ALL + (RESET, AMD) if name == "plain" else (OWN, GENERIC))
+            failures += compare(a, "list %s z" % name, rom, 12, "gliden64", FB + ZCOMPARE, (OWN, GENERIC))
         # Glide64's blend modes, and texels converted
         glide64_blender.cartridge(rom)
         failures += compare(a, "blender", rom, 8, "glide64", (), (OWN, GENERIC))
@@ -287,6 +301,7 @@ def main():
         for plugin in ("gliden64", "glide64", "rice", "gln64"):
             failures += compare(a, name, rom, 16, plugin, (), (OWN, RINGS, RESET, AMD), empty=plugin in ("glide64", "gln64"))
         failures += compare(a, name + " fb", rom, 16, "gliden64", FB, (OWN, GENERIC))
+        failures += compare(a, name + " z", rom, 16, "gliden64", FB + ZCOMPARE)
         failures += compare(a, name + " msaa", rom, 16, "gliden64", FB + ["parallel-n64-gliden64-MultiSampling=4"])
     print("%d failed" % failures)
     return 1 if failures else 0

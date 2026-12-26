@@ -88,7 +88,7 @@ typedef struct air_constant
    uint32_t air_type, air_kind, air_bits;
 } air_constant;
 
-enum { AIR_ARG_ATTRIBUTE = 0, AIR_ARG_VARYING, AIR_ARG_FRAG_COORD, AIR_ARG_BUFFER, AIR_ARG_TEXTURE, AIR_ARG_SAMPLER };
+enum { AIR_ARG_ATTRIBUTE = 0, AIR_ARG_VARYING, AIR_ARG_FRAG_COORD, AIR_ARG_COLOR, AIR_ARG_BUFFER, AIR_ARG_TEXTURE, AIR_ARG_SAMPLER };
 enum { AIR_OUT_POSITION = 0, AIR_OUT_VARYING, AIR_OUT_CLIP, AIR_OUT_COLOR, AIR_OUT_DEPTH };
 
 typedef struct air_io
@@ -179,6 +179,7 @@ air_ref air_varying(air_module *m, unsigned type, unsigned location, int interpo
 }
 
 air_ref air_frag_coord(air_module *m) { return add_arg(m, AIR_ARG_FRAG_COORD, AIR_T_F4, 0, 0); }
+air_ref air_color(air_module *m, unsigned index) { return add_arg(m, AIR_ARG_COLOR, AIR_T_F4, index, 0); }
 air_ref air_buffer(air_module *m, unsigned index) { return add_arg(m, AIR_ARG_BUFFER, AIR_T_ROW_PTR, index, 0); }
 
 air_ref air_texture(air_module *m, unsigned index, int multisampled, int is_uint)
@@ -209,6 +210,19 @@ unsigned air_out_varying(air_module *m, unsigned type, unsigned location) { retu
 unsigned air_out_clip_distance(air_module *m) { return add_out(m, AIR_OUT_CLIP, AIR_T_CLIP, 0); }
 unsigned air_out_color(air_module *m, unsigned type, unsigned index) { return add_out(m, AIR_OUT_COLOR, type, index); }
 unsigned air_out_depth(air_module *m) { return add_out(m, AIR_OUT_DEPTH, AIR_T_F1, 0); }
+
+static int reads_colors(const air_module *m)
+{
+   unsigned i;
+   for (i = 0; i < m->air_n_args; i++)
+      if (m->air_args[i].air_kind == AIR_ARG_COLOR)
+         return 1;
+   return 0;
+}
+
+/* Metal 2.3's AIR, which has a colour's second number (of two blended
+ * together): Metal 1.1's has the one */
+static int is_later(const air_module *m) { return m->air_system != AIR_IOS && reads_colors(m); }
 
 /* a function returning one colour returns it as it is, any other a
  * structure with a member for each */
@@ -875,6 +889,8 @@ static air_md md_out(air_module *m, const air_io *o)
       case AIR_OUT_COLOR:
          f[n++] = md_string(m, "air.render_target");
          f[n++] = md_i32(m, o->air_where);
+         if (is_later(m))
+            f[n++] = md_i32(m, 0);
          break;
       default:
          f[n++] = md_string(m, "air.depth");
@@ -925,6 +941,14 @@ static air_md md_arg(air_module *m, unsigned number)
          f[n++] = md_string(m, "air.center");
          f[n++] = md_string(m, "air.no_perspective");
          break;
+      case AIR_ARG_COLOR:
+         f[n++] = md_string(m, "air.render_target");
+         f[n++] = md_i32(m, a->air_where);
+         if (is_later(m))
+            f[n++] = md_i32(m, 0);
+         what = "color#";
+         called = a->air_where;
+         break;
       case AIR_ARG_BUFFER:
          f[n++] = md_string(m, "air.buffer");
          f[n++] = md_string(m, "air.location_index");
@@ -970,6 +994,7 @@ static void write_metadata(air_module *m, int dry)
 {
    air_md f[8], flags[2], ident, version, language, options[3], entry;
    air_md outs[AIR_MAX_OUTS], args[AIR_MAX_ARGS];
+   const int later = is_later(m);
    unsigned i;
 
    m->air_md_dry = dry;
@@ -987,18 +1012,19 @@ static void write_metadata(air_module *m, int dry)
    f[2] = md_i32(m, 4);
    flags[1] = md_node(m, f, 3);
    ident = md_strings(m, "parallel-n64 air_writer.c");
-   f[0] = md_i32(m, 1);
-   f[1] = md_i32(m, 8);
+   f[0] = md_i32(m, later ? 2 : 1);
+   f[1] = md_i32(m, later ? 3 : 8);
    f[2] = md_i32(m, 0);
    version = md_node(m, f, 3);
    f[0] = md_string(m, "Metal");
-   f[1] = md_i32(m, 1);
-   f[2] = md_i32(m, 1);
+   f[1] = md_i32(m, later ? 2 : 1);
+   f[2] = md_i32(m, later ? 3 : 1);
    f[3] = md_i32(m, 0);
    language = md_node(m, f, 4);
    options[0] = md_strings(m, "air.compile.denorms_disable");
    options[1] = md_strings(m, "air.compile.fast_math_disable");
-   options[2] = md_strings(m, "air.compile.framebuffer_fetch_disable");
+   options[2] = md_strings(m, reads_colors(m) ? "air.compile.framebuffer_fetch_enable"
+         : "air.compile.framebuffer_fetch_disable");
    for (i = 0; i < m->air_n_outs; i++)
       outs[i] = md_out(m, &m->air_outs[i]);
    for (i = 0; i < m->air_n_args; i++)
@@ -1254,7 +1280,7 @@ void air_blob_free(air_blob *b)
 
 int air_finish(air_module *m, air_blob *out)
 {
-   const int ios = m->air_system == AIR_IOS;
+   const int ios = m->air_system == AIR_IOS, later = is_later(m);
    air_stream *s = &m->air_s;
    uint8_t *head, *p, *entry, *info, *bitcode, *hash;
    size_t head_bytes, entries, public_at, public_bytes, private_at, private_bytes, code_bytes;
@@ -1283,10 +1309,10 @@ int air_finish(air_module *m, air_blob *out)
    p = put_tag(p + 8, "OFFT", 24);
    memset(p, 0, 24);
    p = put_tag(p + 24, "VERS", 8);
-   p = put_le(p, 1, 2);
-   p = put_le(p, 8, 2);
-   p = put_le(p, 1, 2);
-   p = put_le(p, 1, 2);
+   p = put_le(p, later ? 2 : 1, 2);
+   p = put_le(p, later ? 3 : 8, 2);
+   p = put_le(p, later ? 2 : 1, 2);
+   p = put_le(p, later ? 3 : 1, 2);
    memcpy(p, "ENDT", 4);
    p += 4;
    put_le(entry, (uint64_t)(p - entry), 4);
@@ -1340,7 +1366,8 @@ int air_finish(air_module *m, air_blob *out)
    record1(s, MODULE_VERSION, 1);                /* operands by how far back they are */
    write_attributes(m);
    write_types(m);
-   record_string(s, MODULE_TRIPLE, ios ? "air64-apple-ios9.0.0" : "air64-apple-macosx10.11.0");
+   record_string(s, MODULE_TRIPLE, ios ? "air64-apple-ios9.0.0" : later ? "air64-apple-macosx11.0.0"
+         : "air64-apple-macosx10.11.0");
    record_string(s, MODULE_DATALAYOUT, "e-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-n8:16:32");
    write_functions(m);
    write_constants(m);

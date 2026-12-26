@@ -322,9 +322,14 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
   the frame is handed over. A clear is the next pass's load action, and
   nothing reads a target inside the pass that draws into it: a depth buffer
   sampled while it is tested against is copied first.
+- The N64 depth compare's two images, storage images on Vulkan, are colours 1
+  and 2 of the pass, which a fragment reads as its pixel has them: Apple's GPUs
+  do that in the order of the triangles, which is what Vulkan's interlock is
+  for. On another GPU, and where the system turns such a shader down at load,
+  the plain depth test is drawn. With it on nothing is multisampled.
 - Lines are quads: Metal's own are one pixel wide.
-- Not there: the N64 depth compare (the plain test is drawn), the frontend's
-  upscaler, paraLLEl-RDP (GLideN64 draws in its place).
+- Not there: the frontend's upscaler, paraLLEl-RDP (GLideN64 draws in its
+  place).
 - iOS and tvOS have no OpenGL: `HAVE_OPENGL=0 HAVE_VKR_METAL=1` compiles the
   plugins' GL code against pointers nobody fills in, with the headers in
   `libretro/glsym/nogl`, and asks for no GL context (`HAVE_VKR_ALONE`). On

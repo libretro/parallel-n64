@@ -25,15 +25,16 @@
 #define SPA_MAX_NEST   24      /* selections inside each other */
 #define SPA_ROW_CACHE  256
 #define SPA_MAX_UNITS  16
+#define SPA_MAX_PIXELS 3       /* colour attachments, the first not one read */
 
-enum { SPA_NONE = 0, SPA_VALUE, SPA_IMAGE };
+enum { SPA_NONE = 0, SPA_VALUE, SPA_IMAGE, SPA_PIXEL };
 
 typedef struct spa_val
 {
    air_ref r[4];
    uint8_t n;
    uint8_t kind;
-   uint8_t binding;   /* SPA_IMAGE */
+   uint8_t binding;   /* SPA_IMAGE; SPA_PIXEL: the colour attachment */
 } spa_val;
 
 typedef struct spa_ptr
@@ -66,6 +67,9 @@ typedef struct spa_ctx
    unsigned n_rows;
    uint32_t used, sampled; /* bindings: images read, those with their sampler */
    uint32_t is_uint, is_ms;
+   uint32_t pixel_var[SPA_MAX_PIXELS]; /* the storage image each colour attachment above 0 is */
+   int      pixel_written[SPA_MAX_PIXELS];
+   air_ref  pixel[SPA_MAX_PIXELS];
    int      buffers[4];
    air_ref  buffer[4], texture[SPA_MAX_UNITS], sampler[SPA_MAX_UNITS];
    uint8_t  slot_type[SPA_MAX_SLOTS];
@@ -101,6 +105,15 @@ int air_refused_at(const void *scratch)
 #define SPA_FAIL(c) do { (c)->failed = 1; if (!(c)->refused_at) (c)->refused_at = __LINE__; } while (0)
 
 static unsigned storage(const spa_ctx *c, uint32_t var) { return c->p.ids[var].a; }
+
+/* The colour attachment a storage image is; 0: @var is none */
+static unsigned pixel_of(const spa_ctx *c, uint32_t var)
+{
+   const spvp_id *type = &c->p.ids[spvp_pointee(&c->p, var)];
+   if (storage(c, var) != SPVP_SC_UNIFORM_CONSTANT || type->kind != SPVP_TYPE_IMAGE || type->c != 2)
+      return 0;
+   return c->p.deco[var].binding == VKR_BIND_DEPTH_Z ? 1 : c->p.deco[var].binding == VKR_BIND_DEPTH_DZ ? 2 : 0;
+}
 
 static int builtin(const spa_ctx *c, uint32_t var)
 {
@@ -251,6 +264,13 @@ static void scan(spa_ctx *c)
             {
                const uint32_t binding = c->p.deco[w[3]].binding;
                const uint32_t type = spvp_pointee(&c->p, w[3]);
+               const unsigned pixel = pixel_of(c, w[3]);
+               if (pixel)
+               {
+                  c->pixel_var[pixel] = w[3];
+                  c->image_var[w[2]] = (uint16_t)w[3];
+                  break;
+               }
                if (binding < 1 || binding > SPA_MAX_UNITS || c->p.ids[type].kind != SPVP_TYPE_SAMPLED_IMAGE)
                {
                   SPA_FAIL(c);
@@ -268,6 +288,9 @@ static void scan(spa_ctx *c)
          case 88: /* OpImageSampleExplicitLod */
             if (c->image_var[w[3]])
                c->sampled |= 1u << (c->p.deco[c->image_var[w[3]]].binding - 1);
+            break;
+         case 99: /* OpImageWrite */
+            c->pixel_written[c->image_var[w[1]] ? pixel_of(c, c->image_var[w[1]]) : 0] = 1;
             break;
          case 65: /* OpAccessChain */
             if (c->p.ids[w[3]].kind == SPVP_VARIABLE
@@ -335,6 +358,9 @@ static void arguments(spa_ctx *c)
    }
    if ((var[n] = variable(c, SPVP_SC_INPUT, SPVP_BI_FRAG_COORD, 0)) != 0)
       whole[n++] = air_frag_coord(m);
+   for (i = 1; i < SPA_MAX_PIXELS; i++)
+      if (c->pixel_var[i])
+         c->pixel[i] = air_color(m, i);
    for (i = AIR_BUFFER_VALUES; i <= AIR_BUFFER_FLIP; i++)
       if (c->buffers[i])
          c->buffer[i] = air_buffer(m, i);
@@ -365,6 +391,13 @@ static void results(spa_ctx *c)
             air_out_varying(m, vector_type(c->p.ids[v].scalar, c->p.ids[v].comps), i);
          else
             air_out_color(m, vector_type(c->p.ids[v].scalar, c->p.ids[v].comps), i);
+      }
+   for (i = 1; i < SPA_MAX_PIXELS; i++)
+      if (c->pixel_written[i])
+      {
+         if (variable(c, SPVP_SC_OUTPUT, -1, i))
+            SPA_FAIL(c);
+         air_out_color(m, AIR_T_F4, i);
       }
    if (variable(c, SPVP_SC_OUTPUT, SPVP_BI_CLIP_DISTANCE, 0))
       air_out_clip_distance(m);
@@ -412,6 +445,23 @@ static void results(spa_ctx *c)
          c->now[c->n_slots++]     = AIR_NONE;
       }
    }
+   /* and what was there, until something else is written */
+   for (i = 1; i < SPA_MAX_PIXELS; i++)
+      if (c->pixel_written[i])
+      {
+         if (c->n_slots + 4 > SPA_MAX_SLOTS)
+         {
+            SPA_FAIL(c);
+            return;
+         }
+         c->slot[c->pixel_var[i]] = (uint16_t)(c->n_slots + 1);
+         for (k = 0; k < 4; k++)
+         {
+            c->slot_type[c->n_slots] = (uint8_t)AIR_T_F1;
+            c->slot_var[c->n_slots]  = c->pixel_var[i];
+            c->now[c->n_slots++]     = air_extract(m, c->pixel[i], k);
+         }
+      }
 }
 
 /* ---- memory ---- */
@@ -472,6 +522,12 @@ static void load(spa_ctx *c, uint32_t id, uint32_t pointer)
       if (sc == SPVP_SC_UNIFORM_CONSTANT)
       {
          d = &c->val[id];
+         if (pixel_of(c, pointer))
+         {
+            d->kind = SPA_PIXEL;
+            d->binding = (uint8_t)pixel_of(c, pointer);
+            return;
+         }
          d->kind = SPA_IMAGE;
          d->binding = (uint8_t)(c->p.deco[pointer].binding - 1);
       }
@@ -567,11 +623,28 @@ static void store(spa_ctx *c, uint32_t pointer, uint32_t value)
    SPA_FAIL(c);
 }
 
+/* the colours a pixel is given beside its own, after @n results */
+static unsigned give_pixels(spa_ctx *c, air_ref *out, unsigned n)
+{
+   unsigned i, k;
+   for (i = 1; i < SPA_MAX_PIXELS; i++)
+      if (c->pixel_written[i])
+      {
+         spa_val x;
+         memset(&x, 0, sizeof(x));
+         x.n = 4;
+         for (k = 0; k < 4; k++)
+            x.r[k] = slot_value(c, c->slot[c->pixel_var[i]] - 1u + k);
+         out[n++] = vector(c, AIR_T_F4, &x, 4);
+      }
+   return n;
+}
+
 /* The function's end, its results in results()'s order. */
 static void give_back(spa_ctx *c)
 {
    air_module *m = SPA_MODULE(c);
-   air_ref out[SPA_LOCATIONS + 3];
+   air_ref out[SPA_LOCATIONS + 3 + SPA_MAX_PIXELS];
    unsigned n = 0, i, k;
    int which;
    uint32_t v;
@@ -580,6 +653,8 @@ static void give_back(spa_ctx *c)
    {
       spa_val x;
       unsigned comps;
+      if (which == SPA_LOCATIONS)
+         n = give_pixels(c, out, n);
       if (which < 0)
          v = c->p.stage == 0 ? variable(c, SPVP_SC_OUTPUT, SPVP_BI_POSITION, 0) : 0;
       else if (which < SPA_LOCATIONS)
@@ -656,7 +731,7 @@ static void nest_end(spa_ctx *c, unsigned at)
       const uint32_t var = c->slot_var[s];
       if (a == b)
          continue;
-      if (storage(c, var) != SPVP_SC_OUTPUT && c->last_read[var] < at)
+      if (storage(c, var) == SPVP_SC_FUNCTION && c->last_read[var] < at)
          c->now[s] = AIR_NONE;   /* (nothing reads it any more) */
       else
          c->now[s] = air_phi(m, c->slot_type[s], a == AIR_NONE ? air_undef(m, c->slot_type[s]) : a, t->block[0],
@@ -706,6 +781,41 @@ static void fetch(spa_ctx *c, uint32_t id, const uint32_t *w)
    args[2] = get(c, w[6])->r[0];   /* the level, or of a multisampled image the sample */
    spread(c, result(c, id, 4), air_call(m, ((c->is_ms >> unit) & 1u) ? AIR_FN_READ_MS
             : ((c->is_uint >> unit) & 1u) ? AIR_FN_READ_UINT : AIR_FN_READ, args, 3), 4);
+}
+
+/* A storage image read or written: the pixel's own. What was written before
+ * is read back. */
+static void pixel_read(spa_ctx *c, uint32_t id, uint32_t image)
+{
+   const unsigned i = c->val[image].binding;
+   spa_val *d;
+   unsigned k;
+   if (c->val[image].kind != SPA_PIXEL)
+   {
+      SPA_FAIL(c);
+      return;
+   }
+   if (!c->pixel_written[i])
+   {
+      spread(c, result(c, id, 4), c->pixel[i], 4);
+      return;
+   }
+   d = result(c, id, 4);
+   for (k = 0; k < 4; k++)
+      d->r[k] = slot_value(c, c->slot[c->pixel_var[i]] - 1u + k);
+}
+
+static void pixel_write(spa_ctx *c, uint32_t image, uint32_t value)
+{
+   const spa_val *v = get(c, value);
+   unsigned k;
+   if (c->val[image].kind != SPA_PIXEL)
+   {
+      SPA_FAIL(c);
+      return;
+   }
+   for (k = 0; k < 4; k++)
+      c->now[c->slot[c->pixel_var[c->val[image].binding]] - 1u + k] = comp(v, k);
 }
 
 static void query_size(spa_ctx *c, uint32_t id, const uint32_t *w, int with_lod)
@@ -887,6 +997,8 @@ static void instruction(spa_ctx *c, unsigned op, unsigned len, const uint32_t *w
       case 87:  sample(c, w[2], w, 0); break;
       case 88:  sample(c, w[2], w, 1); break;
       case 95:  fetch(c, w[2], w); break;
+      case 98:  pixel_read(c, w[2], w[3]); break;
+      case 99:  pixel_write(c, w[1], w[3]); break;
       case 103: query_size(c, w[2], w, 1); break;
       case 104: query_size(c, w[2], w, 0); break;
       case 110: /* OpConvertFToS */

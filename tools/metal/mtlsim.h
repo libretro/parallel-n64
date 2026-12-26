@@ -35,7 +35,8 @@ enum
    MTLSIM_SAMPLER,           /* index */
    MTLSIM_CLIP,
    MTLSIM_TARGET,            /* index; comps; uint */
-   MTLSIM_DEPTH
+   MTLSIM_DEPTH,
+   MTLSIM_COLOR              /* index: what the pixel has in that attachment */
 };
 
 typedef struct mtlsim_arg
