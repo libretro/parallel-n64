@@ -28,9 +28,9 @@
 #include <boolean.h>
 
 #ifdef _MSC_VER
-#define ALIGN(BYTES,DATA) __declspec(align(BYTES)) DATA
+#define RICE_ALIGN(BYTES,DATA) __declspec(align(BYTES)) DATA
 #else
-#define ALIGN(BYTES,DATA) DATA __attribute__((aligned(BYTES)))
+#define RICE_ALIGN(BYTES,DATA) DATA __attribute__((aligned(BYTES)))
 #endif
 
 typedef struct

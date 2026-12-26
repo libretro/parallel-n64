@@ -26,7 +26,7 @@
 #include "ConvertImage.h"
 #include "RenderBase.h"
 GlobalOptions options;
-ALIGN(16, RDP_Options gRDP);
+RICE_ALIGN(16, RDP_Options gRDP);
 TmemType g_Tmem;
 bool conkerSwapHack;
 static void set_full_tmem(bool on) { options.bUseFullTMEM = on; }

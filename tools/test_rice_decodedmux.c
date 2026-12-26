@@ -26,7 +26,7 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
-ALIGN(16, RSP_Options gRSP);
+RICE_ALIGN(16, RSP_Options gRSP);
 GlobalOptions options;
 GameSetting g_curRomInfo;
 

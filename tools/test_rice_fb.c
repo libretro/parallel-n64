@@ -52,7 +52,7 @@ static void fold(uint32_t v)
 static void foldf(float f) { uint32_t v; memcpy(&v, &f, 4); fold(v); }
 
 /* ---- what Rice gives the manager ---- */
-ALIGN(16, RDP_Options gRDP);
+RICE_ALIGN(16, RDP_Options gRDP);
 PluginStatus status;
 WindowSettingStruct windowSetting;
 GlobalOptions options;

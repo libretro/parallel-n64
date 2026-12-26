@@ -125,7 +125,7 @@ int main(void)
 #define MAXCI_HASH 0xec3503b2u
 
 /* ---- what Rice gives the cache ---- */
-ALIGN(16, RDP_Options gRDP);
+RICE_ALIGN(16, RDP_Options gRDP);
 RenderTexture g_textures[MAX_TEXTURES];
 PluginStatus status;
 GlobalOptions options;

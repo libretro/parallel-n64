@@ -47,14 +47,14 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 /*
  *  Global variables
  */
-ALIGN(16,RSP_Options gRSP);
-ALIGN(16,RDP_Options gRDP);
+RICE_ALIGN(16,RSP_Options gRSP);
+RICE_ALIGN(16,RDP_Options gRDP);
 
-ALIGN(16,XVECTOR4 g_normal);
+RICE_ALIGN(16,XVECTOR4 g_normal);
 
-ALIGN(16,XVECTOR4 g_vtxNonTransformed[MAX_VERTS]);
-ALIGN(16,XVECTOR4 g_vecProjected[MAX_VERTS]);
-ALIGN(16,XVECTOR4 g_vtxTransformed[MAX_VERTS]);
+RICE_ALIGN(16,XVECTOR4 g_vtxNonTransformed[MAX_VERTS]);
+RICE_ALIGN(16,XVECTOR4 g_vecProjected[MAX_VERTS]);
+RICE_ALIGN(16,XVECTOR4 g_vtxTransformed[MAX_VERTS]);
 
 float       g_vtxProjected5[1000][5];
 float       g_vtxProjected5Clipped[2000][5];
@@ -79,8 +79,8 @@ float               gRSPfFogDivider;
 
 Light   gRSPlights[16];
 
-ALIGN(16,Matrix  gRSPworldProject);
-ALIGN(16,Matrix  gRSPmodelViewTop);
+RICE_ALIGN(16,Matrix  gRSPworldProject);
+RICE_ALIGN(16,Matrix  gRSPmodelViewTop);
 
 N64Light        gRSPn64lights[16];
 

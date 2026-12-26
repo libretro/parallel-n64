@@ -23,7 +23,7 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 /* ---- what Rice gives it ---- */
-ALIGN(16, RDP_Options gRDP);
+RICE_ALIGN(16, RDP_Options gRDP);
 struct gDPInfo gDP;
 GlobalOptions options;
 

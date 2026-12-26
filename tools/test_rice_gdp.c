@@ -35,7 +35,7 @@ static int failures;
 /* ---- what Rice gives it ---- */
 #define RAM 0x20000
 static uint8_t ram[RAM];
-ALIGN(16, RDP_Options gRDP);
+RICE_ALIGN(16, RDP_Options gRDP);
 struct gDPInfo gDP;
 GFX_INFO gfx_info;
 uint32_t g_dwRamSize = RAM;

@@ -21,7 +21,7 @@ static int failures;
 
 /* ---- what Rice gives them ---- */
 static uint8_t ram[0x10000];
-ALIGN(16, RDP_Options gRDP);
+RICE_ALIGN(16, RDP_Options gRDP);
 RenderTexture g_textures[MAX_TEXTURES];
 GFX_INFO gfx_info;
 uint32_t g_dwRamSize = sizeof(ram);

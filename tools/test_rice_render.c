@@ -31,7 +31,7 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 /* ---- what Rice gives the renderer ---- */
-ALIGN(16, RSP_Options gRSP);
+RICE_ALIGN(16, RSP_Options gRSP);
 RenderTexture g_textures[MAX_TEXTURES];
 TLITVERTEX g_texRectTVtx[4];
 RenderTextureInfo gRenderTextureInfos[20];

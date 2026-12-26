@@ -80,7 +80,7 @@ typedef struct
 #ifdef __cplusplus
 extern "C" {
 #endif
-extern ALIGN(16, RDP_Options gRDP);
+extern RICE_ALIGN(16, RDP_Options gRDP);
 extern RenderTexture g_textures[MAX_TEXTURES];
 
 /* Render.c's: a rectangle filled */
@@ -104,8 +104,8 @@ extern "C" {
 
 /* All these arrays are moved out of the class CRender */
 /* to be accessed in faster speed */
-extern ALIGN(16, XVECTOR4 g_vtxTransformed[MAX_VERTS]);
-extern ALIGN(16, XVECTOR4 g_vecProjected[MAX_VERTS]);
+extern RICE_ALIGN(16, XVECTOR4 g_vtxTransformed[MAX_VERTS]);
+extern RICE_ALIGN(16, XVECTOR4 g_vecProjected[MAX_VERTS]);
 extern float        g_vtxProjected5[1000][5];
 extern float        g_vtxProjected5Clipped[2000][5];
 extern VECTOR2      g_fVtxTxtCoords[MAX_VERTS];
@@ -130,9 +130,9 @@ extern TLITVERTEX       g_texRectTVtx[4];
 /************************************************************************/
 
 extern Light              gRSPlights[16];
-extern ALIGN(16, Matrix   gRSPworldProject);
+extern RICE_ALIGN(16, Matrix   gRSPworldProject);
 extern N64Light           gRSPn64lights[16];
-extern ALIGN(16, Matrix   gRSPmodelViewTop);
+extern RICE_ALIGN(16, Matrix   gRSPmodelViewTop);
 extern float              gRSPfFogMin;
 extern float              gRSPfFogMax;
 extern float              gRSPfFogDivider;
@@ -227,11 +227,11 @@ typedef struct
 } RSP_Options;
 
 
-extern ALIGN(16, RSP_Options gRSP);
+extern RICE_ALIGN(16, RSP_Options gRSP);
 
 /* RenderBase.c's vertices, to C and C++ alike */
-extern ALIGN(16, XVECTOR4 g_normal);
-extern ALIGN(16, XVECTOR4 g_vtxNonTransformed[MAX_VERTS]);
+extern RICE_ALIGN(16, XVECTOR4 g_normal);
+extern RICE_ALIGN(16, XVECTOR4 g_vtxNonTransformed[MAX_VERTS]);
 extern FiddledVtx *g_pVtxBase;
 extern uint32_t dwPDCIAddr;
 /* the ucodes': the tile SetTile set last, Conker's texgen normals */
