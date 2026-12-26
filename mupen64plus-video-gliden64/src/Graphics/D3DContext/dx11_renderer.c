@@ -2681,6 +2681,7 @@ void vkr_program_delete(vkr_renderer *r, vkr_program *p)
       release(p->client_vs);
       release(p->client_layout);
    }
+   p->r = NULL; /* (none of it is the renderer's to let go of any more) */
    if (!p->in_pool)
       free(p);
 }
