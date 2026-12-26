@@ -20,6 +20,7 @@
  * Each part folds what it leaves behind into a hash; the table below is
  * what the C++ gave (built with -DRICE_RB_GOLDEN against the old file,
  * which prints the hashes instead). */
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -374,7 +375,10 @@ static uint32_t run_init(void)
    fold(&gRSP, sizeof(gRSP));
    fold(&gRDP, sizeof(gRDP));
    fold(&windowSetting, sizeof(windowSetting));
-   fold(&gSP, sizeof(gSP));
+   /* (without what glN64 alone keeps of a background's edges, which the C++
+    * did not have: Rice reads none of it) */
+   fold(&gSP, offsetof(struct gSPInfo, bgImage.clampS));
+   fold(&gSP.geometryMode, sizeof(gSP) - offsetof(struct gSPInfo, geometryMode));
    fold(&gDP, sizeof(gDP));
    fold(g_clipFlag, sizeof(g_clipFlag));
    fold(g_vtxNonTransformed, sizeof(g_vtxNonTransformed));
