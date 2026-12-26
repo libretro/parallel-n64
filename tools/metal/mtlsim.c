@@ -35,6 +35,8 @@ static int gpu_old(void) { const char *g = getenv("MTLSIM_GPU"); return g && !st
  * here - the selectors, the counts, the libraries - is for more than one. */
 static pthread_mutex_t shared = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t making = PTHREAD_MUTEX_INITIALIZER;
+/* One GPU: command buffers are committed, waited for and run by any thread. */
+static pthread_mutex_t gpu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t main_thread;
 
 void mtlsim_error(const char *fmt, ...)
@@ -86,6 +88,7 @@ enum
 {
    K_CLASS, K_POOL, K_STRING, K_DATA, K_DEVICE, K_QUEUE, K_CMD, K_BLIT, K_RENDER,
    K_BUFFER, K_TEXTURE, K_LIBRARY, K_FUNCTION, K_PSO, K_DSS, K_SAMPLER,
+   K_COMPUTE, K_KERNEL,
    K_TEXDESC, K_PSODESC, K_VTXDESC, K_DSDESC, K_SAMPDESC, K_PASSDESC,
    K_PART,        /* an array or an attachment inside a descriptor: its owner's */
    K_COUNT
@@ -94,7 +97,8 @@ static const char *const kind_name[K_COUNT] =
 {
    "class", "autorelease pool", "string", "data", "device", "command queue", "command buffer",
    "blit encoder", "render encoder", "buffer", "texture", "library", "function",
-   "pipeline state", "depth state", "sampler state", "texture descriptor",
+   "pipeline state", "depth state", "sampler state", "compute encoder", "compute pipeline state",
+   "texture descriptor",
    "pipeline descriptor", "vertex descriptor", "depth descriptor", "sampler descriptor",
    "pass descriptor", "part of a descriptor"
 };
@@ -333,8 +337,11 @@ id dispatch_data_create(const void *buffer, size_t size, void *queue, void *dest
 #define STORAGE_PRIVATE 2
 #define STORAGE_MEMORYLESS 3
 #define USAGE_READ 1
+#define USAGE_WRITE 2
 #define USAGE_TARGET 4
+#define USAGE_VIEWS 16
 #define TYPE_2D 2
+#define TYPE_2D_ARRAY 3
 #define TYPE_2D_MS 4
 #define MAX_LEVELS 15
 #define MAX_ATTRS 16
@@ -349,6 +356,7 @@ typedef struct { unsigned format, bytes, cls, apple, blend, filter; const char *
 static const sim_format_t formats[] =
 {
    {  10,  1, C_UNORM, 0, 1, 1, "R8Unorm" },
+   {  13,  1, C_UINT,  0, 0, 0, "R8Uint" },
    {  23,  2, C_UINT,  0, 0, 0, "R16Uint" },
    {  25,  2, C_FLOAT, 0, 1, 1, "R16Float" },
    {  40,  2, C_UNORM, 1, 1, 1, "B5G6R5Unorm" },
@@ -357,7 +365,9 @@ static const sim_format_t formats[] =
    {  43,  2, C_UNORM, 1, 1, 1, "BGR5A1Unorm" },
    {  53,  4, C_UINT,  0, 0, 0, "R32Uint" },
    {  55,  4, C_FLOAT, 0, 1, 0, "R32Float" },    /* (Apple's do not filter it) */
+   {  65,  4, C_FLOAT, 0, 1, 1, "RG16Float" },
    {  70,  4, C_UNORM, 0, 1, 1, "RGBA8Unorm" },
+   {  73,  4, C_UINT,  0, 0, 0, "RGBA8Uint" },
    {  80,  4, C_UNORM, 0, 1, 1, "BGRA8Unorm" },
    { 252,  4, C_DEPTH, 0, 0, 0, "Depth32Float" }
 };
@@ -376,15 +386,16 @@ typedef struct { nsuint x, y, width, height; } mtl_rect_t;
 typedef struct { double red, green, blue, alpha; } mtl_color_t;
 typedef struct { double x, y, width, height, znear, zfar; } mtl_viewport_t;
 
-typedef struct { struct objc_object o; unsigned char *bytes; nsuint length; unsigned storage; } sim_buffer_t;
+typedef struct { struct objc_object o; unsigned char *bytes; nsuint length; unsigned storage, lent; } sim_buffer_t;
 typedef struct sim_texture
 {
    struct objc_object o;
-   unsigned type, w, h, storage, usage, levels, samples;
+   unsigned type, w, h, storage, usage, levels, samples, layers;
    const sim_format_t *f;
-   unsigned char *level[MAX_LEVELS];
+   unsigned char *level[MAX_LEVELS];  /* its layers one after another */
+   struct sim_texture *of;            /* a view: whose memory it is */
 } sim_texture_t;
-typedef struct { struct objc_object o; unsigned type, format, w, h, storage, usage, levels, samples; } sim_texdesc_t;
+typedef struct { struct objc_object o; unsigned type, format, w, h, storage, usage, levels, samples, layers; } sim_texdesc_t;
 typedef struct { struct objc_object o; const mtlsim_function_t *f; } sim_library_t;
 typedef struct { struct objc_object o; const mtlsim_function_t *f; } sim_function_t;
 typedef struct { struct objc_object o; unsigned compare, write; } sim_dss_t;
@@ -423,11 +434,12 @@ typedef struct
    sim_layout_t layout[MAX_BUFFERS];
    int link[24];           /* a fragment argument's place among the vertex results */
 } sim_pso_t;
+typedef struct { struct objc_object o; const mtlsim_function_t *f; } sim_kernel_t;
 typedef struct
 {
    struct objc_object o;
    sim_texture_t *tex, *resolve;
-   unsigned load, store, level, is_depth;
+   unsigned load, store, level, slice, is_depth;
    mtl_color_t clear;
    double clear_depth;
 } sim_att_t;
@@ -460,11 +472,19 @@ typedef struct
    unsigned clamp;                  /* depth brought into the range, not cut */
 } sim_state_t;
 
-enum { OP_BEGIN, OP_END, OP_DRAW, OP_BUF_TEX, OP_TEX_TEX, OP_TEX_BUF };
+/* what a dispatch is made with */
+typedef struct
+{
+   sim_kernel_t *kernel;
+   sim_stage_t st;
+   int concurrent;
+} sim_dispatch_t;
+
+enum { OP_BEGIN, OP_END, OP_DRAW, OP_BUF_TEX, OP_TEX_TEX, OP_TEX_BUF, OP_BUF_BUF, OP_FILL, OP_DISPATCH, OP_BARRIER };
 typedef struct
 {
    sim_texture_t *tex, *resolve;
-   unsigned load, store, level;
+   unsigned load, store, level, slice;
    mtl_color_t clear;
    double clear_depth;
 } sim_target_t;
@@ -473,6 +493,7 @@ typedef struct
 {
    int kind;
    sim_state_t *st;                 /* of a draw */
+   sim_dispatch_t *dispatch;
    sim_pass_t *pass;                /* of a pass's begin, its end and its draws */
    unsigned prim, indexed;
    nsuint count, first;
@@ -481,7 +502,8 @@ typedef struct
    nsuint ioff, soff, doff, pitch;
    mtl_size_t extent;
    mtl_origin_t from, at;
-   unsigned slevel, dlevel;
+   unsigned slevel, dlevel, dslice, value;
+   mtl_size_t groups, threads;      /* (indirect: the groups are in ibuf) */
 } sim_op_t;
 
 struct sim_queue;
@@ -508,11 +530,17 @@ typedef struct
    int ended;
    sim_pass_t *pass;                /* a render encoder's */
    sim_state_t st;
+   sim_dispatch_t ds;               /* a compute encoder's */
 } sim_encoder_t;
 
 /* --- buffers and textures ---------------------------------------------- */
 
-static void buffer_dealloc(id o) { free(((sim_buffer_t *)o)->bytes); ((sim_buffer_t *)o)->bytes = NULL; }
+static void buffer_dealloc(id o)
+{
+   if (!((sim_buffer_t *)o)->lent)
+      free(((sim_buffer_t *)o)->bytes);
+   ((sim_buffer_t *)o)->bytes = NULL;
+}
 static id device_new_buffer(id dev, SEL s, nsuint length, nsuint options)
 {
    sim_buffer_t *b;
@@ -527,6 +555,23 @@ static id device_new_buffer(id dev, SEL s, nsuint length, nsuint options)
    b->storage = (unsigned)(options >> 4) & 15;
    b->bytes   = (unsigned char *)malloc(length);
    memset(b->bytes, 0xcd, length);         /* (what nobody wrote shows) */
+   return &b->o;
+}
+/* over the caller's own pages */
+static id device_lent_buffer(id dev, SEL s, void *at, nsuint length, nsuint options, void *destructor)
+{
+   sim_buffer_t *b;
+   (void)dev; (void)s;
+   if (!at || !length || ((uintptr_t)at | length) & (nsuint)(getpagesize() - 1) || options >> 4 || destructor)
+   {
+      mtlsim_error("a buffer over %lu bytes at %p: no whole pages, or no shared ones", length, at);
+      return NULL;
+   }
+   b = (sim_buffer_t *)obj_new(K_BUFFER, sizeof(*b), buffer_dealloc);
+   b->length  = length;
+   b->storage = STORAGE_SHARED;
+   b->bytes   = (unsigned char *)at;
+   b->lent    = 1;
    return &b->o;
 }
 static void *buffer_contents(id o, SEL s)
@@ -548,8 +593,11 @@ static void texture_dealloc(id o)
 {
    sim_texture_t *t = (sim_texture_t *)o;
    unsigned i;
-   for (i = 0; i < MAX_LEVELS; i++)
-      free(t->level[i]);
+   if (t->of)
+      drop(t->of);
+   else
+      for (i = 0; i < MAX_LEVELS; i++)
+         free(t->level[i]);
 }
 static id texdesc_new(id cls, SEL s)
 {
@@ -559,7 +607,7 @@ static id texdesc_new(id cls, SEL s)
    d->format  = 70;
    d->storage = 1;         /* managed, as on a Mac */
    d->usage   = USAGE_READ;
-   d->levels  = d->samples = 1;
+   d->levels  = d->samples = d->layers = 1;
    return &d->o;
 }
 #define SETTER(fn, type, field) \
@@ -572,6 +620,7 @@ SETTER(texdesc_storage, sim_texdesc_t, storage)
 SETTER(texdesc_usage, sim_texdesc_t, usage)
 SETTER(texdesc_levels, sim_texdesc_t, levels)
 SETTER(texdesc_samples, sim_texdesc_t, samples)
+SETTER(texdesc_layers, sim_texdesc_t, layers)
 
 static id device_new_texture(id dev, SEL s, id desc)
 {
@@ -590,7 +639,8 @@ static id device_new_texture(id dev, SEL s, id desc)
       mtlsim_error("a texture of %ux%u", d->w, d->h);
       return NULL;
    }
-   if ((d->type != TYPE_2D && d->type != TYPE_2D_MS) || (d->type == TYPE_2D_MS) != (d->samples > 1) ||
+   if ((d->type != TYPE_2D && d->type != TYPE_2D_MS && d->type != TYPE_2D_ARRAY) || !d->layers || d->layers > 2048 ||
+         (d->type != TYPE_2D_ARRAY && d->layers > 1) || (d->type == TYPE_2D_MS) != (d->samples > 1) ||
          (d->samples != 1 && d->samples != 2 && d->samples != 4))
    {
       mtlsim_error("a texture of type %u with %u samples", d->type, d->samples);
@@ -606,20 +656,53 @@ static id device_new_texture(id dev, SEL s, id desc)
    }
    if ((d->samples > 1 || f->cls == C_DEPTH) && !(d->usage & USAGE_TARGET))
       mtlsim_error("a %s texture of %u samples nothing can draw into", f->name, d->samples);
-   if (d->usage & ~5u)
+   if (d->usage & ~(unsigned)(USAGE_READ | USAGE_WRITE | USAGE_TARGET | USAGE_VIEWS))
       mtlsim_error("texture usage %u", d->usage);
    t = (sim_texture_t *)obj_new(K_TEXTURE, sizeof(*t), texture_dealloc);
    t->type = d->type; t->w = d->w; t->h = d->h; t->f = f;
    t->storage = d->storage; t->usage = d->usage; t->levels = d->levels; t->samples = d->samples;
+   t->layers = d->layers;
    for (i = 0; i < t->levels; i++)
    {
-      size_t n = (size_t)side_of(t->w, i) * side_of(t->h, i) * t->samples * f->bytes;
+      size_t n = (size_t)side_of(t->w, i) * side_of(t->h, i) * t->samples * f->bytes * t->layers;
       t->level[i] = (unsigned char *)malloc(n);
       if (t->storage != STORAGE_MEMORYLESS)
          memset(t->level[i], 0xa5, n);     /* (nor is a new texture black) */
    }
    return &t->o;
 }
+static size_t layer_size(const sim_texture_t *t, unsigned level)
+{
+   return (size_t)side_of(t->w, level) * side_of(t->h, level) * t->samples * t->f->bytes;
+}
+typedef struct { nsuint location, length; } mtl_range_t;
+/* some of a texture's levels and layers, in a format as large as its own */
+static id texture_view(id o, SEL s, nsuint format, nsuint type, mtl_range_t levels, mtl_range_t slices)
+{
+   sim_texture_t *t = (sim_texture_t *)o, *v;
+   const sim_format_t *f = format_of((unsigned)format);
+   unsigned i;
+   (void)s;
+   if (!f || f->bytes != t->f->bytes || (f != t->f && !(t->usage & USAGE_VIEWS)) || t->type == TYPE_2D_MS
+         || (type != TYPE_2D && type != TYPE_2D_ARRAY) || (type == TYPE_2D && slices.length != 1)
+         || !levels.length || levels.location + levels.length > t->levels
+         || !slices.length || slices.location + slices.length > t->layers)
+   {
+      mtlsim_error("a view of a %s texture as format %lu, type %lu", t->f->name, format, type);
+      return NULL;
+   }
+   v = (sim_texture_t *)obj_new(K_TEXTURE, sizeof(*v), texture_dealloc);
+   v->type = (unsigned)type; v->f = f; v->storage = t->storage; v->usage = t->usage; v->samples = 1;
+   v->w = side_of(t->w, (unsigned)levels.location); v->h = side_of(t->h, (unsigned)levels.location);
+   v->levels = (unsigned)levels.length; v->layers = (unsigned)slices.length;
+   for (i = 0; i < v->levels; i++)
+      v->level[i] = t->level[levels.location + i] + layer_size(t, (unsigned)levels.location + i) * slices.location;
+   v->of = (sim_texture_t *)keep(t->of ? t->of : t);
+   return &v->o;
+}
+/* the one memory two textures may have */
+static const sim_texture_t *root_of(const sim_texture_t *t) { return t && t->of ? t->of : t; }
+
 static nsuint texture_width(id o, SEL s) { (void)s; return ((sim_texture_t *)o)->w; }
 static nsuint texture_height(id o, SEL s) { (void)s; return ((sim_texture_t *)o)->h; }
 static nsuint texture_format(id o, SEL s) { (void)s; return ((sim_texture_t *)o)->f->format; }
@@ -648,14 +731,22 @@ static void texel_load(unsigned format, const unsigned char *p, void *out)
    float *c = (float *)out;
    uint16_t h;
    c[0] = c[1] = c[2] = 0.0f; c[3] = 1.0f;
-   memcpy(&h, p, format == 10 ? 1 : 2);
+   memcpy(&h, p, format == 10 || format == 13 ? 1 : 2);
    switch (format)
    {
       case 10: c[0] = p[0] * (1.0f / 255.0f); break;
+      case 73:
+      {
+         uint32_t *u = (uint32_t *)out;
+         u[0] = p[0]; u[1] = p[1]; u[2] = p[2]; u[3] = p[3];
+         break;
+      }
+      case 65: c[0] = half_float(h); memcpy(&h, p + 2, 2); c[1] = half_float(h); break;
+      case 13:
       case 23:
       case 53:
          memset(out, 0, 16);
-         memcpy(out, p, format == 23 ? 2 : 4);
+         memcpy(out, p, format == 13 ? 1 : format == 23 ? 2 : 4);
          ((uint32_t *)out)[3] = 1;
          break;
       case 25: c[0] = half_float(h); break;
@@ -681,6 +772,11 @@ static void texel_store(unsigned format, unsigned char *p, const void *in)
    {
       case 10: p[0] = (unsigned char)(unit(c[0]) * 255.0f + 0.5f); break;
       case 70: for (i = 0; i < 4; i++) p[i] = (unsigned char)(unit(c[i]) * 255.0f + 0.5f); break;
+      case 13: p[0] = (unsigned char)(((const uint32_t *)in)[0] > 255 ? 255 : ((const uint32_t *)in)[0]); break;
+      case 73:
+         for (i = 0; i < 4; i++)
+            p[i] = (unsigned char)(((const uint32_t *)in)[i] > 255 ? 255 : ((const uint32_t *)in)[i]);
+         break;
       case 53:
       case 252:
       case 55: memcpy(p, in, 4); break;
@@ -696,7 +792,7 @@ int mtlsim_texture_size(id texture, unsigned *w, unsigned *h)
 {
    const sim_texture_t *t = (const sim_texture_t *)texture;
    if (!t || t->o.kind != K_TEXTURE || !t->o.refs || t->type != TYPE_2D || !(t->usage & USAGE_READ) ||
-         (t->f->format != 70 && t->f->format != 80))
+         t->levels != 1 || (t->f->format != 70 && t->f->format != 80))
       return 0;
    *w = t->w; *h = t->h;
    return 1;
@@ -936,7 +1032,7 @@ static id device_new_sampler(id dev, SEL s, id desc)
    *d   = *(const sim_sampler_t *)desc;
    d->o = o;
    if (d->min > 1 || d->mag > 1 || d->mip > 2 || d->aniso < 1 || d->aniso > 16 ||
-         (d->wrap[0] != 0 && d->wrap[0] != 2 && d->wrap[0] != 3) || (d->wrap[1] != 0 && d->wrap[1] != 2 && d->wrap[1] != 3))
+         (d->wrap[0] && (d->wrap[0] < 2 || d->wrap[0] > 4)) || (d->wrap[1] && (d->wrap[1] < 2 || d->wrap[1] > 4)))
       mtlsim_error("a sampler of filters %u %u %u, wraps %u %u, anisotropy %u", d->min, d->mag, d->mip,
             d->wrap[0], d->wrap[1], d->aniso);
    return &d->o;
@@ -981,6 +1077,7 @@ OBJ_SETTER(att_resolve, sim_att_t, resolve, sim_texture_t)
 SETTER(att_load, sim_att_t, load)
 SETTER(att_store, sim_att_t, store)
 SETTER(att_level, sim_att_t, level)
+SETTER(att_slice, sim_att_t, slice)
 static void att_clear(id o, SEL s, mtl_color_t c) { (void)s; ((sim_att_t *)o)->clear = c; }
 static void att_clear_depth(id o, SEL s, double d) { (void)s; ((sim_att_t *)o)->clear_depth = d; }
 
@@ -1107,6 +1204,28 @@ static id device_new_pso(id dev, SEL s, id desc, id *error)
    return &p->o;
 }
 
+static id device_new_kernel(id dev, SEL s, id function, id *error)
+{
+   sim_function_t *f = (sim_function_t *)function;
+   sim_kernel_t *k;
+   (void)dev; (void)s;
+   if (!f || f->f->stage != 2)
+   {
+      mtlsim_error("a compute pipeline state of what is no kernel");
+      if (error)
+         *error = string_make("no kernel");
+      return NULL;
+   }
+   k = (sim_kernel_t *)obj_new(K_KERNEL, sizeof(*k), NULL);
+   k->f = f->f;
+   __sync_fetch_and_add(&mtlsim_pipelines, 1);
+   if (!pthread_equal(pthread_self(), main_thread))
+      __sync_fetch_and_add(&mtlsim_pipelines_elsewhere, 1);
+   return &k->o;
+}
+#define MAX_THREADS 512
+static nsuint kernel_most(id o, SEL s) { (void)o; (void)s; return MAX_THREADS; }
+
 /* --- command buffers ---------------------------------------------------- */
 
 static void cmd_hold(sim_cmd_t *c, void *o)
@@ -1135,6 +1254,7 @@ static void cmd_done(sim_cmd_t *c)
    for (i = 0; i < c->num_ops; i++)
    {
       free(c->ops[i].st);
+      free(c->ops[i].dispatch);
       if (c->ops[i].kind == OP_END)
          free(c->ops[i].pass);
    }
@@ -1186,6 +1306,8 @@ static void enc_end(id o, SEL s)
    if (enc_open(e, "endEncoding"))
    {
       e->cmd->encoding = 0;
+      if (o->kind == K_COMPUTE)
+         cmd_op(e->cmd, OP_BARRIER);
       if (e->pass)
       {
          cmd_op(e->cmd, OP_END)->pass = e->pass;
@@ -1207,6 +1329,43 @@ static id cmd_blit(id cmd, SEL s)
    return autorelease(e);
 }
 
+/* buffer to buffer, and one byte over and over: whole words, as on a Mac */
+static void blit_buf_buf(id o, SEL s, id src, nsuint soff, id dst, nsuint doff, nsuint size)
+{
+   sim_encoder_t *e = (sim_encoder_t *)o;
+   sim_buffer_t *a = (sim_buffer_t *)src, *b = (sim_buffer_t *)dst;
+   sim_op_t *op;
+   (void)s;
+   if (!enc_open(e, "a copy"))
+      return;
+   if (!a || !b || !size || ((soff | doff | size) & 3) || soff + size > a->length || doff + size > b->length
+         || (a == b && soff < doff + size && doff < soff + size))
+   {
+      mtlsim_error("a copy of %lu bytes from %lu to %lu: outside its buffers, no whole words, or over itself", size, soff, doff);
+      return;
+   }
+   op = cmd_op(e->cmd, OP_BUF_BUF);
+   op->sbuf = a; op->dbuf = b; op->soff = soff; op->doff = doff; op->count = size;
+   cmd_hold(e->cmd, a); cmd_hold(e->cmd, b);
+}
+static void blit_fill(id o, SEL s, id dst, mtl_range_t range, unsigned char value)
+{
+   sim_encoder_t *e = (sim_encoder_t *)o;
+   sim_buffer_t *b = (sim_buffer_t *)dst;
+   sim_op_t *op;
+   (void)s;
+   if (!enc_open(e, "a fill"))
+      return;
+   if (!b || !range.length || ((range.location | range.length) & 3) || range.location + range.length > b->length)
+   {
+      mtlsim_error("a fill of %lu bytes at %lu: outside its buffer, or no whole words", range.length, range.location);
+      return;
+   }
+   op = cmd_op(e->cmd, OP_FILL);
+   op->dbuf = b; op->doff = range.location; op->count = range.length; op->value = value;
+   cmd_hold(e->cmd, b);
+}
+
 static int inside(const sim_texture_t *t, nsuint level, mtl_origin_t at, mtl_size_t size)
 {
    return level < t->levels && size.width && size.height && size.depth == 1 && !at.z &&
@@ -1223,7 +1382,7 @@ static void blit_buf_tex(id o, SEL s, id src, nsuint soff, nsuint pitch, nsuint 
    (void)s;
    if (!enc_open(e, "a copy"))
       return;
-   if (!b || !t || slice || t->samples > 1 || !inside(t, level, at, size))
+   if (!b || !t || slice >= t->layers || t->samples > 1 || !inside(t, level, at, size))
    {
       mtlsim_error("a copy to a texture outside it: %lux%lu at %lu,%lu of level %lu", size.width,
             size.height, at.x, at.y, level);
@@ -1237,7 +1396,7 @@ static void blit_buf_tex(id o, SEL s, id src, nsuint soff, nsuint pitch, nsuint 
    }
    op = cmd_op(e->cmd, OP_BUF_TEX);
    op->sbuf = b; op->dtex = t; op->soff = soff; op->pitch = pitch;
-   op->dlevel = (unsigned)level; op->at = at; op->extent = size;
+   op->dlevel = (unsigned)level; op->at = at; op->extent = size; op->dslice = (unsigned)slice;
    cmd_hold(e->cmd, b); cmd_hold(e->cmd, t);
 }
 
@@ -1310,6 +1469,11 @@ static void target_take(sim_target_t *t, const sim_att_t *a, sim_pass_t *p, sim_
       return;
    if (!(x->usage & USAGE_TARGET) || (x->f->cls == C_DEPTH) != (a->is_depth != 0))
       mtlsim_error("a pass into a %s texture that was not made for that", x->f->name);
+   if (a->slice >= x->layers)
+   {
+      mtlsim_error("a pass into layer %u of %u", a->slice, x->layers);
+      return;
+   }
    if (a->level >= x->levels)
    {
       mtlsim_error("a pass into level %u of %u", a->level, x->levels);
@@ -1329,7 +1493,7 @@ static void target_take(sim_target_t *t, const sim_att_t *a, sim_pass_t *p, sim_
    p->samples = x->samples;
    if (a->load > 2 || a->store > 1 || a->resolve)
       mtlsim_error("a load or store action this renderer has no use for");
-   t->tex = a->tex; t->load = a->load; t->store = a->store; t->level = a->level;
+   t->tex = a->tex; t->load = a->load; t->store = a->store; t->level = a->level; t->slice = a->slice;
    t->clear = a->clear; t->clear_depth = a->clear_depth;
    cmd_hold(c, a->tex);
 }
@@ -1467,7 +1631,43 @@ static void bind_sampler(id o, unsigned stage, id t, nsuint i)
 BINDERS(vertex, 0)
 BINDERS(fragment, 1)
 
+/* a few bytes, copied: a buffer of the encoder's own */
+static sim_buffer_t *bytes_buffer(sim_encoder_t *e, const void *bytes, nsuint length)
+{
+   sim_buffer_t *b;
+   if (!bytes || !length || length > 4096)
+   {
+      mtlsim_error("setBytes: %lu of them", length);
+      return NULL;
+   }
+   b = (sim_buffer_t *)obj_new(K_BUFFER, sizeof(*b), buffer_dealloc);
+   b->length = length;
+   b->bytes  = (unsigned char *)malloc(length);
+   memcpy(b->bytes, bytes, length);
+   cmd_hold(e->cmd, b);
+   drop(b);
+   return b;
+}
+static void vertex_bytes(id o, SEL s, const void *p, nsuint length, nsuint i)
+{
+   (void)s;
+   bind_buffer(o, 0, (id)bytes_buffer((sim_encoder_t *)o, p, length), 0, i);
+}
+static void fragment_bytes(id o, SEL s, const void *p, nsuint length, nsuint i)
+{
+   (void)s;
+   bind_buffer(o, 1, (id)bytes_buffer((sim_encoder_t *)o, p, length), 0, i);
+}
+
 /* what a function reads and writes is there, and of the kind it says */
+static int pass_has(const sim_pass_t *pass, const sim_texture_t *t)
+{
+   unsigned i;
+   for (i = 0; pass && i < MAX_COLORS; i++)
+      if (root_of(pass->color[i].tex) == root_of(t))
+         return 1;
+   return 0;
+}
 static int bound_ok(const mtlsim_function_t *f, const sim_stage_t *b, const sim_pass_t *pass)
 {
    unsigned i;
@@ -1482,14 +1682,23 @@ static int bound_ok(const mtlsim_function_t *f, const sim_stage_t *b, const sim_
             return 0;
          }
       }
+      else if (a->kind == MTLSIM_WORDS)
+      {
+         if (!b->buf[a->index].b || (b->buf[a->index].off & 3))
+         {
+            mtlsim_error("%s reads buffer %d: none is set, or at no whole word", f->name, a->index);
+            return 0;
+         }
+      }
       else if (a->kind == MTLSIM_TEXTURE)
       {
          const sim_texture_t *t = b->tex[a->index];
-         const char *what = !t ? "none is set" : !(t->usage & USAGE_READ) ? "it was not made for that"
-            : (t->type == TYPE_2D_MS) != a->comps ? "it is of another shape"
+         const char *what = !t ? "none is set"
+            : !(t->usage & (a->comps == 3 ? USAGE_WRITE : USAGE_READ)) ? "it was not made for that"
+            : t->type != (a->comps == 1 ? TYPE_2D_MS : a->comps == 2 ? TYPE_2D_ARRAY : TYPE_2D) ? "it is of another shape"
             : (t->f->cls == C_UINT) != a->uint ? "it is of another type"
-            : pass->color[0].tex == t || pass->color[1].tex == t || pass->color[2].tex == t ? "it is what the pass draws into"
-            : pass->depth.tex == t ? "it is the pass's depth" : NULL;
+            : pass_has(pass, t) ? "it is what the pass draws into"
+            : pass && pass->depth.tex == t ? "it is the pass's depth" : NULL;
          if (what)
          {
             mtlsim_error("%s, texture %d: %s", f->name, a->index, what);
@@ -1589,6 +1798,129 @@ static void render_draw(id o, SEL s, nsuint prim, nsuint first, nsuint count)
       op->first = first;
 }
 
+/* --- the compute encoder ------------------------------------------------ */
+
+static id compute_encoder(id cmd, int concurrent)
+{
+   sim_encoder_t *e = (sim_encoder_t *)obj_new(K_COMPUTE, sizeof(*e), enc_dealloc);
+   e->cmd = enc_begin(cmd, "computeCommandEncoder");
+   e->ds.concurrent = concurrent;
+   return autorelease(e);
+}
+static id cmd_compute(id cmd, SEL s) { (void)s; return compute_encoder(cmd, 0); }
+static id cmd_compute_type(id cmd, SEL s, nsuint type)
+{
+   (void)s;
+   if (type > 1)
+      mtlsim_error("a dispatch type there is not");
+   return compute_encoder(cmd, type == 1);
+}
+static void compute_state(id o, SEL s, id v)
+{
+   (void)s;
+   if (!v)
+      mtlsim_error("no compute pipeline state");
+   ((sim_encoder_t *)o)->ds.kernel = (sim_kernel_t *)v;
+}
+static void compute_buf(id o, SEL s, id b, nsuint off, nsuint i)
+{
+   sim_encoder_t *e = (sim_encoder_t *)o;
+   (void)s;
+   if (i >= MAX_BUFFERS || !b || off >= ((sim_buffer_t *)b)->length)
+   {
+      mtlsim_error("setBuffer: nothing, or past its end, or index %lu", i);
+      return;
+   }
+   e->ds.st.buf[i].b   = (sim_buffer_t *)b;
+   e->ds.st.buf[i].off = off;
+}
+static void compute_off(id o, SEL s, nsuint off, nsuint i)
+{
+   sim_encoder_t *e = (sim_encoder_t *)o;
+   (void)s;
+   if (i >= MAX_BUFFERS || !e->ds.st.buf[i].b || off >= e->ds.st.buf[i].b->length)
+      mtlsim_error("setBufferOffset: with no buffer there, or past its end");
+   else
+      e->ds.st.buf[i].off = off;
+}
+static void compute_bytes(id o, SEL s, const void *p, nsuint length, nsuint i)
+{
+   compute_buf(o, s, (id)bytes_buffer((sim_encoder_t *)o, p, length), 0, i);
+}
+static void compute_tex(id o, SEL s, id t, nsuint i)
+{
+   (void)s;
+   if (i >= MAX_TEXTURES)
+      mtlsim_error("texture index %lu", i);
+   else
+      ((sim_encoder_t *)o)->ds.st.tex[i] = (sim_texture_t *)t;
+}
+static void compute_samp(id o, SEL s, id t, nsuint i)
+{
+   (void)s;
+   if (i >= MAX_SAMPLERS)
+      mtlsim_error("sampler index %lu", i);
+   else
+      ((sim_encoder_t *)o)->ds.st.samp[i] = (sim_sampler_t *)t;
+}
+static void compute_barrier(id o, SEL s, nsuint scope)
+{
+   sim_encoder_t *e = (sim_encoder_t *)o;
+   (void)s;
+   if (!scope || scope > 7)
+      mtlsim_error("a barrier of scope %lu", scope);
+   if (enc_open(e, "a barrier"))
+      cmd_op(e->cmd, OP_BARRIER);
+}
+static sim_op_t *dispatch_record(sim_encoder_t *e, mtl_size_t threads)
+{
+   const nsuint n = threads.width * threads.height * threads.depth;
+   sim_op_t *op;
+   if (!enc_open(e, "a dispatch"))
+      return NULL;
+   if (!e->ds.kernel || !n || n > MAX_THREADS)
+   {
+      mtlsim_error("a dispatch with no pipeline state, or of %lu threads a group", n);
+      return NULL;
+   }
+   if (!bound_ok(e->ds.kernel->f, &e->ds.st, NULL))
+      return NULL;
+   op = cmd_op(e->cmd, OP_DISPATCH);
+   op->dispatch = (sim_dispatch_t *)malloc(sizeof(*op->dispatch));
+   *op->dispatch = e->ds;
+   op->threads = threads;
+   cmd_hold(e->cmd, e->ds.kernel);
+   hold_stage(e->cmd, &e->ds.st);
+   return op;
+}
+static void compute_dispatch(id o, SEL s, mtl_size_t groups, mtl_size_t threads)
+{
+   sim_op_t *op;
+   (void)s;
+   if (!groups.width || !groups.height || !groups.depth)
+   {
+      mtlsim_error("a dispatch of no groups");
+      return;
+   }
+   if ((op = dispatch_record((sim_encoder_t *)o, threads)))
+      op->groups = groups;
+}
+static void compute_indirect(id o, SEL s, id buffer, nsuint off, mtl_size_t threads)
+{
+   sim_buffer_t *b = (sim_buffer_t *)buffer;
+   sim_op_t *op;
+   (void)s;
+   if (!b || (off & 3) || off + 12 > b->length)
+   {
+      mtlsim_error("an indirect dispatch from outside its buffer");
+      return;
+   }
+   if (!(op = dispatch_record((sim_encoder_t *)o, threads)))
+      return;
+   op->ibuf = b; op->ioff = off;
+   cmd_hold(((sim_encoder_t *)o)->cmd, b);
+}
+
 /* --- what the shaders call ---------------------------------------------- */
 
 static int discarded;
@@ -1648,6 +1980,42 @@ void mtlsim_read(const void *texture, int x, int y, int level, int sample, void 
       memset(out, 0, 16);
    else
       texel_load(t->f->format, texel_at(t, (unsigned)level, (unsigned)x, (unsigned)y, (unsigned)sample), out);
+}
+/* A word of a buffer: past its end is a fault here, whatever a GPU does. */
+static const char *running;
+uint32_t *mtlsim_word(const mtlsim_words_t *b, int index)
+{
+   static uint32_t sink;
+   if (__builtin_expect((uint32_t)index < b->count, 1))
+      return &b->words[(uint32_t)index];
+   mtlsim_error("%s: word %d of a buffer of %u", running ? running : "a shader", index, b->count);
+   sink = 0;
+   return &sink;
+}
+int mtlsim_element(int index, int count)
+{
+   if ((unsigned)index < (unsigned)count)
+      return index;
+   mtlsim_error("%s: element %d of an array of %d", running ? running : "a shader", index, count);
+   return 0;
+}
+void mtlsim_read_layer(const void *texture, int x, int y, int layer, int level, void *out)
+{
+   const sim_texture_t *t = (const sim_texture_t *)texture;
+   if (level < 0 || (unsigned)level >= t->levels || x < 0 || y < 0 || (unsigned)x >= side_of(t->w, (unsigned)level) ||
+         (unsigned)y >= side_of(t->h, (unsigned)level) || layer < 0 || (unsigned)layer >= t->layers)
+      memset(out, 0, 16);
+   else
+      texel_load(t->f->format, texel_at(t, (unsigned)level, (unsigned)x, (unsigned)y, 0)
+            + layer_size(t, (unsigned)level) * (unsigned)layer, out);
+}
+void mtlsim_write(const void *texture, int x, int y, int level, const void *in)
+{
+   const sim_texture_t *t = (const sim_texture_t *)texture;
+   if (level < 0 || (unsigned)level >= t->levels || x < 0 || y < 0 || (unsigned)x >= side_of(t->w, (unsigned)level) ||
+         (unsigned)y >= side_of(t->h, (unsigned)level))
+      return;
+   texel_store(t->f->format, texel_at(t, (unsigned)level, (unsigned)x, (unsigned)y, 0), in);
 }
 int mtlsim_size(const void *texture, int side, int level)
 {
@@ -1752,11 +2120,19 @@ void mtlsim_sample(const void *texture, const void *sampler, float u, float v, i
 typedef struct { float v[MAX_OUTS][4]; } sim_vertex_t;    /* a vertex function's results, by their place */
 
 /* the resources of a function, in the order of its arguments */
-static void gather(const mtlsim_function_t *f, const sim_stage_t *b, void **ptr)
+static void gather(const mtlsim_function_t *f, const sim_stage_t *b, void **ptr, mtlsim_words_t *words)
 {
    unsigned i;
    for (i = 0; i < f->num_args; i++)
-      if (f->args[i].kind == MTLSIM_BUFFER)
+      if (f->args[i].kind == MTLSIM_WORDS)
+      {
+         const sim_bound_t *w = &b->buf[f->args[i].index];
+         const nsuint n = (w->b->length - w->off) / 4;
+         words->words = (uint32_t *)(void *)(w->b->bytes + w->off);
+         words->count = n > 0xffffffffu ? 0xffffffffu : (uint32_t)n;
+         *ptr++ = words++;
+      }
+      else if (f->args[i].kind == MTLSIM_BUFFER)
          *ptr++ = b->buf[f->args[i].index].b->bytes + b->buf[f->args[i].index].off;
       else if (f->args[i].kind == MTLSIM_TEXTURE)
          *ptr++ = b->tex[f->args[i].index];
@@ -1773,6 +2149,11 @@ static void run_vertex(const sim_op_t *op, void *const *ptr, unsigned index, sim
    for (i = 0; i < f->num_args; i++)
    {
       const mtlsim_arg_t *a = &f->args[i];
+      if (a->kind == MTLSIM_VERTEX_ID)
+      {
+         memset(in[nin], 0, 16);
+         memcpy(in[nin++], &index, 4);
+      }
       if (a->kind == MTLSIM_VERTEX_INPUT)
       {
          const sim_attr_t *at = &p->attr[a->index];
@@ -1837,7 +2218,7 @@ static float blend_factor(unsigned f, const float *src, const float *dst, const 
 static void target_put(const sim_color_t *b, const sim_target_t *t, unsigned x, unsigned y, unsigned sample,
       const float *constant, const float *value)
 {
-   unsigned char *at = texel_at(t->tex, t->level, x, y, sample);
+   unsigned char *at = texel_at(t->tex, t->level, x, y, sample) + layer_size(t->tex, t->level) * t->slice;
    float src[4], dst[4], out[4];
    int c;
    if (!b->mask)
@@ -2313,6 +2694,7 @@ static void run_draw(const sim_op_t *op)
    const sim_pso_t *p = op->st->pso;
    const unsigned size = op->prim == 1 ? 2 : 3;
    void *vptr[40], *fptr[80];
+   mtlsim_words_t words[2][MAX_BUFFERS];
    sim_vertex_t v[3];
    unsigned cached[3] = { ~0u, ~0u, ~0u };
    nsuint i;
@@ -2322,8 +2704,9 @@ static void run_draw(const sim_op_t *op)
          pos = (int)i;
       else if (p->vs->outs[i].kind == MTLSIM_CLIP)
          clip = (int)i;
-   gather(p->vs, &op->st->st[0], vptr);
-   gather(p->fs, &op->st->st[1], fptr);
+   gather(p->vs, &op->st->st[0], vptr, words[0]);
+   gather(p->fs, &op->st->st[1], fptr, words[1]);
+   running = "a drawing shader";
    mtlsim_draws++;
    for (i = 0; i + size <= op->count; i += op->prim == 4 ? 1 : size)
    {
@@ -2380,18 +2763,134 @@ static void target_begin(const sim_target_t *t, const sim_pass_t *p)
    {
       /* what was there is gone: something that shows where it is read */
       c[0] = c[2] = c[3] = 1.0f; c[1] = 0.0f;
+      if (t->tex->f->cls == C_UINT)
+      {
+         const uint32_t u[4] = { 255, 0, 255, 255 };
+         memcpy(c, u, 16);
+      }
    }
    for (y = 0; y < h; y++)
       for (x = 0; x < w; x++)
          for (s = 0; s < samples; s++)
-            texel_store(t->tex->f->format, texel_at(t->tex, t->level, x, y, s), c);
+            texel_store(t->tex->f->format, texel_at(t->tex, t->level, x, y, s) + layer_size(t->tex, t->level) * t->slice, c);
 }
 
 static void target_end(const sim_target_t *t, unsigned samples)
 {
    if (t->tex && t->store == 0 && t->tex->storage != STORAGE_MEMORYLESS)
-      memset(t->tex->level[t->level], 0xe7, (size_t)side_of(t->tex->w, t->level) * side_of(t->tex->h, t->level) *
+      memset(t->tex->level[t->level] + layer_size(t->tex, t->level) * t->slice, 0xe7, (size_t)side_of(t->tex->w, t->level) * side_of(t->tex->h, t->level) *
             samples * t->tex->f->bytes);
+}
+
+/* --- running a kernel ---
+ * A threadgroup's threads each have a stack, and run one after another up
+ * to the next barrier. */
+#define THREAD_STACK (256u << 10)
+extern void mtlsim_switch(void **from, void *to);
+__asm__(
+   ".text\n"
+   ".globl mtlsim_switch\n"
+   ".type mtlsim_switch,@function\n"
+   "mtlsim_switch:\n"
+   "  pushq %rbp\n  pushq %rbx\n  pushq %r12\n  pushq %r13\n  pushq %r14\n  pushq %r15\n"
+   "  movq %rsp, (%rdi)\n"
+   "  movq %rsi, %rsp\n"
+   "  popq %r15\n  popq %r14\n  popq %r13\n  popq %r12\n  popq %rbx\n  popq %rbp\n"
+   "  ret\n"
+   ".size mtlsim_switch, .-mtlsim_switch\n");
+static struct
+{
+   const mtlsim_function_t *f;
+   void *res[80];
+   mtl_size_t threads;
+   nsuint group[3];
+   void *home, *at[MAX_THREADS];
+   unsigned char *stacks, done[MAX_THREADS];
+   unsigned thread, arrived;
+} kernel;
+
+static void kernel_thread(void)
+{
+   for (;;)
+   {
+      const unsigned me = kernel.thread;
+      const unsigned size[3] = { (unsigned)kernel.threads.width, (unsigned)kernel.threads.height, (unsigned)kernel.threads.depth };
+      uint32_t in[16][4], local[3];
+      float out[4];
+      unsigned i, k, n = 0;
+      local[0] = me % size[0];
+      local[1] = me / size[0] % size[1];
+      local[2] = me / (size[0] * size[1]);
+      memset(in, 0, sizeof(in));
+      for (i = 0; i < kernel.f->num_args; i++)
+         if (kernel.f->args[i].kind == MTLSIM_THREAD)
+         {
+            const int what = kernel.f->args[i].index;
+            for (k = 0; k < 3; k++)
+               in[n][k] = what == 0 ? (uint32_t)kernel.group[k] * size[k] + local[k] : what == 1 ? (uint32_t)kernel.group[k]
+                  : what == 2 ? local[k] : me;
+            n++;
+         }
+      kernel.f->run((const float *)in, kernel.res, out);
+      kernel.done[me] = 1;
+      /* (back here for the next group) */
+      mtlsim_switch(&kernel.at[me], kernel.home);
+   }
+}
+
+void mtlsim_barrier(int memory, int scope)
+{
+   (void)memory;
+   if (scope != 1)
+      mtlsim_error("a barrier of scope %d in a shader", scope);
+   kernel.arrived++;
+   mtlsim_switch(&kernel.at[kernel.thread], kernel.home);
+}
+
+static void run_dispatch(const sim_op_t *op)
+{
+   const unsigned n = (unsigned)(op->threads.width * op->threads.height * op->threads.depth);
+   mtlsim_words_t words[MAX_BUFFERS];
+   uint32_t groups[3] = { (uint32_t)op->groups.width, (uint32_t)op->groups.height, (uint32_t)op->groups.depth };
+   unsigned i;
+   if (op->ibuf)
+      memcpy(groups, op->ibuf->bytes + op->ioff, 12);
+   if (!kernel.stacks)
+      kernel.stacks = (unsigned char *)malloc((size_t)THREAD_STACK * MAX_THREADS);
+   kernel.f = op->dispatch->kernel->f;
+   kernel.threads = op->threads;
+   gather(kernel.f, &op->dispatch->st, kernel.res, words);
+   running = "a kernel";
+   for (i = 0; i < n; i++)
+   {
+      void **top = (void **)(void *)(kernel.stacks + (size_t)THREAD_STACK * (i + 1) - 64);
+      *--top = NULL;                       /* (the stack as after a call) */
+      *--top = (void *)(uintptr_t)kernel_thread;
+      top -= 6;
+      memset(top, 0, 6 * sizeof(*top));
+      kernel.at[i] = top;
+   }
+   for (kernel.group[2] = 0; kernel.group[2] < groups[2]; kernel.group[2]++)
+      for (kernel.group[1] = 0; kernel.group[1] < groups[1]; kernel.group[1]++)
+         for (kernel.group[0] = 0; kernel.group[0] < groups[0]; kernel.group[0]++)
+         {
+            unsigned left = n;
+            memset(kernel.done, 0, n);
+            while (left)
+            {
+               const unsigned had = left;
+               kernel.arrived = 0;
+               for (i = 0; i < n; i++)
+                  if (!kernel.done[i])
+                  {
+                     kernel.thread = i;
+                     mtlsim_switch(&kernel.home, kernel.at[i]);
+                     left -= kernel.done[i];
+                  }
+               if (kernel.arrived && kernel.arrived != had)
+                  mtlsim_error("some threads of a group ended while others were at a barrier");
+            }
+         }
 }
 
 static void cmd_run(sim_cmd_t *c)
@@ -2418,10 +2917,25 @@ static void cmd_run(sim_cmd_t *c)
          case OP_DRAW:
             run_draw(op);
             break;
+         case OP_BUF_BUF:
+            memmove(op->dbuf->bytes + op->doff, op->sbuf->bytes + op->soff, op->count);
+            break;
+         case OP_FILL:
+            memset(op->dbuf->bytes + op->doff, (int)op->value, op->count);
+            break;
+         case OP_DISPATCH:
+            /* What runs side by side runs here the last first: a barrier
+             * that is missing between two shows. */
+            for (k = i; op->dispatch->concurrent && c->ops[k + 1].kind == OP_DISPATCH; k++)
+               ;
+            for (y = k; y + 1 > i; y--)
+               run_dispatch(&c->ops[y]);
+            i = k;
+            break;
          case OP_BUF_TEX:
             for (y = 0; y < op->extent.height; y++)
-               memcpy(texel_at(op->dtex, op->dlevel, (unsigned)op->at.x, (unsigned)(op->at.y + y), 0),
-                     op->sbuf->bytes + op->soff + op->pitch * y, op->extent.width * bytes);
+               memcpy(texel_at(op->dtex, op->dlevel, (unsigned)op->at.x, (unsigned)(op->at.y + y), 0)
+                     + layer_size(op->dtex, op->dlevel) * op->dslice, op->sbuf->bytes + op->soff + op->pitch * y, op->extent.width * bytes);
             break;
          case OP_TEX_TEX:
             for (y = 0; y < op->extent.height; y++)
@@ -2444,7 +2958,7 @@ static void cmd_run(sim_cmd_t *c)
 }
 
 /* the GPU gets to all but the newest `lag` */
-void mtlsim_advance(id queue, unsigned lag)
+static void advance(id queue, unsigned lag)
 {
    sim_queue_t *q = (sim_queue_t *)queue;
    unsigned i, n;
@@ -2460,6 +2974,13 @@ void mtlsim_advance(id queue, unsigned lag)
    q->num_pending = lag;
 }
 
+void mtlsim_advance(id queue, unsigned lag)
+{
+   pthread_mutex_lock(&gpu);
+   advance(queue, lag);
+   pthread_mutex_unlock(&gpu);
+}
+
 static void cmd_commit(id o, SEL s)
 {
    sim_cmd_t *c = (sim_cmd_t *)o;
@@ -2472,10 +2993,12 @@ static void cmd_commit(id o, SEL s)
    }
    if (c->encoding)
       mtlsim_error("a command buffer committed with an encoder open");
+   pthread_mutex_lock(&gpu);
    c->status = 2;
    if (q->num_pending == q->cap_pending)
       q->pending = (sim_cmd_t **)realloc(q->pending, sizeof(q->pending[0]) * (q->cap_pending = q->cap_pending * 2 + 16));
    q->pending[q->num_pending++] = (sim_cmd_t *)keep(c);
+   pthread_mutex_unlock(&gpu);
 }
 static nsuint cmd_status(id o, SEL s) { (void)s; return (nsuint)((sim_cmd_t *)o)->status; }
 static void cmd_wait(id o, SEL s)
@@ -2484,25 +3007,31 @@ static void cmd_wait(id o, SEL s)
    sim_queue_t *q = c->queue;
    unsigned i;
    (void)s;
-   mtlsim_waits++;
+   __sync_fetch_and_add(&mtlsim_waits, 1);
    if (!c->status)
    {
       mtlsim_error("waiting for a command buffer that was not committed");
       return;
    }
+   pthread_mutex_lock(&gpu);
    for (i = 0; i < q->num_pending; i++)
       if (q->pending[i] == c)
       {
-         mtlsim_advance(&q->o, q->num_pending - i - 1);
-         return;
+         advance(&q->o, q->num_pending - i - 1);
+         break;
       }
+   pthread_mutex_unlock(&gpu);
 }
+
+static id cmd_error(id o, SEL s) { (void)o; (void)s; return NULL; }
 
 /* --- the device --------------------------------------------------------- */
 
 static BOOL device_family(id dev, SEL s, long family) { (void)dev; (void)s; return family == 2001 || family == 3001 || (gpu_apple() && family >= 1001 && family <= 1007); }
 static BOOL device_samples(id dev, SEL s, nsuint n) { (void)dev; (void)s; return n == 1 || n == 2 || n == 4; }
 static nsuint device_most(id dev, SEL s) { (void)dev; (void)s; return 2048ul << 20; }
+static BOOL device_yes(id dev, SEL s) { (void)dev; (void)s; return 1; }
+static nsuint device_longest(id dev, SEL s) { (void)dev; (void)s; return 1024ul << 20; }
 static nsuint device_used(id dev, SEL s) { (void)dev; (void)s; return 64ul << 20; }
 
 id mtlsim_device(void)
@@ -2561,6 +3090,8 @@ static void sim_setup(void)
 
    c = &classes[K_DEVICE];
    method(c, "newBufferWithLength:options:", device_new_buffer);
+   method(c, "newBufferWithBytesNoCopy:length:options:deallocator:", device_lent_buffer);
+   method(c, "newComputePipelineStateWithFunction:error:", device_new_kernel);
    method(c, "newTextureWithDescriptor:", device_new_texture);
    method(c, "newLibraryWithData:error:", device_new_library);
    method(c, "newRenderPipelineStateWithDescriptor:error:", device_new_pso);
@@ -2571,6 +3102,9 @@ static void sim_setup(void)
    if (!gpu_old())
    {
       method(c, "supportsFamily:", device_family);
+      method(c, "maxBufferLength", device_longest);
+      if (gpu_apple())
+         method(c, "hasUnifiedMemory", device_yes);
       method(c, "recommendedMaxWorkingSetSize", device_most);
       method(c, "currentAllocatedSize", device_used);
    }
@@ -2581,6 +3115,8 @@ static void sim_setup(void)
    method(c, "width", texture_width);
    method(c, "height", texture_height);
    method(c, "pixelFormat", texture_format);
+   method(c, "newTextureViewWithPixelFormat:textureType:levels:slices:", texture_view);
+   method(&classes[K_KERNEL], "maxTotalThreadsPerThreadgroup", kernel_most);
 
    c = &classes[K_TEXDESC];
    method(c, "setTextureType:", texdesc_type);
@@ -2591,6 +3127,7 @@ static void sim_setup(void)
    method(c, "setUsage:", texdesc_usage);
    method(c, "setMipmapLevelCount:", texdesc_levels);
    method(c, "setSampleCount:", texdesc_samples);
+   method(c, "setArrayLength:", texdesc_layers);
    c = &classes[K_PSODESC];
    method(c, "setVertexFunction:", psodesc_vs);
    method(c, "setFragmentFunction:", psodesc_fs);
@@ -2636,6 +3173,7 @@ static void sim_setup(void)
    method(c, "setTexture:", att_texture);
    method(c, "setResolveTexture:", att_resolve);
    method(c, "setLevel:", att_level);
+   method(c, "setSlice:", att_slice);
    method(c, "setLoadAction:", att_load);
    method(c, "setStoreAction:", att_store);
    method(c, "setClearColor:", att_clear);
@@ -2644,11 +3182,17 @@ static void sim_setup(void)
    method(&classes[K_QUEUE], "commandBuffer", queue_command_buffer);
    c = &classes[K_CMD];
    method(c, "blitCommandEncoder", cmd_blit);
+   method(c, "error", cmd_error);
+   method(c, "computeCommandEncoder", cmd_compute);
+   if (!gpu_old())
+      method(c, "computeCommandEncoderWithDispatchType:", cmd_compute_type);
    method(c, "renderCommandEncoderWithDescriptor:", cmd_render);
    method(c, "commit", cmd_commit);
    method(c, "status", cmd_status);
    method(c, "waitUntilCompleted", cmd_wait);
    c = &classes[K_BLIT];
+   method(c, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", blit_buf_buf);
+   method(c, "fillBuffer:range:value:", blit_fill);
    method(c, "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:"
          "toTexture:destinationSlice:destinationLevel:destinationOrigin:", blit_buf_tex);
    method(c, "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:"
@@ -2666,6 +3210,8 @@ static void sim_setup(void)
    method(c, "setBlendColorRed:green:blue:alpha:", render_constant);
    method(c, "setVertexBuffer:offset:atIndex:", vertex_buf);
    method(c, "setVertexBufferOffset:atIndex:", vertex_off);
+   method(c, "setVertexBytes:length:atIndex:", vertex_bytes);
+   method(c, "setFragmentBytes:length:atIndex:", fragment_bytes);
    method(c, "setVertexTexture:atIndex:", vertex_tex);
    method(c, "setVertexSamplerState:atIndex:", vertex_samp);
    method(c, "setFragmentBuffer:offset:atIndex:", fragment_buf);
@@ -2676,5 +3222,17 @@ static void sim_setup(void)
    method(c, "drawPrimitives:vertexStart:vertexCount:", render_draw);
    method(c, "setDepthBias:slopeScale:clamp:", render_bias);
    method(c, "setDepthClipMode:", render_clip);
+   method(c, "endEncoding", enc_end);
+   c = &classes[K_COMPUTE];
+   method(c, "setComputePipelineState:", compute_state);
+   method(c, "setBuffer:offset:atIndex:", compute_buf);
+   method(c, "setBufferOffset:atIndex:", compute_off);
+   method(c, "setBytes:length:atIndex:", compute_bytes);
+   method(c, "setTexture:atIndex:", compute_tex);
+   method(c, "setSamplerState:atIndex:", compute_samp);
+   method(c, "dispatchThreadgroups:threadsPerThreadgroup:", compute_dispatch);
+   method(c, "dispatchThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerThreadgroup:", compute_indirect);
+   if (!gpu_old())
+      method(c, "memoryBarrierWithScope:", compute_barrier);
    method(c, "endEncoding", enc_end);
 }
