@@ -63,10 +63,13 @@ RESET = ("reset", {"LRHOST_RESET_AT": "4"})
 # what the undefined behaviour sanitizer says of the renderer fails the run
 TURNED_DOWN = re.compile(r"Metal: .*(refused|not translated|no function|could not be made)|in this renderer's place|"
                          r"gave this renderer no context")
+# (what Metal's validation says as it ends the run)
+VALIDATION = re.compile(r"failed assertion|validat|MTLDebug|\bassert", re.I)
 OURS = re.compile(r"MetalContext|vkr_dispatch|spv_parse|dx_quads")
 AMD = ("amd", {"MTLSIM_GPU": "amd"})
 NO_FETCH = ("no fetch", {"MTLSIM_NO_FETCH": "1"})
 ALL = (OWN, GENERIC, RINGS)
+UNVALIDATED = []  # the runs that Metal's validation ended, and that ended well without it
 
 
 def run(host, core, rom, tmp, name, frames, options, env_extra):
@@ -94,8 +97,17 @@ def run(host, core, rom, tmp, name, frames, options, env_extra):
         print("\n".join("FAIL " + l for l in turned_down))
         return None
     if p.returncode != 0:
-        sys.stdout.write(p.stdout.decode("utf-8", "replace")[-2000:])
-        print("%s: exit code %d" % (name, p.returncode))
+        said = p.stdout.decode("utf-8", "replace")
+        sys.stdout.write(said[-2000:])
+        for line in [l for l in said.splitlines() if VALIDATION.search(l)][:6]:
+            print("FAIL " + line)
+        print("FAIL %s: exit code %d" % (name, p.returncode))
+        if env.get("MTL_DEBUG_LAYER", "0") != "0":
+            # (whether the GPU draws it, and right, is worth knowing too)
+            again = run(host, core, rom, tmp, name + " unvalidated", frames, options, dict(env_extra, MTL_DEBUG_LAYER="0"))
+            if again is not None:
+                UNVALIDATED.append(name)
+            return again
         return None
     for line in p.stdout.decode("utf-8", "replace").splitlines():
         # (a Mac that turns down shaders of its own GPU's kind: to be looked at)
@@ -154,7 +166,8 @@ def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False,
     if a.only and a.only not in name + " " + plugin:
         return 0
     if a.gpu and plain is None and ZCOMPARE[0] in options:
-        return min(compare(a, name, rom, frames, plugin, options, modes, empty, p) for p in (False, True))
+        return (compare(a, name, rom, frames, plugin, options, modes, empty, False)
+                and compare(a, name, rom, frames, plugin, options, modes, empty, True))
     opts = ["parallel-n64-gfxplugin=" + plugin] + list(options)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -165,6 +178,11 @@ def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False,
             vk = run(a.vk, a.vk_core, rom, tmp, "vk", frames, vk_opts, {})
         if vk is not None and a.keep:
             keep(kept(a.keep, name, plugin, vk_opts), vk)
+            if plain is None and ZCOMPARE[0] in options:  # (a Mac may need either)
+                vk_opts = [o for o in opts if o not in ZCOMPARE]
+                either = run(a.vk, a.vk_core, rom, tmp, "vk plain", frames, vk_opts, {})
+                if either:
+                    keep(kept(a.keep, name, plugin, vk_opts), either)
         if vk is None or (not vk and not empty):
             print("FAILED: %s on Vulkan presented nothing" % name)
             return 1
@@ -194,6 +212,10 @@ def compare(a, name, rom, frames, plugin, options=(), modes=(OWN,), empty=False,
                 bad += w > EDGE
             # a run that compared nothing shows nothing, unless Vulkan's has no picture either
             bad += not seen and not empty
+            if UNVALIDATED:
+                del UNVALIDATED[:]
+                bad += 1
+                print("FAIL %s %s %s: Metal's validation ended it; what follows is without" % (name, plugin, label))
             print("%-14s %-8s %-8s %s (%d frames, worst channel %d, %d pixels)" % (name, plugin, label,
                   "DIFFERENT" if bad else "ok" if seen else "no picture on either", seen, top, most), flush=True)
             failures += 1 if bad else 0
