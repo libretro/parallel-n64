@@ -25,6 +25,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../libretro/libretro_private.h"
 #include "../../Graphics/RDP/gDP_funcs_prot.h"
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RDP/RDP_state.h"
+#include "../../Graphics/RDP/rdp_triangle.h"
 #include "../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
 #include "../../Graphics/rdp_coverage.h"
@@ -354,6 +356,7 @@ static RDPCVG_COLD void coverage_texrect(uint32_t _w0, uint32_t _w1, uint32_t _w
 void DLParser_Init()
 {
     int i;
+    RDP_ResetList();
     status.gRDPTime = 0;
     status.gDlistCount = 0;
     status.gUcodeCount = 0;
@@ -1156,7 +1159,7 @@ void DLParser_FillRect(Gfx *gfx)
    if( status.bN64IsDrawingTextureBuffer && frameBufferOptions.bIgnore )
       return;
 
-   if( options.enableHackForGames == HACK_FOR_MARIO_TENNIS )
+   if( options.enableHackForGames == HACK_FOR_MARIO_TENNIS && !__RSP.bLLE )
    {
       uint32_t dwPC = __RSP.PC[__RSP.PCi];       /* This points to the next instruction */
       uint32_t w2   = *(uint32_t *)(rdram_u8 + dwPC);
@@ -1371,43 +1374,183 @@ void DLParser_SetEnvColor(Gfx *gfx)
 }
 
 
+/* a shade of an RDP triangle, from its s15.16 */
+static uint32_t RDP_Shade(double c)
+{
+    return c >= 255.0 * 65536.0 ? 255 : c <= 0.0 ? 0 : (uint32_t)(c / 65536.0);
+}
+
+/* A triangle of an RDP list, @texture: with coefficients for S, T and W. Its
+ * points are on the screen already, and go to the GPU as vertices the RSP
+ * has transformed do. */
+static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
+{
+    const bool persp = gRDP.otherMode.text_persp != 0;
+    const bool cullFront = gRSP.bCullFront, cullBack = gRSP.bCullBack;
+    const uint32_t curTile = gRSP.curTile;
+    const double sx = 2.0 * windowSetting.fMultX / windowSetting.vpWidthW;
+    const double sy = 2.0 * windowSetting.fMultY / windowSetting.vpHeightW;
+    rdp_tri_point points[RDP_TRI_POINTS];
+    unsigned i, n;
+    int list;
+    uint32_t color;
+    bool blendColor;
+
+    if (status.bN64IsDrawingTextureBuffer && frameBufferOptions.bIgnore)
+        return;
+    n = rdp_tri_points(cmd, persp, points, &list);
+    if (n < 3)
+        return;
+    blendColor = RiceRender_BeginBlendColor(&color);
+
+    for (i = 0; i < n; i++)
+    {
+        const rdp_tri_point *p = &points[i];
+        /* texels are divided by it: one without them is not cut to where it
+         * is more than 0 */
+        const float w = persp && texture ? (float)(4294901760.0 / p->w) : 1.0f;
+        const float z = gRDP.otherMode.depth_source ? gRDP.fPrimitiveDepth * 2.0f - 1.0f
+            : p->z < 2147483648.0 ? (float)(p->z / 1073741824.0 - 1.0) : 1.0f;
+
+        SetVertexXYZ(i, (float)(p->x * sx - 1.0), (float)(1.0 - p->y * sy), z);
+        g_vecProjected[i].w     = 1.0f / w;
+        g_vtxTransformed[i].x   = g_vecProjected[i].x * w;
+        g_vtxTransformed[i].y   = g_vecProjected[i].y * w;
+        g_vtxTransformed[i].z   = z * w;
+        g_vtxTransformed[i].w   = w;
+        g_fFogCoord[i]          = 0;
+        g_dwVtxDifColor[i]      = blendColor ? color : COLOR_RGBA(RDP_Shade(p->r), RDP_Shade(p->g), RDP_Shade(p->b), RDP_Shade(p->a));
+        /* in 32nds of a texel, as the RSP's are */
+        g_fVtxTxtCoords[i].x    = !texture ? 0 : (float)(persp ? p->s / p->w * 32768.0 : p->s / 65536.0);
+        g_fVtxTxtCoords[i].y    = !texture ? 0 : (float)(persp ? p->t / p->w * 32768.0 : p->t / 65536.0);
+    }
+
+    status.primitiveType = PRIM_TRI1;
+    if (texture)
+        ForceMainTextureIndex((cmd[0] >> 16) & 7);
+    if (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled)
+    {
+        PrepareTextures();
+        InitVertexTextureConstants();
+    }
+    RiceRender_SetCombinerAndBlender();
+
+    if (list)
+        for (i = 0; i + 2 < n; i += 3)
+            PrepareTriangle(i, i + 1, i + 2);
+    else
+        for (i = 0; i + 2 < n; i++)
+            PrepareTriangle(i, i + 1, i + 2);
+
+    /* (it has no facing) */
+    if (cullFront || cullBack)
+        RiceGL_SetCullMode(false, false);
+    RiceRender_DrawTriangles();
+    if (cullFront || cullBack)
+        RiceGL_SetCullMode(cullFront, cullBack);
+    if (blendColor)
+        RiceRender_EndBlendColor();
+    if (texture)
+        ForceMainTextureIndex(curTile);
+}
+
+static void RDP_ListTri(Gfx *gfx)
+{
+    RDP_ListTriangle(&gfx->words.w0, false);
+}
+
+static void RDP_ListTriTxtr(Gfx *gfx)
+{
+    RDP_ListTriangle(&gfx->words.w0, true);
+}
+
+/* The RDP's own commands, by the low six bits of their first byte */
+static void (* const rdpListMap[64])(Gfx *gfx) =
+{
+    RSP_GBI1_Noop,       RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
+    RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
+    RDP_ListTri,         RDP_ListTri,          RDP_ListTriTxtr,      RDP_ListTriTxtr,
+    RDP_ListTri,         RDP_ListTri,          RDP_ListTriTxtr,      RDP_ListTriTxtr,
+/* 10 */
+    RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
+    RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
+    RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
+    RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
+/* 20 */
+    RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
+    DLParser_TexRect,    DLParser_TexRectFlip, DLParser_RDPLoadSync, DLParser_RDPPipeSync,
+    DLParser_RDPTileSync, DLParser_RDPFullSync, DLParser_SetKeyGB,   DLParser_SetKeyR,
+    DLParser_SetConvert, DLParser_SetScissor,  DLParser_SetPrimDepth, DLParser_RDPSetOtherMode,
+/* 30 */
+    DLParser_LoadTLut,   RSP_RDP_Nothing,      DLParser_SetTileSize, DLParser_LoadBlock,
+    DLParser_LoadTile,   DLParser_SetTile,     DLParser_FillRect,    DLParser_SetFillColor,
+    DLParser_SetFogColor, DLParser_SetBlendColor, DLParser_SetPrimColor, DLParser_SetEnvColor,
+    DLParser_SetCombine, DLParser_SetTImg,     DLParser_SetZImg,     DLParser_SetCImg
+};
+
+/* a command of an RDP list, read where it is */
+static void RDP_ListCommand(uint32_t w0, uint32_t w1)
+{
+    rdpListMap[__RSP.cmd]((Gfx*)__RDP.cmd);
+}
+
 void RDP_DLParser_Process(void)
 {
-    uint32_t *rdram_u32;
-    uint32_t end;
-    uint32_t start;
-    status.gRDPTime = (uint32_t) SDL_GetTicks();
+    static RDPCommand commands[64];
+    uint32_t segment[16];
+    const uint32_t geometryMode = gSP.geometryMode, LODFrac = gRDP.LODFrac;
 
-    status.gDlistCount++;
-
-    /* the DP's address registers are 24-bit, and RDRAM is 8 MB at most */
-    start = *(gfx_info.DPC_CURRENT_REG) & 0x007FFFF8;
-    end = *(gfx_info.DPC_END_REG) & 0x007FFFF8;
-    rdram_u32 = (uint32_t*)gfx_info.RDRAM;
-
-    __RSP.PCi                  = 0;
-    __RSP.PC[__RSP.PCi]        = start;
-    __RSP.countdown[__RSP.PCi] = MAX_DL_COUNT;
-
-    /* Check if we need to purge (every 5 milliseconds) */
-    if (status.gRDPTime - status.lastPurgeTimeTime > 5)
+    if (!rice_render.started)
     {
-        TextureManager_PurgeOldTextures();
-        status.lastPurgeTimeTime = status.gRDPTime;
+        TriggerDPInterrupt();
+        return;
     }
-    
-    /* Lock the graphics context here. */
+
+    if (!commands[0])
+    {
+        unsigned i;
+        for (i = 0; i < 64; i++)
+            commands[i] = RDP_ListCommand;
+    }
+
+    /* as many lists as a frame is of count as one */
+    if (!__RDP.frame_drawn)
+    {
+        status.gDlistCount++;
+        status.gRDPTime = (uint32_t) SDL_GetTicks();
+        /* Check if we need to purge (every 5 milliseconds) */
+        if (status.gRDPTime - status.lastPurgeTimeTime > 5)
+        {
+            TextureManager_PurgeOldTextures();
+            status.lastPurgeTimeTime = status.gRDPTime;
+        }
+    }
+    status.bScreenIsDrawn = true;
 
     SetVIScales();
-
     RiceRender_RenderReset();
     RiceRender_SetViewport(0, 0, windowSetting.uViWidth, windowSetting.uViHeight, 0x3FF);
 
-    while( __RSP.PC[__RSP.PCi] < end )
+    /* what the RSP has set is not for these: they have the RDRAM's own
+     * addresses, and the other modes alone say whether one is tested */
+    memcpy(segment, gSP.segment, sizeof(segment));
+    memset(gSP.segment, 0, sizeof(segment));
+    if (geometryMode != G_ZBUFFER)
     {
-        Gfx *pgfx = (Gfx*)&rdram_u32[(__RSP.PC[__RSP.PCi] >> 2)];
-        __RSP.PC[__RSP.PCi] += 8;
-        currentUcodeMap[pgfx->words.w0 >>24](pgfx);
+        gSP.geometryMode = G_ZBUFFER;
+        RSP_GFX_InitGeometryMode();
+    }
+    /* there are no levels to be between: it is 1 */
+    gRDP.LODFrac = 255;
+
+    RDP_ProcessList(commands);
+
+    gRDP.LODFrac = LODFrac;
+    memcpy(gSP.segment, segment, sizeof(segment));
+    if (geometryMode != G_ZBUFFER)
+    {
+        gSP.geometryMode = geometryMode;
+        RSP_GFX_InitGeometryMode();
     }
 }
 

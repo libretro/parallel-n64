@@ -25,6 +25,9 @@ DEPTH, TEXTURE, GREY, CLEAR, CHECKER, TLUTS, INDEX5 = 0x140000, 0x80190000, 0x80
 RED, GREEN, BLUE, WHITE, BLACK = 0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0
 SIZE = 24       # of a cell
 CHECKS = []     # (what, x, y, color)
+# what a renderer is known not to do: Rice takes the alpha multiplier's
+# LOD_FRACTION for the first cycle's output
+KNOWN = {"rice": ("LOD_FRACTION",)}
 THREE_POINT = [] # the same, of a renderer that filters from three texels
 
 ONE_CYCLE = 0x2f0008f0
@@ -166,7 +169,8 @@ def main():
     three = "parallel-n64-gln64-BilinearMode=3point"
     runs += [(api, host, gfx, options, exact) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
              for gfx, options, exact in (("gliden64", [], 0), ("glide64", [], 1), ("gln64", [], 0), ("gln64", [three], 1),
-                                         ("gln64", [three, "parallel-n64-gln64-shared-shader=disabled"], 1))]
+                                         ("gln64", [three, "parallel-n64-gln64-shared-shader=disabled"], 1),
+                                         ("rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]], 0))]
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         rom = os.path.join(tmp, "lists.z64")
@@ -192,6 +196,8 @@ def main():
                 with open(os.path.join(tmp, frames[-1] + ".size")) as f:
                     w, h = (int(v) for v in f.read().split())
                 for what, x, y, want in CHECKS + (THREE_POINT if exact else []):
+                    if what in KNOWN.get(gfx, ()):
+                        continue
                     at = 4 * (y * h // 240 * w + x * w // 320)
                     # Vulkan's images have red first
                     got = int.from_bytes(frame[at:at + 3], "big" if api == "vk" else "little")

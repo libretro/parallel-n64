@@ -125,7 +125,6 @@ static void fill_rect(void)
    windowSetting.uViHeight = 240;
    windowSetting.fMultX = 2.0f;
    windowSetting.fMultY = 1.5f;
-   gRDP.fillColor = 0x11223344;
    gRDP.primitiveColor = 0x55667788;
    gRDP.originalFillColor = 0xABCD;
    g_pRenderTextureInfo = &gRenderTextureInfos[0];
@@ -137,7 +136,18 @@ static void fill_rect(void)
    reset();
    ricegDPFillRect(3, 4, 30, 40);
    CHECK(fills == 1 && filled[0] == 3 && filled[1] == 4 && filled[2] == 31 && filled[3] == 41);
-   CHECK(fillColour == 0x11223344 && clears == 0 && coverages == 0 && actives == 0);
+   CHECK(fillColour == Convert555ToRGBA(0xABCD) && clears == 0 && coverages == 0 && actives == 0);
+   /* a 32-bit image: the color as it is */
+   {
+      const uint32_t size = g_CI.dwSize;
+      g_CI.dwSize = G_IM_SIZ_32b;
+      gRDP.originalFillColor = 0x123456FF;
+      reset();
+      ricegDPFillRect(3, 4, 30, 40);
+      CHECK(fills == 1 && fillColour == 0xFF123456);
+      g_CI.dwSize = size;
+      gRDP.originalFillColor = 0xABCD;
+   }
    CHECK(status.leftRendered == -1);        /* bounds kept only with render textures or back buffers */
    fill_mode(G_CYC_COPY);
    reset();
@@ -259,7 +269,7 @@ static void fill_rect(void)
    gRDP.originalFillColor = 0x5A;
    reset();
    ricegDPFillRect(2, 1, 5, 3);              /* fill: to 6, 4 */
-   CHECK(actives == 1 && fills == 1 && fillColour == 0x11223344);
+   CHECK(actives == 1 && fills == 1 && fillColour == Convert555ToRGBA(0x5A));
    CHECK(status.leftRendered == 2 && status.topRendered == 1 && status.rightRendered == 6 && status.bottomRendered == 4);
    CHECK(g_pRenderTextureInfo->maxUsedHeight == 100);   /* the highest row used: not less */
    CHECK(status.bFrameBufferIsDrawn && status.bFrameBufferDrawnByTriangles);

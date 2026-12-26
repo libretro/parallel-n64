@@ -27,6 +27,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "m64p_types.h"
 #include "m64p_plugin.h"
 
+#include "../../Graphics/RDP/RDP_state.h"
+
 #include "Config.h"
 #include "Debugger.h"
 #include "FrameBuffer.h"
@@ -337,6 +339,13 @@ void riceUpdateScreen(void)
     }
 
     TXTRBUF_DETAIL_DUMP(TRACE1("VI ORIG is updated to %08X", *gfx_info.VI_ORIGIN_REG));
+
+    /* a frame that came as RDP lists, from the RSP or the CPU */
+    if( RDP_FrameDue() )
+    {
+        RiceGC_UpdateFrame();
+        return;
+    }
 
     if( currentRomOptions.screenUpdateSetting == SCREEN_UPDATE_AT_VI_UPDATE )
     {

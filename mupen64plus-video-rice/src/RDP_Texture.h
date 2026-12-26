@@ -963,14 +963,24 @@ void DLParser_TexRect(Gfx *gfx)
 
    /* This command used 128bits, and not 64 bits. This means that we have to look one */
    /* Command ahead in the buffer, and update the PC. */
+   /* (one of an RDP list has all of it) */
    dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
-   dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
-   dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
-   dwHalf1 = *(uint32_t *)(rdram_u8 + dwPC);
-   dwHalf2 = *(uint32_t *)(rdram_u8 + dwPC+8);
+   if (__RSP.bLLE)
+   {
+      dwCmd2 = __RDP.w2;
+      dwCmd3 = __RDP.w3;
+      dwHalf1 = dwHalf2 = 0;
+   }
+   else
+   {
+      dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
+      dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
+      dwHalf1 = *(uint32_t *)(rdram_u8 + dwPC);
+      dwHalf2 = *(uint32_t *)(rdram_u8 + dwPC+8);
+   }
 
    /* a switch: two compares and branches, where || compiled to a sete */
-   switch (options.enableHackForGames)
+   if (!__RSP.bLLE) switch (options.enableHackForGames)
    {
    case HACK_FOR_ALL_STAR_BASEBALL:
    case HACK_FOR_MLB:
@@ -1146,12 +1156,20 @@ void DLParser_TexRectFlip(Gfx *gfx)
 
     /* This command used 128bits, and not 64 bits. This means that we have to look one */
     /* Command ahead in the buffer, and update the PC. */
-    dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
-    dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
-    dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
+    if (__RSP.bLLE)
+    {
+        dwCmd2 = __RDP.w2;
+        dwCmd3 = __RDP.w3;
+    }
+    else
+    {
+        dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
+        dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
+        dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
 
-    /* Increment PC so that it points to the right place */
-    __RSP.PC[__RSP.PCi] += 16;
+        /* Increment PC so that it points to the right place */
+        __RSP.PC[__RSP.PCi] += 16;
+    }
 
     lr_x = (((gfx->words.w0)>>12)&0x0FFF)/4;
     lr_y = (((gfx->words.w0)    )&0x0FFF)/4;

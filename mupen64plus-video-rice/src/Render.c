@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <stdint.h>
 
+#include "../../Graphics/RSP/RSP_state.h"
 #include "osal_opengl.h"
 #include "Config.h"
 #include "Debugger.h"
@@ -211,11 +212,60 @@ void RiceRender_SetMux(uint32_t dwMux0, uint32_t dwMux1)
     }
 }
 
+/* A primitive of an RDP list in the blend color alone, which the combiner has
+ * no input for: @color set to it, to be drawn as a shade by a combiner of the
+ * shade, till RiceRender_EndBlendColor(). Not one that blends, or whose
+ * alpha is looked at. */
+static uint32_t blendColorMux[2];
+
+bool RiceRender_BeginBlendColor(uint32_t *color)
+{
+    const uint32_t blender = gRDP.otherMode.blender;
+    uint32_t p;
+
+    if (gRDP.otherMode.cycle_type == G_CYC_1CYCLE)
+        p = blender >> 14 & 3;
+    else if (gRDP.otherMode.cycle_type == G_CYC_2CYCLE)
+        p = blender >> 12 & 3;
+    else
+        return false;
+    if (p != 2 || gRDP.otherMode.force_bl || gRDP.otherMode.alpha_compare || gRDP.otherMode.cvg_x_alpha)
+        return false;
+
+    /* (0 - 0) * 0 + SHADE, the color and the alpha of both cycles */
+    blendColorMux[0] = rice_combiner.mux.m_dwMux0;
+    blendColorMux[1] = rice_combiner.mux.m_dwMux1;
+    RiceCombiner_Update(0x00fffe00 | 15 << 5 | 31, 0xff000000 | 7 << 21 | 7 << 18 | 4 << 15 | 7 << 12 | 4 << 9 | 4 << 6 | 7 << 3 | 4);
+    *color = gRDP.blendColor >> 8 | 0xff000000;
+    return true;
+}
+
+void RiceRender_EndBlendColor(void)
+{
+    RiceCombiner_Update(blendColorMux[0], blendColorMux[1]);
+}
+
+/* a rectangle's depth in an RDP list, -1 to 1 as a triangle's: none of its own is the nearest */
+static float RiceRender_ListRectDepth(void)
+{
+    return gRDP.otherMode.depth_source ? gRDP.fPrimitiveDepth * 2.0f - 1.0f : -1.0f;
+}
+
+/* What moves the coordinates of an RDP list's rectangle by, in texels: a
+ * filtered pixel is of the texels from where its first corner is on, while
+ * the GPU's are of the texels about its middle. @step: a pixel's, on the
+ * screen's @scale pixels to one of the N64's. */
+static float RiceRender_ListFilterOffset(float step, float scale)
+{
+    return __RSP.bLLE && rice_render.filter == FILTER_LINEAR ? 0.5f - 0.5f * step / scale : 0.0f;
+}
+
 bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
 {
     float depth;
+    bool blendColor = false;
 
-    if (g_CI.dwSize != G_IM_SIZ_16b && frameBufferOptions.bIgnore)
+    if (g_CI.dwSize < G_IM_SIZ_16b && frameBufferOptions.bIgnore)
         return true;
 
     if (status.bHandleN64RenderTexture && !status.bDirectWriteIntoRDRAM)
@@ -240,20 +290,26 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
 
     RiceGL_ZBufferEnable(false);
 
+    if (__RSP.bLLE)
+        blendColor = RiceRender_BeginBlendColor(&dwColor);
     RiceRender_SetCombinerAndBlender();
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
         RiceGL_ZBufferEnable(false);
-    else
+    else if (!blendColor)
         dwColor = gRDP.primitiveColor;
 
     depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0);
+    if (__RSP.bLLE)
+        depth = RiceRender_ListRectDepth();
 
     RiceGL_ApplyRDPScissor(false);
     rice_combiner.fog = false;
     RiceGL_DrawFillRect(nX0*windowSetting.fMultX, nY0*windowSetting.fMultY,
           nX1*windowSetting.fMultX, nY1*windowSetting.fMultY, dwColor, depth);
     rice_combiner.fog = gRSP.bFogEnabled;
+    if (blendColor)
+        RiceRender_EndBlendColor();
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
         RiceGL_ZBufferEnable(gRSP.bZBufferEnabled);
@@ -377,7 +433,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     if (status.bHandleN64RenderTexture && !status.bDirectWriteIntoRDRAM)
         status.bFrameBufferIsDrawn = true;
 
-    if (options.bEnableHacks)
+    if (options.bEnableHacks && !__RSP.bLLE)
     {
         /* GoldenEye */
         if (nY1 - nY0 < 2)
@@ -448,8 +504,20 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     if (accurate && !tile0info->mirrort && RiceRender_RemapTextureCoordinate(t0v0, t0v1, tex0->m_dwTileHeight, tile0info->maskt, heightDiv, &uv1[0].v, &uv1[1].v))
         RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, gRSP.curTile);
 
+    if (__RSP.bLLE)
+    {
+        const float s = RiceRender_ListFilterOffset(fScaleS * tile0->fShiftScaleS, windowSetting.fMultX) / widthDiv;
+        const float t = RiceRender_ListFilterOffset(fScaleT * tile0->fShiftScaleT, windowSetting.fMultY) / heightDiv;
+        uv1[0].u += s;
+        uv1[1].u += s;
+        uv1[0].v += t;
+        uv1[1].v += t;
+    }
+
+    /* (its depth is turned about where it is drawn) */
     RiceRender_TexRectCorners(nX0, nY0, nX1, nY1,
           colorFlag ? diffuseColor : gRDP.primitiveColor,
+          __RSP.bLLE ? (1.0f - RiceRender_ListRectDepth()) * 0.5f :
           gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0);
 
     if (rice_combiner.tex1Enabled)
@@ -496,6 +564,16 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         if (accurate && !tile1info->mirrort && RiceRender_RemapTextureCoordinate(v0, v1, tex1->m_dwTileHeight, tile1info->maskt, heightDiv, &uv2[0].v, &uv2[1].v))
             RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, t1);
 
+        if (__RSP.bLLE)
+        {
+            const float s = RiceRender_ListFilterOffset(fScaleS * tile1->fShiftScaleS, windowSetting.fMultX) / widthDiv;
+            const float t = RiceRender_ListFilterOffset(fScaleT * tile1->fShiftScaleT, windowSetting.fMultY) / heightDiv;
+            uv2[0].u += s;
+            uv2[1].u += s;
+            uv2[0].v += t;
+            uv2[1].v += t;
+        }
+
         RiceRender_SetVertexUV2f(&g_texRectTVtx[0], uv1[0].u, uv1[0].v, uv2[0].u, uv2[0].v);
         RiceRender_SetVertexUV2f(&g_texRectTVtx[1], uv1[1].u, uv1[0].v, uv2[1].u, uv2[0].v);
         RiceRender_SetVertexUV2f(&g_texRectTVtx[2], uv1[1].u, uv1[1].v, uv2[1].u, uv2[1].v);
@@ -510,7 +588,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     }
 
     rice_combiner.fog = false;
-    if (options.forceTextureFilter == FORCE_DEFAULT_FILTER &&
+    if (options.forceTextureFilter == FORCE_DEFAULT_FILTER && !__RSP.bLLE &&
           ((rice_gl_tex.tileUFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP && rice_gl_tex.tileVFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP)
            || (fScaleS >= 1 && fScaleT >= 1)))
     {
@@ -570,7 +648,19 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
 
     RiceRender_SetCombinerAndBlender();
 
+    if (__RSP.bLLE && nX1 > nX0 && nY1 > nY0)
+    {
+        /* S goes down the screen, T across */
+        const float s = RiceRender_ListFilterOffset((fS1 - fS0) / (nY1 - nY0), windowSetting.fMultY) / widthDiv;
+        const float t = RiceRender_ListFilterOffset((fT1 - fT0) / (nX1 - nX0), windowSetting.fMultX) / heightDiv;
+        t0u0 += s;
+        t0u1 += s;
+        t0v0 += t;
+        t0v1 += t;
+    }
+
     RiceRender_TexRectCorners(nX0, nY0, nX1, nY1, gRDP.primitiveColor,
+          __RSP.bLLE ? (1.0f - RiceRender_ListRectDepth()) * 0.5f :
           gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0);
 
     /* as TexRect's, with the texture coordinates of corners 1 and 3

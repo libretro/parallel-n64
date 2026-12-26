@@ -125,7 +125,6 @@ void RiceRender_InitOtherModes(void)
 
 void RiceRender_SetCombinerAndBlender(void)
 {
-    RiceGLTex_ApplyFilter(rice_render.filter);
     RiceRender_InitOtherModes();
 
     if( g_curRomInfo.bDisableBlender )
@@ -136,6 +135,8 @@ void RiceRender_SetCombinerAndBlender(void)
         Blender_InitBlenderMode(rice_render.blender);
 
     RiceCombiner_InitMode(rice_render.alpha);
+    /* to the textures that has bound */
+    RiceGLTex_ApplyFilter(rice_render.filter);
 }
 
 void RiceRender_SetTextureFilter(uint32_t dwFilter)

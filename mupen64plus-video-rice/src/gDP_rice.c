@@ -238,6 +238,11 @@ void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
    {
       ++lrx;
       ++lry;
+      /* a pixel of 32 bits is the fill color as it is, two of 16 are in it */
+      if (g_CI.dwSize == G_IM_SIZ_32b)
+         gRDP.fillColor = 0xff000000 | gRDP.originalFillColor >> 8;
+      else
+         gRDP.fillColor = Convert555ToRGBA((uint16_t)gRDP.originalFillColor);
    }
    /* one cycle or two: only such a rectangle can draw coverage */
    else if (RDPCVG_MAY_DRAW_COVERAGE(gRDP.otherMode._u32[0]))
