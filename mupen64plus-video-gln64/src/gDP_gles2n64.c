@@ -882,6 +882,7 @@ void gln64gDPSetKeyR( uint32_t cR, uint32_t sR, uint32_t wR )
    gDP.key.scale.r = sR * 0.0039215689f;;
    gDP.key.width.r = wR * 0.0039215689f;;
 
+   ShaderCombiner_UpdateKeyColor();
 }
 
 void gln64gDPSetKeyGB(uint32_t cG, uint32_t sG, uint32_t wG, uint32_t cB, uint32_t sB, uint32_t wB )

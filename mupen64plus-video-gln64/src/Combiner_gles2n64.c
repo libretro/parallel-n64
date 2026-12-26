@@ -185,21 +185,8 @@ static void mux_init(DecodedMux *mux, uint64_t dmux, int flags)
 
    //simplifying mux:
    i = (flags & SC_LODONE) ? ONE : ZERO;
-   if (mux_replace(mux, G_CYC_1CYCLE, LOD_FRACTION, i) || mux_replace(mux, G_CYC_2CYCLE, LOD_FRACTION, i))
-      LOG(LOG_VERBOSE, "SC Replacing LOD_FRACTION with a constant\n");
-#if 1
-   if (mux_replace(mux, G_CYC_1CYCLE, K4, ZERO) || mux_replace(mux, G_CYC_2CYCLE, K4, ZERO))
-      LOG(LOG_VERBOSE, "SC Replacing K4 with ZERO\n");
-
-   if (mux_replace(mux, G_CYC_1CYCLE, K5, ZERO) || mux_replace(mux, G_CYC_2CYCLE, K5, ZERO))
-      LOG(LOG_VERBOSE, "SC Replacing K5 with ZERO\n");
-#endif
-
-   if (mux_replace(mux, G_CYC_1CYCLE, CENTER, ZERO) || mux_replace(mux, G_CYC_2CYCLE, CENTER, ZERO))
-      LOG(LOG_VERBOSE, "SC Replacing CENTER with ZERO\n");
-
-   if (mux_replace(mux, G_CYC_1CYCLE, SCALE, ZERO) || mux_replace(mux, G_CYC_2CYCLE, SCALE, ZERO))
-      LOG(LOG_VERBOSE, "SC Replacing SCALE with ZERO\n");
+   mux_replace(mux, G_CYC_1CYCLE, LOD_FRACTION, i);
+   mux_replace(mux, G_CYC_2CYCLE, LOD_FRACTION, i);
 
    //Combiner has initial value of zero in cycle 0
    if (mux_replace(mux, G_CYC_1CYCLE, COMBINED, ZERO))

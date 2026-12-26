@@ -24,7 +24,9 @@ enum
    GLN64_VK_SHIFT_SCALE = 28,  /* uCacheShiftScale[0], [1] */
    GLN64_VK_CACHE_SCALE = 32,  /* uCacheScale[0], [1] */
    GLN64_VK_CACHE_OFF   = 36,  /* uCacheOffset[0], [1] */
-   GLN64_VK_FLOATS      = 40
+   GLN64_VK_KEY_CENTER  = 40,  /* uKeyCenter */
+   GLN64_VK_KEY_SCALE   = 44,  /* uKeyScale */
+   GLN64_VK_FLOATS      = 48
 };
 
 /* ops[4 * stage + i]: A, B, C, D of the stages (cycle 0's colour, its

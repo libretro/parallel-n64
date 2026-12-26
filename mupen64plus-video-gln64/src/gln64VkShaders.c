@@ -256,7 +256,8 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, int three_p
        * one: what a colour reads of it is .rgb, an alpha .a. The noise
        * is GL's unit 2, where nothing is bound: (0, 0, 0, 1). */
       v[COMBINED] = zero; v[TEXEL0] = t0; v[TEXEL1] = t1; v[PRIMITIVE] = prim;
-      v[SHADE] = shade; v[ENVIRONMENT] = env; v[CENTER] = zero; v[SCALE] = zero;
+      v[SHADE] = shade; v[ENVIRONMENT] = env;
+      v[CENTER] = vec4_of(m, ubo, GLN64_VK_KEY_CENTER); v[SCALE] = vec4_of(m, ubo, GLN64_VK_KEY_SCALE);
       v[COMBINED_ALPHA] = zero;
       v[TEXEL0_ALPHA] = spv_spread(m, spv_x(m, t0, 3), 4);
       v[TEXEL1_ALPHA] = spv_spread(m, spv_x(m, t1, 3), 4);

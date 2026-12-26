@@ -53,6 +53,8 @@ const char *_frag_header = "                                \n"
 "uniform lowp float uPrimLODFrac;                           \n"\
 "uniform lowp float uK4;                                    \n"\
 "uniform lowp float uK5;                                    \n"\
+"uniform lowp vec4 uKeyCenter;                              \n"\
+"uniform lowp vec4 uKeyScale;                               \n"\
 "                                                           \n"\
 "varying lowp float vFactor;                                \n"\
 "varying lowp vec4 vShadeColor;                             \n"\
@@ -104,6 +106,8 @@ static const char *_uber_inputs =
 "if (s == 3) return uPrimColor;                             \n"
 "if (s == 4) return vShadeColor;                            \n"
 "if (s == 5) return uEnvColor;                              \n"
+"if (s == 6) return uKeyCenter;                             \n"
+"if (s == 7) return uKeyScale;                              \n"
 "if (s == 8) return vec4(c.a);                              \n"
 "if (s == 9) return vec4(t0.a);                             \n"
 "if (s == 10) return vec4(t1.a);                            \n"
@@ -226,8 +230,8 @@ static const char * _color_param_str(int param)
       case PRIMITIVE:         return "uPrimColor.rgb";
       case SHADE:             return "vShadeColor.rgb";
       case ENVIRONMENT:       return "uEnvColor.rgb";
-      case CENTER:            return "vec3(0.0)";
-      case SCALE:             return "vec3(0.0)";
+      case CENTER:            return "uKeyCenter.rgb";
+      case SCALE:             return "uKeyScale.rgb";
       case COMBINED_ALPHA:    return "vec3(lFragColor.a)";
       case TEXEL0_ALPHA:      return "vec3(lTex0.a)";
       case TEXEL1_ALPHA:      return "vec3(lTex1.a)";
@@ -337,6 +341,8 @@ static void place_uniforms(ShaderProgram *p)
    p->uniforms.uPrimLODFrac.loc     = GLN64_VK_PRIM_LOD;
    p->uniforms.uK4.loc              = GLN64_VK_K4;
    p->uniforms.uK5.loc              = GLN64_VK_K5;
+   p->uniforms.uKeyCenter.loc       = GLN64_VK_KEY_CENTER;
+   p->uniforms.uKeyScale.loc        = GLN64_VK_KEY_SCALE;
    p->uniforms.uFogColor.loc        = GLN64_VK_FOG_COLOR;
    p->uniforms.uEnableFog.loc       = GLN64_VK_FOG_ON;
    p->uniforms.uRenderState.loc     = GLN64_VK_RENDER;
@@ -407,6 +413,8 @@ static void locate_uniforms(ShaderProgram *p)
    LocateUniform(uPrimLODFrac);
    LocateUniform(uK4);
    LocateUniform(uK5);
+   LocateUniform(uKeyCenter);
+   LocateUniform(uKeyScale);
    LocateUniform(uFogColor);
    LocateUniform(uEnableFog);
    LocateUniform(uRenderState);
@@ -451,8 +459,8 @@ static void force_uniforms(void)
    SC_ForceUniform4fv(uEnvColor, &gDP.envColor.r);
    SC_ForceUniform4fv(uPrimColor, &gDP.primColor.r);
    SC_ForceUniform1f(uPrimLODFrac, gDP.primColor.l);
-   SC_ForceUniform1f(uK4, gDP.convert.k4);
-   SC_ForceUniform1f(uK5, gDP.convert.k5);
+   ShaderCombiner_UpdateConvertColor();
+   ShaderCombiner_UpdateKeyColor();
    SC_ForceUniform4fv(uFogColor, fog_color());
    SC_ForceUniform1i(uEnableFog, ((gSP.geometryMode & G_FOG)));
    SC_ForceUniform1f(uRenderState, (float) OGL.renderState);
@@ -731,10 +739,12 @@ void ShaderCombiner_UpdateFogColor(void)
    SC_SetUniform4fv(uFogColor, fog_color());
 }
 
+/* (a YUV texture is made RGB by K0 to K3 as it is loaded, the rest left to
+ * the combiner, as on the RDP) */
 void ShaderCombiner_UpdateConvertColor(void)
 {
-   SC_SetUniform1f(uK4, gDP.convert.k4);
-   SC_SetUniform1f(uK5, gDP.convert.k5);
+   SC_SetUniform1f(uK4, gDP.convert.k4 * 0.0039215689f);
+   SC_SetUniform1f(uK5, gDP.convert.k5 * 0.0039215689f);
 }
 
 void ShaderCombiner_UpdatePrimColor(void)
@@ -745,6 +755,11 @@ void ShaderCombiner_UpdatePrimColor(void)
 
 void ShaderCombiner_UpdateKeyColor(void)
 {
+   float center[4], scale[4];
+   center[0] = gDP.key.center.r; center[1] = gDP.key.center.g; center[2] = gDP.key.center.b; center[3] = 0.0f;
+   scale[0]  = gDP.key.scale.r;  scale[1]  = gDP.key.scale.g;  scale[2]  = gDP.key.scale.b;  scale[3]  = 0.0f;
+   SC_SetUniform4fv(uKeyCenter, center);
+   SC_SetUniform4fv(uKeyScale, scale);
 }
 
 void ShaderCombiner_UpdateLightParameters(void)
