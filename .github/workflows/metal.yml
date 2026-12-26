@@ -101,9 +101,7 @@ jobs:
 
       - name: Build it for Vulkan, and the hosts
         run: |
-          # (both cores at -O1: glN64 leaves a rectangle out of one of these
-          # lists at -Ofast, on either API)
-          make platform=unix -j"$(nproc)" WITH_DYNAREC= CPUOPTS=-O1
+          make platform=unix -j"$(nproc)"
           make platform=unix lrhost_vk
           make platform=unix lrhost_metal CHECK_SANITIZE="-fsanitize=address,undefined"
 

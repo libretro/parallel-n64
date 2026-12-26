@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include "OpenGL.h"
+#include "gln64Scale.h"
 #include "FrameBuffer.h"
 #include "RSP.h"
 #include "RDP.h"
@@ -193,8 +194,8 @@ void FrameBuffer_SaveBuffer( uint32_t address, uint16_t format, uint16_t size, u
    current->m_scaleX = OGL.scaleX;
    current->m_scaleY = OGL.scaleY;
 
-   current->texture->width = current->m_width * OGL.scaleX;
-   current->texture->height = current->m_height * OGL.scaleY;
+   current->texture->width = gln64_pixels(current->m_width, OGL.scaleX);
+   current->texture->height = gln64_pixels(current->m_height, OGL.scaleY);
    current->texture->clampS = 1;
    current->texture->clampT = 1;
    current->texture->address = current->m_startAddress;
@@ -205,8 +206,8 @@ void FrameBuffer_SaveBuffer( uint32_t address, uint16_t format, uint16_t size, u
    current->texture->maskT = 0;
    current->texture->mirrorS = 0;
    current->texture->mirrorT = 0;
-   current->texture->realWidth = pow2( current->m_width * OGL.scaleX );
-   current->texture->realHeight = pow2( current->m_height * OGL.scaleY );
+   current->texture->realWidth = pow2( gln64_pixels(current->m_width, OGL.scaleX) );
+   current->texture->realHeight = pow2( gln64_pixels(current->m_height, OGL.scaleY) );
    current->texture->textureBytes = current->texture->realWidth * current->texture->realHeight * 4;
    cache.cachedBytes += current->texture->textureBytes;
 

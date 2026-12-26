@@ -2816,6 +2816,10 @@ test_gliden64_texture_formats$(EXE_EXT): tools/test_gliden64_texture_formats.c $
 test_gliden64_rdram_to_color$(EXE_EXT): tools/test_gliden64_rdram_to_color.c $(VIDEODIR_GLIDEN64)/src/RdramToColor.c $(VIDEODIR_GLIDEN64)/src/gli_rdram_to_color.h
 	$(CC) -std=c89 -D_DEFAULT_SOURCE $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(LIBRETRO_COMM_DIR)/include tools/test_gliden64_rdram_to_color.c $(VIDEODIR_GLIDEN64)/src/RdramToColor.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# -Ofast as the core itself is built: that is what lost the pixel
+test_gln64_scale$(EXE_EXT): tools/test_gln64_scale.c mupen64plus-video-gln64/src/gln64Scale.h
+	$(CC) -std=c89 -pedantic -Wno-long-long $(CHECK_CFLAGS) -Ofast -I$(LIBRETRO_COMM_DIR)/include $< -o $@ $(CHECK_LDFLAGS)
+
 # -Ofast as the core itself is built: that is what turned the quotient into
 # a product with the reciprocal
 test_gliden64_window_scale$(EXE_EXT): tools/test_gliden64_window_scale.c $(VIDEODIR_GLIDEN64)/src/DisplayWindow.c
@@ -3114,6 +3118,7 @@ CORE_CHECKS += test_sp_dma_row$(EXE_EXT)
 CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
+CORE_CHECKS += test_gln64_scale$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done

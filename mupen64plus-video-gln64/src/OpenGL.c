@@ -16,6 +16,7 @@
 #include "Common.h"
 #include "gles2N64.h"
 #include "OpenGL.h"
+#include "gln64Scale.h"
 #include "N64.h"
 #include "gSP.h"
 #include "gDP.h"
@@ -89,8 +90,8 @@ void OGL_UpdateScale(void)
 {
    if (gln64VI.width == 0 || gln64VI.height == 0)
       return;
-   OGL.scaleX = OGL_GetScreenWidth()  / (float)gln64VI.width;
-   OGL.scaleY = OGL_GetScreenHeight() / (float)gln64VI.height;
+   OGL.scaleX = gln64_scale(OGL_GetScreenWidth(), gln64VI.width);
+   OGL.scaleY = gln64_scale(OGL_GetScreenHeight(), gln64VI.height);
 }
 
 uint32_t OGL_GetScreenWidth(void)
@@ -150,13 +151,13 @@ static void _updateViewport(void)
    const float scaleX = OGL_GetScaleX();
    const float scaleY = OGL_GetScaleY();
    float Xf = gSP.viewport.vscale[0] < 0 ? (gSP.viewport.x + gSP.viewport.vscale[0] * 2.0f) : gSP.viewport.x;
-   const GLint X = (GLint)(Xf * scaleX);
-   const GLint Y = gSP.viewport.vscale[1] < 0 ? (GLint)((gSP.viewport.y + gSP.viewport.vscale[1] * 2.0f) * scaleY) : (GLint)((VI_height - (gSP.viewport.y + gSP.viewport.height)) * scaleY);
+   const GLint X = gln64_pixels(Xf, scaleX);
+   const GLint Y = gSP.viewport.vscale[1] < 0 ? gln64_pixels(gSP.viewport.y + gSP.viewport.vscale[1] * 2.0f, scaleY) : gln64_pixels(VI_height - (gSP.viewport.y + gSP.viewport.height), scaleY);
 
    GLN_Viewport(X,
          Y + OGL_GetHeightOffset(),
-         MAX((GLint)(gSP.viewport.width * scaleX), 0),
-         MAX((GLint)(gSP.viewport.height * scaleY), 0));
+         MAX(gln64_pixels(gSP.viewport.width, scaleX), 0),
+         MAX(gln64_pixels(gSP.viewport.height, scaleY), 0));
 
 	gSP.changed &= ~CHANGED_VIEWPORT;
 }
@@ -197,10 +198,10 @@ static void _updateScissor(struct FrameBuffer *_pBuffer)
 #endif
 
    GLN_Scissor(
-         (GLint)(SX0 * scaleX),
-         (GLint)((screenHeight - gDP.scissor.lry) * scaleY + heightOffset),
-         MAX((GLint)((SX1 - gDP.scissor.ulx) * scaleX), 0),
-         MAX((GLint)((gDP.scissor.lry - gDP.scissor.uly) * scaleY), 0)
+         gln64_pixels(SX0, scaleX),
+         gln64_pixels(screenHeight - gDP.scissor.lry, scaleY) + (GLint)heightOffset,
+         MAX(gln64_pixels(SX1 - gDP.scissor.ulx, scaleX), 0),
+         MAX(gln64_pixels(gDP.scissor.lry - gDP.scissor.uly, scaleY), 0)
          );
 	gDP.changed &= ~CHANGED_SCISSOR;
 }
@@ -568,7 +569,8 @@ void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list)
       GLN_Viewport( 0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    }
 	else
-		GLN_Viewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
+		GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->m_width, pCurrentBuffer->m_scaleX),
+				gln64_pixels(pCurrentBuffer->m_height, pCurrentBuffer->m_scaleY));
 
 	scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width : gln64VI.rwidth;
 	scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
@@ -749,7 +751,8 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
    if (pCurrentBuffer == NULL)
       GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    else
-      GLN_Viewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
+      GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->m_width, pCurrentBuffer->m_scaleX),
+				gln64_pixels(pCurrentBuffer->m_height, pCurrentBuffer->m_scaleY));
 
    GLN_Disable(CULL_FACE);
 
@@ -975,7 +978,8 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
    if (pCurrentBuffer == NULL)
       GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    else
-      GLN_Viewport(0, 0, pCurrentBuffer->m_width * pCurrentBuffer->m_scaleX, pCurrentBuffer->m_height * pCurrentBuffer->m_scaleY);
+      GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->m_width, pCurrentBuffer->m_scaleX),
+				gln64_pixels(pCurrentBuffer->m_height, pCurrentBuffer->m_scaleY));
 
    GLN_Disable(CULL_FACE);
 
