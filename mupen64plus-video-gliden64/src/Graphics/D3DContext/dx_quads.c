@@ -160,8 +160,9 @@ static spv_c motion_in_view(spv_module *m, uint32_t push, spv_v at)
 }
 
 /* Whether what the frame before had there was nearer than @z is, by a
- * twentieth (upscaler_writer.frag) */
-static spv_c motion_nearer(spv_module *m, uint32_t push, uint32_t depths, spv_v at, float dx, float dy, spv_v z)
+ * twentieth, or in front of the scene where @front (upscaler_uncovered.h) */
+static spv_c motion_nearer(spv_module *m, uint32_t push, uint32_t depths, spv_v at, float dx, float dy, spv_v z,
+      int front)
 {
    spv_v size  = spv_div(m, spv_vec(m, T_F2, 1.f, 1.f, 0.f, 0.f),
          spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_INV_RESOLUTION, T_F2));
@@ -169,31 +170,34 @@ static spv_c motion_nearer(spv_module *m, uint32_t push, uint32_t depths, spv_v 
             spv_vec(m, T_F2, 0.5f, 0.5f, 0.f, 0.f)), spv_sub(m, size, spv_vec(m, T_F2, 0.5f, 0.5f, 0.f, 0.f)));
    spv_v depth = spv_x(m, spv_fetch(m, spv_load_sampler(m, depths, spv_sampled_image(m, 0, 0)),
             spv_to_int(m, there)), 0);
-   return spv_and(m, spv_cond(spv_gt(m, depth, spv_f(m, 0.f))),
-         spv_cond(spv_gt(m, spv_sub(m, spv_f(m, 1.f), depth),
-               spv_add(m, spv_mul(m, spv_sub(m, spv_f(m, 1.f), z), spv_f(m, 1.05f)), spv_f(m, 0.00002f)))));
+   spv_c nearer = spv_cond(spv_gt(m, spv_sub(m, spv_f(m, 1.f), depth),
+            spv_add(m, spv_mul(m, spv_sub(m, spv_f(m, 1.f), z), spv_f(m, 1.05f)), spv_f(m, 0.00002f))));
+   if (front)
+      return spv_not(m, spv_and(m, spv_not(m, nearer), spv_cond(spv_gt(m, depth, spv_f(m, 0.f)))));
+   return spv_and(m, spv_cond(spv_gt(m, depth, spv_f(m, 0.f))), nearer);
 }
 
 /* @out whole where what the frame before had @was hid this: its history is of
  * that. By the edge of what stands still a pixel is one and the other in
- * turns, as the frames are jittered: there it has to have been well behind. */
+ * turns, as the frames are jittered: there it has to have been well behind,
+ * or between that and what is in front of the scene. */
 static void motion_uncovered(spv_module *m, uint32_t push, uint32_t depths, spv_v was, spv_v z, spv_v front,
       spv_v moved, spv_var out)
 {
    spv_if_t hid, still;
    spv_var  whole = spv_local(m, T_F1);
    if (spv_if(m, &hid, spv_and(m, spv_cond(spv_lt(m, front, spv_f(m, 0.5f))),
-               motion_nearer(m, push, depths, was, 0.f, 0.f, z))))
+               motion_nearer(m, push, depths, was, 0.f, 0.f, z, 0))))
    {
       spv_store(m, whole, spv_f(m, MOTION_NO_HISTORY / 255.f));
       if (spv_if(m, &still, spv_cond(spv_lt(m, spv_max(m, spv_x(m, moved, 0), spv_x(m, moved, 1)), spv_f(m, 0.5f)))))
       {
          spv_if_t beside;
          if (spv_if(m, &beside, spv_not(m, spv_and(m,
-                        spv_and(m, motion_nearer(m, push, depths, was, 1.f, 0.f, z),
-                           motion_nearer(m, push, depths, was, -1.f, 0.f, z)),
-                        spv_and(m, motion_nearer(m, push, depths, was, 0.f, 1.f, z),
-                           motion_nearer(m, push, depths, was, 0.f, -1.f, z))))))
+                        spv_and(m, motion_nearer(m, push, depths, was, 1.f, 0.f, z, 1),
+                           motion_nearer(m, push, depths, was, -1.f, 0.f, z, 1)),
+                        spv_and(m, motion_nearer(m, push, depths, was, 0.f, 1.f, z, 1),
+                           motion_nearer(m, push, depths, was, 0.f, -1.f, z, 1))))))
             spv_store(m, whole, spv_f(m, 0.f));
          spv_endif(m, &beside);
       }
@@ -201,6 +205,80 @@ static void motion_uncovered(spv_module *m, uint32_t push, uint32_t depths, spv_
       spv_store(m, out, spv_max(m, spv_load(m, out), spv_load(m, whole)));
    }
    spv_endif(m, &hid);
+}
+
+/* DXQ_MOTION_BESIDE_FS */
+static const uint32_t *motion_beside(spv_module *m, unsigned *count)
+{
+   static const int around[8][2] = { { 1, 0 }, { 0, 1 }, { 0, -1 }, { -1, 0 }, { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, -1 } };
+   uint32_t steps, depths, motions, push;
+   spv_v    fc, half, size, here, depth;
+   spv_var  out, nearest, whose;
+   spv_if_t nearer;
+   unsigned k;
+
+   spv_begin(m, SPV_STAGE_FRAGMENT);
+   fc      = spv_builtin_in(m, T_F4, SPV_BUILTIN_FRAGCOORD);
+   out     = spv_output(m, T_F1, 0);
+   push    = declare_motion_push(m);
+   steps   = declare_sampler(m, 0, VKR_BIND_TEX0);
+   motions = declare_sampler(m, 0, VKR_BIND_TEX1);
+   depths  = declare_sampler(m, 0, VKR_BIND_NOISE);
+   spv_begin_main(m);
+   nearest = spv_local(m, T_F1);
+   whose   = spv_local(m, T_F2);
+   half    = spv_vec(m, T_F2, 0.5f, 0.5f, 0.f, 0.f);
+   size    = spv_div(m, spv_vec(m, T_F2, 1.f, 1.f, 0.f, 0.f),
+         spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_INV_RESOLUTION, T_F2));
+   here    = spv_xy(m, load_input(m, fc));
+   depth   = spv_x(m, spv_fetch(m, spv_load_sampler(m, steps, spv_sampled_image(m, 0, 0)), spv_to_int(m, here)), 0);
+   spv_store(m, out, spv_f(m, 0.f));
+   spv_store(m, nearest, depth);
+   spv_store(m, whose, here);
+   for (k = 0; k < 8; k++)
+   {
+      spv_if_t less;
+      spv_v at = spv_min(m, spv_max(m, spv_add(m, here, spv_vec(m, T_F2, (float)around[k][0], (float)around[k][1], 0.f, 0.f)),
+               half), spv_sub(m, size, half));
+      spv_v is = spv_x(m, spv_fetch(m, spv_load_sampler(m, steps, spv_sampled_image(m, 0, 0)), spv_to_int(m, at)), 0);
+      if (spv_if(m, &less, spv_cond(spv_lt(m, is, spv_load(m, nearest)))))
+      {
+         spv_store(m, nearest, is);
+         spv_store(m, whose, at);
+      }
+      spv_endif(m, &less);
+   }
+   if (spv_if(m, &nearer, spv_cond(spv_lt(m, spv_load(m, nearest), depth))))
+   {
+      spv_if_t other;
+      spv_v moved = spv_xy(m, spv_fetch(m, spv_load_sampler(m, motions, spv_sampled_image(m, 0, 0)),
+               spv_to_int(m, spv_load(m, whose))));
+      spv_v apart = spv_abs(m, spv_sub(m, moved, spv_xy(m, spv_fetch(m,
+                     spv_load_sampler(m, motions, spv_sampled_image(m, 0, 0)), spv_to_int(m, here)))));
+      spv_v was   = spv_add(m, here, moved);
+      spv_v x     = spv_x(m, was, 0), y = spv_x(m, was, 1);
+      if (spv_if(m, &other, spv_and(m,
+                  spv_cond(spv_ge(m, spv_max(m, spv_x(m, apart, 0), spv_x(m, apart, 1)), spv_f(m, 0.5f))),
+                  spv_and(m, spv_and(m, spv_cond(spv_ge(m, x, spv_f(m, 0.f))), spv_cond(spv_ge(m, y, spv_f(m, 0.f)))),
+                     spv_and(m, spv_cond(spv_lt(m, x, spv_x(m, size, 0))), spv_cond(spv_lt(m, y, spv_x(m, size, 1))))))))
+      {
+         /* 1 less the depth is as one over how far it is: farther apart than
+          * a step, and than what the view goes on in a frame */
+         spv_if_t farther;
+         spv_v now  = spv_sub(m, spv_f(m, 1.f), depth);
+         spv_v then = spv_sub(m, spv_f(m, 1.f), spv_x(m, spv_fetch(m,
+                        spv_load_sampler(m, depths, spv_sampled_image(m, 0, 0)), spv_to_int(m, was)), 0));
+         if (spv_if(m, &farther, spv_and(m, spv_cond(spv_lt(m, then, spv_f(m, 1.f))),
+                     spv_cond(spv_gt(m, spv_max(m, now, then),
+                           spv_add(m, spv_mul(m, spv_min(m, now, then), spv_f(m, 1.1f)), spv_f(m, 0.00002f)))))))
+            spv_store(m, out, spv_f(m, MOTION_NO_HISTORY / 255.f));
+         spv_endif(m, &farther);
+      }
+      spv_endif(m, &other);
+   }
+   spv_endif(m, &nearer);
+   spv_end_main(m);
+   return spv_finish(m, count);
 }
 
 const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
@@ -211,6 +289,8 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
    uint32_t push;
    unsigned k;
 
+   if (kind == DXQ_MOTION_BESIDE_FS)
+      return motion_beside(m, count);
    if (kind == DXQ_MOTION_STEPS_FS)
    {
       uint32_t depth;

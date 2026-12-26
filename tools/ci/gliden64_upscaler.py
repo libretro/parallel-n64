@@ -382,6 +382,47 @@ def came_out(dump, count=lambda n: n > 100):
     return None if count(seen) else "%d pixels came out from behind the score" % seen
 
 
+def beside(dump):
+    """An upscaler has a pixel go as the nearest of those around it does:
+    where that takes it to what was at another distance in the frame before,
+    it has no history."""
+    around = ((1, 0), (0, 1), (0, -1), (-1, 0), (-1, 1), (1, 1), (-1, -1), (1, -1))
+    seen = 0
+    before = colour = None
+    for n in range(FIRST - 1, LAST + 1):
+        w, h, px = frame(dump, n)
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        with open("%s/%04d.mv.raw" % (dump, n), "rb") as f:
+            moved = struct.unpack("<%de" % (w * h * 2), f.read())
+        with open("%s/%04d.depth.raw" % (dump, n), "rb") as f:
+            depth = struct.unpack("<%df" % (w * h), f.read())
+        if before and px != colour:
+            for at in range(w + 1, w * (h - 1) - 1):
+                if depth[at] <= depth[at - 1] and depth[at] <= depth[at + 1] and depth[at] <= depth[at - w] \
+                        and depth[at] <= depth[at + w]:
+                    continue
+                whose = at
+                for x, y in around:
+                    if depth[at + y * w + x] < depth[whose]:
+                        whose = at + y * w + x
+                mx, my = moved[2 * whose], moved[2 * whose + 1]
+                if max(abs(mx - moved[2 * at]), abs(my - moved[2 * at + 1])) < 0.5:
+                    continue
+                x, y = at % w + 0.5 + mx, at // w + 0.5 + my
+                if not (0 <= x < w and 0 <= y < h):
+                    continue
+                now, then = 1.0 - depth[at], 1.0 - before[int(y) * w + int(x)]
+                # (both are in steps here)
+                if then < 1.0 and max(now, then) > min(now, then) * 1.2 + 0.0001:
+                    seen += 1
+                    if mask[at] < 230:
+                        return "frame %d: a mask of %d at %d, %d, which goes with what is beside it" \
+                            % (n, mask[at], at % w, at // w)
+        before, colour = depth, px
+    return None if seen > 20 else "%d pixels went with what is beside them" % seen
+
+
 def came_into_view(dump, quad=QUAD):
     """What the moving quad has just left has no history, the quad's is
     there; what stands still by its edge and what it moves away from
@@ -460,6 +501,7 @@ def main():
             failures += report("%s: black round the scene is in front" % mode, in_front(dump))
             failures += report("%s: what comes out from behind a score" % mode, came_out(dump))
             failures += report("%s: what the scene uncovers" % mode, came_into_view(dump))
+            failures += report("%s: what goes with something nearer" % mode, beside(dump))
             for alpha in (0x00, 0x40, 0xF0):
                 for slides in (False, True):
                     veil = os.path.join(tmp, "veil%02x%d.z64" % (alpha, slides))

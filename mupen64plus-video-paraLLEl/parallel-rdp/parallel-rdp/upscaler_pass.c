@@ -113,6 +113,32 @@ static granite_program_t *steps_program(granite_device_t *device)
 				sizeof(upscaler_steps_frag), &frag));
 }
 
+/* The mask of what an upscaler moves with something nearer: a triangle over
+ * the image too, which reads the depth in steps, the one of the frame before
+ * and the motion */
+static granite_program_t *beside_program(granite_device_t *device)
+{
+	granite_resource_layout_t vert;
+	granite_resource_layout_t frag;
+
+	memset(&vert, 0, sizeof(vert));
+	memset(&frag, 0, sizeof(frag));
+	vert.input_mask = 0x1fff;
+	vert.push_constant_size = 12;
+	frag.output_mask = 1;
+	frag.sets[0].separate_image_mask = (1u << 1) | (1u << 2) | (1u << 3);
+	frag.sets[0].fp_mask = (1u << 1) | (1u << 2) | (1u << 3);
+	frag.sets[0].array_size[1] = 1;
+	frag.sets[0].array_size[2] = 1;
+	frag.sets[0].array_size[3] = 1;
+	frag.push_constant_size = 8;
+	return granite_program_cache_graphics(&device->program_cache,
+			granite_program_cache_shader(&device->program_cache, upscaler_outline_vert,
+				sizeof(upscaler_outline_vert), &vert),
+			granite_program_cache_shader(&device->program_cache, upscaler_beside_frag,
+				sizeof(upscaler_beside_frag), &frag));
+}
+
 static VkFormat depth_format(granite_device_t *device)
 {
 	VkFormatFeatureFlags2KHR need = VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT_KHR
@@ -190,8 +216,9 @@ static void set_writer_pipeline(granite_device_t *device, granite_command_buffer
 	granite_cb_set_program(cb, writer_program(device, false));
 }
 
-/* The mask of those that may be seen through: the largest is kept */
-static void set_seen_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
+/* The mask alone, of those that may be seen through or of what is @beside
+ * something nearer: the largest is kept */
+static void set_seen_pipeline(granite_device_t *device, granite_command_buffer_t *cb, bool beside)
 {
 	granite_pipeline_state_t *state = &cb->pipeline_state.static_state;
 	set_motion_pipeline(device, cb);
@@ -202,7 +229,7 @@ static void set_seen_pipeline(granite_device_t *device, granite_command_buffer_t
 	state->state.dst_color_blend = state->state.dst_alpha_blend = VK_BLEND_FACTOR_ONE;
 	state->state.color_blend_op = state->state.alpha_blend_op = VK_BLEND_OP_MAX;
 	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
-	granite_cb_set_program(cb, writer_program(device, true));
+	granite_cb_set_program(cb, beside ? beside_program(device) : writer_program(device, true));
 }
 
 static void set_steps_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
@@ -342,8 +369,11 @@ void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_comman
 		{
 			granite_cb_allocate_vertex_data(cb, 0, sizeof(rdp_upscaler_outline_t), sizeof(rdp_upscaler_outline_t),
 					VK_VERTEX_INPUT_RATE_INSTANCE);
-			set_seen_pipeline(device, cb);
-			add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
+			for (test = 0; test < 2; test++)
+			{
+				set_seen_pipeline(device, cb, test != 0);
+				add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
+			}
 			granite_cb_end_render_pass(cb);
 		}
 	}
@@ -604,7 +634,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		if (granite_cb_begin_render_pass(cb, &rp))
 		{
 			begin_geometry(cb, geometry, width, height);
-			set_seen_pipeline(device, cb);
+			set_seen_pipeline(device, cb, false);
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
 			granite_cb_set_texture(cb, 0, 1, push.before > 1.5f ? before->view : motion->view, -1);
 			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
@@ -638,7 +668,6 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		granite_image_unref(nothing);
 
 	end_target(cb, motion, false);
-	end_target(cb, translucent, false);
 	end_target(cb, depth, true);
 
 	/* The depth as it is handed over; the one drawn stays for the frame
@@ -669,6 +698,30 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		else
 			granite_image_unref(steps);
 	}
+	/* (a frame shown again has the mask it had) */
+	if (targets->depth_steps && before && !geometry->still)
+	{
+		again_barrier(cb, translucent, false);
+		seen_pass_info(&rp, translucent);
+		if (granite_cb_begin_render_pass(cb, &rp))
+		{
+			VkRect2D all;
+			memset(&all, 0, sizeof(all));
+			all.extent.width = width;
+			all.extent.height = height;
+			begin_geometry(cb, geometry, width, height);
+			granite_cb_set_scissor(cb, &all);
+			set_seen_pipeline(device, cb, true);
+			granite_cb_set_texture(cb, 0, 1, targets->depth_steps->view, -1);
+			granite_cb_set_texture(cb, 0, 2, writers->depth_before->view, -1);
+			granite_cb_set_texture(cb, 0, 3, motion->view, -1);
+			push.translucent = -1.0f;
+			granite_cb_push_constants(cb, &push, 0, 12);
+			granite_cb_draw(cb, 3, 1, 0, 0);
+			granite_cb_end_render_pass(cb);
+		}
+	}
+	end_target(cb, translucent, false);
 
 	targets->motion_vectors = motion;
 	targets->depth = depth;

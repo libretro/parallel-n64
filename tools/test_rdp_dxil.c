@@ -105,6 +105,7 @@ int main(void)
    one(upscaler_writer_frag, (unsigned)(sizeof(upscaler_writer_frag) / 4), "upscaler_writer.frag", 0);
    one(upscaler_seen_frag, (unsigned)(sizeof(upscaler_seen_frag) / 4), "upscaler_seen.frag", 0);
    one(upscaler_steps_frag, (unsigned)(sizeof(upscaler_steps_frag) / 4), "upscaler_steps.frag", 0);
+   one(upscaler_beside_frag, (unsigned)(sizeof(upscaler_beside_frag) / 4), "upscaler_beside.frag", 0);
    /* what vk_on_d3d12.c draws vkCmdBlitImage with */
    one(vkd12_blit_vert, (unsigned)(sizeof(vkd12_blit_vert) / 4), "blit.vert", 0);
    one(vkd12_blit_frag, (unsigned)(sizeof(vkd12_blit_frag) / 4), "blit.frag", 0);

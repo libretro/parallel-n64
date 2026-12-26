@@ -5,23 +5,27 @@ layout(set = 0, binding = 2) uniform texture2D uDepthBefore;
 
 /* Whether that was nearer than this is, by a twentieth: more than the view
  * goes on in a frame. What has no depth but the nearest is told of by the
- * mask. */
-bool upscaler_nearer(vec2 at)
+ * mask: there it is as @front says. */
+bool upscaler_nearer(vec2 at, bool front)
 {
 	vec2 inside = clamp(at, vec2(0.5), vec2(1.0) / registers.inv_resolution - vec2(0.5));
 	float depth = texelFetch(uDepthBefore, ivec2(inside), 0).x;
-	return depth > 0.0 && 1.0 - depth > (1.0 - gl_FragCoord.z) * 1.05 + 0.00002;
+	if (depth <= 0.0)
+		return front;
+	return 1.0 - depth > (1.0 - gl_FragCoord.z) * 1.05 + 0.00002;
 }
 
 /* What comes out from behind something has no history: that is of what hid
  * it. By the edge of what stands still a pixel is one and the other in turns,
- * as the frames are jittered: there it has to have been well behind. */
+ * as the frames are jittered: there it has to have been well behind. (or
+ * between that and what is in front of the scene, a score, whose own edge
+ * hides no more than the score does) */
 bool upscaler_uncovered(vec2 was, vec2 motion)
 {
-	if (!upscaler_nearer(was))
+	if (!upscaler_nearer(was, false))
 		return false;
 	if (max(abs(motion.x), abs(motion.y)) >= 0.5)
 		return true;
-	return upscaler_nearer(was + vec2(1.0, 0.0)) && upscaler_nearer(was - vec2(1.0, 0.0))
-		&& upscaler_nearer(was + vec2(0.0, 1.0)) && upscaler_nearer(was - vec2(0.0, 1.0));
+	return upscaler_nearer(was + vec2(1.0, 0.0), true) && upscaler_nearer(was - vec2(1.0, 0.0), true)
+		&& upscaler_nearer(was + vec2(0.0, 1.0), true) && upscaler_nearer(was - vec2(0.0, 1.0), true);
 }

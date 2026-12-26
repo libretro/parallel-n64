@@ -342,6 +342,7 @@ enum { D12_MOTION_OUTLINES = 0, D12_MOTION_SOLID, D12_MOTION_WRITER,
    /* of what may be seen through: its motion, and the mask alone, the largest kept */
    D12_MOTION_OVER, D12_MOTION_SEEN,
    D12_MOTION_STEPS, /* and the depth handed over */
+   D12_MOTION_BESIDE, /* and the mask of what goes with something nearer */
    D12_MOTION_COUNT };
 
 struct vkr_renderer
@@ -3734,7 +3735,8 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
    static const int shaders[D12_MOTION_COUNT][2] = {
       { DXQ_MOTION_VS, DXQ_MOTION_FS }, { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS },
       { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS }, { DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS },
-      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_SEEN_FS }, { DXQ_MOTION_WRITER_VS, DXQ_MOTION_STEPS_FS }
+      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_SEEN_FS }, { DXQ_MOTION_WRITER_VS, DXQ_MOTION_STEPS_FS },
+      { DXQ_MOTION_WRITER_VS, DXQ_MOTION_BESIDE_FS }
    };
    d12_code *vs = &r->upscaler_vs[kind], *fs = &r->upscaler_fs[kind];
    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
@@ -3789,7 +3791,7 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
       d.RTVFormats[1] = dxgi_format(VKR_FMT_R8, 2);
       d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
       d.SampleDesc.Count = 1;
-      if (kind == D12_MOTION_SEEN)
+      if (kind == D12_MOTION_SEEN || kind == D12_MOTION_BESIDE)
       {
          D3D12_RENDER_TARGET_BLEND_DESC *most = &d.BlendState.RenderTarget[0];
          most->BlendEnable = TRUE;
@@ -3829,7 +3831,8 @@ int vkr_upscaler_init(vkr_renderer *r)
    r->upscaler_ready = upscaler_pipelines(r, D12_MOTION_OUTLINES);
    r->writers_ready = r->upscaler_ready && r->cfg.writers && upscaler_pipelines(r, D12_MOTION_SOLID)
       && upscaler_pipelines(r, D12_MOTION_WRITER) && upscaler_pipelines(r, D12_MOTION_OVER)
-      && upscaler_pipelines(r, D12_MOTION_SEEN) && upscaler_pipelines(r, D12_MOTION_STEPS);
+      && upscaler_pipelines(r, D12_MOTION_SEEN) && upscaler_pipelines(r, D12_MOTION_STEPS)
+      && upscaler_pipelines(r, D12_MOTION_BESIDE);
    if (r->writers_ready)
       prewarm_writers(r);
    return r->upscaler_ready;
@@ -4090,7 +4093,6 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
       }
    }
    /* (the frame after reads both) */
-   want_state(r, &t[D12_UP_MASK], D12_STATE_READ);
    want_state(r, &t[D12_UP_DEPTH], D12_STATE_READ);
    r->upscaler_stepped = names && u->num_vertices && u->num_draws;
    if (r->upscaler_stepped)
@@ -4103,7 +4105,20 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
       set_unit(r, 0, t[D12_UP_DEPTH].slot, r->point_clamp);
       ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[D12_MOTION_STEPS][0]);
       ID3D12GraphicsCommandList_DrawInstanced(r->list, 3, 1, u->num_vertices, 0);
+      /* (a frame shown again has the mask it had) */
+      if (before && !u->still)
+      {
+         want_state(r, &t[D12_UP_STEPS], D12_STATE_READ);
+         want_state(r, &t[D12_UP_MOTION], D12_STATE_READ);
+         ID3D12GraphicsCommandList_OMSetRenderTargets(r->list, 1, &targets[1], FALSE, NULL);
+         set_unit(r, 0, t[D12_UP_STEPS].slot, r->point_clamp);
+         set_unit(r, 1, t[D12_UP_MOTION].slot, r->point_clamp);
+         set_unit(r, 2, depth_before->slot, r->point_clamp);
+         ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[D12_MOTION_BESIDE][0]);
+         ID3D12GraphicsCommandList_DrawInstanced(r->list, 3, 1, u->num_vertices, 0);
+      }
    }
+   want_state(r, &t[D12_UP_MASK], D12_STATE_READ);
    if (names)
       r->upscaler_before = (unsigned)(r->f - r->frames) + 1;
    r->geo.hold = D12_NO_HOLD;

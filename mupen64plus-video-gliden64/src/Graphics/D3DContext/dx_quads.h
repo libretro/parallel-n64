@@ -75,7 +75,13 @@ enum
     * nearest of the pixels around, for the edges of things; on a floor that
     * is always the row below's, which goes faster. On one step none is
     * nearer (parallel-RDP's upscaler_steps.frag). */
-   DXQ_MOTION_STEPS_FS
+   DXQ_MOTION_STEPS_FS,
+   /* The mask (location 0) of what an upscaler moves so with something
+    * nearer, where the frame before had something else: of that depth in
+    * steps, VKR_BIND_TEX0, the motion, TEX1, and the depth drawn of the frame
+    * before, VKR_BIND_NOISE, over the image too, after all else, the largest
+    * kept (parallel-RDP's upscaler_beside.frag). */
+   DXQ_MOTION_BESIDE_FS
 };
 #define DXQ_CUT_OUT 0x10000u
 #define DXQ_FRESH   256.f /* and twice that: in front of the scene (upscaler_writer.frag) */

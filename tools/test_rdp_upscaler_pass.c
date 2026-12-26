@@ -564,10 +564,10 @@ static void test_known_pipelines(void)
 
 	rdp_upscaler_queue_known_pipelines(&dev, cb, add_known, &known);
 	/* (and the two of the pass for the pixels each primitive wrote, with the
-	 * mask and without, the one of the mask alone, and the one of the depth in
+	 * mask and without, the two of the mask alone, and the one of the depth in
 	 * steps) */
-	CHECK(known == 10 && known_states == 0xf && known_bad == 0,
-			"at load the pass's four depth states, the writers' four, the mask's and the steps' are handed over, each ready to build");
+	CHECK(known == 11 && known_states == 0xf && known_bad == 0,
+			"at load the pass's four depth states, the writers' four, the mask's two and the steps' are handed over, each ready to build");
 	CHECK(num_images == before + 4 && image_infos[before].extent.width == 1 && image_infos[before].extent.height == 1
 			&& passes_begun == 3 && passes_ended == 3 && num_pipelines == 0 && num_draws == 0,
 			"on 1x1 targets, without building or drawing anything");

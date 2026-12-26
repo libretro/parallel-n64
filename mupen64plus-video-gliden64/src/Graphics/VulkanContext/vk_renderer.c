@@ -451,11 +451,12 @@ struct vkr_renderer
    VkDescriptorSetLayout up_set_layout;
    VkPipelineLayout up_writer_layout;
    VkDescriptorPool up_dpool;
-   VkDescriptorSet up_set[MAX_FRAMES][3]; /* [1]: for the mask alone, [2]: for the depth in steps */
+   VkDescriptorSet up_set[MAX_FRAMES][4]; /* [1]: for the mask alone, [2]: for the depth in steps, [3]: for up_beside */
    /* the frame whose mask is of the frame before the next, plus 1 */
    unsigned up_before;
    VkPipeline up_solid[4], up_writer[4];
    VkPipeline up_steps;
+   VkPipeline up_beside; /* the mask of what goes with something nearer */
    VkPipeline up_over[4], up_seen; /* and of what may be seen through: its motion, and the mask */
    int up_writer_ready;
    VkFormat up_depth_format;
@@ -4123,7 +4124,7 @@ void vkr_set_window(vkr_renderer *r, unsigned w, unsigned h)
 #define UP_DEPTH 2
 #define UP_STEPS 3 /* the depth as it is handed over (DXQ_MOTION_STEPS_FS) */
 #define UP_COUNT 4
-#define UP_SETS  3 /* a frame */
+#define UP_SETS  4 /* a frame */
 
 /* what a kind of the motion pass's pipelines draws */
 enum
@@ -4260,9 +4261,9 @@ static const uint32_t up_reads[UP_READS] = { VKR_BIND_TEX0, VKR_BIND_TEX1, VKR_B
 
 static int upscaler_writer_init(vkr_renderer *r)
 {
-   static const int kinds[6] = { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS, DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS,
-         DXQ_MOTION_SEEN_FS, DXQ_MOTION_STEPS_FS };
-   VkShaderModule mod[6];
+   static const int kinds[7] = { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS, DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS,
+         DXQ_MOTION_SEEN_FS, DXQ_MOTION_STEPS_FS, DXQ_MOTION_BESIDE_FS };
+   VkShaderModule mod[7];
    VkDescriptorSetLayoutBinding b[UP_READS];
    VkDescriptorSetLayoutCreateInfo dsl;
    VkDescriptorPoolSize size;
@@ -4319,7 +4320,7 @@ static int upscaler_writer_init(vkr_renderer *r)
 
    if (!spv_init(&spv))
       return 0;
-   for (i = 0; i < 6; i++)
+   for (i = 0; i < 7; i++)
    {
       const uint32_t *w = dxq_write_motion(&spv, kinds[i], &count);
       mod[i] = w ? make_module(r, w, count) : VK_NULL_HANDLE;
@@ -4329,8 +4330,9 @@ static int upscaler_writer_init(vkr_renderer *r)
       && upscaler_pipelines(r, mod[2], mod[3], r->up_writer_layout, 1, UP_DRAWS_ALL, r->up_writer)
       && upscaler_pipelines(r, mod[2], mod[3], r->up_writer_layout, 1, UP_DRAWS_MOTION, r->up_over)
       && upscaler_pipelines(r, mod[2], mod[4], r->up_writer_layout, 1, UP_DRAWS_SEEN, &r->up_seen)
-      && upscaler_pipelines(r, mod[2], mod[5], r->up_writer_layout, 1, UP_DRAWS_STEPS, &r->up_steps);
-   for (i = 0; i < 6; i++)
+      && upscaler_pipelines(r, mod[2], mod[5], r->up_writer_layout, 1, UP_DRAWS_STEPS, &r->up_steps)
+      && upscaler_pipelines(r, mod[2], mod[6], r->up_writer_layout, 1, UP_DRAWS_SEEN, &r->up_beside);
+   for (i = 0; i < 7; i++)
       if (mod[i] != VK_NULL_HANDLE)
          F(DestroyShaderModule)(r->device, mod[i], NULL);
    spv_free(&spv);
@@ -4653,6 +4655,7 @@ static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *
       const unsigned what = i % UP_READS;
       ii[i].sampler = r->samplers[0].s;
       ii[i].imageView = i / UP_READS == 2 ? f->up_view[UP_DEPTH]
+         : i / UP_READS == 3 && what < 2 ? f->up_view[what ? UP_MV : UP_STEPS]
          : what == 1 && i > UP_READS && !(before && u->still) ? f->up_view[UP_MV]
          : what && before ? before->up_view[what == 1 ? UP_MASK : UP_DEPTH] : w->view;
       ii[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -4850,6 +4853,18 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       F(CmdBindPipeline)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_steps);
       F(CmdDraw)(r->cmd, 3, 1, u->num_vertices, 0);
       F(CmdEndRenderPass)(r->cmd);
+      /* (a frame shown again has the mask it had) */
+      if (before && !u->still)
+      {
+         info.renderPass = r->up_seen_rp;
+         info.framebuffer = f->up_seen_fb;
+         F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
+         F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
+               &r->up_set[f - r->frames][3], 0, NULL);
+         F(CmdBindPipeline)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_beside);
+         F(CmdDraw)(r->cmd, 3, 1, u->num_vertices, 0);
+         F(CmdEndRenderPass)(r->cmd);
+      }
    }
 
    /* this command buffer's state is the pass's now */
@@ -5716,6 +5731,8 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       F(DestroyPipeline)(r->device, r->up_seen, NULL);
    if (r->up_steps != VK_NULL_HANDLE)
       F(DestroyPipeline)(r->device, r->up_steps, NULL);
+   if (r->up_beside != VK_NULL_HANDLE)
+      F(DestroyPipeline)(r->device, r->up_beside, NULL);
    if (r->up_rp != VK_NULL_HANDLE)
       F(DestroyRenderPass)(r->device, r->up_rp, NULL);
    if (r->up_over_rp != VK_NULL_HANDLE)
