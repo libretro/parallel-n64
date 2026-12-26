@@ -330,7 +330,6 @@ typedef enum
     CMD_LOADTILE, 
     CMD_LOADTLUT, 
     CMD_SET_TEXTURE,
-    CMD_LOAD_OBJ_TXTR,
 } SetTileCmdType;
 
 

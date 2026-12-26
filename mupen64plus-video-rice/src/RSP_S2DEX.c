@@ -18,11 +18,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 /* The S2DEX microcode (Yoshi's Story uses it). C89. */
 #include <stdint.h>
-#include <string.h>
 
 #include "Config.h"
 #include "Debugger.h"
 #include "RenderBase.h"
+#include "RSP_Parser.h"
 #include "RSP_S2DEX.h"
 #include "Timing.h"
 #include "Video.h"
@@ -30,15 +30,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../Graphics/GBI.h"
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/RSP/RSP_state.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
 
-uObjTxtr *gObjTxtr = NULL;
-static uObjTxtrTLUT *gObjTlut = NULL;
-static uint32_t gObjTlutAddr = 0;
-static uObjMtx *gObjMtx = NULL;
-static uObjSubMtx *gSubObjMtx = NULL;
 uObjMtxReal gObjMtxReal = {1, 0, 0, 1, 0, 0, 0, 0};
 
-uint32_t g_TxtLoadBy = CMD_LOAD_OBJ_TXTR;
+uint32_t g_TxtLoadBy = CMD_LOADBLOCK;
 
 /* Yoshi's Story uses this - 0x02 */
 void RSP_S2DEX_BG_COPY(Gfx *gfx)
@@ -53,54 +49,6 @@ void RSP_S2DEX_BG_COPY(Gfx *gfx)
     if (dwAddr + sizeof(uObjBg) > g_dwRamSize)
         return;
     RiceRender_ObjBGCopy((uObjBg*)(rdram_u8 + dwAddr));
-}
-
-/* Yoshi's Story uses this - 0x03 */
-void RSP_S2DEX_OBJ_RECTANGLE(Gfx *gfx)
-{
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
-    uObjTxSprite objtx;
-
-    if (dwAddr + sizeof(uObjSprite) > g_dwRamSize)
-        return;
-    memcpy(&objtx.sprite, rdram_u8 + dwAddr, sizeof(uObjSprite));
-
-    if( g_TxtLoadBy == CMD_LOAD_OBJ_TXTR )
-    {
-        memcpy(&(objtx.txtr.block),&(gObjTxtr->block),sizeof(uObjTxtr));
-        RiceRender_LoadObjSprite(&objtx, true);
-    }
-    else
-    {
-        PrepareTextures();
-    }
-    RiceRender_DrawSprite(&objtx, false);
-}
-
-/* Yoshi's Story uses this - 0x04 */
-void RSP_S2DEX_OBJ_SPRITE(Gfx *gfx)
-{
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
-    uint32_t dwTile = gRSP.curTile;
-    uObjTxSprite drawinfo;
-
-    if (dwAddr + sizeof(uObjSprite) > g_dwRamSize)
-        return;
-    status.bAllowLoadFromTMEM = false;  /* the TLUT loaded by the ObjTlut command is wanted */
-    PrepareTextures();
-    status.bAllowLoadFromTMEM = true;
-
-    memcpy( &(drawinfo.sprite), rdram_u8 + dwAddr, sizeof(uObjSprite));
-    RiceRender_DrawSpriteR(&drawinfo, false, dwTile, 0, 0, drawinfo.sprite.imageW/32, drawinfo.sprite.imageH/32);
-}
-
-/* Yoshi's Story uses this - 0xb0 */
-void RSP_S2DEX_SELECT_DL(Gfx *gfx)
-{
-    (void)gfx;
-    RSP_RDP_NOIMPL("RDP: RSP_S2DEX_SELECT_DL (0x%08x 0x%08x)", (gfx->words.w0), (gfx->words.w1));
 }
 
 void RSP_S2DEX_OBJ_RENDERMODE(Gfx *gfx)
@@ -119,122 +67,6 @@ void RSP_S2DEX_OBJ_RENDERMODE_2(Gfx *gfx)
     }
 
     RSP_S2DEX_OBJ_RENDERMODE(gfx);
-}
-
-void RSP_S2DEX_SPObjLoadTxtr(Gfx *gfx)
-{
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    gObjTxtr = (uObjTxtr*)(rdram_u8 + (RSPSegmentAddr((gfx->words.w1))&(g_dwRamSize-1)));
-    if( gObjTxtr->block.type == S2DEX_OBJLT_TLUT )
-    {
-        int size, offset, i;
-        uint32_t addr;
-
-        gObjTlut = (uObjTxtrTLUT*)gObjTxtr;
-        gObjTlutAddr = (uint32_t)(RSPSegmentAddr(gObjTlut->image));
-
-        /* Copy tlut */
-        size = gObjTlut->pnum+1;
-        offset = gObjTlut->phead-0x100;
-
-        if( offset+size>0x100)
-            size = 0x100 - offset;
-
-        addr = gObjTlutAddr;
-
-        for( i=offset; i<offset+size; i++ )
-        {
-            g_wRDPTlut[i^1] = RDRAM_UHALF(addr);
-            addr += 2;
-        }
-    }
-    else
-    {
-        /* Loading ObjSprite */
-        g_TxtLoadBy = CMD_LOAD_OBJ_TXTR;
-    }
-}
-
-/* Yoshi's Story uses this - 0xc2 */
-void RSP_S2DEX_SPObjLoadTxSprite(Gfx *gfx)
-{
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uObjTxSprite* ptr = (uObjTxSprite*)(rdram_u8 + (RSPSegmentAddr((gfx->words.w1))&(g_dwRamSize-1)));
-    gObjTxtr = (uObjTxtr*)ptr;
-
-    /* Now draw the sprite */
-    RiceRender_LoadObjSprite(ptr, false);
-    RiceRender_DrawSpriteR(ptr, true, 0, 0, 0, 0, 0);
-}
-
-/* Yoshi's Story uses this - 0xc3 */
-void RSP_S2DEX_SPObjLoadTxRect(Gfx *gfx)
-{
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uObjTxSprite* ptr = (uObjTxSprite*)(rdram_u8 + (RSPSegmentAddr((gfx->words.w1))&(g_dwRamSize-1)));
-    gObjTxtr = (uObjTxtr*)ptr;
-
-    /* Now draw the sprite */
-    RiceRender_LoadObjSprite(ptr, false);
-    RiceRender_DrawSprite(ptr, false);
-}
-
-/* Yoshi's Story uses this - 0xc4 */
-void RSP_S2DEX_SPObjLoadTxRectR(Gfx *gfx)
-{
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uObjTxSprite* ptr = (uObjTxSprite*)(rdram_u8 + (RSPSegmentAddr((gfx->words.w1))&(g_dwRamSize-1)));
-    gObjTxtr = (uObjTxtr*)ptr;
-
-    /* Now draw the sprite */
-    RiceRender_LoadObjSprite(ptr, false);
-    RiceRender_DrawSprite(ptr, true);
-}
-
-/* Yoshi's Story uses this - 0xe4 */
-void RSP_S2DEX_RDPHALF_0(Gfx *gfx)
-{
-    /* RDP: RSP_S2DEX_RDPHALF_0 (0xe449c0a8 0x003b40a4)
-     * 0x001d3c88: e449c0a8 003b40a4 RDP_TEXRECT
-     * 0x001d3c90: b4000000 00000000 RSP_RDPHALF_1
-     * 0x001d3c98: b3000000 04000400 RSP_RDPHALF_2 */
-    uint8_t *rdram_u8    = (uint8_t*)gfx_info.RDRAM;
-    uint32_t dwPC        = __RSP.PC[__RSP.PCi];       /* the next instruction */
-    uint32_t dwNextUcode = *(uint32_t *)(rdram_u8 + dwPC);
-
-    /* Pokemon Puzzle League */
-    if( (dwNextUcode>>24) != S2DEX_SELECT_DL && (dwNextUcode>>24) == 0xB4 )
-        DLParser_TexRect(gfx);
-}
-
-/* Yoshi's Story uses this - 0x05 */
-void RSP_S2DEX_OBJ_MOVEMEM(Gfx *gfx)
-{
-    uint32_t dwCommand = ((gfx->words.w0)>>16)&0xFF;
-    uint32_t dwLength  = ((gfx->words.w0))    &0xFFFF;
-    uint32_t dwAddr    = RSPSegmentAddr((gfx->words.w1));
-    uint8_t *rdram_u8  = (uint8_t*)gfx_info.RDRAM;
-
-    if( dwLength == 0 && dwCommand == 23 )
-    {
-        gObjMtx = (uObjMtx *)(rdram_u8 + dwAddr);
-        gObjMtxReal.A = gObjMtx->A/65536.0f;
-        gObjMtxReal.B = gObjMtx->B/65536.0f;
-        gObjMtxReal.C = gObjMtx->C/65536.0f;
-        gObjMtxReal.D = gObjMtx->D/65536.0f;
-        gObjMtxReal.X = (float)(gObjMtx->X>>2);
-        gObjMtxReal.Y = (float)(gObjMtx->Y>>2);
-        gObjMtxReal.BaseScaleX = gObjMtx->BaseScaleX/1024.0f;
-        gObjMtxReal.BaseScaleY = gObjMtx->BaseScaleY/1024.0f;
-    }
-    else if( dwLength == 2 && dwCommand == 7 )
-    {
-        gSubObjMtx = (uObjSubMtx*)(rdram_u8 + dwAddr);
-        gObjMtxReal.X = (float)(gSubObjMtx->X>>2);
-        gObjMtxReal.Y = (float)(gSubObjMtx->Y>>2);
-        gObjMtxReal.BaseScaleX = gSubObjMtx->BaseScaleX/1024.0f;
-        gObjMtxReal.BaseScaleY = gSubObjMtx->BaseScaleY/1024.0f;
-    }
 }
 
 /* Yoshi's Story uses this - 0x01 */
@@ -263,26 +95,241 @@ void RSP_S2DEX_BG_1CYC_2(Gfx *gfx)
     RSP_S2DEX_BG_1CYC(gfx);
 }
 
+/* One of the commands the microcode sends the RDP */
+static void s2dex_rdp(void (*command)(Gfx *), uint32_t w0, uint32_t w1)
+{
+    Gfx gfx;
+    gfx.words.w0 = w0;
+    gfx.words.w1 = w1;
+    command(&gfx);
+}
+
+/* RDRAM from @segment's address on, @bytes of it (NULL: it has not as many) */
+static const void *s2dex_data(uint32_t segment, uint32_t bytes)
+{
+    const uint32_t addr = RSPSegmentAddr(segment) & (g_dwRamSize - 1) & ~7u;
+    return addr + bytes <= g_dwRamSize ? (const uint8_t*)gfx_info.RDRAM + addr : NULL;
+}
+
+/* An object's texture into TMEM by tile 7, or its palette, if it is not there
+ * already (rsp_s2dex.h): as the RDP is told to */
+static void s2dex_load(const uObjTxtr *txtr)
+{
+    const uint32_t tile = RDP_TXT_LOADTILE << 24;
+    /* (of 16 bits, less one) */
+    const uint32_t size = txtr->block.tsize & 0xfff;
+    const uint32_t tmem = txtr->block.tmem & 0x1ff;
+
+    if (rsp_s2dex_done(gSP.status, txtr->block.sid, txtr->block.flag, txtr->block.mask))
+        return;
+
+    switch (txtr->block.type)
+    {
+        case S2DEX_OBJLT_TLUT:
+            s2dex_rdp(DLParser_SetTImg, 0xfd100000 | size, txtr->tlut.image);
+            s2dex_rdp(DLParser_SetTile, 0xf5000000 | tmem, tile);
+            s2dex_rdp(DLParser_LoadTLut, 0xf0000000, tile | (size & 0x3ff) << 14);
+            break;
+        case S2DEX_OBJLT_TXTRBLOCK: /* (a size in TMEM's words) */
+            s2dex_rdp(DLParser_SetTImg, 0xfd100000 | size, txtr->block.image);
+            s2dex_rdp(DLParser_SetTile, 0xf5100000 | tmem, tile);
+            s2dex_rdp(DLParser_LoadBlock, 0xf3000000, tile | ((size << 2 | 3) & 0xfff) << 12 | (txtr->block.tline & 0xfff));
+            break;
+        case S2DEX_OBJLT_TXTRTILE:
+            s2dex_rdp(DLParser_SetTImg, 0xfd100000 | size, txtr->tile.image);
+            s2dex_rdp(DLParser_SetTile, 0xf5100000 | (((size + 1) >> 2) & 0x1ff) << 9 | tmem, tile);
+            s2dex_rdp(DLParser_LoadTile, 0xf4000000, tile | (size << 2 & 0xfff) << 12 | (txtr->tile.theight & 0xfff));
+            break;
+        default:
+            break;
+    }
+}
+
+/* A sprite drawn from tile 0, which is set to it */
+static void s2dex_draw(const uObjSprite *sprite, void (*draw)(const uObjSprite *))
+{
+    const uint32_t tile  = gRSP.curTile;
+    const uint32_t clamp = 2 << 18 | 2 << 8;
+    const uint32_t w     = sprite->imageW >> 5;
+    const uint32_t h     = sprite->imageH >> 5;
+
+    s2dex_rdp(DLParser_SetTile, 0xf5000000 | (uint32_t)(sprite->imageFmt & 7) << 21 | (uint32_t)(sprite->imageSiz & 3) << 19
+          | (uint32_t)(sprite->imageStride & 0x1ff) << 9 | (sprite->imageAdrs & 0x1ff),
+          (uint32_t)(sprite->imagePal & 15) << 20 | clamp);
+    s2dex_rdp(DLParser_SetTileSize, 0xf2000000, ((w ? w - 1 : 0) << 2 & 0xfff) << 12 | ((h ? h - 1 : 0) << 2 & 0xfff));
+
+    ForceMainTextureIndex(0);
+    PrepareTextures();
+    draw(sprite);
+    ForceMainTextureIndex(tile);
+}
+
+static void s2dex_sprite(const uObjSprite *sprite)
+{
+    RiceRender_DrawSpriteR(sprite, 0, sprite->imageW / 32, sprite->imageH / 32);
+}
+
+static void s2dex_rectangle(const uObjSprite *sprite)
+{
+    RiceRender_DrawSprite(sprite, false);
+}
+
+static void s2dex_rectangle_r(const uObjSprite *sprite)
+{
+    RiceRender_DrawSprite(sprite, true);
+}
+
+/* A sprite, or one behind its texture */
+static void s2dex_object(Gfx *gfx, bool loads, void (*draw)(const uObjSprite *))
+{
+    const uint8_t *data = (const uint8_t*)s2dex_data(gfx->words.w1,
+          (loads ? sizeof(uObjTxtr) : 0) + sizeof(uObjSprite));
+
+    if (!data)
+        return;
+    if (loads)
+    {
+        s2dex_load((const uObjTxtr*)data);
+        data += sizeof(uObjTxtr);
+    }
+    s2dex_draw((const uObjSprite*)data, draw);
+}
+
+/* Yoshi's Story uses this - 0x03 */
+void RSP_S2DEX_OBJ_RECTANGLE(Gfx *gfx)
+{
+    s2dex_object(gfx, false, s2dex_rectangle);
+}
+
+/* Yoshi's Story uses this - 0x04 */
+void RSP_S2DEX_OBJ_SPRITE(Gfx *gfx)
+{
+    s2dex_object(gfx, false, s2dex_sprite);
+}
+
 /* Yoshi's Story uses this - 0xb2 */
 void RSP_S2DEX_OBJ_RECTANGLE_R(Gfx *gfx)
 {
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uint32_t dwAddr = RSPSegmentAddr((gfx->words.w1));
-    uObjTxSprite objtx;
+    s2dex_object(gfx, false, s2dex_rectangle_r);
+}
 
-    if (dwAddr + sizeof(uObjSprite) > g_dwRamSize)
+void RSP_S2DEX_SPObjLoadTxtr(Gfx *gfx)
+{
+    const uObjTxtr *txtr = (const uObjTxtr*)s2dex_data(gfx->words.w1, sizeof(uObjTxtr));
+    if (txtr)
+        s2dex_load(txtr);
+}
+
+/* Yoshi's Story uses this - 0xc2 */
+void RSP_S2DEX_SPObjLoadTxSprite(Gfx *gfx)
+{
+    s2dex_object(gfx, true, s2dex_sprite);
+}
+
+/* Yoshi's Story uses this - 0xc3 */
+void RSP_S2DEX_SPObjLoadTxRect(Gfx *gfx)
+{
+    s2dex_object(gfx, true, s2dex_rectangle);
+}
+
+/* Yoshi's Story uses this - 0xc4 */
+void RSP_S2DEX_SPObjLoadTxRectR(Gfx *gfx)
+{
+    s2dex_object(gfx, true, s2dex_rectangle_r);
+}
+
+/* 0xe4: a texture rectangle, or the first half of a list run where it is not
+ * done already (rsp_s2dex.h), whose second is taken here too */
+static void s2dex_half_0(Gfx *gfx, bool gbi2)
+{
+    const uint32_t pc    = __RSP.PC[__RSP.PCi];       /* the next instruction */
+    const uint32_t *next = (const uint32_t*)((const uint8_t*)gfx_info.RDRAM + pc);
+
+    if (pc + 8 > g_dwRamSize)
         return;
-    memcpy(&objtx.sprite, rdram_u8 + dwAddr, sizeof(uObjSprite));
+    if (rsp_s2dex_selects(next[0], gbi2))
+    {
+        const uint32_t how  = next[0];
+        const uint32_t list = rsp_s2dex_select(gSP.status, gfx->words.w0, gfx->words.w1, how, next[1]);
 
-    /* Now draw the sprite */
-    if( g_TxtLoadBy == CMD_LOAD_OBJ_TXTR )
-    {
-        memcpy(&(objtx.txtr.block), &(gObjTxtr->block), sizeof(uObjTxtr));
-        RiceRender_LoadObjSprite(&objtx, true);
+        __RSP.PC[__RSP.PCi] += 8;
+        if (list)
+            s2dex_rdp(RSP_GBI0_DL, how, list);
     }
+    else if (gbi2 || (next[0] >> 24) == 0xB4)         /* Pokemon Puzzle League */
+        DLParser_TexRect(gfx);
+}
+
+/* Yoshi's Story uses this */
+void RSP_S2DEX_RDPHALF_0(Gfx *gfx)
+{
+    s2dex_half_0(gfx, false);
+}
+
+void RSP_S2DEX2_RDPHALF_0(Gfx *gfx)
+{
+    s2dex_half_0(gfx, true);
+}
+
+/* (without its first) */
+void RSP_S2DEX_SELECT_DL(Gfx *gfx)
+{
+    (void)gfx;
+}
+
+void RSP_S2DEX_MoveWord(Gfx *gfx)
+{
+    if (gfx->gbi0moveword.type == RSP_S2DEX_GENSTAT)
+        rsp_s2dex_set_status(gSP.status, gfx->gbi0moveword.offset, gfx->gbi0moveword.value);
     else
+        RSP_GBI1_MoveWord(gfx);
+}
+
+void RSP_S2DEX2_MoveWord(Gfx *gfx)
+{
+    if (gfx->gbi2moveword.type == RSP_S2DEX_GENSTAT)
+        rsp_s2dex_set_status(gSP.status, gfx->gbi2moveword.offset, gfx->gbi2moveword.value);
+    else
+        RSP_GBI2_MoveWord(gfx);
+}
+
+/* Yoshi's Story uses this - 0x05 */
+void RSP_S2DEX_OBJ_MOVEMEM(Gfx *gfx)
+{
+    const uint32_t dwCommand = ((gfx->words.w0)>>16)&0xFF;
+    const uint32_t dwLength  = ((gfx->words.w0))    &0xFFFF;
+
+    if( dwLength == 0 && dwCommand == 23 )
     {
-        PrepareTextures();
+        const uObjMtx *mtx = (const uObjMtx*)s2dex_data(gfx->words.w1, sizeof(uObjMtx));
+        if (!mtx)
+            return;
+        gObjMtxReal.A = mtx->A/65536.0f;
+        gObjMtxReal.B = mtx->B/65536.0f;
+        gObjMtxReal.C = mtx->C/65536.0f;
+        gObjMtxReal.D = mtx->D/65536.0f;
+        gObjMtxReal.X = mtx->X/4.0f;
+        gObjMtxReal.Y = mtx->Y/4.0f;
+        gObjMtxReal.BaseScaleX = mtx->BaseScaleX/1024.0f;
+        gObjMtxReal.BaseScaleY = mtx->BaseScaleY/1024.0f;
     }
-    RiceRender_DrawSprite(&objtx, true);
+    else if( dwLength == 2 && dwCommand == 7 )
+    {
+        const uObjSubMtx *mtx = (const uObjSubMtx*)s2dex_data(gfx->words.w1, sizeof(uObjSubMtx));
+        if (!mtx)
+            return;
+        gObjMtxReal.X = mtx->X/4.0f;
+        gObjMtxReal.Y = mtx->Y/4.0f;
+        gObjMtxReal.BaseScaleX = mtx->BaseScaleX/1024.0f;
+        gObjMtxReal.BaseScaleY = mtx->BaseScaleY/1024.0f;
+    }
+}
+
+/* S2DEX2's shares its number with the matrices and lights of others */
+void RSP_S2DEX2_OBJ_MOVEMEM(Gfx *gfx)
+{
+    if( ((gfx->words.w0) & 0xFFFFFF) == 0x170000 || ((gfx->words.w0) & 0xFFFFFF) == 0x070002 )
+        RSP_S2DEX_OBJ_MOVEMEM(gfx);
+    else
+        RSP_GBI2_MoveMem(gfx);
 }

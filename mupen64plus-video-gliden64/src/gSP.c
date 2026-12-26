@@ -12,6 +12,7 @@
 #include "gDP.h"
 #include "3DMath.h"
 #include "CRC.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
 #include "VI.h"
 #include "Config.h"
 #include "gli_drawer.h"
@@ -1912,9 +1913,7 @@ void gli_gSPLine3D(u32 v0, u32 v1, s32 wd, u32 flag)
 
 void gli_gSPSetStatus(u32 sid, u32 val)
 {
-	assert(sid <= 12);
-	gSP.status[sid>>2] = val;
-
+	rsp_s2dex_set_status(gSP.status, sid, val);
 }
 
 typedef struct uSprite {

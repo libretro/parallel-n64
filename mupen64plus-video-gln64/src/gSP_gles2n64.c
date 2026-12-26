@@ -8,6 +8,7 @@
 #include "Common.h"
 #include "gles2N64.h"
 #include "Debug.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
 #include "RSP.h"
 #include "GBI.h"
 #include "gSP.h"
@@ -398,7 +399,7 @@ void gln64gSPLoadUcodeEx( uint32_t uc_start, uint32_t uc_dstart, uint16_t uc_dsi
    __RSP.PCi = 0;
    gSP.matrix.modelViewi = 0;
    gSP.changed |= CHANGED_MATRIX;
-   gSP.status[0] = gSP.status[1] = gSP.status[2] = gSP.status[3] = 0;
+   rsp_s2dex_reset_status(gSP.status);
 
    if ((((uc_start & 0x1FFFFFFF) + 4096) > RDRAMSize) || (((uc_dstart & 0x1FFFFFFF) + uc_dsize) > RDRAMSize))
       return;
@@ -1637,7 +1638,7 @@ void gln64gSPObjLoadTxtr( uint32_t tx )
    uint32_t address = RSP_SegmentToPhysical( tx );
    uObjTxtr *objTxtr = (uObjTxtr*)&gfx_info.RDRAM[address];
 
-   if ((gSP.status[objTxtr->block.sid >> 2] & objTxtr->block.mask) != objTxtr->block.flag)
+   if (!rsp_s2dex_done(gSP.status, objTxtr->block.sid, objTxtr->block.flag, objTxtr->block.mask))
    {
       switch (objTxtr->block.type)
       {
@@ -1657,7 +1658,6 @@ void gln64gSPObjLoadTxtr( uint32_t tx )
             gln64gDPLoadTLUT( 7, 0, 0, objTxtr->tlut.pnum << 2, 0 );
             break;
       }
-      gSP.status[objTxtr->block.sid >> 2] = (gSP.status[objTxtr->block.sid >> 2] & ~objTxtr->block.mask) | (objTxtr->block.flag & objTxtr->block.mask);
    }
 }
 

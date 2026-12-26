@@ -289,8 +289,9 @@ void RiceRender_SetCombinerAndBlender(void)
         RiceRender_InitBlendColorCombiner(slot, mux0, mux1);
     else
         RiceCombiner_InitMode(rice_render.alpha);
-    /* to the textures that has bound */
-    RiceGLTex_ApplyFilter(rice_render.filter);
+    /* to the textures that has bound: a copy takes the texel as it is */
+    RiceGLTex_ApplyFilter(gRDP.otherMode.cycle_type == G_CYC_COPY && options.forceTextureFilter == FORCE_DEFAULT_FILTER
+          ? FILTER_POINT : rice_render.filter);
 }
 
 void RiceRender_SetTextureFilter(uint32_t dwFilter)

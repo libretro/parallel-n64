@@ -246,20 +246,17 @@ void RiceRender_DrawSprite2D(Sprite2DInfo *info)
 }
 
 /* with rotation */
-void RiceRender_DrawSpriteR(uObjTxSprite *sprite, bool initCombiner, uint32_t tile,
-      uint32_t left, uint32_t top, uint32_t width, uint32_t height)
+void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile, uint32_t width, uint32_t height)
 {
     float scaleX, scaleY, depth, x0, y0, x1, y1;
     RenderTexture *tex = &g_textures[tile];
     int i;
 
-    (void)initCombiner;
-
     RiceRender_SpriteDrawn();
     RiceRender_SetCombinerAndBlender();
 
-    scaleX = sprite->sprite.scaleW/1024.0f;
-    scaleY = sprite->sprite.scaleH/1024.0f;
+    scaleX = sprite->scaleW/1024.0f;
+    scaleY = sprite->scaleH/1024.0f;
 
     if( width == 0 || height == 0 )
     {
@@ -271,13 +268,13 @@ void RiceRender_DrawSpriteR(uObjTxSprite *sprite, bool initCombiner, uint32_t ti
     if (gRDP.otherMode.depth_source==1)
         depth = gRDP.fPrimitiveDepth;
 
-    x0 = sprite->sprite.objX/4.0f;
-    y0 = sprite->sprite.objY/4.0f;
-    x1 = sprite->sprite.imageW / 32.0f / scaleX + x0;
-    y1 = sprite->sprite.imageH / 32.0f / scaleY + y0;
+    x0 = sprite->objX/4.0f;
+    y0 = sprite->objY/4.0f;
+    x1 = sprite->imageW / 32.0f / scaleX + x0;
+    y1 = sprite->imageH / 32.0f / scaleY + y0;
 
-    if( sprite->sprite.imageFlags&1    ) { float temp = x0; x0 = x1; x1 = temp; } /* flip X */
-    if( sprite->sprite.imageFlags&0x10 ) { float temp = y0; y0 = y1; y1 = temp; } /* flip Y */
+    if( sprite->imageFlags&1    ) { float temp = x0; x0 = x1; x1 = temp; } /* flip X */
+    if( sprite->imageFlags&0x10 ) { float temp = y0; y0 = y1; y1 = temp; } /* flip Y */
 
     g_texRectTVtx[0].x = (gObjMtxReal.A*x0 + gObjMtxReal.B*y0 + gObjMtxReal.X)*windowSetting.fMultX;
     g_texRectTVtx[0].y = (gObjMtxReal.C*x0 + gObjMtxReal.D*y0 + gObjMtxReal.Y)*windowSetting.fMultY;
@@ -288,14 +285,14 @@ void RiceRender_DrawSpriteR(uObjTxSprite *sprite, bool initCombiner, uint32_t ti
     g_texRectTVtx[3].x = (gObjMtxReal.A*x0 + gObjMtxReal.B*y1 + gObjMtxReal.X)*windowSetting.fMultX;
     g_texRectTVtx[3].y = (gObjMtxReal.C*x0 + gObjMtxReal.D*y1 + gObjMtxReal.Y)*windowSetting.fMultY;
 
-    g_texRectTVtx[0].tcord[0].u = left/tex->m_fTexWidth;
-    g_texRectTVtx[0].tcord[0].v = top/tex->m_fTexHeight;
-    g_texRectTVtx[1].tcord[0].u = (left+width)/tex->m_fTexWidth;
-    g_texRectTVtx[1].tcord[0].v = top/tex->m_fTexHeight;
-    g_texRectTVtx[2].tcord[0].u = (left+width)/tex->m_fTexWidth;
-    g_texRectTVtx[2].tcord[0].v = (top+height)/tex->m_fTexHeight;
-    g_texRectTVtx[3].tcord[0].u = left/tex->m_fTexWidth;
-    g_texRectTVtx[3].tcord[0].v = (top+height)/tex->m_fTexHeight;
+    g_texRectTVtx[0].tcord[0].u = 0;
+    g_texRectTVtx[0].tcord[0].v = 0;
+    g_texRectTVtx[1].tcord[0].u = width/tex->m_fTexWidth;
+    g_texRectTVtx[1].tcord[0].v = 0;
+    g_texRectTVtx[2].tcord[0].u = width/tex->m_fTexWidth;
+    g_texRectTVtx[2].tcord[0].v = height/tex->m_fTexHeight;
+    g_texRectTVtx[3].tcord[0].u = 0;
+    g_texRectTVtx[3].tcord[0].v = height/tex->m_fTexHeight;
 
     for (i = 0; i < 4; i++)
     {
@@ -530,14 +527,8 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
 
     rice_combiner.alphaTest = false;
 
-    if( options.enableHackForGames != HACK_FOR_YOSHI )
-    {
-        float s1 = (x1-x0)*scaleX + s0;
-        float t1 = (y1-y0)*scaleY + t0;
-        RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, u0, v0,
-            s1/texW, t1/texH, difColor, speColor, depth, 1);
-    }
-    else if( x2 >= x1 )
+    /* the image goes on from its other edge */
+    if( x2 >= x1 )
     {
         float s1 = (x1-x0)*scaleX + s0;
         if( y2 >= y1 )
@@ -575,22 +566,21 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
 }
 
 /* without rotation */
-void RiceRender_DrawSprite(uObjTxSprite *sprite, bool rectR)
+void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR)
 {
     float objX, objY, width, high, scaleW, scaleH;
     float x0, y0, x1, y1, depth;
     GLint iClampS, iClampT;
-    CTexture *pTexture;
 
     RiceRender_SpriteDrawn();
     RiceRender_SetCombinerAndBlender();
 
-    objX = sprite->sprite.objX/4.0f;
-    objY = sprite->sprite.objY/4.0f;
-    width = sprite->sprite.imageW / 32.0f;
-    high = sprite->sprite.imageH / 32.0f;
-    scaleW = sprite->sprite.scaleW/1024.0f;
-    scaleH = sprite->sprite.scaleH/1024.0f;
+    objX = sprite->objX/4.0f;
+    objY = sprite->objY/4.0f;
+    width = sprite->imageW / 32.0f;
+    high = sprite->imageH / 32.0f;
+    scaleW = sprite->scaleW/1024.0f;
+    scaleH = sprite->scaleH/1024.0f;
 
     if( g_curRomInfo.bIncTexRectEdge )
     {
@@ -616,20 +606,20 @@ void RiceRender_DrawSprite(uObjTxSprite *sprite, bool rectR)
         y0 = objY;
         x1 = objX + width / scaleW;
         y1 = objY + high / scaleH;
+    }
 
-        if( (sprite->sprite.imageFlags&1) ) /* flipX */
-        {
-            float temp = x0;
-            x0 = x1;
-            x1 = temp;
-        }
+    if( (sprite->imageFlags&1) ) /* flipX */
+    {
+        float temp = x0;
+        x0 = x1;
+        x1 = temp;
+    }
 
-        if( (sprite->sprite.imageFlags&0x10) ) /* flipY */
-        {
-            float temp = y0;
-            y0 = y1;
-            y1 = temp;
-        }
+    if( (sprite->imageFlags&0x10) ) /* flipY */
+    {
+        float temp = y0;
+        y0 = y1;
+        y1 = temp;
     }
 
     /* save the current clamp type */
@@ -640,63 +630,10 @@ void RiceRender_DrawSprite(uObjTxSprite *sprite, bool rectR)
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     /* draw the 2D sprite as 2 triangles */
     depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
-    pTexture = g_textures[0].m_pCTexture;
-    RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, 0, 0, 1/pTexture->m_fXScale, 1/pTexture->m_fYScale,
+    RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, 0, 0,
+        sprite->imageW / 32.0f / g_textures[0].m_fTexWidth, sprite->imageH / 32.0f / g_textures[0].m_fTexHeight,
         0xffffffff, 0, depth, 1);
     /* return clamp type to original setting */
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, iClampS);
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, iClampT);
-}
-
-void RiceRender_LoadObjSprite(uObjTxSprite *sprite, bool useTIAddr)
-{
-    TxtrInfo gti;
-
-    (void)useTIAddr;
-
-    gti.Format  = sprite->sprite.imageFmt;
-    gti.Size    = sprite->sprite.imageSiz;
-
-    gti.Address = RSPSegmentAddr(sprite->txtr.block.image);
-    gti.Address += sprite->sprite.imageAdrs<<3;
-    gti.LeftToLoad      = 0;
-    gti.TopToLoad       = 0;
-    gti.Palette = sprite->sprite.imagePal;
-    gti.PalAddress = (uint8_t *) &g_wRDPTlut[0];
-
-    if( sprite->txtr.block.type == S2DEX_OBJLT_TXTRBLOCK )
-    {
-        gti.WidthToCreate       = sprite->sprite.imageW/32;
-        if( sprite->sprite.imageW >= 0x8000 )
-        {
-            gti.WidthToCreate = (0x10000-sprite->sprite.imageW)/32;
-        }
-        gti.HeightToCreate  = sprite->sprite.imageH/32;
-        if( sprite->sprite.imageH >= 0x8000 )
-        {
-            gti.HeightToCreate  = (0x10000-sprite->sprite.imageH)/32;
-        }
-        gti.Pitch       = (2047/(sprite->txtr.block.tline-1)) << 3;
-    }
-    else if( sprite->txtr.block.type == S2DEX_OBJLT_TXTRTILE )
-    {
-        gti.WidthToCreate       = ((sprite->txtr.tile.twidth+1)>>2)<<(4-gti.Size);
-        gti.HeightToCreate  = (sprite->txtr.tile.theight+1)>>2;
-
-        if( gti.Size == G_IM_SIZ_4b )
-            gti.Pitch = gti.WidthToCreate >> 1;
-        else
-            gti.Pitch = gti.WidthToCreate << (gti.Size-1);
-    }
-
-    if( gti.Address + gti.Pitch*gti.HeightToCreate > g_dwRamSize )
-    {
-        TRACE0("Skip Obj sprite loading, memory out of bound");
-        return;
-    }
-
-    gti.TLutFmt = TLUT_FMT_RGBA16;
-    gti.bSwapped    = false;
-
-    RiceRender_SetCurrentTextureEntry(0, RiceRender_LoadRDRAM(&gti));
 }

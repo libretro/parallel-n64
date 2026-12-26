@@ -1,24 +1,90 @@
 #!/usr/bin/env python3
-"""S2DEX's backgrounds and sprites, texel for texel.
+"""S2DEX's backgrounds, sprites and rectangles, texel for texel.
 
-A cartridge built here hands the HLE RSP an S2DEX display list (its microcode
-told by its name): a background in one cycle and in copy mode, one of 8 bits
-through the palette, one read from its middle on, a sprite and a rectangle,
-each a texel to the N64's pixel. GLideN64 (the backgrounds) and glN64, on GL and
-on Vulkan, must show every texel's own color where it goes. glN64 drew every background as
-what memory it was given happened to hold: it gathered the image's bytes on
-top of each other.
+A cartridge built here hands the HLE RSP a display list of S2DEX 1.x's, or of
+S2DEX2's (told by their names): a background in one cycle and in copy mode, one
+of 8 bits through the palette, one read from its middle on, whose other half is
+its start; and each kind of object, its texture loaded by the RDP's commands or
+by S2DEX's own, flipped, moved, scaled and turned. Textures S2DEX has the flag
+of are not loaded again, nor lists it has it of run (Graphics/RSP/rsp_s2dex.h).
+Every renderer must show every texel's own color where it goes, on GL and on
+Vulkan. (GLideN64 puts objects where the microcode's corrections do: of them,
+those of a flag are compared, with the same one drawn without.)
 
-  s2dex_images.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk]
+  s2dex_images.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--kind KIND]
 """
 import argparse, os, struct, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gliden64_hle_dl as g  # noqa: E402
 
-BG, SPRITE, MATRIX, IMAGE, PALETTE = 0x203100, 0x203200, 0x203300, 0x203400, 0x203d00
+BG, SPRITE, MATRIX, IMAGE, PALETTE = 0x203200, 0x203240, 0x203300, 0x203400, 0x203d00
 X, Y, W, H = 40, 40, 32, 32
-KINDS = ("one cycle", "copy", "copy, filtering", "8-bit", "from its middle", "sprite", "rectangle")
+KINDS = ("one cycle", "copy", "copy, filtering", "8-bit", "from its middle", "copy, middle", "sprite", "rectangle")
+# the objects S2DEX loads itself: what is loaded, the command that draws it,
+# and what is told of either
+OBJECTS = {
+    "block": ("block", "sprite"),
+    "block, rectangle": ("block", "rectangle"),
+    "block, rectangle R": ("block", "rectangle R"),
+    "tile": ("tile", "sprite"),
+    "tile, rectangle": ("tile", "rectangle"),
+    "8-bit, sprite": ("tlut", "sprite"),
+    "8-bit, rectangle": ("tlut", "rectangle"),
+    "4-bit, palette 5": ("4-bit", "sprite"),
+    "4-bit, rectangle": ("4-bit", "rectangle"),
+    "with a sprite": ("block", "with a sprite"),
+    "with a rectangle": ("block", "with a rectangle"),
+    "with a rectangle R": ("block", "with a rectangle R"),
+    "lower half": ("block", "sprite", "lower"),
+    "lower rectangle": ("block", "rectangle", "lower"),
+    "flipped S": ("block", "sprite", "flip S"),
+    "flipped T": ("block", "sprite", "flip T"),
+    "rectangle, S": ("block", "rectangle", "flip S"),
+    "rectangle, T": ("block", "rectangle", "flip T"),
+    "rectangle R, S": ("block", "rectangle R", "flip S"),
+    "moved": ("block", "sprite", "moved"),
+    "moved, R": ("block", "rectangle R", "moved"),
+    "sub-matrix": ("block", "sprite", "moved by the lesser"),
+    "matrix unused": ("block", "rectangle", "moved, not"),
+    "twice as large": ("block", "sprite", "scaled"),
+    "rectangle, twice": ("block", "rectangle", "scaled"),
+    "base scale 2, R": ("block", "rectangle R", "base scale"),
+    "turned": ("block", "sprite", "turned"),
+    "still loaded": ("block", "sprite", "again"),
+    "with a moved one": ("block", "with a rectangle", "moved, not"),
+    "set status": ("block", "sprite", "set"),
+    "selected": ("block", "sprite", "selected"),
+    "selected, last": ("block", "sprite", "selected, last"),
+}
+COMMANDS = {"sprite": 0x04, "rectangle": 0x03, "rectangle R": 0xB2,
+            "with a sprite": 0xC2, "with a rectangle": 0xC3, "with a rectangle R": 0xC4}
+TXTR, TLUT = SPRITE - 24, 0x203280
+LIST, WRONG = 0x203340, 0x2033C0
+# S2DEX2's numbers for S2DEX 1.x's commands
+SECOND = {0x01: 0x09, 0x02: 0x0A, 0x03: 0x01, 0x04: 0x02, 0x05: 0xDC, 0x06: 0xDE, 0xB0: 0x04, 0xB2: 0xDA, 0xB8: 0xDF,
+          0xC1: 0x05, 0xC2: 0x06, 0xC3: 0x07, 0xC4: 0x08}
+# the microcodes: their name and the sum Glide64 tells them by
+MICROCODES = ((b"RSP Gfx ucode S2DEX  1.06 Yoshitaka Yasumoto Nintendo.", 0x74AF0A74),
+              (b"RSP Gfx ucode S2DEX       fifo 2.05  Yoshitaka Yasumoto 1998 Nintendo.", 0x9551177B))
+
+
+def commands(second):
+    """a list, and what adds an S2DEX 1.x command to it, as S2DEX2's if @second"""
+    c = []
+
+    def cmd(a, b=0):
+        op = a >> 24
+        if second:
+            if op in (0xB9, 0xBA):                                           # a part of the modes
+                place, length = a >> 8 & 255, a & 255
+                a = (0xE3 if op == 0xBA else 0xE2) << 24 | 32 - place - length << 8 | length - 1
+            elif op == 0xBC:
+                a = 0xDB << 24 | (a & 255) << 16 | a >> 8 & 0xFFFF
+            elif op in SECOND:
+                a = SECOND[op] << 24 | a & 0xFFFFFF
+        c.extend((a, b))
+    return c, cmd
 
 
 def color(x, y):
@@ -26,9 +92,9 @@ def color(x, y):
     return (x * 31 // (W - 1)) << 11 | (y * 31 // (H - 1)) << 6 | ((x // 4 ^ y // 4) & 1) * 31 << 1 | 1
 
 
-def display_list(kind):
-    c = []
-    cmd = lambda a, b=0: c.extend((a, b))
+def display_list(kind, second):
+    c, cmd = commands(second)
+    cmd(0xFF10013F, g.FB + 0x80000)                                          # (Glide64: a frame ends here)
     cmd(0xE7000000)
     cmd(0xBA001402, 3 << 20)                                                 # fill: black
     cmd(0xFF10013F, g.FB)
@@ -40,36 +106,149 @@ def display_list(kind):
     cmd(0xBA000C02, 0x2000 if "filtering" in kind else 0)                    # point sampled, or a filter copies ignore
     cmd(0xB900031D, 0 if "copy" in kind else 0x0F0A4000)
     cmd(0xFCFFFFFF, 0xFFFCF279)                                              # TEXEL0
+    if kind in OBJECTS:
+        what, draw = OBJECTS[kind][:2]
+        cmd(0x05170000, MATRIX)
+        if "lesser" in OBJECTS[kind][-1]:
+            cmd(0x05070002, MATRIX + 0x20)
+        if what in ("tlut", "4-bit"):
+            cmd(0xBA000E02, 2 << 14)
+            cmd(0xC1000017, TLUT)
+        how = OBJECTS[kind][-1]
+        if how == "set":                                                     # (what has the flag is another texture)
+            cmd(0xC1000017, TXTR + 0x80)
+            cmd(0xBC000008 | 0 << 8, 0)
+        if "with" not in draw:
+            cmd(0xC1000017, TXTR)
+        if OBJECTS[kind][-1] == "again":                                     # (not loaded: it has the flag)
+            cmd(0xC1000017, TXTR + 0x80)
+        last = how == "selected, last"
+        if "selected" in how:                                                # the sprite is in a list, run once
+            for n, at in enumerate((LIST, WRONG)):
+                if n and last:                                               # (this one is not come back from)
+                    break
+                cmd(0xE4000000 | 8 << 16 | at & 0xFFFF, 0x1234)
+                cmd(0xB0000000 | last << 16 | at >> 16, 0xFFFF)
+            if last:
+                cmd(0x06000000, WRONG)
+        else:
+            cmd(COMMANDS[draw] << 24 | (0x2F if "with" in draw else 0), TXTR if "with" in draw else SPRITE)
+    elif kind == "8-bit":
+        cmd(0xBA000E02, 2 << 14)
     if kind == "8-bit":
         cmd(0xFD100000, PALETTE)
         cmd(0xF5000100, 7 << 24)
         cmd(0xF0000000, 7 << 24 | 255 << 14)
-        cmd(0xBA000E02, 2 << 14)
     if kind in ("sprite", "rectangle"):
         cmd(0xFD100001, IMAGE)
         cmd(0xF5100000, 7 << 24)
         cmd(0xF3000000, 7 << 24 | (W * H - 1) << 12 | 2048 // (W // 4))
-        cmd(0x05000017, MATRIX)
-        cmd(0x04000017 if kind == "sprite" else 0x03000017, SPRITE)
-    else:
-        cmd(0x02000017 if "copy" in kind else 0x0100001B, BG)
+        cmd(0x05170000, MATRIX)
+        cmd(0x04000000 if kind == "sprite" else 0x03000000, SPRITE)
+    elif kind not in OBJECTS:
+        cmd(0x02000000 if "copy" in kind else 0x01000000, BG)
     cmd(0xE9000000)
     cmd(0xB8000000)
     return struct.pack(">%dI" % len(c), *c)
 
 
-def cartridge(path, kind):
+def lists(second):
+    """the sprite's own list, and one that must not be run: it fills the picture"""
+    out = []
+    for body in ([(0x04000000, SPRITE), (0xE9000000, 0)],
+                 [(0xE7000000, 0), (0xBA001402, 3 << 20), (0xF7000000, 0xF801F801),
+                  (0xF6000000 | (X + W) * 4 << 12 | (Y + H) * 4, X * 4 << 12 | Y * 4)]):
+        c, cmd = commands(second)
+        for word in body + [(0xB8000000, 0)]:
+            cmd(*word)
+        out.append(struct.pack(">%dI" % len(c), *c))
+    return {LIST: out[0], WRONG: out[1]}
+
+
+def object_areas(kind):
+    """the object's texture, palette, sprite and matrix"""
+    what, draw = OBJECTS[kind][:2]
+    how = OBJECTS[kind][2] if len(OBJECTS[kind]) > 2 else ""
+    fmt, siz = {"tlut": (2, 1), "4-bit": (2, 0)}.get(what, (0, 2))
+    words = (W << siz >> 1) // 8                                             # a row
+    tag = lambda n: struct.pack(">II", n, 0xFFFFFFFF)
+    if what == "tile":
+        txtr = struct.pack(">IIHHHH", 0x00FC1034, IMAGE, 0, words * 4 - 1, H * 4 - 1, 0) + tag(IMAGE)
+    else:
+        txtr = struct.pack(">IIHHHH", 0x1033, IMAGE, 0, words * H - 1, (2048 + words - 1) // words, 0) + tag(IMAGE)
+    entries = 16 if what == "4-bit" else 256
+    tlut = struct.pack(">IIHHHH", 0x30, PALETTE, 256 + (5 * 16 if what == "4-bit" else 0), entries - 1, 0, 4)
+    x, y, scale, base, m = X, Y, 1024, 1024, (0x10000, 0, 0, 0x10000, 0, 0)
+    h, adrs = H, 0
+    if how == "lower":
+        h, adrs = H // 2, words * H // 2
+    if how.startswith("moved"):
+        m = (0x10000, 0, 0, 0x10000, 24 << 2, 8 << 2)
+        if "not" not in how:
+            x, y = x - 24, y - 8
+    if how == "scaled":
+        scale = 512
+    if how == "base scale":                                                  # places and sizes, half of what is said
+        x, y, scale, base = 2 * x, 2 * y, 512, 2048
+    if how == "turned":                                                      # x = X + W - y', y = Y + x'
+        x, y, m = 0, 0, (0, -0x10000, 0x10000, 0, (X + W) << 2, Y << 2)
+    flags = (1 if how == "flip S" else 0) | (16 if how == "flip T" else 0)
+    sprite = struct.pack(">hHHHhHHHHHBBBB", x << 2, scale, W << 5, 0, y << 2, scale, h << 5, 0, words, adrs,
+                         fmt, siz, 5 if what == "4-bit" else 0, flags)
+    matrix = struct.pack(">iiiihhHH", *(m[:4] + ((0, 0) if "lesser" in how else m[4:]) + (base, base)))
+    areas = {TXTR: txtr + sprite, MATRIX: matrix.ljust(0x20, b"\0") + struct.pack(">hhHH", m[4], m[5], base, base),
+             TLUT: tlut + tag(PALETTE),
+             TXTR + 0x80: struct.pack(">IIHHHH", 0x1033, 0x200000, 0, words * H - 1, 256, 0) + tag(IMAGE)}
+    row = lambda y: [index(x, y) for x in range(W)]
+    if what == "tlut":
+        areas[IMAGE] = b"".join(bytes(row(y)) for y in range(H))
+    if what == "4-bit":
+        areas[IMAGE] = b"".join(bytes((a & 15) << 4 | b & 15 for a, b in zip(row(y)[::2], row(y)[1::2])) for y in range(H))
+        areas[PALETTE] = b"".join(struct.pack(">H", indexed(i * 16 + 5)) for i in range(16)) + b"\0" * 480
+    return areas
+
+
+def wanted(kind, x, y):
+    """the 5551 color shown at @x, @y of the N64's pixels from X, Y on (None: black)"""
+    if kind not in OBJECTS:
+        u = (x + 16) % W if "middle" in kind else x
+        return (indexed(index(u, y)) if kind == "8-bit" else color(u, y)) if u < W and x < W and y < H else 0
+    what, how = OBJECTS[kind][0], OBJECTS[kind][2] if len(OBJECTS[kind]) > 2 else ""
+    h = H // 2 if how == "lower" else H
+    if how == "scaled":
+        x, y = x // 2, y // 2
+    if how == "turned":
+        x, y = y, W - 1 - x
+    if not (0 <= x < W and 0 <= y < h):
+        return 0
+    if how == "flip S":
+        x = W - 1 - x
+    if how == "flip T":
+        y = H - 1 - y
+    if how == "lower":
+        y += h
+    if what == "4-bit":
+        return indexed((index(x, y) & 15) * 16 + 5)
+    return indexed(index(x, y)) if what == "tlut" else color(x, y)
+
+
+def cartridge(path, kind, second=False):
     ci8 = kind == "8-bit"
-    at = 16 if kind == "from its middle" else 0
+    at = 16 if "middle" in kind else 0
     bg = struct.pack(">HHhHHHhHIHBBHHHHiI", at << 5, W << 2, X << 2, W << 2, 0, H << 2, Y << 2, H << 2,
                      IMAGE, 0, 2 if ci8 else 0, 1 if ci8 else 2, 0, 0, 1024, 1024, 0, 0)
     sprite = struct.pack(">hHHHhHHHHHBBBB", X << 2, 1024, W << 5, 0, Y << 2, 1024, H << 5, 0, W // 4, 0, 0, 2, 0, 0)
     texels = [(x, y) for y in range(H) for x in range(W)]
     image = b"".join(struct.pack(">B" if ci8 else ">H", index(x, y) if ci8 else color(x, y)) for x, y in texels)
-    areas = {g.DL: display_list(kind), BG: bg, SPRITE: sprite, IMAGE: image,
+    areas = {g.DL: display_list(kind, second), BG: bg, SPRITE: sprite, IMAGE: image,
              MATRIX: struct.pack(">iiiihhHH", 0x10000, 0, 0, 0x10000, 0, 0, 1024, 1024),
              PALETTE: b"".join(struct.pack(">H", indexed(i)) for i in range(256)),
-             g.UDATA: (b"\0" * 0x40 + b"RSP Gfx ucode S2DEX  1.06 Yoshitaka Yasumoto Nintendo." + b"\0").ljust(0x800, b"\0")}
+             g.UCODE: struct.pack(">I", MICROCODES[second][1]).ljust(0x1000, b"\0"),
+             g.UDATA: (b"\0" * 0x40 + MICROCODES[second][0] + b"\0").ljust(0x800, b"\0")}
+    if kind in OBJECTS:
+        del areas[SPRITE]
+        areas.update(object_areas(kind))
+        areas.update(lists(second))
     g.cartridge(path, False, "S2DEX IMAGES", areas=areas)
 
 
@@ -82,12 +261,11 @@ def indexed(i):
 
 
 def wrong(frame, kind, bgra):
-    """the texels, of W x H, not shown in all of their pixel"""
+    """the pixels, of twice W x H from X, Y on, not all of the color wanted"""
     bad = 0
-    for y in range(H):
-        for x in range(W):
-            u = (x + 16) % W if kind == "from its middle" else x
-            c = indexed(index(u, y)) if kind == "8-bit" else color(u, y)
+    for y in range(2 * H):
+        for x in range(2 * W):
+            c = wanted(kind, x, y)
             want = [(v << 3 | v >> 2) for v in (c >> 11 & 31, c >> 6 & 31, c >> 1 & 31)]
             for k in range(4):
                 px = g.pixel(frame, 2 * (X + x) + (k & 1), 2 * (Y + y) + (k >> 1))
@@ -103,23 +281,36 @@ def main():
     ap.add_argument("--core", required=True)
     ap.add_argument("--gl", required=True)
     ap.add_argument("--vk")
+    ap.add_argument("--kind")
     a = ap.parse_args()
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for kind in KINDS:
-            rom = os.path.join(tmp, "%d.z64" % KINDS.index(kind))
-            cartridge(rom, kind)
+        plain = {}
+        for n, (second, kind) in enumerate((v, k) for v in (False, True) for k in KINDS + tuple(OBJECTS)):
+            if a.kind and kind != a.kind:
+                continue
+            rom = os.path.join(tmp, "%d.z64" % n)
+            cartridge(rom, kind, second)
             for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
-                for gfx in ("gliden64", "gln64") if host else ():
+                for gfx in ("gliden64", "gln64", "glide64", "rice") if host else ():
                     # (GLideN64 puts sprites where the microcode's corrections do)
-                    if gfx == "gliden64" and kind in ("sprite", "rectangle"):
+                    flagged = kind in OBJECTS and OBJECTS[kind][-1] in ("again", "set", "selected", "selected, last")
+                    if gfx == "gliden64" and kind not in KINDS[:6] and kind != "block" and not flagged:
                         continue
                     try:
-                        bad = wrong(g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
-                                          options=("parallel-n64-gln64-API=" + api,)), kind, api == "opengl")
+                        frame = g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
+                                      options=tuple("parallel-n64-%s-API=%s" % (q, api) for q in ("gln64", "glide64", "rice")))
+                        if gfx != "gliden64" or kind in KINDS[:6]:
+                            bad = wrong(frame, kind, api != "vulkan")
+                        else:
+                            if kind == "block":
+                                plain[second, api] = frame
+                            bad = 0 if any(frame[k] for k in range(0, len(frame), 4)) else "none"
+                            if (second, api) in plain and frame != plain[second, api]:
+                                bad = "other than drawn plainly: all"
                     except RuntimeError as e:
                         bad = str(e)[:80]
-                    print("%-16s %-8s %-7s %s" % (kind, gfx, api, "%s of %d texels wrong" % (bad, W * H) if bad else "ok"))
+                    print("%-6s %-18s %-8s %-7s %s" % ("S2DEX2" if second else "S2DEX", kind, gfx, api, "%s of %d pixels wrong" % (bad, 4 * W * H) if bad else "ok"))
                     failed += bool(bad)
     print("%d failed" % failed)
     return 1 if failed else 0

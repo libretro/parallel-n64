@@ -73,6 +73,7 @@ void gln64gSPObjRectangleR(uint32_t _sp);
 void gln64gSPObjSprite( uint32_t sp );
 void gln64gSPObjLoadTxtr( uint32_t tx );
 void gln64gSPObjLoadTxSprite( uint32_t txsp );
+void gln64gSPObjLoadTxRect( uint32_t txsp );
 void gln64gSPObjLoadTxRectR( uint32_t txsp );
 void gln64gSPBgRect1Cyc( uint32_t bg );
 void gln64gSPBgRectCopy( uint32_t bg );

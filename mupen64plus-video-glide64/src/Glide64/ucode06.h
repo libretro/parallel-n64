@@ -902,8 +902,37 @@ static void uc6_obj_movemem(uint32_t w0, uint32_t w1)
    }
 }
 
+/* (without its first) */
 static void uc6_select_dl(uint32_t w0, uint32_t w1)
 {
+}
+
+/* a list run where it is not done already (rsp_s2dex.h), or a texture
+ * rectangle: both commands of the first are taken here */
+static void uc6_rdphalf_0(uint32_t w0, uint32_t w1)
+{
+   const uint32_t a     = __RSP.PC[__RSP.PCi] & BMASK;
+   const uint32_t *next = (const uint32_t*)(gfx_info.RDRAM + a);
+   uint32_t how, list;
+
+   if (a + 8 > BMASK + 1 || !rsp_s2dex_selects(next[0], settings.ucode != ucode_S2DEX))
+   {
+      rdp_texrect(w0, w1);
+      return;
+   }
+   how  = next[0];
+   list = rsp_s2dex_select(gSP.status, w0, w1, how, next[1]);
+   __RSP.PC[__RSP.PCi] = a + 8;
+   if (list)
+      uc0_displaylist(how, list);
+}
+
+static void uc6_moveword(uint32_t w0, uint32_t w1)
+{
+   if (_SHIFTR(w0, 0, 8) == RSP_S2DEX_GENSTAT)
+      rsp_s2dex_set_status(gSP.status, _SHIFTR(w0, 8, 16), w1);
+   else
+      uc0_moveword(w0, w1);
 }
 
 static void uc6_obj_rendermode(uint32_t w0, uint32_t w1)
@@ -1042,6 +1071,13 @@ static void uc6_obj_rectangle_r(uint32_t w0, uint32_t w1)
 
 static void uc6_obj_loadtxtr(uint32_t w0, uint32_t w1)
 {
+   const uint32_t addr = RSP_SegmentToPhysical(w1) & BMASK & ~7;
+   const uint32_t *tx  = (const uint32_t*)(gfx_info.RDRAM + addr);
+
+   /* its place, flag and mask */
+   if (addr + 24 > BMASK + 1 || rsp_s2dex_done(gSP.status, tx[3] & 0xFFFF, tx[4], tx[5]))
+      return;
+
    rdp.s2dex_tex_loaded = true;
    g_gdp.flags |= UPDATE_TEXTURE;
 
@@ -1081,6 +1117,7 @@ static void uc6_loaducode(uint32_t w0, uint32_t w1)
 
    microcheck ();
    uc0_loadothermode(RSP_SegmentToPhysical(gDP.half_1));
+   rsp_s2dex_reset_status(gSP.status);
 }
 
 static void uc6_sprite2d(uint32_t w0, uint32_t w1)

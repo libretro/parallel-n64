@@ -136,6 +136,8 @@ static void uc1_rdphalf_1(uint32_t w0, uint32_t w1);
 static void uc1_branch_z(uint32_t w0, uint32_t w1);
 
 static void uc6_select_dl(uint32_t w0, uint32_t w1);
+static void uc6_rdphalf_0(uint32_t w0, uint32_t w1);
+static void uc6_moveword(uint32_t w0, uint32_t w1);
 static void uc6_obj_rendermode(uint32_t w0, uint32_t w1);
 static void uc6_bg_1cyc(uint32_t w0, uint32_t w1);
 static void uc6_bg_copy(uint32_t w0, uint32_t w1);
@@ -437,7 +439,7 @@ static rdp_instr gfx_instruction[12][256] =
       uc2_pop_matrix,         uc2_geom_mode,          uc2_matrix,             uc2_moveword,
       uc2_movemem,            uc2_load_ucode,         uc0_displaylist,        F3D_EndDL,
       gdp_no_op,                 uc1_rdphalf_1,          uc0_setothermode_l,     uc0_setothermode_h,
-      rdp_texrect,            rdp_texrect,            gdp_load_sync,           gdp_pipe_sync,
+      uc6_rdphalf_0,          rdp_texrect,            gdp_load_sync,           gdp_pipe_sync,
       gdp_tile_sync,           gdp_full_sync,           gdp_set_key_gb,         gdp_set_key_r,
       gdp_set_convert,         rdp_setscissor,         gdp_set_prim_depth,       rdp_setothermode,
       rdp_loadtlut,           uc2_rdphalf_2,          rdp_settilesize,        rdp_loadblock,
@@ -718,7 +720,7 @@ static rdp_instr gfx_instruction[12][256] =
       uc6_select_dl,              uc6_obj_rendermode,         uc6_obj_rectangle_r,            rdphalf_2,
       rdphalf_1,          uc1_line3d,             uc0_cleargeometrymode,  uc0_setgeometrymode,
       F3D_EndDL,              uc0_setothermode_l,     uc0_setothermode_h,     uc0_texture,
-      uc0_moveword,           uc0_popmatrix,          uc2_culldl,             uc1_tri1,
+      uc6_moveword,           uc0_popmatrix,          uc2_culldl,             uc1_tri1,
       // c0-ff: RDP commands
       gdp_no_op,               uc6_obj_loadtxtr,       uc6_obj_ldtx_sprite,    uc6_obj_ldtx_rect,
       uc6_ldtx_rect_r,        gdp_invalid,                  gdp_invalid,                  gdp_invalid,
@@ -729,7 +731,7 @@ static rdp_instr gfx_instruction[12][256] =
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_texrect,            rdp_texrect,        gdp_load_sync,           gdp_pipe_sync,
+      uc6_rdphalf_0,          rdp_texrect,        gdp_load_sync,           gdp_pipe_sync,
       gdp_tile_sync,           gdp_full_sync,           gdp_set_key_gb,           gdp_set_key_r,
       gdp_set_convert,         rdp_setscissor,         gdp_set_prim_depth,       rdp_setothermode,
       rdp_loadtlut,           gdp_invalid,                  rdp_settilesize,        rdp_loadblock,

@@ -2,6 +2,7 @@
 #include <retro_miscellaneous.h>
 #include <retro_inline.h>
 #include "S2DEX.h"
+#include "../../../Graphics/RSP/rsp_s2dex.h"
 #include "F3D.h"
 #include "F3DEX.h"
 #include "GBI.h"
@@ -715,7 +716,7 @@ void gSPObjLoadTxtr(u32 tx)
 	const u32 address = RSP_SegmentToPhysical(tx);
 	uObjTxtr *objTxtr = (uObjTxtr*)&RDRAM[address];
 
-	if ((gSP.status[objTxtr->block.sid >> 2] & objTxtr->block.mask) != objTxtr->block.flag) {
+	if (!rsp_s2dex_done(gSP.status, objTxtr->block.sid, objTxtr->block.flag, objTxtr->block.mask)) {
 		switch (objTxtr->block.type) {
 			case G_OBJLT_TXTRBLOCK:
 				gli_gDPSetTextureImage(G_IM_FMT_RGBA, G_IM_SIZ_16b, objTxtr->block.tsize + 1, objTxtr->block.image);
@@ -736,8 +737,6 @@ void gSPObjLoadTxtr(u32 tx)
 				gli_gDPLoadTLUT( G_TX_LOADTILE, 0, 0, objTxtr->tlut.pnum << 2, 0 );
 				break;
 		}
-		gSP.status[objTxtr->block.sid >> 2] =
-			(gSP.status[objTxtr->block.sid >> 2] & ~objTxtr->block.mask) | (objTxtr->block.flag & objTxtr->block.mask);
 	}
 }
 
@@ -1678,7 +1677,7 @@ void gli_S2DEX_MoveWord(u32 w0, u32 w1)
 	switch (_SHIFTR(w0, 0, 8))
 	{
 	case G_MW_GENSTAT:
-		gli_gSPSetStatus(_SHIFTR(w0, 0, 16), w1);
+		gli_gSPSetStatus(_SHIFTR(w0, 8, 16), w1);
 		break;
 	default:
 		gli_F3D_MoveWord(w0, w1);
@@ -1689,7 +1688,7 @@ void gli_S2DEX_MoveWord(u32 w0, u32 w1)
 void gli_S2DEX_RDPHalf_0(u32 w0, u32 w1) {
 	if (RSP.nextCmd == G_SELECT_DL) {
 		gSP.selectDL.addr = _SHIFTR(w0, 0, 16);
-		gSP.selectDL.sid = _SHIFTR(w0, 18, 8);
+		gSP.selectDL.sid = _SHIFTR(w0, 16, 8);
 		gSP.selectDL.flag = w1;
 		return;
 	}
@@ -1702,18 +1701,9 @@ void gli_S2DEX_RDPHalf_0(u32 w0, u32 w1) {
 
 void gli_S2DEX_Select_DL(u32 w0, u32 w1)
 {
-	u8 sid;
-	u32 flag;
-	u32 mask;
 	gSP.selectDL.addr |= (_SHIFTR(w0, 0, 16)) << 16;
-	sid = gSP.selectDL.sid;
-	flag = gSP.selectDL.flag;
-	mask = w1;
-	if ((gSP.status[sid] & mask) == flag)
-		/* Do nothing; */
+	if (rsp_s2dex_done(gSP.status, gSP.selectDL.sid, gSP.selectDL.flag, w1))
 		return;
-
-	gSP.status[sid] = (gSP.status[sid] & ~mask) | (flag & mask);
 
 	switch (_SHIFTR(w0, 16, 8))
 	{

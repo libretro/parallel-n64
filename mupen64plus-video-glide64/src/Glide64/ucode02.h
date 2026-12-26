@@ -342,6 +342,8 @@ static void uc2_moveword(uint32_t w0, uint32_t w1)
             glide64gSPSegment((offset >> 2) & 0xF, w1);
          break;
       case G_MW_FOG:
+         /* or S2DEX2's status (RSP_S2DEX_GENSTAT): its lists come here too */
+         rsp_s2dex_set_status(gSP.status, offset, w1);
          glide64gSPFogFactor((int16_t)_SHIFTR(w1, 16, 16), (int16_t)_SHIFTR(w1, 0, 16));
 
          /*offset must be 0 for move_fog, but it can be non zero in Nushi Zuri 64 - Shiokaze ni Notte		

@@ -405,7 +405,6 @@ extern "C" {
 #endif
 
 /* RSP_S2DEX.c's: the object state the S2DEX commands leave behind */
-extern uObjTxtr *gObjTxtr;
 extern uObjMtxReal gObjMtxReal;
 
 /* RSP_S2DEX.c's: the S2DEX microcode commands */
@@ -424,19 +423,31 @@ void RSP_S2DEX_OBJ_MOVEMEM(Gfx *gfx);
 void RSP_S2DEX_BG_1CYC(Gfx *gfx);
 void RSP_S2DEX_BG_1CYC_2(Gfx *gfx);
 void RSP_S2DEX_OBJ_RECTANGLE_R(Gfx *gfx);
+void RSP_S2DEX_MoveWord(Gfx *gfx);
+void RSP_S2DEX2_RDPHALF_0(Gfx *gfx);
+void RSP_S2DEX2_MoveWord(Gfx *gfx);
+void RSP_S2DEX2_OBJ_MOVEMEM(Gfx *gfx);
 
-/* RSP_Parser.cpp's: the commands S2DEX falls through to */
+/* RSP_Parser.c's: the commands S2DEX falls through to, or has the RDP do */
 void RSP_GBI1_Tri2(Gfx *gfx);
 void RSP_GBI0_Mtx(Gfx *gfx);
+void RSP_GBI0_DL(Gfx *gfx);
+void RSP_GBI1_MoveWord(Gfx *gfx);
+void RSP_GBI2_MoveWord(Gfx *gfx);
+void RSP_GBI2_MoveMem(Gfx *gfx);
 void DLParser_TexRect(Gfx *gfx);
+void DLParser_SetTImg(Gfx *gfx);
+void DLParser_SetTile(Gfx *gfx);
+void DLParser_SetTileSize(Gfx *gfx);
+void DLParser_LoadBlock(Gfx *gfx);
+void DLParser_LoadTile(Gfx *gfx);
+void DLParser_LoadTLut(Gfx *gfx);
 
 /* RenderExt.c's: the S2DEX backgrounds and sprites drawn */
 void RiceRender_ObjBGCopy(uObjBg *bg);
 void RiceRender_ObjBG1CYC(uObjScaleBg *bg);
-void RiceRender_LoadObjSprite(uObjTxSprite *sprite, bool useTIAddr);
-void RiceRender_DrawSprite(uObjTxSprite *sprite, bool rectR);
-void RiceRender_DrawSpriteR(uObjTxSprite *sprite, bool initCombiner, uint32_t tile,
-      uint32_t left, uint32_t top, uint32_t width, uint32_t height);
+void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR);
+void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile, uint32_t width, uint32_t height);
 
 #ifdef __cplusplus
 }

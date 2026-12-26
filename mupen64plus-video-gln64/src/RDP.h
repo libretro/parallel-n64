@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 void RDP_Init(void);
+void RDP_TexRect( uint32_t w0, uint32_t w1 );
 void RDP_Half_1(uint32_t _c);
 void RDP_ProcessRDPList();
 void RDP_RepeatLastLoadBlock(void);

@@ -18,6 +18,7 @@
 #include "Textures.h"
 #include "Config.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
 
 void RSP_LoadMatrix( float mtx[4][4], uint32_t address )
 {
@@ -72,6 +73,7 @@ void RSP_ProcessDList(void)
    if ((uc_start != __RSP.uc_start) || (uc_dstart != __RSP.uc_dstart))
       gln64gSPLoadUcodeEx( uc_start, uc_dstart, uc_dsize );
    F3D_StartOtherMode( uc_dstart );
+   rsp_s2dex_reset_status( gSP.status );
 
    gln64gDPSetAlphaCompare(G_AC_NONE);
    gln64gDPSetDepthSource(G_ZS_PIXEL);

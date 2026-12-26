@@ -8,6 +8,9 @@
 #include "gSP.h"
 #include "gDP.h"
 #include "RSP.h"
+#include "RDP.h"
+#include "N64.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
 
 void S2DEX_BG_1Cyc( uint32_t w0, uint32_t w1 )
 {
@@ -44,11 +47,48 @@ void S2DEX_Obj_MoveMem( uint32_t w0, uint32_t w1 )
 	}
 }
 
+/* a list run where it is not done already (rsp_s2dex.h), or a texture
+ * rectangle: both commands of the first are taken here */
+static void half_0( uint32_t w0, uint32_t w1, int gbi2 )
+{
+	const uint32_t *next = (const uint32_t*)&gfx_info.RDRAM[__RSP.PC[__RSP.PCi]];
+	uint32_t how, list;
+
+	if (!rsp_s2dex_selects( (uint32_t)__RSP.nextCmd << 24, gbi2 ))
+	{
+		RDP_TexRect( w0, w1 );
+		return;
+	}
+	if (__RSP.PC[__RSP.PCi] + 8 > RDRAMSize)
+		return;
+	how  = next[0];
+	list = rsp_s2dex_select( gSP.status, w0, w1, how, next[1] );
+	__RSP.PC[__RSP.PCi] += 8;
+	if (list)
+		F3D_DList( how, list );
+}
+
+void S2DEX_RDPHalf_0( uint32_t w0, uint32_t w1 )
+{
+	half_0( w0, w1, 0 );
+}
+
+void S2DEX2_RDPHalf_0( uint32_t w0, uint32_t w1 )
+{
+	half_0( w0, w1, 1 );
+}
+
+/* (without its first) */
 void S2DEX_Select_DL( uint32_t w0, uint32_t w1 )
 {
-#ifdef DEBUG
-	LOG(LOG_WARNING, "S2DEX_Select_DL unimplemented\n");
-#endif
+}
+
+static void S2DEX_MoveWord( uint32_t w0, uint32_t w1 )
+{
+	if (_SHIFTR( w0, 0, 8 ) == RSP_S2DEX_GENSTAT)
+		rsp_s2dex_set_status( gSP.status, _SHIFTR( w0, 8, 16 ), w1 );
+	else
+		F3D_MoveWord( w0, w1 );
 }
 
 void S2DEX_Obj_RenderMode( uint32_t w0, uint32_t w1 )
@@ -73,7 +113,7 @@ void S2DEX_Obj_LdTx_Sprite( uint32_t w0, uint32_t w1 )
 
 void S2DEX_Obj_LdTx_Rect( uint32_t w0, uint32_t w1 )
 {
-	gln64gSPObjLoadTxSprite( w1 );
+	gln64gSPObjLoadTxRect( w1 );
 }
 
 void S2DEX_Obj_LdTx_Rect_R( uint32_t w0, uint32_t w1 )
@@ -103,7 +143,8 @@ void S2DEX_Init(void)
    GBI_SetGBI( G_OBJ_LDTX_SPRITE,      S2DEX_OBJ_LDTX_SPRITE,  S2DEX_Obj_LdTx_Sprite );
    GBI_SetGBI( G_OBJ_LDTX_RECT,        S2DEX_OBJ_LDTX_RECT,    S2DEX_Obj_LdTx_Rect );
    GBI_SetGBI( G_OBJ_LDTX_RECT_R,      S2DEX_OBJ_LDTX_RECT_R,  S2DEX_Obj_LdTx_Rect_R );
-   GBI_SetGBI( G_MOVEWORD,             F3D_MOVEWORD,           F3D_MoveWord );
+   GBI_SetGBI( G_MOVEWORD,             F3D_MOVEWORD,           S2DEX_MoveWord );
+   GBI_SetGBI( G_RDPHALF_0,            S2DEX_RDPHALF_0,        S2DEX_RDPHalf_0 );
    GBI_SetGBI( G_SETOTHERMODE_H,       F3D_SETOTHERMODE_H,     S2DEX_SetOtherMode_H );
    GBI_SetGBI( G_SETOTHERMODE_L,       F3D_SETOTHERMODE_L,     S2DEX_SetOtherMode_L );
    GBI_SetGBI( G_ENDDL,                F3D_ENDDL,              F3D_EndDL );

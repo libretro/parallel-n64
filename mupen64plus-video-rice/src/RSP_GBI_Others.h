@@ -302,9 +302,8 @@ void DLParser_OgreBatter64BG(Gfx *gfx)
 
 void DLParser_Bomberman2TextRect(Gfx *gfx)
 {
-    uObjTxSprite drawinfo;
     uint32_t dwTile;
-    uObjSprite *info;
+    const uObjSprite *info;
     uint32_t dwAddr;
     uint8_t *rdram_u8;
     /* Bomberman 64 - The Second Attack! (U) [!] */
@@ -327,8 +326,7 @@ void DLParser_Bomberman2TextRect(Gfx *gfx)
     
     /* RiceRender_SetCombinerAndBlender(); */
 
-    memcpy( &(drawinfo.sprite), info, sizeof(uObjSprite));
-    RiceRender_DrawSpriteR(&drawinfo, false, dwTile, 0, 0, drawinfo.sprite.imageW/32, drawinfo.sprite.imageH/32);
+    RiceRender_DrawSpriteR(info, dwTile, info->imageW/32, info->imageH/32);
 }
 
 void RSP_MoveWord_DKR(Gfx *gfx)

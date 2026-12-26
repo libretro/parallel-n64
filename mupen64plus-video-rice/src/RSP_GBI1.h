@@ -189,6 +189,7 @@ void RSP_GBI1_LoadUCode(Gfx *gfx)
     ucode = DLParser_CheckUcode(dwUcStart, dwUcDStart, dwSize, 8);
     RSP_SetUcode(ucode, ucodeCheckedLines, dwUcStart, dwUcDStart, dwSize);
     rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, dwUcDStart);
+    rsp_s2dex_reset_status(gSP.status);
 }
 
 void RSP_GFX_Force_Matrix(uint32_t dwAddr)

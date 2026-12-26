@@ -13,6 +13,8 @@ void S2DEX_Obj_Rectangle( uint32_t w0, uint32_t w1 );
 void S2DEX_Obj_Sprite( uint32_t w0, uint32_t w1 );
 void S2DEX_Obj_MoveMem( uint32_t w0, uint32_t w1 );
 void S2DEX_Select_DL( uint32_t w0, uint32_t w1 );
+void S2DEX_RDPHalf_0( uint32_t w0, uint32_t w1 );
+void S2DEX2_RDPHalf_0( uint32_t w0, uint32_t w1 );
 void S2DEX_Obj_RenderMode( uint32_t w0, uint32_t w1 );
 void S2DEX_Obj_Rectangle_R( uint32_t w0, uint32_t w1 );
 void S2DEX_Obj_LoadTxtr( uint32_t w0, uint32_t w1 );

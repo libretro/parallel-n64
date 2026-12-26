@@ -57,6 +57,7 @@
 #include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
 #include "../../Graphics/rdp_coverage.h"
 
 /* ---- coverage the game reads back (Graphics/rdp_coverage.h) ---- */
@@ -490,6 +491,7 @@ void glide64ProcessDList(void)
   __RSP.PC[__RSP.PCi] = dlist_start;
   __RSP.count         = -1;
   uc0_startothermode(*(uint32_t*)(gfx_info.DMEM+0xFD8));
+  rsp_s2dex_reset_status(gSP.status);
   __RSP.halt          = 0;
 
   if (settings.ucode == ucode_Turbo3d)

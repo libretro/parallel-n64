@@ -8,6 +8,15 @@
 #include "gSP.h" 
 #include "gDP.h"
 #include "RSP.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
+
+static void S2DEX2_MoveWord( uint32_t w0, uint32_t w1 )
+{
+	if (_SHIFTR( w0, 16, 8 ) == RSP_S2DEX_GENSTAT)
+		rsp_s2dex_set_status( gSP.status, _SHIFTR( w0, 0, 16 ), w1 );
+	else
+		F3DEX2_MoveWord( w0, w1 );
+}
 
 void S2DEX2_Init(void)
 {
@@ -31,7 +40,8 @@ void S2DEX2_Init(void)
    GBI_SetGBI( G_OBJ_LDTX_SPRITE,      S2DEX2_OBJ_LDTX_SPRITE, S2DEX_Obj_LdTx_Sprite );
    GBI_SetGBI( G_OBJ_LDTX_RECT,        S2DEX2_OBJ_LDTX_RECT,   S2DEX_Obj_LdTx_Rect );
    GBI_SetGBI( G_OBJ_LDTX_RECT_R,      S2DEX2_OBJ_LDTX_RECT_R, S2DEX_Obj_LdTx_Rect_R );
-   GBI_SetGBI( G_MOVEWORD,             F3DEX2_MOVEWORD,        F3DEX2_MoveWord );
+   GBI_SetGBI( G_MOVEWORD,             F3DEX2_MOVEWORD,        S2DEX2_MoveWord );
+   GBI_SetGBI( G_RDPHALF_0,            S2DEX2_RDPHALF_0,       S2DEX2_RDPHalf_0 );
    GBI_SetGBI( G_SETOTHERMODE_H,       F3DEX2_SETOTHERMODE_H,  F3DEX2_SetOtherMode_H );
    GBI_SetGBI( G_SETOTHERMODE_L,       F3DEX2_SETOTHERMODE_L,  F3DEX2_SetOtherMode_L );
    GBI_SetGBI( G_ENDDL,                F3DEX2_ENDDL,           F3D_EndDL );

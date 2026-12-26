@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
 #include "../../Graphics/rdp_coverage.h"
 
 #include "ConvertImage.h"
@@ -846,6 +847,7 @@ void DLParser_Process(OSTask * pTask)
         RSP_SetUcode(ucode, ucodeCheckedLines, pTask->t.ucode, pTask->t.ucode_data, pTask->t.ucode_size);
     }
 
+    rsp_s2dex_reset_status(gSP.status);
     rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data);
     rsp_othermode_start_f3dex2(&g_ownOtherMode2, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data,
           gDP.otherMode.h, gDP.otherMode.l);

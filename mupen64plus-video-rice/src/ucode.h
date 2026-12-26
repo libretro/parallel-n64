@@ -29,14 +29,13 @@ extern RDPInstruction   *currentUcodeMap;
 typedef RDPInstruction UcodeMap[256] ;
 
 
-/* the handlers are this file's, but for the two RSP_S2DEX.c calls too */
+/* the handlers are this file's, but for those RSP_S2DEX.c calls too */
 #define UcodeFunc(name) static void name(Gfx*)
 
 UcodeFunc(RSP_RDP_Nothing);
 
 void RSP_GBI0_Mtx(Gfx*);
 UcodeFunc(RSP_Mtx_DKR);
-UcodeFunc(RSP_GBI0_DL);
 UcodeFunc(RSP_DL_In_MEM_DKR);
 
 UcodeFunc(RSP_GBI0_Vtx);
@@ -81,7 +80,6 @@ UcodeFunc(RSP_GBI1_EndDL);
 UcodeFunc(RSP_GBI1_SetOtherModeL);
 UcodeFunc(RSP_GBI1_SetOtherModeH);
 UcodeFunc(RSP_GBI1_Texture);
-UcodeFunc(RSP_GBI1_MoveWord);
 UcodeFunc(RSP_GBI1_PopMtx);
 UcodeFunc(RSP_GBI1_CullDL);
 UcodeFunc(RSP_GBI1_Tri1);
@@ -102,11 +100,6 @@ UcodeFunc(DLParser_SetConvert);
 UcodeFunc(DLParser_SetScissor);
 UcodeFunc(DLParser_SetPrimDepth);
 UcodeFunc(DLParser_RDPSetOtherMode);
-UcodeFunc(DLParser_LoadTLut);
-UcodeFunc(DLParser_SetTileSize);
-UcodeFunc(DLParser_LoadBlock);
-UcodeFunc(DLParser_LoadTile);
-UcodeFunc(DLParser_SetTile);
 UcodeFunc(DLParser_FillRect);
 UcodeFunc(DLParser_SetFillColor);
 UcodeFunc(DLParser_SetFogColor);
@@ -114,19 +107,16 @@ UcodeFunc(DLParser_SetBlendColor);
 UcodeFunc(DLParser_SetPrimColor);
 UcodeFunc(DLParser_SetEnvColor);
 UcodeFunc(DLParser_SetCombine);
-UcodeFunc(DLParser_SetTImg);
 UcodeFunc(DLParser_SetZImg);
 UcodeFunc(DLParser_SetCImg);
 
 UcodeFunc(RSP_GBI2_DL);
 UcodeFunc(RSP_GBI2_CullDL);
 UcodeFunc(RSP_GBI2_EndDL);
-UcodeFunc(RSP_GBI2_MoveWord);
 UcodeFunc(RSP_GBI2_Texture);
 UcodeFunc(RSP_GBI2_GeometryMode);
 UcodeFunc(RSP_GBI2_SetOtherModeL);
 UcodeFunc(RSP_GBI2_SetOtherModeH);
-UcodeFunc(RSP_GBI2_MoveMem);
 UcodeFunc(RSP_GBI2_Mtx);
 UcodeFunc(RSP_GBI2_PopMtx);
 UcodeFunc(RSP_GBI2_Vtx);
@@ -481,7 +471,7 @@ UcodeMap ucodeMap7=
     RSP_S2DEX_SELECT_DL, RSP_S2DEX_OBJ_RENDERMODE_2, RSP_S2DEX_OBJ_RECTANGLE_R, RSP_GBI1_RDPHalf_2,
     RSP_GBI1_RDPHalf_1, RSP_GBI1_Line3D, RSP_GBI1_ClearGeometryMode, RSP_GBI1_SetGeometryMode,
     RSP_GBI1_EndDL, RSP_GBI1_SetOtherModeL, RSP_GBI1_SetOtherModeH, RSP_GBI1_Texture,
-    RSP_GBI1_MoveWord, RSP_GBI1_PopMtx, RSP_GBI1_CullDL, RSP_GBI1_Tri1,
+    RSP_S2DEX_MoveWord, RSP_GBI1_PopMtx, RSP_GBI1_CullDL, RSP_GBI1_Tri1,
 
 /* c0 */
     RSP_GBI1_Noop,    RSP_S2DEX_SPObjLoadTxtr, RSP_S2DEX_SPObjLoadTxSprite, RSP_S2DEX_SPObjLoadTxRect,
@@ -577,11 +567,11 @@ UcodeMap ucodeMap3=
     /* d0 */
     RSP_RDP_Nothing, RSP_RDP_Nothing, RSP_RDP_Nothing, RSP_RDP_Nothing,
     RSP_RDP_Nothing, RSP_GBI2_DL_Count, RSP_GBI2_SubModule, RSP_GBI2_Texture,
-    RSP_GBI2_PopMtx, RSP_GBI2_GeometryMode, RSP_GBI2_Mtx, RSP_GBI2_MoveWord,
-    RSP_GBI2_MoveMem, RSP_GBI1_LoadUCode, RSP_GBI2_DL, RSP_GBI2_EndDL,
+    RSP_GBI2_PopMtx, RSP_GBI2_GeometryMode, RSP_S2DEX_OBJ_RECTANGLE_R, RSP_S2DEX2_MoveWord,
+    RSP_S2DEX2_OBJ_MOVEMEM, RSP_GBI1_LoadUCode, RSP_GBI2_DL, RSP_GBI2_EndDL,
     /* e0 */
     RSP_GBI1_SpNoop, RSP_GBI1_RDPHalf_1, RSP_GBI2_SetOtherModeL, RSP_GBI2_SetOtherModeH,
-    DLParser_TexRect, DLParser_TexRectFlip, DLParser_RDPLoadSync, DLParser_RDPPipeSync,
+    RSP_S2DEX2_RDPHALF_0, DLParser_TexRectFlip, DLParser_RDPLoadSync, DLParser_RDPPipeSync,
     DLParser_RDPTileSync, DLParser_RDPFullSync, DLParser_SetKeyGB, DLParser_SetKeyR,
     DLParser_SetConvert, DLParser_SetScissor, DLParser_SetPrimDepth, DLParser_RDPSetOtherMode,
     /* f0 */
