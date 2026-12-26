@@ -2183,6 +2183,10 @@ static float clip_dist(const sim_vertex_t *v, int pos, int clip, int plane)
       case 0:  return p[2];            /* near: 0 <= z */
       case 1:  return p[3] - p[2];     /* far: z <= w */
       case 2:  return v->v[clip][0];   /* the shader's own */
+      case 4:  return p[3] - p[0];     /* the viewport's sides */
+      case 5:  return p[3] + p[0];
+      case 6:  return p[3] - p[1];
+      case 7:  return p[3] + p[1];
       default: break;
    }
    return p[3] - 1e-6f;                /* (behind the eye) */
@@ -2218,17 +2222,29 @@ static void between(const sim_op_t *op, const sim_vertex_t *a, const sim_vertex_
       }
 }
 
-/* A triangle or a line, cut to the planes. Its sides are left to the
- * viewport. */
+/* Whether a triangle is cut at the viewport's sides, which no GPU does to one
+ * that reaches only a little beyond them. The driver whose pictures these are
+ * held to does (llvmpipe's check_linear_rasterizer), but for one colour of
+ * eight bits a channel, single-sampled, and no depth; and it gives the
+ * corners it makes there a place on the grid of 1/256 of a pixel, as it does
+ * any corner. That moves the edge between them by less than one step of it,
+ * and a sample as near to the edge as that changes sides. */
+static int cuts_sides(const sim_pass_t *p)
+{
+   const sim_texture_t *t = p->color[0].tex;
+   return p->samples > 1 || p->depth.tex || !t || (t->f->format != 70 && t->f->format != 80);
+}
+
+/* A triangle or a line, cut to the planes */
 static void draw_clipped(const sim_op_t *op, const sim_vertex_t *const *v, int n, void *const *ptr, int pos, int clip)
 {
-   sim_vertex_t made[16];
-   const sim_vertex_t *poly[16], *out[16], *tri[3];
+   sim_vertex_t made[24];
+   const sim_vertex_t *poly[24], *out[24], *tri[3];
    int i, plane, nmade = 0, m;
    const int line = n == 2;
    for (i = 0; i < n; i++)
       poly[i] = v[i];
-   for (plane = 3; plane >= 0 && n >= 2; plane--)
+   for (plane = !line && cuts_sides(op->pass) ? 7 : 3; plane >= 0 && n >= 2; plane--)
    {
       if ((plane < 2 && op->st->clamp) || (plane == 2 && clip < 0))
          continue;
@@ -2240,7 +2256,11 @@ static void draw_clipped(const sim_op_t *op, const sim_vertex_t *const *v, int n
             out[m++] = a;
          if ((da >= 0.0f) != (db >= 0.0f) && !(line && i))
          {
-            between(op, a, b, da / (da - db), pos, &made[nmade]);
+            /* (at a side from the corner beyond it, as the driver does) */
+            if (plane > 3 && db < 0.0f)
+               between(op, b, a, db / (db - da), pos, &made[nmade]);
+            else
+               between(op, a, b, da / (da - db), pos, &made[nmade]);
             out[m++] = &made[nmade++];
          }
       }

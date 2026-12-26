@@ -13,12 +13,10 @@ a draw in a state no pipeline was built for at load (GLIDEN64_VULKAN_STRICT).
 Each frame presented must match, to within one step per channel, the frame
 lrhost_vk presents on Mesa's lavapipe with the same sources built for Vulkan,
 the first one aside (what of the window nothing drew is cleared on Metal and
-left as it was on Vulkan). One allowance is above that step: where a
-triangle's edge runs through the middle of a pixel to the last bit, the two
-rasterizers may give the pixel to either side. Such a pixel has the colour of
-one beside it, and there may be TIES of them in a frame. (krom's rottri32 has
-up to 6: at each the edge was measured to pass within 0.003 of the 1/256 of a
-pixel vertices are placed to.) Any other pixel fails the run.
+left as it was on Vulkan). A pixel further off fails the run: the stand-in
+cuts a triangle at the viewport's sides where that driver does, without which
+an edge lies up to 1/256 of a pixel elsewhere, and a sample that near to it
+changes sides (in krom's rottri32 up to six pixels of a frame).
 
 It does not show that Apple's Metal takes the AIR, nor what only a GPU does:
 its filtering's and interpolation's last bits, its speed.
@@ -52,7 +50,7 @@ BASE = ["parallel-n64-rspplugin=hle", "parallel-n64-cpucore=cached_interpreter",
 TOLERANCE = 1
 EDGE = 0
 WIDTH = 320
-TIES = 16
+TIES = 0
 FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
 # Not on Metal, where the plain depth test is drawn in its place: what Vulkan
 # draws without the option.
@@ -289,6 +287,7 @@ def main():
         for plugin in ("gliden64", "glide64", "rice", "gln64"):
             failures += compare(a, name, rom, 16, plugin, (), (OWN, RINGS, RESET, AMD), empty=plugin in ("glide64", "gln64"))
         failures += compare(a, name + " fb", rom, 16, "gliden64", FB, (OWN, GENERIC))
+        failures += compare(a, name + " msaa", rom, 16, "gliden64", FB + ["parallel-n64-gliden64-MultiSampling=4"])
     print("%d failed" % failures)
     return 1 if failures else 0
 
