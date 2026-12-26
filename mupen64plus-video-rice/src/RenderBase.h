@@ -83,8 +83,6 @@ extern RenderTexture g_textures[MAX_TEXTURES];
 
 /* Render.c's: a rectangle filled */
 bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor);
-bool RiceRender_BeginBlendColor(uint32_t *color);
-void RiceRender_EndBlendColor(void);
 #ifdef __cplusplus
 }
 #endif

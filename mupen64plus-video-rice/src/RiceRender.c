@@ -137,19 +137,145 @@ static void RiceRender_InitLODFraction(void)
         gRDP.LODFrac = 0;
 }
 
+/* The blender's blend color, which only it has: what it makes of it, to be
+ * done by the combiner. */
+enum
+{
+    BLENDCOLOR_NOT,
+    BLENDCOLOR_ALONE,       /* the blend color */
+    BLENDCOLOR_OVER,        /* it over the image, by the combiner's alpha */
+    BLENDCOLOR_FROM,        /* from the combiner's color to it, by that alpha */
+    BLENDCOLOR_TO           /* from it to the combiner's color */
+};
+
+static int RiceRender_BlendColor(void)
+{
+    enum { FROM_COMBINER, FROM_MEMORY, FROM_BLEND };
+    /* P * A + M * B, each two bits, the first cycle's above the second's */
+    const bool two = gRDP.otherMode.cycle_type == G_CYC_2CYCLE;
+    const uint32_t first = gRDP.otherMode.blender >> 2, last = two ? gRDP.otherMode.blender : first;
+    const uint32_t p = last >> 12 & 3, m = last >> 4 & 3;
+    const uint32_t p1 = first >> 12 & 3, m1 = first >> 4 & 3;
+    /* a cycle by the alpha and what it leaves of 1 */
+    const uint32_t factors = 0x0303;
+    /* the coverage in the alpha's place: a whole pixel's is 1 */
+    const bool one = gRDP.otherMode.alpha_cvg_sel && !gRDP.otherMode.cvg_x_alpha;
+
+    if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
+        return BLENDCOLOR_NOT;
+    if (p == FROM_BLEND)
+    {
+        /* it is P that is written where nothing makes it blend */
+        if (!gRDP.otherMode.force_bl || m == FROM_BLEND)
+            return BLENDCOLOR_ALONE;
+        if (!(last & factors) && one)
+            return BLENDCOLOR_ALONE;
+        if (!(last & factors) && m == FROM_MEMORY)
+            return BLENDCOLOR_OVER;
+    }
+    /* (the first of two cycles always blends) */
+    if ((!two && !gRDP.otherMode.force_bl) || (first & factors) || one)
+        return BLENDCOLOR_NOT;
+    return p1 == FROM_BLEND && m1 == FROM_COMBINER ? BLENDCOLOR_FROM : p1 == FROM_COMBINER && m1 == FROM_BLEND ? BLENDCOLOR_TO : BLENDCOLOR_NOT;
+}
+
+/* The combiner's equations @mux0 and @mux1 with the blend color in them, in
+ * the place of a color that they do not take: the primitive's or the
+ * environment's, NULL where they take both or have no cycle to spare for it. */
+static float *RiceRender_BlendColorMux(int kind, uint32_t *mux0, uint32_t *mux1)
+{
+    enum { COMBINED = 0, PRIMITIVE = 3, ENVIRONMENT = 5, COMBINED_ALPHA = 7 };
+    const uint32_t w0 = *mux0, w1 = *mux1;
+    /* the second cycle's equations: one cycle is by them */
+    uint32_t ca = w0 >> 5 & 15, cb = w1 >> 24 & 15, cc = w0 & 31, cd = w1 >> 6 & 7;
+    uint32_t aa = w1 >> 21 & 7, ab = w1 >> 3 & 7, ac = w1 >> 18 & 7, ad = w1 & 7;
+    uint32_t color = PRIMITIVE, from, to;
+
+    if (kind == BLENDCOLOR_ALONE || kind == BLENDCOLOR_OVER)
+    {
+        /* the color of both cycles (0 - 0) * 0 + PRIMITIVE, the alphas as they are */
+        *mux0 = (w0 & 0x00007e00) | 15 << 20 | 31 << 15 | 15 << 5 | 31;
+        *mux1 = (w1 & 0x00fc7e3f) | 0xff000000 | (PRIMITIVE << 15 | PRIMITIVE << 6);
+        return gRDP.fvPrimitiveColor;
+    }
+
+    if (gRDP.otherMode.cycle_type == G_CYC_2CYCLE
+          && (ca == COMBINED || cb == COMBINED || cc == COMBINED || cc == COMBINED_ALPHA || cd == COMBINED
+             || aa == COMBINED || ab == COMBINED || ad == COMBINED))
+    {
+        /* the second reads the first: spare only if it passes it on */
+        if (cd != COMBINED || ad != COMBINED || !(cc >= 16 || ca == cb) || !(ac == 7 || aa == ab))
+            return NULL;
+        ca = w0 >> 20 & 15; cb = w1 >> 28 & 15; cc = w0 >> 15 & 31; cd = w1 >> 15 & 7;
+        aa = w0 >> 12 & 7;  ab = w1 >> 12 & 7;  ac = w0 >> 9 & 7;   ad = w1 >> 9 & 7;
+    }
+    if (ca == color || cb == color || cc == color || cd == color)
+    {
+        color = ENVIRONMENT;
+        if (ca == color || cb == color || cc == color || cd == color)
+            return NULL;
+    }
+    /* them first, then (to - from) * COMBINED_ALPHA + from */
+    from  = kind == BLENDCOLOR_FROM ? COMBINED : color;
+    to    = kind == BLENDCOLOR_FROM ? color : COMBINED;
+    *mux0 = ca << 20 | cc << 15 | aa << 12 | ac << 9 | to << 5 | COMBINED_ALPHA;
+    *mux1 = cb << 28 | from << 24 | 7 << 21 | 7 << 18 | cd << 15 | ab << 12 | ad << 9 | from << 6 | 7 << 3 | COMBINED;
+    return color == PRIMITIVE ? gRDP.fvPrimitiveColor : gRDP.fvEnvColor;
+}
+
+/* The combiner set with those, the blend color in @slot's place: the alpha
+ * there stays. */
+static void RiceRender_InitBlendColorCombiner(float *slot, uint32_t mux0, uint32_t mux1)
+{
+    RiceCombiner *c = &rice_combiner;
+    const uint32_t own0 = c->mux.m_dwMux0, own1 = c->mux.m_dwMux1;
+    const bool fog = c->fog;
+    float saved[3];
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        saved[i] = slot[i];
+        slot[i]  = (gRDP.blendColor >> (24 - 8 * i) & 0xFF) / 255.0f;
+    }
+    /* the fog is the blender's too, in the same cycle */
+    c->fog = false;
+    RiceCombiner_Update(mux0, mux1);
+    RiceCombiner_InitMode(rice_render.alpha);
+    RiceCombiner_Update(own0, own1);
+    c->fog = fog;
+    for (i = 0; i < 3; i++)
+        slot[i] = saved[i];
+}
+
 void RiceRender_SetCombinerAndBlender(void)
 {
+    uint32_t mux0 = rice_combiner.mux.m_dwMux0, mux1 = rice_combiner.mux.m_dwMux1;
+    float *slot = NULL;
+    int kind = BLENDCOLOR_NOT;
+
     RiceRender_InitLODFraction();
     RiceRender_InitOtherModes();
 
-    if( g_curRomInfo.bDisableBlender )
+    if( !g_curRomInfo.bDisableBlender && !currentRomOptions.bNormalBlender && !currentRomOptions.bNormalCombiner )
+    {
+        kind = RiceRender_BlendColor();
+        if( kind != BLENDCOLOR_NOT )
+            slot = RiceRender_BlendColorMux(kind, &mux0, &mux1);
+    }
+
+    if( g_curRomInfo.bDisableBlender || (slot && (kind == BLENDCOLOR_ALONE
+                || (kind != BLENDCOLOR_OVER && gRDP.otherMode.cycle_type == G_CYC_1CYCLE))) )
         Blender_DisableAlphaBlender(rice_render.blender);
-    else if( currentRomOptions.bNormalBlender )
+    else if( currentRomOptions.bNormalBlender || (slot && kind == BLENDCOLOR_OVER) )
         Blender_NormalAlphaBlender(rice_render.blender);
     else
         Blender_InitBlenderMode(rice_render.blender);
 
-    RiceCombiner_InitMode(rice_render.alpha);
+    if( slot )
+        RiceRender_InitBlendColorCombiner(slot, mux0, mux1);
+    else
+        RiceCombiner_InitMode(rice_render.alpha);
     /* to the textures that has bound */
     RiceGLTex_ApplyFilter(rice_render.filter);
 }

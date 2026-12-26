@@ -1393,15 +1393,12 @@ static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
     rdp_tri_point points[RDP_TRI_POINTS];
     unsigned i, n;
     int list;
-    uint32_t color;
-    bool blendColor;
 
     if (status.bN64IsDrawingTextureBuffer && frameBufferOptions.bIgnore)
         return;
     n = rdp_tri_points(cmd, persp, points, &list);
     if (n < 3)
         return;
-    blendColor = RiceRender_BeginBlendColor(&color);
 
     for (i = 0; i < n; i++)
     {
@@ -1419,7 +1416,7 @@ static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
         g_vtxTransformed[i].z   = z * w;
         g_vtxTransformed[i].w   = w;
         g_fFogCoord[i]          = 0;
-        g_dwVtxDifColor[i]      = blendColor ? color : COLOR_RGBA(RDP_Shade(p->r), RDP_Shade(p->g), RDP_Shade(p->b), RDP_Shade(p->a));
+        g_dwVtxDifColor[i]      = COLOR_RGBA(RDP_Shade(p->r), RDP_Shade(p->g), RDP_Shade(p->b), RDP_Shade(p->a));
         /* in 32nds of a texel, as the RSP's are */
         g_fVtxTxtCoords[i].x    = !texture ? 0 : (float)(persp ? p->s / p->w * 32768.0 : p->s / 65536.0);
         g_fVtxTxtCoords[i].y    = !texture ? 0 : (float)(persp ? p->t / p->w * 32768.0 : p->t / 65536.0);
@@ -1449,8 +1446,6 @@ static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
     RiceRender_DrawTriangles();
     if (cullFront || cullBack)
         RiceGL_SetCullMode(cullFront, cullBack);
-    if (blendColor)
-        RiceRender_EndBlendColor();
     if (texture)
         ForceMainTextureIndex(curTile);
 }

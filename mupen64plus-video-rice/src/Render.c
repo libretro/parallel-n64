@@ -212,39 +212,6 @@ void RiceRender_SetMux(uint32_t dwMux0, uint32_t dwMux1)
     }
 }
 
-/* A primitive of an RDP list in the blend color alone, which the combiner has
- * no input for: @color set to it, to be drawn as a shade by a combiner of the
- * shade, till RiceRender_EndBlendColor(). Not one that blends, or whose
- * alpha is looked at. */
-static uint32_t blendColorMux[2];
-
-bool RiceRender_BeginBlendColor(uint32_t *color)
-{
-    const uint32_t blender = gRDP.otherMode.blender;
-    uint32_t p;
-
-    if (gRDP.otherMode.cycle_type == G_CYC_1CYCLE)
-        p = blender >> 14 & 3;
-    else if (gRDP.otherMode.cycle_type == G_CYC_2CYCLE)
-        p = blender >> 12 & 3;
-    else
-        return false;
-    if (p != 2 || gRDP.otherMode.force_bl || gRDP.otherMode.alpha_compare || gRDP.otherMode.cvg_x_alpha)
-        return false;
-
-    /* (0 - 0) * 0 + SHADE, the color and the alpha of both cycles */
-    blendColorMux[0] = rice_combiner.mux.m_dwMux0;
-    blendColorMux[1] = rice_combiner.mux.m_dwMux1;
-    RiceCombiner_Update(0x00fffe00 | 15 << 5 | 31, 0xff000000 | 7 << 21 | 7 << 18 | 4 << 15 | 7 << 12 | 4 << 9 | 4 << 6 | 7 << 3 | 4);
-    *color = gRDP.blendColor >> 8 | 0xff000000;
-    return true;
-}
-
-void RiceRender_EndBlendColor(void)
-{
-    RiceCombiner_Update(blendColorMux[0], blendColorMux[1]);
-}
-
 /* a rectangle's depth in an RDP list, -1 to 1 as a triangle's: none of its own is the nearest */
 static float RiceRender_ListRectDepth(void)
 {
@@ -263,7 +230,6 @@ static float RiceRender_ListFilterOffset(float step, float scale)
 bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
 {
     float depth;
-    bool blendColor = false;
 
     if (g_CI.dwSize < G_IM_SIZ_16b && frameBufferOptions.bIgnore)
         return true;
@@ -290,13 +256,11 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
 
     RiceGL_ZBufferEnable(false);
 
-    if (__RSP.bLLE)
-        blendColor = RiceRender_BeginBlendColor(&dwColor);
     RiceRender_SetCombinerAndBlender();
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
         RiceGL_ZBufferEnable(false);
-    else if (!blendColor)
+    else
         dwColor = gRDP.primitiveColor;
 
     depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0);
@@ -308,8 +272,6 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
     RiceGL_DrawFillRect(nX0*windowSetting.fMultX, nY0*windowSetting.fMultY,
           nX1*windowSetting.fMultX, nY1*windowSetting.fMultY, dwColor, depth);
     rice_combiner.fog = gRSP.bFogEnabled;
-    if (blendColor)
-        RiceRender_EndBlendColor();
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
         RiceGL_ZBufferEnable(gRSP.bZBufferEnabled);
