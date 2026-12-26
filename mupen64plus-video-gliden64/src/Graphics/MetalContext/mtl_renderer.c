@@ -11,10 +11,9 @@
  * are the encoder's), so they are keyed and built as dx12_renderer.c builds
  * D3D12's: a combiner's own on a worker thread while the generic shader's
  * draws in its place; the generic and special shaders', and the renderer's
- * own rects', at creation, for the states vk_renderer.c builds them for and
- * for every one an earlier session drew with (the cache handed back at the
- * end lists them; the system keeps what it compiled). A state met for the
- * first time ever leaves its draws out until the worker has built it.
+ * own rects', at creation, for every state there is (vkr_states.h) and every
+ * one an earlier session drew with (the cache handed back at the end lists
+ * them; the system keeps what it compiled): no draw is left out.
  *
  * What the CPU writes for the GPU - vertices, indices, uniforms, texels -
  * is written once, in its final form, into chunks of shared memory the GPU
@@ -58,6 +57,7 @@
 #include "../D3DContext/vkr_names.h"
 #include "../D3DContext/vkr_backend.h"
 #include "../D3DContext/dx_quads.h"
+#include "../VulkanContext/vkr_states.h"
 #include "mtl_renderer.h"
 #include "spv_air.h"
 
@@ -1418,13 +1418,11 @@ static uint32_t state_key(const vkr_renderer *r, int rect, unsigned rt, int dept
    if (rt != MTR_RT_NONE)
    {
       s.blend = r->enable[VKR_CAP_BLEND] ? 1 : 0;
-      if (s.blend)
-      {
-         s.src   = (unsigned)r->blend_src;
-         s.dst   = (unsigned)r->blend_dst;
-         s.src_a = (unsigned)r->blend_src_a;
-         s.dst_a = (unsigned)r->blend_dst_a;
-      }
+      s.src   = (unsigned)r->blend_src;
+      s.dst   = (unsigned)r->blend_dst;
+      s.src_a = (unsigned)r->blend_src_a;
+      s.dst_a = (unsigned)r->blend_dst_a;
+      vkr_blend_plain(rt == MTR_RT_R8, &s.blend, &s.src, &s.dst, &s.src_a, &s.dst_a);
       s.no_rgb   = r->no_rgb ? 1 : 0;
       s.no_alpha = r->no_alpha ? 1 : 0;
    }
@@ -1684,17 +1682,17 @@ static int pipe_queue(vkr_renderer *r, mtr_pipe *e, vkr_program *p, id vs, id fs
 
 static uint32_t special_id(int vs, int fs) { return 0x80000000u | ((uint32_t)vs << 8) | (uint32_t)fs; }
 
-/* A generic or special pipeline. prewarm built the ones of the usual states
- * and of every state an earlier session drew with, so this finds it. For a
- * state never met before the draw thread still never compiles: the worker
- * builds it for the next frame, and the next session has it from the
- * start. */
+/* A generic or special pipeline. prewarm built every one there is a state
+ * for, so this finds it. Should one be missed the draw thread still never
+ * compiles: the worker builds it for the next frame. */
 static id fixed_pipeline(vkr_renderer *r, uint32_t prog, id vs, id fs, uint32_t key)
 {
    mtr_pipe *e = pipe_lookup(r, prog, key);
    const int status = e ? retro_atomic_load_acquire_int(&e->status) : MTR_PS_FAILED;
    if (status == MTR_PS_READY)
       return e->pso;
+   if (r->strict)
+      abort(); /* tools/ci: prewarm no longer covers what the renderer draws */
    if (status == MTR_PS_EMPTY)
       pipe_queue(r, e, NULL, vs, fs, key);
    if (r->wait_fixed && e)
@@ -2145,7 +2143,7 @@ void vkr_draw_rects(vkr_renderer *r, int topology, unsigned vertices)
       mtr_draw(r, topology == VKR_TOPO_STRIP ? MTR_PRIMITIVE_STRIP : MTR_PRIMITIVE_TRIANGLE, vertices);
 }
 
-/* Metal's lines are one pixel wide */
+/* Metal's lines are one pixel wide: wider ones come as quads (max_line_width) */
 void vkr_draw_line(vkr_renderer *r, unsigned vertices, float width)
 {
    (void)width;
@@ -2891,6 +2889,8 @@ static int create_quad_pipelines(vkr_renderer *r)
 static void prewarm_one(vkr_renderer *r, uint32_t prog, id vs, id fs, uint32_t key)
 {
    mtr_pipe *e = pipe_lookup(r, prog, key);
+   if (!e && r->strict)
+      abort(); /* tools/ci: the table has no room for what is built at load */
    if (!e || retro_atomic_load_acquire_int(&e->status) != MTR_PS_EMPTY)
       return;
    while (!pipe_queue(r, e, NULL, vs, fs, key))
@@ -2938,32 +2938,18 @@ static int fixed_shaders(const vkr_renderer *r, uint32_t prog, uint32_t key, id 
 }
 
 /* The generic and special pipelines before the first frame, so no draw with
- * them compiles or waits: for every state an earlier session drew with, and
- * for those vk_renderer.c builds them for (each blend pair _setBlendMode and
- * _legacySetBlendMode can set, into the main frame buffer's targets and the
- * window). The system keeps what it made of them for the next session. */
+ * them compiles, waits or is left out: for every state of vkr_states.h, of
+ * which a pipeline has the blending here, into each colour format a frame
+ * buffer has, with depth and without, multisampled where that is on, and the
+ * window; and for those an earlier session drew with. The system keeps what
+ * it made of them for the next session. */
 static void prewarm(vkr_renderer *r, const uint8_t *cache, size_t cache_size)
 {
-   static const unsigned char pairs[20][2] = {
-      { VKR_BLEND_ONE, VKR_BLEND_ZERO }, { VKR_BLEND_ONE, VKR_BLEND_ONE },
-      { VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA }, { VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA },
-      { VKR_BLEND_ONE, VKR_BLEND_DST_ALPHA }, { VKR_BLEND_ONE, VKR_BLEND_CONST_ALPHA },
-      { VKR_BLEND_ONE, VKR_BLEND_INV_CONST_ALPHA }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_ZERO },
-      { VKR_BLEND_DST_ALPHA, VKR_BLEND_ONE }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_SRC_ALPHA },
-      { VKR_BLEND_DST_ALPHA, VKR_BLEND_INV_SRC_ALPHA }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_DST_ALPHA },
-      { VKR_BLEND_DST_ALPHA, VKR_BLEND_CONST_ALPHA }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_INV_CONST_ALPHA },
-      { VKR_BLEND_ZERO, VKR_BLEND_ONE }, { VKR_BLEND_ZERO, VKR_BLEND_INV_SRC_ALPHA },
-      { VKR_BLEND_SRC_ALPHA, VKR_BLEND_INV_SRC_ALPHA }, { VKR_BLEND_SRC_ALPHA, VKR_BLEND_ONE },
-      { VKR_BLEND_SRC_ALPHA, VKR_BLEND_DST_ALPHA }, { VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_SRC_ALPHA }
-   };
-   /* the fs of every special, and the vs each goes with */
-   static const unsigned char specials[VKR_FS_COUNT][2] = {
-      { VKR_VS_SPECIAL, VKR_FS_SHADOW_MAP }, { VKR_VS_SPECIAL, VKR_FS_TEXRECT_DRAW },
-      { VKR_VS_SPECIAL, VKR_FS_TEXRECT_CLEAR }, { VKR_VS_SPECIAL, VKR_FS_TEXRECT_COPY },
-      { VKR_VS_SPECIAL, VKR_FS_GAMMA }, { VKR_VS_FXAA, VKR_FS_FXAA }
-   };
    mtr_cache_header h;
-   unsigned target, p, shape, i;
+   vkr_draw_state_t d;
+   vkr_draw_target_t t;
+   unsigned target, at, i;
+   int draws;
 
    if (cache && cache_size >= sizeof(h))
    {
@@ -2982,24 +2968,26 @@ static void prewarm(vkr_renderer *r, const uint8_t *cache, size_t cache_size)
          }
       }
    }
-   for (target = 0; target < (r->cfg.msaa > 1 ? 4u : 2u); target++)
-      for (p = 0; p <= 20; p++)
-      {
-         r->enable[VKR_CAP_BLEND] = p != 0;
-         if (p)
+   for (target = 0; vkr_draw_target_at(target, r->cfg.msaa > 1, &t); target++)
+      for (draws = VKR_DRAWS_GENERIC; draws <= VKR_DRAWS_COPIES; draws++)
+         for (at = 0; vkr_draw_state_at(at, VKR_KEYS_BLEND | VKR_KEYS_RECTS, draws, &t, &d); at++)
          {
-            r->blend_src = r->blend_src_a = pairs[p - 1][0];
-            r->blend_dst = r->blend_dst_a = pairs[p - 1][1];
+            const int rect = d.shape == VKR_SHAPE_RECTS;
+            const unsigned rt = t.mono ? MTR_RT_R8 : MTR_RT_RGBA8;
+            uint32_t key;
+            r->enable[VKR_CAP_BLEND]      = d.blend;
+            r->blend_src = r->blend_src_a = d.src;
+            r->blend_dst = r->blend_dst_a = d.dst;
+            key = state_key(r, rect, rt, t.depth, t.ms);
+            if (draws != VKR_DRAWS_GENERIC)
+            {
+               for (i = draws == VKR_DRAWS_SHADOW ? 0 : 1; i < (draws == VKR_DRAWS_SHADOW ? 1u : (unsigned)VKR_FS_COUNT); i++)
+                  prewarm_one(r, special_id(vkr_specials[i][0], vkr_specials[i][1]), r->vs[vkr_specials[i][0]],
+                        r->special_fs[vkr_specials[i][1]], key);
+               continue;
+            }
+            prewarm_one(r, 0, r->vs[rect ? VKR_VS_RECT : VKR_VS_TRIANGLE], r->generic_fs, key);
          }
-         for (shape = 0; shape < 2; shape++)
-            prewarm_one(r, 0, r->vs[shape ? VKR_VS_RECT : VKR_VS_TRIANGLE], r->generic_fs,
-                  state_key(r, (int)shape, MTR_RT_RGBA8, target & 1u, target >> 1));
-         for (i = 0; i < VKR_FS_COUNT; i++)
-            /* only the shadow map is drawn blended: the rest turn it off */
-            if (p == 0 || specials[i][1] == VKR_FS_SHADOW_MAP)
-               prewarm_one(r, special_id(specials[i][0], specials[i][1]), r->vs[specials[i][0]],
-                     r->special_fs[specials[i][1]], state_key(r, 1, MTR_RT_RGBA8, target & 1u, target >> 1));
-      }
    r->enable[VKR_CAP_BLEND] = 0;
    r->blend_src = r->blend_dst = r->blend_src_a = r->blend_dst_a = 0;
    rdp_worker_wait(r->worker, jobs_done, r);
@@ -3017,7 +3005,7 @@ static void find_caps(vkr_renderer *r)
    r->packed16 = TARGET_OS_IPHONE || gpu_family(r, MTR_FAMILY_APPLE1);
    r->caps.max_texture_size = !TARGET_OS_IPHONE || gpu_family(r, MTR_FAMILY_APPLE3) ? 16384 : 8192;
    r->caps.max_anisotropy = 16.f;
-   r->caps.max_line_width = 1.f;
+   r->caps.max_line_width = 0.f; /* (every line a quad: they are one pixel wide) */
    r->caps.max_samples = 1;
    for (count = 8; count > 1; count >>= 1)
       if (MTR_SEND(BOOL, (id, SEL, mtr_uint))(r->dev, MTR_SEL("supportsTextureSampleCount:"), count))

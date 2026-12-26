@@ -407,10 +407,25 @@ def main():
                               ["parallel-n64-gliden64-EnableFBEmulation=True",
                                "parallel-n64-gliden64-EnableCopyColorToRDRAM=Async",
                                "parallel-n64-gliden64-EnableCopyDepthToRDRAM=Software"])
-    # GPUs without dynamic blending build a pipeline for each state instead
+    # GPUs without dynamic blending build a pipeline for each state instead,
+    # and those without any dynamic state one for each depth test too, some
+    # 160 and 520, megabytes each: of those a software driver is asked for
+    # those drawn with (and one in so many at load). A draw whose state is not
+    # among them aborts.
     if not a.quick:
-        failures += compare(a, "static", cart.fetch(a.roms, "cube32"), 20,
-                            modes=(("no-eds3", {"GLIDEN64_VULKAN_NO_EDS3": "1"}),))
+        static = (("no-eds3", {"GLIDEN64_VULKAN_NO_EDS3": "1", "GLIDEN64_VULKAN_NO_PREWARM": "9"}),
+                  ("no-eds", {"GLIDEN64_VULKAN_NO_EDS": "1", "GLIDEN64_VULKAN_NO_PREWARM": "97"}),
+                  ("no-eds gen", {"GLIDEN64_VULKAN_NO_EDS": "1", "GLIDEN64_VULKAN_NO_PREWARM": "1",
+                                  "GLIDEN64_VULKAN": "generic"}))
+        failures += compare(a, "static", cart.fetch(a.roms, "cube32"), 20, modes=static)
+        with tempfile.TemporaryDirectory() as tmp:
+            rom = os.path.join(tmp, "static.z64")
+            fb = ["parallel-n64-gliden64-EnableFBEmulation=True"]
+            culling_cartridge(rom)
+            failures += compare(a, "static cull", rom, 8, fb, modes=static)
+            culling_cartridge(rom, shadow=True)
+            failures += compare(a, "static shade", rom, 8, fb, modes=static)
+            failures += compare(a, "static msaa", rom, 8, fb + ["parallel-n64-gliden64-MultiSampling=4"], modes=static)
     # what shapes the shaders and the targets
     for opt in () if a.quick else ("MultiSampling=4", "EnableN64DepthCompare=True", "BilinearMode=standard",
                 "EnableCopyColorToRDRAM=Sync", "EnableCopyColorToRDRAM=Async"):

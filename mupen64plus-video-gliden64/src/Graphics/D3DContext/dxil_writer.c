@@ -1203,7 +1203,7 @@ static void write_signature(const dxil_module *m, uint8_t **at, int output)
       put32(at, name_at[e->id]);
       put32(at, e->index);
       put32(at, e->semantic == DXIL_SEM_POSITION ? 1 : e->semantic == DXIL_SEM_CLIP_DISTANCE ? 2
-            : e->semantic == DXIL_SEM_VERTEX_ID ? 6
+            : e->semantic == DXIL_SEM_VERTEX_ID ? 6 : e->semantic == DXIL_SEM_FRONT_FACE ? 9
             : e->semantic == DXIL_SEM_TARGET ? 64 : e->semantic == DXIL_SEM_DEPTH ? 65 : 0);
       put32(at, comp[e->comp_type]);
       put32(at, e->row);

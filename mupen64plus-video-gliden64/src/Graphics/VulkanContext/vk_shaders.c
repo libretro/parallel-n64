@@ -213,6 +213,20 @@ static spv_c ne0(E *e, spv_v v)
    return spv_cond(spv_ne(e->m, v, spv_i(e->m, 0)));
 }
 
+static spv_v load_in(spv_module *m, spv_v in)
+{
+   spv_var v;
+   v.id = in.id;
+   v.t  = in.t;
+   return spv_load(m, v);
+}
+
+static spv_c pushed(E *e, int bit)
+{
+   spv_v word = spv_load_member(e->m, e->pc, SPV_PUSH_CONSTANT, PC_CLIP, T_I1);
+   return ne0(e, spv_band(e->m, word, spv_i(e->m, bit)));
+}
+
 static spv_c eq_i(E *e, spv_v v, int n)
 {
    return spv_cond(spv_eq(e->m, v, spv_i(e->m, n)));
@@ -1208,7 +1222,7 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
    E e_;
    E *e = &e_;
    spv_var clamped, alpha1, color1, depth_v;
-   spv_v   frag_depth_val;
+   spv_v   frag_depth_val, facing;
    spv_if_t b;
 
    declare_common(e, m, cfg, SPV_STAGE_FRAGMENT);
@@ -1242,6 +1256,10 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       }
    }
 
+   facing.id = 0;
+   facing.t  = T_BOOL;
+   if (cfg->folded)
+      facing = spv_builtin_in(m, T_BOOL, SPV_BUILTIN_FRONTFACING);
    e->frag_coord = spv_builtin_in(m, T_F4, SPV_BUILTIN_FRAGCOORD);
    e->shade      = spv_input(m, T_F4, 0);
    /* the RDP interpolates shade in screen space */
@@ -1281,6 +1299,26 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       e->lod_tc = spv_load(m, v);
       v.id = e->num_lights.id; v.t = T_F1;
       e->num_lights = spv_load(m, v);
+   }
+
+   if (cfg->folded)
+   {
+      /* culled: the facing is the rasterizer's own */
+      spv_v front = load_in(m, facing);
+      spv_if_t side;
+      if (spv_if(m, &side, spv_cond(front)))
+      {
+         if (spv_if(m, &b, pushed(e, VKR_PUSH_CULL_FRONT)))
+            spv_kill(m);
+         spv_endif(m, &b);
+      }
+      if (spv_else(m, &side))
+      {
+         if (spv_if(m, &b, pushed(e, VKR_PUSH_CULL_BACK)))
+            spv_kill(m);
+         spv_endif(m, &b);
+      }
+      spv_endif(m, &side);
    }
 
    depth_v = spv_local(m, T_F1);
@@ -1550,12 +1588,37 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
 
 /* ---- vertex shaders ---- */
 
-static spv_v load_in(spv_module *m, spv_v in)
+static uint32_t declare_clip(E *e) { return spv_clip_distances(e->m, e->cfg->folded ? 2 : 1); }
+
+/* The clip distances of a vertex at GL's depth @z and @w, and at Vulkan's
+ * @depth. The fixed clipping is by the latter, so theirs is as well. */
+static void store_clips(E *e, uint32_t clip, spv_v z, spv_v w, spv_v depth)
 {
-   spv_var v;
-   v.id = in.id;
-   v.t  = in.t;
-   return spv_load(m, v);
+   spv_module *m = e->m;
+   spv_var cd = spv_local(m, T_F1), low;
+   spv_if_t c;
+   spv_store(m, cd, spv_f(m, 1.f));
+   if (!e->cfg->folded)
+   {
+      if (spv_if(m, &c, ne0(e, spv_load_member(m, e->pc, SPV_PUSH_CONSTANT, PC_CLIP, T_I1))))
+         spv_store(m, cd, spv_sub(m, w, z));
+      spv_endif(m, &c);
+      spv_store_clip(m, clip, 0, spv_load(m, cd));
+      return;
+   }
+   low = spv_local(m, T_F1);
+   spv_store(m, low, spv_f(m, 1.f));
+   if (spv_if(m, &c, pushed(e, VKR_PUSH_CLIP_FAR)))
+      spv_store(m, cd, spv_sub(m, w, z));
+   spv_endif(m, &c);
+   if (spv_if(m, &c, pushed(e, VKR_PUSH_CLIP_BOTH)))
+   {
+      spv_store(m, cd, spv_sub(m, w, depth));
+      spv_store(m, low, depth);
+   }
+   spv_endif(m, &c);
+   spv_store_clip(m, clip, 0, spv_load(m, cd));
+   spv_store_clip(m, clip, 1, spv_load(m, low));
 }
 
 const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, int kind, unsigned *count)
@@ -1585,10 +1648,10 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       spv_var numl  = spv_local(m, T_F1);
       spv_var tc    = spv_local(m, T_F2);
       spv_v in_pos, in_mod, mx, my, mz, mw;
-      spv_if_t b, s;
+      spv_if_t b, s, either;
       int t;
 
-      clip = spv_clip_distance(m);
+      clip = declare_clip(e);
       spv_begin_main(m);
       in_pos = load_in(m, a_pos);
       in_mod = load_in(m, a_mod);
@@ -1597,6 +1660,20 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       mz = spv_x(m, in_mod, 2);
       mw = spv_x(m, in_mod, 3);
       spv_store(m, p, in_pos);
+      if (cfg->folded == 2)
+      {
+         /* a rect, as VKR_VS_RECT has it */
+         if (spv_if(m, &either, pushed(e, VKR_PUSH_RECT)))
+         {
+            spv_v both = load_in(m, a_col);
+            spv_store(m, v_shade, u(e, U_rectColor));
+            spv_store(m, v_tc0, spv_xy(m, both));
+            spv_store(m, v_tc1, spv_vec2(m, spv_x(m, both, 2), spv_x(m, both, 3)));
+            spv_store(m, v_lod, spv_zero(m, T_F2));
+            spv_store(m, v_nl, spv_f(m, 0.f));
+         }
+         spv_else(m, &either);
+      }
       spv_store(m, shade, load_in(m, a_col));
       spv_store(m, numl, load_in(m, a_nl));
 
@@ -1681,20 +1758,16 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
 
       spv_store(m, v_shade, spv_load(m, shade));
       spv_store(m, v_nl, spv_load(m, numl));
+      if (cfg->folded == 2)
+         spv_endif(m, &either);
       {
          spv_v q = spv_load(m, p);
          spv_v w = spv_x(m, q, 3);
          spv_v z = spv_x(m, q, 2);
-         spv_var cd = spv_local(m, T_F1);
-         spv_if_t c;
-         spv_store(m, cd, spv_f(m, 1.f));
-         if (spv_if(m, &c, ne0(e, spv_load_member(m, e->pc, SPV_PUSH_CONSTANT, PC_CLIP, T_I1))))
-            spv_store(m, cd, spv_sub(m, w, z));
-         spv_endif(m, &c);
-         spv_store_clip(m, clip, spv_load(m, cd));
          /* to Vulkan's depth: GL's -1..1 is 0..1 here */
-         spv_store(m, pos, spv_vec4(m, spv_x(m, q, 0), spv_x(m, q, 1),
-                  spv_mul(m, spv_add(m, z, w), spv_f(m, 0.5f)), w));
+         spv_v depth = spv_mul(m, spv_add(m, z, w), spv_f(m, 0.5f));
+         store_clips(e, clip, z, w, depth);
+         spv_store(m, pos, spv_vec4(m, spv_x(m, q, 0), spv_x(m, q, 1), depth, w));
       }
       spv_end_main(m);
       return spv_finish(m, count);
@@ -1710,9 +1783,9 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       spv_var v_tc1   = spv_output(m, T_F2, 2);
       spv_var v_lod   = spv_output(m, T_F2, 3);
       spv_var v_nl    = spv_output(m, T_F1, 4);
-      spv_v q, z, w;
+      spv_v q, z, w, depth;
 
-      clip = spv_clip_distance(m);
+      clip = declare_clip(e);
       spv_begin_main(m);
       q = load_in(m, a_pos);
       z = spv_x(m, q, 2);
@@ -1722,17 +1795,9 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       spv_store(m, v_tc1, load_in(m, a_t1));
       spv_store(m, v_lod, spv_zero(m, T_F2));
       spv_store(m, v_nl, spv_f(m, 0.f));
-      {
-         spv_var cd = spv_local(m, T_F1);
-         spv_if_t c;
-         spv_store(m, cd, spv_f(m, 1.f));
-         if (spv_if(m, &c, ne0(e, spv_load_member(m, e->pc, SPV_PUSH_CONSTANT, PC_CLIP, T_I1))))
-            spv_store(m, cd, spv_sub(m, w, z));
-         spv_endif(m, &c);
-         spv_store_clip(m, clip, spv_load(m, cd));
-      }
-      spv_store(m, pos, spv_vec4(m, spv_x(m, q, 0), spv_x(m, q, 1),
-               spv_mul(m, spv_add(m, z, w), spv_f(m, 0.5f)), w));
+      depth = spv_mul(m, spv_add(m, z, w), spv_f(m, 0.5f));
+      store_clips(e, clip, z, w, depth);
+      spv_store(m, pos, spv_vec4(m, spv_x(m, q, 0), spv_x(m, q, 1), depth, w));
       spv_end_main(m);
       return spv_finish(m, count);
    }
@@ -1740,8 +1805,9 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
    /* special shaders: a rect and at most its first coordinate */
    {
       spv_v a_pos = spv_input(m, T_F4, 0);
-      spv_v q, z, w;
+      spv_v q, z, w, depth;
 
+      clip = cfg->folded ? declare_clip(e) : 0;
       if (kind == VKR_VS_FXAA)
       {
          spv_var nw = spv_output(m, T_F2, 0);
@@ -1775,8 +1841,10 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
          w = spv_x(m, q, 3);
          spv_store(m, v_tc0, load_in(m, a_t0));
       }
-      spv_store(m, pos, spv_vec4(m, spv_x(m, q, 0), spv_x(m, q, 1),
-               spv_mul(m, spv_add(m, z, w), spv_f(m, 0.5f)), w));
+      depth = spv_mul(m, spv_add(m, z, w), spv_f(m, 0.5f));
+      if (cfg->folded)
+         store_clips(e, clip, z, w, depth);
+      spv_store(m, pos, spv_vec4(m, spv_x(m, q, 0), spv_x(m, q, 1), depth, w));
       spv_end_main(m);
       return spv_finish(m, count);
    }

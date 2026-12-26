@@ -241,6 +241,30 @@ int main(int argc, char **argv)
       words = vkr_write_vertex(&module_, &cfg, k, &count);
             validate(words, count, what);
    }
+   /* what is pushed in place of a pipeline's state: the generic program and
+    * the vertex shaders, the triangles' with a rect's vertices too */
+   for (bits = 0; bits < 16; bits++)
+   {
+      vkr_combiner_desc desc;
+      char what[48];
+      cfg.folded               = 1 + (int)(bits & 1);
+      cfg.fragment_depth_write = (bits & 2) != 0;
+      cfg.n64_depth_compare    = (bits & 4) != 0;
+      cfg.writers              = (bits & 8) != 0;
+      cfg.interlock            = 0;
+      memset(&desc, 0, sizeof(desc));
+      sprintf(what, "generic, folded, bits %u", bits);
+      words = vkr_write_combiner(&module_, &cfg, &desc, 1, &count);
+            validate(words, count, what);
+            check_shade(words, count, what);
+      for (k = 0; k < VKR_VS_COUNT; k++)
+      {
+         sprintf(what, "vertex %d, folded %d", k, cfg.folded);
+         words = vkr_write_vertex(&module_, &cfg, k, &count);
+            validate(words, count, what);
+      }
+   }
+   cfg.folded = cfg.writers = 0;
    for (bits = 0; bits < 8; bits++)
    {
       cfg.fragment_depth_write = (bits & 1) != 0;

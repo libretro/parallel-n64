@@ -490,11 +490,11 @@ spv_var spv_builtin_out(spv_module *m, int t, uint32_t builtin)
    return v;
 }
 
-uint32_t spv_clip_distance(spv_module *m)
+uint32_t spv_clip_distances(spv_module *m, int count)
 {
    uint32_t arr, id;
    spv_capability(m, CAP_CLIP_DISTANCE);
-   arr = spv_array_type(m, spv_type(m, T_F1), 1, 0);
+   arr = spv_array_type(m, spv_type(m, T_F1), (uint32_t)count, 0);
    id  = spv_global(m, arr, SPV_OUTPUT);
    spv_decorate1(m, id, SPV_DEC_BUILTIN, 3);
    add_iface(m, id);
@@ -634,9 +634,9 @@ void spv_store_at(spv_module *m, spv_var a, uint32_t index, spv_v value)
    op2(m, &m->code, OP_STORE, chain, value.id);
 }
 
-void spv_store_clip(spv_module *m, uint32_t clip, spv_v value)
+void spv_store_clip(spv_module *m, uint32_t clip, int index, spv_v value)
 {
-   uint32_t chain = access1(m, SPV_OUTPUT, T_F1, clip, spv_i(m, 0).id);
+   uint32_t chain = access1(m, SPV_OUTPUT, T_F1, clip, spv_i(m, index).id);
    op2(m, &m->code, OP_STORE, chain, value.id);
 }
 

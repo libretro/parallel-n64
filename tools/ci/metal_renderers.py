@@ -8,7 +8,8 @@ core a stand-in for Metal in software, which has air_native.py take each
 library apart, check it and make it this machine's code, runs what is
 committed as late as a frontend with three frames under way sees it, and
 complains of what Metal's validation would: any complaint fails the run, and
-so does the core waiting for the GPU where no option asks for a readback.
+so does the core waiting for the GPU where no option asks for a readback, and
+a draw in a state no pipeline was built for at load (GLIDEN64_VULKAN_STRICT).
 Each frame presented must match, to within one step per channel, the frame
 lrhost_vk presents on Mesa's lavapipe with the same sources built for Vulkan,
 the first one aside (what of the window nothing drew is cleared on Metal and
@@ -72,7 +73,7 @@ def run(host, core, rom, tmp, name, frames, options, env_extra):
     os.makedirs(sysdir, exist_ok=True)
     os.makedirs(dump, exist_ok=True)
     env = dict(os.environ, LRHOST_SYSTEM_DIR=sysdir, LRHOST_DUMPDIR=dump, LRHOST_DUMP_FROM="1",
-               LRHOST_DUMP_TO=str(frames), PARALLEL_RDP_TEST_WAIT_PIPELINES="1", **env_extra)
+               LRHOST_DUMP_TO=str(frames), PARALLEL_RDP_TEST_WAIT_PIPELINES="1", GLIDEN64_VULKAN_STRICT="1", **env_extra)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=0")  # (what a session keeps to its end is no news)
     p = subprocess.run([host, core, rom, str(frames)] + BASE + options, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)

@@ -14,12 +14,10 @@
  * depth and cull state a shader draws with, so they are keyed and built
  * as vk_renderer.c builds Vulkan's without dynamic state: on a worker
  * thread, a combiner's own while the generic shader's draws in its place.
- * The generic and special shaders' are built at creation: for the states
- * vk_renderer.c builds them for, and for every state an earlier session
- * drew with, which the cache handed back at the end lists, ahead of the
- * pipeline library they are then loaded from. A state met for the first
- * time ever leaves its draws out until the worker has built it, as on
- * Vulkan. Depth bias is dynamic where the device has it (RSSetDepthBias),
+ * The generic and special shaders' are built at creation, for every state
+ * there is (vkr_states.h) and every one an earlier session drew with, which
+ * the cache handed back at the end lists, ahead of the pipeline library they
+ * are then loaded from: no draw is left out. Depth bias is dynamic where the device has it (RSSetDepthBias),
  * else one more part of the key.
  *
  * Commands are recorded into one list and submitted on the frontend's
@@ -55,6 +53,7 @@
 #include "vk_renderer.h"
 #include "vkr_backend.h"
 #include "dx_shader.h"
+#include "../VulkanContext/vkr_states.h"
 #include "dx_quads.h"
 
 /* ---- capacity: fixed at creation ---- */
@@ -64,7 +63,7 @@
 #define D12_MAX_STOCK      1024
 #define D12_MAX_PROGRAMS   4096
 #define D12_MAX_JOBS       512
-#define D12_MAX_PIPELINES  (1 << 14)
+#define D12_MAX_PIPELINES  (1 << 15)
 #define D12_MAX_FRAMES     16
 /* an image format of the renderer's own, after its clients': the motion
  * vectors a frontend's temporal upscaler is given */
@@ -249,7 +248,11 @@ typedef struct d12_code
    uint64_t tag;         /* names it in the pipeline library */
 } d12_code;
 
-enum { D12_PS_EMPTY = 0, D12_PS_PENDING, D12_PS_READY, D12_PS_FAILED };
+/* D12_PS_LISTED: only with GLIDEN64_D3D12_NO_PREWARM, for tools/ci on a software
+ * driver, which takes megabytes and a tenth of a second for each: known at
+ * load and built when it is drawn with, waited for. What is not listed is
+ * still missed. */
+enum { D12_PS_EMPTY = 0, D12_PS_PENDING, D12_PS_READY, D12_PS_FAILED, D12_PS_LISTED };
 
 typedef struct d12_pipe
 {
@@ -386,6 +389,7 @@ struct vkr_renderer
    int       reserved;
    unsigned  grown;
    int       strict;
+   unsigned  listing, listed; /* D12_PS_LISTED */
 
    /* shaders */
    void *scratch, *worker_scratch;
@@ -394,6 +398,7 @@ struct vkr_renderer
    dx_blob blob, worker_blob;
    d12_code vs[VKR_VS_COUNT];
    d12_code generic_fs;
+   d12_code fixed_vs[VKR_VS_COUNT]; /* vs, told what the pipelines they are in have not */
    d12_code special_fs[VKR_FS_COUNT];
    d12_code quad_vs;
    d12_code quad_fs[DXQ_COUNT];
@@ -1975,14 +1980,14 @@ static uint64_t state_key(vkr_renderer *r, int rect, int lines)
    memset(&s, 0, sizeof(s));
    if (r->target_rt != D12_RT_NONE)
    {
-      s.blend_en = r->enable[VKR_CAP_BLEND] ? 1 : 0;
-      if (s.blend_en)
-      {
-         s.src = (unsigned)r->blend_src;
-         s.dst = (unsigned)r->blend_dst;
-         s.src_a = (unsigned)r->blend_src_a;
-         s.dst_a = (unsigned)r->blend_dst_a;
-      }
+      unsigned on = r->enable[VKR_CAP_BLEND] ? 1 : 0, src = (unsigned)r->blend_src, dst = (unsigned)r->blend_dst;
+      unsigned src_a = (unsigned)r->blend_src_a, dst_a = (unsigned)r->blend_dst_a;
+      vkr_blend_plain(r->target_rt == D12_RT_R8, &on, &src, &dst, &src_a, &dst_a);
+      s.blend_en = on;
+      s.src      = src;
+      s.dst      = dst;
+      s.src_a    = src_a;
+      s.dst_a    = dst_a;
       s.no_rgb = r->no_rgb ? 1 : 0;
       s.no_alpha = r->no_alpha ? 1 : 0;
    }
@@ -1994,20 +1999,36 @@ static uint64_t state_key(vkr_renderer *r, int rect, int lines)
       s.cull = (unsigned)r->cull_mode;
    if (r->target_depth && r->enable[VKR_CAP_DEPTH_TEST])
    {
-      s.depth_test = 1;
-      s.depth_write = r->depth_write_on && !r->depth_ro ? 1 : 0;
-      s.depth_cmp = (unsigned)r->depth_cmp;
-      /* always passing and writing nothing is no test */
-      if (!s.depth_write && s.depth_cmp == VKR_CMP_ALWAYS)
-         s.depth_test = s.depth_cmp = 0;
+      unsigned test = 1, write = r->depth_write_on && !r->depth_ro ? 1 : 0, cmp = (unsigned)r->depth_cmp;
+      vkr_depth_plain(&test, &write, &cmp);
+      s.depth_test  = test;
+      s.depth_write = write;
+      s.depth_cmp   = cmp;
    }
    s.rt = r->target_rt;
    s.has_depth = r->target_depth ? 1 : 0;
    s.multisampled = r->target_ms ? 1 : 0;
-   s.bias = s.has_depth && !lines ? bias_index(r) : 0;
+   s.bias = s.depth_test && !lines ? bias_index(r) : 0;
    s.writer = r->target_writer ? 1 : 0;
    memcpy(&k, &s, sizeof(s) < sizeof(k) ? sizeof(s) : sizeof(k));
    return k;
+}
+
+/* The key of the generic or special pipeline for the state in @key: what the
+ * program is told (vkr_shader_config's folded) is not in it, and the depth is
+ * always clamped */
+static uint64_t fixed_key(uint32_t prog, uint64_t key)
+{
+   d12_state s;
+   memset(&s, 0, sizeof(s));
+   memcpy(&s, &key, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+   s.cull        = 0;
+   s.depth_clamp = 1;
+   if (prog == 0)
+      s.rect = 0; /* (a triangle's vertices and a rect's alike) */
+   key = 0;
+   memcpy(&key, &s, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+   return key;
 }
 
 static void input_element(D3D12_INPUT_ELEMENT_DESC *e, unsigned location, DXGI_FORMAT format, unsigned offset)
@@ -2230,6 +2251,7 @@ static void code_free(d12_code *c)
 static int create_shaders(vkr_renderer *r)
 {
    spv_module *m = &r->spv;
+   vkr_shader_config fixed;
    vkr_combiner_desc none;
    const uint32_t *w;
    unsigned count = 0;
@@ -2248,7 +2270,15 @@ static int create_shaders(vkr_renderer *r)
          return 0;
    }
    memset(&none, 0, sizeof(none));
-   w = vkr_write_combiner(m, &r->cfg, &none, 1, &count);
+   fixed        = r->cfg;
+   fixed.folded = 2;
+   for (k = 0; k < VKR_VS_COUNT; k++)
+   {
+      w = vkr_write_vertex(m, &fixed, k, &count);
+      if (!code_make(r, r->scratch, &r->blob, w, count, &r->fixed_vs[k]))
+         return 0;
+   }
+   w = vkr_write_combiner(m, &fixed, &none, 1, &count);
    if (!code_make(r, r->scratch, &r->blob, w, count, &r->generic_fs))
       return 0;
    for (k = DXQ_FS_COPY; k < DXQ_COUNT; k++)
@@ -2319,7 +2349,7 @@ static d12_pipe *pipe_lookup(vkr_renderer *r, uint32_t prog, uint64_t key)
    h *= ((uint64_t)0xBF58476Du << 32) | 0x1CE4E5B9u;
    h ^= h >> 32;
    at = (unsigned)h & (D12_MAX_PIPELINES - 1);
-   for (i = 0; i < 64; i++)
+   for (i = 0; i < 256; i++)
    {
       d12_pipe *e = &r->pipes[(at + i) & (D12_MAX_PIPELINES - 1)];
       if (!e->used)
@@ -2385,17 +2415,24 @@ static void queue_twin(vkr_renderer *r, uint32_t prog, const d12_code *vs, const
       pipe_queue(r, e, NULL, vs, fs, twin);
 }
 
-/* A generic or special pipeline. prewarm built the ones of the usual
- * states and of every state an earlier session drew with, so this finds
- * it. For a state never met before the draw thread still never compiles:
- * the worker builds it for the next frame, and the next session has it
- * from the start. */
+/* A generic or special pipeline. prewarm built every one there is a state
+ * for, so this finds it. Should one be missed the draw thread still never
+ * compiles: the worker builds it for the next frame. */
 static ID3D12PipelineState *fixed_pipeline(vkr_renderer *r, uint32_t prog, const d12_code *vs, const d12_code *fs, uint64_t key)
 {
    d12_pipe *e = pipe_lookup(r, prog, key);
    const int status = e ? retro_atomic_load_acquire_int(&e->status) : D12_PS_FAILED;
    if (status == D12_PS_READY)
       return e->pso;
+   if (status == D12_PS_LISTED || (r->listing && status == D12_PS_PENDING))
+   {
+      if (status == D12_PS_LISTED)
+         pipe_queue(r, e, NULL, vs, fs, key);
+      rdp_worker_wait(r->worker, jobs_done, r);
+      return e->pso;
+   }
+   if (r->strict)
+      abort(); /* tools/ci: prewarm no longer covers what the renderer draws */
    if (status == D12_PS_EMPTY)
    {
       pipe_queue(r, e, NULL, vs, fs, key);
@@ -2422,7 +2459,8 @@ static ID3D12PipelineState *pipeline_for_draw(vkr_renderer *r, int rect, int lin
 
    *generic = 0;
    if (p->is_special)
-      return fixed_pipeline(r, special_id(p->vs_kind, p->fs_kind), &r->vs[p->vs_kind], &r->special_fs[p->fs_kind], key);
+      return fixed_pipeline(r, special_id(p->vs_kind, p->fs_kind), &r->fixed_vs[p->vs_kind], &r->special_fs[p->fs_kind],
+            fixed_key(special_id(p->vs_kind, p->fs_kind), key));
    e = pipe_lookup(r, p->id, key);
    status = e ? retro_atomic_load_acquire_int(&e->status) : D12_PS_FAILED;
    if (p->is_client)
@@ -2443,6 +2481,23 @@ static ID3D12PipelineState *pipeline_for_draw(vkr_renderer *r, int rect, int lin
          if (status == D12_PS_EMPTY)
             pipe_queue(r, e, p->fallback, NULL, NULL, key);
       }
+      if (status != D12_PS_READY && !r->dynamic_bias)
+      {
+         /* a depth bias not met before, on a device that has it in the
+          * pipeline: the same without it, until its own is built (a decal
+          * may lose to what it lies on for as long) */
+         d12_state s;
+         uint64_t flat = 0;
+         memset(&s, 0, sizeof(s));
+         memcpy(&s, &key, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+         if (s.bias)
+         {
+            s.bias = 0;
+            memcpy(&flat, &s, sizeof(s) < sizeof(flat) ? sizeof(s) : sizeof(flat));
+            e = pipe_lookup(r, p->fallback ? p->fallback->id : p->id, flat);
+            status = e ? retro_atomic_load_acquire_int(&e->status) : D12_PS_FAILED;
+         }
+      }
       if (status != D12_PS_READY)
       {
          if (r->strict)
@@ -2457,7 +2512,7 @@ static ID3D12PipelineState *pipeline_for_draw(vkr_renderer *r, int rect, int lin
    if (status == D12_PS_EMPTY)
       pipe_queue(r, e, p, NULL, NULL, key);
    *generic = 1;
-   return fixed_pipeline(r, 0, &r->vs[rect ? VKR_VS_RECT : VKR_VS_TRIANGLE], &r->generic_fs, key);
+   return fixed_pipeline(r, 0, &r->fixed_vs[VKR_VS_TRIANGLE], &r->generic_fs, fixed_key(0, key));
 }
 
 /* ---- drawing ---- */
@@ -2668,6 +2723,16 @@ static void set_vertices(vkr_renderer *r, uint64_t at, UINT stride, int indexed)
    }
 }
 
+/* clip_enable for the generic and special programs, which are told what
+ * their pipeline has not */
+static int folded_word(const vkr_renderer *r, int rect, int lines)
+{
+   int word = (r->clip ? VKR_PUSH_CLIP_FAR : 0) | (r->depth_clamp ? 0 : VKR_PUSH_CLIP_BOTH) | (rect ? VKR_PUSH_RECT : 0);
+   if (!lines && r->enable[VKR_CAP_CULL])
+      word |= r->cull_mode == VKR_CULL_FRONT ? VKR_PUSH_CULL_FRONT : r->cull_mode == VKR_CULL_BACK ? VKR_PUSH_CULL_BACK : 0;
+   return word;
+}
+
 static int draw_setup(vkr_renderer *r, int rect, int topology, int indexed)
 {
    vkr_program *p = r->current;
@@ -2701,7 +2766,8 @@ static int draw_setup(vkr_renderer *r, int rect, int topology, int indexed)
    }
    if (p->is_special || p->is_client)
       memcpy(push.draw.special, p->special, sizeof(push.draw.special));
-   push.draw.clip_enable = r->clip;
+   push.draw.clip_enable = p->is_special || (generic && !p->is_client)
+      ? folded_word(r, rect, topology == VKR_TOPO_LINES) : r->clip;
    if (!rect && r->draw_fbo != 0)
    {
       /* in clip space: twice the pixels over the viewport's */
@@ -4247,8 +4313,15 @@ static int create_quad_pipelines(vkr_renderer *r)
 static void prewarm_one(vkr_renderer *r, uint32_t prog, const d12_code *vs, const d12_code *fs, uint64_t key)
 {
    d12_pipe *e = pipe_lookup(r, prog, key);
+   if (!e && r->strict)
+      abort(); /* tools/ci: the table has no room for what is built at load */
    if (!e || retro_atomic_load_acquire_int(&e->status) != D12_PS_EMPTY)
       return;
+   if (r->listing && (r->listing == 1 || ++r->listed % r->listing))
+   {
+      retro_atomic_store_release_int(&e->status, D12_PS_LISTED);
+      return;
+   }
    while (!pipe_queue(r, e, NULL, vs, fs, key))
       rdp_worker_wait(r->worker, jobs_done, r);
 }
@@ -4312,17 +4385,19 @@ static int fixed_shaders(vkr_renderer *r, uint32_t prog, uint64_t key, const d12
    d12_state s;
    memset(&s, 0, sizeof(s));
    memcpy(&s, &key, sizeof(s) < sizeof(key) ? sizeof(s) : sizeof(key));
+   if (key != fixed_key(prog, key)) /* (another build's) */
+      return 0;
    if (s.bias || s.rt >= D12_RT_COUNT || (s.multisampled && r->cfg.msaa <= 1) || (s.writer && !r->cfg.writers))
       return 0;
    if (prog == 0)
    {
-      *vs = &r->vs[s.rect ? VKR_VS_RECT : VKR_VS_TRIANGLE];
+      *vs = &r->fixed_vs[VKR_VS_TRIANGLE];
       *fs = &r->generic_fs;
       return 1;
    }
    if ((prog & 0xffff0000u) == 0x80000000u && ((prog >> 8) & 0xff) < VKR_VS_COUNT && (prog & 0xff) < VKR_FS_COUNT)
    {
-      *vs = &r->vs[(prog >> 8) & 0xff];
+      *vs = &r->fixed_vs[(prog >> 8) & 0xff];
       *fs = &r->special_fs[prog & 0xff];
       return 1;
    }
@@ -4330,67 +4405,58 @@ static int fixed_shaders(vkr_renderer *r, uint32_t prog, uint64_t key, const d12
 }
 
 /* The generic and special pipelines before the first frame, so no draw
- * with them compiles or waits: for the states vk_renderer.c builds them
- * for (each blend pair _setBlendMode and _legacySetBlendMode can set,
- * with and without the depth test and the depth clamp, into the main
- * frame buffer's targets and the window), and, by prewarm, for every state
- * an earlier session drew with. The first session builds them; later ones
- * load them from the library. */
+ * with them compiles, waits or is left out: for every state of vkr_states.h,
+ * into each colour format a frame buffer has, with depth and without,
+ * multisampled where that is on, and the window. The first session builds
+ * them; later ones load them from the library. */
 static void prewarm_targets(vkr_renderer *r)
 {
-   static const unsigned char pairs[20][2] = {
-      { VKR_BLEND_ONE, VKR_BLEND_ZERO }, { VKR_BLEND_ONE, VKR_BLEND_ONE },
-      { VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA }, { VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA },
-      { VKR_BLEND_ONE, VKR_BLEND_DST_ALPHA }, { VKR_BLEND_ONE, VKR_BLEND_CONST_ALPHA },
-      { VKR_BLEND_ONE, VKR_BLEND_INV_CONST_ALPHA }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_ZERO },
-      { VKR_BLEND_DST_ALPHA, VKR_BLEND_ONE }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_SRC_ALPHA },
-      { VKR_BLEND_DST_ALPHA, VKR_BLEND_INV_SRC_ALPHA }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_DST_ALPHA },
-      { VKR_BLEND_DST_ALPHA, VKR_BLEND_CONST_ALPHA }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_INV_CONST_ALPHA },
-      { VKR_BLEND_ZERO, VKR_BLEND_ONE }, { VKR_BLEND_ZERO, VKR_BLEND_INV_SRC_ALPHA },
-      { VKR_BLEND_SRC_ALPHA, VKR_BLEND_INV_SRC_ALPHA }, { VKR_BLEND_SRC_ALPHA, VKR_BLEND_ONE },
-      { VKR_BLEND_SRC_ALPHA, VKR_BLEND_DST_ALPHA }, { VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_SRC_ALPHA }
-   };
-   /* the fs of every special, and the vs each goes with */
-   static const unsigned char specials[VKR_FS_COUNT][2] = {
-      { VKR_VS_SPECIAL, VKR_FS_SHADOW_MAP }, { VKR_VS_SPECIAL, VKR_FS_TEXRECT_DRAW },
-      { VKR_VS_SPECIAL, VKR_FS_TEXRECT_CLEAR }, { VKR_VS_SPECIAL, VKR_FS_TEXRECT_COPY },
-      { VKR_VS_SPECIAL, VKR_FS_GAMMA }, { VKR_VS_FXAA, VKR_FS_FXAA }
-   };
-   unsigned target, p, clampf, shape, i, z;
+   /* (with the N64's own compare no draw tests its depth) */
+   const unsigned keys = VKR_KEYS_BLEND | (r->cfg.n64_depth_compare ? 0u : (unsigned)VKR_KEYS_DEPTH)
+      | (r->dynamic_bias ? 0u : (unsigned)VKR_KEYS_BIAS);
+   const float factor = r->bias_factor, units = r->bias_units;
+   const int writes = r->depth_write_on, cmp = r->depth_cmp;
+   unsigned target, at, i;
+   vkr_draw_state_t d;
+   vkr_draw_target_t t;
+   int draws;
 
-   /* tools/ci: none but those drawn with, where the driver keeps megabytes for each */
-   for (target = 0; target < (getenv("GLIDEN64_D3D12_NO_PREWARM") ? 0u : r->cfg.msaa > 1 && !r->target_writer ? 4u : 2u); target++)
+   for (target = 0; vkr_draw_target_at(target, r->cfg.msaa > 1 && !r->target_writer, &t); target++)
    {
-      r->target_rt = D12_RT_RGBA8;
-      r->target_depth = target & 1;
-      r->target_ms = target >> 1;
-      for (z = 0; z < (r->target_depth ? 2u : 1u); z++)
-      for (p = 0; p <= 20; p++)
-      for (clampf = 0; clampf < 2; clampf++)
-      for (shape = 0; shape < 3; shape++) /* triangles, rects, lines */
-      {
-         r->enable[VKR_CAP_BLEND] = p != 0;
-         if (p)
+      r->target_rt    = t.mono ? D12_RT_R8 : D12_RT_RGBA8;
+      r->target_depth = t.depth;
+      r->target_ms    = t.ms;
+      for (draws = VKR_DRAWS_GENERIC; draws <= VKR_DRAWS_COPIES; draws++)
+         for (at = 0; vkr_draw_state_at(at, keys, draws, &t, &d); at++)
          {
-            r->blend_src = r->blend_src_a = pairs[p - 1][0];
-            r->blend_dst = r->blend_dst_a = pairs[p - 1][1];
+            uint64_t key;
+            r->enable[VKR_CAP_BLEND]       = d.blend;
+            r->blend_src = r->blend_src_a  = d.src;
+            r->blend_dst = r->blend_dst_a  = d.dst;
+            r->enable[VKR_CAP_DEPTH_TEST]  = d.depth_test;
+            r->depth_write_on              = d.depth_write;
+            r->depth_cmp                   = d.depth_cmp;
+            /* (GraphicsDrawer.c's: the only one GLideN64 sets here) */
+            r->enable[VKR_CAP_POLY_OFFSET] = d.bias;
+            r->bias_factor = r->bias_units = -3.f;
+            key = state_key(r, draws != VKR_DRAWS_GENERIC, 0);
+            if (draws == VKR_DRAWS_GENERIC)
+               prewarm_one(r, 0, &r->fixed_vs[VKR_VS_TRIANGLE], &r->generic_fs, fixed_key(0, key));
+            else
+               for (i = draws == VKR_DRAWS_SHADOW ? 0 : 1; i < (draws == VKR_DRAWS_SHADOW ? 1u : (unsigned)VKR_FS_COUNT); i++)
+               {
+                  const uint32_t id = special_id(vkr_specials[i][0], vkr_specials[i][1]);
+                  prewarm_one(r, id, &r->fixed_vs[vkr_specials[i][0]], &r->special_fs[vkr_specials[i][1]], fixed_key(id, key));
+               }
          }
-         r->depth_clamp = (int)clampf;
-         r->enable[VKR_CAP_DEPTH_TEST] = (int)z;
-         prewarm_one(r, 0, &r->vs[shape == 1 ? VKR_VS_RECT : VKR_VS_TRIANGLE], &r->generic_fs,
-               state_key(r, shape == 1, shape == 2));
-         if (shape == 2)
-            continue;
-         for (i = 0; i < VKR_FS_COUNT; i++)
-            /* only the shadow map is drawn blended: the rest turn it off */
-            if (p == 0 || specials[i][1] == VKR_FS_SHADOW_MAP)
-               prewarm_one(r, special_id(specials[i][0], specials[i][1]), &r->vs[specials[i][0]],
-                     &r->special_fs[specials[i][1]], state_key(r, shape == 1, 0));
-      }
    }
-   r->enable[VKR_CAP_BLEND] = 0;
-   r->enable[VKR_CAP_DEPTH_TEST] = 0;
-   r->depth_clamp = 0;
+   r->enable[VKR_CAP_BLEND] = r->enable[VKR_CAP_DEPTH_TEST] = r->enable[VKR_CAP_CULL] = r->enable[VKR_CAP_POLY_OFFSET] = 0;
+   r->depth_clamp    = 0;
+   r->depth_write_on = writes;
+   r->depth_cmp      = cmp;
+   r->cull_mode      = 0;
+   r->bias_factor    = factor;
+   r->bias_units     = units;
    r->blend_src = r->blend_dst = r->blend_src_a = r->blend_dst_a = 0;
    r->target_rt = D12_RT_NONE;
    r->target_depth = r->target_ms = 0;
@@ -4499,6 +4565,8 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
    r->cfg.interlock = 0;
    r->force_generic = getenv("GLIDEN64_VULKAN") != NULL && strcmp(getenv("GLIDEN64_VULKAN"), "generic") == 0;
    r->strict = getenv("GLIDEN64_VULKAN_STRICT") != NULL;
+   if (getenv("GLIDEN64_D3D12_NO_PREWARM"))
+      r->listing = atoi(getenv("GLIDEN64_D3D12_NO_PREWARM")) > 1 ? (unsigned)atoi(getenv("GLIDEN64_D3D12_NO_PREWARM")) : 1;
    r->wait_fixed = getenv("PARALLEL_RDP_TEST_WAIT_PIPELINES") != NULL;
    memset(&cached, 0, sizeof(cached));
    if (!cache_open(cache, cache_size, &cached, &cached_states, &cached_library))
@@ -4521,7 +4589,7 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
 
    r->caps.max_texture_size = 16384;
    r->caps.max_anisotropy = 16.f;
-   r->caps.max_line_width = 1.f;
+   r->caps.max_line_width = 0.f; /* (every line a quad: they are one pixel wide) */
    r->caps.storage_images = 1;
    r->caps.n64_depth_compare = r->cfg.n64_depth_compare;
    r->caps.interlock = 0;
@@ -4866,7 +4934,10 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
    for (i = 0; i < r->n_blocks; i++)
       release(r->blocks[i].heap);
    for (k = 0; k < VKR_VS_COUNT; k++)
+   {
       code_free(&r->vs[k]);
+      code_free(&r->fixed_vs[k]);
+   }
    for (k = 0; k < VKR_FS_COUNT; k++)
       code_free(&r->special_fs[k]);
    for (k = 0; k < DXQ_COUNT; k++)

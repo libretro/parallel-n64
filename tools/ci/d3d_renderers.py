@@ -78,9 +78,10 @@ WIDTH = 640
 SMALL_RING = "65536"
 FB = ["parallel-n64-gliden64-EnableFBEmulation=True"]
 D3D_MODES = (("own", {}), ("generic", {"GLIDEN64_VULKAN": "generic"}))
-# what every D3D12 run has: no pipeline left out while it is built, and
-# none built but those drawn with
-D3D12_ENV = {"PARALLEL_RDP_TEST_WAIT_PIPELINES": "1", "GLIDEN64_D3D12_NO_PREWARM": "1"}
+# what every D3D12 run has: no pipeline left out while it is built, none
+# built but those drawn with, and an abort at a draw whose state is not among
+# those a load without GLIDEN64_D3D12_NO_PREWARM builds, which are hundreds
+D3D12_ENV = {"PARALLEL_RDP_TEST_WAIT_PIPELINES": "1", "GLIDEN64_D3D12_NO_PREWARM": "1", "GLIDEN64_VULKAN_STRICT": "1"}
 
 
 def run(a, host, rom, tmp, name, frames, options, env_extra):
@@ -175,7 +176,7 @@ def compare(a, name, rom, frames, plugin, options=(), modes=D3D_MODES, small=Tru
         if v1 and a.api == 12:
             runs.append(("base", {"GLIDEN64_D3D12_BASE": "1"}))
         if prewarm and a.api == 12:
-            runs.append(("prewarm", {"GLIDEN64_D3D12_NO_PREWARM": None}))
+            runs.append(("prewarm", {"GLIDEN64_D3D12_NO_PREWARM": "97"}))
         for label, env in runs:
             d3d = run(a, a.d3d, rom, tmp, label, frames,
                       ["parallel-n64-gfxplugin=parallel"] + list(options) if label == "parallel" else opts, env)

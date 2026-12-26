@@ -55,6 +55,8 @@ static int read_back(const char *cmd, const char *file, const dx_blob *blob, con
    return 1;
 }
 
+static int only_dxil; /* what no Direct3D 11 renderer has */
+
 static void check(const uint32_t *words, unsigned count, const char *what)
 {
    int bad = 0;
@@ -65,7 +67,9 @@ static void check(const uint32_t *words, unsigned count, const char *what)
       failures++;
       return;
    }
-   if (dxbc_from_spirv(scratch_, words, count, &bind_, &blob_))
+   if (only_dxil)
+      bad = 0;
+   else if (dxbc_from_spirv(scratch_, words, count, &bind_, &blob_))
    {
       printf("FAIL %s: not translated to DXBC (refused at line %d)\n", what, dxbc_refused_at(scratch_));
       bad = 1;
@@ -439,6 +443,30 @@ int main(int argc, char **argv)
          check(words, count, what);
       }
    }
+
+   /* the generic program and the vertex shaders where Direct3D 12 pushes
+    * what its pipelines would have */
+   only_dxil = 1;
+   for (bits = 0; bits < 8; bits++)
+   {
+      vkr_combiner_desc desc;
+      char what[48];
+      cfg.folded               = 1 + (int)(bits & 1);
+      cfg.fragment_depth_write = (bits & 2) != 0;
+      cfg.writers              = (bits & 4) != 0;
+      cfg.n64_depth_compare    = 0;
+      memset(&desc, 0, sizeof(desc));
+      sprintf(what, "generic, folded, bits %u", bits);
+      words = vkr_write_combiner(&module_, &cfg, &desc, 1, &count);
+      check(words, count, what);
+      for (k = 0; k < VKR_VS_COUNT; k++)
+      {
+         sprintf(what, "vertex %d, folded %d", k, cfg.folded);
+         words = vkr_write_vertex(&module_, &cfg, k, &count);
+         check(words, count, what);
+      }
+   }
+   only_dxil = cfg.folded = cfg.writers = 0;
 
    /* the D3D renderers' own */
    for (k = 0; k < DXQ_COUNT; k++)

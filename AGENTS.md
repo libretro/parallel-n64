@@ -272,11 +272,21 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
 - A draw never waits and never compiles: without its own pipeline it runs the
   generic one, which draws the same, and the job goes to the worker. `prewarm`
   builds every generic and special pipeline at load, the only wait there is.
-  A new blend pair or special goes into `prewarm` too; the lane's strict mode
-  aborts on one it missed.
+  Which there are is said once, for every backend, in `vkr_states.c`: the
+  blend pairs and depth tests that come together, no other
+  (`test_gliden64_states` runs every render mode against the list, both
+  ways), into each target. The start waits for them all, so a new state is
+  first kept out of the pipeline: set beside it, or told to the generic and
+  special shaders in the push block (`vkr_shader_config.folded`: culling,
+  clipping in depth, a rect's vertices). The strict mode
+  (`GLIDEN64_VULKAN_STRICT`, on D3D12 and Metal too) aborts on a draw whose
+  state is not in the list.
 - Blending and depth clamp are dynamic state where the device allows
   (`VK_EXT_extended_dynamic_state3`): a state left out of the pipeline key is
-  a pipeline never built. `GLIDEN64_VULKAN_NO_EDS3` runs the other path.
+  a pipeline never built. `GLIDEN64_VULKAN_NO_EDS3` runs the other path, and
+  `GLIDEN64_VULKAN_NO_EDS` that of a device with no dynamic state at all. A
+  software driver takes megabytes for each of those: `*_NO_PREWARM` only lists
+  them at load and builds the ones drawn with.
 - Anything added to `compile_combiner` goes into `vkr_write_combiner` too.
   `tools/ci/gliden64_vulkan.py` holds Vulkan to GL frame for frame.
 - Vertices and combiner values are written once, final, into the frame's
@@ -302,9 +312,7 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
   out without a reference has an autorelease pool round it.
 - A pipeline state has the blend and the colour mask in it, which the encoder
   cannot change. A combiner's own is the worker's; the generic, special and
-  rect ones are built at load, for `prewarm`'s states and for those an earlier
-  session drew with. A state of those never met before leaves its draws out
-  until the worker has it.
+  rect ones are built at load, for every state there is (`vkr_states.c`).
 - Memory the CPU writes is written again once the command buffer that read it
   has completed. That is polled, never waited for: with every chunk still read
   one more is made and kept (`mtr_take`), the named exception to the second
@@ -314,8 +322,9 @@ meets nothing new writes nothing (`tools/ci/vulkan_cache_files.py`,
   the frame is handed over. A clear is the next pass's load action, and
   nothing reads a target inside the pass that draws into it: a depth buffer
   sampled while it is tested against is copied first.
+- Lines are quads: Metal's own are one pixel wide.
 - Not there: the N64 depth compare (the plain test is drawn), the frontend's
-  upscaler, wide lines, paraLLEl-RDP (GLideN64 draws in its place).
+  upscaler, paraLLEl-RDP (GLideN64 draws in its place).
 - iOS and tvOS have no OpenGL: `HAVE_OPENGL=0 HAVE_VKR_METAL=1` compiles the
   plugins' GL code against pointers nobody fills in, with the headers in
   `libretro/glsym/nogl`, and asks for no GL context (`HAVE_VKR_ALONE`). On

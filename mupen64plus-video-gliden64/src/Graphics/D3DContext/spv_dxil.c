@@ -103,17 +103,26 @@ static unsigned io_row(const dxl_ctx *c, uint32_t var)
    return 1 + c->p.deco[var].location;
 }
 
-static unsigned clip_row(const dxl_ctx *c)
+/* the row after those of class @sc's locations: the clip distances' out of
+ * a vertex shader, the facing's into a pixel shader */
+static unsigned next_row(const dxl_ctx *c, unsigned sc)
 {
    unsigned i, top = 0;
    for (i = 0; i < c->p.n_vars; i++)
    {
       uint32_t v = c->p.vars[i];
-      if (storage(c, v) == SPVP_SC_OUTPUT && (c->p.ids[v].flags & SPVP_F_HAS_LOCATION)
+      if (storage(c, v) == sc && (c->p.ids[v].flags & SPVP_F_HAS_LOCATION)
           && 2 + c->p.deco[v].location > top)
          top = 2 + c->p.deco[v].location;
    }
    return top ? top : 1;
+}
+
+/* how many clip distances the variable @v has: one or two */
+static unsigned clip_count(const dxl_ctx *c, uint32_t v)
+{
+   const unsigned n = c->p.ids[c->p.ids[c->p.ids[v].type].a].b;
+   return n == 2 ? 2 : 1;
 }
 
 static unsigned scalar_type(const dxl_ctx *c, uint32_t id)
@@ -343,7 +352,10 @@ static void signatures(dxl_ctx *c)
                DXIL_INTERP_NOPERSPECTIVE, 4, 0);
       else if (bi == SPVP_BI_CLIP_DISTANCE)
          c->sig_id[v] = (uint8_t)dxil_signature(m, output, "SV_ClipDistance", 0, DXIL_SEM_CLIP_DISTANCE,
-               DXIL_COMP_F32, DXIL_INTERP_LINEAR, 1, (int)clip_row(c));
+               DXIL_COMP_F32, DXIL_INTERP_LINEAR, clip_count(c, v), (int)next_row(c, SPVP_SC_OUTPUT));
+      else if (bi == SPVP_BI_FRONT_FACING)
+         c->sig_id[v] = (uint8_t)dxil_signature(m, output, "SV_IsFrontFace", 0, DXIL_SEM_FRONT_FACE, DXIL_COMP_U32,
+               DXIL_INTERP_CONSTANT, 1, (int)next_row(c, SPVP_SC_INPUT));
       else if (bi == SPVP_BI_FRAG_DEPTH)
          c->sig_id[v] = (uint8_t)dxil_signature(m, output, "SV_Depth", 0, DXIL_SEM_DEPTH, DXIL_COMP_F32,
                DXIL_INTERP_NONE, 1, -1);
@@ -399,8 +411,8 @@ static void prologue(dxl_ctx *c)
       pointee = c->p.ids[s->type].a;
       if (builtin(c, id) == SPVP_BI_CLIP_DISTANCE)
       {
-         /* an array of one distance */
-         c->var_slot[id][0] = dxil_alloca(m, DXIL_T_FLOAT);
+         for (k = 0; k < clip_count(c, id); k++)
+            c->var_slot[id][k] = dxil_alloca(m, DXIL_T_FLOAT);
          continue;
       }
       if (c->p.ids[pointee].kind == SPVP_TYPE_ARRAY)
@@ -492,7 +504,11 @@ static void load(dxl_ctx *c, uint32_t id, uint32_t pointer)
       for (k = 0; k < n && k < 4; k++)
       {
          if (sc == SPVP_SC_INPUT)
+         {
             d->r[k] = input(c, pointer, k);
+            if (c->p.ids[id].scalar == SPVP_BOOL)
+               d->r[k] = dxil_cmp(m, DXIL_ICMP_NE, d->r[k], dxil_i32(m, 0));
+         }
          else if (c->p.ids[id].scalar == SPVP_BOOL)
             d->r[k] = dxil_cmp(m, DXIL_ICMP_NE, dxil_load(m, c->var_slot[pointer][k], DXIL_T_I32), dxil_i32(m, 0));
          else
@@ -579,9 +595,9 @@ static void store(dxl_ctx *c, uint32_t pointer, uint32_t value)
          return;
       }
       if (sc == SPVP_SC_OUTPUT && builtin(c, pt->var) == SPVP_BI_CLIP_DISTANCE
-            && c->p.ids[pt->idx[0]].kind == SPVP_CONSTANT && c->p.ids[pt->idx[0]].a == 0)
+            && c->p.ids[pt->idx[0]].kind == SPVP_CONSTANT && c->p.ids[pt->idx[0]].a < clip_count(c, pt->var))
       {
-         dxil_store(m, c->var_slot[pt->var][0], v->r[0]);
+         dxil_store(m, c->var_slot[pt->var][c->p.ids[pt->idx[0]].a], v->r[0]);
          return;
       }
    }
@@ -598,7 +614,7 @@ static void store_outputs(dxl_ctx *c)
       uint32_t v = c->p.vars[i];
       int bi = builtin(c, v);
       int is_float = bi == SPVP_BI_CLIP_DISTANCE || c->p.ids[v].scalar == SPVP_FLOAT;
-      unsigned n = bi == SPVP_BI_CLIP_DISTANCE ? 1u : c->p.ids[v].comps;
+      unsigned n = bi == SPVP_BI_CLIP_DISTANCE ? clip_count(c, v) : c->p.ids[v].comps;
       dxil_ref args[5];
       if (storage(c, v) != SPVP_SC_OUTPUT)
          continue;

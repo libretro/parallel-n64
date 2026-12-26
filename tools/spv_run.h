@@ -13,6 +13,7 @@ static spvp_module parsed_;
 static float in_[16][4];        /* vertex attributes, or the pixel's inputs */
 static float block_[2][1024];   /* the values, the push block: as they lie */
 static float frag_[3];
+static int   front_;            /* the facing */
 static float scale_;            /* the pixel's w */
 static float tex_[16][4];       /* w, h, 1/w, 1/h */
 static float stored_[16][6];    /* what a storage image was given: x, y, rgba */
@@ -186,7 +187,9 @@ static int run_spirv(void)
             else if (sc == SPVP_SC_INPUT)
             {
                int frag = (parsed_.ids[var].flags & SPVP_F_HAS_BUILTIN) != 0;
-               for (k = 0; k < n; k++)
+               if (frag && parsed_.deco[var].builtin == SPVP_BI_FRONT_FACING)
+                  values_[w[2]].w[0].u = (uint32_t)front_;
+               else for (k = 0; k < n; k++)
                   values_[w[2]].w[k].f = frag ? (k < 3 ? frag_[k] : 0.0f) : in_[parsed_.deco[var].location][k];
             }
             else if (sc == SPVP_SC_UNIFORM || sc == SPVP_SC_PUSH_CONSTANT)

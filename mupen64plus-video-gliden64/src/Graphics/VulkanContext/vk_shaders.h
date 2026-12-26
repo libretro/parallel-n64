@@ -49,11 +49,22 @@ typedef struct vkr_push
 {
    int   ops[16];
    int   flags;
-   int   clip_enable;
+   int   clip_enable;       /* or VKR_PUSH_* */
    /* triangles: moved by this much of the viewport, in clip space */
    float jitter[2];
    float special[4];
 } vkr_push;
+
+/* clip_enable of a shader with vkr_shader_config's folded: the state its
+ * pipeline has not. The first alone is what any other shader reads. */
+enum
+{
+   VKR_PUSH_CLIP_FAR   = 1,    /* clipped at the far plane, the near one's depth clamped */
+   VKR_PUSH_CLIP_BOTH  = 2,    /* clipped at both */
+   VKR_PUSH_RECT       = 4,    /* a rect's vertices, to the shader that takes either's */
+   VKR_PUSH_CULL_FRONT = 8,
+   VKR_PUSH_CULL_BACK  = 16
+};
 
 /* after vkr_push, with vkr_shader_config's writers. The name's low and high
  * byte over 255, then what @a and @b the colour's alpha is held to a half
@@ -99,6 +110,14 @@ typedef struct vkr_shader_config
     * source + destination * (1 - source alpha). */
    int writers;
    int interlock;
+   /* The generic and the special programs where the device has no such
+    * dynamic state: clipping in depth, by clip distances with the depth
+    * always clamped, and culling, by the fragment shader's own facing, are
+    * pushed (VKR_PUSH_*), so that one pipeline does for each of their
+    * states. 2: the shape too: the triangles' vertex shader takes a rect's
+    * vertices, which have their two texture coordinates where a triangle's
+    * have its colour, and are followed by what is not looked at. */
+   int folded;
    int noise_width;
    int noise_height;
 } vkr_shader_config;

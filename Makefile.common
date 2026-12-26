@@ -514,6 +514,7 @@ SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_renderer.c
 endif
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_device.c
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_upscaler.c
+SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vkr_states.c
 # (the upscaler's motion pass, on Vulkan too)
 SOURCES_C     += $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
 # The same renderer on the frontend's D3D11, D3D12 or D3D9 device: its SPIR-V

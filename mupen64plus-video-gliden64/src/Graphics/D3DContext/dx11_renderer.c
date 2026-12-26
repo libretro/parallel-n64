@@ -2887,7 +2887,7 @@ vkr_renderer *vkr_create_d3d11(const struct retro_hw_render_interface_d3d11 *d3d
 
    r->caps.max_texture_size = d3d->featureLevel >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
    r->caps.max_anisotropy = 16.f;
-   r->caps.max_line_width = 1.f;
+   r->caps.max_line_width = 0.f; /* (every line a quad: they are one pixel wide) */
    r->caps.storage_images = d3d->featureLevel >= D3D_FEATURE_LEVEL_11_0;
    r->caps.interlock = 0;
    r->caps.memory_budget = memory_budget(r);

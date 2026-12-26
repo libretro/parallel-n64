@@ -1331,7 +1331,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2821,6 +2821,13 @@ test_gliden64_texture_formats$(EXE_EXT): tools/test_gliden64_texture_formats.c $
 test_gliden64_rdram_to_color$(EXE_EXT): tools/test_gliden64_rdram_to_color.c $(VIDEODIR_GLIDEN64)/src/RdramToColor.c $(VIDEODIR_GLIDEN64)/src/gli_rdram_to_color.h
 	$(CC) -std=c89 -D_DEFAULT_SOURCE $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(LIBRETRO_COMM_DIR)/include tools/test_gliden64_rdram_to_color.c $(VIDEODIR_GLIDEN64)/src/RdramToColor.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# every state GLideN64 draws in is one the backends build a pipeline for
+GLIDEN64_STATES_SRC := $(VIDEODIR_GLIDEN64)/src/BlendMode.c $(VIDEODIR_GLIDEN64)/src/DrawerStates.c \
+	$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vkr_states.c
+test_gliden64_states$(EXE_EXT): tools/test_gliden64_states.c $(GLIDEN64_STATES_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vkr_states.h
+	$(CC) $(CHECK_CFLAGS) -DNDEBUG $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(LIBRETRO_COMM_DIR)/include \
+		-isystem $(VIDEODIR_PARALLEL)/parallel-rdp/vulkan-headers/include -I$(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp -I$(CORE_DIR)/src/api $< $(GLIDEN64_STATES_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
+
 # -Ofast as the core itself is built: that is what lost the pixel
 test_gln64_scale$(EXE_EXT): tools/test_gln64_scale.c mupen64plus-video-gln64/src/gln64Scale.h
 	$(CC) -std=c89 -pedantic -Wno-long-long $(CHECK_CFLAGS) -Ofast -I$(LIBRETRO_COMM_DIR)/include $< -o $@ $(CHECK_LDFLAGS)
@@ -2848,7 +2855,7 @@ GLIDEN64_C89 := N64.c TxFilterStub.c GLideNHQ/TextureFilters.c GLideNHQ/TextureF
 	Graphics/D3DContext/spv_parse.c Graphics/D3DContext/spv_dxbc.c Graphics/D3DContext/dx_container.c Graphics/D3DContext/dx_quads.c \
 	Graphics/D3DContext/spv_dxil.c Graphics/D3DContext/dxil_writer.c Graphics/D3DContext/spv_sm3.c Graphics/Deko3dContext/spv_maxwell.c \
 	Graphics/MetalContext/air_writer.c Graphics/MetalContext/spv_air.c \
-	Graphics/VulkanContext/vk_renderer.c Graphics/VulkanContext/vk_device.c Graphics/VulkanContext/vk_upscaler.c
+	Graphics/VulkanContext/vk_renderer.c Graphics/VulkanContext/vk_device.c Graphics/VulkanContext/vk_upscaler.c Graphics/VulkanContext/vkr_states.c
 check_gliden64_c89:
 	@if grep -rn "pragma GCC diagnostic" $(VIDEODIR_GLIDEN64)/src --include=*.h --include=*.c --exclude-dir=inc; then echo "no diagnostic pragmas: they turn this check off"; exit 1; fi
 	for f in $(GLIDEN64_C89); do $(CC) -std=c89 -pedantic -Wno-long-long -Werror=pedantic -Werror=declaration-after-statement \
@@ -2864,6 +2871,10 @@ check_gliden64_c89:
 
 GLIDEN64_SPIRV_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_spirv.c $(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext/vk_shaders.c \
 	$(VIDEODIR_GLIDE)/Glitch64/glitch64_vk_shaders.c $(VIDEODIR_RICE)/RiceVkShaders.c $(VIDEODIR_GLN64)/gln64VkShaders.c
+test_gliden64_folded$(EXE_EXT): tools/test_gliden64_folded.c tools/spv_run.h $(GLIDEN64_SPIRV_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -Itools -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext \
+		-I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) \
+		$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 test_gliden64_spirv$(EXE_EXT): tools/test_gliden64_spirv.c $(GLIDEN64_SPIRV_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
@@ -3125,6 +3136,7 @@ CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
 CORE_CHECKS += test_gln64_scale$(EXE_EXT)
 CORE_CHECKS += test_rsp_othermode$(EXE_EXT)
+CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done

@@ -636,7 +636,9 @@ def main():
                 # strict: a draw whose pipeline was not built at load aborts;
                 # blending as dynamic state where the device has it, and not
                 strict = {"GLIDEN64_VULKAN_STRICT": "1"}
-                no_eds3 = {"GLIDEN64_VULKAN_STRICT": "1", "GLIDEN64_VULKAN_NO_EDS3": "1"}
+                # (some 160 pipelines there: those drawn with are built, and
+                # a state that is not among them aborts)
+                no_eds3 = {"GLIDEN64_VULKAN_STRICT": "1", "GLIDEN64_VULKAN_NO_EDS3": "1", "GLIDEN64_VULKAN_NO_PREWARM": "1"}
                 # every combiner through the shared shader (by default each
                 # draws through its own, waited for under lrhost)
                 generic = {"GLIDEN64_VULKAN_STRICT": "1", "GLIDEN64_VULKAN": "generic"}
@@ -691,7 +693,7 @@ def main():
                     for mode, frontend, want in runs:
                         extra = {"LRHOST_SYSTEM_DIR": os.path.join(tmp, sysdir), "GLIDEN64_VULKAN_STRICT": mode}
                         if sysdir.endswith("noeds3"):
-                            extra["GLIDEN64_VULKAN_NO_EDS3"] = "1"
+                            extra.update(GLIDEN64_VULKAN_NO_EDS3="1", GLIDEN64_VULKAN_NO_PREWARM="1")
                         if frontend:
                             extra["LRHOST_AS_FRONTEND"] = "1"
                         try:

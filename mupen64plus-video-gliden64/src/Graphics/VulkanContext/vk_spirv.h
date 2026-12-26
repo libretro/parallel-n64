@@ -56,7 +56,7 @@ enum
    SPV_DEC_BLOCK = 2, SPV_DEC_ARRAY_STRIDE = 6, SPV_DEC_BUILTIN = 11,
    SPV_DEC_NOPERSPECTIVE = 13, SPV_DEC_FLAT = 14, SPV_DEC_LOCATION = 30, SPV_DEC_BINDING = 33,
    SPV_DEC_SET = 34, SPV_DEC_OFFSET = 35,
-   SPV_BUILTIN_POSITION = 0, SPV_BUILTIN_FRAGCOORD = 15, SPV_BUILTIN_FRAGDEPTH = 22,
+   SPV_BUILTIN_POSITION = 0, SPV_BUILTIN_FRAGCOORD = 15, SPV_BUILTIN_FRONTFACING = 17, SPV_BUILTIN_FRAGDEPTH = 22,
    SPV_MODE_DEPTH_REPLACING = 12, SPV_MODE_PIXEL_INTERLOCK = 5366,
    SPV_CAP_INTERLOCK = 5378
 };
@@ -110,7 +110,7 @@ spv_v   spv_input(spv_module *m, int t, uint32_t location);
 spv_var spv_output(spv_module *m, int t, uint32_t location);
 spv_v   spv_builtin_in(spv_module *m, int t, uint32_t builtin);
 spv_var spv_builtin_out(spv_module *m, int t, uint32_t builtin);
-uint32_t spv_clip_distance(spv_module *m);
+uint32_t spv_clip_distances(spv_module *m, int count);
 
 spv_v spv_f(spv_module *m, float v);
 spv_v spv_i(spv_module *m, int32_t v);
@@ -127,7 +127,8 @@ spv_v spv_load(spv_module *m, spv_var v);
 void  spv_store(spv_module *m, spv_var v, spv_v value);
 spv_v spv_load_at(spv_module *m, spv_var a, spv_v index);
 void  spv_store_at(spv_module *m, spv_var a, uint32_t index, spv_v value);
-void  spv_store_clip(spv_module *m, uint32_t clip, spv_v value);
+/* @index: which of spv_clip_distances's */
+void  spv_store_clip(spv_module *m, uint32_t clip, int index, spv_v value);
 spv_v spv_load_member(spv_module *m, uint32_t block, uint32_t storage, uint32_t member, int t);
 spv_v spv_load_member_at(spv_module *m, uint32_t block, uint32_t storage, uint32_t member, spv_v index, int t);
 

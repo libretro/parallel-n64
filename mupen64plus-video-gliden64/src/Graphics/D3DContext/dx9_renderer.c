@@ -3486,7 +3486,7 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    r->caps.max_texture_size = (int)(caps.MaxTextureWidth < caps.MaxTextureHeight ? caps.MaxTextureWidth
          : caps.MaxTextureHeight);
    r->caps.max_anisotropy = caps.MaxAnisotropy ? (float)caps.MaxAnisotropy : 1.f;
-   r->caps.max_line_width = 1.f;
+   r->caps.max_line_width = 0.f; /* (every line a quad: they are one pixel wide) */
    r->caps.max_samples = r->cfg.n64_depth_compare ? 1 : (int)most_samples(r, 16);
    r->cfg.msaa = r->caps.max_samples > 1 && cfg->msaa > 1 ? (int)most_samples(r, (unsigned)cfg->msaa) : 0;
    if (r->cfg.msaa <= 1)
