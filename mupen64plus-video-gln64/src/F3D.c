@@ -14,6 +14,7 @@
 
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RSP/gSP_funcs_C.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 
 void F3D_SPNoOp( uint32_t w0, uint32_t w1 )
 {
@@ -145,16 +146,12 @@ void F3D_Texture( uint32_t w0, uint32_t w1 )
 
 void F3D_SetOtherMode_H( uint32_t w0, uint32_t w1 )
 {
-	const uint32_t length = _SHIFTR(w0, 0, 8);
-	const uint32_t shift  = _SHIFTR(w0, 8, 8);
-	gln64gSPSetOtherMode_H(length, shift, w1);
+	gln64gSPSetOtherMode_H(rsp_othermode_mask_f3d(w0), w1);
 }
 
 void F3D_SetOtherMode_L( uint32_t w0, uint32_t w1 )
 {
-	const uint32_t length = _SHIFTR(w0, 0, 8);
-	const uint32_t shift = _SHIFTR(w0, 8, 8);
-	gln64gSPSetOtherMode_L(length, shift, w1);
+	gln64gSPSetOtherMode_L(rsp_othermode_mask_f3d(w0), w1);
 }
 
 void F3D_SetGeometryMode( uint32_t w0, uint32_t w1 )

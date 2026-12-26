@@ -14,6 +14,7 @@
 #include "rdp_emit_s2dex.h"
 #include "rdp_emit_f3d.h"
 #include "rdp_emit_rsp.h"
+#include "../Graphics/RSP/rsp_othermode.h"
 #include "rdp_emit_state.h"
 
 /* F3DEX2 command bytes (high byte of w0) */
@@ -1589,24 +1590,12 @@ void f3dex2_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
         case F3DEX2_SETOTHERMODE_L:
         {
             /* Partial other-modes update. F3DEX2 encodes a bitfield write as
-             * length = (w0 & 0xff) + 1 bits, placed at
-             * shift = 32 - ((w0 >> 8) & 0xff) - length (clamped at 0); the new
+             * (w0 & 31) + 1 bits, (w0 >> 8) & 31 below the top one; the new
              * bits come from w1. Merge into the mirrored high (0xE3) or low
              * (0xE2) word, then emit a full RDP SET_OTHER_MODES so angrylion
              * sees the resulting cycle type / render mode. */
-            unsigned int len = ((w0 >> 0) & 0xffu) + 1u;
-            unsigned int shb = (w0 >> 8) & 0xffu;
-            unsigned int shift;
-            unsigned int mask;
+            unsigned int mask = rsp_othermode_mask_f3dex2(w0);
             int32_t two[2];
-            if ((32u - shb) < len)
-                shift = 0u;
-            else
-                shift = 32u - shb - len;
-            if (len >= 32u)
-                mask = 0xffffffffu;
-            else
-                mask = ((1u << len) - 1u) << shift;
             /* As in the GBI1 handler: the microcode clears the field but
              * ORs the full w1, so bits outside the addressed field stick.
              * SDK-built lists never carry any, but sloppy lists (Top Gear

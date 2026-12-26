@@ -1338,21 +1338,20 @@ void gln64gSPClearGeometryMode( uint32_t mode )
    gSP.changed |= CHANGED_GEOMETRYMODE;
 }
 
-void gln64gSPSetOtherMode_H(uint32_t _length, uint32_t _shift, uint32_t _data)
+/* @_mask: what is cleared for @_data, all of which is set (rsp_othermode.h) */
+void gln64gSPSetOtherMode_H(uint32_t _mask, uint32_t _data)
 {
-	const uint32_t mask = (((uint64_t)1 << _length) - 1) << _shift;
-	gDP.otherMode.h = (gDP.otherMode.h&(~mask)) | _data;
+	gDP.otherMode.h = (gDP.otherMode.h & ~_mask) | _data;
 
-	if (mask & 0x00300000)  // cycle type
+	if ((_mask | _data) & 0x00300000)  // cycle type
 		gDP.changed |= CHANGED_CYCLETYPE;
 }
 
-void gln64gSPSetOtherMode_L(uint32_t _length, uint32_t _shift, uint32_t _data)
+void gln64gSPSetOtherMode_L(uint32_t _mask, uint32_t _data)
 {
-	const uint32_t mask = (((uint64_t)1 << _length) - 1) << _shift;
-	gDP.otherMode.l = (gDP.otherMode.l&(~mask)) | _data;
+	gDP.otherMode.l = (gDP.otherMode.l & ~_mask) | _data;
 
-	if (mask & 0xFFFFFFF8)  // rendermode / blender bits
+	if ((_mask | _data) & 0xFFFFFFF8)  // rendermode / blender bits
 		gDP.changed |= CHANGED_RENDERMODE;
 }
 

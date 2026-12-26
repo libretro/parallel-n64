@@ -2202,6 +2202,11 @@ test_shader_bank$(EXE_EXT): tools/test_shader_bank.c $(VIDEODIR_PARALLEL)/parall
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -DRETRO_ATOMIC_FORCE_GCC_NEW $(COMMAND_RING_TEST_INC) \
 		tools/test_shader_bank.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/shader_bank.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# what G_SETOTHERMODE_H and _L clear (tools/test_rsp_othermode.c)
+test_rsp_othermode$(EXE_EXT): tools/test_rsp_othermode.c Graphics/RSP/rsp_othermode.h
+	$(CC) -std=c89 -pedantic $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(LIBRETRO_COMM_DIR)/include \
+		tools/test_rsp_othermode.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 # parallel-RDP's triangle and rectangle decoding (tools/test_primitive_decode.c)
 test_primitive_decode$(EXE_EXT): tools/test_primitive_decode.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/primitive_decode.c $(VIDEODIR_PARALLEL)/parallel-rdp/parallel-rdp/primitive_decode.h
 	$(CC) -std=c89 -pedantic $(CHECK_CFLAGS) $(CHECK_SANITIZE) $(COMMAND_RING_TEST_INC) \
@@ -3119,6 +3124,7 @@ CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
 CORE_CHECKS += test_gln64_scale$(EXE_EXT)
+CORE_CHECKS += test_rsp_othermode$(EXE_EXT)
 
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done

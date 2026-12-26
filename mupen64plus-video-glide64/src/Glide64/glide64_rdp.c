@@ -1162,33 +1162,11 @@ static void rdp_setscissor(uint32_t w0, uint32_t w1)
    }
 }
 
-#define F3DEX2_SETOTHERMODE(cmd,sft,len,data) { \
-   __RSP.w0 = ((uint32_t)(cmd)<<24) | ((32-(sft)-(len))<<8) | (((len)-1)); \
-   __RSP.w1 = data; \
-   gfx_instruction[settings.ucode][cmd](__RSP.w0, __RSP.w1); \
-}
-#define SETOTHERMODE(cmd,sft,len,data) { \
-   __RSP.w0 = ((uint32_t)(cmd)<<24) | ((sft)<<8) | (len); \
-   __RSP.w1 = data; \
-   gfx_instruction[settings.ucode][cmd](__RSP.w0, __RSP.w1); \
-}
-
 static void rdp_setothermode(uint32_t w0, uint32_t w1)
 {
    gdp_set_other_modes(w0, w1);
-
-   if ((settings.ucode == ucode_F3DEX2) || (settings.ucode == ucode_CBFD))
-   {
-      int cmd0 = __RSP.w0;
-      F3DEX2_SETOTHERMODE(0xE2, 0, 32, __RSP.w1); // SETOTHERMODE_L
-      F3DEX2_SETOTHERMODE(0xE3, 0, 32, cmd0 & 0x00FFFFFF); // SETOTHERMODE_H
-   }
-   else
-   {
-      int cmd0 = __RSP.w0;
-      SETOTHERMODE(0xB9, 0, 32, __RSP.w1); // SETOTHERMODE_L
-      SETOTHERMODE(0xBA, 0, 32, cmd0 & 0x00FFFFFF); // SETOTHERMODE_H
-   }
+   othermode_l_set(0xFFFFFFFF, w1);
+   othermode_h_set(0xFFFFFFFF, w0 & 0x00FFFFFF);
 }
 
 void load_palette (uint32_t addr, uint16_t start, uint16_t count)

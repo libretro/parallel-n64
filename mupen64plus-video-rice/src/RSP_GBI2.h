@@ -678,17 +678,11 @@ void RSP_GBI2_SetOtherModeL(Gfx *gfx)
     uint32_t modeL;
     uint32_t dwMask;
     uint32_t dwData;
-    uint32_t dwLength;
-    uint32_t dwShift;
     SP_Timing(RSP_GBI1_SetOtherModeL);
 
-    dwShift = ((gfx->words.w0)>>8)&0xFF;
-    dwLength = ((gfx->words.w0)   )&0xFF;
     dwData = (gfx->words.w1);
 
-    /* Mask is constructed slightly differently */
-    dwMask = (uint32_t)((int32_t)(0x80000000)>>dwLength)>>dwShift;
-    dwData &= dwMask;
+    dwMask = rsp_othermode_mask_f3dex2(gfx->words.w0);
 
     modeL = gDP.otherMode.l;
     modeL = (modeL&(~dwMask)) | dwData;
@@ -705,15 +699,11 @@ void RSP_GBI2_SetOtherModeH(Gfx *gfx)
     uint32_t dwModeH;
     uint32_t dwMask2;
     uint32_t dwData;
-    uint32_t dwShift;
-    uint32_t dwLength;
     SP_Timing(RSP_GBI1_SetOtherModeH);
 
-    dwLength = (((gfx->words.w0))&0xFF)+1;
-    dwShift = 32 - (((gfx->words.w0)>>8)&0xFF) - dwLength;
     dwData = (gfx->words.w1);
 
-    dwMask2 = ((1<<dwLength)-1)<<dwShift;
+    dwMask2 = rsp_othermode_mask_f3dex2(gfx->words.w0);
     dwModeH = gDP.otherMode.h;
     dwModeH = (dwModeH&(~dwMask2)) | dwData;
 

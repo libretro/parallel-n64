@@ -7,6 +7,7 @@
 #include "gDP.h"
 #include "GBI.h"
 #include "Config.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 
 void gli_F3D_SPNoOp( u32 w0, u32 w1 )
 {
@@ -206,16 +207,12 @@ void gli_F3D_Texture( u32 w0, u32 w1 )
 
 void gli_F3D_SetOtherMode_H( u32 w0, u32 w1 )
 {
-	const u32 length = _SHIFTR(w0, 0, 8);
-	const u32 shift = _SHIFTR(w0, 8, 8);
-	gli_gSPSetOtherMode_H(length, shift, w1);
+	gli_gSPSetOtherMode_H(rsp_othermode_mask_f3d(w0), w1);
 }
 
 void gli_F3D_SetOtherMode_L( u32 w0, u32 w1 )
 {
-	const u32 length = _SHIFTR(w0, 0, 8);
-	const u32 shift = _SHIFTR(w0, 8, 8);
-	gli_gSPSetOtherMode_L(length, shift, w1);
+	gli_gSPSetOtherMode_L(rsp_othermode_mask_f3d(w0), w1);
 }
 
 void gli_F3D_EndDL( u32 w0, u32 w1 )

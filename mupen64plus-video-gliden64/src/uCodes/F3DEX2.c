@@ -10,6 +10,7 @@
 #include "gSP.h"
 #include "gDP.h"
 #include "GBI.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 
 
 void gli_F3DEX2_Mtx( u32 w0, u32 w1 )
@@ -116,16 +117,12 @@ void gli_F3DEX2_Texture( u32 w0, u32 w1 )
 
 void gli_F3DEX2_SetOtherMode_H( u32 w0, u32 w1 )
 {
-	const u32 length = _SHIFTR(w0, 0, 8) + 1;
-	const u32 shift = MAX(0, (s32)(32 - _SHIFTR(w0, 8, 8) - length));
-	gli_gSPSetOtherMode_H(length, shift, w1);
+	gli_gSPSetOtherMode_H(rsp_othermode_mask_f3dex2(w0), w1);
 }
 
 void gli_F3DEX2_SetOtherMode_L( u32 w0, u32 w1 )
 {
-	const u32 length = _SHIFTR(w0, 0, 8) + 1;
-	const u32 shift = MAX(0, (s32)(32 - _SHIFTR(w0, 8, 8) - length));
-	gli_gSPSetOtherMode_L(length, shift, w1);
+	gli_gSPSetOtherMode_L(rsp_othermode_mask_f3dex2(w0), w1);
 }
 
 void gli_F3DEX2_GeometryMode( u32 w0, u32 w1 )

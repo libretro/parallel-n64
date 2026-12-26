@@ -31,6 +31,7 @@
  */
 #include "rdp_emit_f3ddkr.h"
 #include "rdp_emit_f3d.h"
+#include "../Graphics/RSP/rsp_othermode.h"
 
 #if defined(_MSC_VER) && (_MSC_VER < 1600)
 typedef signed   __int32 dkr_int32_t;
@@ -569,18 +570,12 @@ static void f3ddkr_run_dl_impl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
              * fails the depth test (the whole 3D scene renders black behind
              * the 2D HUD).  Maintain the running H/L mode words and re-emit a
              * full RDP SET_OTHER_MODES so angrylion picks up the change. */
-            unsigned int shift = (w0 >> 8) & 0xffu;
-            unsigned int length = w0 & 0xffu;
-            unsigned int mask;
+            unsigned int mask = rsp_othermode_mask_f3d(w0);
             int32_t two[2];
-            if (length >= 32u || shift >= 32u)
-                mask = 0xffffffffu;
-            else
-                mask = ((1u << length) - 1u) << shift;
             if (cmd == DKR_G_SETOTHERMODE_H)
-                s_othermode_h = (s_othermode_h & ~mask) | ((unsigned int)w1 & mask);
+                s_othermode_h = (s_othermode_h & ~mask) | (unsigned int)w1;
             else
-                s_othermode_l = (s_othermode_l & ~mask) | ((unsigned int)w1 & mask);
+                s_othermode_l = (s_othermode_l & ~mask) | (unsigned int)w1;
             s_zbuffered = (((s_othermode_l >> 4) & 1u) ||
                            ((s_othermode_l >> 5) & 1u)) ? 1 : 0;
             /* The RSP zeroes shade alpha under the fogged world blend

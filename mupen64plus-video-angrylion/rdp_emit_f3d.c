@@ -22,6 +22,7 @@
 #include "rdp_emit_bridge.h"
 #include "rdp_emit_frontend.h"
 #include "rdp_emit_rsp.h"
+#include "../Graphics/RSP/rsp_othermode.h"
 
 /* ---- F3D command bytes (high byte of w0) ---------------------------------*/
 #define F3D_MTX                0x01
@@ -1299,14 +1300,8 @@ void f3d_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
              * field bits already positioned. Merge and re-emit a full RDP
              * SET_OTHER_MODES so angrylion picks up the cycle type / render
              * mode. */
-            unsigned int shift = (w0 >> 8) & 0xffu;
-            unsigned int length = w0 & 0xffu;
-            unsigned int mask;
+            unsigned int mask = rsp_othermode_mask_f3d(w0);
             int32_t two[2];
-            if (length >= 32u || shift >= 32u)
-                mask = 0xffffffffu;
-            else
-                mask = ((1u << length) - 1u) << shift;
             /* The microcode's handler clears the field with the mask but
              * ORs in the *whole* w1: any bits the display list carries
              * outside the addressed field stick. Top Gear Rally relies on

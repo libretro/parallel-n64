@@ -38,6 +38,7 @@
 //****************************************************************
 #include "../../../Graphics/GBI.h"
 #include "../../../Graphics/HLE/Microcode/Fast3D.h"
+#include "../../../Graphics/RSP/rsp_othermode.h"
 
 /* uc0:vertex - loads vertices */
 static void uc0_vertex(uint32_t w0, uint32_t w1)
@@ -199,23 +200,18 @@ static void uc0_texture(uint32_t w0, uint32_t w1)
          );
 }
 
-static void uc0_setothermode_h(uint32_t w0, uint32_t w1)
+/* what one of these two clears for its second word, all of which is set */
+static uint32_t uc0_othermode_mask(uint32_t w0)
 {
-   int i;
-   int len       = _SHIFTR(w0, 0, 8);
-   int shift     = _SHIFTR(w0, 8, 8);
-   uint32_t mask = 0;
-
    if ((settings.ucode == ucode_F3DEX2) || (settings.ucode == ucode_CBFD))
-      shift = 32 - shift - (++len);
+      return rsp_othermode_mask_f3dex2(w0);
+   return rsp_othermode_mask_f3d(w0);
+}
 
-   i = len;
-   for (; i; i--)
-      mask = (mask << 1) | 1;
-   mask <<= shift;
-
-   __RSP.w1        &= mask;
-   gDP.otherMode.h  = (gDP.otherMode.h & ~mask) | __RSP.w1;
+static void othermode_h_set(uint32_t mask, uint32_t w1)
+{
+   gDP.otherMode.h = (gDP.otherMode.h & ~mask) | w1;
+   mask           |= w1;
 
    if (mask & 0x00003000) /* filter mode */
       g_gdp.flags |= UPDATE_TEXTURE;
@@ -230,26 +226,10 @@ static void uc0_setothermode_h(uint32_t w0, uint32_t w1)
       g_gdp.flags |= UPDATE_ZBUF_ENABLED;
 }
 
-static void uc0_setothermode_l(uint32_t w0, uint32_t w1)
+static void othermode_l_set(uint32_t mask, uint32_t w1)
 {
-   int i;
-   int len       = _SHIFTR(w0, 0, 8);
-   int shift     = _SHIFTR(w0, 8, 8);
-   uint32_t mask = 0;
-
-   if ((settings.ucode == ucode_F3DEX2) || (settings.ucode == ucode_CBFD))
-   {
-      shift = 32 - shift - (++len);
-      if (shift < 0) shift = 0;
-   }
-
-   i = len;
-   for (; i; i--)
-      mask = (mask << 1) | 1;
-   mask <<= shift;
-
-   __RSP.w1 &= mask;
-   gDP.otherMode.l = (gDP.otherMode.l & ~mask) | __RSP.w1;
+   gDP.otherMode.l = (gDP.otherMode.l & ~mask) | w1;
+   mask           |= w1;
 
    if (mask & RDP_ALPHA_COMPARE) // alpha compare
       g_gdp.flags |= UPDATE_ALPHA_COMPARE;
@@ -263,6 +243,16 @@ static void uc0_setothermode_l(uint32_t w0, uint32_t w1)
    }
 
    // there is not one setothermode_l that's not handled :)
+}
+
+static void uc0_setothermode_h(uint32_t w0, uint32_t w1)
+{
+   othermode_h_set(uc0_othermode_mask(w0), w1);
+}
+
+static void uc0_setothermode_l(uint32_t w0, uint32_t w1)
+{
+   othermode_l_set(uc0_othermode_mask(w0), w1);
 }
 
 static void uc0_setgeometrymode(uint32_t w0, uint32_t w1)

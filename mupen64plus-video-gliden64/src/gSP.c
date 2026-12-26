@@ -1854,19 +1854,18 @@ void gli_gSPClearGeometryMode( u32 mode )
 
 }
 
-void gli_gSPSetOtherMode_H(u32 _length, u32 _shift, u32 _data)
+/* @_mask: what is cleared for @_data, all of which is set (rsp_othermode.h) */
+void gli_gSPSetOtherMode_H(u32 _mask, u32 _data)
 {
-	const u32 mask = (((u64)1 << _length) - 1) << _shift;
-	gDP.otherMode.h = (gDP.otherMode.h&(~mask)) | _data;
+	gDP.otherMode.h = (gDP.otherMode.h & ~_mask) | _data;
 
-	if (mask & 0x00300000)  /* cycle type */
+	if ((_mask | _data) & 0x00300000)  /* cycle type */
 		gDP.changed |= CHANGED_CYCLETYPE;
 
 }
 
-void gli_gSPSetOtherMode_L(u32 _length, u32 _shift, u32 _data)
+void gli_gSPSetOtherMode_L(u32 _mask, u32 _data)
 {
-	u32 mask;
 	if (gli_legacy_sm64_tools())
 	{
 		/* Typo fixrefix */
@@ -1878,13 +1877,12 @@ void gli_gSPSetOtherMode_L(u32 _length, u32 _shift, u32 _data)
 		}
 	}
 
-	mask = (((u64)1 << _length) - 1) << _shift;
-	gDP.otherMode.l = (gDP.otherMode.l&(~mask)) | _data;
+	gDP.otherMode.l = (gDP.otherMode.l & ~_mask) | _data;
 
-	if (mask & 0x00000003)  /* alpha compare */
+	if ((_mask | _data) & 0x00000003)  /* alpha compare */
 		gDP.changed |= CHANGED_ALPHACOMPARE;
 
-	if (mask & 0xFFFFFFF8)  /* rendermode / blender bits */
+	if ((_mask | _data) & 0xFFFFFFF8)  /* rendermode / blender bits */
 		gDP.changed |= CHANGED_RENDERMODE;
 
 }

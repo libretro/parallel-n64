@@ -18,6 +18,7 @@
 #include "Config.h"
 
 #include "../../Graphics/RSP/gSP_funcs_C.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 
 void F3DEX2_Mtx( uint32_t w0, uint32_t w1 )
 {
@@ -126,16 +127,12 @@ void F3DEX2_Texture( uint32_t w0, uint32_t w1 )
 
 void F3DEX2_SetOtherMode_H( uint32_t w0, uint32_t w1 )
 {
-	const uint32_t length = _SHIFTR(w0, 0, 8) + 1;
-	const uint32_t shift = MAX(0, (int32_t)(32 - _SHIFTR(w0, 8, 8) - length));
-	gln64gSPSetOtherMode_H(length, shift, w1);
+	gln64gSPSetOtherMode_H(rsp_othermode_mask_f3dex2(w0), w1);
 }
 
 void F3DEX2_SetOtherMode_L( uint32_t w0, uint32_t w1 )
 {
-	const uint32_t length = _SHIFTR(w0, 0, 8) + 1;
-	const uint32_t shift = MAX(0, (int32_t)(32 - _SHIFTR(w0, 8, 8) - length));
-	gln64gSPSetOtherMode_L(length, shift, w1);
+	gln64gSPSetOtherMode_L(rsp_othermode_mask_f3dex2(w0), w1);
 }
 
 void F3DEX2_GeometryMode( uint32_t w0, uint32_t w1 )

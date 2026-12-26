@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../Graphics/RDP/gDP_funcs_prot.h"
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RSP/RSP_state.h"
+#include "../../Graphics/RSP/rsp_othermode.h"
 #include "../../Graphics/rdp_coverage.h"
 
 #include "ConvertImage.h"
