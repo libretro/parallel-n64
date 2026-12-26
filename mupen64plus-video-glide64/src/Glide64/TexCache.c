@@ -208,6 +208,7 @@ static void GetTexInfo (int id, int tile)
 {
    int t, tile_width, tile_height, mask_width, mask_height, width, height, wid_64, line;
    int real_image_width, real_image_height, crc_height;
+   const bool yuv = g_gdp.tile[tile].format == G_IM_FMT_YUV && g_gdp.tile[tile].size == G_IM_SIZ_16b;
    uint32_t crc, flags;
    NODE *node;
    CACHE_LUT *cache;
@@ -314,9 +315,11 @@ static void GetTexInfo (int id, int tile)
       if (wid_64 & 7) wid_64 += 8;	// round up
    }
    wid_64 = wid_64>>3;
+   if (yuv) /* twice the texels to a line: half of each is in TMEM's other half */
+      wid_64 = (width + 7) >> 3;
 
    // Texture too big for tmem & needs to wrap? (trees in mm)
-   if (g_gdp.tile[tile].tmem + MIN(height, tile_height) * (g_gdp.tile[tile].line << 3) > 4096)
+   if (!yuv && g_gdp.tile[tile].tmem + MIN(height, tile_height) * (g_gdp.tile[tile].line << 3) > 4096)
    {
       int y, shift;
       LRDP("TEXTURE WRAPS TMEM!!! ");
@@ -362,7 +365,18 @@ static void GetTexInfo (int id, int tile)
       addr = (uint8_t*)((((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem << 3)));
       if (crc_height > 0) // Check the CRC
       {
-         if (g_gdp.tile[tile].size < 3)
+         if (yuv)
+         {
+            /* TMEM round, all of it */
+            if (g_gdp.tile[tile].tmem + g_gdp.tile[tile].line * (crc_height - 1) + wid_64 > 256)
+               crc = textureCRC(crc, (uint8_t*)g_gdp.tmem, 512, 1, 0);
+            else
+            {
+               crc = textureCRC(crc, addr, wid_64, crc_height, line);
+               crc = textureCRC(crc, addr + 0x800, wid_64, crc_height, line);
+            }
+         }
+         else if (g_gdp.tile[tile].size < 3)
             crc = textureCRC(crc, addr, wid_64, crc_height, line);
          else //32b texture
          {

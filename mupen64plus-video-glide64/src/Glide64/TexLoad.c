@@ -6,6 +6,7 @@
 #include "GlideExtensions.h"
 
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/image_convert.h"
 
 #define ALOWORD(x)   (*((uint16_t*)&x))   // low word
@@ -687,22 +688,18 @@ static uint32_t Load16bIA(uintptr_t dst, uintptr_t src, int wid_64, int height, 
 static uint32_t Load16bYUV(uintptr_t dst, uintptr_t src,
                            int wid_64, int height, int line, int real_width, int tile)
 {
-    uint16_t i;
-    uint32_t *mb =(uint32_t*)(gfx_info.RDRAM+rdp.addr[g_gdp.tile[tile].tmem]); //pointer to the macro block
-    uint16_t *tex =(uint16_t*)dst;
+    const int width = MIN(real_width, wid_64 << 3);
+    uint16_t *tex   = (uint16_t*)dst;
+    int s, t;
 
-    for (i = 0; i < 128; i++)
+    for (t = 0; t < height; t++, tex += real_width)
     {
-        uint32_t  t = mb[i]; //each uint32_t contains 2 pixels
-        uint8_t  y1 =(uint8_t)t&0xFF;
-        uint8_t  v  =(uint8_t)(t>>8)&0xFF;
-        uint8_t  y0 =(uint8_t)(t>>16)&0xFF;
-        uint8_t  u  =(uint8_t)(t>>24)&0xFF;
-        uint16_t c  = YUVtoRGB565(y0, u, v);
-
-        *(tex++) = c;
-        c = YUVtoRGB565(y1, u, v);
-        *(tex++) = c;
+        const uint32_t at = g_gdp.tile[tile].tmem + t * g_gdp.tile[tile].line;
+        for (s = 0; s < width; s++)
+        {
+            const uint32_t c = rdp_yuv_texel(g_gdp.tmem, at, s, t);
+            tex[s] = YUVtoRGB565((uint8_t)(c >> 16), (uint8_t)c, (uint8_t)(c >> 8));
+        }
     }
     return (1 << 16) | GR_TEXFMT_RGB_565;
 }

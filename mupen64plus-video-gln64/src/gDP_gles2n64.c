@@ -20,6 +20,7 @@
 #include "DepthBuffer.h"
 #include "VI.h"
 #include "Config.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/rdp_coverage.h"
 #include "ShaderCombiner.h"
 
@@ -533,6 +534,9 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
 
 	if (gDP.loadTile->size == G_IM_SIZ_32b)
 		gln64gDPLoadTile32b(gDP.loadTile->uls, gDP.loadTile->ult, gDP.loadTile->lrs, gDP.loadTile->lrt);
+	else if (gDP.loadTile->format == G_IM_FMT_YUV)
+		rdp_yuv_load_tile((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.bpl,
+				gDP.loadTile->tmem, gDP.loadTile->line, width, height);
 	else
    {
       uint32_t y;
@@ -652,7 +656,8 @@ void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	if (gDP.loadTile->size == G_IM_SIZ_32b)
 		gln64gDPLoadBlock32(gDP.loadTile->uls, gDP.loadTile->lrs, dxt);
 	else if (gDP.loadTile->format == G_IM_FMT_YUV)
-		memcpy(TMEM, &gfx_info.RDRAM[address], MIN(bytes, sizeof(TMEM))); // HACK!
+		rdp_yuv_load_block((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, bytes >> 3,
+				gDP.loadTile->tmem, gDP.loadTile->line, dxt);
 	else {
       uint32_t tmemAddr = gDP.loadTile->tmem;
 

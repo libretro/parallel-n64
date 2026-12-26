@@ -118,6 +118,12 @@ int main(void)
 				u32 probe[4] = { 0, 0, 0, 0 };
 				u8 texels[16];
 				memset(texels, 0xA5, sizeof(texels));
+				/* YUV and 32-bit texels are decoded to 32 bits whatever the row says */
+				if ((format == 1 || size == 3) && f->autoFormat != GLI_TEXF_RGBA8) {
+					fprintf(stderr, "LUT %u, size %u, format %u: 32-bit texels into 16-bit ones\n",
+							tlut, size, format);
+					failures++;
+				}
 				/* a format with no decoder writes nothing */
 				f->row32(probe, texels, 0, 0, 1, 0xFFFF, 0xFFFF, 0);
 				if (probe[0] == 0 && f->autoFormat != GLI_TEXF_RGBA8) {

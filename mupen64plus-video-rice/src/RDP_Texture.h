@@ -281,7 +281,7 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
         /* It was a block load - the pitch is determined by the tile size */
         if (info->dxt == 0 || info->dwTmem != tile->tmem )
         {
-            dwPitch = tile->line << 3;
+            dwPitch = tile->line << (tile->format == G_IM_FMT_YUV ? 4 : 3); /* half of it in TMEM's other half */
             gti->bSwapped = true;
             if( info->dwTmem != tile->tmem && info->dxt != 0 && info->dwSize == G_IM_SIZ_16b && tile->size == G_IM_SIZ_4b )
                 conkerSwapHack = true;
@@ -415,7 +415,7 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
             tileinfo->dwPitch = tile->line << 4;
         else if (info->dxt == 0 )
         {
-            tileinfo->dwPitch = tile->line << 3;
+            tileinfo->dwPitch = tile->line << (tile->format == G_IM_FMT_YUV ? 4 : 3);
             gti->bSwapped = true;
             if( info->dwTmem != tile->tmem && info->dxt != 0 && info->dwSize == G_IM_SIZ_16b && tile->size == G_IM_SIZ_4b )
                 conkerSwapHack = true;

@@ -17,6 +17,7 @@
 #include "gli_lle_tri.h"
 #include "gli_framebuffer.h"
 #include "../../Graphics/rdp_coverage.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 
 /* ---- coverage the game reads back (Graphics/rdp_coverage.h) ---- */
 
@@ -425,8 +426,8 @@ void gli_gDPLoadTile(u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt)
 	info->size = gDP.textureImage.size;
 	info->loadType = LOADTYPE_TILE;
 	info->bytes = bpl * height;
-	if (gDP.loadTile->size == G_IM_SIZ_32b)
-		/* 32 bit texture loaded into lower and upper half of TMEM, thus actual bytes doubled. */
+	if (gDP.loadTile->size == G_IM_SIZ_32b || gDP.loadTile->format == G_IM_FMT_YUV)
+		/* loaded into lower and upper half of TMEM, thus actual bytes doubled. */
 		info->bytes *= 2;
 
 	if (gDP.loadTile->line == 0)
@@ -452,6 +453,9 @@ void gli_gDPLoadTile(u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt)
 
 	if (gDP.loadTile->size == G_IM_SIZ_32b)
 		gDPLoadTile32b(gDP.loadTile->uls, gDP.loadTile->ult, gDP.loadTile->lrs, gDP.loadTile->lrt);
+	else if (gDP.loadTile->format == G_IM_FMT_YUV)
+		rdp_yuv_load_tile((u8*)TMEM, RDRAM, RDRAMSize, address, gDP.textureImage.bpl,
+			gDP.loadTile->tmem, gDP.loadTile->line, width, height);
 	else if (address < RDRAMSize) {
 		u32 y;
 		u32 tmemAddr = gDP.loadTile->tmem;
@@ -603,7 +607,8 @@ void gli_gDPLoadBlock(u32 tile, u32 uls, u32 ult, u32 lrs, u32 dxt)
 	if (gDP.loadTile->size == G_IM_SIZ_32b)
 		gDPLoadBlock32(gDP.loadTile->uls, gDP.loadTile->lrs, dxt);
 	else if (gDP.loadTile->format == G_IM_FMT_YUV)
-		memcpy(TMEM, &RDRAM[address], gdp_min(bytes, (u32)sizeof(TMEM))); /* HACK! */
+		rdp_yuv_load_block((u8*)TMEM, RDRAM, RDRAMSize, address, bytes >> 3,
+			gDP.loadTile->tmem, gDP.loadTile->line, dxt);
 	else {
 		u32 tmemAddr = gDP.loadTile->tmem;
 		gli_UnswapCopyWrap(RDRAM, address, (u8*)TMEM, tmemAddr << 3, 0xFFF, bytes);

@@ -11,8 +11,7 @@ is clamped, and that take nothing a pixel has from the one before it.
 What each must give is worked out here, and by angrylion, which must agree.
 
 Then a YUV texture through (TEXEL0 - K4) * K5 + TEXEL0, as games show video: the
-texture unit's matrix and the combiner's two constants together. (Not with
-GLideN64 and glN64, which take a YUV tile loaded by LoadTile apart otherwise.)
+texture unit's matrix and the combiner's two constants together. (rdp_yuv.py: how its texels are loaded.)
 
   rdp_combiners.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
@@ -219,14 +218,13 @@ def main():
                 # Vulkan's images have red first
                 return frame[at:at + 3] if api == "vk" else frame[at:at + 3][::-1]
 
-            if gfx not in ("gliden64", "gln64"):
-                got = run(host, a.core, video, tmp, gfx, options)
-                if not isinstance(got, str):
-                    frame, w, h = got
-                    got = tuple(pixel(36, 56))
-                ok = not isinstance(got, str) and all(abs(g - n) <= 8 for g, n in zip(got, YUV_WANT))
-                print("%s %-9s YUV: %s" % (api, gfx, "ok" if ok else "%s, not %s" % (got, YUV_WANT)))
-                failed += not ok
+            got = run(host, a.core, video, tmp, gfx, options)
+            if not isinstance(got, str):
+                frame, w, h = got
+                got = tuple(pixel(36, 56))
+            ok = not isinstance(got, str) and all(abs(g - n) <= 8 for g, n in zip(got, YUV_WANT))
+            print("%s %-9s YUV: %s" % (api, gfx, "ok" if ok else "%s, not %s" % (got, YUV_WANT)))
+            failed += not ok
             got = run(host, a.core, rom, tmp, gfx, options)
             if isinstance(got, str):
                 print("%s %-9s %s" % (api, gfx, got))

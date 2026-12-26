@@ -77,6 +77,7 @@ static uint16_t px16(int x, int y) { return ((uint16_t *)pixels)[y * TW + x]; }
 /* ---- RDRAM and TMEM ---- */
 static uint8_t rdram[8192];
 #define SRC (rdram + 256)
+uint32_t g_dwRamSize = sizeof(rdram);
 
 /* @b at byte @i of a texture in RDRAM: each word's bytes swapped */
 static void put8(uint8_t *base, uint32_t i, uint8_t b) { base[i ^ 3] = b; }
@@ -91,6 +92,7 @@ static void info(TxtrInfo *ti, uint32_t fmt, uint32_t siz, uint32_t w, uint32_t 
    ti->HeightToLoad = ti->HeightToCreate = h;
    ti->Pitch = pitch;
    ti->pPhysicalAddress = SRC;
+   ti->Address = (uint32_t)(SRC - rdram);
    ti->tileNo = -1;
    ti->TLutFmt = TLUT_FMT_NONE;
 }
@@ -140,6 +142,32 @@ static void known(void)
    ti.bSwapped = true;
    CALL(ConvertRGBA16, &tex, &ti);
    CHECK(px32(0, 1) == 0xFF00FF00);
+
+   /* YUV: U, Y, V, Y for two texels, a pitch a row; from the third texel, and
+    * each four of an odd row in the other four's place where it is swapped */
+   memset(rdram, 128, sizeof(rdram));
+   for (i = 0; i < 16; i++)
+      put8(SRC, 40 + i * 2 + 1, (uint8_t)(i * 8));
+   info(&ti, G_IM_FMT_YUV, G_IM_SIZ_16b, 8, 2, 40);
+   ti.LeftToLoad = 2;
+   texture(8, 2, TEXTURE_FMT_A8R8G8B8);
+   CALL(ConvertYUV, &tex, &ti);
+   CHECK(px32(0, 0) == 0xFF808080);
+   for (i = 0; i < 8; i++)
+      CHECK(px32(i, 1) == (0xFF000000u | (uint32_t)(i + 2) * 0x080808u));
+   ti.bSwapped = true;
+   CALL(ConvertYUV, &tex, &ti);
+   for (i = 0; i < 8; i++)
+      CHECK(px32(i, 1) == (0xFF000000u | (uint32_t)((i ^ 4) + 2) * 0x080808u));
+   texture(8, 2, TEXTURE_FMT_A4R4G4B4);
+   CALL(ConvertYUV_16, &tex, &ti);
+   CHECK(px16(4, 1) == 0xF111 && px16(0, 1) == 0xF333);
+   /* past RDRAM's end: black, and nothing read */
+   ti.Address = sizeof(rdram) - 44;
+   ti.pPhysicalAddress = rdram + sizeof(rdram) - 44;
+   texture(8, 2, TEXTURE_FMT_A8R8G8B8);
+   CALL(ConvertYUV, &tex, &ti);
+   CHECK(px32(0, 0) == 0xFF808080 && px32(0, 1) == 0xFF000000);
 
    /* RGBA32: RGBA bytes to ARGB */
    memset(rdram, 0, sizeof(rdram));
@@ -297,7 +325,7 @@ static const uint32_t expected[] = {
    0xc726ddb0u, /* ConvertCI4_IA16 */
    0x178605fbu, /* ConvertCI8_RGBA16 */
    0x9ae09416u, /* ConvertCI8_IA16 */
-   0x5fc1abfdu, /* ConvertYUV (without the 80 its luma was given) */
+   0x12c99befu, /* ConvertYUV (its own since: known() has its texels) */
    0xa7489950u, /* Convert4b */
    0xf02b99c3u, /* Convert8b */
    0xa6b931a4u, /* Convert16b */
@@ -314,7 +342,7 @@ static const uint32_t expected[] = {
    0x6fc899ddu, /* ConvertCI4_IA16_16 */
    0x8ebbdd91u, /* ConvertCI8_RGBA16_16 */
    0x3ad1031fu, /* ConvertCI8_IA16_16 */
-   0xa64cb1fau, /* ConvertYUV_16 (as that, in 16 bits) */
+   0xfd533ca6u, /* ConvertYUV_16 (as that, in 16 bits) */
    0x277c2767u, /* Convert4b_16 */
    0x4e06d207u, /* Convert8b_16 */
    0x768a99f9u, /* Convert16b_16 */

@@ -19,6 +19,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <stddef.h>
 #include "ConvertImage.h"
+#include "Video.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 
 ConvertFunction     gConvertFunctions_FullTMEM[ 8 ][ 4 ] =
 {
@@ -1087,108 +1089,43 @@ void ConvertCI8_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
     CTexture_SetOthersVariables(pTexture);
 }
 
+/* texel (@x, @y) of a YUV texture, as Y << 16 | V << 8 | U */
+uint32_t ReadYUV(const TxtrInfo *tinfo, uint32_t x, uint32_t y)
+{
+    if (RiceConfig_UseFullTMEM() && tinfo->tileNo >= 0)
+    {
+        const struct gDPTile *tile = &gDP.tiles[tinfo->tileNo];
+        return rdp_yuv_texel((const uint8_t*)&g_Tmem, tile->tmem + y * tile->line, x, y);
+    }
+    else
+    {
+        /* a load that swaps nothing leaves the odd lines as RDRAM has them:
+         * each four texels in the next four's place, those in theirs */
+        const uint32_t s   = x ^ ((tinfo->bSwapped && (y & 1)) ? 4 : 0);
+        const uint32_t at  = (y + tinfo->TopToLoad) * tinfo->Pitch + ((tinfo->LeftToLoad + s) & ~1u) * 2;
+        const uint8_t *src = (const uint8_t*)tinfo->pPhysicalAddress;
+
+        if (at + 4 > g_dwRamSize - tinfo->Address)
+            return 0x008080; /* black */
+        return (uint32_t)src[(at + 1 + (s & 1) * 2) ^ 3] << 16 | (uint32_t)src[(at + 2) ^ 3] << 8 | src[at ^ 3];
+    }
+}
+
 void ConvertYUV(CTexture *pTexture, const TxtrInfo *tinfo)
 {
     DrawInfo dInfo;
     uint32_t x, y;
-    uint32_t nFiddle;
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
 
-
-    if( RiceConfig_UseFullTMEM() )
+    for (y = 0; y < tinfo->HeightToLoad; y++)
     {
-        struct gDPTile *tile = tinfo->tileNo >= 0 ? &gDP.tiles[tinfo->tileNo] : NULL;
+        uint32_t *dst = (uint32_t *)((uint8_t *)dInfo.lpSurface + y * dInfo.lPitch);
 
-        uint16_t * pSrc;
-        uint8_t *pByteSrc;
-        if( tinfo->tileNo >= 0 )
-            pSrc = (uint16_t*)&g_Tmem.g_Tmem64bit[tile->tmem];
-        else
-            pSrc = (uint16_t*)(tinfo->pPhysicalAddress);
-
-        pByteSrc = (uint8_t *)pSrc;
-        for (y = 0; y < tinfo->HeightToLoad; y++)
+        for (x = 0; x < tinfo->WidthToLoad; x++)
         {
-            int dwWordOffset;
-            uint32_t *dwDst;
-            nFiddle = ( y&1 )? 0x4 : 0;
-            dwWordOffset = tinfo->tileNo>=0? tile->line * 8 * y : ((y+tinfo->TopToLoad) * tinfo->Pitch) + (tinfo->LeftToLoad * 2);
-            dwDst = (uint32_t *)((uint8_t *)dInfo.lpSurface + y*dInfo.lPitch);
-
-            for (x = 0; x < tinfo->WidthToLoad/2; x++)
-            {
-                int y0 = *(uint8_t*)&pByteSrc[(dwWordOffset+1)^nFiddle];
-                int y1 = *(uint8_t*)&pByteSrc[(dwWordOffset+3)^nFiddle];
-                int u0 = *(uint8_t*)&pByteSrc[(dwWordOffset  )^nFiddle];
-                int v0 = *(uint8_t*)&pByteSrc[(dwWordOffset+2)^nFiddle];
-
-                dwDst[x*2+0] = ConvertYUV16ToR8G8B8(y0,u0,v0);
-                dwDst[x*2+1] = ConvertYUV16ToR8G8B8(y1,u0,v0);
-
-                dwWordOffset += 4;
-            }
-        }
-    }
-    else
-    {
-        uint16_t * pSrc = (uint16_t*)(tinfo->pPhysicalAddress);
-        uint8_t * pByteSrc = (uint8_t *)pSrc;
-
-        if (tinfo->bSwapped)
-        {
-            for (y = 0; y < tinfo->HeightToLoad; y++)
-            {
-                uint32_t *dwDst;
-                uint32_t dwWordOffset;
-                if ((y&1) == 0)
-                    nFiddle = 0x3;
-                else
-                    nFiddle = 0x7;
-
-                /* dwDst points to start of destination row */
-                dwDst = (uint32_t *)((uint8_t *)dInfo.lpSurface + y*dInfo.lPitch);
-
-                /* DWordOffset points to the current dword we're looking at */
-                /* (process 2 pixels at a time). May be a problem if we don't start on even pixel */
-                dwWordOffset = ((y+tinfo->TopToLoad) * tinfo->Pitch) + (tinfo->LeftToLoad * 2);
-
-                for (x = 0; x < tinfo->WidthToLoad/2; x++)
-                {
-                    int y0 = *(uint8_t*)&pByteSrc[(dwWordOffset+2)^nFiddle];
-                    int v0 = *(uint8_t*)&pByteSrc[(dwWordOffset+1)^nFiddle];
-                    int y1 = *(uint8_t*)&pByteSrc[(dwWordOffset  )^nFiddle];
-                    int u0 = *(uint8_t*)&pByteSrc[(dwWordOffset+3)^nFiddle];
-
-                    dwDst[x*2+0] = ConvertYUV16ToR8G8B8(y0,u0,v0);
-                    dwDst[x*2+1] = ConvertYUV16ToR8G8B8(y1,u0,v0);
-
-                    dwWordOffset += 4;
-                }
-            }
-        }
-        else
-        {
-            for (y = 0; y < tinfo->HeightToLoad; y++)
-            {
-                /* dwDst points to start of destination row */
-                uint32_t * dwDst = (uint32_t *)((uint8_t *)dInfo.lpSurface + y*dInfo.lPitch);
-                uint32_t dwByteOffset = y * 32;
-
-                for (x = 0; x < tinfo->WidthToLoad/2; x++)
-                {
-                    int y0 = *(uint8_t*)&pByteSrc[(dwByteOffset+2)];
-                    int v0 = *(uint8_t*)&pByteSrc[(dwByteOffset+1)];
-                    int y1 = *(uint8_t*)&pByteSrc[(dwByteOffset  )];
-                    int u0 = *(uint8_t*)&pByteSrc[(dwByteOffset+3)];
-
-                    dwDst[x*2+0] = ConvertYUV16ToR8G8B8(y0,u0,v0);
-                    dwDst[x*2+1] = ConvertYUV16ToR8G8B8(y1,u0,v0);
-
-                    /* Increment word offset to point to the next two pixels */
-                    dwByteOffset += 4;
-                }
-            }
+            const uint32_t c = ReadYUV(tinfo, x, y);
+            dst[x] = ConvertYUV16ToR8G8B8(c >> 16, c & 0xFF, c >> 8 & 0xFF);
         }
     }
 

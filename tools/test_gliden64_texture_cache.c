@@ -65,7 +65,7 @@ int gli_tex_filter_skips(void) { return 0; }
 
 static const gli_tex_format format16 = { NULL, NULL, GLI_TEXT_5551, GLI_TEXF_RGB5A1, GLI_TEXT_U8, GLI_TEXF_RGBA8, GLI_TEXF_RGB5A1, 0, 0 };
 const gli_tex_format *gli_tex_format_get(u32 tlut, u32 size, u32 format) { (void)tlut; (void)size; (void)format; return &format16; }
-void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f, int out32, u32 tlut, u16 *line, void *dst)
+void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f, int out32, u32 tlut, u16 line, void *dst)
 { (void)t; (void)f; (void)out32; (void)tlut; (void)line; (void)dst; }
 void gli_tex_decode_bg(const struct gli_tex *t, const gli_tex_format *f, int out32, u32 address, u32 bpl, void *dst)
 { (void)t; (void)f; (void)out32; (void)address; (void)bpl; (void)dst; }

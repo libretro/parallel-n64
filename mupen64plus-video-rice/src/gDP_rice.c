@@ -14,6 +14,7 @@
 
 #include "../../Graphics/GBI.h"
 #include "../../Graphics/RDP/gDP_funcs_prot.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/image_convert.h"
 #include "../../Graphics/rdp_coverage.h"
 
@@ -430,7 +431,10 @@ void ricegDPLoadBlock( uint32_t tileno, uint32_t uls, uint32_t ult,
       src = (uint64_t*)(rdram_u8 + address);
       dest = &g_Tmem.g_Tmem64bit[tile->tmem];
 
-      if( dxt > 0)
+      if (tile->format == G_IM_FMT_YUV && tile->size == G_IM_SIZ_16b)
+         rdp_yuv_load_block((uint8_t*)&g_Tmem, rdram_u8, g_dwRamSize - 1, address, bytes >> 3,
+               tile->tmem, tile->line, dxt);
+      else if( dxt > 0)
       {
          uint32_t line;
          uint32_t bpl;
@@ -544,9 +548,12 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
          return;
       }
 
+      if (tile->format == G_IM_FMT_YUV && tile->size == G_IM_SIZ_16b)
+         rdp_yuv_load_tile((uint8_t*)&g_Tmem, rdram_u8, g_dwRamSize - 1, address, g_TI.bpl,
+               tile->tmem, line, lrs - uls + 1, height);
       /* a row a pitch apart in RDRAM, a line of 64-bit words in TMEM;
          none past TMEM's end */
-      for (y = 0; y < height; y++)
+      else for (y = 0; y < height; y++)
       {
          uint32_t at = (tile->tmem + y * line) << 3;
          if (at + bpl > 4096 || ((y & 1) && at + (line << 3) > 4096))

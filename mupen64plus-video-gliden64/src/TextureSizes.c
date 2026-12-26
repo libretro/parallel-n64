@@ -78,8 +78,8 @@ void gli_tex_tile_sizes(u32 _t, gli_tile_sizes *_sizes, gDPTile *_pLoadTile)
 		if (gDP.loadTile->loadHeight != 0 && gDP.loadTile->maskt == 0) {
 			info->height = gDP.loadTile->loadHeight;
 			info->bytes = info->height * (gDP.loadTile->line << 3);
-			/* A 32-bit texture fills both halves of TMEM */
-			if (gDP.loadTile->size == G_IM_SIZ_32b)
+			/* A 32-bit or YUV texture fills both halves of TMEM */
+			if (gDP.loadTile->size == G_IM_SIZ_32b || gDP.loadTile->format == G_IM_FMT_YUV)
 				info->bytes *= 2;
 		}
 		gDP.loadTile->loadWidth = gDP.loadTile->loadHeight = 0;
@@ -163,7 +163,9 @@ typedef struct gli_tex_key_params
 u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 {
 	const gDPTile *pTile = gSP.textureTile[_t];
-	const int rgba32 = pTile->size == G_IM_SIZ_32b;
+	const int yuv = pTile->format == G_IM_FMT_YUV;
+	/* in both halves of TMEM, a half of the bytes in each */
+	const int halves = pTile->size == G_IM_SIZ_32b || yuv;
 	u32 bytes = _sizes->bytes;
 	u32 tMemMask;
 	u64 crc = UINT64_MAX;
@@ -182,13 +184,13 @@ u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 	params.height = (u16)_sizes->realHeight;
 
 	if (bytes == 0)
-		bytes = params.height * (pTile->line << 3);
-	if (rgba32)
+		bytes = params.height * (pTile->line << (yuv ? 4 : 3));
+	if (halves)
 		bytes >>= 1;
-	tMemMask = (gDP.otherMode.textureLUT == G_TT_NONE && !rgba32) ? 0x1FF : 0xFF;
+	tMemMask = (gDP.otherMode.textureLUT == G_TT_NONE && !halves) ? 0x1FF : 0xFF;
 	crc = CRC_Calculate(crc, &TMEM[pTile->tmem & tMemMask], bytes);
 
-	if (rgba32)
+	if (halves)
 		crc = CRC_Calculate(crc, &TMEM[pTile->tmem + 256], bytes);
 
 	if (gDP.otherMode.textureLUT != G_TT_NONE || pTile->format == G_IM_FMT_CI) {

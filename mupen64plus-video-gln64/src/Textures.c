@@ -16,6 +16,7 @@
 #include "convert.h"
 #include "FrameBuffer.h"
 
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/image_convert.h"
 #include "Hash.h"
@@ -223,37 +224,6 @@ static INLINE uint32_t GetRGBA8888_RGBA4444( uint64_t *src, uint16_t x, uint16_t
 }
 
 
-uint16_t YUV_RGBA4444(uint8_t y, uint8_t u, uint8_t v)
-{
-	return RGBA8888_RGBA4444(YUVtoRGBA8888(y, u, v));
-}
-
-static INLINE void GetYUV_RGBA8888(uint64_t * src, uint32_t * dst, uint16_t x)
-{
-   const uint32_t t = (((uint32_t*)src)[x]);
-   uint8_t y1       = (uint8_t)t & 0xFF;
-   uint8_t v        = (uint8_t)(t >> 8) & 0xFF;
-   uint8_t y0       = (uint8_t)(t >> 16) & 0xFF;
-   uint8_t u        = (uint8_t)(t >> 24) & 0xFF;
-   uint32_t c       = YUVtoRGBA8888(y0, u, v);
-   *(dst++)         = c;
-   c                = YUVtoRGBA8888(y1, u, v);
-   *(dst++)         = c;
-}
-
-static INLINE void GetYUV_RGBA4444(uint64_t * src, uint16_t * dst, uint16_t x)
-{
-	const uint32_t t = (((uint32_t*)src)[x]);
-	uint8_t y1 = (uint8_t)t & 0xFF;
-	uint8_t v = (uint8_t)(t >> 8) & 0xFF;
-	uint8_t y0 = (uint8_t)(t >> 16) & 0xFF;
-	uint8_t u = (uint8_t)(t >> 24) & 0xFF;
-	uint16_t c = YUV_RGBA4444(y0, u, v);
-	*(dst++) = c;
-	c = YUV_RGBA4444(y1, u, v);
-	*(dst++) = c;
-}
-
 /* A row decoder for each of them, its texel inlined: @n texels of the row @src
  * into @dst, column x the texel at the lesser of x and @clamp, by the mask, from
  * the other end where @mirror is set in x. @i: 0, or 2 for an odd line of TMEM,
@@ -351,7 +321,7 @@ const struct TextureLoadParameters
 		},
 		{ /* 16-bit */
 			{ RowRGBA5551_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
 			{ RowIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // CI as IA
 			{ RowIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
@@ -382,7 +352,7 @@ const struct TextureLoadParameters
 		},
 		{ // 16-bit
 			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
 			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
@@ -413,7 +383,7 @@ const struct TextureLoadParameters
 		},
 		{ // 16-bit
 			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
 			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
@@ -444,7 +414,7 @@ const struct TextureLoadParameters
 		},
 		{ // 16-bit
 			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // RGBA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 2, 2048 }, // YUV
+			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
 			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
@@ -963,15 +933,23 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
       }
    } else if (tmptex->format == G_IM_FMT_YUV) {
       j = 0;
-      *pLine <<= 1;
       for (y = 0; y < tmptex->realHeight; ++y) {
-         pSrc = tmem_row(tmptex->tMem + *pLine * y, tmptex->realWidth << 1);
-         for (x = 0; x < tmptex->realWidth / 2; x++) {
+         ty = MIN(y, clampTClamp) & maskTMask;
+         if (y & mirrorTBit)
+            ty ^= maskTMask;
+
+         for (x = 0; x < tmptex->realWidth; ++x) {
+            uint32_t c;
+            tx = MIN(x, clampSClamp) & maskSMask;
+            if (x & mirrorSBit)
+               tx ^= maskSMask;
+
+            c = rdp_yuv_texel((const uint8_t*)TMEM, tmptex->tMem + *pLine * ty, tx, ty);
+            c = YUVtoRGBA8888(c >> 16 & 0xff, c & 0xff, c >> 8 & 0xff);
             if (glInternalFormat == GL_RGBA)
-               GetYUV_RGBA8888(pSrc, pDest + j, x);
+               pDest[j++] = c;
             else
-               GetYUV_RGBA4444(pSrc, (uint16_t*)pDest + j, x);
-            j += 2;
+               ((uint16_t*)pDest)[j++] = RGBA8888_RGBA4444(c);
          }
       }
    }
@@ -1169,7 +1147,7 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
       return last_crc[t];
 
    crc = tmem_crc(0xFFFFFFFF, of.tmem, of.bytes);
-   if (tile->size == G_IM_SIZ_32b)
+   if (tile->size == G_IM_SIZ_32b || tile->format == G_IM_FMT_YUV) /* in both halves */
       crc = tmem_crc(crc, of.tmem + 256, of.bytes);
    crc = Hash_Calculate(crc, of.palette, sizeof(of.palette));
    crc = Hash_Calculate(crc, _params, sizeof(*_params));

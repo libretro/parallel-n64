@@ -35,9 +35,9 @@ const gli_tex_format *gli_tex_format_get(u32 tlut, u32 size, u32 format);
 struct gli_tex;
 
 /* Decodes texture @t from TMEM into @dst: u32 texels when @out32, else u16.
- * @line is the TMEM line, which YUV doubles */
+ * @line is the TMEM line */
 void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f,
-		int out32, u32 tlut, u16 *line, void *dst);
+		int out32, u32 tlut, u16 line, void *dst);
 
 /* Decodes a background image of @bpl bytes per line straight out of
  * RDRAM at @address, reading only the rows it shows */

@@ -882,7 +882,7 @@ static void load(u32 _tile, gli_tex *_tex)
 		dest = take_decode(((u32)level.realWidth * level.realHeight) << sizeShift, lend);
 		if (dest == NULL)
 			return;
-		gli_tex_decode_tmem(&level, fmt, out32, gDP.otherMode.textureLUT, &line, dest);
+		gli_tex_decode_tmem(&level, fmt, out32, gDP.otherMode.textureLUT, line, dest);
 
 		if ((config.generalEmulation.hacks & hack_LoadDepthTextures) != 0 && gDP.colorImage.address == gDP.depthImageAddress) {
 			load_depth_texture(_tex, (u16 *)dest);

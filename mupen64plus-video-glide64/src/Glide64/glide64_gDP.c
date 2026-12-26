@@ -6,6 +6,7 @@
 #include "Util.h"
 
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/rdp_coverage.h"
 
@@ -260,6 +261,9 @@ void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
 
    if (g_gdp.ti_size == G_IM_SIZ_32b)
       LoadBlock32b(tile, ul_s, ul_t, lr_s, dxt);
+   else if (g_gdp.tile[tile].format == G_IM_FMT_YUV)
+      rdp_yuv_load_block(g_gdp.tmem, gfx_info.RDRAM, BMASK, off, cnt,
+            g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, dxt);
    else
       loadBlock((uint32_t *)gfx_info.RDRAM, (uint32_t *)dst, off, _dxt, cnt);
 
@@ -284,6 +288,9 @@ static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t
    {
       LoadTile32b(tile, ul_s, ul_t, width, height);
    }
+   else if (g_gdp.tile[tile].format == G_IM_FMT_YUV)
+      rdp_yuv_load_tile(g_gdp.tmem, gfx_info.RDRAM, BMASK, offs, line_n,
+            g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, width, height);
    else
    {
       uint8_t *dst, *end;
@@ -320,8 +327,7 @@ static void load_tile_skipped(uint32_t tile, uint32_t ul_s, uint32_t ul_t,
 void glide64gDPLoadTile(uint32_t tile, uint32_t ul_s, uint32_t ul_t,
       uint32_t lr_s, uint32_t lr_t)
 {
-   uint32_t offs, height, width;
-   int line_n;
+   uint32_t height, width;
 
    if (rdp.skip_drawing)
    {
@@ -365,34 +371,7 @@ void glide64gDPLoadTile(uint32_t tile, uint32_t ul_s, uint32_t ul_t,
    info.tex_size        = g_gdp.ti_size;
 #endif
 
-
-   line_n = g_gdp.ti_width << g_gdp.tile[tile].size >> 1;
-   offs   = ul_t * line_n;
-   offs  += ul_s << g_gdp.tile[tile].size >> 1;
-   offs  += g_gdp.ti_address;
-   if (offs >= BMASK)
-      return;
-
-   if (g_gdp.ti_size == G_IM_SIZ_32b)
-   {
-      LoadTile32b(tile, ul_s, ul_t, width, height);
-   }
-   else
-   {
-      uint8_t *dst, *end;
-      uint32_t wid_64;
-
-      // check if points to bad location
-      if (offs + line_n*height > BMASK)
-         height = (BMASK - offs) / line_n;
-      if (height == 0)
-         return;
-
-      wid_64 = g_gdp.tile[tile].line;
-      dst    = ((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem << 3);
-      end    = ((uint8_t*)g_gdp.tmem) + 4096 - (wid_64<<3);
-      loadTile((uint32_t *)gfx_info.RDRAM, (uint32_t *)dst, wid_64, height, line_n, offs, (uint32_t *)end);
-   }
+   load_tile_tmem(tile, ul_s, ul_t, width, height);
 }
 
 void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32_t lr_y)
