@@ -152,22 +152,22 @@ static void known(void)
    ti.LeftToLoad = 2;
    texture(8, 2, TEXTURE_FMT_A8R8G8B8);
    CALL(ConvertYUV, &tex, &ti);
-   CHECK(px32(0, 0) == 0xFF808080);
+   CHECK(px32(0, 0) == 0x80808080);
    for (i = 0; i < 8; i++)
-      CHECK(px32(i, 1) == (0xFF000000u | (uint32_t)(i + 2) * 0x080808u));
+      CHECK(px32(i, 1) == (uint32_t)(i + 2) * 0x08080808u); /* Y its alpha too */
    ti.bSwapped = true;
    CALL(ConvertYUV, &tex, &ti);
    for (i = 0; i < 8; i++)
-      CHECK(px32(i, 1) == (0xFF000000u | (uint32_t)((i ^ 4) + 2) * 0x080808u));
+      CHECK(px32(i, 1) == (uint32_t)((i ^ 4) + 2) * 0x08080808u);
    texture(8, 2, TEXTURE_FMT_A4R4G4B4);
    CALL(ConvertYUV_16, &tex, &ti);
-   CHECK(px16(4, 1) == 0xF111 && px16(0, 1) == 0xF333);
+   CHECK(px16(4, 1) == 0x1111 && px16(0, 1) == 0x3333);
    /* past RDRAM's end: black, and nothing read */
    ti.Address = sizeof(rdram) - 44;
    ti.pPhysicalAddress = rdram + sizeof(rdram) - 44;
    texture(8, 2, TEXTURE_FMT_A8R8G8B8);
    CALL(ConvertYUV, &tex, &ti);
-   CHECK(px32(0, 0) == 0xFF808080 && px32(0, 1) == 0xFF000000);
+   CHECK(px32(0, 0) == 0x80808080 && px32(0, 1) == 0);
 
    /* RGBA32: RGBA bytes to ARGB */
    memset(rdram, 0, sizeof(rdram));
@@ -243,12 +243,39 @@ static void known(void)
    texture(2, 1, TEXTURE_FMT_A8R8G8B8);
    CALL(ConvertCI4, &tex, &ti);
    CHECK(px32(0, 0) == 0xFF404040 && px32(1, 0) == 0x00FFFFFF);
-   /* no palette format: nothing */
+   /* no palette: its number above the texel, with CI; twice the texel with RGBA */
    ti.TLutFmt = TLUT_FMT_NONE;
+   ti.Palette = 3;
    texture(2, 1, TEXTURE_FMT_A8R8G8B8);
    uploads = 0;
    CALL(ConvertCI4, &tex, &ti);
-   CHECK(px32(0, 0) == 0xCDCDCDCD && uploads == 0);
+   CHECK(px32(0, 0) == 0x32323232 && px32(1, 0) == 0x37373737 && uploads == 1);
+   ti.Format = G_IM_FMT_RGBA;
+   CALL(ConvertCI4, &tex, &ti);
+   CHECK(px32(0, 0) == 0x22222222 && px32(1, 0) == 0x77777777);
+   ti.Size = G_IM_SIZ_8b;
+   ti.WidthToLoad = 1;
+   CALL(ConvertCI8, &tex, &ti);
+   CHECK(px32(0, 0) == 0x27272727);
+   /* 16 bits: the first eight red and blue, the second green and alpha */
+   put16(SRC, 0, 0x2795);
+   info(&ti, G_IM_FMT_CI, G_IM_SIZ_16b, 1, 1, 8);
+   ti.PalAddress = (uint8_t *)pal;
+   ti.tileNo = 0;
+   CALL(ConvertTexels, &tex, &ti);
+   CHECK(px32(0, 0) == 0x95279527);
+   /* and through a palette, a tile's: the first eight its entry */
+   pal[0x7 ^ 1] = 0x40FF;
+   put16(SRC, 0, 0x0795);
+   ti.Format = G_IM_FMT_RGBA;
+   ti.TLutFmt = TLUT_FMT_IA16;
+   CALL(ConvertTexels, &tex, &ti);
+   CHECK(px32(0, 0) == 0xFF404040);
+   /* what Rice loads itself: as it is */
+   ti.tileNo = -1;
+   put16(SRC, 0, 0xF801);
+   CALL(ConvertTexels, &tex, &ti);
+   CHECK(px32(0, 0) == 0xFFFF0000);
 
    /* from TMEM: the texels at the tile's, its rows the tile's line apart,
     * every other row's words swapped; the palette in TMEM's upper half, 16
@@ -301,7 +328,7 @@ typedef void (*conv_fn)(CTexture *, const TxtrInfo *);
    X(ConvertRGBA16_16) X(ConvertRGBA32_16) X(ConvertIA4_16) X(ConvertIA8_16) X(ConvertIA16_16) \
    X(ConvertI4_16) X(ConvertI8_16) X(ConvertCI4_16) X(ConvertCI8_16) X(ConvertCI4_RGBA16_16) \
    X(ConvertCI4_IA16_16) X(ConvertCI8_RGBA16_16) X(ConvertCI8_IA16_16) X(ConvertYUV_16) \
-   X(Convert4b_16) X(Convert8b_16) X(Convert16b_16)
+   X(Convert4b_16) X(Convert8b_16) X(Convert16b_16) X(ConvertTexels) X(ConvertTexels_16)
 CONVERSIONS(WRAP)
 #define ENTRY(f) { #f, w_##f, f },
 static const struct { const char *name; conv_fn call; ConvertFunction fn; } conversions[] = {
@@ -310,7 +337,9 @@ static const struct { const char *name; conv_fn call; ConvertFunction fn; } conv
 #define NCONV (sizeof(conversions) / sizeof(conversions[0]))
 
 #ifndef RICE_CONVERT_CXX
-/* the hashes the C++ conversions gave, in the order above */
+/* the hashes the C++ conversions gave, in the order above; but for CI, YUV and
+ * what is of any format their own since: known() and tools/ci/rdp_formats.py
+ * have their texels */
 static const uint32_t expected[] = {
    0xbaafeb39u, /* ConvertRGBA16 */
    0x4a016a57u, /* ConvertRGBA32 */
@@ -319,16 +348,16 @@ static const uint32_t expected[] = {
    0x4a64c111u, /* ConvertIA16 */
    0x7b7f339du, /* ConvertI4 */
    0x9bdc25e5u, /* ConvertI8 */
-   0x69e20e6eu, /* ConvertCI4 */
-   0x26105e7cu, /* ConvertCI8 */
-   0x6c78ab30u, /* ConvertCI4_RGBA16 */
-   0xc726ddb0u, /* ConvertCI4_IA16 */
-   0x178605fbu, /* ConvertCI8_RGBA16 */
-   0x9ae09416u, /* ConvertCI8_IA16 */
-   0x12c99befu, /* ConvertYUV (its own since: known() has its texels) */
-   0xa7489950u, /* Convert4b */
-   0xf02b99c3u, /* Convert8b */
-   0xa6b931a4u, /* Convert16b */
+   0xb5e895a6u, /* ConvertCI4 */
+   0xa4be245cu, /* ConvertCI8 */
+   0x267b3fc0u, /* ConvertCI4_RGBA16 */
+   0x4228a09du, /* ConvertCI4_IA16 */
+   0xdf76e73fu, /* ConvertCI8_RGBA16 */
+   0x696932aau, /* ConvertCI8_IA16 */
+   0xea020833u, /* ConvertYUV */
+   0x4e5e2567u, /* Convert4b */
+   0x1c6afa12u, /* Convert8b */
+   0x97bb5ae5u, /* Convert16b */
    0xc2f8c403u, /* ConvertRGBA16_16 */
    0x3527cb30u, /* ConvertRGBA32_16 */
    0xef0228bbu, /* ConvertIA4_16 */
@@ -336,16 +365,18 @@ static const uint32_t expected[] = {
    0x920f6a71u, /* ConvertIA16_16 */
    0xf5b65c8au, /* ConvertI4_16 */
    0x66bed855u, /* ConvertI8_16 */
-   0x315bfba4u, /* ConvertCI4_16 */
-   0xe51651dbu, /* ConvertCI8_16 */
+   0x288b6728u, /* ConvertCI4_16 */
+   0x756db1c9u, /* ConvertCI8_16 */
    0x0f53e862u, /* ConvertCI4_RGBA16_16 */
    0x6fc899ddu, /* ConvertCI4_IA16_16 */
    0x8ebbdd91u, /* ConvertCI8_RGBA16_16 */
    0x3ad1031fu, /* ConvertCI8_IA16_16 */
-   0xfd533ca6u, /* ConvertYUV_16 (as that, in 16 bits) */
-   0x277c2767u, /* Convert4b_16 */
-   0x4e06d207u, /* Convert8b_16 */
-   0x768a99f9u, /* Convert16b_16 */
+   0x429f6ba6u, /* ConvertYUV_16 */
+   0x20b243fau, /* Convert4b_16 */
+   0xcd288eaau, /* Convert8b_16 */
+   0x453b2a64u, /* Convert16b_16 */
+   0x5721751eu, /* ConvertTexels */
+   0xcd9f357au, /* ConvertTexels_16 */
 };
 #endif
 
@@ -488,19 +519,19 @@ int main(void)
    }
 
    table(gConvertFunctions,
-         "CI4,CI8,RGBA16,RGBA32;-,-,YUV,-;CI4,CI8,-,-;IA4,IA8,IA16,-;I4,I8,IA16,-;");
+         "CI4,CI8,RGBA16,RGBA32;-,-,YUV,-;CI4,CI8,Texels,-;IA4,IA8,IA16,-;I4,I8,Texels,-;");
    table(gConvertFunctions_FullTMEM,
-         "4b,8b,16b,RGBA32;-,-,YUV,-;4b,8b,-,-;4b,8b,16b,-;4b,8b,16b,-;");
+         "4b,8b,16b,RGBA32;-,-,YUV,-;4b,8b,16b,-;4b,8b,16b,-;4b,8b,16b,-;");
    table(gConvertTlutFunctions,
-         "CI4,CI8,RGBA16,RGBA32;-,-,YUV,-;CI4,CI8,-,-;CI4,CI8,IA16,-;CI4,CI8,IA16,-;");
+         "CI4,CI8,Texels,RGBA32;-,-,YUV,-;CI4,CI8,Texels,-;CI4,CI8,Texels,-;CI4,CI8,Texels,-;");
    table(gConvertFunctions_16,
-         "CI4_16,CI8_16,RGBA16_16,RGBA32_16;-,-,YUV_16,-;CI4_16,CI8_16,-,-;IA4_16,IA8_16,IA16_16,-;"
-         "I4_16,I8_16,RGBA16_16,-;");
+         "CI4_16,CI8_16,RGBA16_16,RGBA32_16;-,-,YUV_16,-;CI4_16,CI8_16,Texels_16,-;IA4_16,IA8_16,IA16_16,-;"
+         "I4_16,I8_16,Texels_16,-;");
    table(gConvertFunctions_16_FullTMEM,
-         "4b_16,8b_16,16b_16,RGBA32_16;-,-,YUV_16,-;4b_16,8b_16,-,-;4b_16,8b_16,16b_16,-;4b_16,8b_16,16b_16,-;");
+         "4b_16,8b_16,16b_16,RGBA32_16;-,-,YUV_16,-;4b_16,8b_16,16b_16,-;4b_16,8b_16,16b_16,-;4b_16,8b_16,16b_16,-;");
    table(gConvertTlutFunctions_16,
-         "CI4_16,CI8_16,RGBA16_16,RGBA32_16;-,-,YUV_16,-;CI4_16,CI8_16,-,-;CI4_16,CI8_16,IA16_16,-;"
-         "CI4_16,CI8_16,RGBA16_16,-;");
+         "CI4_16,CI8_16,Texels_16,RGBA32_16;-,-,YUV_16,-;CI4_16,CI8_16,Texels_16,-;CI4_16,CI8_16,Texels_16,-;"
+         "CI4_16,CI8_16,Texels_16,-;");
 
    printf("rice convert: %s\n", failures ? "FAILED" : "ok");
    return failures ? 1 : 0;

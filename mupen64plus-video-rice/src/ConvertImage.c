@@ -27,7 +27,7 @@ ConvertFunction     gConvertFunctions_FullTMEM[ 8 ][ 4 ] =
     /* 4bpp             8bpp            16bpp               32bpp */
     {  Convert4b,       Convert8b,      Convert16b,         ConvertRGBA32 },        /* RGBA */
     {  NULL,            NULL,           ConvertYUV,         NULL },                 /* YUV */
-    {  Convert4b,       Convert8b,      NULL,               NULL },                 /* CI */
+    {  Convert4b,       Convert8b,      Convert16b,         NULL },                 /* CI */
     {  Convert4b,       Convert8b,      Convert16b,         NULL },                 /* IA */
     {  Convert4b,       Convert8b,      Convert16b,         NULL },                 /* I */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
@@ -39,9 +39,9 @@ ConvertFunction     gConvertFunctions[ 8 ][ 4 ] =
     /* 4bpp             8bpp            16bpp               32bpp */
     {  ConvertCI4,      ConvertCI8,     ConvertRGBA16,      ConvertRGBA32 },        /* RGBA */
     {  NULL,            NULL,           ConvertYUV,         NULL },                 /* YUV */
-    {  ConvertCI4,      ConvertCI8,     NULL,               NULL },                 /* CI */
+    {  ConvertCI4,      ConvertCI8,     ConvertTexels,      NULL },                 /* CI */
     {  ConvertIA4,      ConvertIA8,     ConvertIA16,        NULL },                 /* IA */
-    {  ConvertI4,       ConvertI8,      ConvertIA16,        NULL },                 /* I */
+    {  ConvertI4,       ConvertI8,      ConvertTexels,      NULL },                 /* I */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL }                  /* ? */
@@ -50,15 +50,98 @@ ConvertFunction     gConvertFunctions[ 8 ][ 4 ] =
 ConvertFunction     gConvertTlutFunctions[ 8 ][ 4 ] =
 {
     /* 4bpp             8bpp            16bpp               32bpp */
-    {  ConvertCI4,      ConvertCI8,     ConvertRGBA16,      ConvertRGBA32 },        /* RGBA */
+    {  ConvertCI4,      ConvertCI8,     ConvertTexels,      ConvertRGBA32 },        /* RGBA */
     {  NULL,            NULL,           ConvertYUV,         NULL },                 /* YUV */
-    {  ConvertCI4,      ConvertCI8,     NULL,               NULL },                 /* CI */
-    {  ConvertCI4,      ConvertCI8,     ConvertIA16,        NULL },                 /* IA */
-    {  ConvertCI4,      ConvertCI8,     ConvertIA16,        NULL },                 /* I */
+    {  ConvertCI4,      ConvertCI8,     ConvertTexels,      NULL },                 /* CI */
+    {  ConvertCI4,      ConvertCI8,     ConvertTexels,      NULL },                 /* IA */
+    {  ConvertCI4,      ConvertCI8,     ConvertTexels,      NULL },                 /* I */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL }                  /* ? */
 };
+
+/* Whether the texels go through the palette: as the tile has it, the RDP's mode;
+ * what Rice loads itself says it in TLutFmt, and only of 4 and 8 bits */
+static bool Paletted(const TxtrInfo *tinfo)
+{
+    return tinfo->TLutFmt >= TLUT_FMT_RGBA16 && (tinfo->tileNo >= 0 || tinfo->Size < G_IM_SIZ_16b);
+}
+
+/* pixel (@x, @y) of a texture of CI, of 4 or 8 bits of RGBA, or of any 16 bits
+ * through the palette, as the RDP makes it. Without one, eight bits are intensity
+ * and alpha; four are both halves of eight, or with CI the lower one, the
+ * palette's number the upper; of 16 the first eight are red and blue, the second
+ * green and alpha */
+uint32_t ReadTexel(const TxtrInfo *tinfo, uint32_t x, uint32_t y)
+{
+    const bool tmem = RiceConfig_UseFullTMEM() && tinfo->tileNo >= 0;
+    uint32_t at, first, second = 0;
+
+    if (tmem)
+    {
+        const struct gDPTile *tile = &gDP.tiles[tinfo->tileNo];
+        at = ((tile->tmem + y * tile->line) * 8 + ((x << tinfo->Size) >> 1)) ^ ((y & 1) << 2);
+        first = g_Tmem.g_Tmem8bit[at & 0xFFF];
+        if (tinfo->Size == G_IM_SIZ_16b)
+            second = g_Tmem.g_Tmem8bit[(at + 1) & 0xFFF];
+    }
+    else
+    {
+        const uint8_t *src = (const uint8_t*)tinfo->pPhysicalAddress;
+        at = ((y + tinfo->TopToLoad) * tinfo->Pitch + (((tinfo->LeftToLoad + x) << tinfo->Size) >> 1))
+            ^ ((tinfo->bSwapped && (y & 1)) ? 4 : 0);
+        if (at + 2 > g_dwRamSize - tinfo->Address)
+            return 0;
+        first = src[at ^ 3];
+        if (tinfo->Size == G_IM_SIZ_16b)
+            second = src[(at + 1) ^ 3];
+    }
+    if (tinfo->Size == G_IM_SIZ_4b)
+        first = ((x + (tmem ? 0 : tinfo->LeftToLoad)) & 1) ? first & 0xF : first >> 4;
+
+    if (Paletted(tinfo))
+    {
+        uint16_t entry;
+        if (tmem)
+            entry = g_Tmem.g_Tmem16bit[0x400 + (((tinfo->Size == G_IM_SIZ_4b ? tinfo->Palette << 4 : 0) + first) << 2)];
+        else
+            entry = ((const uint16_t*)tinfo->PalAddress)[first ^ 1];
+        return tinfo->TLutFmt == TLUT_FMT_IA16 ? ConvertIA16ToRGBA(entry) : Convert555ToRGBA(entry);
+    }
+    if (tinfo->Size == G_IM_SIZ_16b)
+        return COLOR_RGBA(first, second, first, second);
+    if (tinfo->Size == G_IM_SIZ_4b)
+        first |= (tinfo->Format == G_IM_FMT_CI ? tinfo->Palette & 0xF : first) << 4;
+    return COLOR_RGBA(first, first, first, first);
+}
+
+void ConvertTexels(CTexture *pTexture, const TxtrInfo *tinfo)
+{
+    DrawInfo dInfo;
+    uint32_t x, y;
+
+    /* what Rice loads itself of 16 bits is no palette's */
+    if (tinfo->Size == G_IM_SIZ_16b && tinfo->tileNo < 0 && tinfo->Format != G_IM_FMT_CI)
+    {
+        if (tinfo->Format == G_IM_FMT_RGBA)
+            ConvertRGBA16(pTexture, tinfo);
+        else
+            ConvertIA16(pTexture, tinfo);
+        return;
+    }
+    if (!CTexture_StartUpdate(pTexture, &dInfo))
+        return;
+
+    for (y = 0; y < tinfo->HeightToLoad; y++)
+    {
+        uint32_t *dst = (uint32_t *)((uint8_t *)dInfo.lpSurface + y * dInfo.lPitch);
+        for (x = 0; x < tinfo->WidthToLoad; x++)
+            dst[x] = ReadTexel(tinfo, x, y);
+    }
+
+    CTexture_EndUpdate(pTexture);
+    CTexture_SetOthersVariables(pTexture);
+}
 
 void ConvertRGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
 {
@@ -695,6 +778,8 @@ void ConvertCI4( CTexture * p_texture, const TxtrInfo *tinfo )
     {
         ConvertCI4_IA16( p_texture, tinfo );
     }
+    else
+        ConvertTexels( p_texture, tinfo );
 }
 
 /* ***************************************************************************** */
@@ -710,6 +795,8 @@ void ConvertCI8( CTexture * p_texture, const TxtrInfo *tinfo )
     {
         ConvertCI8_IA16( p_texture, tinfo );
     }
+    else
+        ConvertTexels( p_texture, tinfo );
 }
 
 /* Used by Starfox intro */
@@ -720,7 +807,6 @@ void ConvertCI4_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
 
     uint8_t * pSrc = (uint8_t*)(tinfo->pPhysicalAddress);
     uint16_t * pPal = (uint16_t *)tinfo->PalAddress;
-    bool bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_NONE);
 
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
@@ -748,10 +834,6 @@ void ConvertCI4_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
                 uint8_t b = pSrc[dwByteOffset ^ nFiddle];
                 uint8_t bhi = (b&0xf0)>>4;
                 *pDst = Convert555ToRGBA(pPal[bhi^1]);    /* Remember palette is in different endian order! */
-                if( bIgnoreAlpha )
-                {
-                    *pDst |= 0xFF000000;
-                }
             }
             else
             for (x = 0; x < tinfo->WidthToLoad; x+=2)
@@ -764,12 +846,6 @@ void ConvertCI4_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
 
                 pDst[0] = Convert555ToRGBA(pPal[bhi^1]);    /* Remember palette is in different endian order! */
                 pDst[1] = Convert555ToRGBA(pPal[blo^1]);    /* Remember palette is in different endian order! */
-
-                if( bIgnoreAlpha )
-                {
-                    pDst[0] |= 0xFF000000;
-                    pDst[1] |= 0xFF000000;
-                }
 
                 pDst+=2;
 
@@ -793,10 +869,6 @@ void ConvertCI4_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
                 uint8_t b = pSrc[dwByteOffset ^ 0x3];
                 uint8_t bhi = (b&0xf0)>>4;
                 *pDst = Convert555ToRGBA(pPal[bhi^1]);    /* Remember palette is in different endian order! */
-                if( bIgnoreAlpha )
-                {
-                    *pDst |= 0xFF000000;
-                }
             }
             else
             for (x = 0; x < tinfo->WidthToLoad; x+=2)
@@ -809,12 +881,6 @@ void ConvertCI4_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
 
                 pDst[0] = Convert555ToRGBA(pPal[bhi^1]);    /* Remember palette is in different endian order! */
                 pDst[1] = Convert555ToRGBA(pPal[blo^1]);    /* Remember palette is in different endian order! */
-
-                if( bIgnoreAlpha )
-                {
-                    pDst[0] |= 0xFF000000;
-                    pDst[1] |= 0xFF000000;
-                }
 
                 pDst+=2;
 
@@ -835,7 +901,6 @@ void ConvertCI4_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
     uint8_t * pSrc = (uint8_t*)(tinfo->pPhysicalAddress);
 
     uint16_t * pPal = (uint16_t *)tinfo->PalAddress;
-    bool bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_UNKNOWN);
 
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
@@ -863,8 +928,6 @@ void ConvertCI4_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
                 uint8_t b = pSrc[dwByteOffset ^ nFiddle];
                 uint8_t bhi = (b&0xf0)>>4;
                 *pDst = ConvertIA16ToRGBA(pPal[bhi^1]);   /* Remember palette is in different endian order! */
-                if( bIgnoreAlpha )
-                    *pDst |= 0xFF000000;
             }
             else
             for (x = 0; x < tinfo->WidthToLoad; x+=2)
@@ -877,12 +940,6 @@ void ConvertCI4_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
 
                 pDst[0] = ConvertIA16ToRGBA(pPal[bhi^1]);   /* Remember palette is in different endian order! */
                 pDst[1] = ConvertIA16ToRGBA(pPal[blo^1]);   /* Remember palette is in different endian order! */
-
-                if( bIgnoreAlpha )
-                {
-                    pDst[0] |= 0xFF000000;
-                    pDst[1] |= 0xFF000000;
-                }
 
                 pDst+=2;
 
@@ -906,8 +963,6 @@ void ConvertCI4_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
                 uint8_t b = pSrc[dwByteOffset ^ 0x3];
                 uint8_t bhi = (b&0xf0)>>4;
                 *pDst = ConvertIA16ToRGBA(pPal[bhi^1]);   /* Remember palette is in different endian order! */
-                if( bIgnoreAlpha )
-                    *pDst |= 0xFF000000;
             }
             else
             for (x = 0; x < tinfo->WidthToLoad; x+=2)
@@ -920,12 +975,6 @@ void ConvertCI4_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
 
                 pDst[0] = ConvertIA16ToRGBA(pPal[bhi^1]);   /* Remember palette is in different endian order! */
                 pDst[1] = ConvertIA16ToRGBA(pPal[blo^1]);   /* Remember palette is in different endian order! */
-
-                if( bIgnoreAlpha )
-                {
-                    pDst[0] |= 0xFF000000;
-                    pDst[1] |= 0xFF000000;
-                }
 
                 pDst+=2;
 
@@ -947,7 +996,6 @@ void ConvertCI8_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
     uint8_t * pSrc = (uint8_t*)(tinfo->pPhysicalAddress);
 
     uint16_t * pPal = (uint16_t *)tinfo->PalAddress;
-    bool bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_NONE);
 
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
@@ -975,11 +1023,6 @@ void ConvertCI8_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
 
                 *pDst++ = Convert555ToRGBA(pPal[b^1]);  /* Remember palette is in different endian order! */
 
-                if( bIgnoreAlpha )
-                {
-                    *(pDst-1) |= 0xFF000000;
-                }
-
                 dwByteOffset++;
             }
         }
@@ -999,10 +1042,6 @@ void ConvertCI8_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo)
                 uint8_t b = pSrc[dwByteOffset ^ 0x3];
 
                 *pDst++ = Convert555ToRGBA(pPal[b^1]);  /* Remember palette is in different endian order! */
-                if( bIgnoreAlpha )
-                {
-                    *(pDst-1) |= 0xFF000000;
-                }
 
                 dwByteOffset++;
             }
@@ -1024,7 +1063,6 @@ void ConvertCI8_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
     uint8_t * pSrc = (uint8_t*)(tinfo->pPhysicalAddress);
 
     uint16_t * pPal = (uint16_t *)tinfo->PalAddress;
-    bool bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_UNKNOWN);
 
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
@@ -1051,10 +1089,6 @@ void ConvertCI8_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
                 uint8_t b = pSrc[dwByteOffset ^ nFiddle];
 
                 *pDst++ = ConvertIA16ToRGBA(pPal[b^1]); /* Remember palette is in different endian order! */
-                if( bIgnoreAlpha )
-                {
-                    *(pDst-1) |= 0xFF000000;
-                }
 
                 dwByteOffset++;
             }
@@ -1075,10 +1109,6 @@ void ConvertCI8_IA16(CTexture *pTexture, const TxtrInfo *tinfo)
                 uint8_t b = pSrc[dwByteOffset ^ 0x3];
 
                 *pDst++ = ConvertIA16ToRGBA(pPal[b^1]); /* Remember palette is in different endian order! */
-                if( bIgnoreAlpha )
-                {
-                    *(pDst-1) |= 0xFF000000;
-                }
 
                 dwByteOffset++;
             }
@@ -1145,7 +1175,7 @@ uint32_t ConvertYUV16ToR8G8B8(int Y, int U, int V)
     G = G < 0 ? 0 : (G>255 ? 255 : G);
     B = B < 0 ? 0 : (B>255 ? 255 : B);
 
-    return COLOR_RGBA(R, G, B, 0xFF);
+    return COLOR_RGBA(R, G, B, Y); /* its alpha is Y */
 }
 
 
@@ -1155,19 +1185,22 @@ void Convert4b(CTexture *pTexture, const TxtrInfo *tinfo)
     DrawInfo dInfo;
     uint32_t textTlut;
     uint16_t *pPal;
-    bool bIgnoreAlpha;
     struct gDPTile *tile;
     uint8_t *pByteSrc;
     uint32_t y;
 
+    /* neither a palette nor I or IA */
+    if( tinfo->Format <= G_IM_FMT_CI && RiceRDP_TextTlut() < 2 )
+    {
+        ConvertTexels(pTexture, tinfo);
+        return;
+    }
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
 
     textTlut = RiceRDP_TextTlut();
 
     pPal = (uint16_t *)tinfo->PalAddress;
-    bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_UNKNOWN);
-    if( tinfo->Format <= G_IM_FMT_CI ) bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_NONE);
 
     tile = tinfo->tileNo >= 0 ? &gDP.tiles[tinfo->tileNo] : NULL;
 
@@ -1223,8 +1256,6 @@ void Convert4b(CTexture *pTexture, const TxtrInfo *tinfo)
                 *pDst = ConvertIA4ToRGBA(b>>4);
             else    /* if( tinfo->Format == G_IM_FMT_I ) */
                 *pDst = ConvertI4ToRGBA(b>>4);
-            if( bIgnoreAlpha )
-                *pDst |= 0xFF000000;
         }
         else
         for (x = 0; x < tinfo->WidthToLoad; x+=2, idx++)
@@ -1273,12 +1304,6 @@ void Convert4b(CTexture *pTexture, const TxtrInfo *tinfo)
                 pDst[0] = ConvertI4ToRGBA(b>>4);
                 pDst[1] = ConvertI4ToRGBA(b&0xF);
             }
-
-            if( bIgnoreAlpha )
-            {
-                pDst[0] |= 0xFF000000;
-                pDst[1] |= 0xFF000000;
-            }
             pDst+=2;
         }
     }
@@ -1292,18 +1317,21 @@ void Convert8b(CTexture *pTexture, const TxtrInfo *tinfo)
     DrawInfo dInfo;
     uint32_t textTlut;
     uint16_t *pPal;
-    bool bIgnoreAlpha;
     struct gDPTile *tile;
     uint8_t *pByteSrc;
     uint32_t y;
+    /* neither a palette nor I or IA */
+    if( tinfo->Format <= G_IM_FMT_CI && RiceRDP_TextTlut() < 2 )
+    {
+        ConvertTexels(pTexture, tinfo);
+        return;
+    }
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
 
     textTlut = RiceRDP_TextTlut();
 
     pPal = (uint16_t *)tinfo->PalAddress;
-    bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_UNKNOWN);
-    if( tinfo->Format <= G_IM_FMT_CI ) bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_NONE);
 
     tile = tinfo->tileNo >= 0 ? &gDP.tiles[tinfo->tileNo] : NULL;
 
@@ -1380,11 +1408,6 @@ void Convert8b(CTexture *pTexture, const TxtrInfo *tinfo)
                 pByteDst[2] = b;
                 pByteDst[3] = b;
             }
-
-            if( bIgnoreAlpha )
-            {
-                *pDst |= 0xFF000000;
-            }
             pDst++;
         }
     }
@@ -1400,6 +1423,11 @@ void Convert16b(CTexture *pTexture, const TxtrInfo *tinfo)
     struct gDPTile *tile;
     uint16_t *pWordSrc;
     uint32_t y;
+    if( RiceRDP_TextTlut() >= 2 || tinfo->Format == G_IM_FMT_CI || tinfo->Format == G_IM_FMT_I )
+    {
+        ConvertTexels(pTexture, tinfo);
+        return;
+    }
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
 

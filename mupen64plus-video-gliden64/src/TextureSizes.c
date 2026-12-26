@@ -43,7 +43,7 @@ void gli_tex_tile_sizes(u32 _t, gli_tile_sizes *_sizes, gDPTile *_pLoadTile)
 	pTile->masks = pTile->originalMaskS;
 	pTile->maskt = pTile->originalMaskT;
 
-	loadParams = gli_tex_format_get(gDP.otherMode.textureLUT, pTile->size, pTile->format);
+	loadParams = gli_tex_format_get(GDP_TEXTURE_LUT, pTile->size, pTile->format);
 	maxTexels = loadParams->maxTexels;
 	tileWidth = ((pTile->lrs - pTile->uls) & 0x03FF) + 1;
 	tileHeight = ((pTile->lrt - pTile->ult) & 0x03FF) + 1;
@@ -70,7 +70,7 @@ void gli_tex_tile_sizes(u32 _t, gli_tile_sizes *_sizes, gDPTile *_pLoadTile)
 	maskWidth = 1 << pTile->masks;
 	maskHeight = 1 << pTile->maskt;
 
-	tMemMask = gDP.otherMode.textureLUT == G_TT_NONE ? 0x1FF : 0xFF;
+	tMemMask = GDP_TEXTURE_LUT == G_TT_NONE ? 0x1FF : 0xFF;
 	info = &gDP.loadInfo[pTile->tmem & tMemMask];
 	if (pTile->tmem == gDP.loadTile->tmem) {
 		if (gDP.loadTile->loadWidth != 0 && gDP.loadTile->masks == 0)
@@ -179,7 +179,7 @@ u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 		(pTile->clampt << 11) |
 		(pTile->size << 12) |
 		(pTile->format << 14) |
-		(gDP.otherMode.textureLUT << 17);
+		(GDP_TEXTURE_LUT << 17);
 	params.width = (u16)_sizes->realWidth;
 	params.height = (u16)_sizes->realHeight;
 
@@ -187,16 +187,16 @@ u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 		bytes = params.height * (pTile->line << (yuv ? 4 : 3));
 	if (halves)
 		bytes >>= 1;
-	tMemMask = (gDP.otherMode.textureLUT == G_TT_NONE && !halves) ? 0x1FF : 0xFF;
+	tMemMask = (GDP_TEXTURE_LUT == G_TT_NONE && !halves) ? 0x1FF : 0xFF;
 	crc = CRC_Calculate(crc, &TMEM[pTile->tmem & tMemMask], bytes);
 
 	if (halves)
 		crc = CRC_Calculate(crc, &TMEM[pTile->tmem + 256], bytes);
 
-	if (gDP.otherMode.textureLUT != G_TT_NONE || pTile->format == G_IM_FMT_CI) {
+	if (GDP_TEXTURE_LUT != G_TT_NONE || pTile->format == G_IM_FMT_CI) {
 		if (pTile->size == G_IM_SIZ_4b)
 			crc = CRC_Calculate(crc, &gDP.paletteCRC16[pTile->palette], sizeof(u64));
-		else if (pTile->size == G_IM_SIZ_8b)
+		else if (pTile->size != G_IM_SIZ_32b)
 			crc = CRC_Calculate(crc, &gDP.paletteCRC256, sizeof(u64));
 	}
 
@@ -284,7 +284,7 @@ u64 gli_tex_bg_crc(void)
 		numBytes = RDRAMSize + 1 - gSP.bgImage.address;
 	crc = CRC_Calculate(UINT64_MAX, &RDRAM[gSP.bgImage.address], numBytes);
 
-	if (gDP.otherMode.textureLUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI) {
+	if (GDP_TEXTURE_LUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI) {
 		if (gSP.bgImage.size == G_IM_SIZ_4b)
 			crc = CRC_Calculate(crc, &gDP.paletteCRC16[gSP.bgImage.palette], sizeof(u64));
 		else if (gSP.bgImage.size == G_IM_SIZ_8b)

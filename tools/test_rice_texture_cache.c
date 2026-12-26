@@ -1080,30 +1080,13 @@ static void which_conversion(void)
    CHECK(px(a, 0, 0) == I(0x40));
    gRDP.otherMode.text_tlut = 0;
 
-   /* tile 7 of YUV: the texture is too (32-bit textures only) */
-   if (!sixteen)
-   {
-      TxtrInfo yi;
-      CTexture *ref = COGLTexture_New(4, 2, AS_NORMAL);
-      int same = 1, rgba = 1;
-      for (i = 0; i < 64; i++)
-         ram[0x1000 + i] = (uint8_t)(i * 37);
-      info(&ti, 0x1000, G_IM_FMT_RGBA, G_IM_SIZ_16b, 4, 2, 8);
-      yi = ti;
-      yi.Format = G_IM_FMT_YUV;
-      gConvertFunctions[G_IM_FMT_YUV][G_IM_SIZ_16b](ref, &yi);
-      gDP.tiles[7].format = G_IM_FMT_YUV;
-      a = TextureManager_GetTexture(&ti, false, false, false);
-      for (i = 0; i < 8; i++)
-         same &= px(a, i & 3, i >> 2) == ((uint32_t *)ref->m_pTexture)[(i >> 2) * 4 + (i & 3)];
-      CHECK(same);
-      gDP.tiles[7].format = G_IM_FMT_RGBA;
-      TextureManager_GetTexture(&ti, false, false, false);
-      for (i = 0; i < 8; i++)
-         rgba &= px(a, i & 3, i >> 2) == ((uint32_t *)ref->m_pTexture)[(i >> 2) * 4 + (i & 3)];
-      CHECK(!rgba);
-      CTexture_Delete(ref);
-   }
+   /* tile 7 of YUV: the texture is what its own tile says */
+   *(uint16_t *)&ram[0x1000 ^ 2] = 0xF801;
+   info(&ti, 0x1000, G_IM_FMT_RGBA, G_IM_SIZ_16b, 4, 2, 8);
+   gDP.tiles[7].format = G_IM_FMT_YUV;
+   a = TextureManager_GetTexture(&ti, false, false, false);
+   CHECK(px(a, 0, 0) == C(0xFFFF0000));
+   gDP.tiles[7].format = G_IM_FMT_RGBA;
 }
 
 /* ---- render textures, more ---- */

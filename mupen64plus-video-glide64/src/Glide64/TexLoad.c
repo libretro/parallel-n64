@@ -480,8 +480,14 @@ static uint32_t Load4bCI(uintptr_t dst, uintptr_t src, int wid_64, int height, i
     {
         //in tlut DISABLE mode load CI texture as plain intensity texture instead of palette dereference.
         //Thanks to angrylion for the advice
+        //The palette's number is the upper half of each texel
+        const uint32_t upper = (g_gdp.tile[tile].palette & 0xF) * 0x10101010;
+        uint32_t *tex        = (uint32_t*)dst;
+        uint32_t left        = (uint32_t)MAX(real_width, 0) * height >> 2;
         load4bI ((uint8_t *)src,(uint8_t *)dst, wid_64, height, line, ext);
-        return /*(0 << 16) | */GR_TEXFMT_ALPHA_INTENSITY_44;
+        for (; left; left--, tex++)
+           *tex = (*tex & 0x0F0F0F0F) | upper;
+        return /*(0 << 16) | */GR_TEXFMT_ALPHA_8;
     }
 
     palette =(uintptr_t)(rdp.pal_8 + (g_gdp.tile[tile].palette << 4));
@@ -689,7 +695,7 @@ static uint32_t Load16bYUV(uintptr_t dst, uintptr_t src,
                            int wid_64, int height, int line, int real_width, int tile)
 {
     const int width = MIN(real_width, wid_64 << 3);
-    uint16_t *tex   = (uint16_t*)dst;
+    uint32_t *tex   = (uint32_t*)dst;
     int s, t;
 
     for (t = 0; t < height; t++, tex += real_width)
@@ -698,10 +704,40 @@ static uint32_t Load16bYUV(uintptr_t dst, uintptr_t src,
         for (s = 0; s < width; s++)
         {
             const uint32_t c = rdp_yuv_texel(g_gdp.tmem, at, s, t);
-            tex[s] = YUVtoRGB565((uint8_t)(c >> 16), (uint8_t)c, (uint8_t)(c >> 8));
+            const uint32_t p = YUVtoRGBA8888((uint8_t)(c >> 16), (uint8_t)c, (uint8_t)(c >> 8));
+            /* its alpha is Y */
+            tex[s] = (c >> 16) << 24 | (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF);
         }
     }
-    return (1 << 16) | GR_TEXFMT_RGB_565;
+    return (2 << 16) | GR_TEXFMT_ARGB_8888;
+}
+
+//****************************************************************
+// Size: 2, Formats: 2 and 4
+//
+// Without a palette the first byte is red and blue, the second green and alpha
+
+static uint32_t Load16bCI(uintptr_t dst, uintptr_t src, int wid_64, int height, int line, int real_width, int tile)
+{
+    const uint8_t *tmem = (const uint8_t*)g_gdp.tmem;
+    uint32_t from       = (uint32_t)(src - (uintptr_t)g_gdp.tmem);
+    uint32_t *tex       = (uint32_t*)dst;
+    int s, t, width;
+
+    if (rdp.tlut_mode)
+        return Load16bRGBA(dst, src, wid_64, height, line, real_width, tile);
+
+    if (wid_64 < 1)
+        wid_64 = 1;
+    width = MIN(real_width, wid_64 << 2);
+
+    for (t = 0; t < height; t++, tex += real_width, from += (wid_64 << 3) + line)
+        for (s = 0; s < width; s++)
+        {
+            const uint32_t at = ((from + s * 2) ^ ((t & 1) << 2)) & 0xFFE;
+            tex[s] = ((uint32_t)tmem[at + 1] << 8 | tmem[at]) * 0x10001u;
+        }
+    return (2 << 16) | GR_TEXFMT_ARGB_8888;
 }
 
 
@@ -840,6 +876,6 @@ void LoadBlock32b(uint32_t tile, uint32_t ul_s,
 texfunc load_table[4][5] = { // [size][format]
                              { Load4bSelect, LoadNone,   Load4bCI,    Load4bIA,  Load4bI  },
                              { Load8bCI,     LoadNone,   Load8bCI,    Load8bIA,  Load8bI  },
-                             { Load16bRGBA,  Load16bYUV, Load16bRGBA, Load16bIA, LoadNone },
+                             { Load16bRGBA,  Load16bYUV, Load16bCI,   Load16bIA, Load16bCI },
                              { Load32bRGBA,  LoadNone,   LoadNone,    LoadNone,  LoadNone }
                            };

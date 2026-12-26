@@ -185,7 +185,7 @@ static INLINE uint32_t IA31_RGBA8888( uint8_t color )
 {
    uint8_t i = Three2Eight[color >> 1];
    uint8_t a = One2Eight[color & 0x01];
-   return ((uint32_t)i << 24) | (i << 16) | (i << 8) | a;
+   return ((uint32_t)a << 24) | (i << 16) | (i << 8) | i;
 }
 
 static INLINE uint16_t I8_RGBA4444( uint8_t color )

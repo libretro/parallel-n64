@@ -580,7 +580,7 @@ static void init_from_info(gli_tex *_tex, GHQTexInfo *_info, u32 _unit)
 /* the palette GLideNHQ hashes a texture of @_size and @_format with */
 static u8 *filter_palette(u32 _size, u32 _format, u32 _palette)
 {
-	if (_size < G_IM_SIZ_16b && (gDP.otherMode.textureLUT != G_TT_NONE || _format == G_IM_FMT_CI)) {
+	if (_size < G_IM_SIZ_16b && (GDP_TEXTURE_LUT != G_TT_NONE || _format == G_IM_FMT_CI)) {
 		if (_size == G_IM_SIZ_8b)
 			return (u8 *)(gDP.TexFilterPalette);
 		if (config.textureFilter.txHresAltCRC)
@@ -859,7 +859,7 @@ static void load(u32 _tile, gli_tex *_tex)
 	if (load_hires_texture(_tile, _tex, &ricecrc))
 		return;
 
-	fmt = gli_tex_format_get(gDP.otherMode.textureLUT, _tex->size, _tex->format);
+	fmt = gli_tex_format_get(GDP_TEXTURE_LUT, _tex->size, _tex->format);
 	out32 = fmt->autoFormat == GLI_TEXF_RGBA8;
 	if (out32) {
 		sizeShift = 2;
@@ -882,7 +882,7 @@ static void load(u32 _tile, gli_tex *_tex)
 		dest = take_decode(((u32)level.realWidth * level.realHeight) << sizeShift, lend);
 		if (dest == NULL)
 			return;
-		gli_tex_decode_tmem(&level, fmt, out32, gDP.otherMode.textureLUT, line, dest);
+		gli_tex_decode_tmem(&level, fmt, out32, GDP_TEXTURE_LUT, line, dest);
 
 		if ((config.generalEmulation.hacks & hack_LoadDepthTextures) != 0 && gDP.colorImage.address == gDP.depthImageAddress) {
 			load_depth_texture(_tex, (u16 *)dest);

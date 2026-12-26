@@ -97,13 +97,13 @@ static void check_depth(void)
 /* size 0..3 (4, 8, 16, 32 bits), format 0..4 (RGBA, YUV, CI, IA, I) */
 static int exact_in_16(u32 tlut, u32 size, u32 format, u32 host)
 {
-	if (tlut == 0) {
+	if (tlut < 2) { /* 1: a kind of palette, and none on */
 		if (host == GLI_TEXF_RGBA4)
 			return (size == 0 && format != 3) || (size == 1 && format == 3);
 		return size == 2 && format == 0; /* RGBA 5551 */
 	}
 	/* a palette of 5551 entries; an IA palette is 8+8 */
-	return host == GLI_TEXF_RGB5A1 && tlut != 3 && size <= 2 && (size != 2 || format == 0 || format == 3);
+	return host == GLI_TEXF_RGB5A1 && tlut != 3 && size <= 2;
 }
 
 int main(void)

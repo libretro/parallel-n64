@@ -631,6 +631,9 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
     if( !IsTmemFlagValid(infoTmemAddr) )
     {
         infoTmemAddr =  GetValidTmemInfoIndex(infoTmemAddr);
+        /* nothing loaded yet: black, and not the start of RDRAM */
+        if( !IsTmemFlagValid(infoTmemAddr) )
+            return NULL;
         info = &g_tmemLoadAddrMap[infoTmemAddr];
     }
 
@@ -648,9 +651,6 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
     TxtrInfo_SetTile(&gti, tile); /* Copy tile info to textureInfo entry */
 
     gti.TLutFmt = gRDP.otherMode.text_tlut << G_MDSFT_TEXTLUT;
-    if (gti.Format == G_IM_FMT_CI && gti.TLutFmt == TLUT_FMT_NONE )
-        gti.TLutFmt = TLUT_FMT_RGBA16;      /* Force RGBA */
-
     gti.PalAddress = (uint8_t *) (&g_wRDPTlut[0]);
     if( !options.bUseFullTMEM && tile->size == G_IM_SIZ_4b )
         gti.PalAddress += 16  * 2 * tile->palette; 

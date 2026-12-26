@@ -71,30 +71,6 @@ static INLINE uint32_t YUVtoRGBA8888(uint8_t y, uint8_t u, uint8_t v)
 	return (0xffu << 24) | (b << 16) | (g << 8) | r;
 }
 
-static uint16_t YUVtoRGB565(uint8_t y, uint8_t u, uint8_t v)
-{
-   float r = y + (1.370705f * (v-128));
-   float g = y - (0.698001f * (v-128)) - (0.337633f * (u-128));
-   float b = y + (1.732446f * (u-128));
-
-   r *= 0.125f;
-   g *= 0.25f;
-   b *= 0.125f;
-
-   /* clipping the result */
-   if (r > 31) r = 31;
-   if (g > 63) g = 63;
-   if (b > 31) b = 31;
-   if (r < 0) r = 0;
-   if (g < 0) g = 0;
-   if (b < 0) b = 0;
-   return(uint16_t)(
-         ((uint16_t)(r) << RGB565_RSHIFT) |
-         ((uint16_t)(g) << RGB565_GSHIFT) |
-         ((uint16_t)(b) << RGB565_BSHIFT )
-         );
-}
-
 static INLINE uint16_t PAL8toR4G4B4A4(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
    return (uint16_t)((a << 12) | (r << 8) | (g <<4) | (b));

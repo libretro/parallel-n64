@@ -211,6 +211,8 @@ static void othermode_h_set(uint32_t touched, uint32_t mode)
    if (touched & 0x0000C000) /* tlut mode	*/
    {		
       rdp.tlut_mode = (uint8_t)((gDP.otherMode.h & 0x0000C000) >> 14);		
+      if (rdp.tlut_mode == 1) /* a kind of palette, and none turned on */
+         rdp.tlut_mode = 0;
       FRDP ("tlut mode: %s\n", str_tlut[rdp.tlut_mode]);		
    }
 

@@ -670,15 +670,10 @@ static void ConvertTexture(TxtrCacheEntry *pEntry, bool fromTMEM)
 
    if (options.bUseFullTMEM && fromTMEM && status.bAllowLoadFromTMEM)
       pF = gConvertFunctions_FullTMEM[pEntry->ti.Format][pEntry->ti.Size];
+   else if (gRDP.otherMode.text_tlut >= 2)
+      pF = gConvertTlutFunctions[pEntry->ti.Format][pEntry->ti.Size];
    else
-   {
-      /* a YUV tile 7: the texture is too */
-      uint32_t fmt = gDP.tiles[7].format == G_IM_FMT_YUV ? G_IM_FMT_YUV : pEntry->ti.Format;
-      if (gRDP.otherMode.text_tlut >= 2)
-         pF = gConvertTlutFunctions[fmt][pEntry->ti.Size];
-      else
-         pF = gConvertFunctions[fmt][pEntry->ti.Size];
-   }
+      pF = gConvertFunctions[pEntry->ti.Format][pEntry->ti.Size];
 
    if (pF)
       pF(pEntry->pTexture, &pEntry->ti);
@@ -729,9 +724,12 @@ static void ConvertTextureRGBAtoI(TxtrCacheEntry *pEntry, bool alpha)
 /* ---- palettes ---- */
 
 /* the texels are indices into the palette: 4 and 8 bits of CI, of RGBA (as
-   the conversions take them) and, in a TLUT mode, of I and IA */
+   the conversions take them) and, in a TLUT mode, of I and IA; and in one the
+   first of a tile's 16 */
 static bool UsesPalette(const TxtrInfo *ti)
 {
+   if (ti->Size == G_IM_SIZ_16b)
+      return ti->tileNo >= 0 && ti->TLutFmt >= TLUT_FMT_RGBA16 && ti->Format != G_IM_FMT_YUV;
    if (ti->Size > G_IM_SIZ_8b)
       return false;
    if (ti->Format == G_IM_FMT_CI || ti->Format == G_IM_FMT_RGBA)
@@ -838,7 +836,9 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
    {
       /* the palette's CRC, over the entries the texels use */
 
-      if (!pEntry || pEntry->dwCRC != dwAsmCRC || pEntry->maxCI < 0)
+      if (pgti->Size == G_IM_SIZ_16b)
+         maxCI = 0xFF;
+      else if (!pEntry || pEntry->dwCRC != dwAsmCRC || pEntry->maxCI < 0)
          maxCI = CalculateMaxCI(pgti->pPhysicalAddress, pgti->LeftToLoad, pgti->TopToLoad, pgti->WidthToLoad,
                pgti->HeightToLoad, pgti->Size, pgti->Pitch);
       else

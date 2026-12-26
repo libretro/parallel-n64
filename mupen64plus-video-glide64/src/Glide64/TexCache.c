@@ -348,10 +348,12 @@ static void GetTexInfo (int id, int tile)
 
    if ((g_gdp.tile[tile].size < 2) && (rdp.tlut_mode || g_gdp.tile[tile].format == G_IM_FMT_CI))
    {
-      if (g_gdp.tile[tile].size == G_IM_SIZ_4b)
-         crc = rdp.pal_8_crc[g_gdp.tile[tile].palette];
+      if (!rdp.tlut_mode) /* the palette's number is the upper half of 4 bits */
+         crc = g_gdp.tile[tile].size == G_IM_SIZ_4b ? g_gdp.tile[tile].palette : 0;
+      else if (g_gdp.tile[tile].size == G_IM_SIZ_4b)
+         crc = rdp.pal_8_crc[g_gdp.tile[tile].palette] ^ rdp.tlut_mode;
       else
-         crc = gDP.paletteCRC256;
+         crc = gDP.paletteCRC256 ^ rdp.tlut_mode;
    }
    /* 16-bit texels through the TLUT: the whole palette, and which kind */
    else if (g_gdp.tile[tile].size == G_IM_SIZ_16b && rdp.tlut_mode)
@@ -418,10 +420,8 @@ static void GetTexInfo (int id, int tile)
       if (node->crc == crc)
       {
          cache = (CACHE_LUT*)node->data;
-         if (/*tex_found[id][node->tmu] == -1 &&
-               g_gdp.tile[tile].palette == cache->palette &&
-               g_gdp.tile[tile].format == cache->format &&
-               g_gdp.tile[tile].size == cache->size &&*/
+         if (  g_gdp.tile[tile].format == cache->format &&
+               g_gdp.tile[tile].size == cache->size &&
                gDP.tiles[tile].width == cache->width &&
                gDP.tiles[tile].height == cache->height &&
                flags == cache->flags)

@@ -38,6 +38,13 @@
 # define prefetch(x, y)
 #endif
 
+/* The palette's kind, G_TT_RGBA16 or G_TT_IA16; none where the mode has a kind
+ * and does not turn the palette on */
+#define TEXTURE_LUT (gDP.otherMode.textureLUT > 1 ? gDP.otherMode.textureLUT : G_TT_NONE)
+
+/* where imageFormat has those of a kind of palette */
+#define LUT_ROWS(lut) ((lut) != G_TT_NONE ? (lut) - 1 : 0)
+
 TextureCache    cache;
 
 /* The decoded texels of a texture being loaded, and a background's
@@ -161,34 +168,55 @@ static INLINE uint32_t GetI8_RGBA4444( uint64_t *src, uint16_t x, uint16_t i, ui
 	return I8_RGBA4444(((uint8_t*)src)[x^(i<<1)]);
 }
 
+/* the palette entry of a 16-bit texel: that of its first byte */
+static INLINE uint16_t tlut16(const uint64_t *src, uint16_t x, uint16_t i)
+{
+	return *(const uint16_t*)&TMEM[256 + (((const uint16_t*)src)[x^i] & 0xFF)];
+}
+
 static INLINE uint32_t GetCI16IA_RGBA8888(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
 {
-	const uint16_t tex = ((uint16_t*)src)[x^i];
-	const uint16_t col = (*(uint16_t*)&TMEM[256 + (tex >> 8)]);
-	const uint16_t c = col >> 8;
-	const uint16_t a = col & 0xFF;
-	return ((uint32_t)a << 24) | (c << 16) | (c << 8) | c;
+	return IA88_RGBA8888(tlut16(src, x, i));
 }
 
 static INLINE uint32_t GetCI16IA_RGBA4444(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
 {
-	const uint16_t tex = ((uint16_t*)src)[x^i];
-	const uint16_t col = (*(uint16_t*)&TMEM[256 + (tex >> 8)]);
-	const uint16_t c = col >> 12;
-	const uint16_t a = col & 0x0F;
-	return (a << 12) | (c << 8) | (c << 4) | c;
+	return IA88_RGBA4444(tlut16(src, x, i));
 }
 
 static INLINE uint32_t GetCI16RGBA_RGBA8888(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
 {
-	const uint16_t tex = ((uint16_t*)src)[x^i];
-	return RGBA5551_RGBA8888(*(uint16_t*)&TMEM[256 + (tex >> 8)]);
+	return RGBA5551_RGBA8888(tlut16(src, x, i));
 }
 
 static INLINE uint32_t GetCI16RGBA_RGBA5551(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
 {
-	const uint16_t tex = ((uint16_t*)src)[x^i];
-	return RGBA5551_RGBA5551(*(uint16_t*)&TMEM[256 + (tex >> 8)]);
+	return RGBA5551_RGBA5551(tlut16(src, x, i));
+}
+
+/* 16 bits of CI or I without a palette: the first byte is red and blue, the
+ * second green and alpha */
+static INLINE uint32_t GetCI16_RGBA8888(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
+{
+	const uint32_t tex = ((uint16_t*)src)[x^i];
+	return tex << 16 | tex;
+}
+
+static INLINE uint32_t GetCI16_RGBA4444(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
+{
+	return RGBA8888_RGBA4444(GetCI16_RGBA8888(src, x, i, palette));
+}
+
+/* CI of 4 bits without a palette: the palette's number is its upper four */
+static INLINE uint32_t GetCI4_RGBA8888(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
+{
+	const uint8_t color4B = ((uint8_t*)src)[(x>>1)^(i<<1)];
+	return I8_RGBA8888((uint8_t)(palette << 4 | ((x & 1) ? (color4B & 0x0F) : (color4B >> 4))));
+}
+
+static INLINE uint32_t GetCI4_RGBA4444(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
+{
+	return I4_RGBA4444(palette);
 }
 
 static INLINE uint32_t GetRGBA5551_RGBA8888(uint64_t *src, uint16_t x, uint16_t i, uint8_t palette)
@@ -258,6 +286,10 @@ DEFINE_ROW(32, IA44_RGBA8888)
 DEFINE_ROW(16, IA44_RGBA4444)
 DEFINE_ROW(32, I8_RGBA8888)
 DEFINE_ROW(16, I8_RGBA4444)
+DEFINE_ROW(32, CI4_RGBA8888)
+DEFINE_ROW(16, CI4_RGBA4444)
+DEFINE_ROW(32, CI16_RGBA8888)
+DEFINE_ROW(16, CI16_RGBA4444)
 DEFINE_ROW(32, CI16IA_RGBA8888)
 DEFINE_ROW(16, CI16IA_RGBA4444)
 DEFINE_ROW(32, CI16RGBA_RGBA8888)
@@ -302,13 +334,13 @@ const struct TextureLoadParameters
 	GLenum			glType32;
 	GLint			   glInternalFormat32;
 	uint32_t				autoFormat, lineShift, maxTexels;
-} imageFormat[4][4][5] =
+} imageFormat[3][4][5] =
 { // G_TT_NONE
 	{ //		Row16					glType16						glInternalFormat16	Row32					glType32						glInternalFormat32	autoFormat
 		{ /* 4-bit */
 			{ RowI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // RGBA as I
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
-			{ RowI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // CI without palette
+			{ RowCI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 4, 8192 }, // CI without palette: its number above the texel
 			{ RowIA31_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA31_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 4, 8192 }, // IA
 			{ RowI4_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowI4_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // I
 		},
@@ -322,42 +354,11 @@ const struct TextureLoadParameters
 		{ /* 16-bit */
 			{ RowRGBA5551_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
-			{ RowIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // CI as IA
+			{ RowCI16_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // CI
 			{ RowIA88_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowIA88_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
+			{ RowCI16_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // I
 		},
 		{ /* 32-bit */
-			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // IA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // I
-		}
-	},
-	// DUMMY
-	{ //		Row16					glType16						glInternalFormat16	Row32					glType32						glInternalFormat32	autoFormat
-		{ // 4-bit
-			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI (Banjo-Kazooie uses this, doesn't make sense, but it works...)
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 4, 8192 }, // YUV
-			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // CI
-			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // IA as CI
-			{ RowCI4RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI4RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 4, 4096 }, // I as CI
-		},
-		{ // 8-bit
-			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // RGBA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 4096 }, // YUV
-			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // CI
-			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // IA as CI
-			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // I as CI
-		},
-		{ // 16-bit
-			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
-			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
-		},
-		{ // 32-bit
 			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // YUV
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 1024 }, // CI
@@ -382,11 +383,11 @@ const struct TextureLoadParameters
 			{ RowCI8RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI8RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 3, 2048 }, // I as CI
 		},
 		{ // 16-bit
-			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowRGBA5551_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA
+			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // RGBA as CI
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
+			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // CI
 			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // IA as CI
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
+			{ RowCI16RGBA_RGBA5551, GL_UNSIGNED_SHORT_5_5_5_1, GL_RGB5_A1, RowCI16RGBA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGB5_A1, 2, 2048 }, // I as CI
 		},
 		{ // 32-bit
 			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
@@ -415,9 +416,9 @@ const struct TextureLoadParameters
 		{ // 16-bit
 			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // RGBA
 			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 3, 2048 }, // YUV
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // CI
+			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // CI
 			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // IA
-			{ RowNone16, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowNone32, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA4, 0, 2048 }, // I
+			{ RowCI16IA_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowCI16IA_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 2048 }, // I as CI
 		},
 		{ // 32-bit
 			{ RowRGBA8888_RGBA4444, GL_UNSIGNED_SHORT_4_4_4_4, GL_RGBA4, RowRGBA8888_RGBA8888, GL_UNSIGNED_BYTE, GL_RGBA, GL_RGBA, 2, 1024 }, // RGBA
@@ -701,7 +702,7 @@ static void _calcTileSizes(uint32_t _t, struct TileSizes *_sizes, struct gDPTile
    uint32_t loadWidth = 0, loadHeight = 0;
    struct gDPTile * pTile = _t < 2 ? gSP.textureTile[_t] : &gDP.tiles[_t];
    const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)
-      &imageFormat[gDP.otherMode.textureLUT][pTile->size][pTile->format];
+      &imageFormat[LUT_ROWS(TEXTURE_LUT)][pTile->size][pTile->format];
    const uint32_t maxTexels = loadParams->maxTexels;
    const uint32_t tileWidth = ((pTile->lrs - pTile->uls) & 0x03FF) + 1;
    const uint32_t tileHeight = ((pTile->lrt - pTile->ult) & 0x03FF) + 1;
@@ -807,7 +808,7 @@ static void _loadBackground( CachedTexture *pTexture )
 	GLenum glType;
 	bool bLoaded = false;
 	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)
-      &imageFormat[pTexture->format == 2 ? G_TT_RGBA16 : G_TT_NONE][pTexture->size][pTexture->format];
+      &imageFormat[LUT_ROWS(pTexture->format == G_IM_FMT_CI ? G_TT_RGBA16 : G_TT_NONE)][pTexture->size][pTexture->format];
 	if (loadParams->autoFormat == GL_RGBA) {
 		pTexture->textureBytes = (pTexture->realWidth * pTexture->realHeight) << 2;
 		Row = loadParams->Row32;
@@ -945,7 +946,8 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
                tx ^= maskSMask;
 
             c = rdp_yuv_texel((const uint8_t*)TMEM, tmptex->tMem + *pLine * ty, tx, ty);
-            c = YUVtoRGBA8888(c >> 16 & 0xff, c & 0xff, c >> 8 & 0xff);
+            /* its alpha is Y */
+            c = (YUVtoRGBA8888(c >> 16 & 0xff, c & 0xff, c >> 8 & 0xff) & 0xffffff) | (c >> 16) << 24;
             if (glInternalFormat == GL_RGBA)
                pDest[j++] = c;
             else
@@ -955,7 +957,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
    }
    else
    {
-      const uint32_t tMemMask = gDP.otherMode.textureLUT == G_TT_NONE ? 0x1FF : 0xFF;
+      const uint32_t tMemMask = TEXTURE_LUT == G_TT_NONE ? 0x1FF : 0xFF;
       const uint32_t pitch    = tmptex->realWidth << (glInternalFormat == GL_RGBA ? 2 : 1);
       /* the furthest texel a row reads; 2 bytes a texel at most, and the odd
        * lines' swap */
@@ -992,7 +994,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
 	GLint mipLevel = 0, maxLevel = 0;
 	CachedTexture tmptex = {0};
 
-	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)&imageFormat[gDP.otherMode.textureLUT][_pTexture->size][_pTexture->format];
+	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)&imageFormat[LUT_ROWS(TEXTURE_LUT)][_pTexture->size][_pTexture->format];
 	if (loadParams->autoFormat == GL_RGBA)
    {
 		sizeShift = 2;
@@ -1137,9 +1139,9 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
    of.tmem    = tile->tmem;
    of.bytes   = _params->height * (tile->line << 3);
    of.params  = *_params;
-   if (gDP.otherMode.textureLUT != G_TT_NONE || tile->format == G_IM_FMT_CI)
+   if (TEXTURE_LUT != G_TT_NONE || tile->format == G_IM_FMT_CI)
    {
-      of.palette[0] = gDP.otherMode.textureLUT;
+      of.palette[0] = TEXTURE_LUT;
       of.palette[1] = tile->size == G_IM_SIZ_4b ? gDP.paletteCRC16[tile->palette] : gDP.paletteCRC256;
    }
 
@@ -1269,7 +1271,7 @@ void _updateBackground(void)
    numBytes = MIN(numBytes, RDRAMSize - gSP.bgImage.address);
    crc = Hash_Calculate( 0xFFFFFFFF, &gfx_info.RDRAM[gSP.bgImage.address], numBytes );
 
-   if (gDP.otherMode.textureLUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI)
+   if (TEXTURE_LUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI)
    {
       if (gSP.bgImage.size == G_IM_SIZ_4b)
          crc = Hash_Calculate( crc, &gDP.paletteCRC16[gSP.bgImage.palette], 4 );

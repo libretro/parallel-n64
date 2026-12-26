@@ -270,6 +270,9 @@ void ConvertCI4_IA16(CTexture *pTexture, const TxtrInfo *tinfo);
 void ConvertCI8_RGBA16(CTexture *pTexture, const TxtrInfo *tinfo);
 void ConvertCI8_IA16(CTexture *pTexture, const TxtrInfo *tinfo);
 
+uint32_t ReadTexel(const TxtrInfo *tinfo, uint32_t x, uint32_t y);
+void ConvertTexels(CTexture *pTexture, const TxtrInfo *tinfo);
+void ConvertTexels_16(CTexture *pTexture, const TxtrInfo *tinfo);
 uint32_t ReadYUV(const TxtrInfo *tinfo, uint32_t x, uint32_t y);
 void ConvertYUV(CTexture *pTexture, const TxtrInfo *tinfo);
 

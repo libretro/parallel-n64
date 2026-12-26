@@ -28,7 +28,7 @@ ConvertFunction     gConvertFunctions_16_FullTMEM[ 8 ][ 4 ] =
     /* 4bpp             8bpp            16bpp               32bpp */
     {  Convert4b_16,    Convert8b_16,   Convert16b_16,      ConvertRGBA32_16 },     /* RGBA */
     {  NULL,            NULL,           ConvertYUV_16,      NULL },                 /* YUV */
-    {  Convert4b_16,    Convert8b_16,   NULL,               NULL },                 /* CI */
+    {  Convert4b_16,    Convert8b_16,   Convert16b_16,      NULL },                 /* CI */
     {  Convert4b_16,    Convert8b_16,   Convert16b_16,      NULL },                 /* IA */
     {  Convert4b_16,    Convert8b_16,   Convert16b_16,      NULL },                 /* I */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
@@ -40,9 +40,9 @@ ConvertFunction     gConvertFunctions_16[ 8 ][ 4 ] =
     /* 4bpp             8bpp            16bpp               32bpp */
     {  ConvertCI4_16,   ConvertCI8_16,  ConvertRGBA16_16,   ConvertRGBA32_16 },     /* RGBA */
     {  NULL,            NULL,           ConvertYUV_16,      NULL },                 /* YUV */
-    {  ConvertCI4_16,   ConvertCI8_16,  NULL,               NULL },                 /* CI */
+    {  ConvertCI4_16,   ConvertCI8_16,  ConvertTexels_16,   NULL },                 /* CI */
     {  ConvertIA4_16,   ConvertIA8_16,  ConvertIA16_16,     NULL },                 /* IA */
-    {  ConvertI4_16,    ConvertI8_16,   ConvertRGBA16_16,   NULL },                 /* I */
+    {  ConvertI4_16,    ConvertI8_16,   ConvertTexels_16,   NULL },                 /* I */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL }                  /* ? */
@@ -51,15 +51,45 @@ ConvertFunction     gConvertFunctions_16[ 8 ][ 4 ] =
 ConvertFunction     gConvertTlutFunctions_16[ 8 ][ 4 ] =
 {
     /* 4bpp             8bpp            16bpp               32bpp */
-    {  ConvertCI4_16,   ConvertCI8_16,  ConvertRGBA16_16,   ConvertRGBA32_16 },     /* RGBA */
+    {  ConvertCI4_16,   ConvertCI8_16,  ConvertTexels_16,   ConvertRGBA32_16 },     /* RGBA */
     {  NULL,            NULL,           ConvertYUV_16,      NULL },                 /* YUV */
-    {  ConvertCI4_16,   ConvertCI8_16,  NULL,               NULL },                 /* CI */
-    {  ConvertCI4_16,   ConvertCI8_16,  ConvertIA16_16,     NULL },                 /* IA */
-    {  ConvertCI4_16,   ConvertCI8_16,  ConvertRGBA16_16,   NULL },                 /* I */
+    {  ConvertCI4_16,   ConvertCI8_16,  ConvertTexels_16,   NULL },                 /* CI */
+    {  ConvertCI4_16,   ConvertCI8_16,  ConvertTexels_16,   NULL },                 /* IA */
+    {  ConvertCI4_16,   ConvertCI8_16,  ConvertTexels_16,   NULL },                 /* I */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL },                 /* ? */
     {  NULL,            NULL,           NULL,               NULL }                  /* ? */
 };
+
+void ConvertTexels_16(CTexture *pTexture, const TxtrInfo *tinfo)
+{
+    DrawInfo dInfo;
+    uint32_t x, y;
+
+    if (tinfo->Size == G_IM_SIZ_16b && tinfo->tileNo < 0 && tinfo->Format != G_IM_FMT_CI)
+    {
+        if (tinfo->Format == G_IM_FMT_RGBA)
+            ConvertRGBA16_16(pTexture, tinfo);
+        else
+            ConvertIA16_16(pTexture, tinfo);
+        return;
+    }
+    if (!CTexture_StartUpdate(pTexture, &dInfo))
+        return;
+
+    for (y = 0; y < tinfo->HeightToLoad; y++)
+    {
+        uint16_t *dst = (uint16_t *)((uint8_t *)dInfo.lpSurface + y * dInfo.lPitch);
+        for (x = 0; x < tinfo->WidthToLoad; x++)
+        {
+            const uint32_t c = ReadTexel(tinfo, x, y);
+            dst[x] = (uint16_t)((c >> 28) << 12 | (c >> 20 & 0xF) << 8 | (c >> 12 & 0xF) << 4 | (c >> 4 & 0xF));
+        }
+    }
+
+    CTexture_EndUpdate(pTexture);
+    CTexture_SetOthersVariables(pTexture);
+}
 
 void ConvertRGBA16_16(CTexture *pTexture, const TxtrInfo *tinfo)
 {
@@ -667,6 +697,8 @@ void ConvertCI4_16( CTexture * p_texture, const TxtrInfo *tinfo )
     {
         ConvertCI4_IA16_16( p_texture, tinfo );
     }
+    else
+        ConvertTexels_16( p_texture, tinfo );
 }
 
 /* ***************************************************************************** */
@@ -682,6 +714,8 @@ void ConvertCI8_16( CTexture * p_texture, const TxtrInfo *tinfo )
     {
         ConvertCI8_IA16_16( p_texture, tinfo );
     }
+    else
+        ConvertTexels_16( p_texture, tinfo );
 }
 
 /* Used by Starfox intro */
@@ -920,19 +954,21 @@ void Convert4b_16(CTexture *pTexture, const TxtrInfo *tinfo)
     DrawInfo dInfo;
     uint32_t textTlut;
     uint16_t *pPal;
-    bool bIgnoreAlpha;
     struct gDPTile *tile;
     uint8_t *pByteSrc;
     uint32_t y;
 
+    if( tinfo->Format <= G_IM_FMT_CI && RiceRDP_TextTlut() < 2 )
+    {
+        ConvertTexels_16(pTexture, tinfo);
+        return;
+    }
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
 
     textTlut = RiceRDP_TextTlut();
 
     pPal = (uint16_t *)tinfo->PalAddress;
-    bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_UNKNOWN);
-    if( tinfo->Format <= G_IM_FMT_CI ) bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_NONE);
 
     tile = tinfo->tileNo >= 0 ? &gDP.tiles[tinfo->tileNo] : NULL;
 
@@ -1011,12 +1047,6 @@ void Convert4b_16(CTexture *pTexture, const TxtrInfo *tinfo)
                 pDst[0] = ConvertI4ToR4G4B4A4(b>>4);
                 pDst[1] = ConvertI4ToR4G4B4A4(b&0xF);
             }
-
-            if( bIgnoreAlpha )
-            {
-                pDst[0] |= 0xF000;
-                pDst[1] |= 0xF000;
-            }
             pDst+=2;
         }
     }
@@ -1030,10 +1060,14 @@ void Convert8b_16(CTexture *pTexture, const TxtrInfo *tinfo)
     DrawInfo dInfo;
     uint32_t textTlut;
     uint16_t *pPal;
-    bool bIgnoreAlpha;
     struct gDPTile *tile;
     uint8_t *pByteSrc;
     uint32_t y;
+    if( tinfo->Format <= G_IM_FMT_CI && RiceRDP_TextTlut() < 2 )
+    {
+        ConvertTexels_16(pTexture, tinfo);
+        return;
+    }
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
 
@@ -1041,8 +1075,6 @@ void Convert8b_16(CTexture *pTexture, const TxtrInfo *tinfo)
 
 
     pPal = (uint16_t *)tinfo->PalAddress;
-    bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_UNKNOWN);
-    if( tinfo->Format <= G_IM_FMT_CI ) bIgnoreAlpha = (tinfo->TLutFmt==TLUT_FMT_NONE);
 
     tile = tinfo->tileNo >= 0 ? &gDP.tiles[tinfo->tileNo] : NULL;
 
@@ -1105,11 +1137,6 @@ void Convert8b_16(CTexture *pTexture, const TxtrInfo *tinfo)
             {
                 *pDst = PAL8toR4G4B4A4(b>>4, b>>4, b>>4, b>>4);
             }
-
-            if( bIgnoreAlpha )
-            {
-                *pDst |= 0xFF000000;
-            }
             pDst++;
         }
     }
@@ -1125,6 +1152,11 @@ void Convert16b_16(CTexture *pTexture, const TxtrInfo *tinfo)
     struct gDPTile *tile;
     uint16_t *pWordSrc;
     uint32_t y;
+    if( RiceRDP_TextTlut() >= 2 || tinfo->Format == G_IM_FMT_CI || tinfo->Format == G_IM_FMT_I )
+    {
+        ConvertTexels_16(pTexture, tinfo);
+        return;
+    }
     if (!CTexture_StartUpdate(pTexture, &dInfo))
         return;
 
