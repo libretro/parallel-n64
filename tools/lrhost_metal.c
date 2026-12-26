@@ -234,7 +234,9 @@ static void land(unsigned i)
    }
    if (SEND(host_uint, (id, SEL))(flights[i].cmd, SEL_OF("status")) != 4)
    {
-      fprintf(stderr, "frame %ld: the GPU gave up on it\n", flights[i].number);
+      const id error = send(flights[i].cmd, "error"), text = error ? send(error, "localizedDescription") : NULL;
+      fprintf(stderr, "FAIL frame %ld: the GPU gave up on it: %s\n", flights[i].number,
+            text ? (const char*)send(text, "UTF8String") : "no reason given");
       gpu_failed = 1;
    }
    send(flights[i].cmd, "release");
@@ -286,7 +288,7 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
       if (!shown || SEND(host_uint, (id, SEL))(shown, SEL_OF("width")) < w
             || SEND(host_uint, (id, SEL))(shown, SEL_OF("height")) < h)
       {
-         fprintf(stderr, "a frame of %ux%u and no texture for it\n", w, h);
+         fprintf(stderr, "FAIL a frame of %ux%u and no texture for it\n", w, h);
          gpu_failed = 1;
          return;
       }

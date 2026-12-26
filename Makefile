@@ -1331,7 +1331,7 @@ clean: clean-tools
 	rm -f $(OBJECTS) $(TARGET) $(if $(filter libounce,$(platform)),$(TARGET:.elf=.nro)) $(OBJECTS:.o=.d) .build-flags
 
 clean-tools:
-	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_rdp_air$(EXE_EXT) test_rdp_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) test_sm2_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
+	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_rdp_air$(EXE_EXT) test_rdp_metal$(EXE_EXT) test_fetch_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) test_sm2_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
 		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
@@ -2934,6 +2934,11 @@ test_rdp_air$(EXE_EXT): tools/test_rdp_air.c tools/rdp_air_case.h tools/metal/mt
 # and what a Mac's Metal makes of the folder that test left (on a Mac)
 test_rdp_metal$(EXE_EXT): tools/test_rdp_metal.c tools/rdp_air_case.h
 	$(CC) -std=gnu89 -Wall -O1 -Itools $< -o $@ -framework Metal -framework Foundation -lobjc
+
+# Whether this Mac's GPU lets a fragment read what its pixel has, with a
+# shader of Apple's own compiler (on a Mac)
+test_fetch_metal$(EXE_EXT): tools/test_fetch_metal.c
+	$(CC) -std=gnu89 -Wall -O1 $< -o $@ -framework Metal -framework Foundation -lobjc
 
 # And through uam2, as on the Switch 2 (spv_drako3d.c). UAM2=<a checkout of
 # github.com/ouncebrew/uam2>, UAM2RT=<where libuam2rt is, built for this

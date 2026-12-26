@@ -190,6 +190,16 @@ jobs:
           [ "$rc" = 0 ] || eval "$ANNOTATE"
           exit "$rc"
 
+      # (what the N64's own depth compare stands on: says whose fault a frame is)
+      - name: A pixel read by its fragment, with Apple's own compiler
+        if: ${{ !cancelled() }}
+        run: |
+          make platform=osx test_fetch_metal
+          rc=0
+          ./test_fetch_metal > said.txt 2>&1 || rc=$?
+          cat said.txt
+          [ "$rc" = 77 ] || sed 's/^/::notice::/' said.txt
+
       - name: parallel-RDP's shaders, on its GPU
         if: ${{ !cancelled() }}
         run: |

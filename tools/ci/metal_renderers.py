@@ -99,8 +99,11 @@ def run(host, core, rom, tmp, name, frames, options, env_extra):
     if p.returncode != 0:
         said = p.stdout.decode("utf-8", "replace")
         sys.stdout.write(said[-2000:])
-        for line in [l for l in said.splitlines() if VALIDATION.search(l)][:6]:
-            print("FAIL " + line)
+        # (the reason is among what it said last, unless validation gave one;
+        # a line that begins with FAIL is read on a run's page without the log)
+        reasons = [l for l in said.splitlines() if VALIDATION.search(l) and "Validation Enabled" not in l][:6]
+        for line in reasons or [l for l in said.splitlines() if l.strip()][-8:]:
+            print(line if line.startswith("FAIL") else "FAIL   " + line)
         print("FAIL %s: exit code %d" % (name, p.returncode))
         if env.get("MTL_DEBUG_LAYER", "0") != "0":
             # (whether the GPU draws it, and right, is worth knowing too)
