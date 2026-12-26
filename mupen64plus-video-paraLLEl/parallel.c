@@ -124,6 +124,9 @@ static bool rdp_pending;
 static bool content_runs;
 /* the fields there have been: which one a state is of */
 static uint32_t field_count;
+/* the frame is the one before, and whether that was shown */
+static bool frame_again;
+static bool frame_shown;
 static struct
 {
 	bool there;
@@ -815,6 +818,7 @@ static void complete_frame(void)
 	granite_image_t *image;
 	unsigned index;
 
+	frame_again = false;
 	if (!have_processor)
 	{
 		complete_frame_error();
@@ -855,9 +859,21 @@ static void complete_frame(void)
 	opts.upscaler.jitter_phase = rdp_upscaler_policy_jitter_phase(&upscaler_policy, upscaler_request.output_width,
 			processor_factor);
 	opts.upscaler.reset = upscaler_policy.reset_pending;
+	opts.upscaler.shown = frame_shown;
 	upscaler_policy.reset_pending = false;
 	image = rdp_processor_scanout(&processor, &opts, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 	index = vulkan->get_sync_index(vulkan->handle);
+	frame_again = !image && rdp_processor_scanout_again(&processor);
+	if (frame_again)
+	{
+		/* the frontend has it, upscaled: nothing to hand over */
+		rdp_processor_set_quirks(&processor, quirks());
+		rdp_processor_begin_frame_context(&processor);
+		if (after_frame)
+			after_frame();
+		return;
+	}
+	frame_shown = false;
 
 	memset(&frame, 0, sizeof(frame));
 	if (upscaler_policy.on)
@@ -1021,7 +1037,8 @@ const VkApplicationInfo *parallel_get_application_info(void)
 /* ---- the options ---- */
 unsigned parallel_frame_width(void) { return frame_width; }
 unsigned parallel_frame_height(void) { return frame_height; }
-bool parallel_frame_is_valid(void) { return true; }
+bool parallel_frame_is_valid(void) { return !frame_again; }
+void parallel_frame_presented(void) { frame_shown = true; }
 void parallel_set_synchronous_rdp(bool enable) { synchronous = enable; }
 void parallel_set_divot_filter(bool enable) { divot_filter = enable; }
 void parallel_set_gamma_dither(bool enable) { gamma_dither = enable; }

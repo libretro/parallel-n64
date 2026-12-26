@@ -1302,6 +1302,7 @@ static void present_frame(void)
 #if defined(HAVE_PARALLEL)
             video_cb(parallel_frame_is_valid() ? RETRO_HW_FRAME_BUFFER_VALID : NULL,
                     parallel_frame_width(), parallel_frame_height(), 0);
+            parallel_frame_presented();
 #endif
             break;
 

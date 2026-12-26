@@ -33,7 +33,9 @@ static void VKAPI_CALL destroy_any(VkDevice d, uint64_t handle, const VkAllocati
 	unmade++;
 }
 
+#ifndef MAX_IMAGES
 #define MAX_IMAGES 96
+#endif
 static unsigned num_images, images_destroyed;
 static VkImageCreateInfo image_infos[MAX_IMAGES];
 static VkImage image_handles[MAX_IMAGES];
@@ -527,6 +529,16 @@ static void VKAPI_CALL cmd_scissor(VkCommandBuffer cmd, uint32_t first, uint32_t
 	scissor = rects[0];
 }
 
+static void VKAPI_CALL cmd_bind_vertex_buffers(VkCommandBuffer cmd, uint32_t first, uint32_t count,
+		const VkBuffer *buffers, const VkDeviceSize *offsets)
+{
+	(void)cmd;
+	(void)first;
+	(void)count;
+	(void)buffers;
+	(void)offsets;
+}
+
 static void VKAPI_CALL cmd_push(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages,
 		uint32_t offset, uint32_t size, const void *data)
 {
@@ -542,8 +554,10 @@ static void VKAPI_CALL cmd_draw(VkCommandBuffer cmd, uint32_t count, uint32_t in
 		uint32_t first_instance)
 {
 	(void)cmd;
+#ifndef VK_TEST_DRAWS_GEOMETRY
 	CHECK(in_pass && count == 3 && instances == 1 && first == 0 && first_instance == 0,
 			"one triangle over the target, inside a pass");
+#endif
 	event(EV_DRAW, (int)(GRANITE_VK_TO_BITS(bound_pipeline) - 0x9000), 0, 0);
 }
 
@@ -551,9 +565,11 @@ static void VKAPI_CALL cmd_dispatch(VkCommandBuffer cmd, uint32_t x, uint32_t y,
 {
 	(void)cmd;
 	event(EV_DISPATCH, (int)x, (int)y, (int)z);
-	events[num_events - 1].b = (int)y;
 	if (num_events <= MAX_EVENTS)
+	{
+		events[num_events - 1].b = (int)y;
 		events[num_events - 1].c = (int)(GRANITE_VK_TO_BITS(bound_pipeline) - 0x9000) * 16 + (int)z;
+	}
 }
 
 /* EV_DISPATCH too: -1 groups across, the offset into the buffer down */
@@ -778,6 +794,7 @@ static void fill_context(void)
 	t->vkCmdBindPipeline = cmd_bind_pipeline;
 	t->vkCmdSetViewport = (PFN_vkCmdSetViewport)cmd_ignore_range;
 	t->vkCmdSetScissor = cmd_scissor;
+	t->vkCmdBindVertexBuffers = cmd_bind_vertex_buffers;
 	t->vkCmdPushConstants = cmd_push;
 	t->vkCmdDraw = cmd_draw;
 	t->vkCmdDispatch = cmd_dispatch;

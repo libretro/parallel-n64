@@ -34,7 +34,7 @@ transparency mask marks nothing: rottri32xlu's triangles, rottri32's with
 FORCE_BLEND, blend without depth but let nothing through
 (tools/ci/parallel_rdp_upscaler_writers.py has those that do).
 """
-import argparse, concurrent.futures, hashlib, json, os, subprocess, sys, urllib.request
+import argparse, concurrent.futures, hashlib, json, os, re, subprocess, sys, urllib.request
 
 import upscaler_check
 
@@ -246,7 +246,7 @@ def run_upscaler(args, name, rom, mode, env_extra, options, moving):
         os.remove(os.path.join(out, f))
     log_path = os.path.join(out, "upscaler.txt")
     first, last = UPSCALER_FRAMES
-    env = dict(os.environ, LRHOST_DUMPDIR=out, LRHOST_DUMP_FROM=str(first), LRHOST_DUMP_TO=str(last),
+    env = dict(os.environ, LRHOST_DUMPDIR=out, LRHOST_DUMP_FROM="1", LRHOST_DUMP_TO=str(last),
                LRHOST_DUMP_EVERY="1", LRHOST_UPSCALER="640,480", LRHOST_UPSCALER_LOG=log_path,
                LRHOST_VERBOSE="1", **env_extra)
     p = subprocess.run([args.host, args.core, rom, str(last + 1)] + OPTIONS + list(options), env=env,
@@ -260,6 +260,14 @@ def run_upscaler(args, name, rom, mode, env_extra, options, moving):
         return None, "the core did not ask for the upscaler in retro_load_game"
     if "Temporal upscaler: drawing at 2x" not in log:
         return None, "the core did not say it draws for the upscaler"
+    # a picture that stays is handed over once: the last one there is
+    handed = [int(f[:4]) for f in os.listdir(out) if re.match(r"\d{4}\.raw$", f)]
+    if not handed:
+        return None, "nothing was handed over"
+    if max(handed) < last:
+        if moving:
+            return None, "%d frames were handed over of %d" % (max(handed), last)
+        first = last = max(handed)
     check = subprocess.run([sys.executable, upscaler_check.__file__, out, log_path, str(first), str(last)]
                            + (["--moving"] if moving else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     with open(os.path.join(out, "check.txt"), "wb") as f:

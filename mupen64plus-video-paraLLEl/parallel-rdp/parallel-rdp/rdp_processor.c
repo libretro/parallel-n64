@@ -230,6 +230,7 @@ void rdp_processor_init(rdp_processor_t *p, granite_device_t *device, void *rdra
 	memset(p, 0, sizeof(*p));
 	p->device = device;
 	p->rdram_offset = rdram_offset;
+	p->cpu_rdram = rdram_ptr ? (const uint8_t *)rdram_ptr + rdram_offset : NULL;
 	p->rdram_size = rdram_size;
 	p->flags = flags;
 	p->is_host_coherent = true;
@@ -450,6 +451,57 @@ static bool upscaler_writers(void *ctx, uint32_t image_addr, rdp_upscaler_writer
 	return writers->buffer && rdp_renderer_writer_plane(renderer, image_addr, &writers->offset, &writers->stride);
 }
 
+/* Of 32 bytes at a time: a change to one word always changes it */
+static uint64_t sum_bytes(const uint8_t *bytes, size_t size)
+{
+	const uint64_t odd = ((uint64_t)0x9e3779b9u << 32) | 0x7f4a7c15u;
+	uint64_t lane[4], in[4];
+	size_t at;
+	unsigned i;
+	for (i = 0; i < 4; i++)
+		lane[i] = i + 1;
+	for (at = 0; at + sizeof(in) <= size; at += sizeof(in))
+	{
+		memcpy(in, bytes + at, sizeof(in));
+		lane[0] = (lane[0] ^ in[0]) * odd;
+		lane[1] = (lane[1] ^ in[1]) * odd;
+		lane[2] = (lane[2] ^ in[2]) * odd;
+		lane[3] = (lane[3] ^ in[3]) * odd;
+	}
+	for (; at < size; at++)
+		lane[0] = (lane[0] ^ bytes[at]) * odd;
+	for (i = 1; i < 4; i++)
+		lane[0] = (lane[0] ^ (lane[i] >> 29) ^ lane[i]) * odd;
+	return lane[0];
+}
+
+/* Whether the picture to scan out is the last one, pixel for pixel. What the
+ * RDP drew is told by its commands, whether the GPU has run them or not. */
+static bool scanned_already(rdp_processor_t *p)
+{
+	rdp_scanned_picture_t now;
+	bool same;
+
+	memset(&now, 0, sizeof(now));
+	if (p->cpu_rdram && rdp_upscaler_is_active(p->upscaler)
+			&& rdp_vi_upscaler_framebuffer(&p->vi, &now.fb, &now.gamma))
+	{
+		const size_t start = now.fb.origin;
+		const size_t size = ((size_t)now.fb.stride * now.fb.height) << now.fb.size_log2;
+		if (start < p->rdram_size && size <= p->rdram_size - start)
+		{
+			now.drawn = rdp_upscaler_drawn(p->upscaler, &now.fb);
+			now.sum = sum_bytes(p->cpu_rdram + start, size);
+			now.valid = true;
+		}
+	}
+	same = now.valid && p->scanned.valid && p->scanout_options.upscaler.shown && !p->scanout_options.upscaler.reset
+		&& now.drawn == p->scanned.drawn && now.sum == p->scanned.sum && now.gamma == p->scanned.gamma
+		&& memcmp(&now.fb, &p->scanned.fb, sizeof(now.fb)) == 0;
+	p->scanned = now;
+	return same;
+}
+
 static void upscaler_scanout(rdp_processor_t *p)
 {
 	rdp_upscaler_targets_t targets;
@@ -503,6 +555,13 @@ void rdp_processor_run(rdp_processor_t *p, unsigned num_words, const uint32_t *w
 		 * thread. The options and VI registers were written by the caller
 		 * before it queued this command. */
 		rdp_renderer_flush_and_signal(&p->renderer);
+		p->scanout_again = false;
+		if (p->scanout_options.upscaler.enable && p->upscaler)
+			p->scanout_again = scanned_already(p);
+		else
+			p->scanned.valid = false;
+		if (p->scanout_again)
+			break;
 		if (words[3])
 			rdp_renderer_resolve_coherency_external(&p->renderer, words[1], words[2]);
 		if (p->scanout_options.upscaler.enable && p->upscaler)
@@ -695,6 +754,11 @@ granite_image_t *rdp_processor_scanout(rdp_processor_t *p, const rdp_vi_scanout_
 	image = p->scanout_result;
 	p->scanout_result = NULL;
 	return image;
+}
+
+bool rdp_processor_scanout_again(const rdp_processor_t *p)
+{
+	return p->scanout_again;
 }
 
 void rdp_processor_upscaler_frame(rdp_processor_t *p, rdp_upscaler_targets_t *frame)

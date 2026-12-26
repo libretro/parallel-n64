@@ -22,7 +22,11 @@ void parallel_set_upscaler_image_names(void (*callback)(struct retro_hw_upscaler
 /* The file the pipelines and the pipeline cache are kept in, for the
  * next parallel_init; NULL: the one a Vulkan frontend's device has. */
 void parallel_set_pipeline_file(const char *name);
+/* Whether the frame is a new one: false where it is, pixel for pixel, the one
+ * a temporal upscaler had last, which the frontend is to show again */
 bool parallel_frame_is_valid(void);
+/* The frame goes to the frontend, which has not hidden it */
+void parallel_frame_presented(void);
 unsigned parallel_frame_width(void);
 unsigned parallel_frame_height(void);
 void parallel_begin_frame(void);

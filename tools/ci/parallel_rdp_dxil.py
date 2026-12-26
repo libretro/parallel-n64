@@ -68,9 +68,11 @@ regress.DERIVED["cube16lines"] = ("cube16", (("3c08000035080002ac880000", "3c080
 def run(args, rom, frames, out, env_extra, options):
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(os.path.join(out, "frames"))
+    # (a picture that stays is handed to an upscaler once: each of them)
+    every = 1 if "LRHOST_UPSCALER" in env_extra else EVERY
     env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(out, "system"),
-               LRHOST_DUMPDIR=os.path.join(out, "frames"), LRHOST_DUMP_FROM=str(EVERY),
-               LRHOST_DUMP_TO=str(frames), LRHOST_DUMP_EVERY=str(EVERY), **VARIANT)
+               LRHOST_DUMPDIR=os.path.join(out, "frames"), LRHOST_DUMP_FROM=str(every),
+               LRHOST_DUMP_TO=str(frames), LRHOST_DUMP_EVERY=str(every), **VARIANT)
     env.update(env_extra)
     try:
         p = subprocess.run([args.host, args.core, rom, str(frames)] + regress.OPTIONS + options, env=env,
@@ -82,7 +84,7 @@ def run(args, rom, frames, out, env_extra, options):
     if p.returncode != 0:
         tail = p.stdout.decode("utf-8", "replace").strip().splitlines()[-1:]
         return None, "exit %d (%s)" % (p.returncode, tail[0] if tail else "")
-    for n in range(EVERY, frames + 1, EVERY):
+    for n in (1,) if every == 1 else range(EVERY, frames + 1, EVERY):
         if not os.path.exists(os.path.join(out, "frames", "%04d.raw" % n)):
             return None, "frame %d was not presented" % n
     # every file the host dumped: the frames, and for a frontend upscaler

@@ -98,6 +98,9 @@ typedef struct rdp_vi_scanout_options
 		bool enable;
 		unsigned jitter_phase;
 		bool reset;
+		/* The last picture scanned out was shown: one the same to the
+		 * pixel is not made again (rdp_processor_scanout_again) */
+		bool shown;
 	} upscaler;
 } rdp_vi_scanout_options_t;
 
@@ -201,6 +204,10 @@ void rdp_vi_queue_known_pipelines(rdp_vi_t *vi, unsigned upscaling, bool with_up
  * when the VI shows nothing. */
 granite_image_t *rdp_vi_scanout(rdp_vi_t *vi, VkImageLayout target_layout,
 		const rdp_vi_scanout_options_t *options, unsigned scaling_factor);
+
+/* The framebuffer that would scan out, false where the VI shows none; @gamma
+ * whether through its gamma. With what is in it that is all the picture is. */
+bool rdp_vi_upscaler_framebuffer(const rdp_vi_t *vi, rdp_upscaler_framebuffer_t *fb, bool *gamma);
 
 /* rdp_vi_scanout_options_t.upscaler's scanout, submitted on the RDP's
  * queue and waited for by the next graphics submission, ending in

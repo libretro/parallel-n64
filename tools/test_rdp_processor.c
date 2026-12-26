@@ -39,6 +39,9 @@ static unsigned failures;
 
 /* (32 slots of stream buffers, and the rest, for each processor made) */
 #define MAX_BUFFERS 4096
+#define MAX_IMAGES 256
+/* the upscaler's motion pass is drawn, of more than one triangle */
+#define VK_TEST_DRAWS_GEOMETRY
 #include "vk_test_device.h"
 
 #define RDRAM_SIZE (4u << 20)
@@ -138,6 +141,64 @@ static void ntsc_320x240(rdp_processor_t *p, uint32_t origin)
 	rdp_processor_set_vi_register(p, RDP_VI_REGISTER_V_START, pair(VI_V_OFFSET_NTSC, VI_V_OFFSET_NTSC + 480));
 	rdp_processor_set_vi_register(p, RDP_VI_REGISTER_X_SCALE, pair(0, 512));
 	rdp_processor_set_vi_register(p, RDP_VI_REGISTER_Y_SCALE, pair(0, 1024));
+}
+
+/* Whether the next scanout finds the picture to be the last one */
+static bool scans_again(rdp_processor_t *p, const rdp_vi_scanout_options_t *options)
+{
+	granite_image_t *image = rdp_processor_scanout(p, options, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	const bool again = rdp_processor_scanout_again(p);
+	CHECK(again == !image, "an image, or the last one again");
+	if (image)
+		granite_image_unref(image);
+	return again;
+}
+
+/* A picture for an upscaler is made once, and again when any of what it is
+ * made of has changed: the RDP's drawing, the CPU's, the VI */
+static void test_scanout_again(rdp_processor_t *p, uint8_t *rdram)
+{
+	rdp_vi_scanout_options_t options;
+	uint8_t *last = rdram + 0x100000 + 320 * 240 * 2 - 1;
+	unsigned k;
+	rdp_vi_scanout_options_init(&options);
+	options.upscaler.enable = true;
+	options.upscaler.jitter_phase = 8;
+	ntsc_320x240(p, 0x100000);
+	CHECK(!scans_again(p, &options) && !scans_again(p, &options), "made again while the last was not shown");
+	options.upscaler.shown = true;
+	CHECK(scans_again(p, &options) && scans_again(p, &options), "and once it was, not");
+	*last ^= 1;
+	CHECK(!scans_again(p, &options) && scans_again(p, &options), "the CPU wrote its last byte");
+	rdram[0x100000 + 320 * 240 * 2] ^= 1;
+	CHECK(scans_again(p, &options), "or one past it, which is not in it");
+	for (k = 0; k < 2; k++)
+	{
+		/* a rectangle on it, then one beside it, by the GPU to come */
+		run2(p, 0x3f000000u | (2u << 19) | 319, k ? 0x200000u : 0x100000u);
+		run2(p, 0x2d000000u, (320u << 2 << 12) | (240u << 2));
+		run2(p, 0x2f000000u | (3u << 20), 0);
+		run2(p, 0x36000000u | (100u << 2 << 12) | (100u << 2), 0);
+		CHECK(scans_again(p, &options) == (k != 0), k ? "the RDP drew elsewhere" : "the RDP drew on it");
+	}
+	/* on its memory, by another name */
+	run2(p, 0x3f000000u | (1u << 19) | 319, 0x100000u);
+	run2(p, 0x36000000u | (100u << 2 << 12) | (100u << 2), 0);
+	CHECK(!scans_again(p, &options) && scans_again(p, &options), "the RDP drew on it as bytes");
+	ntsc_320x240(p, 0x100000 + 640);
+	CHECK(!scans_again(p, &options) && scans_again(p, &options), "the VI shows it from a line down");
+	rdp_processor_set_vi_register(p, RDP_VI_REGISTER_CONTROL, VI_CONTROL_TYPE_RGBA5551_BIT
+			| VI_CONTROL_AA_MODE_RESAMP_REPLICATE_BIT | VI_CONTROL_GAMMA_ENABLE_BIT);
+	CHECK(!scans_again(p, &options) && scans_again(p, &options), "the VI's gamma went on");
+	options.upscaler.reset = true;
+	CHECK(!scans_again(p, &options), "a reset");
+	options.upscaler.reset = false;
+	(void)scans_again(p, &options);
+	CHECK(scans_again(p, &options), "and after it, what was drawn before forgotten");
+	options.upscaler.enable = false;
+	CHECK(!scans_again(p, &options), "without the upscaler every frame is");
+	options.upscaler.enable = true;
+	CHECK(!scans_again(p, &options), "and the first with it");
 }
 
 static void test_processor(void *rdram_ptr, size_t offset)
@@ -271,6 +332,8 @@ static void test_processor(void *rdram_ptr, size_t offset)
 	rdp_processor_upscaler_frame(&p, &frame);
 	CHECK(!frame.motion_vectors && !frame.depth && !p.upscaler_frame.motion_vectors,
 			"a scanout without the upscaler drops them");
+	if (rdram_ptr)
+		test_scanout_again(&p, host_rdram + offset);
 
 	rdp_processor_begin_frame_context(&p);
 	rdp_processor_free(&p);

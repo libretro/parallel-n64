@@ -103,25 +103,27 @@ def own_list(alpha, slides=False, score=False):
     return struct.pack(">%dI" % len(c), *c), [hle.OWN + 4 * (e + k) for e in moves for k in (0, 2, 4)], 4 * backdrop
 
 
-def cartridge(path, alone=False, alpha=0xFF, slides=False, score=False):
+def cartridge(path, alone=False, alpha=0xFF, slides=False, score=False, every=None):
     own, edges, backdrop = own_list(alpha, slides, score)
     if alone:
         # (the backdrop's command and the rectangle's become ones that do nothing)
         own = own[:backdrop] + bytes(32) + own[backdrop + 32:-16] + bytes(8) + own[-8:]
     # (the frame's display list draws nothing: the frame is the list above)
     hle.cartridge(path, False, "RDP UPSCALER WRITERS", areas={hle.DL: struct.pack(">2I", 0xB8000000, 0)}, own=own,
-                  step=[(e, STEP << 16) for e in edges])
+                  step=[(e, STEP << 16) for e in edges], every=every)
 
 
-def run(core, host, alone, alpha, slides=False, score=False):
+def run(core, host, alone, alpha, slides=False, score=False, every=None):
+    """@every: the game draws a frame in so many, and each picture is to be
+    handed over once, with the inputs for what the one before was"""
     with tempfile.TemporaryDirectory() as tmp:
         rom, dump, log = os.path.join(tmp, "writers.z64"), os.path.join(tmp, "dump"), os.path.join(tmp, "upscaler.log")
         os.mkdir(dump)
-        cartridge(rom, alone, alpha, slides, score)
+        cartridge(rom, alone, alpha, slides, score, every)
         env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
                    LRHOST_DUMP_FROM=str(moving.FIRST - 1), LRHOST_DUMP_TO=str(moving.LAST), LRHOST_DUMP_EVERY="1",
                    LRHOST_UPSCALER="640,480", LRHOST_UPSCALER_LOG=log)
-        p = subprocess.run([os.path.abspath(host), os.path.abspath(core), rom, str(moving.FRAMES)] + hle.OPTIONS
+        p = subprocess.run([os.path.abspath(host), os.path.abspath(core), rom, str(moving.FRAMES * (every or 1))] + hle.OPTIONS
                            + ["parallel-n64-gfxplugin=parallel"], env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=300)
         if p.returncode != 0:
@@ -135,7 +137,10 @@ def run(core, host, alone, alpha, slides=False, score=False):
             print("what a triangle uncovers has no history: %s" % ("FAIL (%s)" % bared if bared else "ok"))
             taken = moving.beside(dump)
             print("what goes with something nearer has no history: %s" % ("FAIL (%s)" % taken if taken else "ok"))
-            return 1 if error or bared or taken else 0
+            twice = moving.shown_once(dump) if every else None
+            if every:
+                print("a picture that stays is handed over once: %s" % ("FAIL (%s)" % twice if twice else "ok"))
+            return 1 if error or bared or taken or twice else 0
         check = subprocess.run([sys.executable, upscaler_check.__file__, dump, log, str(moving.FIRST),
                                 str(moving.LAST), "--moving"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         text = check.stdout.decode("utf-8", "replace").strip()
@@ -185,7 +190,7 @@ def main():
     a = ap.parse_args()
     if a.alone:
         return run(a.core, a.host, True, ALPHAS[0])
-    return max([run(a.core, a.host, False, ALPHAS[0], score=True)] + [run(a.core, a.host, False, alpha, slides) for alpha in ALPHAS for slides in (False, True)])
+    return max([run(a.core, a.host, False, ALPHAS[0], score=True, every=every) for every in (None, 4)] + [run(a.core, a.host, False, alpha, slides) for alpha in ALPHAS for slides in (False, True)])
 
 
 if __name__ == "__main__":

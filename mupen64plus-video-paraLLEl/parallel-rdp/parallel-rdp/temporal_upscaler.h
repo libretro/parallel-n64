@@ -322,6 +322,10 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
       rdp_upscaler_outlines_fn outlines_of, void *ctx,
       rdp_upscaler_geometry_t *out);
+/* What was drawn of @fb so far, as a number that never comes back once
+ * more is: the frame it was last drawn in, and what was drawn over it by
+ * another name. To be asked for each frame shown, before its resolve. */
+uint64_t rdp_upscaler_drawn(rdp_upscaler_t *u, const rdp_upscaler_framebuffer_t *fb);
 void rdp_upscaler_resolve(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
       rdp_upscaler_geometry_t *out);

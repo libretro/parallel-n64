@@ -79,9 +79,11 @@ CACHE_FILE = os.path.join("parallel-n64", "parallel_rdp_d3d12.cache")
 
 def run(a, host, rom, frames, out, env_extra, options, system=None):
     os.makedirs(os.path.join(out, "frames"))
+    # (a picture that stays is handed to an upscaler once: each of them)
+    every = 1 if "LRHOST_UPSCALER" in env_extra else EVERY
     env = dict(os.environ, LRHOST_SYSTEM_DIR=system or os.path.join(out, "system"),
                LRHOST_DUMPDIR=os.path.join(out, "frames"),
-               LRHOST_DUMP_FROM=str(EVERY), LRHOST_DUMP_TO=str(frames), LRHOST_DUMP_EVERY=str(EVERY),
+               LRHOST_DUMP_FROM=str(every), LRHOST_DUMP_TO=str(frames), LRHOST_DUMP_EVERY=str(every),
                PARALLEL_RDP_TEST_WAIT_PIPELINES="1")
     env.update(env_extra)
     # (vkd3d-proton's errors, for the one looked for below)
@@ -113,7 +115,7 @@ def run(a, host, rom, frames, out, env_extra, options, system=None):
         if name.endswith(".raw"):
             with open(os.path.join(out, "frames", name), "rb") as f:
                 found[name] = f.read()
-    if len(found) < frames // EVERY:
+    if len(found) < (1 if every == 1 else frames // EVERY):
         return None, "%d frames presented of %d" % (len(found), frames // EVERY)
     counts = COUNTS.search(log)
     if counts:

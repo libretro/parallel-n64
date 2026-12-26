@@ -1233,6 +1233,35 @@ static granite_image_t *upscale_deinterlace(rdp_vi_t *vi, granite_command_buffer
 }
 
 /* ---- scanout ---- */
+bool rdp_vi_upscaler_framebuffer(const rdp_vi_t *vi, rdp_upscaler_framebuffer_t *fb, bool *gamma)
+{
+	rdp_vi_decoded_t regs;
+	int width, shown_x0, shown_x1;
+
+	rdp_vi_decode_registers(vi->registers, &regs, NULL);
+	memset(fb, 0, sizeof(*fb));
+	width = regs.max_x < regs.vi_width ? regs.max_x : regs.vi_width;
+	*gamma = (regs.status & VI_CONTROL_GAMMA_ENABLE_BIT) != 0;
+	if (regs.vi_offset == 0 || (regs.status & VI_CONTROL_TYPE_RGBA5551_BIT) == 0 || regs.h_res <= 0
+			|| regs.h_start >= VI_SCANOUT_WIDTH || regs.v_res <= 0 || width <= 0 || regs.max_y <= 0)
+		return false;
+	fb->size_log2 = (regs.status & VI_CONTROL_TYPE_MASK) == VI_CONTROL_TYPE_RGBA8888_BIT ? 2 : 1;
+	fb->origin = (uint32_t)regs.vi_offset & ~((1u << fb->size_log2) - 1u);
+	fb->stride = (uint32_t)regs.vi_width;
+	fb->width = (unsigned)width;
+	fb->height = (unsigned)regs.max_y;
+	/* black beside what the scanout shows (the guard band it blanks at
+	 * the sides), as the screen has it */
+	shown_x0 = regs.min_x > 0 ? regs.min_x : 0;
+	shown_x1 = regs.max_x_clamp < width ? regs.max_x_clamp : width;
+	if (shown_x1 > shown_x0)
+	{
+		fb->shown_x0 = (unsigned)shown_x0;
+		fb->shown_x1 = (unsigned)shown_x1;
+	}
+	return true;
+}
+
 granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 		rdp_upscaler_framebuffer_t *fb, bool *repeat)
 {
@@ -1339,15 +1368,9 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 
 	submit_async(vi, async_cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
-	fb->origin = (uint32_t)regs.vi_offset & ~((1u << size_log2) - 1u);
-	fb->stride = (uint32_t)regs.vi_width;
-	fb->size_log2 = size_log2;
-	fb->width = (unsigned)width;
-	fb->height = (unsigned)height;
-	if (push.shown_x1 > push.shown_x0)
 	{
-		fb->shown_x0 = (unsigned)push.shown_x0 / scaling_factor;
-		fb->shown_x1 = (unsigned)push.shown_x1 / scaling_factor;
+		bool gamma;
+		rdp_vi_upscaler_framebuffer(vi, fb, &gamma);
 	}
 	unref_image(&vi->prev_upscaler_image);
 	granite_image_ref(image);

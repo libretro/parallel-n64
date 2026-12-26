@@ -77,6 +77,18 @@ enum rdp_processor_op
  * keeps each upscaled pixel's writer, for the motion vector pass */
 #define RDP_PROCESSOR_UPSCALER_WRITERS (1u << 7)
 
+/* All that a picture for a temporal upscaler is made of: the framebuffer the
+ * VI shows and whether through its gamma, what was drawn of it, and the sum
+ * of its bytes in RDRAM, which the CPU writes too */
+typedef struct rdp_scanned_picture
+{
+	rdp_upscaler_framebuffer_t fb;
+	uint64_t drawn;
+	uint64_t sum;
+	bool gamma;
+	bool valid;
+} rdp_scanned_picture_t;
+
 typedef struct rdp_processor
 {
 	granite_device_t *device;
@@ -89,6 +101,8 @@ typedef struct rdp_processor
 	/* the host's RDRAM, when the GPU's is not it */
 	uint8_t *host_rdram;
 	bool is_host_coherent;
+	/* RDRAM as the CPU has it, or NULL */
+	const uint8_t *cpu_rdram;
 	bool is_supported;
 	bool super_sampled_readback;
 	/* hidden RDRAM is 16 bits per entry */
@@ -111,6 +125,9 @@ typedef struct rdp_processor
 	rdp_vi_scanout_options_t scanout_options;
 	VkImageLayout scanout_layout;
 	granite_image_t *scanout_result;
+	bool scanout_again;
+	/* what the last picture for an upscaler was made of */
+	rdp_scanned_picture_t scanned;
 	/* that scanout's motion vectors, depth and jitter, with the
 	 * processor's references */
 	rdp_upscaler_targets_t upscaler_frame;
@@ -168,6 +185,9 @@ void rdp_processor_set_vi_register(rdp_processor_t *p, enum rdp_vi_register reg,
 /* The VI's image (a reference for the caller, or NULL), in @layout */
 granite_image_t *rdp_processor_scanout(rdp_processor_t *p, const rdp_vi_scanout_options_t *options,
 		VkImageLayout layout);
+/* Whether that made no image because it is the last one, pixel for pixel, and
+ * the options said it was shown */
+bool rdp_processor_scanout_again(const rdp_processor_t *p);
 /* After a scanout with the upscaler: its targets, with references for
  * the caller */
 void rdp_processor_upscaler_frame(rdp_processor_t *p, rdp_upscaler_targets_t *frame);

@@ -294,6 +294,10 @@ struct rdp_upscaler
    uint32_t color_addr;
    uint32_t color_stride;
    int color_size_log2;
+   /* the bytes the VI shows, and how often they were drawn on as an image
+    * that no record is kept of */
+   uint32_t shown_start, shown_end;
+   uint32_t drawn_aside;
    /* left, top, right and bottom, in native pixels of the image */
    float scissor[4];
    /* the frame shown before's scene, from its own first pixel */
@@ -673,6 +677,16 @@ static bool upscaler_origin_in(const upscaler_origin_t *o, uint32_t addr,
       && o->addr - addr < ((stride << size_log2) * UPSCALER_ORIGIN_LINES);
 }
 
+/* Drawn where no record is kept, down to where the scissor ends */
+static void upscaler_draw_aside(rdp_upscaler_t *u)
+{
+   const unsigned size  = u->color_size_log2 > 0 ? (unsigned)u->color_size_log2 : 0;
+   const uint32_t lines = u->scissor[3] > 0.0f && u->scissor[3] < 1024.0f ? (uint32_t)u->scissor[3] + 1 : 1024;
+   if (     u->color_addr < u->shown_end
+         && u->color_addr + ((u->color_stride * lines) << size) > u->shown_start)
+      u->drawn_aside++;
+}
+
 /* The record of the frame being drawn into the color image, when the
  * VI shows that framebuffer; a frame starts with its first triangle
  * after the framebuffer was last shown */
@@ -683,8 +697,13 @@ static upscaler_record_t *upscaler_record_for_draw(rdp_upscaler_t *u)
    upscaler_record_t *rec = NULL;
    unsigned size_log2;
 
-   if (!u || !u->active || u->color_size_log2 < 1)
+   if (!u || !u->active)
       return NULL;
+   if (u->color_size_log2 < 1)
+   {
+      upscaler_draw_aside(u);
+      return NULL;
+   }
    if (u->drawing)
       return u->drawing;
 
@@ -693,7 +712,10 @@ static upscaler_record_t *upscaler_record_for_draw(rdp_upscaler_t *u)
       shown = upscaler_origin_in(&u->origins[i], u->color_addr,
             u->color_stride, size_log2);
    if (!shown)
+   {
+      upscaler_draw_aside(u);
       return NULL;
+   }
 
    for (i = 0; i < UPSCALER_RECORDS && !rec; i++)
    {
@@ -3185,6 +3207,34 @@ static void upscaler_view_of(const upscaler_record_t *rec, const rdp_upscaler_fr
       view[3] = rec->view[3] - y;
 }
 
+/* The record of what was last drawn of @fb, or NULL */
+static upscaler_record_t *upscaler_record_shown(rdp_upscaler_t *u, const rdp_upscaler_framebuffer_t *fb)
+{
+   unsigned i;
+   upscaler_record_t *rec = NULL;
+   upscaler_origin_t o;
+   o.addr      = fb->origin;
+   o.stride    = fb->stride;
+   o.size_log2 = fb->size_log2;
+   for (i = 0; i < UPSCALER_RECORDS; i++)
+   {
+      upscaler_record_t *r = &u->records[i];
+      if (     r->used
+            && upscaler_origin_in(&o, r->addr, r->stride, r->size_log2)
+            && (!rec || r->serial > rec->serial))
+         rec = r;
+   }
+   return rec;
+}
+
+uint64_t rdp_upscaler_drawn(rdp_upscaler_t *u, const rdp_upscaler_framebuffer_t *fb)
+{
+   const upscaler_record_t *rec = upscaler_record_shown(u, fb);
+   u->shown_start = fb->origin;
+   u->shown_end   = fb->origin + ((fb->stride * fb->height) << fb->size_log2);
+   return ((rec ? rec->serial : 0) << 32) | u->drawn_aside;
+}
+
 void rdp_upscaler_resolve(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
       rdp_upscaler_geometry_t *out)
@@ -3198,8 +3248,7 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       rdp_upscaler_geometry_t *out)
 {
    unsigned i;
-   upscaler_record_t *rec = NULL;
-   upscaler_origin_t o;
+   upscaler_record_t *rec;
 
    memset(out, 0, sizeof(*out));
    out->view[0]  = out->view[1] = -UPSCALER_VIEW_OPEN;
@@ -3209,18 +3258,7 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
    out->shown_x1 = fb->shown_x1 * scale;
    upscaler_remember_origin(u, fb);
 
-   o.addr      = fb->origin;
-   o.stride    = fb->stride;
-   o.size_log2 = fb->size_log2;
-   for (i = 0; i < UPSCALER_RECORDS; i++)
-   {
-      upscaler_record_t *r = &u->records[i];
-      if (     r->used
-            && upscaler_origin_in(&o, r->addr, r->stride, r->size_log2)
-            && (!rec || r->serial > rec->serial))
-         rec = r;
-   }
-
+   rec = upscaler_record_shown(u, fb);
    if (rec)
    {
       /* shown again, unchanged: it stands still */
