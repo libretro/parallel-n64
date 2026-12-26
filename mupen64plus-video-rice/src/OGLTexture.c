@@ -32,7 +32,7 @@ static void ogl_upload(CTexture *tex)
 {
     COGLTexture *t = (COGLTexture *)tex;
 
-    RGL_BindTexture(GL_TEXTURE_2D, t->m_dwTextureName);
+    RiceGLTex_BindToLoad(t->m_dwTextureName);
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     /* (the libretro build never mipmaps: RiceConfig.c) */
     if (RiceConfig_Mipmapping() && !RICE_ON_VK)
@@ -118,7 +118,7 @@ CTexture *COGLTexture_New(uint32_t dwWidth, uint32_t dwHeight, TextureUsage usag
             break;
     }
 
-    RGL_BindTexture(GL_TEXTURE_2D, t->m_dwTextureName);
+    RiceGLTex_BindToLoad(t->m_dwTextureName);
     if (RICE_ON_VK)
         return tex;
     /* storage only: the pixels come with the first update */

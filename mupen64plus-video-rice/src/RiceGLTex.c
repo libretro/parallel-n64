@@ -117,6 +117,19 @@ void RiceGLTex_Bind(GLuint texture, int unitno)
     tex_bind(texture, unitno);
 }
 
+/* A texture made or filled: bound on the first unit, and known to be. A name
+ * used again is not what another unit had by it. */
+void RiceGLTex_BindToLoad(GLuint texture)
+{
+    int i;
+    RGL_ActiveTexture(GL_TEXTURE0);
+    RGL_BindTexture(GL_TEXTURE_2D, texture);
+    rice_gl_tex.curBoundTex[0] = texture;
+    for (i = 1; i < 8; i++)
+        if (rice_gl_tex.curBoundTex[i] == texture)
+            rice_gl_tex.curBoundTex[i] = ~(GLuint)0;
+}
+
 void RiceGLTex_Unbind(int unitno)
 {
     if (rice_gl_tex.enableMultiTexture)

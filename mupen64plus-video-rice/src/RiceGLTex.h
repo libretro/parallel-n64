@@ -59,6 +59,7 @@ void RiceGLTex_DisableMultiTexture(void);
 
 void RiceGLTex_Bind(GLuint texture, int unitno);
 /* nothing bound on @unitno (multitexture only) */
+void RiceGLTex_BindToLoad(GLuint texture);
 void RiceGLTex_Unbind(int unitno);
 void RiceGLTex_EnableUnit(int unitno, bool flag);
 

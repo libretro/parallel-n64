@@ -311,7 +311,7 @@ void RiceCombiner_InitSimpleTextureDraw(uint32_t tile)
     if (g_textures[tile].m_pCTexture)
     {
         RiceGLTex_EnableUnit(0, true);
-        RGL_BindTexture(GL_TEXTURE_2D, ((COGLTexture*)(g_textures[tile].m_pCTexture))->m_dwTextureName);
+        RiceGLTex_BindToLoad(((COGLTexture*)(g_textures[tile].m_pCTexture))->m_dwTextureName);
     }
     RiceCombiner_SetTexelRepeat();
 
@@ -319,6 +319,8 @@ void RiceCombiner_InitSimpleTextureDraw(uint32_t tile)
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    if (g_textures[tile].m_pCTexture)
+        RiceGLTex_Forget(((COGLTexture*)(g_textures[tile].m_pCTexture))->m_dwTextureName);
 
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
     rice_combiner.alphaTest = false;

@@ -688,19 +688,28 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
 
 void PrepareTextures()
 {
+    /* the texels loaded since a texture was last changed: another combiner
+     * may read the one that was not */
+    static bool loaded[2];
+    const bool wanted[2] = { rice_combiner.tex0Enabled || gRDP.otherMode.cycle_type  == G_CYC_COPY,
+        gRSP.curTile<7 && rice_combiner.tex1Enabled };
+
     if( gRDP.textureIsChanged || !currentRomOptions.bFastTexCRC )
+        loaded[0] = loaded[1] = false;
+
+    if( (wanted[0] && !loaded[0]) || (wanted[1] && !loaded[1]) )
     {
         int i;
         int tilenos[2];
         status.UseLargerTile[0]=false;
         status.UseLargerTile[1]=false;
 
-        if( rice_combiner.tex0Enabled || gRDP.otherMode.cycle_type  == G_CYC_COPY )
+        if( wanted[0] )
             tilenos[0] = gRSP.curTile;
         else
             tilenos[0] = -1;
 
-        if( gRSP.curTile<7 && rice_combiner.tex1Enabled )
+        if( wanted[1] )
             tilenos[1] = gRSP.curTile+1;
         else
             tilenos[1] = -1;
@@ -724,10 +733,10 @@ void PrepareTextures()
                 RiceRender_SetCurrentTexture( tilenos[i], pEntry->pTexture, 4, 4, pEntry);
                 _VIDEO_DisplayTemporaryMessage("Fail to load texture, use black to replace");
             }
+            loaded[i] = true;
         }
-
-        gRDP.textureIsChanged = false;
     }
+    gRDP.textureIsChanged = false;
 }
 
 void DLParser_LoadTLut(Gfx *gfx)

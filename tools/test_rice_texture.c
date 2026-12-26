@@ -173,6 +173,7 @@ static void base(void)
 static GLuint forgotten;
 static int forgets;
 void RiceGLTex_Forget(GLuint texture) { forgotten = texture; forgets++; }
+void RiceGLTex_BindToLoad(GLuint texture) { glBindTexture(GL_TEXTURE_2D, texture); }
 
 static void gl(void)
 {
