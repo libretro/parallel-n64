@@ -114,6 +114,10 @@ jobs:
     name: A Mac's GPU
     needs: standin
     runs-on: macos-latest
+    # (a run that still waits for a Mac makes way for a newer one)
+    concurrency:
+      group: ${{ github.workflow }}-mac-${{ github.head_ref || github.ref }}
+      cancel-in-progress: false
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -160,6 +164,9 @@ jobs:
   apple:
     name: ${{ matrix.platform }}
     runs-on: macos-latest
+    concurrency:
+      group: ${{ github.workflow }}-apple-${{ matrix.platform }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: false
     timeout-minutes: 40
     strategy:
       fail-fast: false
