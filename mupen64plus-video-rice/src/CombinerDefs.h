@@ -48,6 +48,10 @@ enum
     MUX_PRIMLODFRAC    = 15,
     MUX_K5             = 16,
     MUX_UNK,            //Use this if you want to factor to be set to 0
+    MUX_K4             = 18,
+    MUX_CENTER         = 19,    /* the key's */
+    MUX_SCALE          = 20,
+    MUX_INPUTS         = 21,
 
     // Don't change value of these three flags, then need to be within 1 uint8_t
     MUX_NEG            = 0x20, //Support by NVidia register combiner

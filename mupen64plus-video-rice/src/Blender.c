@@ -48,6 +48,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define BLEND_XLU               0x0040
 #define BLEND_MEM_ALPHA_IN      0x4044  /* Mem * AIn + Mem * AMem */
 
+/* P * A + M * B of the last cycle: is the image, what is there, P or M? */
+static bool reads_image(void)
+{
+   const uint32_t modes = gRDP.otherMode.cycle_type == G_CYC_2CYCLE ? gRDP.otherMode.blender : gRDP.otherMode.blender >> 2;
+   return ((modes >> 12) & 3) == 1 || ((modes >> 4) & 3) == 1;
+}
+
 /* ======================================================================== */
 void Blender_InitBlenderMode(CBlender *b)                    /* Set Alpha Blender mode */
 {
@@ -262,7 +269,7 @@ void Blender_InitBlenderMode(CBlender *b)                    /* Set Alpha Blende
                b->ops->Enable(b);
                break;
             default:
-               if( blendmode_2 == (BLEND_PASS>>2) )
+               if( blendmode_2 == (BLEND_PASS>>2) || !reads_image() )
                {
                   b->ops->BlendFunc(b, BLEND_ONE, BLEND_ZERO);
                }
@@ -349,6 +356,12 @@ void Blender_InitBlenderMode(CBlender *b)                    /* Set Alpha Blende
                b->ops->Enable(b);
                break;
             default:
+               if( !reads_image() )
+               {
+                  b->ops->BlendFunc(b, BLEND_ONE, BLEND_ZERO);
+                  b->ops->Enable(b);
+                  break;
+               }
                b->ops->BlendFunc(b, BLEND_SRCALPHA, BLEND_INVSRCALPHA);
                b->ops->Enable(b);
                RiceRender_SetAlphaTestEnable(1);

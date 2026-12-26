@@ -36,6 +36,7 @@ RICE_HIDDEN rice_gl_calls rice_gl = {
 
 #include "vk_device.h"
 #include "vk_renderer.h"
+#include "CombinerDefs.h"
 #include "RiceVkShaders.h"
 #include "../../mupen64plus-video-glide64/src/Glitch64/glitch64_vk_cache.h"
 
@@ -50,7 +51,7 @@ const char *retro_get_system_directory(void);
  * Written only where they changed: a session that met nothing new writes
  * nothing. Version 1 had no records. */
 #define VK_CACHE_NAME    "rice-vulkan.cache"
-#define VK_CACHE_VERSION 2u
+#define VK_CACHE_VERSION 3u
 #define VK_GAME_PREFIX   "rice-vulkan_"
 /* a record: the key, the blend functions, the games */
 #define VK_RECORD_WORDS  (RICE_VK_KEY + 2)
@@ -69,7 +70,7 @@ static const rice_gl_calls gl_calls = {
 #include "Video.h"
 
 /* RiceCombiner_Ops writes what RiceVkShaders.h reads */
-typedef char rice_vk_inputs_check[RICE_VK_INPUTS == 18 && RICE_VK_USED0 == 1 && RICE_VK_SAT0 == 16 ? 1 : -1];
+typedef char rice_vk_inputs_check[RICE_VK_INPUTS == MUX_INPUTS && RICE_VK_USED0 == 1 && RICE_VK_SAT0 == 16 ? 1 : -1];
 
 /* the renderer's handles: a texture's GL state is kept by its handle */
 #define VK_HANDLES 8192
@@ -469,6 +470,8 @@ static void take_values(void)
         = gRDP.LODFrac / 255.0f;
     vk.values.prim_frac[0] = vk.values.prim_frac[1] = vk.values.prim_frac[2] = vk.values.prim_frac[3]
         = gRDP.primLODFrac / 255.0f;
+    memcpy(vk.values.key_center, gRDP.fvKeyCenter, sizeof(vk.values.key_center));
+    memcpy(vk.values.key_scale, gRDP.fvKeyScale, sizeof(vk.values.key_scale));
     vk.values.fog[0] = gRSPfFogMin;
     vk.values.fog[1] = gRSPfFogMax;
 }

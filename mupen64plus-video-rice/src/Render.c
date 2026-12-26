@@ -208,8 +208,15 @@ void RiceRender_SetMux(uint32_t dwMux0, uint32_t dwMux1)
     if (rice_render.mux != tempmux)
     {
         rice_render.mux = tempmux;
-        RiceCombiner_Update(dwMux0, dwMux1);
+        RiceRender_UpdateMux();
     }
+}
+
+/* the combiner of the mux and the number of cycles there are now */
+void RiceRender_UpdateMux(void)
+{
+    const uint32_t two = gRDP.otherMode.cycle_type == G_CYC_2CYCLE ? MUX_TWO_CYCLES : 0;
+    RiceCombiner_Update((uint32_t)(rice_render.mux >> 32) | two, (uint32_t)rice_render.mux);
 }
 
 /* a rectangle's depth in an RDP list, -1 to 1 as a triangle's: none of its own is the nearest */

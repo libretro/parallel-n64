@@ -58,6 +58,8 @@ typedef struct
 
     float   fPrimitiveDepth;
     float   fvFogColor[4];
+    float   fvKeyCenter[4];         /* the key's center, and K4 */
+    float   fvKeyScale[4];          /* its scale, and K5 */
     float   fvPrimitiveColor[4];
     float   fvEnvColor[4];
 

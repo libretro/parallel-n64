@@ -1196,21 +1196,13 @@ void ConvertYUV(CTexture *pTexture, const TxtrInfo *tinfo)
     CTexture_SetOthersVariables(pTexture);
 }
 
+/* as the RDP's texture unit has it, by the usual K0 to K3; K4 and K5 are the
+ * combiner's */
 uint32_t ConvertYUV16ToR8G8B8(int Y, int U, int V)
 {
-    int R;
-    int G;
-    int B;
-    /*
-    int R = (int)(g_convc0 *(Y-16) + g_convc1 * V);
-    int G = (int)(g_convc0 *(Y-16) + g_convc2 * U - g_convc3 * V);
-    int B = (int)(g_convc0 *(Y-16) + g_convc4 * U);
-    */
-
-    Y += 80;
-    R = (int)(Y + (1.370705f * (V-128)));
-    G = (int)(Y - (0.698001f * (V-128)) - (0.337633f * (U-128)));
-    B = (int)(Y + (1.732446f * (U-128)));
+    int R = (int)(Y + (1.370705f * (V-128)));
+    int G = (int)(Y - (0.698001f * (V-128)) - (0.337633f * (U-128)));
+    int B = (int)(Y + (1.732446f * (U-128)));
 
     R = R < 0 ? 0 : (R>255 ? 255 : R);
     G = G < 0 ? 0 : (G>255 ? 255 : G);

@@ -23,7 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "CombinerDefs.h"
 
 /* the uniform block's members, in rice_vk_values' order */
-enum { U_PRIM = 0, U_ENV, U_ENV_FRAC, U_PRIM_FRAC, U_FOG_COLOR, U_FOG, U_FILL, U_COUNT };
+enum { U_PRIM = 0, U_ENV, U_ENV_FRAC, U_PRIM_FRAC, U_FOG_COLOR, U_FOG, U_FILL, U_KEY_CENTER, U_KEY_SCALE, U_COUNT };
 /* the push block's, as vk_shaders.h has it */
 enum { PC_OPS = 0, PC_FLAGS, PC_COUNT };
 
@@ -206,7 +206,14 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
                 v[12] = shade; v[13] = env;
                 v[14] = spv_spread(m, spv_x(m, value(m, ubo, U_ENV_FRAC), 3), 4);
                 v[15] = spv_spread(m, spv_x(m, value(m, ubo, U_PRIM_FRAC), 3), 4);
-                v[16] = one; v[17] = one;
+                {
+                    spv_v center = value(m, ubo, U_KEY_CENTER), scale = value(m, ubo, U_KEY_SCALE);
+                    v[MUX_K5] = spv_spread(m, spv_x(m, scale, 3), 4);
+                    v[MUX_UNK] = zero;
+                    v[MUX_K4] = spv_spread(m, spv_x(m, center, 3), 4);
+                    v[MUX_CENTER] = spv_vec3_1(m, spv_xyz(m, center), spv_f(m, 0.0f));
+                    v[MUX_SCALE] = spv_vec3_1(m, spv_xyz(m, scale), spv_f(m, 0.0f));
+                }
                 if (!key)
                     in = spv_local_array(m, T_F4, 2 * RICE_VK_INPUTS);
                 for (i = 0; !key && i < RICE_VK_INPUTS; i++)

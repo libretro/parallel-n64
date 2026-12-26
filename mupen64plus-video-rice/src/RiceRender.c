@@ -194,12 +194,12 @@ static float *RiceRender_BlendColorMux(int kind, uint32_t *mux0, uint32_t *mux1)
     if (kind == BLENDCOLOR_ALONE || kind == BLENDCOLOR_OVER)
     {
         /* the color of both cycles (0 - 0) * 0 + PRIMITIVE, the alphas as they are */
-        *mux0 = (w0 & 0x00007e00) | 15 << 20 | 31 << 15 | 15 << 5 | 31;
+        *mux0 = (w0 & (0x00007e00 | MUX_TWO_CYCLES)) | 15 << 20 | 31 << 15 | 15 << 5 | 31;
         *mux1 = (w1 & 0x00fc7e3f) | 0xff000000 | (PRIMITIVE << 15 | PRIMITIVE << 6);
         return gRDP.fvPrimitiveColor;
     }
 
-    if (gRDP.otherMode.cycle_type == G_CYC_2CYCLE
+    if ((w0 & MUX_TWO_CYCLES)
           && (ca == COMBINED || cb == COMBINED || cc == COMBINED || cc == COMBINED_ALPHA || cd == COMBINED
              || aa == COMBINED || ab == COMBINED || ad == COMBINED))
     {
@@ -208,6 +208,19 @@ static float *RiceRender_BlendColorMux(int kind, uint32_t *mux0, uint32_t *mux1)
             return NULL;
         ca = w0 >> 20 & 15; cb = w1 >> 28 & 15; cc = w0 >> 15 & 31; cd = w1 >> 15 & 7;
         aa = w0 >> 12 & 7;  ab = w1 >> 12 & 7;  ac = w0 >> 9 & 7;   ad = w1 >> 9 & 7;
+    }
+    else if (w0 & MUX_TWO_CYCLES)
+    {
+        /* put first, where the texels are not the other way about */
+        static const uint8_t swapped[10] = { 0, 2, 1, 3, 4, 5, 6, 7, 9, 8 };
+        ca = ca < 3 ? swapped[ca] : ca;
+        cb = cb < 3 ? swapped[cb] : cb;
+        cc = cc < 10 ? swapped[cc] : cc;
+        cd = swapped[cd];
+        aa = swapped[aa];
+        ab = swapped[ab];
+        ac = swapped[ac];
+        ad = swapped[ad];
     }
     if (ca == color || cb == color || cc == color || cd == color)
     {
@@ -218,7 +231,7 @@ static float *RiceRender_BlendColorMux(int kind, uint32_t *mux0, uint32_t *mux1)
     /* them first, then (to - from) * COMBINED_ALPHA + from */
     from  = kind == BLENDCOLOR_FROM ? COMBINED : color;
     to    = kind == BLENDCOLOR_FROM ? color : COMBINED;
-    *mux0 = ca << 20 | cc << 15 | aa << 12 | ac << 9 | to << 5 | COMBINED_ALPHA;
+    *mux0 = MUX_TWO_CYCLES | ca << 20 | cc << 15 | aa << 12 | ac << 9 | to << 5 | COMBINED_ALPHA;
     *mux1 = cb << 28 | from << 24 | 7 << 21 | 7 << 18 | cd << 15 | ab << 12 | ad << 9 | from << 6 | 7 << 3 | COMBINED;
     return color == PRIMITIVE ? gRDP.fvPrimitiveColor : gRDP.fvEnvColor;
 }

@@ -138,8 +138,6 @@ uint32_t g_dwRamSize = sizeof(ram);
 struct gDPInfo gDP;
 TmemType g_Tmem;
 bool conkerSwapHack;
-int g_convk0, g_convk1, g_convk2, g_convk3, g_convk4, g_convk5;
-float g_convc0, g_convc1, g_convc2, g_convc3, g_convc4, g_convc5;
 bool RiceConfig_UseFullTMEM(void) { return options.bUseFullTMEM; }
 uint32_t RiceRDP_TextTlut(void) { return gRDP.otherMode.text_tlut; }
 

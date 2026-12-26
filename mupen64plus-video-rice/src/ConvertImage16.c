@@ -1000,14 +1000,8 @@ void ConvertYUV_16(CTexture *pTexture, const TxtrInfo *tinfo)
 
 uint16_t ConvertYUV16ToR4G4B4(int Y, int U, int V)
 {
-    uint32_t A=1;
-    uint32_t R1 = Y + g_convk0 * V;
-    uint32_t G1 = Y + g_convk1 * U + g_convk2 * V;
-    uint32_t B1 = Y + g_convk3 * U;
-    uint32_t R = (R1 - g_convk4) * g_convk5 + R1;
-    uint32_t G = (G1 - g_convk4) * g_convk5 + G1;
-    uint32_t B = (B1 - g_convk4) * g_convk5 + B1;
-    return (uint16_t)PAL8toR4G4B4A4((R>>4), (G>>4), (B>>4), 0xF*A);
+    const uint32_t c = ConvertYUV16ToR8G8B8(Y, U, V);
+    return (uint16_t)((c >> 28 & 0xF) << 12 | (c >> 20 & 0xF) << 8 | (c >> 12 & 0xF) << 4 | (c >> 4 & 0xF));
 }
 
 

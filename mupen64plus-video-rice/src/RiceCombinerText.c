@@ -43,6 +43,8 @@ static const char *fragmentHeader =
 "uniform vec4 PrimColor;                                    \n"
 "uniform vec4 EnvFrac;                                      \n"
 "uniform vec4 PrimFrac;                                     \n"
+"uniform vec4 KeyCenter;                                    \n"
+"uniform vec4 KeyScale;                                     \n"
 "uniform float AlphaRef;                                    \n"
 "uniform vec4 FogColor;                                     \n"
 "                                                           \n"
@@ -95,8 +97,11 @@ static const char *const muxToFP_Maps[][3] = {
 {"EnvColor.rgb", "EnvColor.a", "vec3(EnvColor.a)"},         /* MUX_ENV_ALPHA */
 {"vec3(EnvFrac.a)", "EnvFrac.a", "vec3(EnvFrac.a)"},        /* MUX_LODFRAC */
 {"vec3(PrimFrac.a)", "PrimFrac.a", "vec3(PrimFrac.a)"},     /* MUX_PRIMLODFRAC */
-{"vec3(1.0)", "1.0", "vec3(1.0)"},                          /* MUX_K5 */
-{"vec3(1.0)", "1.0", "vec3(1.0)"},                          /* MUX_UNK, not used */
+{"vec3(KeyScale.a)", "KeyScale.a", "vec3(KeyScale.a)"},     /* MUX_K5 */
+{"vec3(0.0)", "0.0", "vec3(0.0)"},                          /* MUX_UNK, not used */
+{"vec3(KeyCenter.a)", "KeyCenter.a", "vec3(KeyCenter.a)"},  /* MUX_K4 */
+{"KeyCenter.rgb", "0.0", "vec3(0.0)"},                      /* MUX_CENTER */
+{"KeyScale.rgb", "0.0", "vec3(0.0)"},                       /* MUX_SCALE */
 };
 
 /* for the colour channel */
@@ -204,7 +209,7 @@ void RiceCombiner_ProgramText(DecodedMux *mux, char *out, bool *needT0, bool *ne
 }
 
 /* as RiceVkShaders.h has them */
-#define VK_INPUTS     18
+#define VK_INPUTS     MUX_INPUTS
 #define VK_USED0      1
 #define VK_SAT0       16
 
@@ -279,7 +284,7 @@ static const char *sharedInputs =
 "uniform vec4 uTest;                                        \n"
 "vec4 pick0(int s, vec4 comb, vec4 t0, vec4 t1)             \n"
 "{                                                          \n"
-"    if (s == 1 || s == 16 || s == 17) return vec4(1.0);    \n"
+"    if (s == 1) return vec4(1.0);                          \n"
 "    if (s == 2 || s == 8) return comb;                     \n"
 "    if (s == 3 || s == 9) return t0.bgra;                  \n"
 "    if (s == 4 || s == 10) return t1.bgra;                 \n"
@@ -288,11 +293,15 @@ static const char *sharedInputs =
 "    if (s == 7 || s == 13) return EnvColor;                \n"
 "    if (s == 14) return vec4(EnvFrac.a);                   \n"
 "    if (s == 15) return vec4(PrimFrac.a);                  \n"
+"    if (s == 16) return vec4(KeyScale.a);                  \n"
+"    if (s == 18) return vec4(KeyCenter.a);                 \n"
+"    if (s == 19) return vec4(KeyCenter.rgb, 0.0);          \n"
+"    if (s == 20) return vec4(KeyScale.rgb, 0.0);           \n"
 "    return vec4(0.0);                                      \n"
 "}                                                          \n"
 "vec4 pick(int s, vec4 comb, vec4 t0, vec4 t1)              \n"
 "{                                                          \n"
-"    if (s >= 18) return vec4(pick0(s - 18, comb, t0, t1).a); \n"
+"    if (s >= 21) return vec4(pick0(s - 21, comb, t0, t1).a); \n"
 "    return pick0(s, comb, t0, t1);                         \n"
 "}                                                          \n";
 

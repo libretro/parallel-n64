@@ -49,6 +49,8 @@ typedef struct RiceCombinerProgram
     GLint    EnvColorLocation;
     GLint    PrimFracLocation;
     GLint    EnvFracLocation;
+    GLint    KeyCenterLocation;
+    GLint    KeyScaleLocation;
     GLint    AlphaRefLocation;
     GLint    FogColorLocation;
     GLint    FogMinMaxLocation;
@@ -58,6 +60,8 @@ typedef struct RiceCombinerProgram
     float    EnvColors[4];
     float    PrimLODFrac;
     float    EnvLODFrac;
+    float    KeyCenter[4];
+    float    KeyScale[4];
     float    AlphaRef;
     float    FogColors[4];
     float    FogMin;

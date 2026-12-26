@@ -364,6 +364,8 @@ static void locate_uniforms(RiceCombinerProgram *res)
     res->EnvColorLocation  = glGetUniformLocation(res->programID, "EnvColor");
     res->PrimFracLocation  = glGetUniformLocation(res->programID, "PrimFrac");
     res->EnvFracLocation   = glGetUniformLocation(res->programID, "EnvFrac");
+    res->KeyCenterLocation = glGetUniformLocation(res->programID, "KeyCenter");
+    res->KeyScaleLocation  = glGetUniformLocation(res->programID, "KeyScale");
     res->AlphaRefLocation  = glGetUniformLocation(res->programID, "AlphaRef");
     res->FogColorLocation  = glGetUniformLocation(res->programID, "FogColor");
     res->FogMinMaxLocation = glGetUniformLocation(res->programID, "FogMinMax");
@@ -729,6 +731,18 @@ static void set_constants(int index)
             prog->PrimLODFrac = (float)gRDP.primLODFrac;
             glUniform4fv(prog->PrimFracLocation, 1, tempf2);
         }
+    }
+
+    if (prog->KeyCenterLocation != -1 && memcmp(gRDP.fvKeyCenter, prog->KeyCenter, sizeof(prog->KeyCenter)))
+    {
+        memcpy(prog->KeyCenter, gRDP.fvKeyCenter, sizeof(prog->KeyCenter));
+        glUniform4fv(prog->KeyCenterLocation, 1, prog->KeyCenter);
+    }
+
+    if (prog->KeyScaleLocation != -1 && memcmp(gRDP.fvKeyScale, prog->KeyScale, sizeof(prog->KeyScale)))
+    {
+        memcpy(prog->KeyScale, gRDP.fvKeyScale, sizeof(prog->KeyScale));
+        glUniform4fv(prog->KeyScaleLocation, 1, prog->KeyScale);
     }
 
     if (prog->FogColorLocation != -1)

@@ -235,8 +235,6 @@ extern bool conkerSwapHack;
 bool RiceConfig_UseFullTMEM(void);
 uint32_t RiceRDP_TextTlut(void);
 
-extern int g_convk0,g_convk1,g_convk2,g_convk3,g_convk4,g_convk5;
-extern float g_convc0,g_convc1,g_convc2,g_convc3,g_convc4,g_convc5;
 
 uint32_t ConvertYUV16ToR8G8B8(int Y, int U, int V);
 uint16_t ConvertYUV16ToR4G4B4(int Y, int U, int V);

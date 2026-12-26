@@ -148,6 +148,8 @@ static void two_cycles(void)
    /* the rest: as it is when the second cycle passes the first, source alpha otherwise */
    mode(G_CYC_2CYCLE, 0x4c40 + 0x0302, 0, 0, 0, 0);
    CHECK(ASK2(AS_IS, 1) && alphatest == -1);
+   mode(G_CYC_2CYCLE, 0x0c08 + 0x0000, 0, 0, 0, 0);     /* the image not read */
+   CHECK(ASK2(AS_IS, 1) && alphatest == -1);
    mode(G_CYC_2CYCLE, 0x4c40 + 0x1310, 0, 0, 0, 0);
    CHECK(ASK2(SRCA, 1) && alphatest == -1);
 }
@@ -212,11 +214,15 @@ static void one_cycle(void)
    CHECK(ASKED(BLEND_ZERO, BLEND_ONE, 1));
    mode(G_CYC_1CYCLE, 0x4c40, 0, 0, 0, 0);
    CHECK(ASKED(BLEND_ZERO, BLEND_ONE, 1));
-   /* the rest: source alpha, the alpha test on */
+   /* the rest: source alpha, the alpha test on, where the image is read */
+   mode(G_CYC_1CYCLE, 0x8044, 0, 0, 0, 0);
+   CHECK(ASK2(SRCA, 1) && alphatest == 1);
+   mode(G_CYC_1CYCLE, 0xc044, 0, 0, 0, 0);
+   CHECK(ASK2(SRCA, 1) && alphatest == 1);
    mode(G_CYC_1CYCLE, 0x8000, 0, 0, 0, 0);
-   CHECK(ASK2(SRCA, 1) && alphatest == 1);
+   CHECK(ASK2(AS_IS, 1) && alphatest == -1);
    mode(G_CYC_1CYCLE, 0xc000, 0, 0, 0, 0);
-   CHECK(ASK2(SRCA, 1) && alphatest == 1);
+   CHECK(ASK2(AS_IS, 1) && alphatest == -1);
 }
 
 static void normal_disabled(void)

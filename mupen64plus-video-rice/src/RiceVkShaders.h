@@ -43,12 +43,14 @@ typedef struct rice_vk_values
     float fog_color[4];
     float fog[4];        /* the fog's min and max, the alpha test's reference */
     float fill[4];       /* the FILL cycle's colour */
+    float key_center[4]; /* the key's center, and K4 */
+    float key_scale[4];  /* its scale, and K5 */
 } rice_vk_values;
 
 /* ops[4 * stage + i]: A, B, C, D of the stages (cycle 0's colour, its
  * alpha, cycle 1's colour, its alpha), each a MUX_ below RICE_VK_INPUTS,
  * plus RICE_VK_INPUTS for a colour's alpha in its three */
-#define RICE_VK_INPUTS 18
+#define RICE_VK_INPUTS 21
 enum
 {
     RICE_VK_USED0     = 1 << 0,   /* stage n is (A - B) * C + D: RICE_VK_USED0 << n */

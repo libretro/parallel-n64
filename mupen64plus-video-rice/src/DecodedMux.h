@@ -61,6 +61,9 @@ extern "C" {
 
 /* nothing in the equations, no stage checked */
 void DecodedMux_Init(DecodedMux *mux);
+/* beside the first mux word's 24 bits: for two cycles, else it is one's */
+#define MUX_TWO_CYCLES 0x01000000u
+
 /* the two mux words to equations of MUX_ values */
 void DecodedMux_Decode(DecodedMux *mux, uint32_t dwMux0, uint32_t dwMux1);
 /* the per-game mux hacks (Tony Hawk, Zelda, Mario Tennis and Golf, Top

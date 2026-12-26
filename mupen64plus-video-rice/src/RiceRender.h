@@ -91,6 +91,7 @@ void RiceRender_PopWorldView(void);
 void RiceRender_SetWorldProjectMatrix(const XMATRIX *mtx);
 /* the combiner for the mux, made when it changed */
 void RiceRender_SetMux(uint32_t dwMux0, uint32_t dwMux1);
+void RiceRender_UpdateMux(void);
 /* the tile textured with and its scale, when texturing is on */
 void RiceRender_SetTextureEnableAndScale(int dwTile, bool bEnable, float fScaleX, float fScaleY);
 /* a clip ratio from G_MW_CLIP's offset and value */

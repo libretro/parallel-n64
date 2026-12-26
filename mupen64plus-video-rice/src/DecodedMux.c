@@ -31,24 +31,30 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "../../Graphics/image_convert.h"
 
-static const uint8_t sc_Mux32[32] = 
+/* a colour's A and B: past the eighth nothing is there. (The noise A can
+ * have is 0 here.) */
+static const uint8_t sc_MuxA[16] =
 {
     MUX_COMBINED, MUX_TEXEL0,   MUX_TEXEL1, MUX_PRIM,
-    MUX_SHADE,    MUX_ENV,      MUX_1,      MUX_COMBINED|MUX_ALPHAREPLICATE,
-    MUX_TEXEL0|MUX_ALPHAREPLICATE, MUX_TEXEL1|MUX_ALPHAREPLICATE, MUX_PRIM|MUX_ALPHAREPLICATE, MUX_SHADE|MUX_ALPHAREPLICATE,
-    MUX_ENV|MUX_ALPHAREPLICATE, MUX_LODFRAC, MUX_PRIMLODFRAC, MUX_K5,       /* actually k5 */
-    MUX_UNK, MUX_UNK, MUX_UNK, MUX_UNK,
-    MUX_UNK, MUX_UNK, MUX_UNK, MUX_UNK,
-    MUX_UNK, MUX_UNK, MUX_UNK, MUX_UNK,
-    MUX_UNK, MUX_UNK, MUX_UNK, MUX_0
+    MUX_SHADE,    MUX_ENV,      MUX_1,      MUX_0,
+    MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0
 };
 
-static const uint8_t sc_Mux16[16] = 
+static const uint8_t sc_MuxB[16] =
 {
     MUX_COMBINED, MUX_TEXEL0,   MUX_TEXEL1, MUX_PRIM,
-    MUX_SHADE,    MUX_ENV,      MUX_1,      MUX_COMBALPHA,
+    MUX_SHADE,    MUX_ENV,      MUX_CENTER, MUX_K4,
+    MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0
+};
+
+static const uint8_t sc_MuxC[32] =
+{
+    MUX_COMBINED, MUX_TEXEL0,   MUX_TEXEL1, MUX_PRIM,
+    MUX_SHADE,    MUX_ENV,      MUX_SCALE,  MUX_COMBINED|MUX_ALPHAREPLICATE,
     MUX_TEXEL0|MUX_ALPHAREPLICATE, MUX_TEXEL1|MUX_ALPHAREPLICATE, MUX_PRIM|MUX_ALPHAREPLICATE, MUX_SHADE|MUX_ALPHAREPLICATE,
-    MUX_ENV|MUX_ALPHAREPLICATE, MUX_LODFRAC, MUX_PRIMLODFRAC, MUX_0 
+    MUX_ENV|MUX_ALPHAREPLICATE, MUX_LODFRAC, MUX_PRIMLODFRAC, MUX_K5,
+    MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0,
+    MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0, MUX_0
 };
 
 static const uint8_t sc_Mux8[8] = 
@@ -98,9 +104,9 @@ void DecodedMux_Decode(DecodedMux *mux, uint32_t dwMux0, uint32_t dwMux1)
 
     /* the unified MUX_ values of each field */
     set_stage(mux, N64Cycle0RGB,
-          sc_Mux16[(dwMux0>>20)&0x0F],      /* a0 */
-          sc_Mux16[(dwMux1>>28)&0x0F],      /* b0 */
-          sc_Mux32[(dwMux0>>15)&0x1F],      /* c0 */
+          sc_MuxA[(dwMux0>>20)&0x0F],      /* a0 */
+          sc_MuxB[(dwMux1>>28)&0x0F],      /* b0 */
+          sc_MuxC[(dwMux0>>15)&0x1F],      /* c0 */
           sc_Mux8 [(dwMux1>>15)&0x07]);     /* d0 */
     set_stage(mux, N64Cycle0Alpha,
           sc_Mux8[(dwMux0>>12)&0x07],       /* Aa0 */
@@ -108,15 +114,28 @@ void DecodedMux_Decode(DecodedMux *mux, uint32_t dwMux0, uint32_t dwMux1)
           sc_MuxAlphaC[(dwMux0>>9 )&0x07],  /* Ac0 */
           sc_Mux8[(dwMux1>>9 )&0x07]);      /* Ad0 */
     set_stage(mux, N64Cycle1RGB,
-          sc_Mux16[(dwMux0>>5 )&0x0F],      /* a1 */
-          sc_Mux16[(dwMux1>>24)&0x0F],      /* b1 */
-          sc_Mux32[(dwMux0    )&0x1F],      /* c1 */
+          sc_MuxA[(dwMux0>>5 )&0x0F],      /* a1 */
+          sc_MuxB[(dwMux1>>24)&0x0F],      /* b1 */
+          sc_MuxC[(dwMux0    )&0x1F],      /* c1 */
           sc_Mux8 [(dwMux1>>6 )&0x07]);     /* d1 */
     set_stage(mux, N64Cycle1Alpha,
           sc_Mux8[(dwMux1>>21)&0x07],       /* Aa1 */
           sc_Mux8[(dwMux1>>3 )&0x07],       /* Ab1 */
           sc_MuxAlphaC[(dwMux1>>18)&0x07],  /* Ac1 */
           sc_Mux8[(dwMux1    )&0x07]);      /* Ad1 */
+
+    /* the second cycle of two has the texels the other way about */
+    if (dwMux0 & MUX_TWO_CYCLES)
+    {
+        uint8_t *bytes = &MUX_BYTES(mux)[4 * N64Cycle1RGB];
+        int i;
+        for (i = 0; i < 8; i++)
+        {
+            const uint8_t val = bytes[i] & MUX_MASK;
+            if (val == MUX_TEXEL0 || val == MUX_TEXEL1)
+                bytes[i] = (uint8_t)((bytes[i] & ~MUX_MASK) | (MUX_TEXEL0 + MUX_TEXEL1 - val));
+        }
+    }
 
     mux->m_bTexel0IsUsed = DecodedMux_IsUsed(mux, MUX_TEXEL0, MUX_MASK);
     mux->m_bTexel1IsUsed = DecodedMux_IsUsed(mux, MUX_TEXEL1, MUX_MASK);
@@ -194,13 +213,20 @@ static void check_combine_in_cycle1(DecodedMux *mux)
 
 void DecodedMux_Simplify(DecodedMux *mux)
 {
-    check_combine_in_cycle1(mux);
-
     if (g_curRomInfo.bTexture1Hack)
     {
         replace_val(mux, MUX_TEXEL1, MUX_TEXEL0, 2, MUX_MASK);
         replace_val(mux, MUX_TEXEL1, MUX_TEXEL0, 3, MUX_MASK);
     }
+    /* one cycle is by the second's equations alone */
+    if (!(mux->m_dwMux0 & MUX_TWO_CYCLES))
+    {
+        mux->m_n64Combiners[N64Cycle0RGB]   = mux->m_n64Combiners[N64Cycle1RGB];
+        mux->m_n64Combiners[N64Cycle0Alpha] = mux->m_n64Combiners[N64Cycle1Alpha];
+        set_stage(mux, N64Cycle1RGB, MUX_0, MUX_0, MUX_0, MUX_COMBINED);
+        set_stage(mux, N64Cycle1Alpha, MUX_0, MUX_0, MUX_0, MUX_COMBINED);
+    }
+    check_combine_in_cycle1(mux);
     mux->splitType[0] = CM_FMT_TYPE_NOT_USED;
     mux->splitType[1] = CM_FMT_TYPE_NOT_USED;
     mux->splitType[2] = CM_FMT_TYPE_NOT_USED;
@@ -476,6 +502,8 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
 
 void DecodedMux_Hack(DecodedMux *mux)
 {
+    const uint32_t mux0 = mux->m_dwMux0 & 0x00FFFFFF;
+
     if( options.enableHackForGames == HACK_FOR_TONYHAWK )
     {
         if( gRSP.curTile == 1 )
@@ -483,9 +511,9 @@ void DecodedMux_Hack(DecodedMux *mux)
     }
     else if( options.enableHackForGames == HACK_FOR_ZELDA || options.enableHackForGames == HACK_FOR_ZELDA_MM)
     {
-        if( mux->m_dwMux1 == 0xfffd9238 && mux->m_dwMux0 == 0x00ffadff )
+        if( mux->m_dwMux1 == 0xfffd9238 && mux0 == 0x00ffadff )
             replace_val(mux, MUX_TEXEL1, MUX_TEXEL0, -1, MUX_MASK);
-        else if( mux->m_dwMux1 == 0xff5bfff8 && mux->m_dwMux0 == 0x00121603 )
+        else if( mux->m_dwMux1 == 0xff5bfff8 && mux0 == 0x00121603 )
         {
             /* the Zelda road trace */
             replace_val(mux, MUX_TEXEL1, MUX_0, -1, MUX_MASK);
@@ -493,7 +521,7 @@ void DecodedMux_Hack(DecodedMux *mux)
     }
     else if( options.enableHackForGames == HACK_FOR_MARIO_TENNIS )
     {
-        if( mux->m_dwMux1 == 0xffebdbc0 && mux->m_dwMux0 == 0x00ffb9ff )
+        if( mux->m_dwMux1 == 0xffebdbc0 && mux0 == 0x00ffb9ff )
         {
             /* player shadow */
             mux->m_n64Combiners[N64Cycle1Alpha].c = MUX_TEXEL0;
@@ -502,7 +530,7 @@ void DecodedMux_Hack(DecodedMux *mux)
     else if( options.enableHackForGames == HACK_FOR_MARIO_GOLF )
     {
         /* hack for Mario Golf */
-        if( mux->m_dwMux1 == 0xf1ffca7e || mux->m_dwMux0 == 0x00115407 )
+        if( mux->m_dwMux1 == 0xf1ffca7e || mux0 == 0x00115407 )
         {
             /* the grass */
             replace_val(mux, MUX_TEXEL0, MUX_TEXEL1, -1, MUX_MASK);
@@ -515,7 +543,7 @@ void DecodedMux_Hack(DecodedMux *mux)
          * Color1: (COMBINED - 0) * TEXEL1 + 0
          * Alpha0: (0 - 0) * 0 + TEXEL0
          * Alpha1: (0 - 0) * 0 + TEXEL1 */
-        if( mux->m_dwMux1 == 0x5ffef3fa || mux->m_dwMux0 == 0x00317e02 )
+        if( mux->m_dwMux1 == 0x5ffef3fa || mux0 == 0x00317e02 )
         {
             /* the grass */
             mux->m_n64Combiners[N64Cycle1Alpha].d = MUX_COMBINED;
@@ -593,6 +621,7 @@ bool bConkerHideShadow = false;
 
 bool DecodedMux_Update(DecodedMux *mux, DecodedMuxCache *cache, uint32_t dwMux0, uint32_t dwMux1)
 {
+    const uint32_t last = mux->m_dwMux0 & 0x00FFFFFF, now = dwMux0 & 0x00FFFFFF;
     uint64_t mux64;
     int index;
 
@@ -603,9 +632,9 @@ bool DecodedMux_Update(DecodedMux *mux, DecodedMuxCache *cache, uint32_t dwMux0,
     {
         /* hack for Dr. Mario */
         if (dwMux1 == 0xfffcf239 &&
-              ((mux->m_dwMux0 == dwMux0 && dwMux0 == 0x00ffffff &&
+              ((last == now && now == 0x00ffffff &&
                 mux->m_dwMux1 != dwMux1 && mux->m_dwMux1 == 0xfffcf279) ||
-               (mux->m_dwMux0 == 0x00ffb3ff && mux->m_dwMux1 == 0xff64fe7f && dwMux0 == 0x00ffffff)))
+               (last == 0x00ffb3ff && mux->m_dwMux1 == 0xff64fe7f && now == 0x00ffffff)))
             dwMux1 = 0xfffcf438;
     }
 
@@ -620,7 +649,7 @@ bool DecodedMux_Update(DecodedMux *mux, DecodedMuxCache *cache, uint32_t dwMux0,
          * Color1: (0 - 0) * 0 + SHADE
          * Alpha0: (1 - TEXEL0) * SHADE + 0
          * Alpha1: (1 - TEXEL0) * SHADE + 0 */
-        bConkerHideShadow = dwMux1 == 0xffd21f0f && dwMux0 == 0x00ffe9ff;
+        bConkerHideShadow = dwMux1 == 0xffd21f0f && now == 0x00ffe9ff;
     }
 
     if (index >= 0)

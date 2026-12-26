@@ -1,11 +1,10 @@
 /* Rice's combiner programs as text (mupen64plus-video-rice/src/
  * RiceCombinerText.c): each decoded mux's GLSL, the texels it samples.
  *
- * The table's hashes are of what the C++ GenerateProgramStr this replaces
- * gave for the same muxes: each (stage, kind) a random search met, with
- * and without Simplify. (But where an alpha is multiplied by LOD_FRACTION
- * or PRIM_LOD_FRAC, which it took for other inputs, or where its simplest
- * form was wrong: test_rice_decodedmux.c.)
+ * The table is of each (stage, kind) a random search met, in two cycles,
+ * with and without Simplify. (Its hashes are this writer's: what an equation
+ * must give is held elsewhere, the simplifying by test_rice_decodedmux.c, the
+ * decoding and the drawing by ci/rdp_combiners.py.)
  *
  * And RiceCombiner_Ops, what the one Vulkan program reads in their place:
  * its stages, run on the same inputs, give the colour and alpha the
@@ -32,38 +31,38 @@ static const struct
     uint32_t hash;
     int tex0, tex1;
 } cases[] = {
-   { 0x00454419, 0x3c00f93a, 1, 0x82f0870cu, 1, 1 },
-   { 0x001122b8, 0x3081edfb, 0, 0x38009a95u, 1, 1 },
-   { 0x007ad14d, 0x0431dae4, 0, 0x75ab392au, 1, 0 },
-   { 0x00d488a1, 0x42d41de1, 1, 0x47ad8933u, 1, 1 },
-   { 0x008b2b13, 0x38c83507, 1, 0x38676ae6u, 0, 1 },
-   { 0x008a28ee, 0xca671005, 0, 0xb8d7a896u, 1, 1 },
-   { 0x00759090, 0x879b4143, 0, 0xf6c3227au, 1, 0 },
-   { 0x0038fc0b, 0x4d8bbbb7, 1, 0xb697de8fu, 0, 1 },
-   { 0x000c1d34, 0x8ef6fcc1, 0, 0xd0806e55u, 1, 1 },
-   { 0x00fc5046, 0xe6696bbc, 1, 0x3978f5ffu, 0, 1 },
-   { 0x00641e91, 0xac7e3a8a, 1, 0x5a65f2c8u, 0, 1 },
-   { 0x0035a89e, 0x2be7eead, 0, 0xcb0153e3u, 1, 1 },
-   { 0x009e8cfb, 0x5f37dc1b, 1, 0x35078fc6u, 1, 1 },
-   { 0x00860c03, 0x5bc84180, 0, 0xaa12846cu, 1, 1 },
-   { 0x000fd1af, 0x5f79abf2, 1, 0xaa446316u, 0, 1 },
-   { 0x00432cae, 0x8202b865, 0, 0x9cfca470u, 1, 1 },
-   { 0x004c1c81, 0x5f57830f, 0, 0xb1dafcd5u, 1, 1 },
-   { 0x0014b4e3, 0xca99adc7, 1, 0x1d7c810cu, 1, 1 },
-   { 0x0028c415, 0xd4e88cc0, 0, 0x303d6566u, 1, 1 },
-   { 0x00ac6e87, 0x02e7df19, 1, 0x48d93701u, 1, 1 },
-   { 0x008a68d1, 0xd2953bb9, 0, 0x30f5be84u, 1, 1 },
-   { 0x0073161a, 0x34bc8f02, 0, 0x6dce4b51u, 1, 1 },
-   { 0x009327cf, 0x3433a43a, 0, 0x2fb6454cu, 1, 1 },
-   { 0x00a31634, 0x1cd65ec6, 1, 0x301fb0cau, 1, 0 },
-   { 0x00b437f0, 0x850c0b75, 0, 0xd3f7123eu, 0, 0 },
-   { 0x003974e6, 0xfa11d534, 1, 0xef6c14b5u, 0, 1 },
-   { 0x009fcb34, 0xc5d9cf48, 0, 0x1a00d388u, 1, 1 },
-   { 0x0023a75c, 0x97c80738, 1, 0x6c8c96bbu, 0, 1 },
-   { 0x006d5447, 0x0d503a15, 0, 0x602573a1u, 0, 1 },
-   { 0x0024be06, 0xa26c6ff4, 1, 0x90ab185du, 0, 1 },
-   { 0x00cd2d66, 0xcf562616, 0, 0xaa91fcb8u, 0, 0 },
-   { 0x00619ed0, 0x4fcde32d, 1, 0x21881f55u, 0, 0 },
+   { 0x00454419, 0x3c00f93a, 1, 0x2e374092u, 1, 1 },
+   { 0x001122b8, 0x3081edfb, 0, 0xfbdb06edu, 0, 0 },
+   { 0x007ad14d, 0x0431dae4, 0, 0xb72dfda1u, 0, 1 },
+   { 0x00d488a1, 0x42d41de1, 1, 0x5b68e2f1u, 1, 1 },
+   { 0x008b2b13, 0x38c83507, 1, 0x656c1e7au, 1, 1 },
+   { 0x008a28ee, 0xca671005, 0, 0x77b30b3au, 1, 1 },
+   { 0x00759090, 0x879b4143, 0, 0x5b4539acu, 1, 0 },
+   { 0x0038fc0b, 0x4d8bbbb7, 1, 0x0069389fu, 1, 0 },
+   { 0x000c1d34, 0x8ef6fcc1, 0, 0xc3321851u, 1, 1 },
+   { 0x00fc5046, 0xe6696bbc, 1, 0xec228acfu, 1, 0 },
+   { 0x00641e91, 0xac7e3a8a, 1, 0x3c21f0a1u, 1, 0 },
+   { 0x0035a89e, 0x2be7eead, 0, 0xa617d1bbu, 1, 1 },
+   { 0x009e8cfb, 0x5f37dc1b, 1, 0xc22cc26cu, 0, 1 },
+   { 0x00860c03, 0x5bc84180, 0, 0xebb7f02eu, 1, 0 },
+   { 0x000fd1af, 0x5f79abf2, 1, 0x670f144au, 1, 0 },
+   { 0x00432cae, 0x8202b865, 0, 0x798a072fu, 1, 1 },
+   { 0x004c1c81, 0x5f57830f, 0, 0xcf5f1a39u, 1, 1 },
+   { 0x0014b4e3, 0xca99adc7, 1, 0x81e37a35u, 0, 1 },
+   { 0x0028c415, 0xd4e88cc0, 0, 0x554ee664u, 1, 1 },
+   { 0x00ac6e87, 0x02e7df19, 1, 0x612a3f41u, 1, 1 },
+   { 0x008a68d1, 0xd2953bb9, 0, 0x578fcf72u, 0, 1 },
+   { 0x0073161a, 0x34bc8f02, 0, 0x899ff9f5u, 1, 0 },
+   { 0x009327cf, 0x3433a43a, 0, 0xe54147acu, 1, 1 },
+   { 0x00a31634, 0x1cd65ec6, 1, 0xf1afb172u, 1, 0 },
+   { 0x00b437f0, 0x850c0b75, 0, 0x5e90ff1bu, 0, 0 },
+   { 0x003974e6, 0xfa11d534, 1, 0x6ce234dfu, 0, 1 },
+   { 0x009fcb34, 0xc5d9cf48, 0, 0xb2e551e1u, 0, 1 },
+   { 0x0023a75c, 0x97c80738, 1, 0x38ced738u, 1, 1 },
+   { 0x006d5447, 0x0d503a15, 0, 0x8beb72b3u, 1, 1 },
+   { 0x0024be06, 0xa26c6ff4, 1, 0x84031e91u, 1, 1 },
+   { 0x00cd2d66, 0xcf562616, 0, 0xc0f95747u, 0, 0 },
+   { 0x00619ed0, 0x4fcde32d, 1, 0x106cb378u, 0, 0 },
 };
 
 static uint32_t fnv(const char *s)
@@ -92,7 +91,7 @@ static void text_of(uint32_t mux0, uint32_t mux1, int simplify, char *out, bool 
     DecodedMux mux;
     dirty_stack();
     DecodedMux_Init(&mux);
-    DecodedMux_Decode(&mux, mux0, mux1);
+    DecodedMux_Decode(&mux, mux0 | MUX_TWO_CYCLES, mux1);
     if (simplify)
         DecodedMux_Simplify(&mux);
     RiceCombiner_ProgramText(&mux, out, t0, t1);
@@ -101,7 +100,7 @@ static void text_of(uint32_t mux0, uint32_t mux1, int simplify, char *out, bool 
 /* ---- RiceCombiner_Ops held to the text: the same colour from each ---- */
 
 /* each source's value: distinct, some past 1 when added */
-static const float in_rgba[8][4] = {
+static const float in_rgba[13][4] = {
     { 0.f, 0.f, 0.f, 0.f },          /* (comb, set as it runs) */
     { 0.11f, 0.83f, 0.37f, 0.41f },  /* texel 0, as it reads (t0.bgr) */
     { 0.72f, 0.19f, 0.64f, 0.93f },  /* texel 1 */
@@ -109,7 +108,12 @@ static const float in_rgba[8][4] = {
     { 0.68f, 0.44f, 0.13f, 0.79f },  /* shade */
     { 0.95f, 0.06f, 0.52f, 0.34f },  /* env */
     { 0.47f, 0.47f, 0.47f, 0.47f },  /* env frac */
-    { 0.58f, 0.58f, 0.58f, 0.58f }   /* prim frac */
+    { 0.58f, 0.58f, 0.58f, 0.58f },  /* prim frac */
+    { 0.f, 0.f, 0.f, 0.f },          /* (comb2) */
+    { 0.23f, 0.23f, 0.23f, 0.23f },  /* K5 */
+    { 0.77f, 0.77f, 0.77f, 0.77f },  /* K4 */
+    { 0.16f, 0.61f, 0.86f, 0.f },    /* the key's center */
+    { 0.91f, 0.28f, 0.49f, 0.f }     /* its scale */
 };
 
 typedef struct { float c[3]; } v3;
@@ -119,7 +123,7 @@ static v3 splat(float f) { v3 r; r.c[0] = r.c[1] = r.c[2] = f; return r; }
 /* the shader's inputs by MUX_ (RiceVkShaders.c), comb as it is */
 static void input(int i, const float *comb, float out[4])
 {
-    static const int src[18] = { -1, -2, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7, -2, -2 };
+    static const int src[MUX_INPUTS] = { -1, -2, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7, 9, -1, 10, 11, 12 };
     int k;
     for (k = 0; k < 4; k++)
         out[k] = src[i] == -1 ? 0.f : src[i] == -2 ? 1.f : src[i] == 0 ? comb[k] : in_rgba[src[i]][k];
@@ -138,9 +142,9 @@ static void eval_ops(const int *ops, int flags, float comb[4])
         for (i = 0; i < 4; i++)
         {
             int op = ops[4 * st + i];
-            CHECK(op >= 0 && op < 36);
-            input(op % 18, comb, v[i]);
-            if (op >= 18)
+            CHECK(op >= 0 && op < 2 * MUX_INPUTS);
+            input(op % MUX_INPUTS, comb, v[i]);
+            if (op >= MUX_INPUTS)
                 v[i][0] = v[i][1] = v[i][2] = v[i][3];
         }
         for (k = 0; k < 3; k++)
@@ -173,7 +177,9 @@ static v3 atom(int alpha)
         { "PrimColor.rgb", 3, 9 }, { "PrimColor.a", 3, 3 }, { "vec3(PrimColor.a)", 3, 3 },
         { "vShadeColor.rgb", 4, 9 }, { "vShadeColor.a", 4, 3 }, { "vec3(vShadeColor.a)", 4, 3 },
         { "EnvColor.rgb", 5, 9 }, { "EnvColor.a", 5, 3 }, { "vec3(EnvColor.a)", 5, 3 },
-        { "vec3(EnvFrac.a)", 6, 3 }, { "EnvFrac.a", 6, 3 }, { "vec3(PrimFrac.a)", 7, 3 }, { "PrimFrac.a", 7, 3 }
+        { "vec3(EnvFrac.a)", 6, 3 }, { "EnvFrac.a", 6, 3 }, { "vec3(PrimFrac.a)", 7, 3 }, { "PrimFrac.a", 7, 3 },
+        { "vec3(KeyScale.a)", 9, 3 }, { "KeyScale.a", 9, 3 }, { "vec3(KeyCenter.a)", 10, 3 }, { "KeyCenter.a", 10, 3 },
+        { "KeyCenter.rgb", 11, 9 }, { "KeyScale.rgb", 12, 9 }
     };
     unsigned i, best = 0, bestlen = 0;
     v3 r = splat(0.f);
@@ -296,7 +302,7 @@ static int ops_match(uint32_t mux0, uint32_t mux1, int simplify)
 
     text_of(mux0, mux1, simplify, text, NULL, NULL);
     DecodedMux_Init(&mux);
-    DecodedMux_Decode(&mux, mux0, mux1);
+    DecodedMux_Decode(&mux, mux0 | MUX_TWO_CYCLES, mux1);
     if (simplify)
         DecodedMux_Simplify(&mux);
     RiceCombiner_Ops(&mux, ops, &flags);
@@ -330,8 +336,9 @@ int main(void)
         CHECK((strstr(text, "#define NEED_TEX1\n") != NULL) == t1);
     }
 
-    /* TEXEL0 * SHADE, then alpha TEXEL1 * TEXEL0, then SHADE * COMBINED */
-    text_of(0x00127e04, 0xff0bf3ff, 1, text, &t0, &t1);
+    /* TEXEL0 * SHADE, then alpha TEXEL0 of the second cycle, which is tile 1's,
+     * times the first's, then SHADE * COMBINED */
+    text_of(0x00127e04, 0xff07f3ff, 1, text, &t0, &t1);
     CHECK(t0 && t1);
     CHECK(strstr(text, "comb.rgb = t0.bgr * vShadeColor.rgb;\n"
                        "comb.a = t1.a * t0.a;\n"
@@ -339,7 +346,7 @@ int main(void)
     CHECK(strstr(text, "#ifdef FOG") != NULL && strstr(text, "#ifdef ALPHA_TEST") != NULL);
     CHECK(strspn(strrchr(text, '}') + 1, " \n") == strlen(strrchr(text, '}') + 1));
     /* either texel flag pointer may be NULL */
-    text_of(0x00127e04, 0xff0bf3ff, 1, text, NULL, NULL);
+    text_of(0x00127e04, 0xff07f3ff, 1, text, NULL, NULL);
     CHECK(fnv(text) != 0);
 
     /* the ops give what the text gives: the cases, and muxes at random */

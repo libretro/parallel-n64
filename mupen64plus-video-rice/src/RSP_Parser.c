@@ -951,6 +951,10 @@ void DLParser_SetKeyGB(Gfx *gfx)
 
     gRDP.keyB = ((gfx->words.w1)>>8)&0xFF;
     gRDP.keyG = ((gfx->words.w1)>>24)&0xFF;
+    gRDP.fvKeyCenter[1] = gRDP.keyG/255.0f;
+    gRDP.fvKeyCenter[2] = gRDP.keyB/255.0f;
+    gRDP.fvKeyScale[1]  = (((gfx->words.w1)>>16)&0xFF)/255.0f;
+    gRDP.fvKeyScale[2]  = ((gfx->words.w1)&0xFF)/255.0f;
     gRDP.keyA = (gRDP.keyR+gRDP.keyG+gRDP.keyB)/3;
     gRDP.fKeyA = gRDP.keyA/255.0f;
 }
@@ -959,42 +963,22 @@ void DLParser_SetKeyR(Gfx *gfx)
     DP_Timing(DLParser_SetKeyR);
 
     gRDP.keyR = ((gfx->words.w1)>>8)&0xFF;
+    gRDP.fvKeyCenter[0] = gRDP.keyR/255.0f;
+    gRDP.fvKeyScale[0]  = ((gfx->words.w1)&0xFF)/255.0f;
     gRDP.keyA = (gRDP.keyR+gRDP.keyG+gRDP.keyB)/3;
     gRDP.fKeyA = gRDP.keyA/255.0f;
 }
 
-int g_convk0,g_convk1,g_convk2,g_convk3,g_convk4,g_convk5;
-float g_convc0,g_convc1,g_convc2,g_convc3,g_convc4,g_convc5;
 void DLParser_SetConvert(Gfx *gfx)
 {
-    int temp;
+    /* the combiner's two, of nine bits with a sign. (The texture unit's,
+     * K0 to K3, are taken to be the usual ones: ConvertYUV16ToR8G8B8.) */
+    int k4 = ((gfx->words.w1)>>9)&0x1FF;
+    int k5 = (gfx->words.w1)&0x1FF;
     DP_Timing(DLParser_SetConvert);
 
-
-    temp = ((gfx->words.w0)>>13)&0x1FF;
-    g_convk0 = temp>0xFF ? -(temp-0x100) : temp;
-
-    temp = ((gfx->words.w0)>>4)&0x1FF;
-    g_convk1 = temp>0xFF ? -(temp-0x100) : temp;
-
-    temp = (gfx->words.w0)&0xF;
-    temp = (temp<<5)|(((gfx->words.w1)>>27)&0x1F);
-    g_convk2 = temp>0xFF ? -(temp-0x100) : temp;
-
-    temp = ((gfx->words.w1)>>18)&0x1FF;
-    g_convk3 = temp>0xFF ? -(temp-0x100) : temp;
-
-    temp = ((gfx->words.w1)>>9)&0x1FF;
-    g_convk4 = temp>0xFF ? -(temp-0x100) : temp;
-
-    temp = (gfx->words.w1)&0x1FF;
-    g_convk5 = temp>0xFF ? -(temp-0x100) : temp;
-
-    g_convc0 = g_convk5/255.0f+1.0f;
-    g_convc1 = g_convk0/255.0f*g_convc0;
-    g_convc2 = g_convk1/255.0f*g_convc0;
-    g_convc3 = g_convk2/255.0f*g_convc0;
-    g_convc4 = g_convk3/255.0f*g_convc0;
+    gRDP.fvKeyCenter[3] = (k4 > 0xFF ? k4 - 0x200 : k4)/255.0f;
+    gRDP.fvKeyScale[3]  = (k5 > 0xFF ? k5 - 0x200 : k5)/255.0f;
 }
 void DLParser_SetPrimDepth(Gfx *gfx)
 {
@@ -1016,6 +1000,7 @@ void DLParser_RDPSetOtherMode(Gfx *gfx)
     g_ownOtherMode2.l      = (gfx->words.w1);
     gRDP.otherMode._u32[1] = (gfx->words.w0);   /* High */
     gRDP.otherMode._u32[0] = (gfx->words.w1);   /* Low */
+    RiceRender_UpdateMux();
 
     if( gDP.otherMode.h != ((gfx->words.w0) & 0x0FFFFFFF) )
     {

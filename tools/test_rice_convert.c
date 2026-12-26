@@ -29,8 +29,6 @@ GlobalOptions options;
 ALIGN(16, RDP_Options gRDP);
 TmemType g_Tmem;
 bool conkerSwapHack;
-int g_convk0, g_convk1, g_convk2, g_convk3, g_convk4, g_convk5;
-float g_convc0, g_convc1, g_convc2, g_convc3, g_convc4, g_convc5;
 static void set_full_tmem(bool on) { options.bUseFullTMEM = on; }
 static void set_text_tlut(uint32_t t) { gRDP.otherMode.text_tlut = t; }
 #define CALL(f, tex, ti) f(tex, *(ti))
@@ -38,8 +36,6 @@ static void set_text_tlut(uint32_t t) { gRDP.otherMode.text_tlut = t; }
 #include "ConvertImage.h"
 TmemType g_Tmem;
 bool conkerSwapHack;
-int g_convk0, g_convk1, g_convk2, g_convk3, g_convk4, g_convk5;
-float g_convc0, g_convc1, g_convc2, g_convc3, g_convc4, g_convc5;
 static bool full_tmem;
 static uint32_t text_tlut;
 bool RiceConfig_UseFullTMEM(void) { return full_tmem; }
@@ -301,7 +297,7 @@ static const uint32_t expected[] = {
    0xc726ddb0u, /* ConvertCI4_IA16 */
    0x178605fbu, /* ConvertCI8_RGBA16 */
    0x9ae09416u, /* ConvertCI8_IA16 */
-   0x90fb60b3u, /* ConvertYUV */
+   0x5fc1abfdu, /* ConvertYUV (without the 80 its luma was given) */
    0xa7489950u, /* Convert4b */
    0xf02b99c3u, /* Convert8b */
    0xa6b931a4u, /* Convert16b */
@@ -318,7 +314,7 @@ static const uint32_t expected[] = {
    0x6fc899ddu, /* ConvertCI4_IA16_16 */
    0x8ebbdd91u, /* ConvertCI8_RGBA16_16 */
    0x3ad1031fu, /* ConvertCI8_IA16_16 */
-   0x2e86d573u, /* ConvertYUV_16 */
+   0xa64cb1fau, /* ConvertYUV_16 (as that, in 16 bits) */
    0x277c2767u, /* Convert4b_16 */
    0x4e06d207u, /* Convert8b_16 */
    0x768a99f9u, /* Convert16b_16 */
@@ -372,12 +368,6 @@ static uint32_t all_ways(unsigned c)
       set_full_tmem(tmem);
       set_text_tlut((way >> 4) & 3);
       conkerSwapHack = (way & 32) != 0;
-      g_convk0 = 175; g_convk1 = -43; g_convk2 = -89; g_convk3 = 222; g_convk4 = 114; g_convk5 = 42;
-      g_convc0 = g_convk5 / 255.0f + 1.0f;
-      g_convc1 = g_convk0 / 255.0f * g_convc0;
-      g_convc2 = g_convk1 / 255.0f * g_convc0;
-      g_convc3 = g_convk2 / 255.0f * g_convc0;
-      g_convc4 = g_convk3 / 255.0f * g_convc0;
 
       info(&ti, fmt, G_IM_SIZ_8b, narrow ? 1 : odd ? 5 : 8 - (way & 4), 4 + ((way >> 3) & 1) * 2, 40);
       ti.LeftToLoad = 2;
