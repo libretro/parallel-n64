@@ -524,7 +524,7 @@ else ifeq ($(platform), tvos-arm64)
 
    HAVE_PARALLEL=0
    PLATCFLAGS += -DHAVE_POSIX_MEMALIGN -DNO_ASM
-   PLATCFLAGS += -DIOS -marm
+   PLATCFLAGS += -DIOS
    CPUFLAGS += -DNO_ASM  -DARM -D__arm__ -DARM_ASM -D__NEON_OPT
    LDFLAGS += -dynamiclib
 
@@ -535,7 +535,6 @@ else ifeq ($(platform), tvos-arm64)
       CFLAGS += -DDONT_WANT_ARM_OPTIMIZATIONS
       FORCE_GLES=1
       CXXFLAGS += -Wc++11-extensions -std=c++11 -stdlib=libc++ -Wc++11-long-long
-      CPUFLAGS += -marm -mfpu=neon -mfloat-abi=softfp
       # (as on iOS, above)
       HAVE_VKR_METAL ?= 1
       HAVE_NEON=$(HAVE_VKR_METAL)
@@ -543,8 +542,9 @@ else ifeq ($(platform), tvos-arm64)
          LDFLAGS += -lobjc
       endif
    CC_AS = perl ./tools/gas-preprocessor.pl $(CC)
-   MINVERSION = -miphoneos-version-min=8.0
+   MINVERSION = -mappletvos-version-min=11.0
    PLATCFLAGS += $(MINVERSION)
+   LDFLAGS += $(MINVERSION)
 
 # Theos iOS
 else ifneq (,$(findstring theos_ios,$(platform)))
