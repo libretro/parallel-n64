@@ -2595,6 +2595,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    unsigned view_moved   = 0;
    uint64_t layer        = 0;
    bool over             = false;
+   /* nothing but one colour is behind the scene so far */
+   bool plain            = true;
    unsigned view_stayed  = 0;
    unsigned known        = 0;
    const double still_under = u->view_moved ? 1.0 / 32.0 : 0.25;
@@ -2717,6 +2719,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          /* (and what is not, a backdrop, is behind all of it: that depth is
           * not kept, but says what hid it) */
          depth   = flags ? 0.0f : 1.0f;
+         if (!flags && !blended && p->texels)
+            plain = false;
          if (outlines)
          {
             const double wide = p->x[1] - p->x[0], high = p->y[1] - p->y[0];
@@ -3036,6 +3040,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          novelty = (fresh ? UPSCALER_FRESH : 0u) | (front && overlay ? UPSCALER_FRONT : 0u);
          /* (as a backdrop's rectangles are) */
          hidden  = !(flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE));
+         if (hidden && !blended)
+            plain = false;
+         if (plain && blended && (p->flags & RDP_UPSCALER_DEPTH_TEST))
+            flags |= RDP_UPSCALER_OVER_PLAIN;
          if (outlines)
          {
             upscaler_shape_t shape;

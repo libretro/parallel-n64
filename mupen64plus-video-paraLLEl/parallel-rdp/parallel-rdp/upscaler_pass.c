@@ -216,6 +216,17 @@ static void set_writer_pipeline(granite_device_t *device, granite_command_buffer
 	granite_cb_set_program(cb, writer_program(device, false));
 }
 
+/* The motion alone, whoever wrote the pixel, of what is seen over a plain
+ * colour, where nothing of the scene was drawn: the depth there is the far
+ * end, and so is all that is drawn */
+static void set_plain_pipeline(granite_device_t *device, granite_command_buffer_t *cb)
+{
+	set_motion_pipeline(device, cb);
+	cb->pipeline_state.static_state.state.write_mask = 0xfu;
+	granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
+	set_depth_test(cb, true, false);
+}
+
 /* The mask alone, of those that may be seen through or of what is @beside
  * something nearer: the largest is kept */
 static void set_seen_pipeline(granite_device_t *device, granite_command_buffer_t *cb, bool beside)
@@ -361,6 +372,8 @@ void rdp_upscaler_queue_known_pipelines(granite_device_t *device, granite_comman
 					add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 				}
 			}
+			set_plain_pipeline(device, cb);
+			add(ctx, cb, PIPELINE_RECORD_GRAPHICS);
 			granite_cb_end_render_pass(cb);
 		}
 		again_barrier(cb, translucent, false);
@@ -506,6 +519,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 	upscaler_push_t push;
 	rdp_upscaler_bar_t bars[4];
 	bool blended = false;
+	bool plain = false;
 	unsigned i, count;
 
 	memset(targets, 0, sizeof(*targets));
@@ -598,6 +612,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 		{
 			const rdp_upscaler_draw_t *draw = &geometry->draws[i];
 			blended = blended || (draw->flags & RDP_UPSCALER_BLENDED) != 0;
+			plain   = plain || (draw->flags & RDP_UPSCALER_OVER_PLAIN) != 0;
 			/* (with the writers this is for what is behind the pixels of
 			 * those that write no depth: what is solid all over) */
 			if (writers && (draw->flags & (RDP_UPSCALER_BLENDED | RDP_UPSCALER_CUT_OUT)))
@@ -618,6 +633,17 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
 			set_push(cb, &push, true);
 			draw_writers(cb, geometry, false);
+			if (plain)
+			{
+				/* (the next pass begins with its own) */
+				cb->state.viewport.minDepth = 1.0f;
+				granite_cb_set_dirty(cb, GRANITE_COMMAND_BUFFER_DIRTY_VIEWPORT_BIT);
+				set_plain_pipeline(device, cb);
+				set_push(cb, &push, false);
+				for (i = 0; i < geometry->num_draws; i++)
+					if (geometry->draws[i].flags & RDP_UPSCALER_OVER_PLAIN)
+						draw_outlines(cb, &geometry->draws[i]);
+			}
 		}
 	}
 

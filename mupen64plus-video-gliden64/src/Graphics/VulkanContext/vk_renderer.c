@@ -4606,6 +4606,7 @@ typedef struct up_draws
    unsigned with, without;
    int tell_translucent;        /* the translucent ones said to be so */
    int tell_blended;            /* all of them */
+   int whole;                   /* on all their pixels, whoever wrote them, and no depth */
 } up_draws;
 
 static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up_draws *how, dxq_motion_push *pc)
@@ -4616,8 +4617,8 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
    {
       const rdp_upscaler_draw_t *d = &u->draws[i];
       const int which = how->one ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
-            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
-      const float translucent = how->tell_blended
+            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->whole ? 2 : 0);
+      const float translucent = how->whole ? DXQ_GROUND : how->tell_blended
             || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent) ? 1.f : 0.f;
       if ((d->flags & how->with) != how->with || (d->flags & how->without))
          continue;
@@ -4826,7 +4827,20 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       how.pipes = r->up_writer;
       upscaler_draw(r, u, &how, &pc);
       for (i = 0; i < u->num_draws; i++)
-         blended |= u->draws[i].flags & RDP_UPSCALER_BLENDED;
+         blended |= u->draws[i].flags & (RDP_UPSCALER_BLENDED | RDP_UPSCALER_OVER_PLAIN);
+      if (blended & RDP_UPSCALER_OVER_PLAIN)
+      {
+         /* and the motion of what is seen over a plain colour, where nothing
+          * of the scene is behind it: at the far end, as that is */
+         v.minDepth = 1.f;
+         F(CmdSetViewport)(r->cmd, 0, 1, &v);
+         how.pipes = r->up_over;
+         how.without = 0;
+         how.with = RDP_UPSCALER_OVER_PLAIN;
+         how.whole = 1;
+         upscaler_draw(r, u, &how, &pc);
+         how.whole = 0;
+      }
    }
    F(CmdEndRenderPass)(r->cmd);
    if (blended)
@@ -4851,6 +4865,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
       how.one = 0;
       how.pipes = r->up_over;
+      v.minDepth = 0.f;
+      F(CmdSetViewport)(r->cmd, 0, 1, &v);
       F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
             &r->up_set[f - r->frames][0], 0, NULL);
       how.tell_blended = 1;

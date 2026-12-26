@@ -3878,6 +3878,7 @@ typedef struct d12_motion_draws
    unsigned with, without;
    int      tell_translucent;   /* the translucent ones said to be so */
    int      tell_blended;       /* all of them */
+   int      whole;              /* on all their pixels, whoever wrote them, and no depth */
 } d12_motion_draws;
 
 static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d12_motion_draws *how)
@@ -3888,8 +3889,8 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d1
    {
       const rdp_upscaler_draw_t *d = &u->draws[i];
       const int which = how->kind == D12_MOTION_SEEN ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
-            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) ? 2 : 0);
-      const int translucent = how->tell_blended || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent);
+            | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->whole ? 2 : 0);
+      const int translucent = how->whole ? 2 : how->tell_blended || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent);
       if ((d->flags & how->with) != how->with || (d->flags & how->without))
          continue;
       if (which != bound)
@@ -4081,7 +4082,22 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          how.kind = D12_MOTION_WRITER;
          upscaler_draw(r, u, &how);
          for (i = 0; i < u->num_draws; i++)
-            blended |= u->draws[i].flags & RDP_UPSCALER_BLENDED;
+            blended |= u->draws[i].flags & (RDP_UPSCALER_BLENDED | RDP_UPSCALER_OVER_PLAIN);
+         if (blended & RDP_UPSCALER_OVER_PLAIN)
+         {
+            /* and the motion of what is seen over a plain colour, where
+             * nothing of the scene is behind it: at the far end, as that is */
+            v.MinDepth = 1.f;
+            ID3D12GraphicsCommandList_RSSetViewports(r->list, 1, &v);
+            how.without = 0;
+            how.with = RDP_UPSCALER_OVER_PLAIN;
+            how.kind = D12_MOTION_OVER;
+            how.whole = 1;
+            upscaler_draw(r, u, &how);
+            how.whole = 0;
+            v.MinDepth = 0.f;
+            ID3D12GraphicsCommandList_RSSetViewports(r->list, 1, &v);
+         }
          if (blended)
          {
             /* What may be seen through, over that: how much of the mask it

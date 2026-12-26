@@ -88,6 +88,11 @@ typedef struct rdp_upscaler_triangle
  * known, some of what is behind it may be seen through it, whether or not
  * it is a pixel's writer */
 #define RDP_UPSCALER_BLENDED        (1 << 12)
+/* Of one of those: behind the scene there is one colour and no more, which
+ * does not say how it moves. What is seen of it there is this alone, a
+ * window, a wet floor, and its motion is the pixel's before it is asked how
+ * far the two are apart. */
+#define RDP_UPSCALER_OVER_PLAIN     (1 << 13)
 
 /* The framebuffer the VI showed */
 typedef struct rdp_upscaler_framebuffer

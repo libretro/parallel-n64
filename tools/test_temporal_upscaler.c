@@ -512,10 +512,60 @@ static void test_translucent(void)
    CHECK(g.num_draws == 3, "the translucent triangles run apart, together");
    CHECK(g.num_draws == 3 && g.draws[0].flags == zbuf && g.draws[2].flags == zbuf,
          "the z-buffered triangles are not translucent");
-   CHECK(g.num_draws == 3 && g.draws[1].flags == (glow | RDP_UPSCALER_BLENDED)
+   CHECK(g.num_draws == 3 && g.draws[1].flags == (glow | RDP_UPSCALER_BLENDED | RDP_UPSCALER_OVER_PLAIN)
          && g.draws[1].count == g.draws[0].count * 2,
          "the translucent ones are marked so, both in the one run");
    rdp_upscaler_free(u);
+}
+
+/* A window's motion is that of what is seen in it where one colour is all
+ * there is behind the scene, not where a picture is, which has its own */
+static void test_over_plain(void)
+{
+   static const char *what[4] = {
+      "nothing behind the scene: a window's motion is all there is",
+      "one colour behind it: so too",
+      "a picture behind it: that has its own motion",
+      "a sky's triangles behind it: they too" };
+   const unsigned zbuf = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE;
+   const unsigned pane = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_TRANSLUCENT;
+   int behind;
+   for (behind = 0; behind < 4; behind++)
+   {
+      rdp_upscaler_t *u = rdp_upscaler_new();
+      rdp_upscaler_geometry_t g;
+      rdp_upscaler_triangle_t t;
+      unsigned i, over = 0, solid = 0;
+
+      rdp_upscaler_configure(u, true, 8, false);
+      scanout(u, FB, &g);
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      if (behind == 1)
+         rdp_upscaler_rectangle(u, 0, 0, 319 * 4, 239 * 4, sig(9));
+      else if (behind == 2)
+      {
+         static const float window[4] = { 0.0f, 0.0f, 32.0f, 32.0f };
+         rdp_upscaler_rectangle_image(u, 0.0f, 0.0f, 320.0f, 240.0f, sig(9), sig(10), window);
+      }
+      else if (behind == 3)
+      {
+         make_triangle(&t, 160, 0, 0, 120, 320, 240);
+         rdp_upscaler_triangle(u, &t, sig(9), 0, 0, SCALE);
+      }
+      make_triangle(&t, 100, 50, 60, 100, 150, 150);
+      rdp_upscaler_triangle(u, &t, sig(1), zbuf, 0, SCALE);
+      make_triangle(&t, 200, 50, 160, 100, 250, 150);
+      rdp_upscaler_triangle(u, &t, sig(2), pane, 0, SCALE);
+      scanout(u, FB, &g);
+      for (i = 0; i < g.num_draws; i++)
+         if (g.draws[i].flags & RDP_UPSCALER_OVER_PLAIN)
+         {
+            over += g.draws[i].count;
+            solid |= !(g.draws[i].flags & RDP_UPSCALER_BLENDED);
+         }
+      CHECK((over != 0) == (behind < 2) && !solid, what[behind]);
+      rdp_upscaler_free(u);
+   }
 }
 
 /* What may be seen through: a room gone dim under one flat rectangle moves
@@ -2104,6 +2154,7 @@ static void test_all(void)
    test_sample_rule();
    test_planes();
    test_translucent();
+   test_over_plain();
    test_history();
 }
 
