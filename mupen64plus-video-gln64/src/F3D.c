@@ -144,14 +144,35 @@ void F3D_Texture( uint32_t w0, uint32_t w1 )
          _SHIFTR( w0, 0, 8 ) );
 }
 
+/* The microcode's own copy of the RDP's modes (rsp_othermode.h) */
+static struct rsp_othermode l_own;
+
+void F3D_StartOtherMode( uint32_t uc_dstart )
+{
+	rsp_othermode_start(&l_own, gfx_info.RDRAM, RDRAMSize, uc_dstart);
+}
+
 void F3D_SetOtherMode_H( uint32_t w0, uint32_t w1 )
 {
-	gln64gSPSetOtherMode_H(rsp_othermode_mask_f3d(w0), w1);
+	rsp_othermode_h_f3d(&l_own, w0, w1);
+	gln64gSPSendOtherMode(l_own.h, l_own.l);
 }
 
 void F3D_SetOtherMode_L( uint32_t w0, uint32_t w1 )
 {
-	gln64gSPSetOtherMode_L(rsp_othermode_mask_f3d(w0), w1);
+	rsp_othermode_l_f3d(&l_own, w0, w1);
+	gln64gSPSendOtherMode(l_own.h, l_own.l);
+}
+
+/* S2DEX's, and ZSort's: what the RDP has is what they go on from */
+void S2DEX_SetOtherMode_H( uint32_t w0, uint32_t w1 )
+{
+	gln64gSPSetOtherMode_H(rsp_othermode_mask_s2dex(w0), w1);
+}
+
+void S2DEX_SetOtherMode_L( uint32_t w0, uint32_t w1 )
+{
+	gln64gSPSetOtherMode_L(rsp_othermode_mask_s2dex(w0), w1);
 }
 
 void F3D_SetGeometryMode( uint32_t w0, uint32_t w1 )

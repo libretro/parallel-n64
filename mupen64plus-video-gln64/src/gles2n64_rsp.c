@@ -69,6 +69,7 @@ void RSP_ProcessDList(void)
 
    if ((uc_start != __RSP.uc_start) || (uc_dstart != __RSP.uc_dstart))
       gln64gSPLoadUcodeEx( uc_start, uc_dstart, uc_dsize );
+   F3D_StartOtherMode( uc_dstart );
 
    gln64gDPSetAlphaCompare(G_AC_NONE);
    gln64gDPSetDepthSource(G_ZS_PIXEL);

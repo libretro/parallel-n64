@@ -205,14 +205,45 @@ void gli_F3D_Texture( u32 w0, u32 w1 )
 				_SHIFTR( w0, 0, 8 ) );
 }
 
+/* The microcode's own copy of the RDP's modes (rsp_othermode.h) */
+static struct rsp_othermode l_own;
+
+void gli_F3D_StartOtherMode( u32 uc_dstart )
+{
+	rsp_othermode_start(&l_own, RDRAM, RDRAMSize, uc_dstart);
+}
+
 void gli_F3D_SetOtherMode_H( u32 w0, u32 w1 )
 {
-	gli_gSPSetOtherMode_H(rsp_othermode_mask_f3d(w0), w1);
+	/* hacks made with those tools go on from what the RDP has, as the
+	 * plugins they were made on did */
+	if (gli_legacy_sm64_tools()) {
+		gli_gSPSetOtherMode_H(rsp_othermode_mask_f3d(w0), w1);
+		return;
+	}
+	rsp_othermode_h_f3d(&l_own, w0, w1);
+	gli_gSPSendOtherMode(l_own.h, l_own.l);
 }
 
 void gli_F3D_SetOtherMode_L( u32 w0, u32 w1 )
 {
-	gli_gSPSetOtherMode_L(rsp_othermode_mask_f3d(w0), w1);
+	if (gli_legacy_sm64_tools()) {
+		gli_gSPSetOtherMode_L(rsp_othermode_mask_f3d(w0), w1);
+		return;
+	}
+	rsp_othermode_l_f3d(&l_own, w0, w1);
+	gli_gSPSendOtherMode(l_own.h, l_own.l);
+}
+
+/* S2DEX's, and ZSort's: what the RDP has is what they go on from */
+void gli_S2DEX_SetOtherMode_H( u32 w0, u32 w1 )
+{
+	gli_gSPSetOtherMode_H(rsp_othermode_mask_s2dex(w0), w1);
+}
+
+void gli_S2DEX_SetOtherMode_L( u32 w0, u32 w1 )
+{
+	gli_gSPSetOtherMode_L(rsp_othermode_mask_s2dex(w0), w1);
 }
 
 void gli_F3D_EndDL( u32 w0, u32 w1 )

@@ -258,6 +258,11 @@ static UcodeData g_UcodeData[] =
 
 FiddledVtx * g_pVtxBase=NULL;
 
+/* Fast3D's and F3DEX 1.x's own copy of the RDP's modes (rsp_othermode.h), and
+ * whether the microcode is S2DEX or ZSort, which go on from what the RDP has */
+static struct rsp_othermode g_ownOtherMode;
+static bool g_otherModeOfRDP;
+
 SetImgInfo g_TI = { G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, 0 };
 SetImgInfo g_CI = { G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, 0 };
 SetImgInfo g_ZI = { G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, 0 };
@@ -604,6 +609,8 @@ static void RDP_SetLineUcodeMap(int ucode)
 
 void RSP_SetUcode(int ucode, bool lines, uint32_t ucStart, uint32_t ucDStart, uint32_t ucSize)
 {
+    g_otherModeOfRDP = ucode == 7 || ucode == 13 || ucode == 20;
+
     /* the line ucodes are F3DEX's and F3DEX2's (ucodes 1 and 5) */
     lines = lines && (ucode == 1 || ucode == 5);
     if( status.ucodeHasBeenSet && gRSP.ucode == ucode && ucodeLines == lines )
@@ -832,6 +839,8 @@ void DLParser_Process(OSTask * pTask)
         uint32_t ucode = DLParser_CheckUcode(pTask->t.ucode, pTask->t.ucode_data, pTask->t.ucode_size, pTask->t.ucode_data_size);
         RSP_SetUcode(ucode, ucodeCheckedLines, pTask->t.ucode, pTask->t.ucode_data, pTask->t.ucode_size);
     }
+
+    rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data);
 
     /* Initialize stack */
     status.bN64FrameBufferIsUsed = false;

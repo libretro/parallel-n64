@@ -3,12 +3,17 @@
  *  - Graphics/RSP/rsp_othermode.h gives, for every length and place a command
  *    can hold, what the microcodes' own instructions do, run here one by one
  *    on the RSP's registers;
- *  - and for what the SDK's macros write, the field they name.
+ *  - and for what the SDK's macros write, the field they name;
+ *
+ *  - S2DEX's is Fast3D's, but for all 32 bits;
+ *  - Fast3D's own copy of the modes starts as the microcode's data has it, or
+ *    as Fast3D's does where that has none, or lies outside RDRAM.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "../Graphics/RSP/rsp_othermode.h"
 
@@ -85,7 +90,34 @@ int main(void)
             printf("F3D, %u bits at %u\n", (unsigned)len, (unsigned)sft);
             failures++;
          }
+         if (rsp_othermode_mask_s2dex(0xba000000u | sft << 8 | len) != field)
+         {
+            printf("S2DEX, %u bits at %u\n", (unsigned)len, (unsigned)sft);
+            failures++;
+         }
       }
+   for (i = 0; i < 5; i++)
+   {
+      /* at 0x118; at 0xb8; both; nowhere; at 0x118, past the end */
+      static const uint32_t want[5] = { 0xef111111u, 0xef222222u, 0xef111111u, 0xef080cffu, 0xef080cffu };
+      uint32_t ram[0x200];
+      struct rsp_othermode own;
+      const uint32_t data = i == 4 ? 0x6ecu : 0x200u;
+      memset(ram, 0, sizeof(ram));
+      if (i == 0 || i == 2)
+      {
+         ram[(data + 0x118) / 4] = 0xef111111u;
+         ram[(data + 0x11c) / 4] = 7;
+      }
+      if (i == 1 || i == 2)
+         ram[(data + 0xb8) / 4] = 0xef222222u;
+      rsp_othermode_start(&own, ram, sizeof(ram), 0x80000000u | data);
+      if (own.h != want[i] || own.l != (i == 0 || i == 2 ? 7u : 0u))
+      {
+         printf("the copy at start, %u: %08x %08x\n", (unsigned)i, (unsigned)own.h, (unsigned)own.l);
+         failures++;
+      }
+   }
    if (failures)
       printf("test_rsp_othermode: %d wrong\n", failures);
    else

@@ -47,6 +47,7 @@ void gli_F3DEX_Branch_Z( u32 w0, u32 w1 )
 void gli_F3DEX_Load_uCode( u32 w0, u32 w1 )
 {
 	gli_gSPLoadUcodeEx( w1, gDP.half_1, _SHIFTR( w0, 0, 16 ) + 1 );
+	gli_F3D_StartOtherMode( gDP.half_1 );
 }
 
 void gli_F3DEX_Init(void)

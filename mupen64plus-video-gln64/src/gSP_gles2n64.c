@@ -1355,6 +1355,21 @@ void gln64gSPSetOtherMode_L(uint32_t _mask, uint32_t _data)
 		gDP.changed |= CHANGED_RENDERMODE;
 }
 
+/* both words, as a microcode with a copy of its own sends them */
+void gln64gSPSendOtherMode(uint32_t _h, uint32_t _l)
+{
+	const uint32_t h = gDP.otherMode.h ^ (_h & 0x00FFFFFF);
+	const uint32_t l = gDP.otherMode.l ^ _l;
+
+	gDP.otherMode.h ^= h;
+	gDP.otherMode.l ^= l;
+
+	if (h & 0x00300000)
+		gDP.changed |= CHANGED_CYCLETYPE;
+	if (l & 0xFFFFFFF8)
+		gDP.changed |= CHANGED_RENDERMODE;
+}
+
 void gln64gSPLine3D( int32_t v0, int32_t v1, int32_t flag )
 {
    OGL_DrawLine(v0, v1, 1.5f );

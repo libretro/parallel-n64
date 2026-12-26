@@ -701,21 +701,15 @@ void f3dex2_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
             case 0xb9:                          /* G_SETOTHERMODE_L (GBI 1) */
             case 0xba:                          /* G_SETOTHERMODE_H (GBI 1) */
             {
-                unsigned int length = w0 & 0xffu;
-                unsigned int shift  = (w0 >> 8) & 0xffu;
-                unsigned int mask;
+                unsigned int mask = rsp_othermode_mask_s2dex(w0);
                 int32_t two[2];
-                if (length >= 32u)
-                    mask = 0xffffffffu;
-                else
-                    mask = ((1u << length) - 1u) << shift;
                 if (cmd == 0xba)
                     s_othermode_h = (s_othermode_h & ~mask)
-                                  | ((unsigned int)w1 & mask)
+                                  | (unsigned int)w1
                                   | (0x2fu << 24);
                 else
                     s_othermode_l = (s_othermode_l & ~mask)
-                                  | ((unsigned int)w1 & mask);
+                                  | (unsigned int)w1;
                 two[0] = (int32_t)(s_othermode_h | (0x2fu << 24));
                 two[1] = (int32_t)s_othermode_l;
                 rdp_fifo_append(fifo, two, 2);
@@ -866,6 +860,14 @@ void f3dex2_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
                      * already does this; the GBI1 path was missing it. */
                     if (rdp_id == 0x2d)
                         s2dex_set_scissor(w0, w1);
+                    /* SET_OTHER_MODES (0xEF -> 0x2f) sets the mirror too: the
+                     * two ways to set the modes could not be mixed in F3DEX,
+                     * and can in S2DEX (N64 Programming Manual, 25.5). */
+                    if (rdp_id == 0x2f)
+                    {
+                        s_othermode_h = (unsigned int)w0;
+                        s_othermode_l = (unsigned int)w1;
+                    }
                     /* SET_COLOR_IMAGE (0x3f), SET_Z_IMAGE (0x3e) and
                      * SET_TEXTURE_IMAGE (0x3d) carry a DRAM pointer in w1
                      * that may be segmented; the S2DEX microcode resolves it

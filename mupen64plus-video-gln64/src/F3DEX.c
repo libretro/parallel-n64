@@ -51,6 +51,7 @@ void F3DEX_Branch_Z( uint32_t w0, uint32_t w1 )
 void F3DEX_Load_uCode( uint32_t w0, uint32_t w1 )
 {
    gln64gSPLoadUcodeEx( w1, gDP.half_1, _SHIFTR( w0, 0, 16 ) + 1 );
+   F3D_StartOtherMode( gDP.half_1 );
 }
 
 void F3DEX_Init(void)

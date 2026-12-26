@@ -1887,6 +1887,23 @@ void gli_gSPSetOtherMode_L(u32 _mask, u32 _data)
 
 }
 
+/* both words, as a microcode with a copy of its own sends them */
+void gli_gSPSendOtherMode(u32 _h, u32 _l)
+{
+	const u32 h = gDP.otherMode.h ^ (_h & 0x00FFFFFF);
+	const u32 l = gDP.otherMode.l ^ _l;
+
+	gDP.otherMode.h ^= h;
+	gDP.otherMode.l ^= l;
+
+	if (h & 0x00300000)
+		gDP.changed |= CHANGED_CYCLETYPE;
+	if (l & 0x00000003)
+		gDP.changed |= CHANGED_ALPHACOMPARE;
+	if (l & 0xFFFFFFF8)
+		gDP.changed |= CHANGED_RENDERMODE;
+}
+
 void gli_gSPLine3D(u32 v0, u32 v1, s32 wd, u32 flag)
 {
 	gli_drawer_draw_line(v0, v1, 1.5f + wd * 0.5f, flag);

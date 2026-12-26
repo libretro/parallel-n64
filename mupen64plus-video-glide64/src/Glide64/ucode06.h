@@ -1080,6 +1080,7 @@ static void uc6_loaducode(uint32_t w0, uint32_t w1)
    memcpy (microcode, gfx_info.RDRAM+addr, size);
 
    microcheck ();
+   uc0_startothermode(RSP_SegmentToPhysical(gDP.half_1));
 }
 
 static void uc6_sprite2d(uint32_t w0, uint32_t w1)

@@ -188,6 +188,7 @@ void RSP_GBI1_LoadUCode(Gfx *gfx)
 
     ucode = DLParser_CheckUcode(dwUcStart, dwUcDStart, dwSize, 8);
     RSP_SetUcode(ucode, ucodeCheckedLines, dwUcStart, dwUcDStart, dwSize);
+    rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, dwUcDStart);
 }
 
 void RSP_GFX_Force_Matrix(uint32_t dwAddr)
@@ -217,6 +218,7 @@ void RSP_S2DEX_SPObjLoadTxtr_Ucode1(Gfx *gfx)
     /* Add S2DEX ucode supporting to F3DEX, see game DT and others */
     status.bUseModifiedUcodeMap = true;
     RSP_SetUcode(1, false, 0, 0, 0);
+    g_otherModeOfRDP = true;
     memcpy( &LoadedUcodeMap, &ucodeMap1, sizeof(UcodeMap));
     
     LoadedUcodeMap[S2DEX_OBJ_MOVEMEM]     = &RSP_S2DEX_OBJ_MOVEMEM;

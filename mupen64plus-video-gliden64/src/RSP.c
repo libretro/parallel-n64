@@ -166,6 +166,7 @@ void _runDisplayList(void)
 
 		if ((uc_start != RSP.uc_start) || (uc_dstart != RSP.uc_dstart))
 			gli_gSPLoadUcodeEx(uc_start, uc_dstart, uc_dsize);
+		gli_F3D_StartOtherMode(uc_dstart);
 		/* the microcode's data segment, the clip ratio in it, comes with every task */
 		gSP.clipRatio = gli_tri_clip_default_ratio(gli_GBI->type);
 

@@ -200,41 +200,32 @@ static void uc0_texture(uint32_t w0, uint32_t w1)
          );
 }
 
-/* what one of these two clears for its second word, all of which is set */
-static uint32_t uc0_othermode_mask(uint32_t w0)
+/* The RDP's modes, a word at a time. @touched: the bits set, changed or not */
+static void othermode_h_set(uint32_t touched, uint32_t mode)
 {
-   if ((settings.ucode == ucode_F3DEX2) || (settings.ucode == ucode_CBFD))
-      return rsp_othermode_mask_f3dex2(w0);
-   return rsp_othermode_mask_f3d(w0);
-}
+   gDP.otherMode.h = mode;
 
-static void othermode_h_set(uint32_t mask, uint32_t w1)
-{
-   gDP.otherMode.h = (gDP.otherMode.h & ~mask) | w1;
-   mask           |= w1;
-
-   if (mask & 0x00003000) /* filter mode */
+   if (touched & 0x00003000) /* filter mode */
       g_gdp.flags |= UPDATE_TEXTURE;
 
-   if (mask & 0x0000C000) /* tlut mode	*/
+   if (touched & 0x0000C000) /* tlut mode	*/
    {		
       rdp.tlut_mode = (uint8_t)((gDP.otherMode.h & 0x0000C000) >> 14);		
       FRDP ("tlut mode: %s\n", str_tlut[rdp.tlut_mode]);		
    }
 
-   if (mask & 0x00300000) // cycle type
+   if (touched & 0x00300000) // cycle type
       g_gdp.flags |= UPDATE_ZBUF_ENABLED;
 }
 
-static void othermode_l_set(uint32_t mask, uint32_t w1)
+static void othermode_l_set(uint32_t touched, uint32_t mode)
 {
-   gDP.otherMode.l = (gDP.otherMode.l & ~mask) | w1;
-   mask           |= w1;
+   gDP.otherMode.l = mode;
 
-   if (mask & RDP_ALPHA_COMPARE) // alpha compare
+   if (touched & RDP_ALPHA_COMPARE) // alpha compare
       g_gdp.flags |= UPDATE_ALPHA_COMPARE;
 
-   if (mask & 0xFFFFFFF8) // rendermode / blender bits
+   if (touched & 0xFFFFFFF8) // rendermode / blender bits
    {
       rdp.render_mode_changed |= rdp.rm ^ gDP.otherMode.l;
       rdp.rm = gDP.otherMode.l;
@@ -245,14 +236,63 @@ static void othermode_l_set(uint32_t mask, uint32_t w1)
    // there is not one setothermode_l that's not handled :)
 }
 
+/* Fast3D's and F3DEX 1.x's own copy of them (rsp_othermode.h) */
+static struct rsp_othermode uc0_own;
+
+static void uc0_startothermode(uint32_t data)
+{
+   rsp_othermode_start(&uc0_own, gfx_info.RDRAM, BMASK + 1, data);
+}
+
+/* and both words of it as they send them, with a command that set @h and @l */
+static void uc0_sendothermode(uint32_t h, uint32_t l)
+{
+   const uint32_t mode = uc0_own.h & 0x00FFFFFF;
+
+   othermode_h_set(h | (gDP.otherMode.h ^ mode) | 0x0000C000, mode);
+   othermode_l_set(l | (gDP.otherMode.l ^ uc0_own.l), uc0_own.l);
+}
+
+/* what a microcode that goes on from what the RDP has clears, or 0: Fast3D
+ * and F3DEX 1.x do not */
+static int uc0_othermode_mask(uint32_t w0, uint32_t *mask)
+{
+   switch (settings.ucode)
+   {
+      case ucode_F3DEX2:
+      case ucode_CBFD:
+         *mask = rsp_othermode_mask_f3dex2(w0);
+         return 1;
+      case ucode_S2DEX:
+      case ucode_zSort:
+         *mask = rsp_othermode_mask_s2dex(w0);
+         return 1;
+   }
+   return 0;
+}
+
 static void uc0_setothermode_h(uint32_t w0, uint32_t w1)
 {
-   othermode_h_set(uc0_othermode_mask(w0), w1);
+   uint32_t mask;
+   if (uc0_othermode_mask(w0, &mask))
+      othermode_h_set(mask | w1, (gDP.otherMode.h & ~mask) | w1);
+   else
+   {
+      rsp_othermode_h_f3d(&uc0_own, w0, w1);
+      uc0_sendothermode(rsp_othermode_mask_f3d(w0) | w1, 0);
+   }
 }
 
 static void uc0_setothermode_l(uint32_t w0, uint32_t w1)
 {
-   othermode_l_set(uc0_othermode_mask(w0), w1);
+   uint32_t mask;
+   if (uc0_othermode_mask(w0, &mask))
+      othermode_l_set(mask | w1, (gDP.otherMode.l & ~mask) | w1);
+   else
+   {
+      rsp_othermode_l_f3d(&uc0_own, w0, w1);
+      uc0_sendothermode(0, rsp_othermode_mask_f3d(w0) | w1);
+   }
 }
 
 static void uc0_setgeometrymode(uint32_t w0, uint32_t w1)

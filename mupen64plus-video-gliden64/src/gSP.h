@@ -209,6 +209,7 @@ void gli_gSPSetGeometryMode( u32 mode );
 void gli_gSPClearGeometryMode( u32 mode );
 void gli_gSPSetOtherMode_H(u32 _mask, u32 _data);
 void gli_gSPSetOtherMode_L(u32 _mask, u32 _data);
+void gli_gSPSendOtherMode(u32 _h, u32 _l);
 void gli_gSPLine3D(u32 v0, u32 v1, s32 wd, u32 flag);
 void gli_gSPSetStatus(u32 sid, u32 val);
 void gli_gSPSetDMAOffsets( u32 mtxoffset, u32 vtxoffset );

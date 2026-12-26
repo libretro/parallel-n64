@@ -65,6 +65,7 @@ void gln64gSPSetGeometryMode( uint32_t mode );
 void gln64gSPClearGeometryMode( uint32_t mode );
 void gln64gSPSetOtherMode_H(uint32_t _mask, uint32_t _data);
 void gln64gSPSetOtherMode_L(uint32_t _mask, uint32_t _data);
+void gln64gSPSendOtherMode(uint32_t _h, uint32_t _l);
 void gln64gSPLine3D( int32_t v0, int32_t v1, int32_t flag );
 void gln64gSPLineW3D( int32_t v0, int32_t v1, int32_t wd, int32_t flag );
 void gln64gSPObjRectangle( uint32_t sp );
