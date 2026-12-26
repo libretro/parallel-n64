@@ -244,27 +244,28 @@ jobs:
           exit "$rc"
 
   apple:
-    name: ${{ matrix.platform }}
+    name: ios-arm64, tvos-arm64
     runs-on: macos-latest
     concurrency:
-      group: ${{ github.workflow }}-apple-${{ matrix.platform }}-${{ github.head_ref || github.ref }}
+      group: ${{ github.workflow }}-apple-${{ github.head_ref || github.ref }}
       cancel-in-progress: false
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ios-arm64
-            made: parallel_n64_libretro_ios.dylib
-          - platform: tvos-arm64
-            made: parallel_n64_libretro_tvos.dylib
+    timeout-minutes: 60
+    env:
+      # (what links OpenGL or Metal, or no Objective-C, is not what is wanted)
+      BUILD: |
+        set -o pipefail
+        make platform=$1 clean > /dev/null
+        make platform=$1 -j"$(sysctl -n hw.ncpu)" 2>&1 | tee said.txt || { eval "$ANNOTATE"; exit 1; }
+        otool -L $2 | tee imports.txt
+        grep -q libobjc imports.txt
+        if grep -i 'OpenGL\|/Metal' imports.txt; then echo "the core links OpenGL or Metal"; exit 1; fi
+    # (both on one Mac: there are five for all of the organization)
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build the core, which has Metal alone
-        run: |
-          set -o pipefail
-          make platform=${{ matrix.platform }} -j"$(sysctl -n hw.ncpu)" 2>&1 | tee said.txt || { eval "$ANNOTATE"; exit 1; }
-          otool -L ${{ matrix.made }} | tee imports.txt
-          grep -q libobjc imports.txt
-          if grep -i 'OpenGL\|/Metal' imports.txt; then echo "the core links OpenGL or Metal"; exit 1; fi
+      - name: Build the core for iOS, which has Metal alone
+        run: bash -e -c "$BUILD" build ios-arm64 parallel_n64_libretro_ios.dylib
+
+      - name: Build the core for tvOS, which has Metal alone
+        if: ${{ !cancelled() }}
+        run: bash -e -c "$BUILD" build tvos-arm64 parallel_n64_libretro_tvos.dylib
