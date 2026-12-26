@@ -518,6 +518,8 @@ static int32_t upscaler_offset(int32_t value, double delta)
 void rdp_upscaler_ground(rdp_upscaler_vertex_t *v, unsigned width, unsigned height)
 {
    memset(v, 0, 3 * sizeof(*v));
+   /* (behind all of them: that depth is not kept, but says what hid it) */
+   v[0].z = v[1].z = v[2].z = 1.0f;
    v[1].x = 2.0f * (float)width;
    v[2].y = 2.0f * (float)height;
 }
@@ -2623,6 +2625,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       unsigned count           = 3;
       bool fresh               = false;
       uint32_t novelty;
+      float depth;
       bool blended;
       unsigned flags           = p->flags
          & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TRANSLUCENT
@@ -2689,6 +2692,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             ? RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT : 0;
          /* (without a scene there is nothing for it to be in front of) */
          novelty = (fresh ? UPSCALER_FRESH : 0u) | (flags && overlay ? UPSCALER_FRONT : 0u);
+         /* (and what is not, a backdrop, is behind all of it: that depth is
+          * not kept, but says what hid it) */
+         depth   = flags ? 0.0f : 1.0f;
          if (outlines)
          {
             const double wide = p->x[1] - p->x[0], high = p->y[1] - p->y[0];
@@ -2699,6 +2705,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             {
                shape.x[j] = (p->x[j == 1 || j == 2] - ox) * s + out->jitter_x;
                shape.y[j] = (p->y[j >= 2] - oy) * s + out->jitter_y;
+               shape.z[j] = depth;
             }
             shape.motion[0] = wide != 0.0 ? (move[1] - move[0]) / wide : 0.0;
             shape.motion[2] = move[0] * s - shape.motion[0] * shape.x[0];
@@ -2711,7 +2718,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          {
             v[j].x        = (p->x[corners[j][0]] - ox) * s + out->jitter_x;
             v[j].y        = (p->y[corners[j][1]] - oy) * s + out->jitter_y;
-            v[j].z        = 0.0f;
+            v[j].z        = depth;
             v[j].motion_x = (float)move[corners[j][0]] * s;
             v[j].motion_y = (float)move[corners[j][1] + 2] * s;
             memset(v[j].plane, 0, sizeof(v[j].plane));
@@ -2740,6 +2747,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool told   = false;
          bool texels = false;
          bool front  = false;
+         bool hidden = false;
          bool by_corners = false;
          bool backdrop   = false;
          bool slides     = false;
@@ -2794,7 +2802,11 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   perm[2] = 2;
                }
             }
-            if (q && q != &u->turned)
+            /* (it faced away: nobody saw it, and where it was something else
+             * was seen) */
+            if (q == &u->turned)
+               fresh = true;
+            else if (q)
                turn = (long)(q - u->prev) - (long)i;
             same = !texels && q && upscaler_same_corners(p, q);
             cut  = upscaler_cut(p, ox, oy, w, h);
@@ -3000,6 +3012,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
             flags |= blended ? RDP_UPSCALER_BLENDED : RDP_UPSCALER_CUT_OUT;
          novelty = (fresh ? UPSCALER_FRESH : 0u) | (front && overlay ? UPSCALER_FRONT : 0u);
+         /* (as a backdrop's rectangles are) */
+         hidden  = !(flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE));
          if (outlines)
          {
             upscaler_shape_t shape;
@@ -3010,7 +3024,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                const unsigned k = (p->flags & UPSCALER_VERTICES) && j > 2 ? 2 : j;
                shape.x[j] = (p->x[k] - ox) * s + p->grow_x[k] + out->jitter_x;
                shape.y[j] = (p->y[k] - oy) * s + p->grow_y[k] + out->jitter_y;
-               shape.z[j] = front ? 0.0f : p->z[k];
+               shape.z[j] = front ? 0.0f : hidden ? 1.0f : p->z[k];
             }
             for (j = 0; j < 2 && moved; j++)
             {
@@ -3031,7 +3045,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             float y       = p->y[k] + p->grow_y[k] / s;
             v[j].x        = (x - ox) * s + out->jitter_x;
             v[j].y        = (y - oy) * s + out->jitter_y;
-            v[j].z        = front ? 0.0f : p->z[k];
+            v[j].z        = front ? 0.0f : hidden ? 1.0f : p->z[k];
             v[j].motion_x = moved ? (affine[0] * x + affine[1] * y + affine[2] - x) * s : 0.0f;
             v[j].motion_y = moved ? (affine[3] * x + affine[4] * y + affine[5] - y) * s : 0.0f;
             memcpy(v[j].plane, pl, sizeof(pl));

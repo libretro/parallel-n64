@@ -43,7 +43,9 @@ void main()
 {
 	if (registers.translucent < -0.5)
 	{
-		gl_Position = vec4(float(gl_VertexIndex & 1) * 4.0 - 1.0, float(gl_VertexIndex >> 1) * 4.0 - 1.0, 0.0, 1.0);
+		/* (behind all of them, or, less still, in front: a black bar) */
+		gl_Position = vec4(float(gl_VertexIndex & 1) * 4.0 - 1.0, float(gl_VertexIndex >> 1) * 4.0 - 1.0,
+				registers.translucent < -1.5 ? 0.0 : 1.0, 1.0);
 		vMotion = vec2(0.0);
 		vPlaneA0 = vPlaneA1 = vPlaneAW = vPlaneB0 = vPlaneB1 = vPlaneBW = vec3(0.0);
 		vWriter = vec2(0.0);

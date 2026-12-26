@@ -1,0 +1,27 @@
+/* What the frame before had where a pixel was (upscaler_writer.frag and
+ * upscaler_seen.frag, whose registers have inv_resolution) */
+/* the depth of the frame before */
+layout(set = 0, binding = 2) uniform texture2D uDepthBefore;
+
+/* Whether that was nearer than this is, by a twentieth: more than the view
+ * goes on in a frame. What has no depth but the nearest is told of by the
+ * mask. */
+bool upscaler_nearer(vec2 at)
+{
+	vec2 inside = clamp(at, vec2(0.5), vec2(1.0) / registers.inv_resolution - vec2(0.5));
+	float depth = texelFetch(uDepthBefore, ivec2(inside), 0).x;
+	return depth > 0.0 && 1.0 - depth > (1.0 - gl_FragCoord.z) * 1.05 + 0.00002;
+}
+
+/* What comes out from behind something has no history: that is of what hid
+ * it. By the edge of what stands still a pixel is one and the other in turns,
+ * as the frames are jittered: there it has to have been well behind. */
+bool upscaler_uncovered(vec2 was, vec2 motion)
+{
+	if (!upscaler_nearer(was))
+		return false;
+	if (max(abs(motion.x), abs(motion.y)) >= 0.5)
+		return true;
+	return upscaler_nearer(was + vec2(1.0, 0.0)) && upscaler_nearer(was - vec2(1.0, 0.0))
+		&& upscaler_nearer(was + vec2(0.0, 1.0)) && upscaler_nearer(was - vec2(0.0, 1.0));
+}

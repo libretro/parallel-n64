@@ -152,6 +152,50 @@ static spv_c motion_in_view(spv_module *m, uint32_t push, spv_v at)
          spv_and(m, spv_cond(spv_le(m, x, spv_x(m, view, 2))), spv_cond(spv_le(m, y, spv_x(m, view, 3)))));
 }
 
+/* Whether what the frame before had there was nearer than @z is, by a
+ * twentieth (upscaler_writer.frag) */
+static spv_c motion_nearer(spv_module *m, uint32_t push, uint32_t depths, spv_v at, float dx, float dy, spv_v z)
+{
+   spv_v size  = spv_div(m, spv_vec(m, T_F2, 1.f, 1.f, 0.f, 0.f),
+         spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_INV_RESOLUTION, T_F2));
+   spv_v there = spv_min(m, spv_max(m, spv_add(m, at, spv_vec(m, T_F2, dx, dy, 0.f, 0.f)),
+            spv_vec(m, T_F2, 0.5f, 0.5f, 0.f, 0.f)), spv_sub(m, size, spv_vec(m, T_F2, 0.5f, 0.5f, 0.f, 0.f)));
+   spv_v depth = spv_x(m, spv_fetch(m, spv_load_sampler(m, depths, spv_sampled_image(m, 0, 0)),
+            spv_to_int(m, there)), 0);
+   return spv_and(m, spv_cond(spv_gt(m, depth, spv_f(m, 0.f))),
+         spv_cond(spv_gt(m, spv_sub(m, spv_f(m, 1.f), depth),
+               spv_add(m, spv_mul(m, spv_sub(m, spv_f(m, 1.f), z), spv_f(m, 1.05f)), spv_f(m, 0.00002f)))));
+}
+
+/* @out whole where what the frame before had @was hid this: its history is of
+ * that. By the edge of what stands still a pixel is one and the other in
+ * turns, as the frames are jittered: there it has to have been well behind. */
+static void motion_uncovered(spv_module *m, uint32_t push, uint32_t depths, spv_v was, spv_v z, spv_v front,
+      spv_v moved, spv_var out)
+{
+   spv_if_t hid, still;
+   spv_var  whole = spv_local(m, T_F1);
+   if (spv_if(m, &hid, spv_and(m, spv_cond(spv_lt(m, front, spv_f(m, 0.5f))),
+               motion_nearer(m, push, depths, was, 0.f, 0.f, z))))
+   {
+      spv_store(m, whole, spv_f(m, 1.f));
+      if (spv_if(m, &still, spv_cond(spv_lt(m, spv_max(m, spv_x(m, moved, 0), spv_x(m, moved, 1)), spv_f(m, 0.5f)))))
+      {
+         spv_if_t beside;
+         if (spv_if(m, &beside, spv_not(m, spv_and(m,
+                        spv_and(m, motion_nearer(m, push, depths, was, 1.f, 0.f, z),
+                           motion_nearer(m, push, depths, was, -1.f, 0.f, z)),
+                        spv_and(m, motion_nearer(m, push, depths, was, 0.f, 1.f, z),
+                           motion_nearer(m, push, depths, was, 0.f, -1.f, z))))))
+            spv_store(m, whole, spv_f(m, 0.f));
+         spv_endif(m, &beside);
+      }
+      spv_endif(m, &still);
+      spv_store(m, out, spv_max(m, spv_load(m, out), spv_load(m, whole)));
+   }
+   spv_endif(m, &hid);
+}
+
 const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
 {
    const int seen   = kind == DXQ_MOTION_SEEN_FS;
@@ -220,6 +264,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
       spv_if_t has_planes, has_w, has_det, near_enough, other;
       spv_v    in_name, mask, fresh, front, whole;
       uint32_t names = 0, behind = 0; /* or the mask of the frame before */
+      uint32_t depths = 0;            /* and its depth */
 
       in_name.id = 0;
       in_name.t  = T_F1;
@@ -244,6 +289,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          spv_decorate(m, in_name.id, SPV_DEC_FLAT);
          names = declare_sampler(m, 0, VKR_BIND_TEX0);
          behind = declare_sampler(m, 0, VKR_BIND_TEX1);
+         depths = declare_sampler(m, 0, VKR_BIND_NOISE);
       }
       spv_begin_main(m);
       if (writer)
@@ -270,8 +316,11 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          {
             /* (the pixel's writer, new: all of it is) */
             mask = spv_max(m, blue, spv_mul(m, fresh, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f))));
+            /* 1 for the pixel's writer where there is a frame before */
+            whole = spv_mul(m, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f)),
+                  spv_step(m, spv_f(m, 0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1)));
             /* most are hidden, or whole (a frame shown again has its mask) */
-            if (spv_if(m, &other, spv_cond(spv_lt(m, spv_add(m, mask, spv_step(m, spv_f(m, 1.5f),
+            if (spv_if(m, &other, spv_cond(spv_lt(m, spv_add(m, spv_add(m, mask, whole), spv_step(m, spv_f(m, 1.5f),
                               spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1))), spv_f(m, 0.5f / 255.f)))))
                spv_kill(m);
             spv_endif(m, &other);
@@ -353,6 +402,18 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          /* (even, and not 2) */
          mask  = spv_floor(m, spv_add(m, spv_mul(m, mask, spv_f(m, 127.f)), spv_f(m, 0.5f)));
          mask  = spv_mul(m, spv_mul(m, mask, spv_step(m, spv_f(m, 1.5f), mask)), spv_f(m, 2.f / 255.f));
+         /* (all of it, for this one frame, where the frame before had what
+          * hid it) */
+         {
+            spv_if_t mine;
+            spv_var  out = spv_local(m, T_F1);
+            spv_store(m, out, mask);
+            if (spv_if(m, &mine, spv_cond(spv_gt(m, whole, spv_f(m, 0.5f)))))
+               motion_uncovered(m, push, depths, spv_add(m, spv_xy(m, load_input(m, fc)), spv_load(m, motion)),
+                     spv_x(m, load_input(m, fc), 2), front, spv_abs(m, spv_load(m, motion)), out);
+            spv_endif(m, &mine);
+            mask = spv_load(m, out);
+         }
       }
       else if (writer)
       {
@@ -386,6 +447,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
                      spv_step(m, spv_f(m, 2.5f), level));
                spv_store(m, out, spv_max(m, mask, spv_mul(m, spv_max(m, behind_it, carried),
                            spv_mul(m, spv_sub(m, spv_f(m, 1.f), odd), spv_step(m, spv_f(m, 0.5f), level)))));
+               motion_uncovered(m, push, depths, was, spv_x(m, load_input(m, fc), 2), front, far_, out);
             }
             spv_endif(m, &inside);
             /* (what comes out from under a black bar was not there, and in

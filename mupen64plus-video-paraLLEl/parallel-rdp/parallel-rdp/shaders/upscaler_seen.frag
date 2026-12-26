@@ -7,7 +7,7 @@
  * where that says if the two move alike: a glass and the wall behind it
  * do while the view turns. So how much of the pixel is mixed counts by how
  * far apart they moved, and all of it where the frame before has nothing
- * of the one that is drawn. */
+ * of the one that is drawn, or, of a pixel's writer, had what hid it. */
 layout(location = 0) in vec2 vMotion;
 layout(location = 1) flat in vec3 vPlaneA0;
 layout(location = 2) flat in vec3 vPlaneA1;
@@ -21,7 +21,8 @@ layout(location = 0) out float FragSeen;
 
 layout(push_constant, std430) uniform Registers
 {
-	/* 2: a frame shown again, whose mask is kept: uBehind is that instead
+	vec2 inv_resolution;
+	/* 1: there is a frame before; 2: a frame shown again, whose mask is kept: uBehind is that instead
 	 * (upscaler_writer.frag) */
 	layout(offset = 12) float before;
 	layout(offset = 16) vec2 origin;
@@ -39,6 +40,7 @@ layout(set = 0, binding = 0, std430) readonly buffer Writers
 layout(set = 0, binding = 1) uniform texture2D uBehind;
 
 #include "upscaler_motion.h"
+#include "upscaler_uncovered.h"
 
 void main()
 {
@@ -56,6 +58,16 @@ void main()
 	bool fresh = ((uint(vWriter.y) >> 8u) & 1u) != 0u;
 	if (fresh && mine == (word & 0xffffffu))
 		seen = 1.0;
+	if (registers.before > 0.5 && mine == (word & 0xffffffu))
+	{
+		vec2 motion = upscaler_motion();
+		if (upscaler_uncovered(gl_FragCoord.xy + motion, motion))
+		{
+			/* (for this one frame: odd) */
+			FragSeen = 1.0;
+			return;
+		}
+	}
 	/* most are hidden, or whole */
 	if (seen == 0.0)
 		discard;

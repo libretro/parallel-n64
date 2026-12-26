@@ -444,6 +444,7 @@ static bool upscaler_writers(void *ctx, uint32_t image_addr, rdp_upscaler_writer
 	const rdp_renderer_t *renderer = &p->renderer;
 	writers->buffer = rdp_renderer_upscaled_rdram(renderer);
 	writers->before = p->upscaler_frame.translucent;
+	writers->depth_before = p->upscaler_frame.depth;
 	return writers->buffer && rdp_renderer_writer_plane(renderer, image_addr, &writers->offset, &writers->stride);
 }
 

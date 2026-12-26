@@ -4152,12 +4152,17 @@ static int upscaler_pipelines(vkr_renderer *r, VkShaderModule vs, VkShaderModule
 
 /* The pass that goes by who wrote each pixel: its own three shaders, the
  * names a texture to them */
+/* What it reads: who wrote each pixel, then of the frame before the mask (or
+ * the motion drawn first) and the depth */
+#define UP_READS 3
+static const uint32_t up_reads[UP_READS] = { VKR_BIND_TEX0, VKR_BIND_TEX1, VKR_BIND_NOISE };
+
 static int upscaler_writer_init(vkr_renderer *r)
 {
    static const int kinds[5] = { DXQ_MOTION_SOLID_VS, DXQ_MOTION_FS, DXQ_MOTION_WRITER_VS, DXQ_MOTION_WRITER_FS,
          DXQ_MOTION_SEEN_FS };
    VkShaderModule mod[5];
-   VkDescriptorSetLayoutBinding b[2];
+   VkDescriptorSetLayoutBinding b[UP_READS];
    VkDescriptorSetLayoutCreateInfo dsl;
    VkDescriptorPoolSize size;
    VkDescriptorPoolCreateInfo dp;
@@ -4169,21 +4174,21 @@ static int upscaler_writer_init(vkr_renderer *r)
    int ok = 1;
 
    memset(b, 0, sizeof(b));
-   for (i = 0; i < 2; i++)
+   for (i = 0; i < UP_READS; i++)
    {
-      b[i].binding = i ? VKR_BIND_TEX1 : VKR_BIND_TEX0;
+      b[i].binding = up_reads[i];
       b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
       b[i].descriptorCount = 1;
       b[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
    }
    memset(&dsl, 0, sizeof(dsl));
    dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-   dsl.bindingCount = 2;
+   dsl.bindingCount = UP_READS;
    dsl.pBindings = b;
    if (F(CreateDescriptorSetLayout)(r->device, &dsl, NULL, &r->up_set_layout) != VK_SUCCESS)
       return 0;
    size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-   size.descriptorCount = 4 * r->n_frames;
+   size.descriptorCount = 2 * UP_READS * r->n_frames;
    memset(&dp, 0, sizeof(dp));
    dp.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
    dp.maxSets = 2 * r->n_frames;
@@ -4508,11 +4513,11 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
 }
 
 /* Who wrote the pixels of the framebuffer shown, for the pass to read: its
- * sets given this frame's, and @before's mask. Zero where that is not kept. */
+ * sets given this frame's, and @before's mask and depth. Zero where that is not kept. */
 static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *before, const vkr_upscaler_frame *u)
 {
-   VkDescriptorImageInfo ii[4];
-   VkWriteDescriptorSet wr[4];
+   VkDescriptorImageInfo ii[2 * UP_READS];
+   VkWriteDescriptorSet wr[2 * UP_READS];
    vkr_image *w;
    unsigned i;
    if (!r->writers || !u->shown || u->shown >= MAX_IMAGES || !r->images[u->shown].writer)
@@ -4526,19 +4531,21 @@ static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *
     * without a frame before what is bound is not read, and one shown again
     * has the mask it had) */
    memset(wr, 0, sizeof(wr));
-   for (i = 0; i < 4; i++)
+   for (i = 0; i < 2 * UP_READS; i++)
    {
+      const unsigned what = i % UP_READS;
       ii[i].sampler = r->samplers[0].s;
-      ii[i].imageView = i == 3 && !(before && u->still) ? f->up_view[UP_MV] : (i & 1) && before ? before->up_view[UP_MASK] : w->view;
+      ii[i].imageView = what == 1 && i > UP_READS && !(before && u->still) ? f->up_view[UP_MV]
+         : what && before ? before->up_view[what == 1 ? UP_MASK : UP_DEPTH] : w->view;
       ii[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-      wr[i].dstSet = r->up_set[f - r->frames][i / 2];
-      wr[i].dstBinding = (i & 1) ? VKR_BIND_TEX1 : VKR_BIND_TEX0;
+      wr[i].dstSet = r->up_set[f - r->frames][i / UP_READS];
+      wr[i].dstBinding = up_reads[what];
       wr[i].descriptorCount = 1;
       wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
       wr[i].pImageInfo = &ii[i];
    }
-   F(UpdateDescriptorSets)(r->device, 4, wr, 0, NULL);
+   F(UpdateDescriptorSets)(r->device, 2 * UP_READS, wr, 0, NULL);
    return 1;
 }
 

@@ -3853,6 +3853,7 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    unsigned num_bars;
    const unsigned w = r->f->w, h = r->f->h;
    const d12_tex *before = r->upscaler_before && !u->reset ? r->upscaler_tex[r->upscaler_before - 1] : NULL;
+   const d12_tex *depth_before = NULL;
    unsigned i;
 
    r->upscaler_before = 0;
@@ -3860,7 +3861,8 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
       return 0;
    if (before)
    {
-      before = before == t ? NULL : &before[D12_UP_MASK];
+      depth_before = &before[D12_UP_DEPTH];
+      before = before == t || depth_before->state != D12_STATE_READ ? NULL : &before[D12_UP_MASK];
       if (before && (!before->res || before->w != w || before->h != h || before->state != D12_STATE_READ))
          before = NULL;
    }
@@ -3971,6 +3973,7 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          set_unit(r, 0, names->slot, r->point_clamp);
          /* (without a frame before what is bound is not read) */
          set_unit(r, 1, before ? before->slot : names->slot, r->point_clamp);
+         set_unit(r, 2, before ? depth_before->slot : names->slot, r->point_clamp);
          /* (and before them what is under them all) */
          ID3D12GraphicsCommandList_SetPipelineState(r->list, r->upscaler_pso[D12_MOTION_WRITER][0]);
          ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(r->list, D12_ROOT_PUSH,
@@ -4005,7 +4008,9 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          }
       }
    }
+   /* (the frame after reads both) */
    want_state(r, &t[D12_UP_MASK], D12_STATE_READ);
+   want_state(r, &t[D12_UP_DEPTH], D12_STATE_READ);
    if (names)
       r->upscaler_before = (unsigned)(r->f - r->frames) + 1;
    r->geo.hold = D12_NO_HOLD;

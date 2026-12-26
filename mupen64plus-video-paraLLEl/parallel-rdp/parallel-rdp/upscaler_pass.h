@@ -83,6 +83,8 @@ typedef struct rdp_upscaler_writers
 	/* the mask of the frame before, as the pass left it: what was mixed over
 	 * a pixel there is in its history. NULL without one. */
 	const granite_image_t *before;
+	/* and its depth, there where that is */
+	const granite_image_t *depth_before;
 } rdp_upscaler_writers_t;
 
 /* The same, and then each primitive drawn again on the pixels @writers

@@ -381,6 +381,34 @@ def came_out(dump, count=lambda n: n > 100):
     return None if count(seen) else "%d pixels came out from behind the score" % seen
 
 
+def came_into_view(dump, quad=QUAD):
+    """What the moving quad has just left has no history, the quad's is
+    there; what stands still by its edge and what it moves away from
+    keep theirs."""
+    seen = wrong = missed = 0
+    before = colour = None
+    for n in range(FIRST - 1, LAST + 1):
+        w, h, px = frame(dump, n)
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        now = [tuple(px[4 * at:4 * at + 3]) == tuple(quad) for at in range(w * h)]
+        if before and px != colour:
+            for at in range(w + 1, w * (h - 1) - 1):
+                if now[at] or now[at - 1] or now[at + 1] or now[at - w] or now[at + w]:
+                    continue
+                covered = [before[at + d] for d in (0, -1, 1, -w, w)]
+                if all(covered):
+                    seen += 1
+                    # (a sloping edge may be a pixel off where its depth is)
+                    missed += mask[at] != 255
+                elif not covered[0] and mask[at] == 255:
+                    wrong += 1
+        before, colour = now, px
+    if seen < 100 or wrong * 50 > seen or missed * 20 > seen:
+        return "%d pixels were uncovered, %d of them not told, %d others were" % (seen, missed, wrong)
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
@@ -430,6 +458,7 @@ def main():
             del ENV["LRHOST_SYNC_SLOTS"]
             failures += report("%s: black round the scene is in front" % mode, in_front(dump))
             failures += report("%s: what comes out from behind a score" % mode, came_out(dump))
+            failures += report("%s: what the scene uncovers" % mode, came_into_view(dump))
             for alpha in (0x00, 0x40, 0xF0):
                 for slides in (False, True):
                     veil = os.path.join(tmp, "veil%02x%d.z64" % (alpha, slides))

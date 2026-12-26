@@ -79,9 +79,11 @@ static granite_program_t *writer_program(granite_device_t *device, bool seen)
 	frag.sets[0].storage_buffer_mask = 1u << 0;
 	frag.sets[0].array_size[0] = 1;
 	/* what is behind, or the mask of the frame before */
-	frag.sets[0].separate_image_mask = 1u << 1;
-	frag.sets[0].fp_mask = 1u << 1;
+	frag.sets[0].separate_image_mask = (1u << 1) | (1u << 2);
+	frag.sets[0].fp_mask = (1u << 1) | (1u << 2);
 	frag.sets[0].array_size[1] = 1;
+	/* and its depth */
+	frag.sets[0].array_size[2] = 1;
 	frag.push_constant_size = 64;
 	return granite_program_cache_graphics(&device->program_cache,
 			granite_program_cache_shader(&device->program_cache, upscaler_outline_vert,
@@ -415,7 +417,8 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 
 	memset(targets, 0, sizeof(*targets));
 
-	if (before && (before->info.width != width || before->info.height != height))
+	if (before && (!writers->depth_before || before->info.width != width || before->info.height != height
+				|| writers->depth_before->info.width != width || writers->depth_before->info.height != height))
 		before = NULL;
 	if (writers && !before)
 	{
@@ -474,12 +477,16 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			set_depth_test(cb, false, false);
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
 			granite_cb_set_texture(cb, 0, 1, before ? before->view : nothing->view, -1);
+			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
 			push.translucent = -1.0f;
 			set_push(cb, &push, true);
 			granite_cb_draw(cb, 3, 1, 0, 0);
 			/* and, in front of them all, the bars beside the scene */
 			count = rdp_upscaler_bars(geometry->scene, width, height, bars);
 			set_depth_test(cb, true, true);
+			push.translucent = -2.0f;
+			if (count)
+				set_push(cb, &push, true);
 			for (i = 0; i < count; i++)
 			{
 				VkRect2D bar;
@@ -515,6 +522,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			set_writer_pipeline(device, cb, false);
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
 			granite_cb_set_texture(cb, 0, 1, before ? before->view : nothing->view, -1);
+			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
 			set_push(cb, &push, true);
 			draw_writers(cb, geometry, false);
 		}
@@ -536,6 +544,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			set_seen_pipeline(device, cb);
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
 			granite_cb_set_texture(cb, 0, 1, push.before > 1.5f ? before->view : motion->view, -1);
+			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
 			set_push(cb, &push, true);
 			for (i = 0; i < geometry->num_draws; i++)
 				if (geometry->draws[i].flags & RDP_UPSCALER_BLENDED)
@@ -553,6 +562,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			set_writer_pipeline(device, cb, true);
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
 			granite_cb_set_texture(cb, 0, 1, before ? before->view : nothing->view, -1);
+			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
 			push.translucent = 1.0f;
 			set_push(cb, &push, true);
 			draw_writers(cb, geometry, true);

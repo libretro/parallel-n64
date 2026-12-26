@@ -66,6 +66,7 @@ layout(set = 0, binding = 0, std430) readonly buffer Writers
 layout(set = 0, binding = 1) uniform texture2D uBefore;
 
 #include "upscaler_motion.h"
+#include "upscaler_uncovered.h"
 
 bool upscaler_in_view(vec2 at)
 {
@@ -120,6 +121,9 @@ void main()
 				}
 				else if (level != 0u && (level & 1u) == 0u)
 					mask = float(level + 1u);
+				/* what comes out from behind anything else has none either */
+				if (!front && upscaler_uncovered(was, motion))
+					mask = 255.0;
 			}
 		}
 	}

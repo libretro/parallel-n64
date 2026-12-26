@@ -131,7 +131,9 @@ def run(core, host, alone, alpha, slides=False, score=False):
         if score:
             error = moving.came_out(dump)
             print("what comes out from behind a score has no history: %s" % ("FAIL (%s)" % error if error else "ok"))
-            return 1 if error else 0
+            bared = moving.came_into_view(dump)
+            print("what a triangle uncovers has no history: %s" % ("FAIL (%s)" % bared if bared else "ok"))
+            return 1 if error or bared else 0
         check = subprocess.run([sys.executable, upscaler_check.__file__, dump, log, str(moving.FIRST),
                                 str(moving.LAST), "--moving"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         text = check.stdout.decode("utf-8", "replace").strip()
