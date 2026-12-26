@@ -217,6 +217,7 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
     uint8_t *bytes = MUX_BYTES(mux);
     int i;
     signed cond2, cond3;
+    bool alpha_in_color;
 
     if (same_stage(mux, N64Cycle0RGB, N64Cycle1RGB))
     {
@@ -230,6 +231,12 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
         splitType[N64Cycle1Alpha] = CM_FMT_TYPE_NOT_USED;
     }
 
+    /* cycle 1's colour takes cycle 0's alpha: neither of cycle 0's
+     * equations can be put in cycle 1's, or lost, for it */
+    alpha_in_color = splitType[N64Cycle1RGB] != CM_FMT_TYPE_NOT_USED
+          && (used_in_cycle(mux, MUX_COMBINED|MUX_ALPHAREPLICATE, 1, COLOR_CHANNEL, MUX_MASK_WITH_ALPHA)
+             || used_in_cycle(mux, MUX_COMBALPHA, 1, COLOR_CHANNEL, MUX_MASK));
+
     for (i = 0; i < 4; i++)
     {
         N64CombinerType *m;
@@ -240,23 +247,22 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
         m = &mux->m_n64Combiners[i];
         if (m->c == MUX_0 || m->a == m->b)   m->a = m->b = m->c = MUX_0;
         if (do_complement && (m->b == MUX_1 || m->d == MUX_1))  m->a = m->b = m->c = MUX_0;
-        if (m->a == MUX_0 && m->b == m->d)
+        /* (0 - B) * C + B: B * (1 - C) */
+        if (m->a == MUX_0 && m->b != MUX_0 && m->b == m->d)
         {
-            m->a = m->b;
-            m->b = m->d = 0;
-            /* hack for Mario Tennis */
-            if (options.enableHackForGames == HACK_FOR_MARIO_TENNIS && m->c == MUX_TEXEL1)
+            if (do_complement)
             {
-                if (do_complement)
-                    m->c = MUX_TEXEL0|MUX_COMPLEMENT;
-                else
-                {
-                    m->a = m->c;
-                    m->c = m->b;
-                    m->b = m->a;
-                    m->a = MUX_1;
-                }
+                m->a = m->b;
+                m->b = MUX_0;
+                m->c ^= MUX_COMPLEMENT;
             }
+            else
+            {
+                m->a = MUX_1;
+                m->b = m->c;
+                m->c = m->d;
+            }
+            m->d = MUX_0;
         }
 
         /* Type 1 == D:
@@ -301,7 +307,7 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
 
         if (splitType[i] == CM_FMT_TYPE_D)
         {
-            if ((i == N64Cycle0RGB || i == N64Cycle0Alpha) && splitType[i+2] != CM_FMT_TYPE_NOT_USED)
+            if ((i == N64Cycle0RGB || i == N64Cycle0Alpha) && !alpha_in_color && splitType[i+2] != CM_FMT_TYPE_NOT_USED)
             {
                 /* cycle 1's combined input replaced with cycle 0's D,
                  * cycle 0's result thrown away and cycle 1 put in its
@@ -321,7 +327,7 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
                 continue;
             }
 
-            if ((i == 2 || i == 3) && (m->d&MUX_MASK) == MUX_COMBINED)
+            if ((i == 2 || i == 3) && m->d == MUX_COMBINED)
                 splitType[i] = CM_FMT_TYPE_NOT_USED;
             continue;
         }
@@ -425,8 +431,8 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
         splitType[i] = CM_FMT_TYPE_A_B_C_D;
     }
 
-    if ((splitType[0] == CM_FMT_TYPE_D && splitType[2] != CM_FMT_TYPE_NOT_USED) ||  /* cycle 1 colour */
-        (!used_in_cycle(mux, MUX_COMBINED, 1, COLOR_CHANNEL, MUX_MASK) && !used_in_cycle(mux, MUX_COMBINED, 1, ALPHA_CHANNEL, MUX_MASK) && splitType[2] != CM_FMT_TYPE_NOT_USED))
+    if (!alpha_in_color && splitType[2] != CM_FMT_TYPE_NOT_USED &&  /* cycle 1 colour */
+        (splitType[0] == CM_FMT_TYPE_D || !used_in_cycle(mux, MUX_COMBINED, 1, COLOR_CHANNEL, MUX_MASK)))
     {
         /* cycle 0's colour replaced with cycle 1's, whose combined
          * input was replaced already */
@@ -436,8 +442,8 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
         splitType[2] = CM_FMT_TYPE_NOT_USED;
     }
 
-    if ((splitType[1] == CM_FMT_TYPE_D && splitType[3] != CM_FMT_TYPE_NOT_USED) ||  /* cycle 1 alpha */
-        (!used_in_cycle(mux, MUX_COMBINED, 1, ALPHA_CHANNEL, MUX_MASK) && !used_in_cycle(mux, MUX_COMBINED|MUX_ALPHAREPLICATE, 1, COLOR_CHANNEL, MUX_MASK_WITH_ALPHA) && splitType[3] != CM_FMT_TYPE_NOT_USED))
+    if (!alpha_in_color && splitType[3] != CM_FMT_TYPE_NOT_USED &&  /* cycle 1 alpha */
+        (splitType[1] == CM_FMT_TYPE_D || !used_in_cycle(mux, MUX_COMBINED, 1, ALPHA_CHANNEL, MUX_MASK)))
     {
         /* cycle 0's alpha replaced with cycle 1's, likewise */
         mux->m_n64Combiners[N64Cycle0Alpha] = mux->m_n64Combiners[N64Cycle1Alpha];
@@ -451,9 +457,10 @@ void DecodedMux_Reformat(DecodedMux *mux, bool do_complement)
         /* cycle 0's A*C and cycle 1's A+D as one A*C+D */
         N64CombinerType *c0 = &mux->m_n64Combiners[i];
         N64CombinerType *c1 = &mux->m_n64Combiners[i+2];
-        if (splitType[i] == CM_FMT_TYPE_A_MOD_C && splitType[i+2] == CM_FMT_TYPE_A_ADD_D)
+        if (splitType[i] == CM_FMT_TYPE_A_MOD_C && splitType[i+2] == CM_FMT_TYPE_A_ADD_D && !alpha_in_color
+              && (c1->a == MUX_COMBINED) != (c1->d == MUX_COMBINED))
         {
-            c0->d = (c1->a & MUX_MASK) == MUX_COMBINED ? c1->d : c1->a;
+            c0->d = c1->a == MUX_COMBINED ? c1->d : c1->a;
             splitType[i] = CM_FMT_TYPE_A_MOD_C_ADD_D;
             splitType[i+2] = CM_FMT_TYPE_NOT_USED;
             c1->a = MUX_0;
