@@ -234,6 +234,7 @@ def veiled(dump, alpha, slides):
     """the mask inside the rectangle is of the veil's @alpha where that slides, and none outside"""
     share = alpha / 255.0
     seen = min(1.0, 2.0 * min(share, 1.0 - share)) * 255.0 if slides else 0.0
+    seen = min(seen, 230.0) # (the most it goes to)
     want = tuple(round(c + (255 - c) * share) for c in QUAD)
     for n in range(FIRST, LAST + 1):
         w, _, px = frame(dump, n)
@@ -375,7 +376,7 @@ def came_out(dump, count=lambda n: n > 100):
                 x, y = int(at % w + 0.5 + mx), int(at // w + 0.5 + my)
                 if 0 <= x < w and 0 <= y < h and before[y * w + x] == 2:
                     seen += 1
-                    if mask[at] != 255:
+                    if mask[at] != 231:
                         return "frame %d: a mask of %d at %d, %d, which was behind the score" % (n, mask[at], at % w, at // w)
         before, colour = mask, px
     return None if count(seen) else "%d pixels came out from behind the score" % seen
@@ -400,8 +401,8 @@ def came_into_view(dump, quad=QUAD):
                 if all(covered):
                     seen += 1
                     # (a sloping edge may be a pixel off where its depth is)
-                    missed += mask[at] != 255
-                elif not covered[0] and mask[at] == 255:
+                    missed += mask[at] != 231
+                elif not covered[0] and mask[at] == 231:
                     wrong += 1
         before, colour = now, px
     if seen < 100 or wrong * 50 > seen or missed * 20 > seen:

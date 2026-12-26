@@ -64,7 +64,7 @@ void main()
 		if (upscaler_uncovered(gl_FragCoord.xy + motion, motion))
 		{
 			/* (for this one frame: odd) */
-			FragSeen = 1.0;
+			FragSeen = UPSCALER_NO_HISTORY / 255.0;
 			return;
 		}
 	}
@@ -78,6 +78,6 @@ void main()
 		seen *= clamp(max(apart.x, apart.y) * 5.0 - 0.25, 0.0, 1.0);
 	}
 	/* (even, and not 2: upscaler_writer.frag) */
-	uint level = uint(seen * 127.0 + 0.5);
+	uint level = min(uint(seen * 127.0 + 0.5), uint(UPSCALER_NEW * 0.5));
 	FragSeen = level < 2u ? 0.0 : float(level * 2u) / 255.0;
 }

@@ -119,6 +119,13 @@ const uint32_t *dxq_write(spv_module *m, int kind, unsigned samples, unsigned *c
 
 /* ---- the temporal upscaler's motion pass ---- */
 
+/* The mask's highest levels, of 255: what is new, and, odd for being of this
+ * one frame, what has no history. FSR takes the mask as its reactive one,
+ * which is to end at 0.9: at 1 it shows this frame alone, whose edges the
+ * jitter moves, and what stands still there shimmers. */
+#define MOTION_NEW        230.f
+#define MOTION_NO_HISTORY 231.f
+
 enum { MP_INV_RESOLUTION = 0, MP_TRANSLUCENT, MP_ORIGIN, MP_FARTHEST, MP_BEFORE, MP_VIEW, MP_COUNT };
 
 static uint32_t declare_motion_push(spv_module *m)
@@ -178,7 +185,7 @@ static void motion_uncovered(spv_module *m, uint32_t push, uint32_t depths, spv_
    if (spv_if(m, &hid, spv_and(m, spv_cond(spv_lt(m, front, spv_f(m, 0.5f))),
                motion_nearer(m, push, depths, was, 0.f, 0.f, z))))
    {
-      spv_store(m, whole, spv_f(m, 1.f));
+      spv_store(m, whole, spv_f(m, MOTION_NO_HISTORY / 255.f));
       if (spv_if(m, &still, spv_cond(spv_lt(m, spv_max(m, spv_x(m, moved, 0), spv_x(m, moved, 1)), spv_f(m, 0.5f)))))
       {
          spv_if_t beside;
@@ -335,7 +342,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
             spv_endif(m, &other);
             /* (all of it where the frame before has nothing of it, and what
              * is in front of the scene known by a level of 2) */
-            mask = spv_max(m, spv_mul(m, fresh, spv_f(m, 254.f / 255.f)), spv_mul(m, front, spv_f(m, 2.f / 255.f)));
+            mask = spv_max(m, spv_mul(m, fresh, spv_f(m, MOTION_NEW / 255.f)), spv_mul(m, front, spv_f(m, 2.f / 255.f)));
             /* 1 where the frame before is asked: it is not new, nothing is mixed
              * over it, and this is not of those that may be seen through */
             whole = spv_mul(m, spv_step(m, spv_f(m, 0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1)),
@@ -344,7 +351,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          }
       }
       else
-         mask = spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1);
+         mask = spv_min(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1), spv_f(m, MOTION_NEW / 255.f));
       motion = spv_local(m, T_F2);
       spv_store(m, motion, load_input(m, in_motion));
       a0 = load_input(m, plane[0]);
@@ -400,7 +407,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          apart = spv_clamp(m, spv_sub(m, spv_mul(m, apart, spv_f(m, 5.f)), spv_f(m, 0.25f)), 0.f, 1.f);
          mask  = spv_mul(m, mask, spv_max(m, apart, fresh));
          /* (even, and not 2) */
-         mask  = spv_floor(m, spv_add(m, spv_mul(m, mask, spv_f(m, 127.f)), spv_f(m, 0.5f)));
+         mask  = spv_min(m, spv_floor(m, spv_add(m, spv_mul(m, mask, spv_f(m, 127.f)), spv_f(m, 0.5f))), spv_f(m, MOTION_NEW / 2.f));
          mask  = spv_mul(m, spv_mul(m, mask, spv_step(m, spv_f(m, 1.5f), mask)), spv_f(m, 2.f / 255.f));
          /* (all of it, for this one frame, where the frame before had what
           * hid it) */
@@ -442,7 +449,8 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
                spv_v far_   = spv_abs(m, spv_load(m, motion));
                spv_v behind_it = spv_mul(m, spv_step(m, level, spv_f(m, 2.5f)),
                      spv_mul(m, spv_sub(m, spv_f(m, 1.f), front),
-                        spv_step(m, spv_f(m, 0.5f), spv_max(m, spv_x(m, far_, 0), spv_x(m, far_, 1)))));
+                        spv_mul(m, spv_f(m, MOTION_NO_HISTORY / 255.f),
+                           spv_step(m, spv_f(m, 0.5f), spv_max(m, spv_x(m, far_, 0), spv_x(m, far_, 1))))));
                spv_v carried = spv_mul(m, spv_mul(m, spv_add(m, level, spv_f(m, 1.f)), spv_f(m, 1.f / 255.f)),
                      spv_step(m, spv_f(m, 2.5f), level));
                spv_store(m, out, spv_max(m, mask, spv_mul(m, spv_max(m, behind_it, carried),
@@ -454,7 +462,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
              * the next frame it was: odd) */
             if (spv_if(m, &barred, spv_and(m, motion_in_view(m, push, spv_xy(m, load_input(m, fc))),
                         spv_not(m, motion_in_view(m, push, was)))))
-               spv_store(m, out, spv_f(m, 1.f));
+               spv_store(m, out, spv_f(m, MOTION_NO_HISTORY / 255.f));
             spv_endif(m, &barred);
          }
          spv_endif(m, &had);

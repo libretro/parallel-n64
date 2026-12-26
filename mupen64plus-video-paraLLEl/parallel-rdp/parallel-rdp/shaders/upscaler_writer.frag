@@ -23,8 +23,8 @@ layout(location = 6) flat in vec3 vPlaneDW;
 layout(location = 7) flat in vec2 vWriter;
 layout(location = 0) out vec2 FragMotion;
 /* The mask, but what upscaler_seen.frag has of it, in even levels up to
- * 254: whole where the frame before has nothing of what is seen, and an
- * upscaler goes by this frame. Where the pixel was, the frame before may have
+ * 230 (upscaler_motion.h): that where the frame before has nothing of what
+ * is seen, and an upscaler goes by this frame. Where the pixel was, the frame before may have
  * had something mixed over it that is gone now, smoke or a flame, or a
  * letter's shadow: that went into the history too, and what the mask was
  * there it is here, for this one frame: one level more, which makes it odd,
@@ -98,14 +98,14 @@ void main()
 	if (registers.before > 1.5)
 		mask = texelFetch(uBefore, ivec2(gl_FragCoord.xy), 0).x * 255.0;
 	else if ((novelty & 1u) != 0u)
-		mask = 254.0;
+		mask = UPSCALER_NEW;
 	else if (registers.before > 0.5 && registers.translucent < 0.5 && (word >> 24u) == 0u)
 	{
 		vec2 was = gl_FragCoord.xy + motion;
 		/* What comes out from under a black bar was not in the frame
 		 * before, and the bar goes no further than this one: it is odd. */
 		if (upscaler_in_view(gl_FragCoord.xy) && !upscaler_in_view(was))
-			mask = 255.0;
+			mask = UPSCALER_NO_HISTORY;
 		else
 		{
 			vec2 part = was * registers.inv_resolution;
@@ -117,13 +117,13 @@ void main()
 					/* (what stands still by its edge is behind it and
 					 * beside it in turns, as the frames are jittered) */
 					if (!front && max(abs(motion.x), abs(motion.y)) >= 0.5)
-						mask = 255.0;
+						mask = UPSCALER_NO_HISTORY;
 				}
 				else if (level != 0u && (level & 1u) == 0u)
 					mask = float(level + 1u);
 				/* what comes out from behind anything else has none either */
 				if (!front && upscaler_uncovered(was, motion))
-					mask = 255.0;
+					mask = UPSCALER_NO_HISTORY;
 			}
 		}
 	}

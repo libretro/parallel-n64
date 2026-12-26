@@ -25,5 +25,5 @@ layout(push_constant, std430) uniform Registers
 void main()
 {
 	FragMotion = upscaler_motion();
-	FragTranslucent = registers.translucent;
+	FragTranslucent = min(registers.translucent, UPSCALER_NEW / 255.0);
 }

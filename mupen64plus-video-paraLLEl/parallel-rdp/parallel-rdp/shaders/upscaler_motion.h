@@ -5,6 +5,13 @@
 #ifndef UPSCALER_MOTION_H_
 #define UPSCALER_MOTION_H_
 
+/* The mask's highest levels, of 255: what is new, and, odd for being of this
+ * one frame, what has no history. FSR takes the mask as its reactive one,
+ * which is to end at 0.9: at 1 it shows this frame alone, whose edges the
+ * jitter moves, and what stands still there shimmers. */
+#define UPSCALER_NEW 230.0
+#define UPSCALER_NO_HISTORY 231.0
+
 vec2 upscaler_motion()
 {
 	vec2 motion = vMotion;

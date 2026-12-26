@@ -150,7 +150,7 @@ def run(core, host, alone, alpha, slides=False, score=False):
         with open(os.path.join(dump, "%04d.depth.raw" % moving.LAST), "rb") as f:
             depth = struct.unpack("<%df" % (width * height), f.read(4 * width * height))
         # (it and the cleared frame behind it standing still, one motion is right for both)
-        want = 2 * min(alpha, 255 - alpha) if slides else 0
+        want = min(2 * min(alpha, 255 - alpha), 230) if slides else 0
         moved = moved_masked = behind = behind_masked = 0
         # (what the VI blanks is in front of all else: an upscaler has a pixel
         # go as the nearest thing by it does, and black would go with the scene)
