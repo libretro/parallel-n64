@@ -780,6 +780,21 @@ static void remove_before(const char *_folder)
 		filestream_delete(path);
 }
 
+/* The picture last handed over, and the one drawn for the frame to come: of
+ * which texture, where in the window, and how it looks (the VI's gamma).
+ * @whole while nothing has been written to the texture since. */
+typedef struct shown_picture
+{
+	unsigned texture, look;
+	int dst[4];
+	bool whole;
+} shown_picture;
+static shown_picture s_handed, s_next;
+static bool s_again;
+/* the colour texture framebuffer @s_drawn, the one drawn to, has */
+static u16 s_colorOf[4096];
+static u32 s_drawn;
+
 static void create(vk_context *_c, const void *_pipelines, size_t _size)
 {
 	vkr_shader_config cfg;
@@ -901,6 +916,11 @@ static void destroy(void *_p)
 	void *pipelines = vkr_destroy_taking_cache(g_r, &size, &changed);
 	(void)_p;
 	g_r = NULL;
+	memset(&s_handed, 0, sizeof(s_handed));
+	memset(&s_next, 0, sizeof(s_next));
+	memset(s_colorOf, 0, sizeof(s_colorOf));
+	s_drawn = 0;
+	s_again = false;
 	if (changed)
 		s_cache.dirty = 1;
 	/* no renderer was made: it has nothing to write over the file */
@@ -1011,7 +1031,21 @@ static void set_blending_separate(void *_p, u32 _s, u32 _d, u32 _sa, u32 _da)
 }
 
 static void set_blend_color(void *_p, f32 _r, f32 _g, f32 _b, f32 _a) { (void)_p; vkr_blend_color(g_r, _r, _g, _b, _a); }
-static void clear_color_buffer(void *_p, f32 _r, f32 _g, f32 _b, f32 _a) { (void)_p; vkr_clear_color(g_r, _r, _g, _b, _a); }
+static void texture_written(unsigned _texture)
+{
+	if (_texture == s_handed.texture)
+		s_handed.whole = false;
+	if (_texture == s_next.texture)
+		s_next.whole = false;
+}
+
+static void target_written(u32 _framebuffer)
+{
+	if (_framebuffer != 0 && _framebuffer < sizeof(s_colorOf) / sizeof(s_colorOf[0]))
+		texture_written(s_colorOf[_framebuffer]);
+}
+
+static void clear_color_buffer(void *_p, f32 _r, f32 _g, f32 _b, f32 _a) { (void)_p; target_written(s_drawn); vkr_clear_color(g_r, _r, _g, _b, _a); }
 static void clear_depth_buffer(void *_p, f32 _depth) { (void)_p; vkr_clear_depth(g_r, _depth); }
 static void set_polygon_offset(void *_p, f32 _f, f32 _u) { (void)_p; vkr_polygon_offset(g_r, _f, _u); }
 
@@ -1023,13 +1057,14 @@ static void bind_unit(u32 _unit, u32 _h)
 }
 
 static u32 create_texture(void *_p, u32 _target) { (void)_p; (void)_target; return vkr_texture_new(g_r); }
-static void delete_texture(void *_p, u32 _name) { (void)_p; vkr_texture_delete(g_r, _name); }
+static void delete_texture(void *_p, u32 _name) { (void)_p; texture_written(_name); vkr_texture_delete(g_r, _name); }
 
 static void init_2d_texture(void *_p, const gli_init_texture_params *_params)
 {
 	const int fmt = to_format(_params->internalFormat);
 	const u32 samples = _params->msaaLevel > 0 ? _params->msaaLevel : 1;
 	(void)_p;
+	texture_written(_params->handle);
 	vkr_texture_init(g_r, _params->handle, fmt, samples, _params->width, _params->height, _params->mipMapLevel,
 		_params->mipMapLevels, _params->data,
 		_params->data != NULL ? (size_t)_params->width * _params->height * format_bytes(fmt) : 0);
@@ -1041,6 +1076,7 @@ static void update_2d_texture(void *_p, const gli_update_texture_params *_params
 {
 	const int fmt = to_format(_params->internalFormat);
 	(void)_p;
+	texture_written(_params->handle);
 	vkr_texture_update(g_r, _params->handle, _params->mipMapLevel, _params->x, _params->y, _params->width,
 		_params->height, _params->data, (size_t)_params->width * _params->height * format_bytes(fmt));
 }
@@ -1087,13 +1123,23 @@ static void texture_barrier(void *_p) { (void)_p; }
 static void get_framebuffer_texture_formats(void *_p, gli_fb_formats *_formats) { (void)_p; gli_fb_formats_vk(_formats); }
 
 static u32 create_framebuffer(void *_p) { (void)_p; return vkr_fbo_new(g_r); }
-static void delete_framebuffer(void *_p, u32 _name) { (void)_p; vkr_fbo_delete(g_r, _name); }
+static void delete_framebuffer(void *_p, u32 _name)
+{
+	(void)_p;
+	if (_name < sizeof(s_colorOf) / sizeof(s_colorOf[0]))
+		s_colorOf[_name] = 0;
+	if (s_drawn == _name)
+		s_drawn = 0;
+	vkr_fbo_delete(g_r, _name);
+}
 
 static void bind_framebuffer(void *_p, u32 _target, u32 _name)
 {
 	(void)_p;
 	if (_name == 0)
 		window_size();
+	if (_target != GLI_BT_READ_FRAMEBUFFER)
+		s_drawn = _name;
 	if (_target == GLI_BT_READ_FRAMEBUFFER) vkr_fbo_bind(g_r, 1, 0, _name);
 	else if (_target == GLI_BT_DRAW_FRAMEBUFFER) vkr_fbo_bind(g_r, 0, 1, _name);
 	else vkr_fbo_bind(g_r, 1, 1, _name);
@@ -1103,9 +1149,11 @@ static void add_render_target(void *_p, const gli_fb_render_target *_params)
 {
 	/* attaching binds, as it does in GL: a new buffer is drawn to without another bind */
 	bind_framebuffer(_p, _params->bufferTarget, _params->bufferHandle);
-	if (_params->attachment == GLI_BA_COLOR_ATTACHMENT0)
+	if (_params->attachment == GLI_BA_COLOR_ATTACHMENT0) {
+		if (_params->bufferHandle < sizeof(s_colorOf) / sizeof(s_colorOf[0]))
+			s_colorOf[_params->bufferHandle] = (u16)_params->textureHandle;
 		vkr_fbo_color(g_r, _params->bufferHandle, _params->textureHandle);
-	else if (_params->attachment == GLI_BA_DEPTH_ATTACHMENT)
+	} else if (_params->attachment == GLI_BA_DEPTH_ATTACHMENT)
 		vkr_fbo_depth(g_r, _params->bufferHandle, _params->textureHandle);
 }
 
@@ -1124,6 +1172,8 @@ static bool blit_framebuffers(void *_p, const gli_blit_params *_params)
 	const int depth = (_params->mask & GLI_BM_DEPTH_BUFFER) != 0;
 	(void)_p;
 	window_size();
+	if (color)
+		target_written(_params->drawBuffer);
 	return vkr_blit(g_r, _params->readBuffer, _params->drawBuffer, _params->srcX0, _params->srcY0, _params->srcX1,
 		_params->srcY1, _params->dstX0, _params->dstY0, _params->dstX1, _params->dstY1, color, depth,
 		_params->filter == GLI_TP_FILTER_LINEAR ? 1 : 0) != 0;
@@ -1397,6 +1447,7 @@ static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
 	}
 	topology = to_topology(_params->mode);
 	upscaler_triangles(_params, elements, topology == VKR_TOPO_STRIP);
+	target_written(s_drawn);
 	vkr_draw_tris(g_r, topology, _params->verticesCount, elements);
 	vkr_jitter(g_r, 0.0f, 0.0f);
 	vkr_writer(g_r, 0);
@@ -1428,6 +1479,7 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 	}
 	if (dst != ring)
 		memcpy(ring, dst, _params->verticesCount * sizeof(*ring));
+	target_written(s_drawn);
 	vkr_draw_rects(g_r, to_topology(_params->mode), _params->verticesCount);
 	vkr_writer(g_r, 0);
 }
@@ -1445,6 +1497,7 @@ static void draw_line(void *_p, f32 _width, void *_vertices)
 		dst[i].modify = v[i].modify;
 		dst[i].num_lights = 0.f;
 	}
+	target_written(s_drawn);
 	vkr_draw_line(g_r, 2, _width);
 }
 
@@ -1513,17 +1566,42 @@ void *gli_vk_context_new(void)
 }
 
 /* What framebuffer 0 holds goes to the frontend, as this frame's image. */
-void gliden64_vulkan_present(void)
+bool gliden64_vulkan_present(void)
 {
 	vkr_upscaler_frame frame;
 	if (g_r == NULL)
-		return;
+		return true;
+	/* (drawn on since or not: the window was not drawn, and the picture is of
+	 * before) */
+	if (s_again) {
+		s_again = false;
+		memset(&frame, 0, sizeof(frame));
+		frame.again = 1;
+		vkr_present_upscaled(g_r, &frame);
+		return false;
+	}
+	/* (what is drawn by any other way is not told apart) */
+	s_again = false;
+	s_handed = s_next;
+	memset(&s_next, 0, sizeof(s_next));
 	if (gliden64_upscaler_frame(&frame))
 		vkr_present_upscaled(g_r, &frame);
 	else
 		vkr_present(g_r);
 	if (!gliden64_upscaler_active())
 		vkr_writers(g_r, 0);
+	return true;
+}
+
+bool gliden64_vulkan_shown_again(unsigned _texture, const int *_dst, unsigned _look, bool _drawn)
+{
+	s_again = g_r != NULL && _texture != 0 && !_drawn && gliden64_upscaler_active() && s_handed.whole && s_handed.texture == _texture
+		&& s_handed.look == _look && memcmp(s_handed.dst, _dst, sizeof(s_handed.dst)) == 0;
+	s_next.texture = _texture;
+	s_next.look = _look;
+	memcpy(s_next.dst, _dst, sizeof(s_next.dst));
+	s_next.whole = _texture != 0;
+	return s_again;
 }
 
 void gliden64_vulkan_presented_size(unsigned *_width, unsigned *_height)

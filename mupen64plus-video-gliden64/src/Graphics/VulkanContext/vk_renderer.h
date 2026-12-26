@@ -165,6 +165,9 @@ typedef struct vkr_upscaler_frame
    float farthest;
    int reset;
    int still; /* the frame before again */
+   /* the picture before, pixel for pixel: nothing is handed over for it, and
+    * the frontend is told to show its last one again */
+   int again;
    /* what the frame before had its scene in, as the window has it, and what
     * this one has (rdp_upscaler_bars) */
    float view[4];

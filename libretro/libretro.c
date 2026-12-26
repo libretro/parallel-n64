@@ -1338,7 +1338,12 @@ static void present_frame(void)
 #ifdef HAVE_GLIDEN64
             if (gliden64_on_vulkan)
             {
-               gliden64_vulkan_present();
+               if (!gliden64_vulkan_present())
+               {
+                  /* the picture it has: its upscaler has done it */
+                  video_cb(NULL, screen_width, screen_height, 0);
+                  break;
+               }
                /* drawn for the frontend's temporal upscaler: at its size */
                if (gliden64_upscaler_active())
                {

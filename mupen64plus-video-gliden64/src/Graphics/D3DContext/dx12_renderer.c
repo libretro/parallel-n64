@@ -453,6 +453,7 @@ struct vkr_renderer
    /* frames */
    d12_tex   frames[D12_MAX_FRAMES];
    d12_tex   upscaler_tex[D12_MAX_FRAMES][D12_UP_COUNT];
+   d12_tex   upscaler_spare[D12_UP_COUNT];
    int       upscaler_stepped; /* the depth handed over is the one in steps */
    unsigned  upscaler_before; /* the frame whose mask is of the frame before the next, plus 1 */
    unsigned  n_frames;
@@ -3941,12 +3942,23 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
    unsigned i;
 
    r->upscaler_before = 0;
-   if (!r->upscaler_ready || !upscaler_images(r, t, w, h))
+   if (!r->upscaler_ready)
+      return 0;
+   if (before == t)
+   {
+      /* a frontend of one index: that one is read from the spare set */
+      d12_tex spare[D12_UP_COUNT];
+      memcpy(spare, r->upscaler_spare, sizeof(spare));
+      memcpy(r->upscaler_spare, t, sizeof(spare));
+      memcpy(t, spare, sizeof(spare));
+      before = r->upscaler_spare;
+   }
+   if (!upscaler_images(r, t, w, h))
       return 0;
    if (before)
    {
       depth_before = &before[D12_UP_DEPTH];
-      before = before == t || depth_before->state != D12_STATE_READ ? NULL : &before[D12_UP_MASK];
+      before = depth_before->state != D12_STATE_READ ? NULL : &before[D12_UP_MASK];
       if (before && (!before->res || before->w != w || before->h != h || before->state != D12_STATE_READ))
          before = NULL;
    }
@@ -4145,6 +4157,13 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
    UINT64 value;
    int inputs = 0;
 
+   if (u && u->again)
+   {
+      /* (the frontend's next index is for the next texture handed to it:
+       * this one is drawn on. What it has so far is on its way.) */
+      submit(r);
+      return;
+   }
    frame_begin(r);
    f = r->f;
    if (!window_image(r, f))
@@ -4969,6 +4988,8 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
       for (k = 0; k < D12_UP_COUNT; k++)
          release(r->upscaler_tex[i][k].res);
    }
+   for (k = 0; k < D12_UP_COUNT; k++)
+      release(r->upscaler_spare[k].res);
    for (k = 0; k < D12_MOTION_COUNT; k++)
    {
       for (i = 0; i < 4; i++)

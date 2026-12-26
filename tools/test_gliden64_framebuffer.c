@@ -401,6 +401,15 @@ bool gliden64_upscaler_active(void) { return upscaler; }
 static unsigned shownArgs[4];
 static float shownScale;
 static int shownSrc[4], shownDst[4];
+static int shownAgain;
+static u32 viStatusShown = 2;
+bool gliden64_vulkan_shown_again(unsigned _texture, const int *_dst, unsigned _look, bool _drawn)
+{
+	(void)_dst;
+	(void)_look;
+	(void)_drawn;
+	return _texture != 0 && shownAgain;
+}
 void gliden64_vulkan_shown(unsigned _address, unsigned _width, unsigned _size,
 	unsigned _height, float _scale, const int *_src, const int *_dst, unsigned _texture)
 {
@@ -473,6 +482,7 @@ static void setup(void)
 	gli_ctx.drawFramebuffer = GLI_BT_DRAW_FRAMEBUFFER;
 	gli_cmb.texrectCopy = copyProgram;
 	REG.VI_ORIGIN = &viOrigin;
+	REG.VI_STATUS = &viStatusShown;
 	REG.VI_WIDTH = &viWidth;
 	VI.width = 320;
 	VI.height = 240;
@@ -1808,6 +1818,13 @@ static void test_render(void)
 		"the upscaler's: the whole buffer, no next");
 	check(shownSrc[2] == 640 && shownDst[3] == 480 && shownArgs[0] == 0x100000 && shownArgs[3] == 240 && shownScale == 2.0f,
 		"shown to Vulkan");
+	shownAgain = 1;
+	copiesMade = 0;
+	shownArgs[0] = 0;
+	clear_log();
+	render();
+	check(copiesMade == 0 && shownArgs[0] == 0 && has("swap"), "the picture it has: a frame, and nothing drawn");
+	shownAgain = 0;
 	p->fb.m_pTexture->realWidth = 1000;
 	p->fb.m_pTexture->realHeight = 700;
 	render();

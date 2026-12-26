@@ -610,6 +610,9 @@ static void list_render_buffer(void)
 	}
 
 	if (!gli_vi_update(&s_rdpUpdate, &rdpRes)) {
+		static const s32 nowhere[4] = { 0, 0, 0, 0 };
+		if (gliden64_vulkan_enabled())
+			(void)gliden64_vulkan_shown_again(0, nowhere, 0, false);
 		BIND_FB(gli_ctx.drawFramebuffer, 0);
 		CLEAR_COLOR();
 		gli_window_swap_buffers();
@@ -678,6 +681,15 @@ static void list_render_buffer(void)
 		rects.src[2] = rects.dst[2] = width;
 		rects.src[3] = rects.dst[3] = height;
 		pNextBuffer = NULL;
+		/* The picture it has already: a game of fewer frames than the VI's.
+		 * How it looks is the gamma's: the VI's bit, and what is chosen */
+		if (config.stereo.mode == stereoOff && !in.immersive &&
+			gliden64_vulkan_shown_again((u32)pBuffer->fb.m_pTexture->name, rects.dst,
+				(*REG.VI_STATUS & 8) | (config.gammaCorrection.force != 0 ? 16 : 0) | (config.video.fxaa != 0 ? 32 : 0) |
+				((u32)(config.gammaCorrection.level * 256.0f) << 8), pBuffer->fb.m_changed != 0)) {
+			gli_window_swap_buffers();
+			return;
+		}
 	}
 	srcCoord = rects.src;
 	dstCoord = rects.dst;

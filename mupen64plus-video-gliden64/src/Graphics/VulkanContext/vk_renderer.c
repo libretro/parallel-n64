@@ -187,6 +187,18 @@ typedef struct vkr_garbage { int kind; uint64_t handle; vkr_alloc alloc; } vkr_g
 
 typedef struct desc_entry { uint32_t key[VKR_BIND_COUNT]; VkDescriptorSet set; uint32_t stamp; } desc_entry;
 
+/* Beside a frame's window, for a temporal upscaler: motion vectors, the
+ * translucency mask, depth and the depth handed over, of its size */
+typedef struct vkr_up_set
+{
+   VkImage         image[4];
+   VkImageView     view[4];
+   VkDeviceMemory  mem[4];
+   VkFramebuffer   fb, seen_fb, steps_fb;
+   unsigned        w, h;
+   int             stepped; /* the depth handed over is the one in steps */
+} vkr_up_set;
+
 typedef struct vkr_frame
 {
    VkCommandPool   pool;
@@ -215,14 +227,7 @@ typedef struct vkr_frame
    /* what set_image() is given of it: the frontend keeps the pointer, and
     * reads it at video_refresh and again for every frame duped after */
    struct retro_vulkan_image handed;
-   /* beside the window, for a temporal upscaler: motion vectors, the
-    * translucency mask, depth and the depth handed over, of its size */
-   VkImage         up_image[4];
-   VkImageView     up_view[4];
-   VkDeviceMemory  up_mem[4];
-   VkFramebuffer   up_fb, up_seen_fb, up_steps_fb;
-   unsigned        up_w, up_h;
-   int             up_stepped; /* the depth handed over is the one in steps */
+   vkr_up_set      up;
 } vkr_frame;
 
 struct vkr_program
@@ -456,6 +461,7 @@ struct vkr_renderer
    unsigned up_before;
    VkPipeline up_solid[4], up_writer[4];
    VkPipeline up_steps;
+   vkr_up_set up_spare;
    VkPipeline up_beside; /* the mask of what goes with something nearer */
    VkPipeline up_over[4], up_seen; /* and of what may be seen through: its motion, and the mask */
    int up_writer_ready;
@@ -4456,56 +4462,56 @@ int vkr_upscaler_init(vkr_renderer *r)
    return ok;
 }
 
-static void upscaler_images_free(vkr_renderer *r, vkr_frame *f, int now)
+static void upscaler_images_free(vkr_renderer *r, vkr_up_set *up, int now)
 {
    unsigned i;
-   if (f->up_fb != VK_NULL_HANDLE)
+   if (up->fb != VK_NULL_HANDLE)
    {
       if (now)
-         F(DestroyFramebuffer)(r->device, f->up_fb, NULL);
+         F(DestroyFramebuffer)(r->device, up->fb, NULL);
       else
-         trash(r, G_FB, (uint64_t)(uintptr_t)f->up_fb, NULL);
+         trash(r, G_FB, (uint64_t)(uintptr_t)up->fb, NULL);
    }
-   if (f->up_seen_fb != VK_NULL_HANDLE)
+   if (up->seen_fb != VK_NULL_HANDLE)
    {
       if (now)
-         F(DestroyFramebuffer)(r->device, f->up_seen_fb, NULL);
+         F(DestroyFramebuffer)(r->device, up->seen_fb, NULL);
       else
-         trash(r, G_FB, (uint64_t)(uintptr_t)f->up_seen_fb, NULL);
+         trash(r, G_FB, (uint64_t)(uintptr_t)up->seen_fb, NULL);
    }
-   if (f->up_steps_fb != VK_NULL_HANDLE)
+   if (up->steps_fb != VK_NULL_HANDLE)
    {
       if (now)
-         F(DestroyFramebuffer)(r->device, f->up_steps_fb, NULL);
+         F(DestroyFramebuffer)(r->device, up->steps_fb, NULL);
       else
-         trash(r, G_FB, (uint64_t)(uintptr_t)f->up_steps_fb, NULL);
+         trash(r, G_FB, (uint64_t)(uintptr_t)up->steps_fb, NULL);
    }
-   f->up_fb = f->up_seen_fb = f->up_steps_fb = VK_NULL_HANDLE;
+   up->fb = up->seen_fb = up->steps_fb = VK_NULL_HANDLE;
    for (i = 0; i < UP_COUNT; i++)
    {
       if (now)
       {
-         if (f->up_view[i] != VK_NULL_HANDLE)
-            F(DestroyImageView)(r->device, f->up_view[i], NULL);
-         if (f->up_image[i] != VK_NULL_HANDLE)
-            F(DestroyImage)(r->device, f->up_image[i], NULL);
-         if (f->up_mem[i] != VK_NULL_HANDLE)
-            F(FreeMemory)(r->device, f->up_mem[i], NULL);
+         if (up->view[i] != VK_NULL_HANDLE)
+            F(DestroyImageView)(r->device, up->view[i], NULL);
+         if (up->image[i] != VK_NULL_HANDLE)
+            F(DestroyImage)(r->device, up->image[i], NULL);
+         if (up->mem[i] != VK_NULL_HANDLE)
+            F(FreeMemory)(r->device, up->mem[i], NULL);
       }
       else
       {
-         if (f->up_view[i] != VK_NULL_HANDLE)
-            trash(r, G_VIEW, (uint64_t)(uintptr_t)f->up_view[i], NULL);
-         if (f->up_image[i] != VK_NULL_HANDLE)
-            trash(r, G_IMAGE, (uint64_t)(uintptr_t)f->up_image[i], NULL);
-         if (f->up_mem[i] != VK_NULL_HANDLE)
-            trash(r, G_MEMORY, (uint64_t)(uintptr_t)f->up_mem[i], NULL);
+         if (up->view[i] != VK_NULL_HANDLE)
+            trash(r, G_VIEW, (uint64_t)(uintptr_t)up->view[i], NULL);
+         if (up->image[i] != VK_NULL_HANDLE)
+            trash(r, G_IMAGE, (uint64_t)(uintptr_t)up->image[i], NULL);
+         if (up->mem[i] != VK_NULL_HANDLE)
+            trash(r, G_MEMORY, (uint64_t)(uintptr_t)up->mem[i], NULL);
       }
-      f->up_view[i] = VK_NULL_HANDLE;
-      f->up_image[i] = VK_NULL_HANDLE;
-      f->up_mem[i] = VK_NULL_HANDLE;
+      up->view[i] = VK_NULL_HANDLE;
+      up->image[i] = VK_NULL_HANDLE;
+      up->mem[i] = VK_NULL_HANDLE;
    }
-   f->up_w = f->up_h = 0;
+   up->w = up->h = 0;
 }
 
 /* Of the window's size, made when it changes: never while it stands */
@@ -4515,9 +4521,9 @@ static int upscaler_images(vkr_renderer *r, vkr_frame *f)
    VkFramebufferCreateInfo fbi;
    unsigned i;
 
-   if (f->up_fb != VK_NULL_HANDLE && f->up_w == f->win_w && f->up_h == f->win_h)
+   if (f->up.fb != VK_NULL_HANDLE && f->up.w == f->win_w && f->up.h == f->win_h)
       return 1;
-   upscaler_images_free(r, f, 0);
+   upscaler_images_free(r, &f->up, 0);
    formats[UP_MV] = VK_FORMAT_R16G16_SFLOAT;
    formats[UP_MASK] = VK_FORMAT_R8_UNORM;
    formats[UP_DEPTH] = r->up_depth_format;
@@ -4542,52 +4548,52 @@ static int upscaler_images(vkr_renderer *r, vkr_frame *f)
       info.tiling = VK_IMAGE_TILING_OPTIMAL;
       info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
          | (i == UP_DEPTH ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
-      if (F(CreateImage)(r->device, &info, NULL, &f->up_image[i]) != VK_SUCCESS)
+      if (F(CreateImage)(r->device, &info, NULL, &f->up.image[i]) != VK_SUCCESS)
          goto fail;
-      F(GetImageMemoryRequirements)(r->device, f->up_image[i], &req);
+      F(GetImageMemoryRequirements)(r->device, f->up.image[i], &req);
       memset(&ma, 0, sizeof(ma));
       ma.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
       ma.allocationSize = req.size;
       ma.memoryTypeIndex = (uint32_t)find_memory_type(r, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-      if (F(AllocateMemory)(r->device, &ma, NULL, &f->up_mem[i]) != VK_SUCCESS)
+      if (F(AllocateMemory)(r->device, &ma, NULL, &f->up.mem[i]) != VK_SUCCESS)
          goto fail;
-      F(BindImageMemory)(r->device, f->up_image[i], f->up_mem[i], 0);
+      F(BindImageMemory)(r->device, f->up.image[i], f->up.mem[i], 0);
       memset(&view, 0, sizeof(view));
       view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-      view.image = f->up_image[i];
+      view.image = f->up.image[i];
       view.viewType = VK_IMAGE_VIEW_TYPE_2D;
       view.format = formats[i];
       view.subresourceRange.aspectMask = i == UP_DEPTH ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
       view.subresourceRange.levelCount = 1;
       view.subresourceRange.layerCount = 1;
-      if (F(CreateImageView)(r->device, &view, NULL, &f->up_view[i]) != VK_SUCCESS)
+      if (F(CreateImageView)(r->device, &view, NULL, &f->up.view[i]) != VK_SUCCESS)
          goto fail;
    }
    memset(&fbi, 0, sizeof(fbi));
    fbi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
    fbi.renderPass = r->up_rp;
    fbi.attachmentCount = 3;
-   fbi.pAttachments = f->up_view;
+   fbi.pAttachments = f->up.view;
    fbi.width = f->win_w;
    fbi.height = f->win_h;
    fbi.layers = 1;
-   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up_fb) != VK_SUCCESS)
+   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up.fb) != VK_SUCCESS)
       goto fail;
    fbi.renderPass = r->up_seen_rp;
    fbi.attachmentCount = 1;
-   fbi.pAttachments = &f->up_view[UP_MASK];
-   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up_seen_fb) != VK_SUCCESS)
+   fbi.pAttachments = &f->up.view[UP_MASK];
+   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up.seen_fb) != VK_SUCCESS)
       goto fail;
    fbi.renderPass = r->up_steps_rp;
-   fbi.pAttachments = &f->up_view[UP_STEPS];
-   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up_steps_fb) != VK_SUCCESS)
+   fbi.pAttachments = &f->up.view[UP_STEPS];
+   if (F(CreateFramebuffer)(r->device, &fbi, NULL, &f->up.steps_fb) != VK_SUCCESS)
       goto fail;
-   f->up_w = f->win_w;
-   f->up_h = f->win_h;
+   f->up.w = f->win_w;
+   f->up.h = f->win_h;
    return 1;
 
 fail:
-   upscaler_images_free(r, f, 0);
+   upscaler_images_free(r, &f->up, 0);
    return 0;
 }
 
@@ -4633,7 +4639,7 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
 
 /* Who wrote the pixels of the framebuffer shown, for the pass to read: its
  * sets given this frame's, and @before's mask and depth. Zero where that is not kept. */
-static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *before, const vkr_upscaler_frame *u)
+static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_up_set *before, const vkr_upscaler_frame *u)
 {
    VkDescriptorImageInfo ii[UP_SETS * UP_READS];
    VkWriteDescriptorSet wr[UP_SETS * UP_READS];
@@ -4654,10 +4660,10 @@ static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_frame *
    {
       const unsigned what = i % UP_READS;
       ii[i].sampler = r->samplers[0].s;
-      ii[i].imageView = i / UP_READS == 2 ? f->up_view[UP_DEPTH]
-         : i / UP_READS == 3 && what < 2 ? f->up_view[what ? UP_MV : UP_STEPS]
-         : what == 1 && i > UP_READS && !(before && u->still) ? f->up_view[UP_MV]
-         : what && before ? before->up_view[what == 1 ? UP_MASK : UP_DEPTH] : w->view;
+      ii[i].imageView = i / UP_READS == 2 ? f->up.view[UP_DEPTH]
+         : i / UP_READS == 3 && what < 2 ? f->up.view[what ? UP_MV : UP_STEPS]
+         : what == 1 && i > UP_READS && !(before && u->still) ? f->up.view[UP_MV]
+         : what && before ? before->view[what == 1 ? UP_MASK : UP_DEPTH] : w->view;
       ii[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
       wr[i].dstSet = r->up_set[f - r->frames][i / UP_READS];
@@ -4684,12 +4690,24 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    rdp_upscaler_bar_t bars[4];
    unsigned num_bars;
    unsigned i, blended = 0;
-   const vkr_frame *before = r->up_before && !u->reset ? &r->frames[r->up_before - 1] : NULL;
+   const vkr_up_set *before = r->up_before && !u->reset ? &r->frames[r->up_before - 1].up : NULL;
 
    r->up_before = 0;
-   if (!r->up_ready || !upscaler_images(r, f))
+   if (!r->up_ready)
       return 0;
-   if (before == f || (before && (before->up_fb == VK_NULL_HANDLE || before->up_w != f->up_w || before->up_h != f->up_h)))
+   if (before == &f->up)
+   {
+      /* The frontend's frames have come round while it showed that one
+       * again: it is read from the spare set, which has been out of use
+       * for as long */
+      const vkr_up_set spare = r->up_spare;
+      r->up_spare = f->up;
+      f->up = spare;
+      before = &r->up_spare;
+   }
+   if (!upscaler_images(r, f))
+      return 0;
+   if ((before && (before->fb == VK_NULL_HANDLE || before->w != f->up.w || before->h != f->up.h)))
       before = NULL;
    /* (more than the ring holds: a frame without inputs, shown as it is) */
    if ((VkDeviceSize)(u->num_vertices + 3) * sizeof(rdp_upscaler_vertex_t) > RING_BYTES / 2)
@@ -4719,7 +4737,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
          dst[i].writer_low = src->writer_low;
          dst[i].writer_high = src->writer_high;
       }
-      rdp_upscaler_ground(&dst[i], f->up_w, f->up_h);
+      rdp_upscaler_ground(&dst[i], f->up.w, f->up.h);
       r->vb_valid = 0;
       end_pass(r);
       F(CmdBindVertexBuffers)(r->cmd, 0, 1, &f->ring, &offset);
@@ -4731,25 +4749,25 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    memset(&info, 0, sizeof(info));
    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
    info.renderPass = r->up_rp;
-   info.framebuffer = f->up_fb;
-   info.renderArea.extent.width = f->up_w;
-   info.renderArea.extent.height = f->up_h;
+   info.framebuffer = f->up.fb;
+   info.renderArea.extent.width = f->up.w;
+   info.renderArea.extent.height = f->up.h;
    info.clearValueCount = 3;
    info.pClearValues = clear;
    F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
 
    memset(&v, 0, sizeof(v));
-   v.width = (float)f->up_w;
-   v.height = (float)f->up_h;
+   v.width = (float)f->up.w;
+   v.height = (float)f->up.h;
    v.maxDepth = 1.f;
    memset(&sc, 0, sizeof(sc));
-   sc.extent.width = f->up_w;
-   sc.extent.height = f->up_h;
+   sc.extent.width = f->up.w;
+   sc.extent.height = f->up.h;
    F(CmdSetViewport)(r->cmd, 0, 1, &v);
    F(CmdSetScissor)(r->cmd, 0, 1, &sc);
 
    /* In front of all that is drawn: the bars beside the scene */
-   num_bars = rdp_upscaler_bars(u->scene, f->up_w, f->up_h, bars);
+   num_bars = rdp_upscaler_bars(u->scene, f->up.w, f->up.h, bars);
    if (num_bars)
    {
       VkClearAttachment near_;
@@ -4769,8 +4787,8 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    }
 
    memset(&pc, 0, sizeof(pc));
-   pc.inv_resolution[0] = 1.f / (float)f->up_w;
-   pc.inv_resolution[1] = 1.f / (float)f->up_h;
+   pc.inv_resolution[0] = 1.f / (float)f->up.w;
+   pc.inv_resolution[1] = 1.f / (float)f->up.h;
    pc.origin[0] = u->origin[0];
    pc.origin[1] = u->origin[1];
    pc.farthest = u->farthest;
@@ -4815,7 +4833,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    {
       /* What may be seen through, over that: how much of the mask it is */
       info.renderPass = r->up_seen_rp;
-      info.framebuffer = f->up_seen_fb;
+      info.framebuffer = f->up.seen_fb;
       info.clearValueCount = 0;
       F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
       how.without = 0;
@@ -4829,7 +4847,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       /* and, where it is the pixel's writer, or is seen over what no draw
        * wrote, its motion */
       info.renderPass = r->up_over_rp;
-      info.framebuffer = f->up_fb;
+      info.framebuffer = f->up.fb;
       F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
       how.one = 0;
       how.pipes = r->up_over;
@@ -4839,13 +4857,13 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       upscaler_draw(r, u, &how, &pc);
       F(CmdEndRenderPass)(r->cmd);
    }
-   f->up_stepped = names && u->num_vertices;
-   if (f->up_stepped)
+   f->up.stepped = names && u->num_vertices;
+   if (f->up.stepped)
    {
       /* The depth as it is handed over; the one drawn stays for the frame
        * after, which tells by it what was hidden */
       info.renderPass = r->up_steps_rp;
-      info.framebuffer = f->up_steps_fb;
+      info.framebuffer = f->up.steps_fb;
       info.clearValueCount = 0;
       F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
       F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
@@ -4857,7 +4875,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       if (before && !u->still)
       {
          info.renderPass = r->up_seen_rp;
-         info.framebuffer = f->up_seen_fb;
+         info.framebuffer = f->up.seen_fb;
          F(CmdBeginRenderPass)(r->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
          F(CmdBindDescriptorSets)(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->up_writer_layout, 0, 1,
                &r->up_set[f - r->frames][3], 0, NULL);
@@ -4883,12 +4901,12 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
 
 static void upscaler_image(struct retro_hw_upscaler_image *out, const vkr_frame *f, unsigned i, VkFormat format)
 {
-   out->image = (uint64_t)(uintptr_t)f->up_image[i];
-   out->view = (uint64_t)(uintptr_t)f->up_view[i];
+   out->image = (uint64_t)(uintptr_t)f->up.image[i];
+   out->view = (uint64_t)(uintptr_t)f->up.view[i];
    out->format = (unsigned)format;
    out->state = (unsigned)VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-   out->width = f->up_w;
-   out->height = f->up_h;
+   out->width = f->up.w;
+   out->height = f->up.h;
 }
 
 void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
@@ -4897,6 +4915,18 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
    struct retro_vulkan_image *image;
    int inputs = 0;
 
+   if (u && u->again)
+   {
+      /* The frontend's frame goes by all the same, and with it this one:
+       * what was drawn ahead for the next is on its way */
+      if (r->frame_open)
+      {
+         submit(r);
+         r->frame_open = 0;
+         r->f = NULL;
+      }
+      return;
+   }
    /* tools/ci: a client's open vertices are this frame's ring's: drawn
     * after the frame is gone, they would be read from the next one's */
    if (r->strict && r->open_frame)
@@ -4931,7 +4961,7 @@ void vkr_present_upscaled(vkr_renderer *r, const vkr_upscaler_frame *u)
       memset(in, 0, sizeof(*in));
       in->flags = u->reset ? RETRO_HW_UPSCALER_RESET : 0;
       upscaler_image(&in->motion_vectors, f, UP_MV, VK_FORMAT_R16G16_SFLOAT);
-      if (f->up_stepped)
+      if (f->up.stepped)
          upscaler_image(&in->depth, f, UP_STEPS, VK_FORMAT_R32_SFLOAT);
       else
          upscaler_image(&in->depth, f, UP_DEPTH, r->up_depth_format);
@@ -5656,6 +5686,7 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
          *cache = take_cache(r, size, changed);
    }
 
+   upscaler_images_free(r, &r->up_spare, 1);
    for (i = 0; i < r->n_frames; i++)
    {
       vkr_frame *f = &r->frames[i];
@@ -5671,7 +5702,7 @@ static void destroy(vkr_renderer *r, void **cache, size_t *size, int *changed)
          F(DestroyImage)(r->device, f->win_image, NULL);
       if (f->win_mem != VK_NULL_HANDLE)
          F(FreeMemory)(r->device, f->win_mem, NULL);
-      upscaler_images_free(r, f, 1);
+      upscaler_images_free(r, &f->up, 1);
       if (f->dpool != VK_NULL_HANDLE)
          F(DestroyDescriptorPool)(r->device, f->dpool, NULL);
       if (f->pool != VK_NULL_HANDLE)

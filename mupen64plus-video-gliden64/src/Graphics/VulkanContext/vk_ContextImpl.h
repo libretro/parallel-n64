@@ -6,7 +6,17 @@
 #ifdef __cplusplus
 extern "C"
 #endif
-void gliden64_vulkan_present(void);
+bool gliden64_vulkan_present(void);
+/* For a temporal upscaler: whether the frame about to be drawn from @_texture
+ * is the one last handed over, pixel for pixel. The window is then left as it
+ * is, gliden64_vulkan_present() hands nothing over and returns false, and the
+ * frontend is told to show its last frame again: a game of 30 frames a second
+ * has each upscaled once, not twice. @_texture 0 for a frame of nothing, @_drawn
+ * where it is known to have been drawn on since. */
+#ifdef __cplusplus
+extern "C"
+#endif
+bool gliden64_vulkan_shown_again(unsigned _texture, const int * _dst, unsigned _look, bool _drawn);
 /* The size of the image it presented */
 #ifdef __cplusplus
 extern "C"

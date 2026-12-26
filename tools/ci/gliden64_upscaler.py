@@ -152,7 +152,7 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False):
+def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False, every=None):
     areas = {hle.DL: display_list(cut_out, veil, slides, bars)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
@@ -163,7 +163,7 @@ def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bar
                           vertex(100, 50, -400) + vertex(-100, 50, -200))
         areas[hle.MTX] = hle.matrix(projection) + hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0],
                                                               [0, 0, 0, 1]])
-        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas, step=(MODELVIEW_XY, STEP << 16))
+        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas, step=(MODELVIEW_XY, STEP << 16), every=every)
     else:
         # 128 units half the frame either way (an exact scale, where a
         # unit a pixel is not, in a 16.16 matrix): a fifth of a unit to the
@@ -185,7 +185,7 @@ D3D12_ENV = {"PARALLEL_RDP_TEST_WAIT_PIPELINES": "1", "GLIDEN64_D3D12_NO_PREWARM
 ENV = {}
 
 
-def run(host, core, rom, tmp, request, fb_emulation, validate=False, options=(), off=None):
+def run(host, core, rom, tmp, request, fb_emulation, validate=False, options=(), off=None, frames=None):
     dump = tempfile.mkdtemp(dir=tmp)
     log = os.path.join(dump, "upscaler.log")
     env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
@@ -201,7 +201,7 @@ def run(host, core, rom, tmp, request, fb_emulation, validate=False, options=(),
                    VK_LAYER_ENABLES="VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT",
                    VK_KHRONOS_VALIDATION_DEBUG_ACTION="VK_DBG_LAYER_ACTION_LOG_MSG",
                    VK_KHRONOS_VALIDATION_REPORT_FLAGS="error,warn")
-    p = subprocess.run(WINE + [host, core, rom, str(FRAMES)] + hle.OPTIONS +
+    p = subprocess.run(WINE + [host, core, rom, str(frames or FRAMES)] + hle.OPTIONS +
                        ["parallel-n64-gliden64-API=vulkan", "parallel-n64-gfxplugin=gliden64",
                         "parallel-n64-gliden64-EnableFBEmulation=" + ("True" if fb_emulation else "False")] + list(options),
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600 if WINE else 120)
@@ -382,6 +382,18 @@ def came_out(dump, count=lambda n: n > 100):
     return None if count(seen) else "%d pixels came out from behind the score" % seen
 
 
+def shown_once(dump):
+    """A picture is handed over once: for the frames it stays the frontend is
+    told to show its last one again, which it has upscaled."""
+    before = None
+    for n in range(FIRST - 1, LAST + 1):
+        px = frame(dump, n)[2]
+        if px == before:
+            return "frame %d: the picture before again" % n
+        before = px
+    return None
+
+
 def beside(dump):
     """An upscaler has a pixel go as the nearest of those around it does:
     where that takes it to what was at another distance in the frame before,
@@ -502,6 +514,14 @@ def main():
             failures += report("%s: what comes out from behind a score" % mode, came_out(dump))
             failures += report("%s: what the scene uncovers" % mode, came_into_view(dump))
             failures += report("%s: what goes with something nearer" % mode, beside(dump))
+            if fb:
+                # a game that draws a frame in every four
+                slow = os.path.join(tmp, "slow.z64")
+                cartridge(slow, True, bars=True, every=4)
+                dump, log = run(host, core, slow, tmp, "640,480", fb, frames=4 * FRAMES)
+                failures += report("%s: a picture is handed over once" % mode, shown_once(dump))
+                failures += report("%s: motion since the picture before" % mode, checker(dump, log, "--moving"))
+                failures += report("%s: from behind a score since then" % mode, came_out(dump))
             for alpha in (0x00, 0x40, 0xF0):
                 for slides in (False, True):
                     veil = os.path.join(tmp, "veil%02x%d.z64" % (alpha, slides))

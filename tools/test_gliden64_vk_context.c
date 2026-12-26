@@ -2223,6 +2223,65 @@ static void test_draw(void)
 	stop();
 }
 
+/* A picture and how it is drawn: whether the frame hands it over */
+static bool shows(unsigned _texture, const int *_dst, unsigned _look, bool _drawn)
+{
+	const bool again = gliden64_vulkan_shown_again(_texture, _dst, _look, _drawn);
+	bool handed;
+	clear_log();
+	handed = gliden64_vulkan_present();
+	check(handed != again, "handed over where it is not the one before");
+	check(handed ? has("present ") : has("present-upscaled ") && presentedFrame.again, "and the renderer told which");
+	return handed;
+}
+
+static void test_shown_again(void)
+{
+	static const int dst[4] = { 0, 0, 640, 480 }, other[4] = { 0, 0, 640, 440 };
+	gli_fb_render_target rt;
+	start();
+	upscaledFrame = 0;
+	upscalerActive = 1;
+	memset(&rt, 0, sizeof(rt));
+	rt.bufferHandle = 7;
+	rt.bufferTarget = GLI_BT_DRAW_FRAMEBUFFER;
+	rt.attachment = GLI_BA_COLOR_ATTACHMENT0;
+	rt.textureHandle = 21;
+	ops->addFrameBufferRenderTarget(ctx, &rt);
+	rt.bufferHandle = 8;
+	rt.textureHandle = 22;
+	ops->addFrameBufferRenderTarget(ctx, &rt);
+	check(shows(21, dst, 0, false), "a new picture");
+	check(!shows(21, dst, 0, false) && !shows(21, dst, 0, false), "again, and again");
+	ops->clearColorBuffer(ctx, 0.0f, 0.0f, 0.0f, 0.0f);
+	check(!shows(21, dst, 0, false), "the next one drawn ahead");
+	check(shows(21, dst, 8, false) && shows(21, other, 8, false), "with another gamma, elsewhere in the window");
+	check(shows(21, other, 8, true), "drawn on, as its buffer says");
+	check(!shows(21, other, 8, false), "and again");
+	ops->bindFramebuffer(ctx, GLI_BT_DRAW_FRAMEBUFFER, 7);
+	ops->clearColorBuffer(ctx, 0.0f, 0.0f, 0.0f, 0.0f);
+	check(shows(21, other, 8, false), "drawn on");
+	ops->bindFramebuffer(ctx, GLI_BT_READ_FRAMEBUFFER, 8);
+	ops->clearColorBuffer(ctx, 0.0f, 0.0f, 0.0f, 0.0f);
+	check(shows(21, other, 8, false), "drawn on with another read");
+	check(shows(22, other, 8, false) && shows(21, other, 8, false), "another buffer, and this one");
+	/* a frame the frontend hides: drawn, and never handed over */
+	(void)gliden64_vulkan_shown_again(22, other, 8, false);
+	check(shows(22, other, 8, false), "after one that was not handed over");
+	check(shows(0, other, 0, false) && shows(0, other, 0, false), "a frame of nothing");
+	check(shows(22, other, 8, false), "and the picture after it");
+	(void)gliden64_vulkan_shown_again(22, other, 8, false);
+	ops->bindFramebuffer(ctx, GLI_BT_DRAW_FRAMEBUFFER, 8);
+	ops->clearColorBuffer(ctx, 0.0f, 0.0f, 0.0f, 0.0f);
+	check(!gliden64_vulkan_present(), "drawn on after the window was left as it is: that picture still");
+	check(shows(22, other, 8, false), "and the next frame hands it over");
+	upscalerActive = 0;
+	(void)gliden64_vulkan_shown_again(22, other, 8, false);
+	(void)gliden64_vulkan_present();
+	check(!gliden64_vulkan_shown_again(22, other, 8, false), "not without the upscaler");
+	stop();
+}
+
 static void test_present(void)
 {
 	unsigned w = 9, h = 9;
@@ -2270,6 +2329,7 @@ int main(void)
 {
 	REG.VI_ORIGIN = &viOrigin;
 	test_create();
+	test_shown_again();
 	test_state();
 	test_textures();
 	test_framebuffers();
