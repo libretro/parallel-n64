@@ -57,6 +57,14 @@ static const uint8_t sc_Mux8[8] =
     MUX_SHADE,    MUX_ENV,      MUX_1,      MUX_0
 };
 
+/* what an alpha is multiplied by: the fractions, where the others have the
+ * cycle before and one */
+static const uint8_t sc_MuxAlphaC[8] =
+{
+    MUX_LODFRAC, MUX_TEXEL0,    MUX_TEXEL1, MUX_PRIM,
+    MUX_SHADE,   MUX_ENV,       MUX_PRIMLODFRAC, MUX_0
+};
+
 #define MUX_BYTES(mux) ((uint8_t*)(mux)->m_n64Combiners)
 
 /* stage @s's (a-b)*c+d */
@@ -97,7 +105,7 @@ void DecodedMux_Decode(DecodedMux *mux, uint32_t dwMux0, uint32_t dwMux1)
     set_stage(mux, N64Cycle0Alpha,
           sc_Mux8[(dwMux0>>12)&0x07],       /* Aa0 */
           sc_Mux8[(dwMux1>>12)&0x07],       /* Ab0 */
-          sc_Mux8[(dwMux0>>9 )&0x07],       /* Ac0 */
+          sc_MuxAlphaC[(dwMux0>>9 )&0x07],  /* Ac0 */
           sc_Mux8[(dwMux1>>9 )&0x07]);      /* Ad0 */
     set_stage(mux, N64Cycle1RGB,
           sc_Mux16[(dwMux0>>5 )&0x0F],      /* a1 */
@@ -107,7 +115,7 @@ void DecodedMux_Decode(DecodedMux *mux, uint32_t dwMux0, uint32_t dwMux1)
     set_stage(mux, N64Cycle1Alpha,
           sc_Mux8[(dwMux1>>21)&0x07],       /* Aa1 */
           sc_Mux8[(dwMux1>>3 )&0x07],       /* Ab1 */
-          sc_Mux8[(dwMux1>>18)&0x07],       /* Ac1 */
+          sc_MuxAlphaC[(dwMux1>>18)&0x07],  /* Ac1 */
           sc_Mux8[(dwMux1    )&0x07]);      /* Ad1 */
 
     mux->m_bTexel0IsUsed = DecodedMux_IsUsed(mux, MUX_TEXEL0, MUX_MASK);
@@ -170,9 +178,6 @@ static void replace_val(DecodedMux *mux, uint8_t val1, uint8_t val2, int cycle, 
 
 static void check_combine_in_cycle1(DecodedMux *mux)
 {
-    N64CombinerType *alpha0 = &mux->m_n64Combiners[N64Cycle0Alpha];
-    N64CombinerType *rgb0   = &mux->m_n64Combiners[N64Cycle0RGB];
-
     if (used_in_cycle(mux, MUX_COMBINED, 0, COLOR_CHANNEL, MUX_MASK))
         replace_val(mux, MUX_COMBINED, MUX_SHADE, 0, MUX_MASK);
 
@@ -180,12 +185,7 @@ static void check_combine_in_cycle1(DecodedMux *mux)
         replace_val(mux, MUX_COMBALPHA, MUX_SHADE|MUX_ALPHAREPLICATE, 0, MUX_MASK);
 
     if (used_in_cycle(mux, MUX_COMBINED, 0, ALPHA_CHANNEL, MUX_MASK))
-    {
-        if (alpha0->c == MUX_COMBINED && rgb0->c == MUX_LODFRAC && rgb0->b == rgb0->d && alpha0->b == alpha0->d)
-            alpha0->c = MUX_LODFRAC;
-        else
-            replace_val(mux, MUX_COMBINED, MUX_SHADE, 1, MUX_MASK);
-    }
+        replace_val(mux, MUX_COMBINED, MUX_SHADE, 1, MUX_MASK);
 
     /* (the C++ also replaced a combined alpha in cycle 0's alpha with the
      * shade, but an alpha equation's inputs come from sc_Mux8, which has

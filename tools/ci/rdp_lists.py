@@ -25,9 +25,6 @@ DEPTH, TEXTURE, GREY, CLEAR, CHECKER, TLUTS, INDEX5 = 0x140000, 0x80190000, 0x80
 RED, GREEN, BLUE, WHITE, BLACK = 0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0
 SIZE = 24       # of a cell
 CHECKS = []     # (what, x, y, color)
-# what a renderer is known not to do: Rice takes the alpha multiplier's
-# LOD_FRACTION for the first cycle's output
-KNOWN = {"rice": ("LOD_FRACTION",)}
 THREE_POINT = [] # the same, of a renderer that filters from three texels
 
 ONE_CYCLE = 0x2f0008f0
@@ -120,6 +117,9 @@ def scene():
     out += [0x27000000, 0, 0x3d880007, GREY & 0x1fffffff, 0x35880200, 0, 0x34000000, 0x0001c01c]
     out += [ONE_CYCLE, FORCE_IN_ALPHA] + LOD_ALPHA + box(10, 160, 80, [0] * 16)
     CHECKS.append(("LOD_FRACTION", 172, 92, WHITE))
+    # a rectangle's too; and PRIM_LOD_FRAC, a half
+    out += texrect(288, 56, 16, 16) + [0x27000000, 0, 0x3a000080, 0xffffffff, 0x3c0000c1, 0x0f3801ff] + texrect(264, 56, 16, 16)
+    CHECKS.extend([("a rectangle's LOD_FRACTION", 296, 64, WHITE), ("PRIM_LOD_FRAC", 272, 64, 0x7f7f7f)])
     # the near one first, then the far; and the other way about
     near, far = 0x01000000, 0x04000000
     for x, order in ((40, (near, far)), (100, (far, near))):
@@ -196,8 +196,6 @@ def main():
                 with open(os.path.join(tmp, frames[-1] + ".size")) as f:
                     w, h = (int(v) for v in f.read().split())
                 for what, x, y, want in CHECKS + (THREE_POINT if exact else []):
-                    if what in KNOWN.get(gfx, ()):
-                        continue
                     at = 4 * (y * h // 240 * w + x * w // 320)
                     # Vulkan's images have red first
                     got = int.from_bytes(frame[at:at + 3], "big" if api == "vk" else "little")

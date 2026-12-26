@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <stdint.h>
 #include <string.h>
 
+#include "../../Graphics/RSP/gSP_state.h"
 #include "osal_opengl.h"
 
 #include "m64p_plugin.h"
@@ -123,8 +124,22 @@ void RiceRender_InitOtherModes(void)
     }
 }
 
+/* LOD_FRACTION: of a texture of one level, as a rectangle's is, 1. A
+ * triangle's of more is not worked out (but by ComputeLOD, which a game's
+ * settings ask for): it is 0, the first level alone. */
+static void RiceRender_InitLODFraction(void)
+{
+    const bool triangle = status.primitiveType <= PRIM_LINE3D;
+
+    if (!(triangle && gSP.texture.level) && !gRDP.otherMode.text_sharpen && !gRDP.otherMode.text_detail)
+        gRDP.LODFrac = 255;
+    else if (!(g_curRomInfo.bEnableTxtLOD && gRDP.otherMode.text_lod))
+        gRDP.LODFrac = 0;
+}
+
 void RiceRender_SetCombinerAndBlender(void)
 {
+    RiceRender_InitLODFraction();
     RiceRender_InitOtherModes();
 
     if( g_curRomInfo.bDisableBlender )

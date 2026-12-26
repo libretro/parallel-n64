@@ -21,6 +21,8 @@ cartridges, is the reference:
     the share of pixels within eight steps of GLideN64's too (lower:
     Rice samples these half a texel off, and its 16-bit texels through
     the palette look up other colours than the hardware);
+  * LOD_FRACTION and PRIM_LOD_FRAC, in the colour and the alpha: the
+    pixel in the middle of both quads within eight steps of GLideN64's;
   * the frames the same from one run to the next;
   * on GL with Rice's shared shader option on, the same frame to the
     byte: through the shared program alone (RICE_COMBINER=uber), and as a
@@ -45,10 +47,11 @@ the frame it draws left alone.
 
   rice_hle_dl.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk]
 """
-import argparse, os, sys, tempfile
+import argparse, os, struct, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gliden64_hle_dl as g  # noqa: E402
+from rdp_lists import combine  # noqa: E402
 
 # the share of pixels within eight steps of GLideN64's, as Rice draws them
 # (the rest along texel and quad edges, which Rice samples half a texel
@@ -58,6 +61,28 @@ COMBINES = [("plain", {}, 0.94), ("toggle", {"toggle": True}, 0.94), ("inter", {
             ("ia", {"ia": True}, 0.94)]
 SHAPES = [("s3216", {"shape": (32, 16)}, 0.75), ("s832", {"shape": (8, 32)}, 0.75),
           ("s644", {"shape": (64, 4)}, 0.74), ("tlut", {"shape": (32, 32), "tlut": True}, 0.71)]
+
+
+# what LOD_FRACTION and PRIM_LOD_FRAC multiply. In the color: ENVIRONMENT from
+# TEXEL0, all the way for a texture of one level (1) and not at all for one of
+# two drawn larger than it is (0). In the alpha of a surface that blends.
+LOD_COLOR = combine((5, 1, 13, 1), (7, 7, 7, 6))
+LOD_ALPHA, PRIM_LOD_ALPHA = (combine((15, 15, 31, 1), (6, 7, k, 7)) for k in (0, 6))
+OPAQUE, BLENDED = 0x0F0A4000, 0x00504240
+FRACTIONS = [("lod", LOD_COLOR, 0, OPAQUE), ("lod levels", LOD_COLOR, 1, OPAQUE), ("lod alpha", LOD_ALPHA, 0, BLENDED),
+             ("lod alpha levels", LOD_ALPHA, 1, BLENDED), ("prim lod alpha", PRIM_LOD_ALPHA, 0, BLENDED)]
+
+
+def fractions(mux, level, mode):
+    """the plain cartridge's list, its quads drawn so"""
+    c = list(struct.unpack(">%dI" % (len(g.display_list(False)) // 4), g.display_list(False)))
+    at = c.index(0xFC121824)
+    c[at - 1] = mode
+    c[at:at + 2] = [0xC0000000 | mux[0], mux[1]]
+    c[c.index(0xBB000001)] |= level << 11
+    # (the colors, before the combine's own list goes on)
+    c[at:at] = [0xFB000000, 0xFF0000FF, 0xFA000060, 0xFFFFFFFF]
+    return {g.DL: struct.pack(">%dI" % len(c), *c)}
 
 
 def close_share(a, b):
@@ -109,7 +134,7 @@ def main():
 
         RICE_VK = ("parallel-n64-rice-API=vulkan",)
 
-        def on_vulkan(name, rice, rom):
+        def on_vulkan(name, rice, rom, flat=False):
             if not vk:
                 return
             for label, env in (("", {"GLIDEN64_VULKAN_STRICT": "1"}),
@@ -117,6 +142,8 @@ def main():
                 try:
                     frame = g.run(vk, core, rom, tmp, "opengl", "rice", "opengl", env, options=RICE_VK)
                     ok, detail = g.same_frame(rice, frame)
+                    # (a picture of few colours: only that they are the same)
+                    ok = ok or flat and detail.startswith(("0 ", "1 "))
                 except RuntimeError as e:
                     ok, detail = False, str(e)
                 check(ok, "%s: on Vulkan as on GL%s (%s)" % (name, label, detail))
@@ -181,6 +208,13 @@ def main():
                     except RuntimeError:
                         ok = False
                     check(ok, "a Vulkan frontend, %s: Rice on Vulkan" % label)
+
+        for name, mux, level, mode in FRACTIONS:
+            rice, ref, rom = both(name.replace(" ", "_"), {"areas": fractions(mux, level, mode)})
+            pairs = [(g.pixel(rice, x, 230), g.pixel(ref, x, 230)) for x in (100, 500)]
+            check(all(abs(p - q) <= 8 for r, n in pairs for p, q in zip(r, n)),
+                  "%s: %s" % (name, " ".join("%s for %s" % (tuple(r[:3]), tuple(n[:3])) for r, n in pairs)))
+            on_vulkan(name, rice, rom, True)
 
         for name, kw, least in SHAPES:
             rice, ref, rom = both(name, kw)

@@ -705,8 +705,7 @@ static void set_constants(int index)
 
     if (prog->EnvFracLocation != -1)
     {
-        /* the bits compared, not the floats */
-        if (*(int *)&gRDP.LODFrac != *(int *)&prog->EnvLODFrac)
+        if ((float)gRDP.LODFrac != prog->EnvLODFrac)
         {
             float frac = gRDP.LODFrac / 255.0f;
             float tempf[4];
@@ -719,7 +718,7 @@ static void set_constants(int index)
 
     if (prog->PrimFracLocation != -1)
     {
-        if (*(int *)&gRDP.primLODFrac != *(int *)&prog->PrimLODFrac)
+        if ((float)gRDP.primLODFrac != prog->PrimLODFrac)
         {
             float frac2 = gRDP.primLODFrac / 255.0f;
             float tempf2[4];

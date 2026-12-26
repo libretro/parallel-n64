@@ -1426,6 +1426,7 @@ static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
     }
 
     status.primitiveType = PRIM_TRI1;
+    gSP.texture.level = cmd[0] >> 19 & 7;
     if (texture)
         ForceMainTextureIndex((cmd[0] >> 16) & 7);
     if (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled)
@@ -1498,7 +1499,7 @@ void RDP_DLParser_Process(void)
 {
     static RDPCommand commands[64];
     uint32_t segment[16];
-    const uint32_t geometryMode = gSP.geometryMode, LODFrac = gRDP.LODFrac;
+    const uint32_t geometryMode = gSP.geometryMode, level = gSP.texture.level;
 
     if (!rice_render.started)
     {
@@ -1540,12 +1541,10 @@ void RDP_DLParser_Process(void)
         gSP.geometryMode = G_ZBUFFER;
         RSP_GFX_InitGeometryMode();
     }
-    /* there are no levels to be between: it is 1 */
-    gRDP.LODFrac = 255;
 
     RDP_ProcessList(commands);
 
-    gRDP.LODFrac = LODFrac;
+    gSP.texture.level = level;
     memcpy(gSP.segment, segment, sizeof(segment));
     if (geometryMode != G_ZBUFFER)
     {

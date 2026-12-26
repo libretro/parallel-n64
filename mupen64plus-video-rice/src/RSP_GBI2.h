@@ -410,7 +410,7 @@ void RSP_GBI2_Texture(Gfx *gfx)
     else if( (((gfx->words.w1)    )&0xFFFF) == 0x8000 )
         fTextureScaleT = 1/64.0f;
 
-    RiceRender_SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi2, fTextureScaleS, fTextureScaleT);
+
 
     /*
     if( g_curRomInfo.bTextureScaleHack )
@@ -438,6 +438,7 @@ void RSP_GBI2_Texture(Gfx *gfx)
     }
     */
 
+    gSP.texture.level = gfx->texture.level;
     RiceRender_SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi2, fTextureScaleS, fTextureScaleT);
 }
 

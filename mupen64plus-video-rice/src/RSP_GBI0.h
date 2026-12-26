@@ -457,6 +457,7 @@ void RSP_GBI1_Texture(Gfx *gfx)
         if( fTextureScaleT == 0 )   fTextureScaleT = 1.0f/32.0f;
     }
 
+    gSP.texture.level = gfx->texture.level;
     RiceRender_SetTextureEnableAndScale(gfx->texture.tile, gfx->texture.enable_gbi0, fTextureScaleS, fTextureScaleT);
 
     /* What happens if these are 0? Interpret as 1.0f? */

@@ -3,7 +3,8 @@
  *
  * The table's hashes are of what the C++ GenerateProgramStr this replaces
  * gave for the same muxes: each (stage, kind) a random search met, with
- * and without Simplify.
+ * and without Simplify. (But where an alpha is multiplied by LOD_FRACTION
+ * or PRIM_LOD_FRAC, which it took for other inputs.)
  *
  * And RiceCombiner_Ops, what the one Vulkan program reads in their place:
  * its stages, run on the same inputs, give the colour and alpha the
@@ -30,24 +31,24 @@ static const struct
     uint32_t hash;
     int tex0, tex1;
 } cases[] = {
-   { 0x00454419, 0x3c00f93a, 1, 0xe94c4656u, 1, 1 },
-   { 0x001122b8, 0x3081edfb, 0, 0x9dbbd001u, 1, 1 },
+   { 0x00454419, 0x3c00f93a, 1, 0x82f0870cu, 1, 1 },
+   { 0x001122b8, 0x3081edfb, 0, 0x38009a95u, 1, 1 },
    { 0x007ad14d, 0x0431dae4, 0, 0xa09a8c03u, 1, 0 },
    { 0x00d488a1, 0x42d41de1, 1, 0x47ad8933u, 1, 1 },
    { 0x008b2b13, 0x38c83507, 1, 0xe7c7b51bu, 1, 1 },
    { 0x008a28ee, 0xca671005, 0, 0xb8d7a896u, 1, 1 },
-   { 0x00759090, 0x879b4143, 0, 0x62b273acu, 1, 0 },
+   { 0x00759090, 0x879b4143, 0, 0xf6c3227au, 1, 0 },
    { 0x0038fc0b, 0x4d8bbbb7, 1, 0xb697de8fu, 0, 1 },
-   { 0x000c1d34, 0x8ef6fcc1, 0, 0x774a6b01u, 1, 1 },
+   { 0x000c1d34, 0x8ef6fcc1, 0, 0xf237b7e8u, 1, 1 },
    { 0x00fc5046, 0xe6696bbc, 1, 0x3978f5ffu, 0, 1 },
    { 0x00641e91, 0xac7e3a8a, 1, 0x277b2af5u, 1, 1 },
    { 0x0035a89e, 0x2be7eead, 0, 0x518e738au, 1, 1 },
    { 0x009e8cfb, 0x5f37dc1b, 1, 0x6057f940u, 1, 1 },
-   { 0x00860c03, 0x5bc84180, 0, 0xa2c44b96u, 1, 1 },
-   { 0x000fd1af, 0x5f79abf2, 1, 0xf47c0b60u, 0, 1 },
-   { 0x00432cae, 0x8202b865, 0, 0x27e4ce48u, 1, 1 },
+   { 0x00860c03, 0x5bc84180, 0, 0xaa12846cu, 1, 1 },
+   { 0x000fd1af, 0x5f79abf2, 1, 0xaa446316u, 0, 1 },
+   { 0x00432cae, 0x8202b865, 0, 0xbf0c1736u, 1, 1 },
    { 0x004c1c81, 0x5f57830f, 0, 0xb1dafcd5u, 1, 1 },
-   { 0x0014b4e3, 0xca99adc7, 1, 0x5faeef46u, 1, 1 },
+   { 0x0014b4e3, 0xca99adc7, 1, 0x1d7c810cu, 1, 1 },
    { 0x0028c415, 0xd4e88cc0, 0, 0xc7ef179bu, 1, 1 },
    { 0x00ac6e87, 0x02e7df19, 1, 0x7fec827du, 1, 1 },
    { 0x008a68d1, 0xd2953bb9, 0, 0x30f5be84u, 1, 1 },
@@ -56,7 +57,7 @@ static const struct
    { 0x00a31634, 0x1cd65ec6, 1, 0xbae48519u, 1, 0 },
    { 0x00b437f0, 0x850c0b75, 0, 0x02b5802au, 1, 0 },
    { 0x003974e6, 0xfa11d534, 1, 0xef6c14b5u, 0, 1 },
-   { 0x009fcb34, 0xc5d9cf48, 0, 0x70663348u, 1, 1 },
+   { 0x009fcb34, 0xc5d9cf48, 0, 0x1a00d388u, 1, 1 },
    { 0x0023a75c, 0x97c80738, 1, 0x6c8c96bbu, 0, 1 },
    { 0x006d5447, 0x0d503a15, 0, 0x602573a1u, 0, 1 },
    { 0x0024be06, 0xa26c6ff4, 1, 0x90ab185du, 0, 1 },
