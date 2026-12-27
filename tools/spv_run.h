@@ -19,8 +19,18 @@ static float tex_[16][4];       /* w, h, 1/w, 1/h */
 static float stored_[16][6];    /* what a storage image was given: x, y, rgba */
 static int   stores_[16];
 
-static float rnd01(void) { return (float)(rand() & 0xffff) / 65535.0f; }
-static int rnd(int n) { return rand() % n; }
+/* (its own numbers: the same shaders and values wherever it is run, and
+ * all 16 bits of them where the C library's have 15) */
+static uint32_t rnd_state_ = 1;
+static uint32_t rnd_next(void)
+{
+   rnd_state_ ^= rnd_state_ << 13;
+   rnd_state_ ^= rnd_state_ >> 17;
+   rnd_state_ ^= rnd_state_ << 5;
+   return rnd_state_;
+}
+static float rnd01(void) { return (float)(rnd_next() >> 16) / 65535.0f; }
+static int rnd(int n) { return (int)((rnd_next() >> 4) % (uint32_t)n); }
 
 /* a texture: a colour a texel, any level */
 static void texel(unsigned unit, int x, int y, int level, float *rgba)

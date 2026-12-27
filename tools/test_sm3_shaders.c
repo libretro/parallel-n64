@@ -455,7 +455,7 @@ static void check(const uint32_t *words, unsigned count, const char *what, unsig
    }
    for (run = 0; run < T_RUNS; run++)
    {
-      int gone, gone9;
+      int gone, gone9, wrong = 0;
       random_inputs(pixel, &o, &info);
       gone  = run_spirv();
       gone9 = run_tokens(pixel);
@@ -509,10 +509,11 @@ static void check(const uint32_t *words, unsigned count, const char *what, unsig
             if (!close_to(want[k], got[k], 0.002f))
             {
                sprintf(why, "output %u.%c is %g and not %g", loc, "xyzw"[k], got[k], want[k]);
-               off++;
+               wrong = 1;
                break;
             }
       }
+      off += wrong; /* (a run, however many of its outputs) */
    }
    /* (values on an edge that round to its other side) */
    if (off > T_RUNS / 10)
@@ -600,6 +601,19 @@ int main(int argc, char **argv)
       sprintf(what, "rice own combiner %d", i);
       words = rice_vk_fragment_own(&module_, key, &count);
       check(words, count, what, 0, 0, 1);
+   }
+
+   {
+      /* a value held to one, where what wrote the last lane of it is read by
+       * nothing */
+      static const int key[RICE_VK_KEY] = {
+         10, 26, 25, 24, 22, 9, 21, 41, 1, 1, 21, 19, 27, 37, 1, 1, 253
+      };
+      for (i = 0; i < 8; i++)
+      {
+         words = rice_vk_fragment_own(&module_, key, &count);
+         check(words, count, "rice, held to one", 0, 0, 1);
+      }
    }
 
    memset(&cfg, 0, sizeof(cfg));

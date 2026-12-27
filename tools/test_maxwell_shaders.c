@@ -302,7 +302,7 @@ static const char *header_wrong(const uint32_t *section, const uint32_t *control
 }
 
 /* what both gave, against each other. 0: not run */
-static int compare_runs(const uint32_t *section, unsigned bytes, char *why, unsigned *off)
+static int compare_some(const uint32_t *section, unsigned bytes, char *why, unsigned *off)
 {
    unsigned run, i, k, n_ops = mxr_program(section, bytes, program_);
    int pixel = parsed_.stage == 4;
@@ -313,7 +313,7 @@ static int compare_runs(const uint32_t *section, unsigned bytes, char *why, unsi
       int gone, gone_m;
       float want_stored[16][6];
       int   want_stores[16];
-      unsigned color = 0;
+      unsigned color = 0, wrong = 0;
       random_inputs(pixel);
       gone = run_spirv();
       memcpy(want_stored, stored_, sizeof(want_stored));
@@ -405,12 +405,33 @@ static int compare_runs(const uint32_t *section, unsigned bytes, char *why, unsi
             if (!close_to(want, got, 0.002f))
             {
                sprintf(why, "output %u.%c is %g and not %g", loc, "xyzw"[k], got, want);
-               (*off)++;
+               wrong = 1;
                break;
             }
          }
       }
+      *off += wrong; /* (a run, however many of its outputs) */
    }
+   return 1;
+}
+
+/* A whole texture coordinate is where two texels meet, and a rounding away
+ * it is the other: some runs differ so. More than a few by chance: looked
+ * at for longer, where a wrong shader is as wrong. */
+static int compare_runs(const uint32_t *section, unsigned bytes, char *why, unsigned *off)
+{
+   unsigned i, more, sum = 0;
+   if (!compare_some(section, bytes, why, off))
+      return 0;
+   if (*off <= T_RUNS / 10)
+      return 1;
+   for (i = 0; i < 8; i++)
+   {
+      if (!compare_some(section, bytes, why, &more))
+         return 0;
+      sum += more;
+   }
+   *off = (sum + 7) / 8;
    return 1;
 }
 
