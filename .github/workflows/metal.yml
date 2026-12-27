@@ -153,15 +153,27 @@ jobs:
           [ "$rc" = 0 ] || eval "$ANNOTATE"
           exit "$rc"
 
+  # (one Mac for all there is for one: there are five for the organization.
+  # What does not draw is done whether or not the job above came to its end.)
   mac:
-    name: A Mac's GPU
+    name: A Mac's GPU, iOS and tvOS
     needs: standin
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     # (a run that still waits for a Mac makes way for a newer one)
     concurrency:
       group: ${{ github.workflow }}-mac-${{ github.head_ref || github.ref }}
       cancel-in-progress: false
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      # (what links OpenGL or Metal, or no Objective-C, is not what is wanted)
+      BUILD: |
+        set -o pipefail
+        make platform=$1 clean > /dev/null
+        make platform=$1 -j"$(sysctl -n hw.ncpu)" 2>&1 | tee said.txt || { eval "$ANNOTATE"; exit 1; }
+        otool -L $2 | tee imports.txt
+        grep -q libobjc imports.txt
+        if grep -i 'OpenGL\|/Metal' imports.txt; then echo "the core links OpenGL or Metal"; exit 1; fi
     steps:
       - uses: actions/checkout@v4
 
@@ -174,11 +186,13 @@ jobs:
           if grep -i '/Metal' imports.txt; then echo "the core links Metal"; exit 1; fi
 
       - uses: actions/download-artifact@v4
+        if: ${{ needs.standin.result == 'success' }}
         with:
           name: metal-reference
           path: from-linux
 
       - name: Apple's Metal takes the shaders
+        if: ${{ needs.standin.result == 'success' }}
         run: |
           make platform=osx test_air_metal lrhost_metal
           rc=0
@@ -193,7 +207,7 @@ jobs:
 
       # (what the N64's own depth compare stands on: says whose fault a frame is)
       - name: A pixel read by its fragment, with Apple's own compiler
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.standin.result == 'success' }}
         run: |
           make platform=osx test_fetch_metal
           rc=0
@@ -202,7 +216,7 @@ jobs:
           [ "$rc" = 77 ] || sed 's/^/::notice::/' said.txt
 
       - name: parallel-RDP's shaders, on its GPU
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.standin.result == 'success' }}
         run: |
           make platform=osx test_rdp_metal
           rc=0
@@ -217,7 +231,7 @@ jobs:
 
       # (what a Mac turns down is said by each of these steps)
       - name: Frames, under Metal's API validation
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.standin.result == 'success' }}
         run: |
           rc=0
           MTL_DEBUG_LAYER=1 python3 tools/ci/metal_renderers.py --quick --gpu \
@@ -231,7 +245,7 @@ jobs:
           exit "$rc"
 
       - name: ParaLLEl's frames, under Metal's API validation
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.standin.result == 'success' }}
         run: |
           rc=0
           MTL_DEBUG_LAYER=1 python3 tools/ci/parallel_rdp_metal.py --gpu --jobs 1 \
@@ -244,27 +258,8 @@ jobs:
           [ "$rc" = 0 ] || eval "$ANNOTATE"
           exit "$rc"
 
-  apple:
-    name: ios-arm64, tvos-arm64
-    runs-on: macos-latest
-    concurrency:
-      group: ${{ github.workflow }}-apple-${{ github.head_ref || github.ref }}
-      cancel-in-progress: false
-    timeout-minutes: 60
-    env:
-      # (what links OpenGL or Metal, or no Objective-C, is not what is wanted)
-      BUILD: |
-        set -o pipefail
-        make platform=$1 clean > /dev/null
-        make platform=$1 -j"$(sysctl -n hw.ncpu)" 2>&1 | tee said.txt || { eval "$ANNOTATE"; exit 1; }
-        otool -L $2 | tee imports.txt
-        grep -q libobjc imports.txt
-        if grep -i 'OpenGL\|/Metal' imports.txt; then echo "the core links OpenGL or Metal"; exit 1; fi
-    # (both on one Mac: there are five for all of the organization)
-    steps:
-      - uses: actions/checkout@v4
-
       - name: Build the core for iOS, which has Metal alone
+        if: ${{ !cancelled() }}
         run: bash -e -c "$BUILD" build ios-arm64 parallel_n64_libretro_ios.dylib
 
       - name: Build the core for tvOS, which has Metal alone
