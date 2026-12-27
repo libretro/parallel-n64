@@ -740,7 +740,7 @@ void _loadBGImage(const uObjScaleBg * _pBgInfo, bool _loadScale, bool _fbImage)
 	}
 	gSP.bgImage.format = _pBgInfo->imageFmt;
 	gSP.bgImage.size = _pBgInfo->imageSiz;
-	gSP.bgImage.palette = _pBgInfo->imagePal;
+	gSP.bgImage.palette = _pBgInfo->imagePal & 15;
 	gSP.bgImage.imageX = _FIXED2FLOAT(_pBgInfo->imageX, 5);
 	gSP.bgImage.imageY = _FIXED2FLOAT(_pBgInfo->imageY, 5);
 	if (_loadScale) {

@@ -295,7 +295,8 @@ u64 gli_tex_bg_crc(void)
 
 	params[0] = gSP.bgImage.width;
 	params[1] = gSP.bgImage.height;
-	params[2] = gSP.bgImage.format;
+	/* (of a palette of RGBA, as most are, or of IA) */
+	params[2] = gSP.bgImage.format | (gSP.bgImage.format == G_IM_FMT_CI && GDP_BG_LUT == G_TT_IA16 ? 0x100 : 0);
 	params[3] = gSP.bgImage.size;
 	return CRC_Calculate(crc, params, sizeof(params));
 }

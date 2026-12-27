@@ -426,10 +426,15 @@ static void uc6_bg(bool first_cycle)
 {
    DRAWIMAGE d;
    uint32_t piece[10], k;
+   const uint8_t tlut_mode = rdp.tlut_mode;
    const uint32_t addr = RSP_SegmentToPhysical(__RSP.w1) & BMASK & ~7;
 
    if (rdp.skip_drawing || addr + sizeof(piece) > BMASK + 1)
       return;
+
+   /* a copy has the palette's 16 bits as they are, of IA too */
+   if (tlut_mode == G_TT_IA16 && gDP.otherMode.cycleType == G_CYC_COPY)
+      rdp.tlut_mode = G_TT_RGBA16;
 
    for (k = 0; rsp_s2dex_bg_piece(piece, (const uint32_t*)(gfx_info.RDRAM + addr), k, first_cycle); k++)
    {
@@ -438,14 +443,13 @@ static void uc6_bg(bool first_cycle)
       if (settings.ucode == ucode_F3DEX2 || (settings.hacks&hack_PPL))
       {
          /* can't draw from framebuffer */
-         if (d.imagePtr == gDP.colorImage.address || d.imagePtr == rdp.ocimg)
-            return;
-         if (!d.imagePtr)
-            return;
+         if (!d.imagePtr || d.imagePtr == gDP.colorImage.address || d.imagePtr == rdp.ocimg)
+            break;
       }
 
       DrawImage(&d);
    }
+   rdp.tlut_mode = tlut_mode;
 }
 
 static void uc6_bg_1cyc(uint32_t w0, uint32_t w1)

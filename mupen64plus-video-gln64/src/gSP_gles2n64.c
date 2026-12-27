@@ -1397,7 +1397,7 @@ void _loadBGImage(const struct uObjScaleBg * _bgInfo, bool _loadScale)
 	gSP.bgImage.height = imageH - imageH%2;
 	gSP.bgImage.format = _bgInfo->imageFmt;
 	gSP.bgImage.size = _bgInfo->imageSiz;
-	gSP.bgImage.palette = _bgInfo->imagePal;
+	gSP.bgImage.palette = _bgInfo->imagePal & 15;
 	gDP.tiles[0].textureMode = TEXTUREMODE_BGIMAGE;
 	gSP.bgImage.imageX = _FIXED2FLOAT( _bgInfo->imageX, 5 );
 	gSP.bgImage.imageY = _FIXED2FLOAT( _bgInfo->imageY, 5 );

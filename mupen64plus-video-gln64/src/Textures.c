@@ -42,6 +42,9 @@
  * and does not turn the palette on */
 #define TEXTURE_LUT (gDP.otherMode.textureLUT > 1 ? gDP.otherMode.textureLUT : G_TT_NONE)
 
+/* the kind a background of CI goes by: a copy has the palette's 16 bits as they are */
+#define BACKGROUND_LUT (gDP.otherMode.textureLUT == G_TT_IA16 && gDP.otherMode.cycleType != G_CYC_COPY ? G_TT_IA16 : G_TT_RGBA16)
+
 /* where imageFormat has those of a kind of palette */
 #define LUT_ROWS(lut) ((lut) != G_TT_NONE ? (lut) - 1 : 0)
 
@@ -808,7 +811,7 @@ static void _loadBackground( CachedTexture *pTexture )
 	GLenum glType;
 	bool bLoaded = false;
 	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)
-      &imageFormat[LUT_ROWS(pTexture->format == G_IM_FMT_CI ? G_TT_RGBA16 : G_TT_NONE)][pTexture->size][pTexture->format];
+      &imageFormat[LUT_ROWS(pTexture->format == G_IM_FMT_CI ? BACKGROUND_LUT : G_TT_NONE)][pTexture->size][pTexture->format];
 	if (loadParams->autoFormat == GL_RGBA) {
 		pTexture->textureBytes = (pTexture->realWidth * pTexture->realHeight) << 2;
 		Row = loadParams->Row32;
@@ -1294,6 +1297,8 @@ void _updateBackground(void)
          else if (gSP.bgImage.size == G_IM_SIZ_8b)
             crc = Hash_Calculate( crc, &gDP.paletteCRC256, 4 );
       }
+      if (gSP.bgImage.format == G_IM_FMT_CI)
+         crc ^= BACKGROUND_LUT;
       gSP.bgImage.crc    = crc;
       gSP.bgImage.hashed = 1;
    }

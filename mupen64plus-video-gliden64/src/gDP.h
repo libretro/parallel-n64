@@ -280,6 +280,8 @@ extern gDPInfo gDP;
 /* The palette's kind, G_TT_RGBA16 or G_TT_IA16; none where the mode has a kind
  * and does not turn the palette on */
 #define GDP_TEXTURE_LUT (gDP.otherMode.textureLUT > 1 ? gDP.otherMode.textureLUT : G_TT_NONE)
+/* the kind a background of CI goes by: a copy has the palette's 16 bits as they are */
+#define GDP_BG_LUT (gDP.otherMode.textureLUT == G_TT_IA16 && gDP.otherMode.cycleType != G_CYC_COPY ? G_TT_IA16 : G_TT_RGBA16)
 
 void gli_gDPSetOtherMode( u32 mode0, u32 mode1 );
 void gli_gDPSetPrimDepth( u16 z, u16 dz );

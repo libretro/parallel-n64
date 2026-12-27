@@ -341,6 +341,15 @@ static void RiceRender_DrawBackground(float x0, float y0, float x1, float y1, fl
     }
 }
 
+/* a background's, of TLUT's: a copy has its 16 bits as they are, of IA too */
+static void RiceRender_BackgroundPalette(TxtrInfo *gti, uint32_t palette)
+{
+    gti->Palette    = palette & 0xF;
+    gti->PalAddress = (uint8_t *) &g_wRDPTlut[gti->Size == G_IM_SIZ_4b ? gti->Palette << 4 : 0];
+    gti->TLutFmt    = gRDP.otherMode.text_tlut == 3 && gRDP.otherMode.cycle_type != G_CYC_COPY
+          ? TLUT_FMT_IA16 : TLUT_FMT_RGBA16;
+}
+
 void RiceRender_ObjBGCopy(uObjBg *info)
 {
     TxtrInfo gti;
@@ -353,11 +362,8 @@ void RiceRender_ObjBGCopy(uObjBg *info)
     gti.Address     = RSPSegmentAddr(info->imagePtr);
     gti.LeftToLoad  = 0;
     gti.TopToLoad   = 0;
-    gti.Palette     = info->imagePal;
-
-    gti.PalAddress  = (uint8_t *) &g_wRDPTlut[0];
+    RiceRender_BackgroundPalette(&gti, info->imagePal);
     gti.bSwapped    = false;
-    gti.TLutFmt     = TLUT_FMT_RGBA16;
 
     gti.WidthToCreate   = info->imageW/4;
     gti.HeightToCreate  = info->imageH/4;
@@ -441,8 +447,7 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     gti.WidthToCreate  = imageWidth;
     gti.HeightToCreate = imageHeight;
 
-    gti.Palette     = bg->imagePal;
-    gti.PalAddress  = (uint8_t *) &g_wRDPTlut[0];
+    RiceRender_BackgroundPalette(&gti, bg->imagePal);
 
     gti.Pitch   = imageWidth << gti.Size >> 1;
     gti.Pitch   = (gti.Pitch>>3)<<3;    /* Align to 8 bytes */
@@ -453,7 +458,6 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     }
     else
     {
-        gti.TLutFmt = TLUT_FMT_RGBA16;
         gti.bSwapped = false;
         RiceRender_SetCurrentTextureEntry(0, RiceRender_LoadRDRAM(&gti));
     }
