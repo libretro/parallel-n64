@@ -847,9 +847,12 @@ static upscaler_prim_t *upscaler_add_prim(const rdp_upscaler_t *u, upscaler_reco
    return p;
 }
 
+/* The RDP's depth, 0 to 1: a viewport's farthest, G_MAXZ less one, is at
+ * 1022 of 1024. (1 less this is as one over how far away it is, and that is
+ * little for most of a scene.) */
 static float upscaler_depth(double z)
 {
-   z /= 2147483648.0;
+   z *= 1024.0 / 1022.0 / 2147483648.0;
    if (z < 0.0)
       return 0.0f;
    if (z > 1.0)

@@ -481,7 +481,7 @@ static void test_depth_and_draws(void)
    CHECK(motion_at(&g, 100.0 * SCALE + g.jitter_x, 100.0 * SCALE + g.jitter_y, &mx, &my, &z)
          && near(z, 0.25 + 50.0 * 0x100000 / 2147483648.0, 0.01), "the depth follows the z plane down");
    CHECK(motion_at(&g, 200.0 * SCALE + g.jitter_x, 100.0 * SCALE + g.jitter_y, &mx, &my, &z)
-         && near(z, 0.5, 0.001), "the primitive depth is every pixel's");
+         && near(z, 0.5 * 1024.0 / 1022.0, 0.0001), "the primitive depth is every pixel's");
    rdp_upscaler_free(u);
 }
 
