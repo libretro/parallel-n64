@@ -762,7 +762,7 @@ static void sample(spa_ctx *c, uint32_t id, const uint32_t *w, int explicit_lod)
    args[0] = c->texture[unit];
    args[1] = c->sampler[unit];
    args[2] = vector(c, AIR_T_F2, get(c, w[4]), 2);
-   args[3] = air_i1(m, 0);
+   args[3] = air_i1(m, 1);         /* (Apple's compiler has never written another) */
    args[4] = air_zero(m, AIR_T_I2);
    args[5] = air_i1(m, explicit_lod);
    args[6] = explicit_lod ? get(c, w[6])->r[0] : air_f32(m, 0);

@@ -829,7 +829,7 @@ static void image_sample(spvg_ctx *c, const uint32_t *w, unsigned count)
    args[0] = v->handle;
    args[1] = v->sampler;
    args[2] = coordinates(c, w[4], AIR_T_F2);
-   args[3] = air_i1(m, 0);
+   args[3] = air_i1(m, 1);         /* (Apple's compiler has never written another) */
    args[4] = air_zero(m, AIR_T_I2);
    args[5] = air_i1(m, 1);
    args[6] = val(c, w[6], 0);

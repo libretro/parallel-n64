@@ -148,9 +148,9 @@ def define_air(name, result, args):
                        "  ret float %%r\n}\n" % (m.group(1) == "y"))
     two = "  %%x = extractelement <2 x %s> %s, i32 0\n  %%y = extractelement <2 x %s> %s, i32 1\n"
     if name == "air.sample_texture_2d.v4f32":
-        # texture, sampler, where, an offset?, the offset, a level?, level
+        # texture, sampler, where, always set, the offset, a level?, level
         return head + "  %o = alloca [4 x float], align 16\n" + two % ("float", "%a2", "float", "%a2") + (
-            "  %no = icmp eq i1 %a3, false\n  call void @mtlsim_expect(i1 %no)\n"
+            "  %no = icmp eq i1 %a3, true\n  call void @mtlsim_expect(i1 %no)\n"
             "  %has = zext i1 %a5 to i32\n"
             "  call void @mtlsim_sample(ptr %a0, ptr %a1, float %x, float %y, i32 %has, float %a6, ptr %o)\n"
             "  %r = load <4 x float>, ptr %o, align 4\n  ret <4 x float> %r\n}\n")
