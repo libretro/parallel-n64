@@ -503,6 +503,7 @@ int main(int argc, char **argv)
       hw.context_destroy();
    r_unload();
    r_deinit();
+   free((void*)game.data);
    for (i = 0; i < SYNC_INDICES; i++)
       if (flights[i].buffer)
          send(flights[i].buffer, "release");

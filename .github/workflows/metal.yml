@@ -77,7 +77,8 @@ jobs:
       - name: Build it for Vulkan, and the hosts
         run: |
           make platform=unix -j"$(nproc)" HAVE_PARALLEL=1
-          make platform=unix HAVE_PARALLEL=1 lrhost_vk lrhost_metal
+          # (the stand-in as fast as it goes: the job below has it sanitized)
+          make platform=unix HAVE_PARALLEL=1 CHECK_SANITIZE= lrhost_vk lrhost_metal
 
       - name: Frames
         run: |
