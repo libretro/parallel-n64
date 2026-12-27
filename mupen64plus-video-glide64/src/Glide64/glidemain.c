@@ -474,13 +474,14 @@ void glide64UpdateScreen (void)
    /* The other modes swap when the next frame's color image is set. A
     * program that draws into the one image it shows never sets another; its
     * image stays, as it may draw only what changes. */
-   else if (frame_due && rdp_drew_what_is_shown)
+   else if ((frame_due && rdp_drew_what_is_shown) || dlist_drew_what_is_shown)
    {
       /* the list may have swapped the frame before this one */
       rdp.updatescreen = 1;
       swap_buffers(false);
    }
 
+   dlist_drew_what_is_shown = false;
    if (frame_due)
       rdp_drew_what_is_shown = false;
 }

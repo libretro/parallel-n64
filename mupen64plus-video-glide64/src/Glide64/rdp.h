@@ -510,6 +510,7 @@ static INLINE uint32_t vi_integer_sqrt(uint32_t a)
 
 extern int SwapOK;
 extern bool rdp_drew_what_is_shown;
+extern bool dlist_drew_what_is_shown;
 void glide64_set_max_level(unsigned level);
 
 // ** utility functions

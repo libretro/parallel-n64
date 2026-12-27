@@ -343,6 +343,7 @@ void rdp_reset(void)
    int i;
    reset                = 1;
    rdp_drew_what_is_shown = false;
+   dlist_drew_what_is_shown = false;
    RDP_ResetList();
 
    if (!rdp.vtx)
@@ -389,6 +390,21 @@ int cpu_fb_ignore = false;
 int CI_SET = true;
 uint32_t swapped_addr = 0;
 int depth_buffer_fog;
+int SwapOK = true;
+/* an RDP list drew into the image the VI was showing */
+bool rdp_drew_what_is_shown = false;
+/* a display list did, and swapped nothing itself */
+bool dlist_drew_what_is_shown = false;
+
+/* Does the VI show the color image that is drawn to? Its origin is that
+ * image's address, or a line further in for one field of two. */
+static bool drawing_what_is_shown(void)
+{
+   const uint32_t line   = (gDP.colorImage.width << g_gdp.fb_size) >> 1;
+   const uint32_t offset = (*gfx_info.VI_ORIGIN_REG & BMASK) - gDP.colorImage.address;
+
+   return g_gdp.zb_address != gDP.colorImage.address && offset <= 2 * line;
+}
 
 
 void glide64ProcessDList(void)
@@ -549,6 +565,8 @@ void glide64ProcessDList(void)
     newSwapBuffers ();
     CI_SET = false;
   }
+
+  dlist_drew_what_is_shown = settings.swapmode > 0 && SwapOK && drawing_what_is_shown();
 }
 
 static void colorimage_yoshis_story_memrect(uint16_t ul_x, uint16_t ul_y, 
@@ -1368,10 +1386,6 @@ static void rdp_setdepthimage(uint32_t w0, uint32_t w1)
    rdp.zi_width = gDP.colorImage.width;
 }
 
-int SwapOK = true;
-/* an RDP list drew into the image the VI was showing */
-bool rdp_drew_what_is_shown = false;
-
 static void RestoreScale(void)
 {
    rdp.scale_x        = rdp.scale_x_bak;
@@ -2118,16 +2132,6 @@ static void glide64ProcessRDPList_restorestate(void)
    part_framebuf.d_lr_x = 0;
    part_framebuf.d_lr_y = 0;
    depth_buffer_fog     = true;
-}
-
-/* Does the VI show the color image that is drawn to? Its origin is that
- * image's address, or a line further in for one field of two. */
-static bool drawing_what_is_shown(void)
-{
-   const uint32_t line   = (gDP.colorImage.width << g_gdp.fb_size) >> 1;
-   const uint32_t offset = (*gfx_info.VI_ORIGIN_REG & BMASK) - gDP.colorImage.address;
-
-   return g_gdp.zb_address != gDP.colorImage.address && offset <= 2 * line;
 }
 
 /******************************************************************

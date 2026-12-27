@@ -4,11 +4,15 @@ renderer: with S across or down the screen, S and T each going up or down, point
 sampled and filtered, by a step of 1, a half, 3/4 and 3/2 texels, from where a
 texel starts and from its middle. Some go past the texture's edges, and wrap.
 In two cycles once the second texture is drawn, and once the combined color.
+Those not swapped are drawn from a texture that clamps too.
 
 Each is drawn from an RDP list of the CPU's own, and by F3DEX's (GLideN64 knows
-it by S2DEX's name here) from the same commands in a display list.
+it by S2DEX's name here) from the same commands in a display list. The filtered
+ones' lists clear the depth first, as games' do, so that the image drawn to
+changes; the others only ever draw to the one image, and must be shown too.
 
-angrylion is the reference, pixel by pixel: the VI does not filter.
+angrylion is the reference, pixel by pixel: the VI does not filter. Point sampled
+by a step of 1, all of a renderer's pixels in one of the N64's are its texel.
 
   rdp_flips.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
@@ -29,13 +33,15 @@ NEAR = {False: 14, True: 18}    # of 255, point sampled and filtered; a texel's 
 CASES = [(down, s, t, step, part) for down in (0, 1) for s in (0, 1) for t in (0, 1)
          for step in (0x400, 0x200, 0x300, 0x600) for part in (0, 16)]
 ON_SCREEN = 32
-CYCLES = ("one cycle", "two cycles, the second texture", "two cycles")
+CYCLES = ("one cycle", "two cycles, the second texture", "two cycles", "one cycle, clamped")
+CLAMPED = 3
 
 
-def texel(s, t):
-    """red goes up and down across, green down"""
+def texel(s, t, filtered):
+    """red goes up and down across, green down; blue is in every other one if nothing filters them"""
     red, green = (4 * min(v & 15, 15 - (v & 15)) + 2 for v in (s, t))
-    return (red << 11 | green << 6 | 63).to_bytes(2, "big")
+    blue = 31 if filtered or (s ^ t) & 1 else 0
+    return (red << 11 | green << 6 | blue << 1 | 1).to_bytes(2, "big")
 
 
 def at(n):
@@ -50,8 +56,8 @@ def scene(cycles, filtered, cases):
     out += [0x3d100000 | (SIZE - 1), TEXELS & 0x1fffffff] + settile(0, 2, 8, 0, 6) + SYNC
     out += [0x34000000, 6 << 24 | last] + SYNC
     for tile in (0, 1):
-        out += settile(0, 2, 8, 0, tile, 0, 5 << 14 | 5 << 4) + [0x32000000, tile << 24 | last]
-    out += SYNC + [0x2f000000 | (cycles > 0) << 20 | filtered << 13 | 6 << 9 | 0xf0, 0]
+        out += settile(0, 2, 8, 0, tile, 0, 1 << 19 | 1 << 9 if cycles == CLAMPED else 5 << 14 | 5 << 4) + [0x32000000, tile << 24 | last]
+    out += SYNC + [0x2f000000 | (cycles in (1, 2)) << 20 | filtered << 13 | 6 << 9 | 0xf0, 0]
     for n, (down, back_s, back_t, step, part) in enumerate(cases):
         x, y = at(n)
         s, t = ((23 if back else 4) * 32 + part for back in (back_s, back_t))
@@ -60,9 +66,8 @@ def scene(cycles, filtered, cases):
     return out + SYNC + [0x29000000, 0]
 
 
-def display_list(words):
-    """as a game's, which clears the depth first: Glide64 shows a frame when the image drawn to changes"""
-    out, words = [0xfe000000, DEPTH, 0xff10013f, DEPTH, 0xe7000000, 0], iter(words)
+def display_list(words, depth):
+    out, words = [0xfe000000, DEPTH, 0xff10013f, DEPTH, 0xe7000000, 0] if depth else [], iter(words)
     for word in words:
         second, op = next(words), word >> 24
         if op == 0x29:
@@ -73,13 +78,13 @@ def display_list(words):
     return out + [0xe9000000, 0, 0xb8000000, 0]
 
 
-def cartridge(path, words, texels, microcode):
+def cartridge(path, words, texels, microcode, depth=False):
     """@microcode: of a display list, None for the RDP's own"""
     if microcode is None:
         cpu_fpu.image(path, b"RDP FLIPS", scene_of(words) + [(TEXELS, texels)], [], scene_of([])[0][0])
         return
     name, first = microcode
-    words = display_list(words)
+    words = display_list(words, depth)
     hle.cartridge(path, False, "RDP FLIPS", control=0x3302, areas={
         hle.DL: struct.pack(">%dI" % len(words), *words),
         hle.UCODE: struct.pack(">I", first).ljust(0x1000, b"\0"),
@@ -98,24 +103,29 @@ def draw(host, core, rom, tmp, api, gfx, options, listed):
     return frame, 640, len(frame) // (4 * 640)
 
 
-def cells(got, api, filtered, count):
-    """the rectangles' pixels; a renderer's is several, all of which are the filtered one"""
+def cells(got, api, filtered, cases):
+    """each rectangle's pixels, as lists of colours a renderer's may not differ in:
+    of its several to one, all if point sampled by a step of 1, their average filtered"""
     frame, w, h = got
     k = w // 320
     out = []
-    for n in range(count):
+    for n, case in enumerate(cases):
         x0, y0 = at(n)
+        pixels = []
         for y in range(y0, y0 + SIZE):
             for x in range(x0, x0 + SIZE):
                 if api == "sw":                          # its first line is the VI's own
                     offsets = [4 * ((y + 1) * w + x * k)]
                 else:
                     offsets = [4 * ((y * k + j) * w + x * k + i) for j in range(k) for i in range(k)]
-                    if not filtered:
+                    if not filtered and case[3] != 0x400:
                         offsets = offsets[:1]
-                colour = [sum(frame[o + m] for o in offsets) / len(offsets) for m in range(3)]
-                out.append(colour if api == "vk" else colour[::-1])
-    return [out[n * SIZE * SIZE:(n + 1) * SIZE * SIZE] for n in range(count)]
+                colours = [frame[o:o + 3] if api == "vk" else frame[o:o + 3][::-1] for o in offsets]
+                if filtered:
+                    colours = [[sum(c) / len(colours) for c in zip(*colours)]]
+                pixels.append(colours)
+        out.append(pixels)
+    return out
 
 
 def name(case):
@@ -136,8 +146,9 @@ def main():
     runs += [(api, host, gfx, options) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
              for gfx, options in (("gliden64", []), ("glide64", []), ("gln64", []),
                                   ("rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]]))]
-    texels = b"".join(texel(s, t) for t in range(SIZE) for s in range(SIZE))
+    texels = [b"".join(texel(s, t, filtered) for t in range(SIZE) for s in range(SIZE)) for filtered in (False, True)]
     scenes = [(cycles, filtered, k) for cycles in range(3) for filtered in (False, True) for k in range(0, len(CASES), ON_SCREEN)]
+    scenes += [(CLAMPED, filtered, 0) for filtered in (False, True)]
     want, failed = {}, 0
     with tempfile.TemporaryDirectory() as tmp:
         roms = {}
@@ -145,7 +156,7 @@ def main():
             words = scene(which[0], which[1], CASES[which[2]:which[2] + ON_SCREEN])
             for kind, microcode in (("rdp", None), ("f3dex", F3DEX), ("s2dex", MICROCODES[0])):
                 roms[which, kind] = os.path.join(tmp, "%s%d%d%d.z64" % ((kind,) + which))
-                cartridge(roms[which, kind], words, texels, microcode)
+                cartridge(roms[which, kind], words, texels[which[1]], microcode, which[1])
         for api, host, gfx, options in runs:
             for listed in (False, True):
                 kind = "rdp" if not listed else "s2dex" if gfx == "gliden64" else "f3dex"
@@ -157,13 +168,14 @@ def main():
                     if isinstance(got, str):
                         wrong.append(got)
                         continue
-                    drawn = cells(got, api, filtered, len(cases))
+                    drawn = cells(got, api, filtered, cases)
                     if gfx == "angrylion":
-                        if any(len(set(map(tuple, c))) < 32 for c in drawn):
+                        if any(len(set(tuple(p[0]) for p in c)) < 32 for c in drawn):
                             wrong.append("angrylion draws too little")
                         want.setdefault(which, drawn)
                     for case, mine, its in zip(cases, drawn, want[which]):
-                        bad = sum(any(abs(p - q) > NEAR[filtered] for p, q in zip(*two)) for two in zip(mine, its))
+                        bad = sum(any(abs(p - q) > NEAR[filtered] for colour in colours for p, q in zip(colour, one[0]))
+                                  for colours, one in zip(mine, its))
                         if bad:
                             wrong.append("%s, %s, %s (%d pixels)" % (name(case), "filtered" if filtered else "point sampled",
                                                                      CYCLES[cycles], bad))
