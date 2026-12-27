@@ -17,7 +17,7 @@ struct retro_hw_render_interface_deko3d;
  * combiners of Rice, Glide64 and glN64 index their inputs in, which are made
  * after the queue that has it (tools/test_maxwell_shaders.c holds them to
  * it). A shader that needs more is refused. */
-#define DKR_CLIENT_SCRATCH 20480u
+#define DKR_CLIENT_SCRATCH 22528u
 
 /* Whether the frontend has the deko3d library: its functions are weak
  * references here (dk_library.h), so a frontend without it links too. */
