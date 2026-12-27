@@ -88,14 +88,7 @@ static void rdp_setdepthimage(uint32_t w0, uint32_t w1);
 
 static void rdp_setcolorimage(uint32_t w0, uint32_t w1);
 
-static void rdp_trifill(uint32_t w0, uint32_t w1);
-static void rdp_trishade(uint32_t w0, uint32_t w1);
-static void rdp_tritxtr(uint32_t w0, uint32_t w1);
-static void rdp_trishadetxtr(uint32_t w0, uint32_t w1);
-static void rdp_trifillz(uint32_t w0, uint32_t w1);
-static void rdp_trishadez(uint32_t w0, uint32_t w1);
-static void rdp_tritxtrz(uint32_t w0, uint32_t w1);
-static void rdp_trishadetxtrz(uint32_t w0, uint32_t w1);
+static void rdp_triangle(uint32_t w0, uint32_t w1);
 static void rdphalf_1(uint32_t w0, uint32_t w1);
 static void rdphalf_2(uint32_t w0, uint32_t w1);
 static void rdphalf_cont(uint32_t w0, uint32_t w1);
@@ -285,8 +278,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
@@ -358,8 +351,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
@@ -434,8 +427,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands mixed with uc2 commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  uc2_special3,
       uc2_special2,           uc2_dlist_cnt,          uc2_dma_io,             uc0_texture,
       uc2_pop_matrix,         uc2_geom_mode,          uc2_matrix,             uc2_moveword,
@@ -508,8 +501,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
@@ -581,8 +574,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
@@ -654,8 +647,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
@@ -726,8 +719,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands
       gdp_no_op,               uc6_obj_loadtxtr,       uc6_obj_ldtx_sprite,    uc6_obj_ldtx_rect,
       uc6_ldtx_rect_r,        gdp_invalid,                  gdp_invalid,                  gdp_invalid,
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
@@ -804,8 +797,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands mixed with uc2 commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
 
       gdp_invalid,                                  gdp_invalid,                                  gdp_invalid,                                  gdp_invalid,
       gdp_invalid,                                  gdp_invalid,                                  gdp_invalid,                                  gdp_invalid,
@@ -883,8 +876,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands mixed with uc2 commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                                  gdp_invalid,                                  gdp_invalid,                                  uc2_special3,
       uc2_special2,                   uc2_dlist_cnt,                  uc2_dma_io,                             uc0_texture,
       uc2_pop_matrix,                 uc2_geom_mode,                  uc2_matrix,                             uc8_moveword,
@@ -956,8 +949,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
 
       uc9_mix,                uc9_fmlight,            uc9_light,              gdp_invalid,    
       uc9_mtxtrnsp,           uc9_mtxcat,             uc9_mult_mpmtx,         uc9_link_subdl,    
@@ -1111,8 +1104,8 @@ static rdp_instr gfx_instruction[12][256] =
       // c0-ff: RDP commands mixed with uc2 commands
       gdp_no_op,               gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  gdp_invalid,    
-      rdp_trifill,            rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-      rdp_trishade,           rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
+      rdp_triangle,           rdp_triangle,           rdp_triangle,           rdp_triangle,
       gdp_invalid,                  gdp_invalid,                  gdp_invalid,                  uc2_special3,
       uc2_special2,           uc2_dlist_cnt,          uc2_dma_io,             uc0_texture,
       uc2_pop_matrix,         uc2_geom_mode,          uc2_matrix,             uc2_moveword,

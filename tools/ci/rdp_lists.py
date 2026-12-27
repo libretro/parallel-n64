@@ -154,6 +154,13 @@ def scene():
     out += [0x27000000, 0, ONE_CYCLE, P_BLEND | Z] + blend(GREEN) + box(9, 200, 190, [0x40000000, 0, 0, 0])
     out += blend(RED) + box(8, 200, 190)
     CHECKS.append(("a triangle without a depth", 202, 191, RED))
+    # two textures, the second from its own tile: the same texels at half
+    # the size, starting six in. TEXEL0 is its in the second cycle, and blue: red by
+    # the first tile, or without the shift, or the offset
+    out += [0x27000000, 0, 0x2f100cf0, 0, 0x3d100007, TEXTURE & 0x1fffffff, 0x35100400, 0x000c0030, 0x34000000, 0x0001c01c]
+    out += [0x35100400, 0x010c003f, 0x32000000, 0x0001c01c, 0x32018000, 0x0103401c]
+    out += TEXEL + box(10, 280, 110, [0x00330050, 0x00010000] + [0] * 14)
+    CHECKS.append(("a second texture", 292, 122, BLUE))
     # texels of alpha 0, coverage times alpha: nothing is cut unless the coverage is looked at
     for x, mode, seen in ((100, CVG_X_ALPHA, GREEN), (130, CVG_X_ALPHA | AA, BLACK),
                           (160, CVG_X_ALPHA | CLR_ON_CVG | M_MEMORY, BLACK)):

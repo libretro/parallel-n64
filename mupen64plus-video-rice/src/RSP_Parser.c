@@ -1368,17 +1368,13 @@ void DLParser_SetEnvColor(Gfx *gfx)
 }
 
 
-/* a shade of an RDP triangle, from its s15.16 */
-static uint32_t RDP_Shade(double c)
-{
-    return c >= 255.0 * 65536.0 ? 255 : c <= 0.0 ? 0 : (uint32_t)(c / 65536.0);
-}
-
-/* A triangle of an RDP list, @texture: with coefficients for S, T and W. Its
+/* A triangle of an RDP list, with the coefficients its opcode says it has. Its
  * points are on the screen already, and go to the GPU as vertices the RSP
  * has transformed do. */
-static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
+static void RDP_ListTriangle(Gfx *gfx)
 {
+    const uint32_t *cmd = &gfx->words.w0;
+    const bool texture = (cmd[0] >> 25 & 1) != 0;
     const bool persp = gRDP.otherMode.text_persp != 0;
     const bool cullFront = gRSP.bCullFront, cullBack = gRSP.bCullBack;
     const uint32_t curTile = gRSP.curTile;
@@ -1410,7 +1406,7 @@ static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
         g_vtxTransformed[i].z   = z * w;
         g_vtxTransformed[i].w   = w;
         g_fFogCoord[i]          = 0;
-        g_dwVtxDifColor[i]      = COLOR_RGBA(RDP_Shade(p->r), RDP_Shade(p->g), RDP_Shade(p->b), RDP_Shade(p->a));
+        g_dwVtxDifColor[i]      = COLOR_RGBA(RDP_TRI_SHADE(p->r), RDP_TRI_SHADE(p->g), RDP_TRI_SHADE(p->b), RDP_TRI_SHADE(p->a));
         /* in 32nds of a texel, as the RSP's are */
         g_fVtxTxtCoords[i].x    = !texture ? 0 : (float)(persp ? p->s / p->w * 32768.0 : p->s / 65536.0);
         g_fVtxTxtCoords[i].y    = !texture ? 0 : (float)(persp ? p->t / p->w * 32768.0 : p->t / 65536.0);
@@ -1448,23 +1444,13 @@ static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
         ForceMainTextureIndex(curTile);
 }
 
-static void RDP_ListTri(Gfx *gfx)
-{
-    RDP_ListTriangle(&gfx->words.w0, false);
-}
-
-static void RDP_ListTriTxtr(Gfx *gfx)
-{
-    RDP_ListTriangle(&gfx->words.w0, true);
-}
-
 /* The RDP's own commands, by the low six bits of their first byte */
 static void (* const rdpListMap[64])(Gfx *gfx) =
 {
     RSP_GBI1_Noop,       RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
     RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
-    RDP_ListTri,         RDP_ListTri,          RDP_ListTriTxtr,      RDP_ListTriTxtr,
-    RDP_ListTri,         RDP_ListTri,          RDP_ListTriTxtr,      RDP_ListTriTxtr,
+    RDP_ListTriangle,    RDP_ListTriangle,     RDP_ListTriangle,     RDP_ListTriangle,
+    RDP_ListTriangle,    RDP_ListTriangle,     RDP_ListTriangle,     RDP_ListTriangle,
 /* 10 */
     RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,
     RSP_RDP_Nothing,     RSP_RDP_Nothing,      RSP_RDP_Nothing,      RSP_RDP_Nothing,

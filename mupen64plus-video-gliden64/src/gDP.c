@@ -961,14 +961,6 @@ void gli_gDPNoOp(void)
  *    based on sources of ziggy's z64      *
  *******************************************/
 
-/* a shade of an RDP triangle, from its s15.16, to 8 bits */
-static f32 lle_shade(f64 _c)
-{
-	_c = _c > 255.0 * 65536.0 ? 255.0 * 65536.0 : _c;
-	_c = _c < 0.0 ? 0.0 : _c;
-	return (f32)(s32)(_c / 65536.0) * FIXED2FLOATRECIPCOLOR8;
-}
-
 /* The triangle command @_cmd, with the coefficients its opcode says it has.
  * The GPU takes S and T by perspective from each vertex's W: the RDP's own,
  * nothing added to it, gives the RDP's S/W and T/W between them. */
@@ -1002,10 +994,10 @@ void gli_gDPLLETriangle(const u32 * _cmd)
 		/* 1.0 is the farthest there is, for the primitive's depth too */
 		vtx->z = zprim ? gDP.primDepth.z : p->z < 2147483648.0 ? (f32)(p->z / 2147483648.0) : 1.0f;
 		vtx->w = texture != 0 && persp ? (f32)(4294901760.0 / p->w) : 1.0f;
-		vtx->r = lle_shade(p->r);
-		vtx->g = lle_shade(p->g);
-		vtx->b = lle_shade(p->b);
-		vtx->a = lle_shade(p->a);
+		vtx->r = RDP_TRI_SHADE(p->r) * FIXED2FLOATRECIPCOLOR8;
+		vtx->g = RDP_TRI_SHADE(p->g) * FIXED2FLOATRECIPCOLOR8;
+		vtx->b = RDP_TRI_SHADE(p->b) * FIXED2FLOATRECIPCOLOR8;
+		vtx->a = RDP_TRI_SHADE(p->a) * FIXED2FLOATRECIPCOLOR8;
 		if (texture != 0) {
 			vtx->s = (f32)(persp ? p->s / p->w * 1024.0 : p->s / 2097152.0);
 			vtx->t = (f32)(persp ? p->t / p->w * 1024.0 : p->t / 2097152.0);

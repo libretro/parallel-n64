@@ -427,59 +427,10 @@ void RDP_TexRect( uint32_t w0, uint32_t w1 )
 
 
 //Low Level RDP Drawing Commands:
-void RDP_TriFill(uint32_t _w0, uint32_t _w1)
+/* any of the eight: its opcode says what coefficients it has */
+static void RDP_Triangle(uint32_t _w0, uint32_t _w1)
 {
-	gln64gDPTriFill(_w0, _w1);
-}
-
-void RDP_TriTxtr(uint32_t _w0, uint32_t _w1)
-{
-	gln64gDPTriTxtr(_w0, _w1);
-}
-
-void RDP_TriTxtrZBuff(uint32_t w0, uint32_t w1)
-{
-    LOG(LOG_VERBOSE, "RSP_TRI_TXTR_ZBUFF Command\n");
-}
-
-void RDP_TriShade(uint32_t _w0, uint32_t _w1)
-{
-	gln64gDPTriShadeZ(_w0, _w1);
-}
-
-void RDP_TriShadeZBuff(uint32_t w0, uint32_t w1)
-{
-    LOG(LOG_VERBOSE, "RSP_TRI_SHADE_ZBUFF Command\n");
-}
-
-void RDP_TriShadeTxtr(uint32_t _w0, uint32_t _w1)
-{
-	gln64gDPTriShadeTxtr(_w0, _w1);
-}
-
-void RDP_TriFillZ( uint32_t _w0, uint32_t _w1 )
-{
-	gln64gDPTriFillZ(_w0, _w1);
-}
-
-void RDP_TriShadeTxtrZBuff(uint32_t _w0, uint32_t _w1)
-{
-	gln64gDPTriShadeTxtrZ(_w0, _w1);
-}
-
-void RDP_TriShadeZ( uint32_t _w0, uint32_t _w1 )
-{
-	gln64gDPTriShadeZ(_w0, _w1);
-}
-
-void RDP_TriTxtrZ( uint32_t _w0, uint32_t _w1 )
-{
-	gln64gDPTriTxtrZ(_w0, _w1);
-}
-
-void RDP_TriShadeTxtrZ( uint32_t _w0, uint32_t _w1 )
-{
-	gln64gDPTriShadeTxtrZ(_w0, _w1);
+   gln64gDPLLETriangle(__RDP.cmd);
 }
 
 void RDP_Init(void)
@@ -531,8 +482,8 @@ GBIFunc LLEcmd[64] = {
 	/* 0x00 */
 	RDP_NoOp,			RDP_Unknown,		RDP_Unknown,		RDP_Unknown,
 	RDP_Unknown,		RDP_Unknown,		RDP_Unknown,		RDP_Unknown,
-	RDP_TriFill,		RDP_TriFillZ,		RDP_TriTxtr,		RDP_TriTxtrZ,
-	RDP_TriShade,		RDP_TriShadeZ,		RDP_TriShadeTxtr,	RDP_TriShadeTxtrZ,
+	RDP_Triangle,		RDP_Triangle,		RDP_Triangle,		RDP_Triangle,
+	RDP_Triangle,		RDP_Triangle,		RDP_Triangle,		RDP_Triangle,
 	/* 0x10 */
 	RDP_Unknown,		RDP_Unknown,		RDP_Unknown,		RDP_Unknown,
 	RDP_Unknown,		RDP_Unknown,		RDP_Unknown,		RDP_Unknown,

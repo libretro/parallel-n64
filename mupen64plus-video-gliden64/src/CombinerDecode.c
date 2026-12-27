@@ -123,6 +123,14 @@ static void SimplifyCycle(const CombineCycle *cc, CombinerStage *stage)
 	}
 }
 
+/* whether @cc reads anything that is not the same in both cycles */
+static bool reads_cycle(const CombineCycle *cc)
+{
+	const u32 params = 1u << cc->sa | 1u << cc->sb | 1u << cc->m | 1u << cc->a;
+	return (params & (1u << G_GCI_COMBINED | 1u << G_GCI_COMBINED_ALPHA | 1u << G_GCI_TEXEL0 |
+		1u << G_GCI_TEXEL1 | 1u << G_GCI_TEXEL0_ALPHA | 1u << G_GCI_TEXEL1_ALPHA)) != 0;
+}
+
 void gli_combiner_decode(u64 _mux, u32 _cycleType, Combiner * _color, Combiner * _alpha)
 {
 	gDPCombine combine;
@@ -204,7 +212,10 @@ void gli_combiner_decode(u64 _mux, u32 _cycleType, Combiner * _color, Combiner *
 		SimplifyCycle(&cc[0], &_color->stage[0]);
 		SimplifyCycle(&ac[0], &_alpha->stage[0]);
 
-		if ((memcmp(cc, cc + 1, sizeof(CombineCycle)) | memcmp(ac, ac + 1, sizeof(CombineCycle))) != 0) {
+		/* Two alike are one, unless what they read is not: the second's
+		 * texels are the other tile's, and it has the first's result */
+		if ((memcmp(cc, cc + 1, sizeof(CombineCycle)) | memcmp(ac, ac + 1, sizeof(CombineCycle))) != 0 ||
+				(_cycleType == G_CYC_2CYCLE && (reads_cycle(&cc[0]) || reads_cycle(&ac[0])))) {
 			SimplifyCycle(&cc[1], &_color->stage[1]);
 			SimplifyCycle(&ac[1], &_alpha->stage[1]);
 		} else {

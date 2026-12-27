@@ -82,13 +82,7 @@ void gln64gDPPipeSync(void);
 void gln64gDPLoadSync(void);
 void gln64gDPNoOp(void);
 
-void gln64gDPTriFill(uint32_t w0, uint32_t w1);
-void gln64gDPTriFillZ(uint32_t w0, uint32_t w1);
-void gln64gDPTriShadeZ(uint32_t w0, uint32_t w1);
-void gln64gDPTriTxtrZ(uint32_t w0, uint32_t w1);
-void gln64gDPTriTxtr(uint32_t w0, uint32_t w1);
-void gln64gDPTriShadeTxtrZ(uint32_t w0, uint32_t w1);
-void gln64gDPTriShadeTxtr(uint32_t w0, uint32_t w1);
+void gln64gDPLLETriangle(const uint32_t *_cmd);
 
 void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t dxt);
 

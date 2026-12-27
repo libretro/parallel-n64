@@ -60,27 +60,53 @@ float set_sprite_combine_mode(void)
   return Z;
 }
 
-#define PERSP_EN  ((gDP.otherMode.texturePersp))
-#define CSCALE(c) ((uint8_t)((c) > (double)0xffc000 ? 255 : ((c) < 0.0 ? 0 : (int)((c) / 65536.0))))
-
-static void glide64gDPLLETriangle(uint32_t w0, int texture)
+/* How a texture's coordinates go from the RDP's texels to the ones it is
+ * drawn by (as draw_tri_uv_calculation_update_shift) */
+typedef struct lle_texture
 {
+   float shift[2], start[2], scale[2], offset;
+} lle_texture;
+
+static float lle_texture_shift(uint32_t shift)
+{
+   return shift > 10 ? (float)(1 << (16 - shift)) : 1.0f / (float)(1 << shift);
+}
+
+static void lle_texture_get(lle_texture *t, unsigned tile, unsigned index)
+{
+   t->shift[0] = lle_texture_shift(g_gdp.tile[tile].shift_s);
+   t->shift[1] = lle_texture_shift(g_gdp.tile[tile].shift_t);
+   t->start[0] = gDP.tiles[tile].fuls;
+   t->start[1] = gDP.tiles[tile].fult;
+   t->scale[0] = rdp.cur_cache[index]->c_scl_x;
+   t->scale[1] = rdp.cur_cache[index]->c_scl_y;
+   t->offset   = point_sampled() ? 0.0f : rdp.cur_cache[index]->c_off;
+}
+
+/* The triangle command @cmd, with the coefficients its opcode says it has */
+void glide64gDPLLETriangle(const uint32_t *cmd)
+{
+   const uint32_t texture = cmd[0] >> 25 & 1;
+   const bool persp       = gDP.otherMode.texturePersp != 0;
+   const bool prim_depth  = gDP.otherMode.depthSource == G_ZS_PRIM;
+   /* One without a depth is not tested and leaves none, as a display list's.
+    * (The RDP takes its first two words for one, which overflows across it.) */
+   const bool untested    = !(cmd[0] >> 24 & 1) && !prim_depth
+         && (gDP.otherMode.depthCompare || gDP.otherMode.depthUpdate);
    rdp_tri_point points[RDP_TRI_POINTS];
    VERTEX vtxbuf[RDP_TRI_POINTS];
-   unsigned vn, k;
-   int list, untested;
+   lle_texture tex[2];
+   unsigned vn, k, i, textures = 0;
+   float scale_x, scale_y, offset_x, offset_y, prim_z;
+   int list;
 
-   rdp.cur_tile = (w0 >> 16) & 0x7;
-   glide64_set_max_level((w0 >> 19) & 0x7);
+   rdp.cur_tile = (cmd[0] >> 16) & 0x7;
+   glide64_set_max_level((cmd[0] >> 19) & 0x7);
 
-   vn = rdp_tri_points(__RDP.cmd, PERSP_EN, points, &list);
+   vn = rdp_tri_points(cmd, persp, points, &list);
    if (vn < 3)
       return;
 
-   /* One without a depth is not tested and leaves none, as a display list's.
-    * (The RDP takes its first two words for one, which overflows across it.) */
-   untested = !(__RDP.cmd[0] >> 24 & 1) && gDP.otherMode.depthSource != G_ZS_PRIM
-         && (gDP.otherMode.depthCompare || gDP.otherMode.depthUpdate);
    if (untested)
    {
       rdp.flags   &= ~ZBUF_ENABLED;
@@ -89,20 +115,33 @@ static void glide64gDPLLETriangle(uint32_t w0, int texture)
 
    update ();
 
+   /* (which has set these) */
+   scale_x  = rdp.scale_x;
+   scale_y  = rdp.scale_y;
+   offset_x = rdp.offset_x;
+   offset_y = rdp.offset_y;
+   prim_z   = prim_depth ? ScaleZ((float)(g_gdp.prim_color.z & 0x7fff)) : 0.0f;
+   for (i = 0; i < 2; i++)
+      if (rdp.tex >= i + 1 && rdp.cur_cache[i])
+      {
+         lle_texture_get(&tex[i], (rdp.cur_tile + i) & 7, i);
+         textures |= 1 << i;
+      }
+
    memset(vtxbuf, 0, vn * sizeof(VERTEX));
    for (k = 0; k < vn; k++)
    {
       const rdp_tri_point *p = &points[k];
       VERTEX *v = &vtxbuf[k];
-      v->r = CSCALE(p->r);
-      v->g = CSCALE(p->g);
-      v->b = CSCALE(p->b);
-      v->a = CSCALE(p->a);
+      v->r = (uint8_t)RDP_TRI_SHADE(p->r);
+      v->g = (uint8_t)RDP_TRI_SHADE(p->g);
+      v->b = (uint8_t)RDP_TRI_SHADE(p->b);
+      v->a = (uint8_t)RDP_TRI_SHADE(p->a);
       /* untextured, W is the RDP's default of 3.0, 1.0 added as ever */
-      v->w = PERSP_EN ? (float)(4294901760.0 / (double)0x40000) : 1.0f;
+      v->w = persp ? (float)(4294901760.0 / (double)0x40000) : 1.0f;
       if (texture)
       {
-         if (PERSP_EN)
+         if (persp)
          {
             /* the vertex W is the RDP's own: the GPU's perspective then
              * gives the RDP's S/W and T/W between the vertices */
@@ -116,27 +155,31 @@ static void glide64gDPLLETriangle(uint32_t w0, int texture)
             v->ov = (float)(p->t / 2097152.0);
          }
       }
-      v->x       = (float)p->x * rdp.scale_x + rdp.offset_x;
-      v->y       = (float)p->y * rdp.scale_y + rdp.offset_y;
-      v->z       = gDP.otherMode.depthSource == G_ZS_PRIM ? (float)(g_gdp.prim_color.z & 0x7fff) : (float)(p->z / 65536.0);
-      /* below 0 scaled alike: put to 0 at a corner it would bend the plane */
-      v->z       = v->z < 0.0f && !settings.n64_z_scale ? v->z * Z_SCALE : ScaleZ(v->z);
-      v->q       = 1.0f/v->w;
-      v->u[1]    = v->u[0] = v->ou;
-      v->v[1]    = v->v[0] = v->ov;
-
-      if (rdp.tex >= 1 && rdp.cur_cache[0])
+      v->x       = (float)p->x * scale_x + offset_x;
+      v->y       = (float)p->y * scale_y + offset_y;
+      if (prim_depth)
+         v->z    = prim_z;
+      else
       {
-         draw_tri_uv_calculation_update_shift(rdp.cur_tile, 0, v);
-         v->u[0] /= v->w;
-         v->v[0] /= v->w;
+         v->z    = (float)(p->z / 65536.0);
+         /* below 0 scaled alike: put to 0 at a corner it would bend the plane */
+         v->z    = v->z < 0.0f && !settings.n64_z_scale ? v->z * Z_SCALE : ScaleZ(v->z);
       }
+      v->q       = 1.0f / v->w;
 
-      if (rdp.tex >= 2 && rdp.cur_cache[1])
+      for (i = 0; i < 2; i++)
       {
-         draw_tri_uv_calculation_update_shift(rdp.cur_tile, 1, v);
-         v->u[1] /= v->w;
-         v->v[1] /= v->w;
+         const lle_texture *t = &tex[i];
+         if (!(textures >> i & 1))
+         {
+            v->u[i]   = v->ou;
+            v->v[i]   = v->ov;
+            continue;
+         }
+         v->u[i]      = ((v->ou * t->shift[0] - t->start[0]) * t->scale[0] + t->offset) / v->w;
+         v->v[i]      = ((v->ov * t->shift[1] - t->start[1]) * t->scale[1] + t->offset) / v->w;
+         v->u_w[i]    = v->u[i];
+         v->v_w[i]    = v->v[i];
       }
    }
    grCullMode(GR_CULL_DISABLE);
@@ -147,11 +190,6 @@ static void glide64gDPLLETriangle(uint32_t w0, int texture)
       rdp.flags   |= ZBUF_ENABLED;
       g_gdp.flags |= UPDATE_ZBUF_ENABLED;
    }
-}
-
-void glide64gDPTriangle(uint32_t w0, uint32_t w1, int shade, int texture, int zbuffer)
-{
-   glide64gDPLLETriangle(w0, texture);
 }
 
 void glide64gDPSetTextureImage(int32_t fmt, int32_t siz,

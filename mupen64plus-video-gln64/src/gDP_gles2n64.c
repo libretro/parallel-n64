@@ -1039,28 +1039,24 @@ void gln64gDPNoOp(void)
  *    based on sources of ziggy's z64      *
  *******************************************/
 
-/* an 8-bit shade from its s15.16 */
-static float lle_color(double _c)
-{
-   return _c >= 255.0 * 65536.0 ? 1.0f : _c <= 0.0 ? 0.0f : (float)((int)(_c / 65536.0) * 0.0039215689f);
-}
-
-/* An RDP triangle command: its points come as the RDP steps every value,
+/* The RDP triangle command @_cmd, with the coefficients its opcode says it
+ * has: its points come as the RDP steps every value,
  * the GPU's perspective giving its S/W and T/W between them */
-static void gln64gDPLLETriangle(uint32_t _w0, int _texture)
+void gln64gDPLLETriangle(const uint32_t *_cmd)
 {
+   const uint32_t texture = _cmd[0] >> 25 & 1;
    const bool persp = gDP.otherMode.texturePersp != 0;
    const bool prim_depth = gDP.otherMode.depthSource == G_ZS_PRIM;
    /* One without a depth is not tested and leaves none, as a display list's.
     * (The RDP takes its first two words for one, which overflows across it.) */
-   const bool untested = !(__RDP.cmd[0] >> 24 & 1) && !prim_depth
+   const bool untested = !(_cmd[0] >> 24 & 1) && !prim_depth
          && (gDP.otherMode.depthCompare || gDP.otherMode.depthUpdate);
-   const uint32_t tile = _SHIFTR(_w0, 16, 3);
+   const uint32_t tile = _SHIFTR(_cmd[0], 16, 3);
    struct SPVertex *vtx = (struct SPVertex*)&OGL.triangles.vertices[0];
    struct gDPTile *org0 = gSP.textureTile[0], *org1 = gSP.textureTile[1];
    rdp_tri_point points[RDP_TRI_POINTS];
    int list;
-   unsigned i, n = rdp_tri_points(__RDP.cmd, persp, points, &list);
+   unsigned i, n = rdp_tri_points(_cmd, persp, points, &list);
 
    if (n < 3)
       return;
@@ -1074,18 +1070,18 @@ static void gln64gDPLLETriangle(uint32_t _w0, int _texture)
       /* 1.0 is the farthest there is, for the primitive's depth too */
       vtx->z = prim_depth ? gDP.primDepth.z : p->z < 2147483648.0 ? (float)(p->z / 2147483648.0) : 1.0f;
       vtx->w = persp ? (float)(4294901760.0 / p->w) : 1.0f;
-      vtx->r = lle_color(p->r);
-      vtx->g = lle_color(p->g);
-      vtx->b = lle_color(p->b);
-      vtx->a = lle_color(p->a);
-      if (_texture)
+      vtx->r = RDP_TRI_SHADE(p->r) * (1.0f / 255.0f);
+      vtx->g = RDP_TRI_SHADE(p->g) * (1.0f / 255.0f);
+      vtx->b = RDP_TRI_SHADE(p->b) * (1.0f / 255.0f);
+      vtx->a = RDP_TRI_SHADE(p->a) * (1.0f / 255.0f);
+      if (texture)
       {
          vtx->s = (float)(persp ? p->s / p->w * 1024.0 : p->s / 2097152.0);
          vtx->t = (float)(persp ? p->t / p->w * 1024.0 : p->t / 2097152.0);
       }
    }
 
-   if (_texture)
+   if (texture)
    {
       gSP.textureTile[0] = &gDP.tiles[tile];
       gSP.textureTile[1] = &gDP.tiles[(tile + 1) & 7];
@@ -1104,44 +1100,4 @@ static void gln64gDPLLETriangle(uint32_t _w0, int _texture)
    }
    gSP.textureTile[0] = org0;
    gSP.textureTile[1] = org1;
-}
-
-void gln64gDPTriFill(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 0);
-}
-
-void gln64gDPTriShade(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 0);
-}
-
-void gln64gDPTriTxtr(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 1);
-}
-
-void gln64gDPTriShadeTxtr(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 1);
-}
-
-void gln64gDPTriFillZ(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 0);
-}
-
-void gln64gDPTriShadeZ(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 0);
-}
-
-void gln64gDPTriTxtrZ(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 1);
-}
-
-void gln64gDPTriShadeTxtrZ(uint32_t w0, uint32_t w1)
-{
-	gln64gDPLLETriangle(w0, 1);
 }

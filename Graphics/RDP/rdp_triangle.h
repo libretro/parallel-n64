@@ -18,6 +18,12 @@ typedef struct rdp_tri_point
    double r, g, b, a, z, s, t, w;
 } rdp_tri_point;
 
+/* A shade of a point, an lvalue or constant, to 8 bits. (By a minimum and a
+ * maximum: what a shade is, is no guess for a branch.) */
+#define RDP_TRI_SHADE_MAX (255.0 * 65536.0)
+#define RDP_TRI_SHADE(_c) \
+   ((int32_t)((_c) < 0.0 ? 0.0 : (_c) > RDP_TRI_SHADE_MAX ? RDP_TRI_SHADE_MAX : (_c)) >> 16)
+
 /* The RDP triangle's values as planes in screen space: each is given at
  * the major edge's x (@x0) on the triangle's first scanline (@y0), with
  * its step per pixel along x and per scanline along the major edge, whose

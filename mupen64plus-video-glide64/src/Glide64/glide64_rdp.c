@@ -2005,54 +2005,19 @@ void DetectFrameBufferUsage(void)
    //rdp.scale_y = rdp.scale_y_bak;
 }
 
-static void rdp_trifill(uint32_t w0, uint32_t w1)
+/* any of the eight: its opcode says what coefficients it has */
+static void rdp_triangle(uint32_t w0, uint32_t w1)
 {
-   glide64gDPTriangle(w0, w1, 0, 0, 0);
+   glide64gDPLLETriangle(__RDP.cmd);
 }
-
-static void rdp_trishade(uint32_t w0, uint32_t w1)
-{
-   glide64gDPTriangle(w0, w1, 1, 0, 0);
-}
-
-static void rdp_tritxtr(uint32_t w0, uint32_t w1)
-{
-   glide64gDPTriangle(w0, w1, 0, 1, 0);
-}
-
-static void rdp_trishadetxtr(uint32_t w0, uint32_t w1)
-{
-   glide64gDPTriangle(w0, w1, 1, 1, 0);
-}
-
-static void rdp_trifillz(uint32_t w0, uint32_t w1)
-{
-   glide64gDPTriangle(w0, w1, 0, 0, 1);
-}
-
-static void rdp_trishadez(uint32_t w0, uint32_t w1)
-{
-   glide64gDPTriangle(w0, w1, 1, 0, 1);
-}
-
-static void rdp_tritxtrz(uint32_t w0, uint32_t w1)
-{
-   glide64gDPTriangle(w0, w1, 0, 1, 1);
-}
-
-static void rdp_trishadetxtrz(uint32_t w0, uint32_t w1)
-{
-   glide64gDPTriangle(w0, w1, 1, 1, 1);
-}
-
 
 static rdp_instr rdp_command_table[64] =
 {
    /* 0x00 */
    gdp_no_op,          gdp_invalid,                  gdp_invalid,                  gdp_invalid,
    gdp_invalid,              gdp_invalid,                  gdp_invalid,                  gdp_invalid,
-   rdp_trifill,        rdp_trifillz,           rdp_tritxtr,            rdp_tritxtrz,
-   rdp_trishade,       rdp_trishadez,          rdp_trishadetxtr,       rdp_trishadetxtrz,
+   rdp_triangle,       rdp_triangle,       rdp_triangle,       rdp_triangle,
+   rdp_triangle,       rdp_triangle,       rdp_triangle,       rdp_triangle,
    /* 0x10 */
    gdp_invalid,              gdp_invalid,                  gdp_invalid,                  gdp_invalid,
    gdp_invalid,              gdp_invalid,                  gdp_invalid,                  gdp_invalid,
