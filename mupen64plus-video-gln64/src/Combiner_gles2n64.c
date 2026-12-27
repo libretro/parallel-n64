@@ -345,7 +345,13 @@ void Combiner_Set(uint64_t mux, int flags)
       else if ((gSP.geometryMode & G_FOG))
          flags |= SC_FOGENABLED;
 
-      if ((gDP.otherMode.alphaCompare == G_AC_THRESHOLD) && !(gDP.otherMode.alphaCvgSel))
+      if (gDP.otherMode.cycleType == G_CYC_COPY)
+      {
+         /* what is transparent, whatever the threshold and the blender's modes */
+         if (gDP.otherMode.alphaCompare & G_AC_THRESHOLD)
+            flags |= SC_ALPHAENABLED | SC_ALPHAGREATER;
+      }
+      else if ((gDP.otherMode.alphaCompare == G_AC_THRESHOLD) && !(gDP.otherMode.alphaCvgSel))
       {
          flags |= SC_ALPHAENABLED;
          if (gDP.blendColor.a > 0.0f)

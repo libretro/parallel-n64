@@ -466,7 +466,7 @@ static void force_uniforms(void)
    SC_ForceUniform1f(uRenderState, (float) OGL.renderState);
    SC_ForceUniform1f(uFogScale, (float) gSP.fog.multiplier / 256.0f);
    SC_ForceUniform1f(uFogOffset, (float) gSP.fog.offset / 255.0f);
-   SC_ForceUniform1f(uAlphaRef, GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a);
+   SC_ForceUniform1f(uAlphaRef, ShaderCombiner_AlphaRef());
    SC_ForceUniform2f(uTexScale, gSP.texture.scales, gSP.texture.scalet);
 
    if (gSP.textureTile[0])
@@ -725,13 +725,21 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
 
 void ShaderCombiner_UpdateBlendColor(void)
 {
-   SC_SetUniform1f(uAlphaRef, GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a);
+   SC_SetUniform1f(uAlphaRef, ShaderCombiner_AlphaRef());
    ShaderCombiner_UpdateFogColor();
 }
 
 void ShaderCombiner_UpdateEnvColor(void)
 {
    SC_SetUniform4fv(uEnvColor, &gDP.envColor.r);
+}
+
+/* what alpha is to have: a copy's is a bit, but to a frame buffer of 8 bits */
+float ShaderCombiner_AlphaRef(void)
+{
+   if (gDP.otherMode.cycleType == G_CYC_COPY)
+      return gDP.colorImage.size == G_IM_SIZ_8b ? gDP.blendColor.a : 0.5f;
+   return GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a;
 }
 
 void ShaderCombiner_UpdateFogColor(void)

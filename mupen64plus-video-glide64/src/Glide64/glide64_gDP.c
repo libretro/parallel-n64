@@ -47,12 +47,15 @@ float set_sprite_combine_mode(void)
 
   if (((gDP.otherMode.h & RDP_CYCLE_TYPE) >> 20) == G_CYC_COPY)
   {
+    /* a texel's alpha is a bit, but to a frame buffer of 8 bits */
+    const uint8_t reference = g_gdp.fb_size == G_IM_SIZ_8b ? (uint8_t)g_gdp.blend_color.a : 0x80;
+    const bool compared     = (gDP.otherMode.l & 1) && reference;
     glide64_combine_texel(GR_TMU0, 0);
     grAlphaBlendFunction (GR_BLEND_ONE,
       GR_BLEND_ZERO,
       GR_BLEND_ZERO,
       GR_BLEND_ZERO);
-    grAlphaTestFunction ((gDP.otherMode.l & 1) ? GR_CMP_GEQUAL : GR_CMP_ALWAYS, 0x80, (gDP.otherMode.l & 1) ? 1 : 0);
+    grAlphaTestFunction (compared ? GR_CMP_GEQUAL : GR_CMP_ALWAYS, reference, compared);
     g_gdp.flags |= UPDATE_ALPHA_COMPARE | UPDATE_COMBINE;
   }
   return Z;

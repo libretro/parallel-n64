@@ -338,6 +338,7 @@ static void _setBlendMode(void)
 
 static void _updateStates(void)
 {
+   static uint32_t modes;
    float offsetS, offsetT;
 
    if (gDP.otherMode.cycleType == G_CYC_COPY)
@@ -409,9 +410,9 @@ static void _updateStates(void)
       }
    }
 
-   if ((gDP.changed & CHANGED_RENDERMODE))
+   if ((gDP.changed & (CHANGED_RENDERMODE | CHANGED_CYCLETYPE)))
    {
-      SC_SetUniform1f(uAlphaRef, GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a);
+      SC_SetUniform1f(uAlphaRef, ShaderCombiner_AlphaRef());
       ShaderCombiner_UpdateFogColor();
    }
 
@@ -428,6 +429,12 @@ static void _updateStates(void)
    {
       SC_SetUniform1f(uFogScale, (float) gSP.fog.multiplier / 255.0f);
       SC_SetUniform1f(uFogOffset, (float) gSP.fog.offset / 255.0f);
+   }
+
+   if (modes != TextureCache_Modes())
+   {
+      modes = TextureCache_Modes();
+      gDP.changed |= CHANGED_TILE;
    }
 
    if ((gSP.changed & CHANGED_TEXTURE) || (gDP.changed & CHANGED_TILE) || (gDP.changed & CHANGED_TMEM))

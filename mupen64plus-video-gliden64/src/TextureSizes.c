@@ -181,7 +181,8 @@ u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 		(pTile->size << 12) |
 		(pTile->format << 14) |
 		(GDP_TEXTURE_LUT << 17) |
-		((yuv && rdp_yuv_mode(gDP.otherMode.h, (int)_t) == RDP_YUV_RAW ? 1u : 0u) << 19);
+		((yuv && rdp_yuv_mode(gDP.otherMode.h, (int)_t) == RDP_YUV_RAW ? 1u : 0u) << 19) |
+		((GDP_TEXEL_FORMAT(pTile->size, pTile->format) != pTile->format ? 1u : 0u) << 20);
 	params.width = (u16)_sizes->realWidth;
 	params.height = (u16)_sizes->realHeight;
 
@@ -296,7 +297,8 @@ u64 gli_tex_bg_crc(void)
 	params[0] = gSP.bgImage.width;
 	params[1] = gSP.bgImage.height;
 	/* (of a palette of RGBA, as most are, or of IA) */
-	params[2] = gSP.bgImage.format | (gSP.bgImage.format == G_IM_FMT_CI && GDP_BG_LUT == G_TT_IA16 ? 0x100 : 0);
+	params[2] = gSP.bgImage.format | (gSP.bgImage.format == G_IM_FMT_CI && GDP_BG_LUT == G_TT_IA16 ? 0x100 : 0) |
+		(GDP_TEXEL_FORMAT(gSP.bgImage.size, gSP.bgImage.format) != gSP.bgImage.format ? 0x200 : 0);
 	params[3] = gSP.bgImage.size;
 	return CRC_Calculate(crc, params, sizeof(params));
 }

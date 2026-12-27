@@ -279,9 +279,17 @@ extern gDPInfo gDP;
 
 /* The palette's kind, G_TT_RGBA16 or G_TT_IA16; none where the mode has a kind
  * and does not turn the palette on */
-#define GDP_TEXTURE_LUT (gDP.otherMode.textureLUT > 1 ? gDP.otherMode.textureLUT : G_TT_NONE)
-/* the kind a background of CI goes by: a copy has the palette's 16 bits as they are */
-#define GDP_BG_LUT (gDP.otherMode.textureLUT == G_TT_IA16 && gDP.otherMode.cycleType != G_CYC_COPY ? G_TT_IA16 : G_TT_RGBA16)
+/* a copy has 16 bits as they are, the palette's too */
+#define GDP_COPIED (gDP.otherMode.cycleType == G_CYC_COPY)
+#define GDP_TEXTURE_LUT (gDP.otherMode.textureLUT <= 1 ? G_TT_NONE : GDP_COPIED ? G_TT_RGBA16 : gDP.otherMode.textureLUT)
+/* what texels of _size and _format are read as: copied, any 16 bits but YUV's
+ * are the frame buffer's, of RGBA */
+#define GDP_TEXEL_FORMAT(_size, _format) (GDP_COPIED && (_size) == G_IM_SIZ_16b && (_format) != G_IM_FMT_YUV && \
+	GDP_TEXTURE_LUT == G_TT_NONE ? G_IM_FMT_RGBA : (_format))
+/* the modes above that a texture is read by */
+#define GDP_TEXTURE_MODES (GDP_TEXTURE_LUT | (GDP_COPIED ? 4 : 0))
+/* the kind a background of CI goes by */
+#define GDP_BG_LUT (GDP_TEXTURE_LUT == G_TT_IA16 ? G_TT_IA16 : G_TT_RGBA16)
 
 void gli_gDPSetOtherMode( u32 mode0, u32 mode1 );
 void gli_gDPSetPrimDepth( u16 z, u16 dz );

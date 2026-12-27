@@ -38,12 +38,16 @@
 # define prefetch(x, y)
 #endif
 
+/* a copy has 16 bits as they are, the palette's too */
+#define COPIED     (gDP.otherMode.cycleType == G_CYC_COPY)
+#define COPIED_KEY 0x10
+
 /* The palette's kind, G_TT_RGBA16 or G_TT_IA16; none where the mode has a kind
  * and does not turn the palette on */
-#define TEXTURE_LUT (gDP.otherMode.textureLUT > 1 ? gDP.otherMode.textureLUT : G_TT_NONE)
+#define TEXTURE_LUT (gDP.otherMode.textureLUT <= 1 ? G_TT_NONE : COPIED ? G_TT_RGBA16 : gDP.otherMode.textureLUT)
 
-/* the kind a background of CI goes by: a copy has the palette's 16 bits as they are */
-#define BACKGROUND_LUT (gDP.otherMode.textureLUT == G_TT_IA16 && gDP.otherMode.cycleType != G_CYC_COPY ? G_TT_IA16 : G_TT_RGBA16)
+/* the kind a background of CI goes by */
+#define BACKGROUND_LUT (TEXTURE_LUT == G_TT_IA16 ? G_TT_IA16 : G_TT_RGBA16)
 
 /* where imageFormat has those of a kind of palette */
 #define LUT_ROWS(lut) ((lut) != G_TT_NONE ? (lut) - 1 : 0)
@@ -692,6 +696,19 @@ void TextureCache_Destroy(void)
    }
 }
 
+/* how texels of @size and @format are read: copied, any 16 bits but YUV's are
+ * the frame buffer's, of RGBA */
+static uint32_t texel_format(uint32_t size, uint32_t format)
+{
+   return COPIED && size == G_IM_SIZ_16b && format != G_IM_FMT_YUV && TEXTURE_LUT == G_TT_NONE ? G_IM_FMT_RGBA : format;
+}
+
+/* the modes above that a texture is read by */
+uint32_t TextureCache_Modes(void)
+{
+   return TEXTURE_LUT | (COPIED ? COPIED_KEY : 0);
+}
+
 struct TileSizes
 {
 	uint32_t maskWidth, clampWidth, width, realWidth;
@@ -811,7 +828,7 @@ static void _loadBackground( CachedTexture *pTexture )
 	GLenum glType;
 	bool bLoaded = false;
 	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)
-      &imageFormat[LUT_ROWS(pTexture->format == G_IM_FMT_CI ? BACKGROUND_LUT : G_TT_NONE)][pTexture->size][pTexture->format];
+      &imageFormat[LUT_ROWS(pTexture->format == G_IM_FMT_CI ? BACKGROUND_LUT : G_TT_NONE)][pTexture->size][texel_format(pTexture->size, pTexture->format)];
 	if (loadParams->autoFormat == GL_RGBA) {
 		pTexture->textureBytes = (pTexture->realWidth * pTexture->realHeight) << 2;
 		Row = loadParams->Row32;
@@ -1005,7 +1022,7 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
 	GLint mipLevel = 0, maxLevel = 0;
 	CachedTexture tmptex = {0};
 
-	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)&imageFormat[LUT_ROWS(TEXTURE_LUT)][_pTexture->size][_pTexture->format];
+	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)&imageFormat[LUT_ROWS(TEXTURE_LUT)][_pTexture->size][texel_format(_pTexture->size, _pTexture->format)];
 	if (loadParams->autoFormat == GL_RGBA || again)
    {
 		sizeShift = 2;
@@ -1159,6 +1176,8 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
       of.palette[0] = TEXTURE_LUT;
       of.palette[1] = tile->size == G_IM_SIZ_4b ? gDP.paletteCRC16[tile->palette] : gDP.paletteCRC256;
    }
+   if (texel_format(tile->size, tile->format) != tile->format)
+      of.palette[0] = COPIED_KEY;
    rdp_yuv_key(of.converted, conversion(tile->format, t), gDP.convert.k0, gDP.convert.k1, gDP.convert.k2, gDP.convert.k3);
 
    if (known[t] && !memcmp(&of, &last[t], sizeof(of)))
@@ -1299,6 +1318,8 @@ void _updateBackground(void)
       }
       if (gSP.bgImage.format == G_IM_FMT_CI)
          crc ^= BACKGROUND_LUT;
+      if (texel_format(gSP.bgImage.size, gSP.bgImage.format) != gSP.bgImage.format)
+         crc ^= COPIED_KEY;
       gSP.bgImage.crc    = crc;
       gSP.bgImage.hashed = 1;
    }

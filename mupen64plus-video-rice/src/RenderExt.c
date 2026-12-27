@@ -348,6 +348,9 @@ static void RiceRender_BackgroundPalette(TxtrInfo *gti, uint32_t palette)
     gti->PalAddress = (uint8_t *) &g_wRDPTlut[gti->Size == G_IM_SIZ_4b ? gti->Palette << 4 : 0];
     gti->TLutFmt    = gRDP.otherMode.text_tlut == 3 && gRDP.otherMode.cycle_type != G_CYC_COPY
           ? TLUT_FMT_IA16 : TLUT_FMT_RGBA16;
+    /* and any 16 bits but YUV's are the frame buffer's */
+    if (gRDP.otherMode.cycle_type == G_CYC_COPY && gti->Size == G_IM_SIZ_16b && gti->Format != G_IM_FMT_YUV)
+        gti->Format = G_IM_FMT_RGBA;
 }
 
 void RiceRender_ObjBGCopy(uObjBg *info)

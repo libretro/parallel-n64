@@ -244,6 +244,15 @@ static void widen_texels(void *data, uint32_t count, uint32_t format)
    }
 }
 
+/* what a tile's texels are read as: copied, any 16 bits but YUV's are the
+ * frame buffer's, of RGBA */
+static int texel_format(int tile)
+{
+   const int format = g_gdp.tile[tile].format;
+   return gDP.otherMode.cycleType == G_CYC_COPY && !rdp.tlut_mode &&
+      g_gdp.tile[tile].size == G_IM_SIZ_16b && format != G_IM_FMT_YUV ? G_IM_FMT_RGBA : format;
+}
+
 static void GetTexInfo (int id, int tile)
 {
    int t, tile_width, tile_height, mask_width, mask_height, width, height, wid_64, line;
@@ -398,6 +407,8 @@ static void GetTexInfo (int id, int tile)
    /* 16-bit texels through the TLUT: the whole palette, and which kind */
    else if (g_gdp.tile[tile].size == G_IM_SIZ_16b && rdp.tlut_mode)
       crc = gDP.paletteCRC256 ^ rdp.tlut_mode;
+   else if (texel_format(tile) != g_gdp.tile[tile].format)
+      crc = 1;
 
    {
       uint8_t *addr;
@@ -483,8 +494,8 @@ static void GetTexInfo (int id, int tile)
 
 int SwapTextureBuffer(void); //forward decl
 
-// Does texture loading after combiner is set
-void TexCache(void)
+/* Does texture loading after combiner is set */
+static void tex_cache(void)
 {
    int i, tmu_0, tmu_1;
 
@@ -600,6 +611,17 @@ void TexCache(void)
    }
 }
 
+/* with a copy's palette: it has its 16 bits as they are, of IA too */
+void TexCache(void)
+{
+   const uint8_t tlut_mode = rdp.tlut_mode;
+
+   if (tlut_mode == G_TT_IA16 && gDP.otherMode.cycleType == G_CYC_COPY)
+      rdp.tlut_mode = G_TT_RGBA16;
+   tex_cache();
+   rdp.tlut_mode = tlut_mode;
+}
+
 // Does the actual texture loading after everything is prepared
 static void LoadTex(int id, int tmu)
 {
@@ -707,7 +729,7 @@ static void LoadTex(int id, int tmu)
       uint32_t size;
       int min_x, min_y;
 
-      result = load_table[g_gdp.tile[td].size][g_gdp.tile[td].format]
+      result = load_table[g_gdp.tile[td].size][texel_format(td)]
          ((uintptr_t)(texture), (uintptr_t)(g_gdp.tmem)+(g_gdp.tile[td].tmem<<3),
           texinfo[id].wid_64, texinfo[id].height, texinfo[id].line, real_x, td);
 

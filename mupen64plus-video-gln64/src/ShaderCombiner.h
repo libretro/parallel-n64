@@ -77,6 +77,7 @@ extern int              scProgramCount;
 
 void ShaderCombiner_UpdateBlendColor(void);
 void ShaderCombiner_UpdateEnvColor(void);
+float ShaderCombiner_AlphaRef(void);
 void ShaderCombiner_UpdateFogColor(void);
 void ShaderCombiner_UpdateThreePoint(void);
 void ShaderCombiner_UpdatePrimColor(void);

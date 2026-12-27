@@ -617,6 +617,12 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
     return true;
 }
 
+/* the palette's kind: a copy has its 16 bits as they are, of IA too */
+static uint32_t TextureLut(void)
+{
+    return gRDP.otherMode.text_tlut == 3 && gRDP.otherMode.cycle_type == G_CYC_COPY ? 2 : gRDP.otherMode.text_tlut;
+}
+
 TxtrCacheEntry* LoadTexture(uint32_t tileno)
 {
     /* TxtrCacheEntry *pEntry = NULL; */
@@ -650,7 +656,10 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
 
     TxtrInfo_SetTile(&gti, tile); /* Copy tile info to textureInfo entry */
 
-    gti.TLutFmt = gRDP.otherMode.text_tlut << G_MDSFT_TEXTLUT;
+    gti.TLutFmt = TextureLut() << G_MDSFT_TEXTLUT;
+    /* and any 16 bits but YUV's are the frame buffer's */
+    if( gRDP.otherMode.cycle_type == G_CYC_COPY && tile->size == G_IM_SIZ_16b && tile->format != G_IM_FMT_YUV && TextureLut() < 2 )
+        gti.Format = G_IM_FMT_RGBA;
     gti.PalAddress = (uint8_t *) (&g_wRDPTlut[0]);
     if( !options.bUseFullTMEM && tile->size == G_IM_SIZ_4b )
         gti.PalAddress += 16  * 2 * tile->palette; 
@@ -694,8 +703,12 @@ void PrepareTextures()
     const bool wanted[2] = { rice_combiner.tex0Enabled || gRDP.otherMode.cycle_type  == G_CYC_COPY,
         gRSP.curTile<7 && rice_combiner.tex1Enabled };
 
-    if( gRDP.textureIsChanged || !currentRomOptions.bFastTexCRC )
+    static uint32_t modes;
+    const uint32_t now = TextureLut() | (gRDP.otherMode.cycle_type == G_CYC_COPY ? 4 : 0);
+
+    if( gRDP.textureIsChanged || !currentRomOptions.bFastTexCRC || modes != now )
         loaded[0] = loaded[1] = false;
+    modes = now;
 
     if( (wanted[0] && !loaded[0]) || (wanted[1] && !loaded[1]) )
     {

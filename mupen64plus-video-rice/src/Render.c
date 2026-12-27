@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <stdint.h>
 
+#include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RSP/RSP_state.h"
 #include "osal_opengl.h"
@@ -236,6 +237,15 @@ static float RiceRender_ListFilterOffset(float step, float scale)
     return __RSP.bLLE && rice_render.filter == FILTER_LINEAR ? 0.5f - 0.5f * step / scale : 0.0f;
 }
 
+/* A rectangle's, @first where it starts; point sampled, and in a copy, down
+ * from the end of the first texel (rdp_texrect.h) */
+static float RiceRender_RectOffset(float first, float step, float scale)
+{
+    if (rice_render.filter != FILTER_POINT && gRDP.otherMode.cycle_type != G_CYC_COPY)
+        return RiceRender_ListFilterOffset(step, scale);
+    return step < 0.0f ? rdp_texrect_start(first, step, scale) - first : 0.0f;
+}
+
 bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
 {
     float depth;
@@ -442,7 +452,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     else
         t0u0 = (fS0 * tile0->fShiftScaleS -tile0->fhilite_sl);
 
-    if (accurate && gRDP.otherMode.cycle_type >= G_CYC_COPY)
+    if (accurate && gRDP.otherMode.cycle_type >= G_CYC_COPY && fScaleS >= 0)
         t0u1 = t0u0 + (fScaleS * (nX1 - nX0 - 1))*tile0->fShiftScaleS;
     else
         t0u1 = t0u0 + (fScaleS * (nX1 - nX0))*tile0->fShiftScaleS;
@@ -465,7 +475,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     else
         t0v0 = (fT0 * tile0->fShiftScaleT -tile0->fhilite_tl);
 
-    if (accurate && gRDP.otherMode.cycle_type >= G_CYC_COPY)
+    if (accurate && gRDP.otherMode.cycle_type >= G_CYC_COPY && fScaleT >= 0)
         t0v1 = t0v0 + (fScaleT * (nY1 - nY0-1))*tile0->fShiftScaleT;
     else
         t0v1 = t0v0 + (fScaleT * (nY1 - nY0))*tile0->fShiftScaleT;
@@ -475,10 +485,9 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     if (accurate && !tile0info->mirrort && RiceRender_RemapTextureCoordinate(t0v0, t0v1, tex0->m_dwTileHeight, tile0info->maskt, heightDiv, &uv1[0].v, &uv1[1].v))
         RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, gRSP.curTile);
 
-    if (__RSP.bLLE)
     {
-        const float s = RiceRender_ListFilterOffset(fScaleS * tile0->fShiftScaleS, windowSetting.fMultX) / widthDiv;
-        const float t = RiceRender_ListFilterOffset(fScaleT * tile0->fShiftScaleT, windowSetting.fMultY) / heightDiv;
+        const float s = RiceRender_RectOffset(t0u0, fScaleS * tile0->fShiftScaleS, windowSetting.fMultX) / widthDiv;
+        const float t = RiceRender_RectOffset(t0v0, fScaleT * tile0->fShiftScaleT, windowSetting.fMultY) / heightDiv;
         uv1[0].u += s;
         uv1[1].u += s;
         uv1[0].v += t;
@@ -499,22 +508,15 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         struct gDPTile *tile1info = &gDP.tiles[t1];
         TexCord uv2[2];
         float u0, v0, u1, v1;
+        const bool last = accurate && gRDP.otherMode.cycle_type >= G_CYC_COPY;
 
         widthDiv = tex1->m_fTexWidth;
         heightDiv = tex1->m_fTexHeight;
 
         u0 = fS0 * tile1->fShiftScaleS -tile1->fhilite_sl;
         v0 = fT0 * tile1->fShiftScaleT -tile1->fhilite_tl;
-        if (accurate && gRDP.otherMode.cycle_type >= G_CYC_COPY)
-        {
-            u1 = u0 + (fScaleS * (nX1 - nX0 - 1))*tile1->fShiftScaleS;
-            v1 = v0 + (fScaleT * (nY1 - nY0 - 1))*tile1->fShiftScaleT;
-        }
-        else
-        {
-            u1 = u0 + (fScaleS * (nX1 - nX0))*tile1->fShiftScaleS;
-            v1 = v0 + (fScaleT * (nY1 - nY0))*tile1->fShiftScaleT;
-        }
+        u1 = u0 + (fScaleS * (nX1 - nX0 - (last && fScaleS >= 0)))*tile1->fShiftScaleS;
+        v1 = v0 + (fScaleT * (nY1 - nY0 - (last && fScaleT >= 0)))*tile1->fShiftScaleT;
 
         if (status.UseLargerTile[1])
         {
@@ -535,10 +537,9 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         if (accurate && !tile1info->mirrort && RiceRender_RemapTextureCoordinate(v0, v1, tex1->m_dwTileHeight, tile1info->maskt, heightDiv, &uv2[0].v, &uv2[1].v))
             RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, t1);
 
-        if (__RSP.bLLE)
         {
-            const float s = RiceRender_ListFilterOffset(fScaleS * tile1->fShiftScaleS, windowSetting.fMultX) / widthDiv;
-            const float t = RiceRender_ListFilterOffset(fScaleT * tile1->fShiftScaleT, windowSetting.fMultY) / heightDiv;
+            const float s = RiceRender_RectOffset(u0, fScaleS * tile1->fShiftScaleS, windowSetting.fMultX) / widthDiv;
+            const float t = RiceRender_RectOffset(v0, fScaleT * tile1->fShiftScaleT, windowSetting.fMultY) / heightDiv;
             uv2[0].u += s;
             uv2[1].u += s;
             uv2[0].v += t;

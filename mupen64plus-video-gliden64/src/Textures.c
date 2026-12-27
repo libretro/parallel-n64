@@ -716,7 +716,7 @@ static void load_background(gli_tex *_tex)
 	if (load_hires_background(_tex, &ricecrc))
 		return;
 
-	load = gli_tex_format_get(_tex->format == 2 ? GDP_BG_LUT : G_TT_NONE, _tex->size, _tex->format);
+	load = gli_tex_format_get(_tex->format == 2 ? GDP_BG_LUT : G_TT_NONE, _tex->size, GDP_TEXEL_FORMAT(_tex->size, _tex->format));
 	out32 = load->autoFormat == GLI_TEXF_RGBA8;
 	if (out32) {
 		_tex->textureBytes = ((u32)_tex->realWidth * _tex->realHeight) << 2;
@@ -860,7 +860,7 @@ static void load(u32 _tile, gli_tex *_tex)
 	if (load_hires_texture(_tile, _tex, &ricecrc))
 		return;
 
-	fmt = gli_tex_format_get(GDP_TEXTURE_LUT, _tex->size, _tex->format);
+	fmt = gli_tex_format_get(GDP_TEXTURE_LUT, _tex->size, GDP_TEXEL_FORMAT(_tex->size, _tex->format));
 	out32 = fmt->autoFormat == GLI_TEXF_RGBA8;
 	if (out32) {
 		sizeShift = 2;

@@ -226,7 +226,8 @@ static void updateAlphaTest(CombinerValues * _v)
 		if (gDP.otherMode.alphaCompare & G_AC_THRESHOLD) {
 			_v->enableAlphaTest = 1;
 			_v->alphaCvgSel = 0;
-			_v->alphaTestValue = 0.5f;
+			/* a bit, but to a frame buffer of 8 bits */
+			_v->alphaTestValue = gDP.colorImage.size == G_IM_SIZ_8b ? gDP.blendColor.a : 0.5f;
 		} else {
 			_v->enableAlphaTest = 0;
 		}

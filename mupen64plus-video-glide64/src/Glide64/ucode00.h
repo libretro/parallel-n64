@@ -204,7 +204,14 @@ static void uc0_texture(uint32_t w0, uint32_t w1)
 /* The RDP's modes, a word at a time. @touched: the bits set, changed or not */
 static void othermode_h_set(uint32_t touched, uint32_t mode)
 {
+   const uint32_t changed = gDP.otherMode.h ^ mode;
+   const bool copied      = ((gDP.otherMode.h >> 20) & 3) == G_CYC_COPY || ((mode >> 20) & 3) == G_CYC_COPY;
+
    gDP.otherMode.h = mode;
+
+   /* what texels are read as */
+   if ((changed & 0x0000C000) || (copied && (changed & 0x00300000)))
+      g_gdp.flags |= UPDATE_TEXTURE;
 
    if (touched & (0x00003000 | RDP_YUV_MODE_BITS)) /* filter mode, and how YUV is converted */
       g_gdp.flags |= UPDATE_TEXTURE;

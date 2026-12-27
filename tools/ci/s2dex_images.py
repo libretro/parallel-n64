@@ -455,7 +455,7 @@ def fractions(a, tmp):
 # compared, the frame's place (past the scissor, left or right) and the flip
 FORMATS = {"RGBA16": (0, 2), "CI4": (2, 0), "CI8": (2, 1), "IA4": (3, 0), "IA8": (3, 1), "IA16": (3, 2), "I4": (4, 0), "I8": (4, 1)}
 SHOWN = [(f, copy, 2, compared, X, 0) for f in FORMATS for copy in (0, 1) for compared in (0, 1)
-         if not copy or f in ("RGBA16", "CI4", "CI8")]
+         if not copy or f in ("RGBA16", "CI4", "CI8", "IA16")]
 SHOWN += [(f, copy, 3, 0, X, 0) for f in ("CI4", "CI8") for copy in (0, 1)]
 SHOWN += [(f, copy, 2, 0, x, flip) for f in ("RGBA16", "CI4", "CI8") for copy in (0, 1) for x in (-13, 262) for flip in (0, 1)]
 

@@ -240,6 +240,8 @@ static void update_textures(void)
 
 static void update_states(u32 _drawingState)
 {
+	static u32 textureModes;
+
 	set_polygon_mode(_drawingState);
 	gli_combiner_update();
 
@@ -255,6 +257,11 @@ static void update_states(u32 _drawingState)
 
 	if (gSP.changed & CHANGED_VIEWPORT)
 		update_viewport();
+
+	if (textureModes != GDP_TEXTURE_MODES) {
+		textureModes = GDP_TEXTURE_MODES;
+		gDP.changed |= CHANGED_TILE;
+	}
 
 	if ((gSP.changed & CHANGED_TEXTURE) ||
 		(gDP.changed & (CHANGED_TILE | CHANGED_TMEM)) ||
