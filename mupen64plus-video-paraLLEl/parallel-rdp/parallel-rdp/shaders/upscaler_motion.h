@@ -14,6 +14,10 @@
 /* and what a level of a thing that fades has of it (rdp_upscaler_vertex_t) */
 #define UPSCALER_FADE 14.0
 
+/* and how much nearer it was there, as one over how far away: the planes' w
+ * says (upscaler_planes_near) */
+float upscaler_was_near = 1.0;
+
 vec2 upscaler_motion()
 {
 	vec2 motion = vMotion;
@@ -41,6 +45,7 @@ vec2 upscaler_motion()
 				if (abs(d.x) <= registers.farthest && abs(d.y) <= registers.farthest)
 					motion = d;
 			}
+			upscaler_was_near = clamp(dot(vPlaneAW + vPlaneDW, x + vec3(motion, 0.0)) / w, 0.5, 2.0);
 		}
 	}
 	return motion;

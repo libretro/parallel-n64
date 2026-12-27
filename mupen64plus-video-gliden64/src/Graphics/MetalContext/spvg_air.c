@@ -994,6 +994,16 @@ static void arithmetic(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned cou
          case 137: r = air_binop(m, AIR_UREM, a, b); break;
          case 138: r = air_binop(m, AIR_SREM, a, b); break;
          case 127: r = air_binop(m, AIR_SUB, air_f32(m, 0x80000000u), a); break;
+         case 209: /* OpFwidth: |ddx| + |ddy| */
+         {
+            air_ref along[2];
+            along[0] = air_call(m, AIR_FN_DFDX, &a, 1);
+            along[1] = air_call(m, AIR_FN_DFDY, &a, 1);
+            along[0] = air_call(m, AIR_FN_FABS, &along[0], 1);
+            along[1] = air_call(m, AIR_FN_FABS, &along[1], 1);
+            r = air_binop(m, AIR_ADD, along[0], along[1]);
+            break;
+         }
          case 180: case 181: case 182: case 183: case 184: case 185: case 186: case 187: case 188: case 189:
          case 190: case 191:
          {

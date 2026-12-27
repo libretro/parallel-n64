@@ -96,6 +96,7 @@ SCENE = (8, 16, 304, 220)
 # and what is drawn over it last, in front of it
 # and one the quad goes past the edge of
 ASIDE = (8, 16, 230, 220)
+FLOOR = -50
 SCORE = (140, 100, 180, 130)
 
 
@@ -170,7 +171,8 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False, every=None, blender=False):
+def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False, every=None, blender=False,
+              floor=False):
     areas = {hle.DL: display_list(cut_out, veil, slides, bars, blender)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
@@ -179,9 +181,14 @@ def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bar
                       [0, 0, -(far + near) / (far - near), -1], [0, 0, -2 * far * near / (far - near), 0]]
         areas[hle.VTX] = (vertex(-100, -50, -200) + vertex(100, -50, -400) +
                           vertex(100, 50, -400) + vertex(-100, 50, -200))
+        if floor:
+            # from behind the eye to far ahead; the eye goes back over it
+            areas[hle.VTX] = (vertex(-1000, FLOOR, 500) + vertex(1000, FLOOR, 500) +
+                              vertex(1000, FLOOR, -600) + vertex(-1000, FLOOR, -600))
         areas[hle.MTX] = hle.matrix(projection) + hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0],
                                                               [0, 0, 0, 1]])
-        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas, step=(MODELVIEW_XY, STEP << 16), every=every)
+        hle.cartridge(path, False, "GLIDEN64 UPSCALER", areas=areas,
+                      step=(MODELVIEW_XY + 4, -STEP << 16) if floor else (MODELVIEW_XY, STEP << 16), every=every)
     else:
         # 128 units half the frame either way (an exact scale, where a
         # unit a pixel is not, in a 16.16 matrix): a fifth of a unit to the
@@ -289,6 +296,31 @@ def trusted(dump):
         told = sum(1 for m in mask if m)
         if told:
             return "frame %d: a mask on %d pixels" % (n, told)
+    return None
+
+
+def floor_near(dump):
+    """A floor that goes on under the eye is as far away all over as it is,
+    though the corners it is cut at are nearer than can be; and has a history
+    where the eye goes back over it by more than a twentieth of that."""
+    near, far = 10.0, 1000.0
+    for n in range(FIRST, LAST + 1):
+        w, h, px = frame(dump, n)
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        with open("%s/%04d.depth.raw" % (dump, n), "rb") as f:
+            depth = struct.unpack("<%df" % (w * h), f.read())
+        for y in range(h // 2 + h // 8, h - h // 40, 7):
+            for x in (w // 10, w // 2, w - w // 10):
+                at = y * w + x
+                if tuple(px[4 * at:4 * at + 3]) != tuple(QUAD):
+                    return "frame %d: no floor at %d, %d" % (n, x, y)
+                away = -FLOOR * 4 / 3.0 * (h / 2.0) / (y + 0.5 - h / 2.0)
+                want = 1.0 - 0.5 * (1.0 + (far + near) / (far - near) - 2 * far * near / (far - near) / away)
+                if not want * 0.92 < 1.0 - depth[at] < want * 1.08:
+                    return "frame %d: a depth of %f at %d, %d, not %f" % (n, depth[at], x, y, 1.0 - want)
+                if mask[at]:
+                    return "frame %d: a mask of %d at %d, %d" % (n, mask[at], x, y)
     return None
 
 
@@ -595,6 +627,12 @@ def main():
                     dump, log = run(host, core, veil, tmp, "640,480", fb)
                     failures += report("%s: under a %s veil of %d" % (mode, "sliding" if slides else "still", alpha),
                                        veiled(dump, alpha, slides))
+
+            floor = os.path.join(tmp, "floor.z64")
+            cartridge(floor, True, bars=(0, 0, hle.WIDTH, hle.HEIGHT), floor=True)
+            ENV["LRHOST_SYNC_SLOTS"] = "3,0,1"
+            failures += report("%s: a floor under the eye" % mode, floor_near(run(host, core, floor, tmp, "640,480", fb)[0]))
+            del ENV["LRHOST_SYNC_SLOTS"]
 
             ground = os.path.join(tmp, "ground.z64")
             cartridge(ground, False, blender=True)

@@ -1130,6 +1130,103 @@ static void draw_world(rdp_upscaler_t *u, const double tri[3][3], double cx,
    rdp_upscaler_triangle_vertices(u, xyz, with_planes ? planes : NULL, signature, texels, flags);
 }
 
+/* How much nearer pixel (@x, @y) was in the frame before, by @v's planes:
+ * their w then, where it was, to their w now (upscaler_motion.h) */
+static double nearer_by(const rdp_upscaler_vertex_t *v, double x, double y)
+{
+   const float *aw = v->plane + 6, *dw = v->plane + 15;
+   const double px = x - 160.0 * SCALE, py = y - 120.0 * SCALE;
+   double mx, my;
+   if (!plane_motion_at(v, x, y, &mx, &my))
+      return 1.0;
+   if (mx != mx || my != my)
+   {
+      /* (the planes say no more than this) */
+      mx = v->motion_x;
+      my = v->motion_y;
+   }
+   return ((aw[0] + dw[0]) * (px + mx) + (aw[1] + dw[1]) * (py + my) + aw[2] + dw[2])
+      / (aw[0] * px + aw[1] * py + aw[2]);
+}
+
+/* A camera that goes ahead: what is said of how far each pixel was, on a
+ * floor that goes on under the eye and on a wall without planes */
+static void test_goes_ahead(double ahead)
+{
+   static const double ground[3][3] = {
+      { -400.0, -50.0, 60.0 }, { 400.0, -50.0, 60.0 }, { 0.0, -50.0, -2000.0 } };
+   static const double wall[3][3] = {
+      { -40.0, 20.0, -200.0 }, { 40.0, 20.0, -200.0 }, { 0.0, 60.0, -200.0 } };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   const rdp_upscaler_vertex_t *v;
+   int frame, y;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      double near_ground[3][3], near_wall[3][3];
+      memcpy(near_ground, ground, sizeof(ground));
+      memcpy(near_wall, wall, sizeof(wall));
+      if (frame)
+      {
+         unsigned i;
+         for (i = 0; i < 3; i++)
+         {
+            near_ground[i][2] += ahead;
+            near_wall[i][2]   += ahead;
+         }
+      }
+      /* (the corners behind the eye cut off, as vk_upscaler.c does) */
+      {
+         double v4[3][4], planes[9], cut[4][3];
+         float xyz[9];
+         unsigned i;
+         for (i = 0; i < 3; i++)
+         {
+            const double w = -near_ground[i][2];
+            v4[i][3] = w;
+            v4[i][0] = 160.0 + 160.0 * near_ground[i][0] / w;
+            v4[i][1] = 120.0 - 160.0 * near_ground[i][1] / w;
+         }
+         vertex_planes((const double (*)[4])v4, planes);
+         for (i = 0; i < 2; i++)
+         {
+            const double *far_ = near_ground[2], *by = near_ground[1 - i];
+            const double t = (-0.0625 - far_[2]) / (by[2] - far_[2]);
+            unsigned k;
+            for (k = 0; k < 3; k++)
+               cut[1 + i][k] = far_[k] + t * (by[k] - far_[k]);
+         }
+         memcpy(cut[0], near_ground[2], sizeof(cut[0]));
+         for (i = 0; i < 3; i++)
+         {
+            const double w = -cut[i][2];
+            xyz[3 * i]     = (float)(160.0 + 160.0 * cut[i][0] / w);
+            xyz[3 * i + 1] = (float)(120.0 - 160.0 * cut[i][1] / w);
+            xyz[3 * i + 2] = (float)(1.0 - 1.0 / w);
+         }
+         rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+         rdp_upscaler_triangle_vertices(u, xyz, planes, sig(70), 0,
+               RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_NEAR_CUT);
+      }
+      draw_world(u, (const double (*)[3])near_wall, 0.0, 0, sig(71), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE);
+      scanout(u, FB, &g);
+   }
+   for (y = 150; y < 240; y += 20)
+   {
+      const double w = 8000.0 / (y - 120.0);
+      v = vertex_at(&g, 160 * SCALE, y * SCALE);
+      CHECK(v && near(nearer_by(v, 160.0 * SCALE + g.jitter_x, y * SCALE + g.jitter_y), w / (w + ahead), 0.01),
+            "how far a pixel of the floor was");
+   }
+   /* (the middle of it: 200 away before) */
+   v = vertex_at(&g, 160 * SCALE, 92 * SCALE);
+   CHECK(v && near(nearer_by(v, 160.0 * SCALE, 92.0 * SCALE), (200.0 - ahead) / 200.0, 0.01),
+         "and of a wall without planes");
+   rdp_upscaler_free(u);
+}
+
 /* The ground under a race, whose triangle the screen cuts at every corner:
  * its texels say where it was, stretched by more than half as it goes by.
  * What is more than twice as far from the horizon, or less than half, is the
@@ -2310,6 +2407,9 @@ static void test_all(void)
    test_planes();
    test_translucent();
    test_over_plain();
+   test_goes_ahead(0.0);
+   test_goes_ahead(12.0);
+   test_goes_ahead(-12.0);
    test_ground_goes_by(0.9, true);
    test_ground_goes_by(0.65, true);
    test_ground_goes_by(0.45, false);

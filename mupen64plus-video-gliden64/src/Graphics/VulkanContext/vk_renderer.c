@@ -4204,6 +4204,8 @@ static int upscaler_pipelines(vkr_renderer *r, VkShaderModule vs, VkShaderModule
       vp.scissorCount = 1;
       memset(&rs, 0, sizeof(rs));
       rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+      /* (vk_upscaler.c: a vertex's depth is its own, past the near plane too) */
+      rs.depthClampEnable = VK_TRUE;
       rs.polygonMode = VK_POLYGON_MODE_FILL;
       rs.cullMode = VK_CULL_MODE_NONE;
       rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;

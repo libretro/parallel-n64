@@ -44,6 +44,7 @@ layout(set = 0, binding = 1) uniform texture2D uBehind;
 
 void main()
 {
+	upscaler_slope = fwidth(gl_FragCoord.z);
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	if (registers.before > 1.5)
 	{

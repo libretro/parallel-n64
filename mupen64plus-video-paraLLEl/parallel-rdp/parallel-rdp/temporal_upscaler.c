@@ -2659,6 +2659,100 @@ static void upscaler_planes_out(const double (*p)[3], const double (*q)[3],
       }
 }
 
+/* 1 less the depth of @p at @x, @y, in native pixels: as one over how far away
+ * it is there. 0 where that cannot be said. */
+static double upscaler_nearness(const upscaler_prim_t *p, double x, double y)
+{
+   /* (an outline's are along its left and its right edge, some of them one) */
+   static const unsigned char upscaler_threes[4][3] = { { 0, 1, 2 }, { 0, 3, 5 }, { 0, 2, 4 }, { 1, 3, 5 } };
+   const unsigned tries = (p->flags & UPSCALER_VERTICES) ? 1 : 4;
+   const unsigned char *of = NULL;
+   double most = 1.0, near_by, a, b;
+   unsigned i;
+   for (i = 0; i < tries; i++)
+   {
+      const unsigned char *t = upscaler_threes[i];
+      const double twice = ((double)p->x[t[1]] - p->x[t[0]]) * ((double)p->y[t[2]] - p->y[t[0]])
+         - ((double)p->x[t[2]] - p->x[t[0]]) * ((double)p->y[t[1]] - p->y[t[0]]);
+      if (fabs(twice) > fabs(most))
+      {
+         most = twice;
+         of   = t;
+      }
+   }
+   if (!of)
+      return 0.0;
+   x      -= p->x[of[0]];
+   y      -= p->y[of[0]];
+   a       = (x * ((double)p->y[of[2]] - p->y[of[0]]) - y * ((double)p->x[of[2]] - p->x[of[0]])) / most;
+   b       = (y * ((double)p->x[of[1]] - p->x[of[0]]) - x * ((double)p->y[of[1]] - p->y[of[0]])) / most;
+   near_by = 1.0 - (p->z[of[0]] + a * ((double)p->z[of[1]] - p->z[of[0]]) + b * ((double)p->z[of[2]] - p->z[of[0]]));
+   return near_by > 0.0 ? near_by : 0.0;
+}
+
+/* Has @pl, upscaler_planes_out's, say too how much nearer each pixel was in the
+ * frame before: the planes @q's are then scaled for their w to be to @p's as
+ * the two are near, and the motion they give is the same at any scale. @x, @y:
+ * a pixel of @p's, from the middle of the pass's image, that is @rx, @ry in
+ * native pixels, @s of those to one. @affine: how it moved where @pl does not
+ * say, or NULL where it did not; then that is all @pl says. */
+static void upscaler_planes_near(float *pl, const upscaler_prim_t *p, const upscaler_prim_t *q,
+      double rx, double ry, double x, double y, double s, const float *affine)
+{
+   double d[2] = { 0.0, 0.0 };
+   double now, was, by = 1.0, w = 0.0, k;
+   const bool any = pl[6] != 0.0f || pl[7] != 0.0f || pl[8] != 0.0f;
+   unsigned i;
+   if (any)
+   {
+      double l[2][2], r[2], det;
+      w = pl[6] * x + pl[7] * y + pl[8];
+      if (w == 0.0)
+         return;
+      /* (as upscaler_motion.h has it) */
+      for (i = 0; i < 2; i++)
+      {
+         const float *a = &pl[3 * i], *c = &pl[9 + 3 * i];
+         const double u = (a[0] * x + a[1] * y + a[2]) / w;
+         l[i][0] = (double)a[0] + c[0] - u * ((double)pl[6] + pl[15]);
+         l[i][1] = (double)a[1] + c[1] - u * ((double)pl[7] + pl[16]);
+         r[i]    = (c[0] - u * pl[15]) * x + (c[1] - u * pl[16]) * y + (c[2] - u * pl[17]);
+      }
+      det = l[0][0] * l[1][1] - l[0][1] * l[1][0];
+      if (det != 0.0)
+      {
+         d[0] = (r[1] * l[0][1] - r[0] * l[1][1]) / det;
+         d[1] = (r[0] * l[1][0] - r[1] * l[0][0]) / det;
+      }
+   }
+   else if (affine)
+   {
+      d[0] = (affine[0] * rx + affine[1] * ry + affine[2] - rx) * s;
+      d[1] = (affine[3] * rx + affine[4] * ry + affine[5] - ry) * s;
+   }
+   now = upscaler_nearness(p, rx, ry);
+   was = upscaler_nearness(q, rx + d[0] / s, ry + d[1] / s);
+   /* (as far as can be is no distance; and twice as near is another thing) */
+   if (now > 1e-5 && was > 1e-5 && was < now * 2.0 && now < was * 2.0)
+      by = was / now;
+   if (!any)
+   {
+      /* (less is what is allowed for without) */
+      if (fabs(by - 1.0) >= 0.01)
+      {
+         pl[8]  = 1.0f;
+         pl[17] = (float)(by - 1.0);
+      }
+      return;
+   }
+   k = ((double)pl[6] + pl[15]) * (x + d[0]) + ((double)pl[7] + pl[16]) * (y + d[1]) + ((double)pl[8] + pl[17]);
+   if (k == 0.0)
+      return;
+   k = by * w / k;
+   for (i = 0; i < 9; i++)
+      pl[9 + i] = (float)(k * pl[9 + i] + (k - 1.0) * pl[i]);
+}
+
 /* Whether @p, the next of its frame's primitives, may show what is behind it:
  * not of the first layer of the frame, a sky over the cleared screen, which
  * is all those drawn alike. @layer: how the last was drawn, 0 for none yet;
@@ -3166,6 +3260,12 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                   ox + fb->width / 2.0, oy + fb->height / 2.0, s, pl);
          else if (!by_corners)
             memset(pl, 0, sizeof(pl));
+         if (q && !still && !fresh && !backdrop)
+         {
+            upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+            upscaler_planes_near(pl, p, q, rx, ry, (rx - ox - fb->width / 2.0) * s, (ry - oy - fb->height / 2.0) * s,
+                  s, moved ? affine : NULL);
+         }
          count = outlines ? 1 : (p->flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
          /* Where it is the pixel's writer it is what is seen there, whether
           * or not the game had it write its depth: a star, a shadow. Its own

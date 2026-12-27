@@ -1200,6 +1200,22 @@ static void instruction(spvg_ctx *c, const uint32_t *w, unsigned op, unsigned co
             break;
          }
          case 205: r = int_bits(c, DXIL_OP_COUNT_BITS, a); break;
+         case 209: /* OpFwidth: |ddx| + |ddy| */
+         {
+            dxil_ref along[2];
+            unsigned way;
+            for (way = 0; way < 2; way++)
+            {
+               dxil_ref args[2];
+               args[0]    = dxil_i32(m, way ? DXIL_OP_DERIV_COARSE_Y : DXIL_OP_DERIV_COARSE_X);
+               args[1]    = a;
+               args[1]    = dxil_call(m, DXIL_FN_UNARY_F, args, 2);
+               args[0]    = dxil_i32(m, DXIL_OP_FABS);
+               along[way] = dxil_call(m, DXIL_FN_UNARY_F, args, 2);
+            }
+            r = dxil_binop(m, DXIL_ADD | DXIL_FAST, along[0], along[1]);
+            break;
+         }
          default:
             SPVG_REFUSE(c);
             return;

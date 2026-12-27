@@ -3,8 +3,13 @@
 /* the depth of the frame before */
 layout(set = 0, binding = 2) uniform texture2D uDepthBefore;
 
-/* Whether that was nearer than this is, by a twentieth: more than the view
- * goes on in a frame. What has no depth but the nearest is told of by the
+/* How far the depth goes on in a pixel, which main has to begin with: the
+ * frame before was jittered another way, and its pixel is the nearest. A
+ * floor seen along itself is another twentieth away in a quarter of one. */
+float upscaler_slope = 0.0;
+
+/* Whether that was nearer than this was, by more than that and a twentieth (upscaler_motion.h,
+ * included before, and asked for the motion first). What has no depth but the nearest is told of by the
  * mask: there it is as @front says. */
 bool upscaler_nearer(vec2 at, bool front)
 {
@@ -12,7 +17,7 @@ bool upscaler_nearer(vec2 at, bool front)
 	float depth = texelFetch(uDepthBefore, ivec2(inside), 0).x;
 	if (depth <= 0.0)
 		return front;
-	return 1.0 - depth > (1.0 - gl_FragCoord.z) * 1.05 + 0.00002;
+	return 1.0 - depth > ((1.0 - gl_FragCoord.z) * 1.05 + upscaler_slope) * upscaler_was_near + 0.00002;
 }
 
 /* What comes out from behind something has no history: that is of what hid

@@ -3779,7 +3779,8 @@ static int upscaler_pipelines(vkr_renderer *r, int kind)
       d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
       d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
       d.RasterizerState.FrontCounterClockwise = TRUE;
-      d.RasterizerState.DepthClipEnable = TRUE;
+      /* (vk_upscaler.c: a vertex's depth is its own, past the near plane too) */
+      d.RasterizerState.DepthClipEnable = FALSE;
       /* written without being tested: a test that always passes */
       d.DepthStencilState.DepthEnable = i ? TRUE : FALSE;
       d.DepthStencilState.DepthWriteMask = (i & 2) ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;

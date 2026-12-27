@@ -299,7 +299,10 @@ static void upscaler_project(const up_vertex *v, bool screen, const gliden64_ups
    z = (v->z / v->w) * 0.5f + 0.5f;
    xyz[0] = (view->viewport[0] + (nx + 1.0f) * 0.5f * view->viewport[2]) / view->scale;
    xyz[1] = (view->viewport[1] + (1.0f - ny) * 0.5f * view->viewport[3]) / view->scale;
-   xyz[2] = z < 0.0f ? 0.0f : z > 1.0f ? 1.0f : z;
+   /* (past 0 or 1 as it may be: a floor that goes on under the eye is cut far
+    * nearer than the near plane, and held to 0 there all of it would be at
+    * another depth. Its pixels are held to what there is.) */
+   xyz[2] = z;
 }
 
 /* The weights of the second and third vertex over w, and 1 over w, as

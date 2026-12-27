@@ -76,6 +76,7 @@ bool upscaler_in_view(vec2 at)
 
 void main()
 {
+	upscaler_slope = fwidth(gl_FragCoord.z);
 	ivec2 at = ivec2(gl_FragCoord.xy) + registers.image;
 	uint word = writers.data[registers.writer_offset + uint(at.y) * registers.writer_stride + uint(at.x)];
 	uint writer = word & 0xffffffu;
