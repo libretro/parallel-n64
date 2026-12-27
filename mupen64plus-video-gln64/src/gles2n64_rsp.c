@@ -74,6 +74,7 @@ void RSP_ProcessDList(void)
       gln64gSPLoadUcodeEx( uc_start, uc_dstart, uc_dsize );
    F3D_StartOtherMode( uc_dstart );
    rsp_s2dex_reset_status( gSP.status );
+   gSP.objRendermode = 0;
 
    gln64gDPSetAlphaCompare(G_AC_NONE);
    gln64gDPSetDepthSource(G_ZS_PIXEL);

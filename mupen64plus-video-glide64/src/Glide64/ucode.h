@@ -138,6 +138,8 @@ static void uc1_branch_z(uint32_t w0, uint32_t w1);
 static void uc6_select_dl(uint32_t w0, uint32_t w1);
 static void uc6_rdphalf_0(uint32_t w0, uint32_t w1);
 static void uc6_moveword(uint32_t w0, uint32_t w1);
+static void uc6_startobjects(void);
+static void uc2_named(uint32_t data);
 static void uc6_obj_rendermode(uint32_t w0, uint32_t w1);
 static void uc6_bg_1cyc(uint32_t w0, uint32_t w1);
 static void uc6_bg_copy(uint32_t w0, uint32_t w1);

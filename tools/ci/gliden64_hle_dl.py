@@ -248,7 +248,7 @@ def palette_colour(i, k):
 
 
 def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None, cull=False, prim=False, two=False,
-              ia=False, shape=None, tlut=False, vi=None, own=None, every=None):
+              ia=False, shape=None, tlut=False, vi=None, own=None, every=None, control=0x3002):
     """@areas: what to put in RDRAM in place of this file's own, by address.
     @step: (address, value), the value added to the word there before each
     frame's task, or a list of them. @shape: (w, h), a texture of that size, its texels each
@@ -310,7 +310,7 @@ def cartridge(path, toggle, name, inter=False, known=True, areas=None, step=None
     prog += li(t1, 0x10000000 + PAYLOAD) + [sw(t1, 4, t0)]
     prog += li(t1, len(payload) - 1) + [sw(t1, 0xC, t0)]
     prog += [lui(t0, 0xA440)]
-    for k, v in enumerate([0x3002, FB, WIDTH, 2, 0, 0x03E52239, 0x20D, 0xC15, 0x0C150C15,
+    for k, v in enumerate([control, FB, WIDTH, 2, 0, 0x03E52239, 0x20D, 0xC15, 0x0C150C15,
                            0x006C02EC, 0x002501FF, 0x000E0204, 0x200, 0x400]):
         prog += li(t2, v) + [sw(t2, 4 * k, t0)]
     # the task, in DMEM where the RSP finds it

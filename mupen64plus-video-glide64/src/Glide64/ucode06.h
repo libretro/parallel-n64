@@ -718,11 +718,67 @@ static void uc6_init_tile(const DRAWOBJECT *d)
          );
 }
 
+/* The object along one of its axes (rsp_s2dex.h), and the texture's
+ * coordinates there. @c_scl, @c_off: the texture's */
+static void uc6_axis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_object kind, const DRAWOBJECT *d, bool t, float *ul, float *lr)
+{
+   const CACHE_LUT *cache = rdp.cur_cache[0];
+   const float scale      = t ? rdp.scale_y : rdp.scale_x;
+   const float c_scl      = t ? cache->c_scl_y : cache->c_scl_x;
+   const float c_off      = c_scl == 0.0f ? cache->c_off : 0.0f;
+   float start;
+
+   if (t)
+      rsp_s2dex_axis(axis, kind, gSP.objRendermode, d->objY, d->scaleH, d->imageH, d->imageFlags & G_BG_FLAG_FLIPT,
+            gSP.objMatrix.Y, gSP.objMatrix.baseScaleY);
+   else
+      rsp_s2dex_axis(axis, kind, gSP.objRendermode, d->objX, d->scaleW, d->imageW, d->imageFlags & G_BG_FLAG_FLIPS,
+            gSP.objMatrix.X, gSP.objMatrix.baseScaleX);
+   start = point_sampled() ? rdp_texrect_start(axis->first, axis->step, scale)
+      : rdp_texrect_start_filtered(axis->first, axis->step, scale);
+   *ul   = c_off + c_scl * start;
+   *lr   = c_off + c_scl * (start + (axis->to - axis->from) * axis->step);
+}
+
+static void uc6_draw_object(const DRAWOBJECT *d, enum rsp_s2dex_object kind)
+{
+   struct rsp_s2dex_axis ax, ay;
+   VERTEX v[4];
+   float Z, ul_u, lr_u, ul_v, lr_v;
+   int i;
+
+   uc6_init_tile(d);
+   Z = set_sprite_combine_mode();
+   if (!rdp.cur_cache[0])
+      return;
+   uc6_axis(&ax, kind, d, false, &ul_u, &lr_u);
+   uc6_axis(&ay, kind, d, true,  &ul_v, &lr_v);
+
+   memset(v, 0, sizeof(v));
+   for (i = 0; i < 4; i++)
+   {
+      float x = (i & 1) ? ax.to : ax.from;
+      float y = (i & 2) ? ay.to : ay.from;
+
+      if (kind == RSP_S2DEX_SPRITE)
+      {
+         const float ox = x, oy = y;
+         x = ox * gSP.objMatrix.A + oy * gSP.objMatrix.B + rsp_s2dex_place(gSP.objRendermode, gSP.objMatrix.X);
+         y = ox * gSP.objMatrix.C + oy * gSP.objMatrix.D + rsp_s2dex_place(gSP.objRendermode, gSP.objMatrix.Y);
+      }
+      v[i].x    = x * rdp.scale_x + rdp.offset_x;
+      v[i].y    = y * rdp.scale_y + rdp.offset_y;
+      v[i].z    = Z;
+      v[i].q    = 1.0f;
+      v[i].u[0] = (i & 1) ? lr_u : ul_u;
+      v[i].v[0] = (i & 2) ? lr_v : ul_v;
+   }
+
+   uc6_draw_polygons (v);
+}
+
 static void uc6_obj_rectangle(uint32_t w0, uint32_t w1)
 {
-   int i;
-   float Z, ul_x, lr_x, ul_y, lr_y, ul_u, ul_v, lr_u, lr_v;
-   VERTEX v[4];
    DRAWOBJECT d;
 
    uc6_read_object_data(&d);
@@ -737,156 +793,15 @@ static void uc6_obj_rectangle(uint32_t w0, uint32_t w1)
       LRDP("Texture was not loaded! return\n");
       return;
    }
-
-   uc6_init_tile(&d);
-
-   Z = set_sprite_combine_mode();
-
-   ul_x = d.objX;
-   lr_x = d.objX + d.imageW / d.scaleW;
-   ul_y = d.objY;
-   lr_y = d.objY + d.imageH / d.scaleH;
-   lr_u = 255.0f*rdp.cur_cache[0]->scale_x;
-   lr_v = 255.0f*rdp.cur_cache[0]->scale_y;
-   ul_u = 0.5f;
-   ul_v = 0.5f;
-
-   if (d.imageFlags & G_BG_FLAG_FLIPS) /* flipS */
-   {
-      ul_u = lr_u;
-      lr_u = 0.5f;
-   }
-
-   if (d.imageFlags & G_BG_FLAG_FLIPT) //flipT
-   {
-      ul_v = lr_v;
-      lr_v = 0.5f;
-   }
-
-   /* Make the vertices */
-
-   v[0].x = ul_x;
-   v[0].y = ul_y;
-   v[0].z = Z;
-   v[0].q = 1.0f;
-   v[0].u[0] = ul_u;
-   v[0].v[0] = ul_v;
-
-   v[1].x = lr_x;
-   v[1].y = ul_y;
-   v[1].z = Z;
-   v[1].q = 1.0f;
-   v[1].u[0] = lr_u;
-   v[1].v[0] = ul_v;
-
-   v[2].x = ul_x;
-   v[2].y = lr_y;
-   v[2].z = Z;
-   v[2].q = 1.0f;
-   v[2].u[0] = ul_u;
-   v[2].v[0] = lr_v;
-
-   v[3].x = lr_x;
-   v[3].y = lr_y;
-   v[3].z = Z;
-   v[3].q = 1.0f;
-   v[3].u[0] = lr_u;
-   v[3].v[0] = lr_v;
-
-   for (i = 0; i < 4; i++)
-   {
-      v[i].x = (v[i].x * rdp.scale_x) + rdp.offset_x;
-      v[i].y = (v[i].y * rdp.scale_y) + rdp.offset_y;
-   }
-
-   uc6_draw_polygons (v);
+   uc6_draw_object(&d, RSP_S2DEX_RECTANGLE);
 }
 
 void uc6_obj_sprite(uint32_t w0, uint32_t w1)
 {
    DRAWOBJECT d;
-   VERTEX v[4];
-   int i;
-   float Z, ul_x, lr_x, ul_y, lr_y, ul_u, lr_u, ul_v, lr_v;
 
    uc6_read_object_data(&d);
-   uc6_init_tile(&d);
-
-   Z = set_sprite_combine_mode ();
-
-   ul_x = d.objX;
-   lr_x = d.objX + d.imageW/d.scaleW;
-   ul_y = d.objY;
-   lr_y = d.objY + d.imageH/d.scaleH;
-
-#if 0
-   if (rdp.cur_cache[0]->splits > 1)
-   {
-      lr_u = (float)(d.imageW-1);
-      lr_v = (float)(d.imageH-1);
-   }
-   else
-#endif
-   {
-      lr_u = 255.0f*rdp.cur_cache[0]->scale_x;
-      lr_v = 255.0f*rdp.cur_cache[0]->scale_y;
-   }
-
-   if (d.imageFlags&0x01) //flipS
-   {
-      ul_u = lr_u;
-      lr_u = 0.5f;
-   }
-   else
-      ul_u = 0.5f;
-   if (d.imageFlags&0x10) //flipT
-   {
-      ul_v = lr_v;
-      lr_v = 0.5f;
-   }
-   else
-      ul_v = 0.5f;
-
-   /* Make the vertices */
-   // FRDP("scale_x: %f, scale_y: %f\n", rdp.cur_cache[0]->scale_x, rdp.cur_cache[0]->scale_y);
-
-   v[0].x = ul_x;
-   v[0].y = ul_y;
-   v[0].z = Z;
-   v[0].q = 1.0f;
-   v[0].u[0] = ul_u;
-   v[0].v[0] = ul_v;
-
-   v[1].x = lr_x;
-   v[1].y = ul_y;
-   v[1].z = Z;
-   v[1].q = 1.0f;
-   v[1].u[0] = lr_u;
-   v[1].v[0] = ul_v;
-
-   v[2].x = ul_x;
-   v[2].y = lr_y;
-   v[2].z = Z;
-   v[2].q = 1.0f;
-   v[2].u[0] = ul_u;
-   v[2].v[0] = lr_v;
-
-   v[3].x = lr_x;
-   v[3].y = lr_y;
-   v[3].z = Z;
-   v[3].q = 1.0f;
-   v[3].u[0] = lr_u;
-   v[3].v[0] = lr_v;
-  
-   for (i = 0; i < 4; i++)
-   {
-      float x = v[i].x;
-      float y = v[i].y;
-      v[i].x = ((x * gSP.objMatrix.A + y * gSP.objMatrix.B + gSP.objMatrix.X) * rdp.scale_x) + rdp.offset_x;
-      v[i].y = ((x * gSP.objMatrix.C + y * gSP.objMatrix.D + gSP.objMatrix.Y) * rdp.scale_y) + rdp.offset_y;
-   }
-
-   uc6_draw_polygons (v);
+   uc6_draw_object(&d, RSP_S2DEX_SPRITE);
 }
 
 static void uc6_obj_movemem(uint32_t w0, uint32_t w1)
@@ -937,6 +852,7 @@ static void uc6_moveword(uint32_t w0, uint32_t w1)
 
 static void uc6_obj_rendermode(uint32_t w0, uint32_t w1)
 {
+   gSP.objRendermode = w1;
 }
 
 static void DrawYUVImageToFrameBuffer(uint16_t ul_x, uint16_t ul_y, uint16_t lr_x, uint16_t lr_y)
@@ -987,86 +903,20 @@ static void DrawYUVImageToFrameBuffer(uint16_t ul_x, uint16_t ul_y, uint16_t lr_
 
 static void uc6_obj_rectangle_r(uint32_t w0, uint32_t w1)
 {
-   int i;
-   float Z, ul_x, lr_x, ul_y, lr_y, ul_u, ul_v, lr_u, lr_v;
-   VERTEX v[4];
    DRAWOBJECT d;
 
    uc6_read_object_data(&d);
 
    if (d.imageFmt == G_IM_FMT_YUV && (settings.hacks&hack_Ogre64)) //Ogre Battle needs to copy YUV texture to frame buffer
    {
-      ul_x = d.objX / gSP.objMatrix.baseScaleX + gSP.objMatrix.X;
-      lr_x = (d.objX + d.imageW / d.scaleW) / gSP.objMatrix.baseScaleX + gSP.objMatrix.X;
-      ul_y = d.objY / gSP.objMatrix.baseScaleY + gSP.objMatrix.Y;
-      lr_y = (d.objY + d.imageH / d.scaleH) / gSP.objMatrix.baseScaleY + gSP.objMatrix.Y;
+      const float ul_x = d.objX / gSP.objMatrix.baseScaleX + gSP.objMatrix.X;
+      const float lr_x = (d.objX + d.imageW / d.scaleW) / gSP.objMatrix.baseScaleX + gSP.objMatrix.X;
+      const float ul_y = d.objY / gSP.objMatrix.baseScaleY + gSP.objMatrix.Y;
+      const float lr_y = (d.objY + d.imageH / d.scaleH) / gSP.objMatrix.baseScaleY + gSP.objMatrix.Y;
       DrawYUVImageToFrameBuffer((uint16_t)ul_x, (uint16_t)ul_y, (uint16_t)lr_x, (uint16_t)lr_y);
       return;
    }
-
-   uc6_init_tile(&d);
-
-   Z    = set_sprite_combine_mode();
-
-   ul_x = d.objX / gSP.objMatrix.baseScaleX;
-   lr_x = (d.objX + d.imageW / d.scaleW) / gSP.objMatrix.baseScaleX;
-   ul_y = d.objY / gSP.objMatrix.baseScaleY;
-   lr_y = (d.objY + d.imageH / d.scaleH) / gSP.objMatrix.baseScaleY;
-   lr_u = 255.0f * rdp.cur_cache[0]->scale_x;
-   lr_v = 255.0f * rdp.cur_cache[0]->scale_y;
-
-   if (d.imageFlags & G_BG_FLAG_FLIPS) //flipS
-   {
-      ul_u = lr_u;
-      lr_u = 0.5f;
-   }
-   else
-      ul_u = 0.5f;
-   if (d.imageFlags & G_BG_FLAG_FLIPT) //flipT
-   {
-      ul_v = lr_v;
-      lr_v = 0.5f;
-   }
-   else
-      ul_v = 0.5f;
-
-   /* Make the vertices */
-
-   v[0].x = ul_x;
-   v[0].y = ul_y;
-   v[0].z = Z;
-   v[0].q = 1.0f;
-   v[0].u[0] = ul_u;
-   v[0].v[0] = ul_v;
-
-   v[1].x = lr_x;
-   v[1].y = ul_y;
-   v[1].z = Z;
-   v[1].q = 1.0f;
-   v[1].u[0] = lr_u;
-   v[1].v[0] = ul_v;
-
-   v[2].x = ul_x;
-   v[2].y = lr_y;
-   v[2].z = Z;
-   v[2].q = 1.0f;
-   v[2].u[0] = ul_u;
-   v[2].v[0] = lr_v;
-
-   v[3].x = lr_x;
-   v[3].y = lr_y;
-   v[3].z = Z;
-   v[3].q = 1.0f;
-   v[3].u[0] = lr_u;
-   v[3].v[0] = lr_v;
-
-   for (i = 0; i < 4; i++)
-   {
-      v[i].x = ((v[i].x + gSP.objMatrix.X) * rdp.scale_x) + rdp.offset_x;
-      v[i].y = ((v[i].y + gSP.objMatrix.Y) * rdp.scale_y) + rdp.offset_y;
-   }
-
-   uc6_draw_polygons (v);
+   uc6_draw_object(&d, RSP_S2DEX_RECTANGLE_R);
 }
 
 static void uc6_obj_loadtxtr(uint32_t w0, uint32_t w1)
@@ -1108,6 +958,13 @@ static void uc6_ldtx_rect_r(uint32_t w0, uint32_t w1)
    uc6_obj_rectangle_r(__RSP.w0, __RSP.w1);
 }
 
+/* a task, or a microcode loaded by a list */
+static void uc6_startobjects(void)
+{
+   rsp_s2dex_reset_status(gSP.status);
+   gSP.objRendermode = 0;
+}
+
 static void uc6_loaducode(uint32_t w0, uint32_t w1)
 {
    /* copy the microcode data */
@@ -1117,7 +974,7 @@ static void uc6_loaducode(uint32_t w0, uint32_t w1)
 
    microcheck ();
    uc0_loadothermode(RSP_SegmentToPhysical(gDP.half_1));
-   rsp_s2dex_reset_status(gSP.status);
+   uc6_startobjects();
 }
 
 static void uc6_sprite2d(uint32_t w0, uint32_t w1)

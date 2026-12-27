@@ -326,7 +326,7 @@ void DLParser_Bomberman2TextRect(Gfx *gfx)
     
     /* RiceRender_SetCombinerAndBlender(); */
 
-    RiceRender_DrawSpriteR(info, dwTile, info->imageW/32, info->imageH/32);
+    RiceRender_DrawSpriteR(info, dwTile);
 }
 
 void RSP_MoveWord_DKR(Gfx *gfx)

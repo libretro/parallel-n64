@@ -11,7 +11,10 @@ Every renderer must show every texel's own color where it goes, on GL and on
 Vulkan. (GLideN64 puts objects where the microcode's corrections do: of them,
 those of a flag are compared, with the same one drawn without.)
 
-  s2dex_images.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--kind KIND]
+  s2dex_images.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--host ./lrhost] [--kind KIND]
+
+--host: with it, the render modes of objects too, against Angrylion (KIND
+"modes": them alone)
 """
 import argparse, os, struct, sys, tempfile
 
@@ -20,7 +23,7 @@ import gliden64_hle_dl as g  # noqa: E402
 
 BG, SPRITE, MATRIX, IMAGE, PALETTE = 0x203200, 0x203240, 0x203300, 0x203400, 0x203d00
 X, Y, W, H = 40, 40, 32, 32
-KINDS = ("one cycle", "copy", "copy, filtering", "8-bit", "from its middle", "copy, middle", "sprite", "rectangle")
+KINDS = ("one cycle", "copy", "copy, filtering", "8-bit", "from its middle", "copy, middle", "shrink 2", "sprite", "rectangle")
 # the objects S2DEX loads itself: what is loaded, the command that draws it,
 # and what is told of either
 OBJECTS = {
@@ -54,6 +57,7 @@ OBJECTS = {
     "still loaded": ("block", "sprite", "again"),
     "with a moved one": ("block", "with a rectangle", "moved, not"),
     "set status": ("block", "sprite", "set"),
+    "set others": ("block", "sprite", "set, others"),
     "selected": ("block", "sprite", "selected"),
     "selected, last": ("block", "sprite", "selected, last"),
 }
@@ -62,7 +66,7 @@ COMMANDS = {"sprite": 0x04, "rectangle": 0x03, "rectangle R": 0xB2,
 TXTR, TLUT = SPRITE - 24, 0x203280
 LIST, WRONG = 0x203340, 0x2033C0
 # S2DEX2's numbers for S2DEX 1.x's commands
-SECOND = {0x01: 0x09, 0x02: 0x0A, 0x03: 0x01, 0x04: 0x02, 0x05: 0xDC, 0x06: 0xDE, 0xB0: 0x04, 0xB2: 0xDA, 0xB8: 0xDF,
+SECOND = {0xB1: 0x0B, 0x01: 0x09, 0x02: 0x0A, 0x03: 0x01, 0x04: 0x02, 0x05: 0xDC, 0x06: 0xDE, 0xB0: 0x04, 0xB2: 0xDA, 0xB8: 0xDF,
           0xC1: 0x05, 0xC2: 0x06, 0xC3: 0x07, 0xC4: 0x08}
 # the microcodes: their name and the sum Glide64 tells them by
 MICROCODES = ((b"RSP Gfx ucode S2DEX  1.06 Yoshitaka Yasumoto Nintendo.", 0x74AF0A74),
@@ -103,6 +107,7 @@ def display_list(kind, second):
     cmd(0xE7000000)
     cmd(0xED000000, 0x005003C0)
     cmd(0xBA001402, 2 << 20 if "copy" in kind else 0)
+    cmd(0xBA000903, 0xC00)                                                   # (texels as they are, not converted)
     cmd(0xBA000C02, 0x2000 if "filtering" in kind else 0)                    # point sampled, or a filter copies ignore
     cmd(0xB900031D, 0 if "copy" in kind else 0x0F0A4000)
     cmd(0xFCFFFFFF, 0xFFFCF279)                                              # TEXEL0
@@ -115,6 +120,9 @@ def display_list(kind, second):
             cmd(0xBA000E02, 2 << 14)
             cmd(0xC1000017, TLUT)
         how = OBJECTS[kind][-1]
+        if how == "set, others":                                             # (S2DEX2: not F3DEX2's fog)
+            for word in (4, 8, 12):
+                cmd(0xBC000008 | word << 8, 0)
         if how == "set":                                                     # (what has the flag is another texture)
             cmd(0xC1000017, TXTR + 0x80)
             cmd(0xBC000008 | 0 << 8, 0)
@@ -146,6 +154,8 @@ def display_list(kind, second):
         cmd(0x05170000, MATRIX)
         cmd(0x04000000 if kind == "sprite" else 0x03000000, SPRITE)
     elif kind not in OBJECTS:
+        if kind == "shrink 2":                                               # (a mode of objects alone)
+            cmd(0xB1000000, 0x20)
         cmd(0x02000000 if "copy" in kind else 0x01000000, BG)
     cmd(0xE9000000)
     cmd(0xB8000000)
@@ -232,6 +242,107 @@ def wanted(kind, x, y):
     return indexed(index(x, y)) if what == "tlut" else color(x, y)
 
 
+# gSPObjRenderMode's modes, each on every object: what of the image is drawn,
+# from which texel on, and where. Against Angrylion's own S2DEX 1.x.
+RENDER_MODES = {0: "none", 0x10: "shrink 1", 0x20: "shrink 2", 0x40: "widen",
+                8: "filter", 0x18: "filter, shrink 1", 0x28: "filter, shrink 2", 0x48: "filter, widen"}
+SHAPES = [(draw, quarter, 1024, 1024, 0) for draw in ("rectangle", "sprite") for quarter in range(4)]
+SHAPES += [("rectangle", 0, 512, 1024, 0), ("sprite", 0, 512, 1024, 0), ("rectangle R", 0, 1024, 1024, 0),
+           ("rectangle R", 0, 512, 2048, 0), ("rectangle R", 0, 1024, 1024, 0x11), ("sprite", 0, 1024, 1024, 0x11)]
+SMALL = 8
+
+
+def modes_cartridge(path, shape, mode):
+    """8 x 8 texels, red by their column, green by their row, all of the blue, at 40, 40"""
+    draw, quarter, scale, base, flags = shape
+    c, cmd = commands(False)
+    cmd(0xFF10013F, g.FB + 0x80000)
+    cmd(0xE7000000)
+    cmd(0xBA001402, 3 << 20)
+    cmd(0xFF10013F, g.FB)
+    cmd(0xF7000000, 0x00010001)
+    cmd(0xF64FC3BC)
+    cmd(0xE7000000)
+    cmd(0xED000000, 0x005003C0)
+    cmd(0xBA001402, 0)
+    cmd(0xBA000903, 0xC00)
+    cmd(0xBA000C02, 0x2000 if mode & 8 else 0)
+    cmd(0xBA000402, 0xF0)                                                    # (no dither)
+    cmd(0xB900031D, 0x0F0A4000)
+    cmd(0xFCFFFFFF, 0xFFFCF279)
+    cmd(0xB1000000, mode)
+    cmd(0x05170000, MATRIX)
+    cmd(0xC1000017, TXTR)
+    cmd(COMMANDS[draw] << 24, SPRITE)
+    cmd(0xE9000000)
+    cmd(0xB8000000)
+    at = (160 + quarter) * base // 1024
+    txtr = struct.pack(">IIHHHHII", 0x1033, IMAGE, 0, 2 * SMALL - 1, 1024, 0, IMAGE, 0xFFFFFFFF)
+    sprite = struct.pack(">hHHHhHHHHHBBBB", at, scale, SMALL << 5, 0, at, scale, SMALL << 5, 0, 2, 0, 0, 2, 0, flags)
+    g.cartridge(path, False, "S2DEX MODES", areas={
+        g.DL: struct.pack(">%dI" % len(c), *c), TXTR: txtr + sprite,
+        MATRIX: struct.pack(">iiiihhHH", 0x10000, 0, 0, 0x10000, 0, 0, base, base),
+        IMAGE: b"".join(struct.pack(">H", x * 4 << 11 | y * 4 << 6 | 31 << 1 | 1) for y in range(SMALL) for x in range(SMALL)),
+        g.UCODE: struct.pack(">I", MICROCODES[0][1]).ljust(0x1000, b"\0"),
+        g.UDATA: (b"\0" * 0x40 + MICROCODES[0][0] + b"\0").ljust(0x800, b"\0")}, control=0x3302)
+
+
+def modes_picture(frame, api):
+    """the 32 x 32 of the N64's pixels from 32, 32 on"""
+    out = []
+    for y in range(32):
+        for x in range(32):
+            # (Angrylion's has the N64's own lines, the first one down)
+            px = [g.pixel(frame, 2 * (32 + x), 33 + y)] if api == "software" else \
+                 [g.pixel(frame, 2 * (32 + x) + (k & 1), 2 * (32 + y) + (k >> 1)) for k in range(4)]
+            c = [sum(p[k] for p in px) / len(px) for k in range(3)]
+            out.append(c if api == "vulkan" else c[::-1])
+    return out
+
+
+def modes_wrong(got, want, shape, mode):
+    """how many pixels are drawn that are not to be, or not, or of another
+    texel by half of one: what covers half of a pixel is either"""
+    bad = shown = 0
+    # Angrylion's sprites, not filtered, are a texel behind where one starts
+    # on a pixel exactly
+    looks = shape[0] != "sprite" or mode & 8
+    for a, b in zip(got, want):
+        shown += a[2] > 192
+        if 32 <= a[2] <= 224:
+            continue
+        if (a[2] > 128) != (b[2] > 128):
+            bad += not shape[1]                                              # (a place between two: by the rule for edges)
+        elif a[2] > 128 and looks:
+            bad += abs(a[0] - b[0]) > 14 or abs(a[1] - b[1]) > 14
+    return bad if shown else "none"
+
+
+def render_modes(a, tmp):
+    failed = 0
+    for shape in SHAPES:
+        wrong_in = {}
+        for mode in RENDER_MODES:
+            rom = os.path.join(tmp, "modes.z64")
+            modes_cartridge(rom, shape, mode)
+            want = modes_picture(g.run(os.path.abspath(a.host), os.path.abspath(a.core), rom, tmp, "opengl", "angrylion",
+                                       "opengl"), "software")
+            for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
+                for gfx in ("gln64", "glide64", "rice") if host else ():
+                    frame = g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
+                                  options=tuple("parallel-n64-%s-API=%s" % (q, api) for q in ("gln64", "glide64", "rice")))
+                    bad = modes_wrong(modes_picture(frame, api), want, shape, mode)
+                    wrong_in.setdefault((gfx, api), [])
+                    if bad:
+                        wrong_in[gfx, api].append("%s (%s)" % (RENDER_MODES[mode], bad))
+        for (gfx, api), bad in wrong_in.items():
+            print("modes  %-26s %-8s %-7s %s" % ("%s +%d/4 x%d /%d %02x" % (shape[0], shape[1], 1024 // shape[2],
+                                                                          shape[3] // 1024, shape[4]),
+                                                 gfx, api, "wrong: " + ", ".join(bad) if bad else "ok"))
+            failed += bool(bad)
+    return failed
+
+
 def cartridge(path, kind, second=False):
     ci8 = kind == "8-bit"
     at = 16 if "middle" in kind else 0
@@ -281,6 +392,7 @@ def main():
     ap.add_argument("--core", required=True)
     ap.add_argument("--gl", required=True)
     ap.add_argument("--vk")
+    ap.add_argument("--host")
     ap.add_argument("--kind")
     a = ap.parse_args()
     failed = 0
@@ -294,13 +406,13 @@ def main():
             for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
                 for gfx in ("gliden64", "gln64", "glide64", "rice") if host else ():
                     # (GLideN64 puts sprites where the microcode's corrections do)
-                    flagged = kind in OBJECTS and OBJECTS[kind][-1] in ("again", "set", "selected", "selected, last")
-                    if gfx == "gliden64" and kind not in KINDS[:6] and kind != "block" and not flagged:
+                    flagged = kind in OBJECTS and OBJECTS[kind][-1] in ("again", "set", "set, others", "selected", "selected, last")
+                    if gfx == "gliden64" and kind not in KINDS[:7] and kind != "block" and not flagged:
                         continue
                     try:
                         frame = g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
                                       options=tuple("parallel-n64-%s-API=%s" % (q, api) for q in ("gln64", "glide64", "rice")))
-                        if gfx != "gliden64" or kind in KINDS[:6]:
+                        if gfx != "gliden64" or kind in KINDS[:7]:
                             bad = wrong(frame, kind, api != "vulkan")
                         else:
                             if kind == "block":
@@ -312,6 +424,8 @@ def main():
                         bad = str(e)[:80]
                     print("%-6s %-18s %-8s %-7s %s" % ("S2DEX2" if second else "S2DEX", kind, gfx, api, "%s of %d pixels wrong" % (bad, 4 * W * H) if bad else "ok"))
                     failed += bool(bad)
+        if a.host and a.kind in (None, "modes"):
+            failed += render_modes(a, tmp)
     print("%d failed" % failed)
     return 1 if failed else 0
 

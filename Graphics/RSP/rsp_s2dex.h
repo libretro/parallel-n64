@@ -5,9 +5,9 @@
 #include <string.h>
 #include <retro_inline.h>
 
-/* What S2DEX keeps between its commands, for the plugins that draw its lists:
- * four words by which it knows what is done already. C89.
+/* What S2DEX does, for the plugins that draw its lists. C89.
  *
+ * It keeps four words by which it knows what is done already.
  * An object's texture (uObjTxtr) and G_SELECT_DL each name one of the words,
  * as its place in bytes (0, 4, 8 or 12), a flag and a mask. Where the word's
  * bits under the mask are the flag, the texture is in TMEM and not loaded,
@@ -55,6 +55,111 @@ static INLINE uint32_t rsp_s2dex_select(uint32_t *status, uint32_t w0, uint32_t 
    if (rsp_s2dex_done(status, (w0 >> 16) & 0xff, w1, next1))
       return 0;
    return next0 << 16 | (w0 & 0xffff);
+}
+
+/* G_OBJ_RENDERMODE's bits that the microcode goes by (gSPObjRenderMode) */
+#define RSP_S2DEX_BILERP      0x08
+#define RSP_S2DEX_SHRINK_1    0x10
+#define RSP_S2DEX_SHRINK_2    0x20
+#define RSP_S2DEX_WIDEN       0x40
+
+enum rsp_s2dex_object
+{
+   RSP_S2DEX_RECTANGLE,    /* gSPObjRectangle */
+   RSP_S2DEX_RECTANGLE_R,  /* gSPObjRectangleR: by the matrix's place and base scale */
+   RSP_S2DEX_SPRITE        /* gSPObjSprite: before its matrix */
+};
+
+/* An object along one of its axes. The RDP's texel at the pixel @from is
+ * @first, as a texture rectangle's S or T, and a pixel on it is @step more:
+ * what of the GPU's to read there is rdp_texrect_start's to say. */
+struct rsp_s2dex_axis
+{
+   float from, to;   /* pixels of the N64's */
+   float first, step;
+};
+
+/* A place that is not filtered goes to the nearest pixel, half of one down */
+static INLINE float rsp_s2dex_place(uint32_t mode, float place)
+{
+   float whole;
+
+   if (mode & RSP_S2DEX_BILERP)
+      return place;
+   place += 0.25f;
+   whole  = (float)(int)place;
+   return whole > place ? whole - 1.0f : whole;
+}
+
+/* @place, @scale and @image: the object's own (objX, scaleW, imageW), @trans
+ * and @base the matrix's (X, BaseScaleX), in pixels and texels.
+ *
+ * The modes leave out half a texel of every side of the image, or a whole one
+ * (or both), and it is that much smaller, from the same place on; or it is
+ * 3/8 of a texel larger. */
+static INLINE void rsp_s2dex_axis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_object kind, uint32_t mode,
+      float place, float scale, float image, int flip, float trans, float base)
+{
+   const int bilerp  = (mode & RSP_S2DEX_BILERP) != 0;
+   const float start = ((mode & RSP_S2DEX_SHRINK_1) ? 0.5f : 0.0f) + ((mode & RSP_S2DEX_SHRINK_2) ? 1.0f : 0.0f);
+   float size        = image - 2.0f * start + ((mode & RSP_S2DEX_WIDEN) ? 0.375f : 0.0f);
+
+   if (size < 0.0f)
+      size = 0.0f;
+   if (base <= 0.0f)
+      base = 1.0f / 1024.0f;
+   if (kind == RSP_S2DEX_RECTANGLE_R)
+   {
+      place  = place / base + rsp_s2dex_place(mode, trans);
+      scale *= base;
+   }
+   else if (kind == RSP_S2DEX_RECTANGLE)
+      place = rsp_s2dex_place(mode, place);
+   if (scale < 1.0f / 1024.0f)
+      scale = 1.0f / 1024.0f;
+
+   axis->from  = place;
+   axis->to    = place + size / scale;
+   axis->step  = flip ? -scale : scale;
+   /* the last one: short of the texel after it */
+   axis->first = flip ? start + size - 1.0f / 32.0f : start;
+   /* a filtered rectangle goes half a pixel and half a texel back, which is
+    * the same texel at the same pixel; a sprite, or a rectangle without half
+    * a texel, half a texel alone: such a rectangle has its half pixel left */
+   if (!bilerp)
+      return;
+   axis->first -= 0.5f;
+   if (kind == RSP_S2DEX_SPRITE)
+      return;
+   axis->first += 0.5f * axis->step;
+   if (mode & RSP_S2DEX_SHRINK_1)
+   {
+      axis->from += 0.5f;
+      axis->to   += 0.5f;
+   }
+}
+
+/* Is the microcode one of S2DEX's, by the name in its data at @data of the
+ * @size bytes of @rdram? S2DEX2's lists look like F3DEX2's but for that. */
+static INLINE int rsp_s2dex_named(const void *rdram, uint32_t size, uint32_t data)
+{
+   static const char before[] = "RSP Gfx ucode ", name[] = "S2DEX";
+   const uint8_t *bytes = (const uint8_t*)rdram;
+   uint32_t at, k;
+
+   data &= 0x1fffffff;
+   if (size < 0x800 || data > size - 0x800)
+      return 0;
+   for (at = data; at < data + 0x800 - sizeof(before) - sizeof(name); at++)
+   {
+      for (k = 0; k < sizeof(before) - 1 && bytes[(at + k) ^ 3] == (uint8_t)before[k]; k++) ;
+      if (k < sizeof(before) - 1)
+         continue;
+      at += k;
+      for (k = 0; k < sizeof(name) - 1 && bytes[(at + k) ^ 3] == (uint8_t)name[k]; k++) ;
+      return k == sizeof(name) - 1;
+   }
+   return 0;
 }
 
 #endif

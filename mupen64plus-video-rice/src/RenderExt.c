@@ -37,6 +37,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "TextureManager.h"
 #include "Video.h"
 
+#include "../../Graphics/RDP/rdp_texrect.h"
+#include "../../Graphics/RSP/gSP_state.h"
+#include "../../Graphics/RSP/rsp_s2dex.h"
+
 /* the sprites and backgrounds: each its texture loaded, then drawn */
 
 /* a draw into the N64's render texture */
@@ -246,53 +250,56 @@ void RiceRender_DrawSprite2D(Sprite2DInfo *info)
 }
 
 /* with rotation */
-void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile, uint32_t width, uint32_t height)
+/* An object along one of its axes (rsp_s2dex.h), and @tile's coordinates there */
+static void RiceRender_ObjectAxis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_object kind, const uObjSprite *sprite,
+      uint32_t tile, bool t, float *ul, float *lr)
 {
-    float scaleX, scaleY, depth, x0, y0, x1, y1;
-    RenderTexture *tex = &g_textures[tile];
+    const float size  = t ? g_textures[tile].m_fTexHeight : g_textures[tile].m_fTexWidth;
+    const float scale = t ? windowSetting.fMultY : windowSetting.fMultX;
+    float start;
+
+    if (t)
+        rsp_s2dex_axis(axis, kind, gSP.objRendermode, sprite->objY/4.0f, sprite->scaleH/1024.0f, sprite->imageH/32.0f,
+              sprite->imageFlags & 0x10, gObjMtxReal.Y, gObjMtxReal.BaseScaleY);
+    else
+        rsp_s2dex_axis(axis, kind, gSP.objRendermode, sprite->objX/4.0f, sprite->scaleW/1024.0f, sprite->imageW/32.0f,
+              sprite->imageFlags & 0x01, gObjMtxReal.X, gObjMtxReal.BaseScaleX);
+    start = rice_render.filter == FILTER_POINT || gRDP.otherMode.cycle_type == G_CYC_COPY
+          ? rdp_texrect_start(axis->first, axis->step, scale) : rdp_texrect_start_filtered(axis->first, axis->step, scale);
+    *ul = start / size;
+    *lr = (start + (axis->to - axis->from) * axis->step) / size;
+}
+
+void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile)
+{
+    struct rsp_s2dex_axis ax, ay;
+    float depth, u[2], v[2];
+    const float X = rsp_s2dex_place(gSP.objRendermode, gObjMtxReal.X);
+    const float Y = rsp_s2dex_place(gSP.objRendermode, gObjMtxReal.Y);
     int i;
 
     RiceRender_SpriteDrawn();
     RiceRender_SetCombinerAndBlender();
 
-    scaleX = sprite->scaleW/1024.0f;
-    scaleY = sprite->scaleH/1024.0f;
-
-    if( width == 0 || height == 0 )
-    {
-        width = tex->m_dwTileWidth;
-        height = tex->m_dwTileHeight;
-    }
-
     depth = 0.0;
     if (gRDP.otherMode.depth_source==1)
         depth = gRDP.fPrimitiveDepth;
 
-    x0 = sprite->objX/4.0f;
-    y0 = sprite->objY/4.0f;
-    x1 = sprite->imageW / 32.0f / scaleX + x0;
-    y1 = sprite->imageH / 32.0f / scaleY + y0;
+    RiceRender_ObjectAxis(&ax, RSP_S2DEX_SPRITE, sprite, tile, false, &u[0], &u[1]);
+    RiceRender_ObjectAxis(&ay, RSP_S2DEX_SPRITE, sprite, tile, true,  &v[0], &v[1]);
 
-    if( sprite->imageFlags&1    ) { float temp = x0; x0 = x1; x1 = temp; } /* flip X */
-    if( sprite->imageFlags&0x10 ) { float temp = y0; y0 = y1; y1 = temp; } /* flip Y */
+    /* round it */
+    for (i = 0; i < 4; i++)
+    {
+        const int right = i == 1 || i == 2, low = i >= 2;
+        const float x = right ? ax.to : ax.from;
+        const float y = low   ? ay.to : ay.from;
 
-    g_texRectTVtx[0].x = (gObjMtxReal.A*x0 + gObjMtxReal.B*y0 + gObjMtxReal.X)*windowSetting.fMultX;
-    g_texRectTVtx[0].y = (gObjMtxReal.C*x0 + gObjMtxReal.D*y0 + gObjMtxReal.Y)*windowSetting.fMultY;
-    g_texRectTVtx[1].x = (gObjMtxReal.A*x1 + gObjMtxReal.B*y0 + gObjMtxReal.X)*windowSetting.fMultX;
-    g_texRectTVtx[1].y = (gObjMtxReal.C*x1 + gObjMtxReal.D*y0 + gObjMtxReal.Y)*windowSetting.fMultY;
-    g_texRectTVtx[2].x = (gObjMtxReal.A*x1 + gObjMtxReal.B*y1 + gObjMtxReal.X)*windowSetting.fMultX;
-    g_texRectTVtx[2].y = (gObjMtxReal.C*x1 + gObjMtxReal.D*y1 + gObjMtxReal.Y)*windowSetting.fMultY;
-    g_texRectTVtx[3].x = (gObjMtxReal.A*x0 + gObjMtxReal.B*y1 + gObjMtxReal.X)*windowSetting.fMultX;
-    g_texRectTVtx[3].y = (gObjMtxReal.C*x0 + gObjMtxReal.D*y1 + gObjMtxReal.Y)*windowSetting.fMultY;
-
-    g_texRectTVtx[0].tcord[0].u = 0;
-    g_texRectTVtx[0].tcord[0].v = 0;
-    g_texRectTVtx[1].tcord[0].u = width/tex->m_fTexWidth;
-    g_texRectTVtx[1].tcord[0].v = 0;
-    g_texRectTVtx[2].tcord[0].u = width/tex->m_fTexWidth;
-    g_texRectTVtx[2].tcord[0].v = height/tex->m_fTexHeight;
-    g_texRectTVtx[3].tcord[0].u = 0;
-    g_texRectTVtx[3].tcord[0].v = height/tex->m_fTexHeight;
+        g_texRectTVtx[i].x = (gObjMtxReal.A*x + gObjMtxReal.B*y + X)*windowSetting.fMultX;
+        g_texRectTVtx[i].y = (gObjMtxReal.C*x + gObjMtxReal.D*y + Y)*windowSetting.fMultY;
+        g_texRectTVtx[i].tcord[0].u = u[right];
+        g_texRectTVtx[i].tcord[0].v = v[low];
+    }
 
     for (i = 0; i < 4; i++)
     {
@@ -568,58 +575,20 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
 /* without rotation */
 void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR)
 {
-    float objX, objY, width, high, scaleW, scaleH;
-    float x0, y0, x1, y1, depth;
+    const enum rsp_s2dex_object kind = rectR ? RSP_S2DEX_RECTANGLE_R : RSP_S2DEX_RECTANGLE;
+    struct rsp_s2dex_axis ax, ay;
+    float u0, u1, v0, v1, depth;
     GLint iClampS, iClampT;
 
     RiceRender_SpriteDrawn();
     RiceRender_SetCombinerAndBlender();
 
-    objX = sprite->objX/4.0f;
-    objY = sprite->objY/4.0f;
-    width = sprite->imageW / 32.0f;
-    high = sprite->imageH / 32.0f;
-    scaleW = sprite->scaleW/1024.0f;
-    scaleH = sprite->scaleH/1024.0f;
-
-    if( g_curRomInfo.bIncTexRectEdge )
+    RiceRender_ObjectAxis(&ax, kind, sprite, 0, false, &u0, &u1);
+    RiceRender_ObjectAxis(&ay, kind, sprite, 0, true,  &v0, &v1);
+    if( g_curRomInfo.bIncTexRectEdge ) /* a texel more */
     {
-        width++;
-        high++;
-    }
-
-    if( rectR )
-    {
-        /* Upper-left coordinate
-         * ( X + objX / BaseScaleX, Y+objY/BaseScaleY )
-         * Lower-right coordinate
-         * ( X + (objX + imageW / scaleW) / BaseScaleX - 1, Y + (objY + imageH / scaleH) / BaseScaleY - 1 ) */
-        x0 = gObjMtxReal.X + objX/gObjMtxReal.BaseScaleX;
-        y0 = gObjMtxReal.Y + objY/gObjMtxReal.BaseScaleY;
-        x1 = gObjMtxReal.X + (objX + width / scaleW) / gObjMtxReal.BaseScaleX;
-        y1 = gObjMtxReal.Y + (objY + high / scaleH) / gObjMtxReal.BaseScaleY;
-    }
-    else
-    {
-        /* (objX, objY) - ( objX+imageW/scaleW-1, objY+imageH/scaleH-1) */
-        x0 = objX;
-        y0 = objY;
-        x1 = objX + width / scaleW;
-        y1 = objY + high / scaleH;
-    }
-
-    if( (sprite->imageFlags&1) ) /* flipX */
-    {
-        float temp = x0;
-        x0 = x1;
-        x1 = temp;
-    }
-
-    if( (sprite->imageFlags&0x10) ) /* flipY */
-    {
-        float temp = y0;
-        y0 = y1;
-        y1 = temp;
+        ax.to += 1.0f / (ax.step < 0.0f ? -ax.step : ax.step);
+        ay.to += 1.0f / (ay.step < 0.0f ? -ay.step : ay.step);
     }
 
     /* save the current clamp type */
@@ -630,9 +599,7 @@ void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR)
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     /* draw the 2D sprite as 2 triangles */
     depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
-    RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, 0, 0,
-        sprite->imageW / 32.0f / g_textures[0].m_fTexWidth, sprite->imageH / 32.0f / g_textures[0].m_fTexHeight,
-        0xffffffff, 0, depth, 1);
+    RiceRender_DrawSimple2DTexture(ax.from, ay.from, ax.to, ay.to, u0, v0, u1, v1, 0xffffffff, 0, depth, 1);
     /* return clamp type to original setting */
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, iClampS);
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, iClampT);

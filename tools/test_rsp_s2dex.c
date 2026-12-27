@@ -4,7 +4,10 @@
  *  - a texture or a list is done once, by the flag under its mask;
  *  - a place a list makes up stays within the four words;
  *  - G_SELECT_DL's address is of both commands, and a texture rectangle is
- *    not taken for one.
+ *    not taken for one;
+ *  - an object's place, size and first texel, by the render modes (compared
+ *    with Angrylion's pixels in tools/ci/s2dex_images.py);
+ *  - S2DEX is told by its name alone, within RDRAM.
  *
  * C89. */
 #include <stdio.h>
@@ -15,6 +18,61 @@
 static int failed;
 
 #define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); failed++; } } while (0)
+
+/* 8 texels at @place, one to a pixel */
+static int axis_is(enum rsp_s2dex_object kind, uint32_t mode, float place, int flip, float trans, float base,
+      float from, float to, float first, float step)
+{
+   struct rsp_s2dex_axis a;
+   rsp_s2dex_axis(&a, kind, mode, place, 1.0f, 8.0f, flip, trans, base);
+   if (a.from == from && a.to == to && a.first == first && a.step == step)
+      return 1;
+   printf("  %g to %g, from %g by %g\n", a.from, a.to, a.first, a.step);
+   return 0;
+}
+
+static void objects(void)
+{
+   const enum rsp_s2dex_object rect = RSP_S2DEX_RECTANGLE, sprite = RSP_S2DEX_SPRITE;
+   const float last = 1.0f / 32.0f;
+
+   CHECK(axis_is(rect, 0, 40.0f, 0, 9.0f, 3.0f, 40.0f, 48.0f, 0.0f, 1.0f));
+   CHECK(axis_is(rect, 0, 40.5f, 0, 0.0f, 1.0f, 40.0f, 48.0f, 0.0f, 1.0f));
+   CHECK(axis_is(rect, 0, 40.75f, 0, 0.0f, 1.0f, 41.0f, 49.0f, 0.0f, 1.0f));
+   CHECK(axis_is(rect, 0, -0.5f, 0, 0.0f, 1.0f, -1.0f, 7.0f, 0.0f, 1.0f));
+   CHECK(axis_is(rect, 0, 40.0f, 1, 0.0f, 1.0f, 40.0f, 48.0f, 8.0f - last, -1.0f));
+   CHECK(axis_is(rect, 0x10, 40.0f, 0, 0.0f, 1.0f, 40.0f, 47.0f, 0.5f, 1.0f));
+   CHECK(axis_is(rect, 0x20, 40.0f, 0, 0.0f, 1.0f, 40.0f, 46.0f, 1.0f, 1.0f));
+   CHECK(axis_is(rect, 0x30, 40.0f, 0, 0.0f, 1.0f, 40.0f, 45.0f, 1.5f, 1.0f));
+   CHECK(axis_is(rect, 0x40, 40.0f, 0, 0.0f, 1.0f, 40.0f, 48.375f, 0.0f, 1.0f));
+   CHECK(axis_is(rect, 0x08, 40.5f, 0, 0.0f, 1.0f, 40.5f, 48.5f, 0.0f, 1.0f));
+   CHECK(axis_is(rect, 0x18, 40.0f, 0, 0.0f, 1.0f, 40.5f, 47.5f, 0.5f, 1.0f));
+   CHECK(axis_is(RSP_S2DEX_RECTANGLE_R, 0, 20.0f, 0, 3.75f, 2.0f, 14.0f, 18.0f, 0.0f, 2.0f));
+   CHECK(axis_is(sprite, 0, 40.5f, 0, 9.0f, 3.0f, 40.5f, 48.5f, 0.0f, 1.0f));
+   CHECK(axis_is(sprite, 0x08, 40.0f, 0, 0.0f, 1.0f, 40.0f, 48.0f, -0.5f, 1.0f));
+   CHECK(rsp_s2dex_place(0, 3.75f) == 4.0f && rsp_s2dex_place(0, -3.5f) == -4.0f && rsp_s2dex_place(8, 3.75f) == 3.75f);
+}
+
+static void name(uint8_t *ram, uint32_t at, const char *text)
+{
+   for (; *text; text++, at++)
+      ram[at ^ 3] = (uint8_t)*text;
+}
+
+static void names(void)
+{
+   static uint32_t words[0x400];
+   uint8_t *ram = (uint8_t*)words;
+
+   CHECK(!rsp_s2dex_named(words, sizeof(words), 0x80000000u));
+   name(ram, 0x100, "RSP Gfx ucode S2DEX       fifo 2.05");
+   CHECK(rsp_s2dex_named(words, sizeof(words), 0x80000000u) && rsp_s2dex_named(words, sizeof(words), 0x100));
+   CHECK(!rsp_s2dex_named(words, sizeof(words), 0x104) && !rsp_s2dex_named(words, sizeof(words), 0x804));
+   /* the first of them is the microcode's own */
+   name(ram, 0x20, "RSP Gfx ucode F3DEX       fifo 2.05");
+   CHECK(!rsp_s2dex_named(words, sizeof(words), 0));
+   CHECK(!rsp_s2dex_named(words, 0x100, 0));
+}
 
 int main(void)
 {
@@ -60,6 +118,8 @@ int main(void)
    CHECK(rsp_s2dex_select(status, 0xe4083340u, 5, 0xb0010620u, 0xffff) == 0);
    CHECK(rsp_s2dex_select(status, 0xe4083340u, 6, 0xb0010620u, 0xffff) == 0x06203340u);
 
+   objects();
+   names();
    printf(failed ? "rsp s2dex: FAILED\n" : "rsp s2dex: ok\n");
    return failed != 0;
 }

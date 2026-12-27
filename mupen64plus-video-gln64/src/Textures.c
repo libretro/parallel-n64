@@ -1187,7 +1187,7 @@ void TextureCache_SetParam( CachedTexture *texture, int which, GLenum pname, GLi
 /* (the RDP filters nothing it copies) */
 bool TextureCache_PointSampled(void)
 {
-   return gDP.otherMode.cycleType == G_CYC_COPY || (gDP.otherMode.textureFilter | (gSP.objRendermode&G_OBJRM_BILERP)) == 0;
+   return gDP.otherMode.cycleType == G_CYC_COPY || gDP.otherMode.textureFilter == 0;
 }
 
 /* Does the shader filter @_pTexture, from the RDP's three texels? Not a

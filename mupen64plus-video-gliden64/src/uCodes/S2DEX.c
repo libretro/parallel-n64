@@ -544,22 +544,6 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 				_o->lrs += 0.5f;
 				_o->lrt += 0.5f;
 			}
-			/* SHRINKSIZE_1 adds a 0.5f perimeter around the image */
-			/* upper left texture coords += 0.5f; lower left texture coords -= 0.5f */
-			if ((gSP.objRendermode&G_OBJRM_SHRINKSIZE_1) != 0) {
-				_o->uls += 0.5f;
-				_o->ult += 0.5f;
-				_o->lrs -= 0.5f;
-				_o->lrt -= 0.5f;
-				/* SHRINKSIZE_2 adds a 1.0f perimeter */
-				/* upper left texture coords += 1.0f; lower left texture coords -= 1.0f */
-			}
-			else if ((gSP.objRendermode&G_OBJRM_SHRINKSIZE_2) != 0) {
-				_o->uls += 1.0f;
-				_o->ult += 1.0f;
-				_o->lrs -= 1.0f;
-				_o->lrt -= 1.0f;
-			}
 		}
 
 		/* Calculate _o->lrx and _o->lry width new ST values */

@@ -53,7 +53,7 @@ void RSP_S2DEX_BG_COPY(Gfx *gfx)
 
 void RSP_S2DEX_OBJ_RENDERMODE(Gfx *gfx)
 {
-    (void)gfx;
+    gSP.objRendermode = gfx->words.w1;
 }
 
 /* Yoshi's Story uses this - 0xb1 */
@@ -166,7 +166,7 @@ static void s2dex_draw(const uObjSprite *sprite, void (*draw)(const uObjSprite *
 
 static void s2dex_sprite(const uObjSprite *sprite)
 {
-    RiceRender_DrawSpriteR(sprite, 0, sprite->imageW / 32, sprite->imageH / 32);
+    RiceRender_DrawSpriteR(sprite, 0);
 }
 
 static void s2dex_rectangle(const uObjSprite *sprite)

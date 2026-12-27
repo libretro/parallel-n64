@@ -491,7 +491,8 @@ void glide64ProcessDList(void)
   __RSP.PC[__RSP.PCi] = dlist_start;
   __RSP.count         = -1;
   uc0_startothermode(*(uint32_t*)(gfx_info.DMEM+0xFD8));
-  rsp_s2dex_reset_status(gSP.status);
+  uc6_startobjects();
+  uc2_named(*(uint32_t*)(gfx_info.DMEM+0xFD8));
   __RSP.halt          = 0;
 
   if (settings.ucode == ucode_Turbo3d)

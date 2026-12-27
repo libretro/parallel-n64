@@ -848,6 +848,7 @@ void DLParser_Process(OSTask * pTask)
     }
 
     rsp_s2dex_reset_status(gSP.status);
+    gSP.objRendermode = 0;
     rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data);
     rsp_othermode_start_f3dex2(&g_ownOtherMode2, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data,
           gDP.otherMode.h, gDP.otherMode.l);

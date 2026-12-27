@@ -1427,65 +1427,42 @@ struct ObjCoordinates
 	float z, w;
 };
 
-struct ObjData
-{
-	float scaleW;
-	float scaleH;
-	uint32_t imageW;
-	uint32_t imageH;
-	float X0;
-	float X1;
-	float Y0;
-	float Y1;
-	bool flipS, flipT;
-};
-
-void ObjData_new(struct ObjData *obj, const struct uObjSprite *_pObjSprite)
-{
-   obj->scaleW = _FIXED2FLOAT(_pObjSprite->scaleW, 10);
-   obj->scaleH = _FIXED2FLOAT(_pObjSprite->scaleH, 10);
-   obj->imageW = _pObjSprite->imageW >> 5;
-   obj->imageH = _pObjSprite->imageH >> 5;
-   obj->X0     = _FIXED2FLOAT(_pObjSprite->objX, 2);
-   obj->X1     = obj->X0 + obj->imageW / obj->scaleW;
-   obj->Y0     = _FIXED2FLOAT(_pObjSprite->objY, 2);
-   obj->Y1     = obj->Y0 + obj->imageH / obj->scaleH;
-   obj->flipS  = (_pObjSprite->imageFlags & 0x01) != 0;
-   obj->flipT  = (_pObjSprite->imageFlags & 0x10) != 0;
-}
-
 /* An image's texture coordinates along one of them, from @_first on: @_size
  * texels, @_step to a pixel, @_scale of the GPU's pixels to one. They start where
  * a texture rectangle's do, less the half texel a sprite's have added */
-static void image_coords(float _first, float _step, float _scale, float _size, bool _flip, float *_ul, float *_lr)
+static void image_coords(float _first, float _step, float _scale, float _size, float *_ul, float *_lr)
 {
    const float start = (TextureCache_PointSampled() ?
          rdp_texrect_start(_first, _step, _scale) : rdp_texrect_start_filtered(_first, _step, _scale)) - 0.5f;
-   *_ul = _flip ? start + _size : start;
-   *_lr = _flip ? start : start + _size;
+   *_ul = start;
+   *_lr = start + _size;
 }
 
-void ObjCoordinates_new(struct ObjCoordinates *obj, const struct uObjSprite *_pObjSprite, bool _useMatrix)
+/* An object along one of its axes (rsp_s2dex.h), and its coordinates there */
+static void obj_axis(struct rsp_s2dex_axis *_axis, enum rsp_s2dex_object _kind, const struct uObjSprite *_pObjSprite,
+      bool _t, float _scale, float *_ul, float *_lr)
 {
-   struct ObjData data;
-   
-   ObjData_new(&data, _pObjSprite);
+   if (_t)
+      rsp_s2dex_axis(_axis, _kind, gSP.objRendermode, _FIXED2FLOAT(_pObjSprite->objY, 2),
+            _FIXED2FLOAT(_pObjSprite->scaleH, 10), _FIXED2FLOAT(_pObjSprite->imageH, 5),
+            _pObjSprite->imageFlags & 0x10, gSP.objMatrix.Y, gSP.objMatrix.baseScaleY);
+   else
+      rsp_s2dex_axis(_axis, _kind, gSP.objRendermode, _FIXED2FLOAT(_pObjSprite->objX, 2),
+            _FIXED2FLOAT(_pObjSprite->scaleW, 10), _FIXED2FLOAT(_pObjSprite->imageW, 5),
+            _pObjSprite->imageFlags & 0x01, gSP.objMatrix.X, gSP.objMatrix.baseScaleX);
+   image_coords(_axis->first, _axis->step, _scale, (_axis->to - _axis->from) * _axis->step, _ul, _lr);
+}
 
-   obj->ulx = data.X0;
-   obj->lrx = data.X1;
-   obj->uly = data.Y0;
-   obj->lry = data.Y1;
+static void ObjCoordinates_new(struct ObjCoordinates *obj, const struct uObjSprite *_pObjSprite, enum rsp_s2dex_object _kind)
+{
+   struct rsp_s2dex_axis x, y;
 
-   if (_useMatrix)
-   {
-      obj->ulx = obj->ulx / gSP.objMatrix.baseScaleX + gSP.objMatrix.X;
-      obj->lrx = obj->lrx / gSP.objMatrix.baseScaleX + gSP.objMatrix.X;
-      obj->uly = obj->uly / gSP.objMatrix.baseScaleY + gSP.objMatrix.Y;
-      obj->lry = obj->lry / gSP.objMatrix.baseScaleY + gSP.objMatrix.Y;
-   }
-
-   image_coords(0.0f, data.scaleW, OGL.scaleX, data.imageW, data.flipS, &obj->uls, &obj->lrs);
-   image_coords(0.0f, data.scaleH, OGL.scaleY, data.imageH, data.flipT, &obj->ult, &obj->lrt);
+   obj_axis(&x, _kind, _pObjSprite, false, OGL.scaleX, &obj->uls, &obj->lrs);
+   obj_axis(&y, _kind, _pObjSprite, true,  OGL.scaleY, &obj->ult, &obj->lrt);
+   obj->ulx = x.from;
+   obj->lrx = x.to;
+   obj->uly = y.from;
+   obj->lry = y.to;
 
    obj->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
    obj->w = 1.0f;
@@ -1516,8 +1493,8 @@ void ObjCoordinates2_new(struct ObjCoordinates *obj, const struct uObjScaleBg * 
 
    if (gDP.tiles[0].textureMode == TEXTUREMODE_BGIMAGE)
    {
-      image_coords(imageX, scaleW, OGL.scaleX, width * scaleW, false, &obj->uls, &obj->lrs);
-      image_coords(imageY, scaleH, OGL.scaleY, height * scaleH, false, &obj->ult, &obj->lrt);
+      image_coords(imageX, scaleW, OGL.scaleX, width * scaleW, &obj->uls, &obj->lrs);
+      image_coords(imageY, scaleH, OGL.scaleY, height * scaleH, &obj->ult, &obj->lrt);
    }
    else
    {
@@ -1528,20 +1505,6 @@ void ObjCoordinates2_new(struct ObjCoordinates *obj, const struct uObjScaleBg * 
    }
    gSP.bgImage.clampS = imageX >= 0.0f && imageX + width * scaleW <= imageW;
    gSP.bgImage.clampT = imageY >= 0.0f && imageY + height * scaleH <= imageH;
-   if (gDP.otherMode.cycleType != G_CYC_COPY)
-   {
-      if ((gSP.objRendermode&G_OBJRM_SHRINKSIZE_1) != 0)
-      {
-         obj->lrs -= 1.0f / scaleW;
-         obj->lrt -= 1.0f / scaleH;
-      }
-      else if ((gSP.objRendermode&G_OBJRM_SHRINKSIZE_2) != 0)
-      {
-         obj->lrs -= 1.0f;
-         obj->lrt -= 1.0f;
-      }
-   }
-
    if ((_pObjScaleBg->imageFlip & 0x01) != 0)
    {
       obj->ulx = obj->lrx;
@@ -1733,7 +1696,7 @@ void gln64gSPObjRectangle(uint32_t _sp)
 	struct uObjSprite *objSprite = (struct uObjSprite*)&gfx_info.RDRAM[address];
 
 	gln64gSPSetSpriteTile(objSprite);
-   ObjCoordinates_new(&objCoords, objSprite, false);
+   ObjCoordinates_new(&objCoords, objSprite, RSP_S2DEX_RECTANGLE);
 	gln64gSPDrawObjRect(&objCoords);
 }
 
@@ -1744,7 +1707,7 @@ void gln64gSPObjRectangleR(uint32_t _sp)
    const struct uObjSprite *objSprite = (struct uObjSprite*)&gfx_info.RDRAM[address];
 
    gln64gSPSetSpriteTile(objSprite);
-   ObjCoordinates_new(&objCoords, objSprite, true);
+   ObjCoordinates_new(&objCoords, objSprite, RSP_S2DEX_RECTANGLE_R);
 
    if (objSprite->imageFmt == G_IM_FMT_YUV && (config.generalEmulation.hacks & hack_Ogre64)) //Ogre Battle needs to copy YUV texture to frame buffer
       _drawYUVImageToFrameBuffer(&objCoords);
@@ -1754,25 +1717,28 @@ void gln64gSPObjRectangleR(uint32_t _sp)
 void gln64gSPObjSprite( uint32_t _sp )
 {
    struct SPVertex *vtx0, *vtx1, *vtx2, *vtx3;
+   struct ObjCoordinates obj;
    float uls, lrs, ult, lrt;
-	float z;
+	float z, X, Y;
 	int32_t v0, v1, v2, v3;
    float ulx, uly, lrx, lry;
-   struct ObjData data;
 	const uint32_t address = RSP_SegmentToPhysical( _sp );
-	struct uObjSprite *objSprite = (struct uObjSprite*)&gfx_info.RDRAM[address];
+	const struct uObjSprite *objSprite = (const struct uObjSprite*)&gfx_info.RDRAM[address];
 
 	gln64gSPSetSpriteTile(objSprite);
-	ObjData_new(&data, objSprite);
+	ObjCoordinates_new(&obj, objSprite, RSP_S2DEX_SPRITE);
 
-	ulx = data.X0;
-	uly = data.Y0;
-	lrx = data.X1;
-	lry = data.Y1;
-
-	image_coords(0.0f, data.scaleW, OGL.scaleX, data.imageW, data.flipS, &uls, &lrs);
-	image_coords(0.0f, data.scaleH, OGL.scaleY, data.imageH, data.flipT, &ult, &lrt);
-	z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+	ulx = obj.ulx;
+	uly = obj.uly;
+	lrx = obj.lrx;
+	lry = obj.lry;
+	uls = obj.uls;
+	ult = obj.ult;
+	lrs = obj.lrs;
+	lrt = obj.lrt;
+	z = obj.z;
+	X = rsp_s2dex_place(gSP.objRendermode, gSP.objMatrix.X);
+	Y = rsp_s2dex_place(gSP.objRendermode, gSP.objMatrix.Y);
 
 	v0 = 0;
 	v1 = 1;
@@ -1780,29 +1746,29 @@ void gln64gSPObjSprite( uint32_t _sp )
 	v3 = 3;
 
    vtx0 = (struct SPVertex*)&OGL.triangles.vertices[v0];
-	vtx0->x = gSP.objMatrix.A * ulx + gSP.objMatrix.B * uly + gSP.objMatrix.X;
-	vtx0->y = gSP.objMatrix.C * ulx + gSP.objMatrix.D * uly + gSP.objMatrix.Y;
+	vtx0->x = gSP.objMatrix.A * ulx + gSP.objMatrix.B * uly + X;
+	vtx0->y = gSP.objMatrix.C * ulx + gSP.objMatrix.D * uly + Y;
 	vtx0->z = z;
 	vtx0->w = 1.0f;
 	vtx0->s = uls;
 	vtx0->t = ult;
    vtx1 = (struct SPVertex*)&OGL.triangles.vertices[v1];
-	vtx1->x = gSP.objMatrix.A * lrx + gSP.objMatrix.B * uly + gSP.objMatrix.X;
-	vtx1->y = gSP.objMatrix.C * lrx + gSP.objMatrix.D * uly + gSP.objMatrix.Y;
+	vtx1->x = gSP.objMatrix.A * lrx + gSP.objMatrix.B * uly + X;
+	vtx1->y = gSP.objMatrix.C * lrx + gSP.objMatrix.D * uly + Y;
 	vtx1->z = z;
 	vtx1->w = 1.0f;
 	vtx1->s = lrs;
 	vtx1->t = ult;
    vtx2 = (struct SPVertex*)&OGL.triangles.vertices[v2];
-	vtx2->x = gSP.objMatrix.A * ulx + gSP.objMatrix.B * lry + gSP.objMatrix.X;
-	vtx2->y = gSP.objMatrix.C * ulx + gSP.objMatrix.D * lry + gSP.objMatrix.Y;
+	vtx2->x = gSP.objMatrix.A * ulx + gSP.objMatrix.B * lry + X;
+	vtx2->y = gSP.objMatrix.C * ulx + gSP.objMatrix.D * lry + Y;
 	vtx2->z = z;
 	vtx2->w = 1.0f;
 	vtx2->s = uls;
 	vtx2->t = lrt;
    vtx3 = (struct SPVertex*)&OGL.triangles.vertices[v3];
-	vtx3->x = gSP.objMatrix.A * lrx + gSP.objMatrix.B * lry + gSP.objMatrix.X;
-	vtx3->y = gSP.objMatrix.C * lrx + gSP.objMatrix.D * lry + gSP.objMatrix.Y;
+	vtx3->x = gSP.objMatrix.A * lrx + gSP.objMatrix.B * lry + X;
+	vtx3->y = gSP.objMatrix.C * lrx + gSP.objMatrix.D * lry + Y;
 	vtx3->z = z;
 	vtx3->w = 1.0f;
 	vtx3->s = lrs;

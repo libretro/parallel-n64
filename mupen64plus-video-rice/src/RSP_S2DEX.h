@@ -447,7 +447,7 @@ void DLParser_LoadTLut(Gfx *gfx);
 void RiceRender_ObjBGCopy(uObjBg *bg);
 void RiceRender_ObjBG1CYC(uObjScaleBg *bg);
 void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR);
-void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile, uint32_t width, uint32_t height);
+void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile);
 
 #ifdef __cplusplus
 }
