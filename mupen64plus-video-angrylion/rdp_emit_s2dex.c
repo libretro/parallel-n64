@@ -388,7 +388,7 @@ void s2dex_bg_1cyc(const unsigned char *rdram, unsigned int rdram_bytes,
     /* clipped frame rectangle (IMEM 0x784-0x7c4), 10.2 / pixel rows */
     unsigned int clip_ulx, clip_lrx;            /* DMEM 0x3d8 / 0x3da */
     unsigned int clip_uly_px, clip_h_px;        /* texrect row counters */
-    unsigned int clip_l_q, clip_t_q;            /* left/top clip, 10.2 */
+    unsigned int clip_l_q, clip_t_q;            /* clip where the image starts, 10.2 */
     unsigned int draw_w_q;                      /* drawn width, 10.2 */
 
     /* image-space start offsets and per-strip parameters */
@@ -498,7 +498,8 @@ void s2dex_bg_1cyc(const unsigned char *rdram, unsigned int rdram_bytes,
         clip_lrx    = (clip_ulx + (unsigned int)draw_w) & 0xfffu;
         clip_uly_px = ((unsigned int)(frame_y + clip_t) >> 2);
         clip_h_px   = (unsigned int)draw_h >> 2;
-        clip_l_q    = (unsigned int)clip_l;
+        /* of an image flipped what the scissor cuts off right is its start */
+        clip_l_q    = (unsigned int)(flip_s ? clip_r : clip_l);
         clip_t_q    = (unsigned int)clip_t;
         draw_w_q    = (unsigned int)draw_w;
     }
@@ -924,7 +925,7 @@ void s2dex_bg_copy(const unsigned char *rdram, unsigned int rdram_bytes,
     unsigned int x_phase_s;         /* sub-chunk X offset, s10.5 texels */
     unsigned int siz_add_c;
     unsigned int ptr, t1, rows, adv, s_flip_coord;
-    unsigned int clip_skip, x_units;
+    unsigned int clip_skip, x_start, x_units;
     int          a0;
     int32_t cw[16];
 
@@ -982,18 +983,19 @@ void s2dex_bg_copy(const unsigned char *rdram, unsigned int rdram_bytes,
          * rows via tmemSizeW * clipped pixel rows, the X part via the
          * per-size 0x800<<siz lane fold, then halved and 8-byte scaled. */
         copy_clip_t_q = (unsigned int)clip_t;
-        /* X units (4-byte) from the scissored left clip plus the imageX
-         * scroll (u10.5): both advance the pointer, skew the row loads,
-         * and so both contribute to the seam reservation. */
-        x_units = ((((unsigned int)clip_l) << image_siz) >> 5)
-                + (((unsigned int)image_x << image_siz) >> 8);
+        /* X units (4-byte) from the scissor's clip where the image starts
+         * (right if it is flipped) and the imageX scroll, together, in whole
+         * texels of u10.2: they advance the pointer and skew the row loads,
+         * and so contribute to the seam reservation. */
+        x_start = ((image_x >> 3) & 0xfffcu)
+                + (unsigned int)((image_flip_c & 1u) ? clip_r : clip_l);
+        x_units = (x_start << image_siz) >> 5;
         /* the sub-chunk part of the X offset that the 8-byte-aligned
          * pointer skip can't absorb becomes the strips' S coordinate,
          * and the row loads widen by the same amount: a 3-texel left
          * clip of an RGBA16 frame copy loads texels 0..302 and draws
          * with S = 3.0 (lrs 0x4bb / s 0x60 against the RSP). */
-        x_phase_s = ((((unsigned int)clip_l) << 3)
-                     + (unsigned int)image_x) & siz_add_c;
+        x_phase_s = (x_start << 3) & siz_add_c;
         {
             /* the imageY scroll (u10.5, integral rows) adds to the
              * clipped top: it advances the start pointer and shrinks the
@@ -1075,9 +1077,10 @@ void s2dex_bg_copy(const unsigned char *rdram, unsigned int rdram_bytes,
     }
 
     /* horizontal flip mirrors about the inclusive right edge: S becomes
-     * -(drawW-0.25px) in s10.5 into the always-mirrored render tile */
+     * -(drawW-0.25px), less the strips' own, in s10.5 into the always-mirrored
+     * render tile */
     s_flip_coord = (image_flip_c & 1u)
-                 ? ((0u - (draw_w_q - 1u) * 8u) & 0xffffu)
+                 ? ((0u - (draw_w_q - 1u) * 8u - x_phase_s) & 0xffffu)
                  : (x_phase_s & 0xffffu);
 
     ptr  = image_ptr + clip_skip;

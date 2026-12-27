@@ -918,6 +918,7 @@ void BgRect1CycStripped(u32 _bgAddr)
 
 		/* Step 3 */
 		Fw = objBg.imageW << 3;
+		J = (objBg.scaleW * (objBg.frameW - Aw - Bw - Cw)) >> 7;
 		if ((objBg.imageFlip & G_BG_FLAG_FLIPS) != 0)
 			Bw = Cw;
 		Gw = ((objBg.scaleW * Bw * 0x0200) >> 16) + objBg.imageX;
@@ -938,7 +939,6 @@ void BgRect1CycStripped(u32 _bgAddr)
 		}
 
 		I = ((s32)(Gh) - objBg.imageYorig) << 5;
-		J = (objBg.scaleW * (objBg.frameW - Aw - Bw - Cw)) >> 7;
 		J_2 = 1;
 		if (J + Gw + 0x0B < Fw)
 			J_2 = 0;
@@ -1320,7 +1320,7 @@ void BgRectCopyStripped(u32 _bgAddr)
 
 	F = Dh - objBg.imageH;
 	G = (F >= 0) ? F : Dh;
-	H = (objBg.imageFlip != 0) ? Dw + Aw : Dw;
+	H = (objBg.imageFlip != 0) ? Dw + Bw + Aw : Dw;
 
 	/* Step 3 */
 	I = (objBg.imageLoad == G_BGLT_LOADTILE) ? 0xFFFFFFFF : 0U;
