@@ -1150,10 +1150,6 @@ void DLParser_TexRect(Gfx *gfx)
 
 void DLParser_TexRectFlip(Gfx *gfx)
 { 
-   float t0v1;
-   float t0u1;
-   float t0v0;
-   float t0u0;
    uint32_t cycletype;
    float fDTDY;
    float fDSDX;
@@ -1206,8 +1202,8 @@ void DLParser_TexRectFlip(Gfx *gfx)
     curTile = gRSP.curTile;
     ForceMainTextureIndex(tileno);
     
-    fS0 = (float)dwS / 32.0f;
-    fT0 = (float)dwT / 32.0f;
+    fS0 = (float)(short)dwS / 32.0f;
+    fT0 = (float)(short)dwT / 32.0f;
 
     fDSDX = (float)nDSDX / 1024.0f;
     fDTDY = (float)nDTDY / 1024.0f;
@@ -1226,13 +1222,7 @@ void DLParser_TexRectFlip(Gfx *gfx)
         lr_y++;
     }
 
-    
-    t0u0 = (fS0) * gRDP.tilesinfo[tileno].fShiftScaleS-gDP.tiles[tileno].lrs;
-    t0v0 = (fT0) * gRDP.tilesinfo[tileno].fShiftScaleT-gDP.tiles[tileno].lrt;
-    t0u1 = t0u0 + (fDSDX * (lr_y - ul_y))*gRDP.tilesinfo[tileno].fShiftScaleS;
-    t0v1 = t0v0 + (fDTDY * (lr_x - ul_x))*gRDP.tilesinfo[tileno].fShiftScaleT;
-
-    RiceRender_TexRectFlip(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1);
+    RiceRender_TexRectFlip(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY);
     status.dwNumTrisRendered += 2;
 
     if( status.bHandleN64RenderTexture )

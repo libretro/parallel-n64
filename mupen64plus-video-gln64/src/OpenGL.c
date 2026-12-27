@@ -947,6 +947,23 @@ bool texturedRectMonochromeBackground(const struct TexturedRectParams * _params)
 // Return true if actuial rendering is not necessary
 bool(*texturedRectSpecial)(const struct TexturedRectParams * _params) = NULL;
 
+/* From @first to @last, one way or the other, in a texture that wraps at
+ * @size: moved to its first image if it starts with one */
+static void texrect_first_wrap(float *first, float *last, float size)
+{
+   if (*last >= *first && fmodf(*first, size) == 0.0f)
+   {
+      *last -= *first;
+      *first = 0.0f;
+   }
+}
+
+/* all of it is in the texture's first image: beyond that is nothing to filter */
+static bool texrect_within(float first, float last, float size)
+{
+   return MIN(first, last) >= 0.0f && MAX(first, last) <= size;
+}
+
 void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 {
    struct FrameBuffer *pCurrentBuffer;
@@ -1035,24 +1052,17 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
       texrect_coords(_params->ult, _params->dtdy, lenT, resT, cache.current[0]->shiftScaleT,
             gSP.textureTile[0]->fult, point, &OGL.rect[0].t0, &OGL.rect[3].t0);
 
-      if ((cache.current[0]->maskS) && !(cache.current[0]->mirrorS) && (fmod( OGL.rect[0].s0, cache.current[0]->width ) == 0.0f))
-      {
-         OGL.rect[3].s0 -= OGL.rect[0].s0;
-         OGL.rect[0].s0 = 0.0f;
-      }
-
-      if ((cache.current[0]->maskT)  && !(cache.current[0]->mirrorT) && (fmod( OGL.rect[0].t0, cache.current[0]->height ) == 0.0f))
-      {
-         OGL.rect[3].t0 -= OGL.rect[0].t0;
-         OGL.rect[0].t0 = 0.0f;
-      }
+      if (cache.current[0]->maskS && !cache.current[0]->mirrorS)
+         texrect_first_wrap(&OGL.rect[0].s0, &OGL.rect[3].s0, cache.current[0]->width);
+      if (cache.current[0]->maskT && !cache.current[0]->mirrorT)
+         texrect_first_wrap(&OGL.rect[0].t0, &OGL.rect[3].t0, cache.current[0]->height);
 
       GLN_ActiveTexture( GL_TEXTURE0);
 
-      if ((OGL.rect[0].s0 >= 0.0f) && (OGL.rect[3].s0 <= cache.current[0]->width))
+      if (texrect_within(OGL.rect[0].s0, OGL.rect[3].s0, cache.current[0]->width))
          TextureCache_SetParam(cache.current[0], TEX_PARAM_WRAP_S, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 
-      if ((OGL.rect[0].t0 >= 0.0f) && (OGL.rect[3].t0 <= cache.current[0]->height))
+      if (texrect_within(OGL.rect[0].t0, OGL.rect[3].t0, cache.current[0]->height))
          TextureCache_SetParam(cache.current[0], TEX_PARAM_WRAP_T, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
       OGL.rect[0].s0 *= cache.current[0]->scaleS;
@@ -1068,23 +1078,16 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
       texrect_coords(_params->ult, _params->dtdy, lenT, resT, cache.current[1]->shiftScaleT,
             gSP.textureTile[1]->fult, point, &OGL.rect[0].t1, &OGL.rect[3].t1);
 
-      if ((cache.current[1]->maskS) && (fmod( OGL.rect[0].s1, cache.current[1]->width ) == 0.0f) && !(cache.current[1]->mirrorS))
-      {
-         OGL.rect[3].s1 -= OGL.rect[0].s1;
-         OGL.rect[0].s1 = 0.0f;
-      }
-
-      if ((cache.current[1]->maskT) && (fmod( OGL.rect[0].t1, cache.current[1]->height ) == 0.0f) && !(cache.current[1]->mirrorT))
-      {
-         OGL.rect[3].t1 -= OGL.rect[0].t1;
-         OGL.rect[0].t1 = 0.0f;
-      }
+      if (cache.current[1]->maskS && !cache.current[1]->mirrorS)
+         texrect_first_wrap(&OGL.rect[0].s1, &OGL.rect[3].s1, cache.current[1]->width);
+      if (cache.current[1]->maskT && !cache.current[1]->mirrorT)
+         texrect_first_wrap(&OGL.rect[0].t1, &OGL.rect[3].t1, cache.current[1]->height);
 
       GLN_ActiveTexture( GL_TEXTURE1);
-      if ((OGL.rect[0].s1 == 0.0f) && (OGL.rect[3].s1 <= cache.current[1]->width))
+      if (texrect_within(OGL.rect[0].s1, OGL.rect[3].s1, cache.current[1]->width))
          TextureCache_SetParam(cache.current[1], TEX_PARAM_WRAP_S, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 
-      if ((OGL.rect[0].t1 == 0.0f) && (OGL.rect[3].t1 <= cache.current[1]->height))
+      if (texrect_within(OGL.rect[0].t1, OGL.rect[3].t1, cache.current[1]->height))
          TextureCache_SetParam(cache.current[1], TEX_PARAM_WRAP_T, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
       OGL.rect[0].s1 *= cache.current[1]->scaleS;

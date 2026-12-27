@@ -228,22 +228,30 @@ static float RiceRender_ListRectDepth(void)
     return gRDP.otherMode.depth_source ? gRDP.fPrimitiveDepth * 2.0f - 1.0f : -1.0f;
 }
 
-/* What moves the coordinates of an RDP list's rectangle by, in texels: a
- * filtered pixel is of the texels from where its first corner is on, while
- * the GPU's are of the texels about its middle. @step: a pixel's, on the
- * screen's @scale pixels to one of the N64's. */
-static float RiceRender_ListFilterOffset(float step, float scale)
-{
-    return __RSP.bLLE && rice_render.filter == FILTER_LINEAR ? 0.5f - 0.5f * step / scale : 0.0f;
-}
-
-/* A rectangle's, @first where it starts; point sampled, and in a copy, down
- * from the end of the first texel (rdp_texrect.h) */
+/* What a rectangle's coordinate, @first where it starts, moves by, in texels.
+ * Filtered, a pixel is of the texels from where its first corner is on, while
+ * the GPU's are of the texels about its middle. Point sampled, and in a copy,
+ * one that goes down does from the end of the first texel (rdp_texrect.h).
+ * @step: a pixel's, on the screen's @scale pixels to one of the N64's. */
 static float RiceRender_RectOffset(float first, float step, float scale)
 {
     if (rice_render.filter != FILTER_POINT && gRDP.otherMode.cycle_type != G_CYC_COPY)
-        return RiceRender_ListFilterOffset(step, scale);
+        return rice_render.filter == FILTER_LINEAR ? rdp_texrect_start_filtered(0.0f, step, scale) : 0.0f;
     return step < 0.0f ? rdp_texrect_start(first, step, scale) - first : 0.0f;
+}
+
+/* Whether each pixel of a rectangle is at the start of a texel, from @first by
+ * @step: filtered or not, it is that texel's */
+static bool RiceRender_RectOnTexels(float first, float step)
+{
+    return step >= 1.0f && step == (float)(int)step && first == (float)(int)first;
+}
+
+/* A rectangle from @first to @last of a texture of @size texels: from edge to
+ * edge or less, what is filtered at one must not have the other's in it */
+static bool RiceRender_RectInTexture(float first, float last, float size)
+{
+    return first >= 0.0f && last >= 0.0f && first <= size && last <= size;
 }
 
 bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
@@ -361,7 +369,7 @@ static void RiceRender_TexRectCorners(int nX0, int nY0, int nX1, int nY1,
 
 bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fScaleS, float fScaleT, bool colorFlag, uint32_t diffuseColor)
 {
-    bool accurate;
+    bool accurate, clamped, onTexels;
     RenderTexture *tex0;
     TileAdditionalInfo *tile0;
     struct gDPTile *tile0info;
@@ -494,6 +502,17 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         uv1[1].v += t;
     }
 
+    /* (by the tile's own modes and the game's option) */
+    clamped = rice_gl_tex.tileUFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP
+          && rice_gl_tex.tileVFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP;
+    if (!status.UseLargerTile[0] && RiceRender_RectInTexture(t0u0, t0u1, widthDiv))
+        RiceGLTex_SetUFlag(TEXTURE_UV_FLAG_CLAMP, gRSP.curTile);
+    if (RiceRender_RectInTexture(t0v0, t0v1, heightDiv))
+        RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, gRSP.curTile);
+
+    onTexels = RiceRender_RectOnTexels(t0u0, fScaleS * tile0->fShiftScaleS)
+          && RiceRender_RectOnTexels(t0v0, fScaleT * tile0->fShiftScaleT);
+
     /* (its depth is turned about where it is drawn) */
     RiceRender_TexRectCorners(nX0, nY0, nX1, nY1,
           colorFlag ? diffuseColor : gRDP.primitiveColor,
@@ -518,6 +537,9 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         u1 = u0 + (fScaleS * (nX1 - nX0 - (last && fScaleS >= 0)))*tile1->fShiftScaleS;
         v1 = v0 + (fScaleT * (nY1 - nY0 - (last && fScaleT >= 0)))*tile1->fShiftScaleT;
 
+        onTexels = onTexels && RiceRender_RectOnTexels(u0, fScaleS * tile1->fShiftScaleS)
+              && RiceRender_RectOnTexels(v0, fScaleT * tile1->fShiftScaleT);
+
         if (status.UseLargerTile[1])
         {
             uv2[0].u = (u0+status.LargerTileRealLeft[1])/widthDiv;
@@ -535,6 +557,11 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         uv2[1].v = v1/heightDiv;
 
         if (accurate && !tile1info->mirrort && RiceRender_RemapTextureCoordinate(v0, v1, tex1->m_dwTileHeight, tile1info->maskt, heightDiv, &uv2[0].v, &uv2[1].v))
+            RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, t1);
+
+        if (!status.UseLargerTile[1] && RiceRender_RectInTexture(u0, u1, widthDiv))
+            RiceGLTex_SetUFlag(TEXTURE_UV_FLAG_CLAMP, t1);
+        if (RiceRender_RectInTexture(v0, v1, heightDiv))
             RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, t1);
 
         {
@@ -560,14 +587,10 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     }
 
     rice_combiner.fog = false;
-    if (options.forceTextureFilter == FORCE_DEFAULT_FILTER && !__RSP.bLLE &&
-          ((rice_gl_tex.tileUFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP && rice_gl_tex.tileVFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP)
-           || (fScaleS >= 1 && fScaleT >= 1)))
+    if (options.forceTextureFilter == FORCE_DEFAULT_FILTER && !__RSP.bLLE && (clamped || onTexels))
     {
-        /* a clamped texture filtered, one at least its size not */
+        /* a clamped texture filtered, one whose pixels are its texels not */
         TextureFilter filter = rice_render.filter;
-        bool clamped = rice_gl_tex.tileUFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP
-              && rice_gl_tex.tileVFlags[gRSP.curTile] == TEXTURE_UV_FLAG_CLAMP;
         rice_render.filter = clamped ? FILTER_LINEAR : FILTER_POINT;
         RiceGLTex_ApplyFilter(rice_render.filter);
         RiceGL_ApplyRDPScissor(false);
@@ -588,11 +611,35 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     return true;
 }
 
-bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fS1, float fT1)
+/* Where in texture @tile a rectangle of @lines by @width pixels with S down the
+ * screen starts and ends, of the texture's size */
+static void RiceRender_TexRectFlipCoordinates(uint32_t tile, int width, int lines, float fS0, float fT0, float fScaleS, float fScaleT,
+      TexCord uv[2])
+{
+    const TileAdditionalInfo *info = &gRDP.tilesinfo[tile];
+    const float widthDiv = g_textures[tile].m_fTexWidth, heightDiv = g_textures[tile].m_fTexHeight;
+    const float ds = fScaleS * info->fShiftScaleS, dt = fScaleT * info->fShiftScaleT;
+    float s = fS0 * info->fShiftScaleS - info->fhilite_sl;
+    float t = fT0 * info->fShiftScaleT - info->fhilite_tl;
+    const float s1 = s + ds * lines, t1 = t + dt * width;
+
+    if (RiceRender_RectInTexture(s, s1, widthDiv))
+        RiceGLTex_SetUFlag(TEXTURE_UV_FLAG_CLAMP, tile);
+    if (RiceRender_RectInTexture(t, t1, heightDiv))
+        RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, tile);
+
+    s += RiceRender_RectOffset(s, ds, windowSetting.fMultY);
+    t += RiceRender_RectOffset(t, dt, windowSetting.fMultX);
+    uv[0].u = s / widthDiv;
+    uv[0].v = t / heightDiv;
+    uv[1].u = (s + ds * lines) / widthDiv;
+    uv[1].v = (t + dt * width) / heightDiv;
+}
+
+bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fScaleS, float fScaleT)
 {
     bool savedZBuffer;
-    float widthDiv, heightDiv;
-    float t0u0, t0v0, t0u1, t0v1;
+    TexCord uv1[2], uv2[2];
 
     if (status.bHandleN64RenderTexture && !status.bDirectWriteIntoRDRAM)
     {
@@ -606,30 +653,9 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
     if (gRDP.otherMode.depth_source == 0)
         RiceGL_ZBufferEnable(false);
 
-    widthDiv = g_textures[gRSP.curTile].m_fTexWidth;
-    heightDiv = g_textures[gRSP.curTile].m_fTexHeight;
-
-    t0u0 = fS0 / widthDiv;
-    t0v0 = fT0 / heightDiv;
-
-    t0u1 = (fS1 - fS0)/ widthDiv + t0u0;
-    t0v1 = (fT1 - fT0)/ heightDiv + t0v0;
-
-    if (t0u0 >= 0 && t0u1 <= 1 && t0u1 >= t0u0) RiceGLTex_SetUFlag(TEXTURE_UV_FLAG_CLAMP, gRSP.curTile);
-    if (t0v0 >= 0 && t0v1 <= 1 && t0v1 >= t0v0) RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, gRSP.curTile);
-
     RiceRender_SetCombinerAndBlender();
 
-    if (__RSP.bLLE && nX1 > nX0 && nY1 > nY0)
-    {
-        /* S goes down the screen, T across */
-        const float s = RiceRender_ListFilterOffset((fS1 - fS0) / (nY1 - nY0), windowSetting.fMultY) / widthDiv;
-        const float t = RiceRender_ListFilterOffset((fT1 - fT0) / (nX1 - nX0), windowSetting.fMultX) / heightDiv;
-        t0u0 += s;
-        t0u1 += s;
-        t0v0 += t;
-        t0v1 += t;
-    }
+    RiceRender_TexRectFlipCoordinates(gRSP.curTile, nX1 - nX0, nY1 - nY0, fS0, fT0, fScaleS, fScaleT, uv1);
 
     RiceRender_TexRectCorners(nX0, nY0, nX1, nY1, gRDP.primitiveColor,
           __RSP.bLLE ? (1.0f - RiceRender_ListRectDepth()) * 0.5f :
@@ -637,10 +663,21 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
 
     /* as TexRect's, with the texture coordinates of corners 1 and 3
        swapped */
-    RiceRender_SetVertexUVf(&g_texRectTVtx[0], t0u0, t0v0);
-    RiceRender_SetVertexUVf(&g_texRectTVtx[1], t0u0, t0v1);
-    RiceRender_SetVertexUVf(&g_texRectTVtx[2], t0u1, t0v1);
-    RiceRender_SetVertexUVf(&g_texRectTVtx[3], t0u1, t0v0);
+    if (rice_combiner.tex1Enabled)
+    {
+        RiceRender_TexRectFlipCoordinates((gRSP.curTile + 1) & 7, nX1 - nX0, nY1 - nY0, fS0, fT0, fScaleS, fScaleT, uv2);
+        RiceRender_SetVertexUV2f(&g_texRectTVtx[0], uv1[0].u, uv1[0].v, uv2[0].u, uv2[0].v);
+        RiceRender_SetVertexUV2f(&g_texRectTVtx[1], uv1[0].u, uv1[1].v, uv2[0].u, uv2[1].v);
+        RiceRender_SetVertexUV2f(&g_texRectTVtx[2], uv1[1].u, uv1[1].v, uv2[1].u, uv2[1].v);
+        RiceRender_SetVertexUV2f(&g_texRectTVtx[3], uv1[1].u, uv1[0].v, uv2[1].u, uv2[0].v);
+    }
+    else
+    {
+        RiceRender_SetVertexUVf(&g_texRectTVtx[0], uv1[0].u, uv1[0].v);
+        RiceRender_SetVertexUVf(&g_texRectTVtx[1], uv1[0].u, uv1[1].v);
+        RiceRender_SetVertexUVf(&g_texRectTVtx[2], uv1[1].u, uv1[1].v);
+        RiceRender_SetVertexUVf(&g_texRectTVtx[3], uv1[1].u, uv1[0].v);
+    }
 
     rice_combiner.fog = false;
     RiceGL_ApplyRDPScissor(false);
