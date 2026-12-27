@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 /* The renderer: the matrix stacks, the viewport and the clip ratio, the
  * combiner mux, and the triangles, rectangles and lines drawn. C89. */
 
+#include <math.h>
 #include <stdint.h>
 
 #include "../../Graphics/RDP/rdp_texrect.h"
@@ -231,13 +232,13 @@ static float RiceRender_ListRectDepth(void)
 /* What a rectangle's coordinate, @first where it starts, moves by, in texels.
  * Filtered, a pixel is of the texels from where its first corner is on, while
  * the GPU's are of the texels about its middle. Point sampled, and in a copy,
- * one that goes down does from the end of the first texel (rdp_texrect.h).
+ * it is where each of the GPU's pixels has the RDP's texel (rdp_texrect.h).
  * @step: a pixel's, on the screen's @scale pixels to one of the N64's. */
 static float RiceRender_RectOffset(float first, float step, float scale)
 {
     if (rice_render.filter != FILTER_POINT && gRDP.otherMode.cycle_type != G_CYC_COPY)
         return rice_render.filter == FILTER_LINEAR ? rdp_texrect_start_filtered(0.0f, step, scale) : 0.0f;
-    return step < 0.0f ? rdp_texrect_start(first, step, scale) - first : 0.0f;
+    return rdp_texrect_start(first, step, scale) - first;
 }
 
 /* Whether each pixel of a rectangle is at the start of a texel, from @first by
@@ -312,38 +313,28 @@ static bool RiceRender_RemapTextureCoordinate(float t0, float t1,
       uint32_t tileWidth, uint32_t mask, float textureWidth,
       float *u0, float *u1)
 {
-    int s0 = (int)t0;
-    int s1 = (int)t1;
-    int width = mask > 0 ? (1 << mask) : (int)tileWidth;
-    int divs0, divs1;
+    const float width = mask > 0 ? (float)(1 << mask) : (float)tileWidth;
+    float repeat0, repeat1;
 
-    if (width == 0)
+    if (width == 0.0f)
         return false;
 
-    divs0 = s0/width; if (divs0*width > s0) divs0--;
-    divs1 = s1/width; if (divs1*width > s1) divs1--;
+    repeat0 = (float)floor(t0 / width);
+    repeat1 = (float)floor(t1 / width);
+    t0 -= repeat0 * width;
+    t1 -= repeat1 * width;
 
-    if (divs0 == divs1)
-    {
-        s0 -= divs0*width;
-        s1 -= divs1*width;
-        *u0 = s0/textureWidth;
-        *u1 = s1/textureWidth;
-        return true;
-    }
-    else if (divs0+1 == divs1 && s0%width == 0 && s1%width == 0)
-    {
-        *u0 = 0;
-        *u1 = tileWidth/textureWidth;
-        return true;
-    }
-    else if (divs0 == divs1+1 && s0%width == 0 && s1%width == 0)
-    {
-        *u1 = 0;
-        *u0 = tileWidth/textureWidth;
-        return true;
-    }
-    return false;
+    /* from one repeat's first texel to the next's: to the end of the tile */
+    if (repeat0 + 1.0f == repeat1 && t0 < 1.0f && t1 < 1.0f)
+        t1 += tileWidth;
+    else if (repeat0 == repeat1 + 1.0f && t0 < 1.0f && t1 < 1.0f)
+        t0 += tileWidth;
+    else if (repeat0 != repeat1)
+        return false;
+
+    *u0 = t0 / textureWidth;
+    *u1 = t1 / textureWidth;
+    return true;
 }
 
 /* the four corners of the textured rectangle, in window pixels */
@@ -587,11 +578,12 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     }
 
     rice_combiner.fog = false;
-    if (options.forceTextureFilter == FORCE_DEFAULT_FILTER && !__RSP.bLLE && (clamped || onTexels))
+    if (options.forceTextureFilter == FORCE_DEFAULT_FILTER && !__RSP.bLLE
+          && rice_render.filter == FILTER_LINEAR && onTexels && !clamped)
     {
-        /* a clamped texture filtered, one whose pixels are its texels not */
+        /* a texture that repeats, its texels the pixels, as sharp upscaled */
         TextureFilter filter = rice_render.filter;
-        rice_render.filter = clamped ? FILTER_LINEAR : FILTER_POINT;
+        rice_render.filter = FILTER_POINT;
         RiceGLTex_ApplyFilter(rice_render.filter);
         RiceGL_ApplyRDPScissor(false);
         RiceGL_DrawTexRect();
