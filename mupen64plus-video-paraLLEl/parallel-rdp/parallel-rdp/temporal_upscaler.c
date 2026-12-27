@@ -2162,12 +2162,25 @@ static bool upscaler_inside(const upscaler_prim_t *p, double x, double y)
 
 /* Whether the planes @pick take what is around (@x, @y), which they say was
  * @d away, about as far: by @strain of a pixel a pixel. A surface does not
- * stretch by more in a frame; another one with its texture may. */
+ * stretch by more in a frame; another one with its texture may. But one that
+ * goes by does, the ground under a race: twice its move over how far it is,
+ * on the screen, from its horizon, where w is 0. It is not half as far from
+ * that then, nor twice: that is the next tile of it. */
 static bool upscaler_rigid(const upscaler_prim_t *p, const upscaler_prim_t *q,
       const unsigned *pick, double x, double y, const double *d, double strain)
 {
    double at[2];
    unsigned i;
+   if (pick[2] == 6)
+   {
+      const double *w    = p->plane[6], *v = q->plane[6];
+      const double steep = sqrt(w[1] * w[1] + w[2] * w[2]);
+      /* (what is over its slope is pixels) */
+      const double now   = (w[0] + w[1] * x + w[2] * y) * sqrt(v[1] * v[1] + v[2] * v[2]);
+      const double then  = (v[0] + v[1] * (x + d[0]) + v[2] * (y + d[1])) * steep;
+      if (now > 0.0 && then > 0.5 * now && then < 2.0 * now)
+         strain += 2.0 * sqrt(d[0] * d[0] + d[1] * d[1]) * steep / (w[0] + w[1] * x + w[2] * y);
+   }
    for (i = 0; i < 2; i++)
       if (     !upscaler_plane_motion(p, q, pick, x + (i ? 0.0 : 8.0), y + (i ? 8.0 : 0.0), at)
             || fabs(at[0] - d[0]) > 8.0 * strain || fabs(at[1] - d[1]) > 8.0 * strain)
@@ -3024,6 +3037,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             else if (!told)
             {
                moved = q && !same && upscaler_affine(p, q, perm, affine);
+               /* (all its corners where the screen cut it, and none of those
+                * like it says where it was) */
+               if (moved && cut == 3 && !(p->flags & UPSCALER_VERTICES) && (p->flags & RDP_UPSCALER_TEXTURED))
+                  fresh = true;
                if (same)
                   memcpy(owed, q->owed, sizeof(owed));
             }

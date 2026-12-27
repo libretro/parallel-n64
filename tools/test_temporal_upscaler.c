@@ -1130,6 +1130,54 @@ static void draw_world(rdp_upscaler_t *u, const double tri[3][3], double cx,
    rdp_upscaler_triangle_vertices(u, xyz, with_planes ? planes : NULL, signature, texels, flags);
 }
 
+/* The ground under a race, whose triangle the screen cuts at every corner:
+ * its texels say where it was, stretched by more than half as it goes by.
+ * What is more than twice as far from the horizon, or less than half, is the
+ * next tile of it. @part: how far from it what is at @y was, of how far it
+ * is. */
+static void test_ground_goes_by(double part, bool follows)
+{
+   const double horizon = 130.0, x = 107.0, y = 205.0;
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   const rdp_upscaler_vertex_t *v;
+   double mx = 0.0, my = 0.0;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      /* w is 100 a line from the horizon, t over w what is ahead of the eye */
+      const double run  = frame ? 2000.0 * (1.0 / part - 1.0) / (y - horizon) : 0.0;
+      const double c[3][3] = {
+         { -160.0 * 20.0, 20.0, 0.0 }, { 2000.0 - run * horizon, 0.0, run }, { -100.0 * horizon, 0.0, 100.0 } };
+      rdp_upscaler_triangle_t t;
+      unsigned i;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, 0, 135, 0, 240, 320, 240);
+      for (i = 0; i < 3; i++)
+      {
+         const double slope = t.dxhdy * 4.0 / 32768.0;
+         t.attr[4 + i]    = (int32_t)floor((c[i][0] + c[i][2] * 135.0) * 65536.0 + 0.5);
+         t.attr_dx[4 + i] = (int32_t)floor(c[i][1] * 65536.0 + 0.5);
+         t.attr_de[4 + i] = (int32_t)floor((c[i][2] + c[i][1] * slope) * 65536.0 + 0.5);
+      }
+      rdp_upscaler_triangle(u, &t, sig(45), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE
+            | RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE, 0, SCALE);
+      scanout(u, FB, &g);
+   }
+   v = vertex_at(&g, x * SCALE, y * SCALE);
+   CHECK(v != NULL, "the ground covers the pixel");
+   if (v && follows)
+      CHECK(plane_motion_at(v, x * SCALE + g.jitter_x, y * SCALE + g.jitter_y, &mx, &my)
+            && near(my, (part - 1.0) * (y - horizon) * SCALE, 0.5) && near(mx, (part - 1.0) * (x - 160.0) * SCALE, 0.5),
+            "ground that goes by is where its texels were");
+   else if (v)
+      CHECK(!plane_motion_at(v, x * SCALE + g.jitter_x, y * SCALE + g.jitter_y, &mx, &my),
+            "and is not the next tile of it");
+   rdp_upscaler_free(u);
+}
+
 /* Where the world point seen at native pixel (@x, @y) on the plane
  * y = -50 by the camera at @cx is seen by the camera at @px */
 static void floor_was(double x, double y, double cx, double px, double *ox, double *oy)
@@ -2262,6 +2310,9 @@ static void test_all(void)
    test_planes();
    test_translucent();
    test_over_plain();
+   test_ground_goes_by(0.9, true);
+   test_ground_goes_by(0.65, true);
+   test_ground_goes_by(0.45, false);
    test_fades();
    test_shade_fades();
    test_history();
