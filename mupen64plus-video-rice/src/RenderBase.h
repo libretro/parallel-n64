@@ -224,6 +224,9 @@ typedef struct
     float   texGenYRatio;
     float   texGenXRatio;
 
+
+    uint32_t  flatVertex;       /* the one a flat triangle's colour is of, from 1; 0: they are smooth */
+    bool    bGeometryGBI2;      /* the geometry mode's bits are F3DEX2's */
 } RSP_Options;
 
 

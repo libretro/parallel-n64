@@ -317,8 +317,6 @@ static void update_states(u32 _drawingState)
 
 static void prepare_draw_triangle(void)
 {
-	bool bFlatColors = 0;
-
 	gli_texrect_draw();
 
 	if ((gli_tris.modify & MODIFY_XY) != 0)
@@ -329,11 +327,7 @@ static void prepare_draw_triangle(void)
 
 	drw.drawingState = DRAWING_TRIANGLE;
 
-	if (!RSP.LLE && (gSP.geometryMode & G_LIGHTING) == 0) {
-		bFlatColors = (gSP.geometryMode & G_SHADE) == 0;
-		bFlatColors |= (gSP.geometryMode & G_SHADING_SMOOTH) == 0;
-	}
-	drw.flatColors = bFlatColors;
+	drw.flatColors = !RSP.LLE && gli_drawer_flat_colors();
 
 	if ((gli_tris.modify & MODIFY_XY) != 0)
 		update_screen_coords_viewport(NULL);

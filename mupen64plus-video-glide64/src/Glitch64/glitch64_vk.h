@@ -44,7 +44,7 @@ void glitch64_vk_present(void);
 uint32_t vk_grSstWinOpen(void);
 void vk_grSstWinClose(void);
 void vk_flush(void);
-void vk_grDrawVertexArrayContiguous(uint32_t mode, uint32_t count, void *pointers);
+grVertex *vk_grBatchTriangles(uint32_t tris);
 void vk_grBufferClear(uint32_t color, uint32_t alpha, uint32_t depth);
 void vk_grBufferSwap(void);
 void vk_grClipWindow(uint32_t minx, uint32_t miny, uint32_t maxx, uint32_t maxy);

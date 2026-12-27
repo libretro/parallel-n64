@@ -927,13 +927,24 @@ void RDP_GFX_PopDL()
 }
 
 
+/* F3DEX2's bits of the geometry mode, where they are not the others' */
+#define RSP_ZELDA_CULL_BACK           0x00000200
+#define RSP_ZELDA_CULL_FRONT          0x00000400
+#define RSP_ZELDA_SHADING_SMOOTH      0x00200000
+
 void RSP_GFX_InitGeometryMode()
 {
-    bool bCullFront     = (gSP.geometryMode & G_CULL_FRONT) ? true : false;
-    bool bCullBack      = (gSP.geometryMode & G_CULL_BACK) ? true : false;
+    /* F3DEX2's vertices are taken last to first: a face is the other way
+     * round, and the first one the third */
+    const bool gbi2     = gRSP.bGeometryGBI2;
+    bool bCullFront     = (gSP.geometryMode & (gbi2 ? RSP_ZELDA_CULL_FRONT : G_CULL_FRONT)) ? true : false;
+    bool bCullBack      = (gSP.geometryMode & (gbi2 ? RSP_ZELDA_CULL_BACK : G_CULL_BACK)) ? true : false;
+    bool bSmooth        = (gSP.geometryMode & (gbi2 ? RSP_ZELDA_SHADING_SMOOTH : G_SHADING_SMOOTH)) ? true : false;
 
-    if( bCullFront && bCullBack ) /* should never cull front */
+    if( bCullFront && bCullBack && !gbi2 ) /* should never cull front */
         bCullFront = false;
+
+    gRSP.flatVertex = bSmooth || !(gSP.geometryMode & G_SHADE) ? 0 : gbi2 ? 3 : 1;
 
     RiceGL_SetCullMode(bCullFront, bCullBack);
     
@@ -1478,7 +1489,7 @@ void RDP_DLParser_Process(void)
 {
     static RDPCommand commands[64];
     uint32_t segment[16];
-    const uint32_t geometryMode = gSP.geometryMode, level = gSP.texture.level;
+    const uint32_t geometryMode = gSP.geometryMode, level = gSP.texture.level, flatVertex = gRSP.flatVertex;
 
     if (!rice_render.started)
     {
@@ -1520,6 +1531,7 @@ void RDP_DLParser_Process(void)
         gSP.geometryMode = G_ZBUFFER;
         RSP_GFX_InitGeometryMode();
     }
+    gRSP.flatVertex = 0;
 
     RDP_ProcessList(commands);
 
@@ -1530,6 +1542,7 @@ void RDP_DLParser_Process(void)
         gSP.geometryMode = geometryMode;
         RSP_GFX_InitGeometryMode();
     }
+    gRSP.flatVertex = flatVertex;
 }
 
 void RDP_TriFill(Gfx *gfx)

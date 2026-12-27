@@ -30,26 +30,11 @@
 /* TODO: try glDrawElements */
 /* TODO: investigate triangle degeneration to allow caching GL_TRIANGLE_STRIP */
 
-/* This structure is a truncated version of VERTEX, we use it to lower memory
- * usage and speed up the caching process. */
-typedef struct
-{
-  float    x;
-  float    y;
-  float    z;
-  float    q;
-  uint8_t  b;
-  uint8_t  g;
-  uint8_t  r;
-  uint8_t  a;
-  float    coord[4];
-} VBufVertex;
-
 /* triangles, batched while the state stays: a state change, a read of
  * the frame or a full buffer draws them (glitch64_flush) */
 #define VERTEX_BUFFER_SIZE (3 * 4096)
 
-static VBufVertex vbuf_data[VERTEX_BUFFER_SIZE];
+static grVertex vbuf_data[VERTEX_BUFFER_SIZE];
 static GLenum     vbuf_primitive = GL_TRIANGLES;
 static unsigned   vbuf_length    = 0;
 static bool       vbuf_use_vbo   = false;
@@ -126,7 +111,7 @@ static void vbo_draw(void)
    {
       glBindBuffer(GL_ARRAY_BUFFER, vbuf_vbo);
 
-      glBufferSubData(GL_ARRAY_BUFFER, 0, vbuf_length * sizeof(VBufVertex), vbuf_data);
+      glBufferSubData(GL_ARRAY_BUFFER, 0, vbuf_length * sizeof(grVertex), vbuf_data);
 
       glDrawArrays(vbuf_primitive, 0, vbuf_length);
       glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -136,46 +121,6 @@ static void vbo_draw(void)
 
    vbuf_length = 0;
    vbuf_drawing = false;
-}
-
-#define VBUF_VERTEX(i) ((const char*)pointers + (size_t)(i) * sizeof(VERTEX))
-
-/* @count vertices of @mode as triangles: a fan from its first vertex, a
- * strip with every other triangle turned back so all face as drawn */
-static void vbo_append(GLenum mode, GLsizei count, void *pointers)
-{
-   const unsigned tris = count < 3 ? 0 : (mode == GL_TRIANGLES ? (unsigned)count / 3 : (unsigned)count - 2);
-   unsigned i;
-
-   if (vbuf_length + tris * 3 > VERTEX_BUFFER_SIZE)
-      vbo_draw();
-   if (tris * 3 > VERTEX_BUFFER_SIZE)
-      return;
-
-   vbuf_primitive = GL_TRIANGLES;
-   for (i = 0; i < tris; i++)
-   {
-      unsigned a, b, c;
-      if (mode == GL_TRIANGLES)
-      {
-         a = 3 * i; b = a + 1; c = a + 2;
-      }
-      else if (mode == GL_TRIANGLE_FAN)
-      {
-         a = 0; b = i + 1; c = i + 2;
-      }
-      else if (i & 1)
-      {
-         a = i + 1; b = i; c = i + 2;
-      }
-      else
-      {
-         a = i; b = i + 1; c = i + 2;
-      }
-      memcpy(&vbuf_data[vbuf_length++], VBUF_VERTEX(a), sizeof(VBufVertex));
-      memcpy(&vbuf_data[vbuf_length++], VBUF_VERTEX(b), sizeof(VBufVertex));
-      memcpy(&vbuf_data[vbuf_length++], VBUF_VERTEX(c), sizeof(VBufVertex));
-   }
 }
 
 void glitch64_flush(void)
@@ -200,13 +145,13 @@ static void vbo_enable(void)
    if (vbuf_vbo)
    {
       glBindBuffer(GL_ARRAY_BUFFER, vbuf_vbo);
-      if (vbuf_vbo_size < VERTEX_BUFFER_SIZE * sizeof(VBufVertex))
-         vbo_buffer_data(NULL, VERTEX_BUFFER_SIZE * sizeof(VBufVertex));
+      if (vbuf_vbo_size < VERTEX_BUFFER_SIZE * sizeof(grVertex))
+         vbo_buffer_data(NULL, VERTEX_BUFFER_SIZE * sizeof(grVertex));
 
-      vp  = (void*)offsetof(VBufVertex, x);
-      vc  = (void*)offsetof(VBufVertex, b);
-      tc0 = (void*)offsetof(VBufVertex, coord[2]);
-      tc1 = (void*)offsetof(VBufVertex, coord[0]);
+      vp  = (void*)offsetof(grVertex, x);
+      vc  = (void*)offsetof(grVertex, b);
+      tc0 = (void*)offsetof(grVertex, coord[2]);
+      tc1 = (void*)offsetof(grVertex, coord[0]);
    }
    else
    {
@@ -220,10 +165,10 @@ static void vbo_enable(void)
    glEnableVertexAttribArray(COLOUR_ATTR);
    glEnableVertexAttribArray(TEXCOORD_0_ATTR);
    glEnableVertexAttribArray(TEXCOORD_1_ATTR);
-   glVertexAttribPointer(POSITION_ATTR,   4, GL_FLOAT,         false,  sizeof(VBufVertex), (void*)vp);
-   glVertexAttribPointer(COLOUR_ATTR,     4, GL_UNSIGNED_BYTE, true,   sizeof(VBufVertex), (void*)vc);
-   glVertexAttribPointer(TEXCOORD_0_ATTR, 2, GL_FLOAT,         false, sizeof(VBufVertex), (void*)tc0);
-   glVertexAttribPointer(TEXCOORD_1_ATTR, 2, GL_FLOAT,         false, sizeof(VBufVertex), (void*)tc1);
+   glVertexAttribPointer(POSITION_ATTR,   4, GL_FLOAT,         false,  sizeof(grVertex), (void*)vp);
+   glVertexAttribPointer(COLOUR_ATTR,     4, GL_UNSIGNED_BYTE, true,   sizeof(grVertex), (void*)vc);
+   glVertexAttribPointer(TEXCOORD_0_ATTR, 2, GL_FLOAT,         false, sizeof(grVertex), (void*)tc0);
+   glVertexAttribPointer(TEXCOORD_1_ATTR, 2, GL_FLOAT,         false, sizeof(grVertex), (void*)tc1);
 
    if (vbuf_vbo)
       glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -325,17 +270,72 @@ void grDepthBiasLevel( int32_t level )
    }
 }
 
-void grDrawVertexArrayContiguous(uint32_t mode, uint32_t count, void *pointers)
+grVertex *grBatchTriangles(uint32_t tris)
 {
-   GLITCH64_VK(vk_grDrawVertexArrayContiguous(mode, count, pointers));
-   if(need_to_compile)
+   grVertex *room;
+
+   GLITCH64_VK_RETURN(vk_grBatchTriangles(tris));
+   if (need_to_compile)
    {
       glitch64_flush();
       compile_shader();
    }
 
    vbo_enable();
-   vbo_append(mode, count, pointers);
+   if (tris > VERTEX_BUFFER_SIZE / 3)
+      return NULL;
+   if (vbuf_length + tris * 3 > VERTEX_BUFFER_SIZE)
+      vbo_draw();
+   vbuf_primitive = GL_TRIANGLES;
+   room           = &vbuf_data[vbuf_length];
+   vbuf_length   += tris * 3;
+   return room;
+}
+
+/* @count vertices of @mode as triangles: a fan from its first vertex, a
+ * strip with every other triangle turned back so all face as drawn. They are
+ * @stride bytes apart, each a grVertex first. */
+static void batch(uint32_t mode, uint32_t count, const char *vertices, size_t stride)
+{
+   const uint32_t tris = count < 3 ? 0 : (mode == GR_TRIANGLES ? count / 3 : count - 2);
+   grVertex *to = grBatchTriangles(tris);
+   uint32_t i;
+
+   if (!to)
+      return;
+   for (i = 0; i < tris; i++, to += 3)
+   {
+      uint32_t a, b, c;
+      if (mode == GR_TRIANGLES)
+      {
+         a = 3 * i; b = a + 1; c = a + 2;
+      }
+      else if (mode == GR_TRIANGLE_FAN)
+      {
+         a = 0; b = i + 1; c = i + 2;
+      }
+      else if (i & 1)
+      {
+         a = i + 1; b = i; c = i + 2;
+      }
+      else
+      {
+         a = i; b = i + 1; c = i + 2;
+      }
+      memcpy(&to[0], vertices + a * stride, sizeof(*to));
+      memcpy(&to[1], vertices + b * stride, sizeof(*to));
+      memcpy(&to[2], vertices + c * stride, sizeof(*to));
+   }
+}
+
+void grDrawVertexArrayContiguous(uint32_t mode, uint32_t count, void *pointers)
+{
+   batch(mode, count, (const char*)pointers, sizeof(VERTEX));
+}
+
+void grDrawVertices(uint32_t mode, uint32_t count, const grVertex *vertices)
+{
+   batch(mode, count, (const char*)vertices, sizeof(*vertices));
 }
 
 void init_geometry()

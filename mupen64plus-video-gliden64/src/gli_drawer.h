@@ -36,6 +36,9 @@ void gli_drawer_screen_viewport(const struct FrameBuffer *_pBuffer);
 void gli_drawer_update_scissor(struct FrameBuffer *_pBuffer);
 bool gli_drawer_is_rejected(s32 _v0, s32 _v1, s32 _v2);
 void gli_drawer_add_triangle(s32 _v0, s32 _v1, s32 _v2);
+/* Whether the shading mode has a triangle's own colors, flat_r to flat_a, and
+ * not its vertices' */
+bool gli_drawer_flat_colors(void);
 /* Whether the window's adjust-screen setting applies to the current image */
 int gli_drawer_need_adjust(int _adjustScreen);
 /* The scissor and viewport rectangles (x, y, width, height) for a buffer

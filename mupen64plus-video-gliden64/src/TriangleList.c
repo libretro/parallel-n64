@@ -8,15 +8,40 @@
 #include "gSP.h"
 #include "gli_drawer.h"
 #include "gli_tri_clip.h"
+#include "Config.h"
 #include "Graphics/gli_context.h"
+
+bool gli_drawer_flat_colors(void)
+{
+	if ((gSP.geometryMode & G_LIGHTING) == 0)
+		return (gSP.geometryMode & G_SHADE) == 0 || (gSP.geometryMode & G_SHADING_SMOOTH) == 0;
+	/* (lit by the GPU, they are normals) */
+	return (gSP.geometryMode & G_SHADE) != 0 && (gSP.geometryMode & G_SHADING_SMOOTH) == 0 &&
+		!gli_isHWLightingAllowed();
+}
+
+/* The flat colors of @_vtx, the RGB of @_from: its alpha is its own, as the RSP
+ * has it, for the fog is in it. The vertex's stay for a smooth triangle. */
+static void flat_color(SPVertex *_vtx, const SPVertex *_from)
+{
+	const bool shade = (gSP.geometryMode & G_SHADE) != 0;
+	_vtx->flat_r = shade ? _from->r : gDP.primColor.r;
+	_vtx->flat_g = shade ? _from->g : gDP.primColor.g;
+	_vtx->flat_b = shade ? _from->b : gDP.primColor.b;
+	_vtx->flat_a = shade ? _vtx->a : gDP.primColor.a;
+}
 
 void gli_drawer_add_triangle(s32 _v0, s32 _v1, s32 _v2)
 {
 	SPVertex *vertices = gli_tris.vertices;
 	u16 *elements = gli_tris.elements;
-	const u32 firstIndex = gli_tris.num;
-	u32 num = firstIndex;
-	u32 i;
+	const bool flat = gli_drawer_flat_colors();
+	u32 firstIndex, num, i;
+
+	/* the last triangle's vertices can be this one's too */
+	if (flat && gli_tris.num != 0)
+		gli_drawer_draw_triangles();
+	num = firstIndex = gli_tris.num;
 
 	elements[num++] = (u16)_v0;
 	elements[num++] = (u16)_v1;
@@ -31,28 +56,11 @@ void gli_drawer_add_triangle(s32 _v0, s32 _v1, s32 _v2)
 
 	gli_tris.modify |= vertices[_v0].modify | vertices[_v1].modify | vertices[_v2].modify;
 
-	if ((gSP.geometryMode & G_LIGHTING) == 0) {
-		if ((gSP.geometryMode & G_SHADE) == 0) {
-			/* Prim shading */
-			for (i = firstIndex; i < num; ++i) {
-				SPVertex *vtx = &vertices[elements[i]];
-				vtx->flat_r = gDP.primColor.r;
-				vtx->flat_g = gDP.primColor.g;
-				vtx->flat_b = gDP.primColor.b;
-				vtx->flat_a = gDP.primColor.a;
-			}
-		} else if ((gSP.geometryMode & G_SHADING_SMOOTH) == 0) {
-			/* Flat shading */
-			const SPVertex *vtx0 = &vertices[elements[firstIndex + (((RSP.w1 >> 24) & 3) % 3)]];
-			const f32 r = vtx0->r, g = vtx0->g, b = vtx0->b, a = vtx0->a;
-			for (i = firstIndex; i < num; ++i) {
-				SPVertex *vtx = &vertices[elements[i]];
-				vtx->r = vtx->flat_r = r;
-				vtx->g = vtx->flat_g = g;
-				vtx->b = vtx->flat_b = b;
-				vtx->a = vtx->flat_a = a;
-			}
-		}
+	if (flat) {
+		/* the vertex Fast3D's command names, the first otherwise */
+		const u32 from = RSP.cmd == 0xBF ? ((RSP.w1 >> 24) & 3) % 3 : 0;
+		for (i = firstIndex; i < num; ++i)
+			flat_color(&vertices[elements[i]], &vertices[elements[firstIndex + from]]);
 	}
 
 	if (gDP.otherMode.depthSource == G_ZS_PRIM) {
@@ -128,27 +136,9 @@ void gli_drawer_thick_line(SPVertex *_out, u32 _v0, u32 _v1, f32 _halfWidth, u32
 	SPVertex *vertices = gli_tris.vertices;
 	const f32 ySign = gli_GBI->negativeY ? -1.0f : 1.0f;
 
-	if ((gSP.geometryMode & G_LIGHTING) == 0) {
-		SPVertex *vtx1 = &vertices[_v0];
-		SPVertex *vtx2 = &vertices[_v1];
-		if ((gSP.geometryMode & G_SHADE) == 0) {
-			vtx1->flat_r = vtx2->flat_r = gDP.primColor.r;
-			vtx1->flat_g = vtx2->flat_g = gDP.primColor.g;
-			vtx1->flat_b = vtx2->flat_b = gDP.primColor.b;
-			vtx1->flat_a = vtx2->flat_a = gDP.primColor.a;
-		} else if ((gSP.geometryMode & G_SHADING_SMOOTH) == 0) {
-			/* flat shading takes the color of vertex @_flag */
-			const SPVertex *vtx0 = &vertices[_flag];
-			const f32 r = vtx0->r, g = vtx0->g, b = vtx0->b, a = vtx0->a;
-			vtx1->r = vtx1->flat_r = r;
-			vtx1->g = vtx1->flat_g = g;
-			vtx1->b = vtx1->flat_b = b;
-			vtx1->a = vtx1->flat_a = a;
-			vtx2->r = vtx2->flat_r = r;
-			vtx2->g = vtx2->flat_g = g;
-			vtx2->b = vtx2->flat_b = b;
-			vtx2->a = vtx2->flat_a = a;
-		}
+	if (gli_drawer_flat_colors()) {
+		flat_color(&vertices[_v0], &vertices[_flag]);
+		flat_color(&vertices[_v1], &vertices[_flag]);
 	}
 
 	line_end(&_out[0], &vertices[_v0], ySign);

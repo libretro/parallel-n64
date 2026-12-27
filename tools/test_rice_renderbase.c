@@ -374,7 +374,9 @@ static uint32_t run_init(void)
    gRSPfFogMin = gRSPfFogMax = 3.0f;
    memset(&gRSP, 0x5A, sizeof(gRSP));
    InitRenderBase();
-   fold(&gRSP, sizeof(gRSP));
+   /* (without what a flat triangle's colour is of, which the C++ did not have) */
+   fold(&gRSP, offsetof(RSP_Options, flatVertex));
+   CHECK(gRSP.flatVertex == 0 && !gRSP.bGeometryGBI2);
    /* (without the key's center and scale, which the C++ did not have) */
    fold(&gRDP, offsetof(RDP_Options, fvKeyCenter));
    fold(gRDP.fvKeyScale + 4, sizeof(gRDP) - offsetof(RDP_Options, fvKeyScale) - sizeof(gRDP.fvKeyScale));

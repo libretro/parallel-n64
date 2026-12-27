@@ -52,14 +52,6 @@ typedef struct vk_tex
 /* no depth bias level set yet */
 #define NO_BIAS 0x7fffffff
 
-/* Glitch64's vertex as it batches it: the GL backend's VBufVertex */
-typedef struct vk_vertex
-{
-   float x, y, z, q;
-   uint8_t b, g, r, a;
-   float coord[4];
-} vk_vertex;
-
 /* a texture of TMU memory: Glide64's address, plus one */
 /* a combiner's own program: its ops and flags */
 typedef struct vk_own
@@ -113,7 +105,7 @@ static struct
    vkr_readback *rb;
    uint8_t *staging;      /* a texture's texels, when the ring lends none */
 
-   vk_vertex *verts;
+   grVertex *verts;
    unsigned n_verts;
 
    glitch64_vk_values values;
@@ -304,10 +296,10 @@ static void draw_vertices(const void *data, unsigned n, int flags)
    void *dst;
    if (!n)
       return;
-   dst = vkr_vertex_reserve(vk.r, n, sizeof(vk_vertex));
+   dst = vkr_vertex_reserve(vk.r, n, sizeof(grVertex));
    if (!dst)
       return;
-   memcpy(dst, data, n * sizeof(vk_vertex));
+   memcpy(dst, data, n * sizeof(grVertex));
    draw_bound(n, flags);
 }
 
@@ -317,7 +309,7 @@ void vk_flush(void)
    int flags = vk.flags;
    if (!vk.verts || !vk.r)
       return;
-   vkr_vertex_close(vk.r, n * sizeof(vk_vertex));
+   vkr_vertex_close(vk.r, n * sizeof(grVertex));
    vk.verts = NULL;
    vk.n_verts = 0;
    if (!n)
@@ -332,46 +324,23 @@ void vk_flush(void)
    draw_bound(n, flags);
 }
 
-#define VK_VERTEX(i) ((const char*)pointers + (size_t)(i) * sizeof(VERTEX))
-
-void vk_grDrawVertexArrayContiguous(uint32_t mode, uint32_t count, void *pointers)
+grVertex *vk_grBatchTriangles(uint32_t tris)
 {
-   const unsigned tris = count < 3 ? 0 : (mode == GR_TRIANGLES ? count / 3 : count - 2);
-   unsigned i;
+   grVertex *room;
 
+   if (!tris || tris > VK_VERTICES / 3 || !vk.r)
+      return NULL;
    if (vk.n_verts + tris * 3 > VK_VERTICES)
       vk_flush();
-   if (!tris || tris * 3 > VK_VERTICES || !vk.r)
-      return;
    if (!vk.verts)
    {
-      vk.verts = (vk_vertex*)vkr_vertex_open(vk.r, VK_VERTICES, sizeof(vk_vertex));
+      vk.verts = (grVertex*)vkr_vertex_open(vk.r, VK_VERTICES, sizeof(grVertex));
       if (!vk.verts)
-         return;
+         return NULL;
    }
-   for (i = 0; i < tris; i++)
-   {
-      unsigned a, b, c;
-      if (mode == GR_TRIANGLES)
-      {
-         a = 3 * i; b = a + 1; c = a + 2;
-      }
-      else if (mode == GR_TRIANGLE_FAN)
-      {
-         a = 0; b = i + 1; c = i + 2;
-      }
-      else if (i & 1)
-      {
-         a = i + 1; b = i; c = i + 2;
-      }
-      else
-      {
-         a = i; b = i + 1; c = i + 2;
-      }
-      memcpy(&vk.verts[vk.n_verts++], VK_VERTEX(a), sizeof(vk_vertex));
-      memcpy(&vk.verts[vk.n_verts++], VK_VERTEX(b), sizeof(vk_vertex));
-      memcpy(&vk.verts[vk.n_verts++], VK_VERTEX(c), sizeof(vk_vertex));
-   }
+   room        = &vk.verts[vk.n_verts];
+   vk.n_verts += tris * 3;
+   return room;
 }
 
 /* ---- state: each call that changes something draws what came before ---- */
@@ -1189,10 +1158,10 @@ const uint8_t *vk_grLfbReadRect(int32_t x, int32_t y, int32_t w, int32_t h)
 }
 
 /* a quad of window pixels, as two triangles, with texel coordinates for tile 0 */
-static void quad(vk_vertex *v, float x0, float y0, float x1, float y1, float u1, float v1)
+static void quad(grVertex *v, float x0, float y0, float x1, float y1, float u1, float v1)
 {
    static const unsigned order[6] = { 0, 1, 2, 2, 1, 3 };
-   vk_vertex c[4];
+   grVertex c[4];
    unsigned i;
    memset(c, 0, sizeof(c));
    for (i = 0; i < 4; i++)
@@ -1247,7 +1216,7 @@ void vk_grLfbWriteRegion(uint32_t dst_x, uint32_t dst_y, uint32_t src_width, uin
    uint8_t *dst;
    unsigned i, j;
    float sizes[4], exact[4];
-   vk_vertex v[6];
+   grVertex v[6];
 
    vk_flush();
    if (!src_width || !src_height)
@@ -1297,7 +1266,7 @@ void vk_grDepthImageWrite(const void *words, uint32_t w, uint32_t h,
    const size_t bytes = (size_t)w * h * 4;
    static const float none[4] = { 0.f, 0.f, 0.f, 0.f };
    float *dst, sizes[4];
-   vk_vertex v[6];
+   grVertex v[6];
    unsigned i, n = w * h;
    void *vd;
 

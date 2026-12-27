@@ -641,6 +641,10 @@ void OGL_AddTriangle(int v0, int v1, int v2)
    uint32_t i;
    struct SPVertex *vtx = NULL;
 
+   /* the last flat triangle's vertices can be this one's too */
+   if (!(gSP.geometryMode & G_SHADING_SMOOTH) && OGL.triangles.num)
+      OGL_DrawTriangles();
+
    OGL.triangles.elements[OGL.triangles.num++] = v0;
    OGL.triangles.elements[OGL.triangles.num++] = v1;
    OGL.triangles.elements[OGL.triangles.num++] = v2;
@@ -659,8 +663,10 @@ void OGL_AddTriangle(int v0, int v1, int v2)
    }
    else if ((gSP.geometryMode & G_SHADING_SMOOTH) == 0)
    {
-      /* Flat shading */
-      struct SPVertex *vtx0 = (struct SPVertex*)&OGL.triangles.vertices[v0];
+      /* Flat shading, by the vertex Fast3D's command names, the first
+       * otherwise. The alpha is each vertex's, as the RSP has it. */
+      const uint32_t from = __RSP.cmd == 0xBF ? (__RSP.w1 >> 24 & 3) % 3 : 0;
+      struct SPVertex *vtx0 = (struct SPVertex*)&OGL.triangles.vertices[from == 0 ? v0 : from == 1 ? v1 : v2];
 
       for (i = OGL.triangles.num - 3; i < OGL.triangles.num; ++i)
       {
@@ -668,7 +674,7 @@ void OGL_AddTriangle(int v0, int v1, int v2)
          vtx->flat_r = vtx0->r;
          vtx->flat_g = vtx0->g;
          vtx->flat_b = vtx0->b;
-         vtx->flat_a = vtx0->a;
+         vtx->flat_a = vtx->a;
       }
    }
 

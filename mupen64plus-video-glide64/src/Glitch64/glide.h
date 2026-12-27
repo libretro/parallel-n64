@@ -97,6 +97,27 @@ typedef struct {
 
 void grDrawVertexArrayContiguous(uint32_t mode, uint32_t Count, void *pointers);
 
+/* A vertex as it is batched: what a VERTEX begins with */
+typedef struct grVertex
+{
+  float    x;
+  float    y;
+  float    z;
+  float    q;
+  uint8_t  b;
+  uint8_t  g;
+  uint8_t  r;
+  uint8_t  a;
+  float    coord[4];
+} grVertex;
+
+/* Room in the batch for the vertices of @tris triangles, to be written whole,
+ * in order and not read (on Vulkan it is the GPU's); NULL where there is
+ * none. Valid until the next call that draws or sets state. */
+grVertex *grBatchTriangles(uint32_t tris);
+/* @count vertices of @mode into the batch, as grDrawVertexArrayContiguous's */
+void grDrawVertices(uint32_t mode, uint32_t count, const grVertex *vertices);
+
 void grBufferClear(uint32_t color, uint32_t alpha, uint32_t depth);
 
 void grBufferSwap(void);

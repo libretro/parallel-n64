@@ -896,7 +896,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
 
       if (rdp.cur_cache[i] && (rdp.tex & (i+1)))
       {
-         unsigned tilenum = rdp.cur_tile + i;
+         unsigned tilenum = (rdp.cur_tile + i) & 7;
          float maxs       = 1;
          float maxt       = 1;
          float c_off;

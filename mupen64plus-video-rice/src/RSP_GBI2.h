@@ -465,50 +465,14 @@ void RSP_GBI2_PopMtx(Gfx *gfx)
 }
 
 
-#define RSP_ZELDA_ZBUFFER             0x00000001      /* Guess */
-#define RSP_ZELDA_CULL_BACK           0x00000200
-#define RSP_ZELDA_CULL_FRONT          0x00000400
-#define RSP_ZELDA_FOG                 0x00010000
-#define RSP_ZELDA_LIGHTING            0x00020000
-#define RSP_ZELDA_TEXTURE_GEN         0x00040000
-#define RSP_ZELDA_TEXTURE_GEN_LINEAR  0x00080000
-#define RSP_ZELDA_SHADING_SMOOTH      0x00200000
-
 void RSP_GBI2_GeometryMode(Gfx *gfx)
 {
-    bool bZBuffer;
-    bool bLighting;
-    bool bTextureGen;
-    bool bFog;
-    bool bCullBack;
-    bool bCullFront;
-    uint32_t dwOr;
-    uint32_t dwAnd;
     SP_Timing(RSP_GBI2_GeometryMode);
 
-    dwAnd = ((gfx->words.w0)) & 0x00FFFFFF;
-    dwOr = ((gfx->words.w1)) & 0x00FFFFFF;
-
-    gSP.geometryMode &= dwAnd;
-    gSP.geometryMode |= dwOr;
-
-
-    bCullFront = (gSP.geometryMode & RSP_ZELDA_CULL_FRONT) ? true : false;
-    bCullBack = (gSP.geometryMode & RSP_ZELDA_CULL_BACK) ? true : false;
-    
-    bFog = (gSP.geometryMode & RSP_ZELDA_FOG) ? true : false;
-    bTextureGen = (gSP.geometryMode & RSP_ZELDA_TEXTURE_GEN) ? true : false;
-
-    bLighting = (gSP.geometryMode & RSP_ZELDA_LIGHTING) ? true : false;
-    bZBuffer = (gSP.geometryMode & RSP_ZELDA_ZBUFFER)  ? true : false;
-
-    RiceGL_SetCullMode(bCullFront, bCullBack);
-    
-    SetTextureGen(bTextureGen);
-
-    SetLighting( bLighting );
-    RiceGL_ZBufferEnable( bZBuffer );
-    RiceRender_SetFogEnable( bFog );
+    gSP.geometryMode &= gfx->words.w0 & 0x00FFFFFF;
+    gSP.geometryMode |= gfx->words.w1 & 0x00FFFFFF;
+    gRSP.bGeometryGBI2 = true;
+    RSP_GFX_InitGeometryMode();
 }
 
 

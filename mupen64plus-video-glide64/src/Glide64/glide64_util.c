@@ -64,21 +64,24 @@ typedef struct
 
 #define EvaLine(li, x, y) ((li->x) * (x) + (li->y) * (y) + (li->d))
 
-static INLINE void glideSetVertexPrimShading(VERTEX *v, uint32_t prim_color)
+/* The colours of a triangle that is not smooth, into the copies of its vertices
+ * at @to: the primitive's without shade, or that of the vertex its command
+ * names (Fast3D's; the first, otherwise). The alpha stays each vertex's, as the
+ * RSP has it: the fog is in it. */
+static void triangle_colors(VERTEX *to, VERTEX **vtx)
 {
-   v->r = (uint8_t)g_gdp.prim_color.r;
-   v->g = (uint8_t)g_gdp.prim_color.g;
-   v->b = (uint8_t)g_gdp.prim_color.b;
-   v->a = (uint8_t)g_gdp.prim_color.a;
-}
+   const VERTEX *from = vtx[__RSP.w0 >> 24 == 0xBF ? (__RSP.w1 >> 24 & 3) % 3 : 0];
+   const bool shade   = (gSP.geometryMode & G_SHADE) != 0;
+   int i;
 
-static INLINE void glideSetVertexFlatShading(VERTEX *v, VERTEX **vtx, uint32_t w1)
-{
-   int flag = MIN(2, (w1 >> 24) & 3);
-   v->a = vtx[flag]->a;
-   v->b = vtx[flag]->b;
-   v->g = vtx[flag]->g;
-   v->r = vtx[flag]->r;
+   for (i = 0; i < 3; i++)
+   {
+      to[i].r = shade ? from->r : (uint8_t)g_gdp.prim_color.r;
+      to[i].g = shade ? from->g : (uint8_t)g_gdp.prim_color.g;
+      to[i].b = shade ? from->b : (uint8_t)g_gdp.prim_color.b;
+      if (!shade)
+         to[i].a = (uint8_t)g_gdp.prim_color.a;
+   }
 }
 
 static void Create1LineEquation(LineEquationType *l, VERTEX *v1, VERTEX *v2, VERTEX *v3)
@@ -1206,21 +1209,10 @@ static int cull_tri(VERTEX **v) // type changed to VERTEX** [Dave2001]
    return false;
 }
 
-static void draw_tri_uv_calculation(VERTEX **vtx, VERTEX *v)
+static void draw_tri_uv_calculation(VERTEX *v)
 {
    unsigned i;
    //FRDP(" * CALCULATING VERTEX U/V: %d\n", v->number);
-
-   if (!(gSP.geometryMode & G_LIGHTING))
-   {
-      if (!(gSP.geometryMode & UPDATE_SCISSOR))
-      {
-         if (gSP.geometryMode & G_SHADE)
-            glideSetVertexFlatShading(v, vtx, __RSP.w1);
-         else
-            glideSetVertexPrimShading(v, g_gdp.prim_color.total);
-      }
-   }
 
    // Fix texture coordinates
    if (!v->uv_scaled)
@@ -1242,25 +1234,94 @@ static void draw_tri_uv_calculation(VERTEX **vtx, VERTEX *v)
    {
       unsigned index = i+1;
       if (rdp.tex >= index && rdp.cur_cache[i])
-         draw_tri_uv_calculation_update_shift(rdp.cur_tile+i, i, v);
+         draw_tri_uv_calculation_update_shift((rdp.cur_tile + i) & 7, i, v);
    }
 
    v->uv_calculated = rdp.tex_ctr;
 }
 
-static void draw_tri (VERTEX **vtx, uint16_t linew)
+/* A triangle all on the screen and in front of the eye, straight into the batch:
+ * false where it is not, or its depth is to go to RDRAM too, and nothing is
+ * drawn. */
+static bool draw_tri_on_screen(VERTEX **vtx)
 {
+   const bool prim_depth = gDP.otherMode.depthSource == G_ZS_PRIM;
+   const float max_z     = gSP.viewport.vtrans[2] + gSP.viewport.vscale[2];
+   const float prim_z    = (float)(g_gdp.prim_color.z & 0x7fff);
+   const int t0 = rdp.t0 << 1, t1 = rdp.t1 << 1;
+   grVertex *to;
    int i;
 
-   org_vtx = vtx;
+   if ((vtx[0]->scr_off | vtx[1]->scr_off | vtx[2]->scr_off) & 16)
+      return false;
+   if (gfx_plugin_accuracy >= 3 && fb_depth_render_enabled && dzdx && (rdp.flags & ZBUF_UPDATE))
+      return false;
+   /* (one whose vertices the game has put on the screen is not cut) */
+   if (!(vtx[0]->screen_translated & vtx[1]->screen_translated & vtx[2]->screen_translated & 2))
+      for (i = 0; i < 3; i++)
+      {
+         const VERTEX *v = vtx[i];
+         const float z   = prim_depth ? 0.0f : v->sz;
+         if (       v->sx > rdp.clip_max_x || v->sx < rdp.clip_min_x
+                 || v->sy > rdp.clip_max_y || v->sy < rdp.clip_min_y
+                 || (!prim_depth && z > max_z) || z < 0.0f)
+            return false;
+      }
+
+   if ((rdp.rm & 0xC10) == 0xC10)
+      grDepthBiasLevel(-deltaZ);
+   to = grBatchTriangles(1);
+   if (!to)
+      return true;
+   for (i = 0; i < 3; i++, to++)
+   {
+      const VERTEX *v = vtx[i];
+      to->x = v->sx;
+      to->y = v->sy;
+      to->z = ScaleZ(prim_depth ? prim_z : v->sz);
+      to->q = v->oow;
+      to->b = v->b;
+      to->g = v->g;
+      to->r = v->r;
+      to->a = v->a;
+      to->coord[t0]     = v->u_w[0];
+      to->coord[t0 + 1] = v->v_w[0];
+      to->coord[t1]     = v->u_w[1];
+      to->coord[t1 + 1] = v->v_w[1];
+   }
+   return true;
+}
+
+static void draw_tri (VERTEX **vtx, uint16_t linew)
+{
+   VERTEX copies[3], *copy[3];
+   int i;
 
    for (i = 0; i < 3; i++)
    {
       VERTEX *v = (VERTEX*)vtx[i];
 
       if (v->uv_calculated != rdp.tex_ctr)
-         draw_tri_uv_calculation(vtx, v);
+         draw_tri_uv_calculation(v);
    }
+
+   /* another triangle may have these vertices too, smooth */
+   if (!(gSP.geometryMode & G_SHADING_SMOOTH) &&
+         (gSP.geometryMode & (G_SHADE | G_LIGHTING)) != G_LIGHTING)
+   {
+      for (i = 0; i < 3; i++)
+      {
+         copies[i] = *vtx[i];
+         copy[i]   = &copies[i];
+      }
+      triangle_colors(copies, vtx);
+      vtx = copy;
+   }
+
+   if (!linew && draw_tri_on_screen(vtx))
+      return;
+
+   org_vtx  = vtx;
 
    rdp.clip = 0;
 

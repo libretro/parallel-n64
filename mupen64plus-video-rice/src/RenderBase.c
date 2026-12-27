@@ -194,6 +194,8 @@ void InitRenderBase(void)
 
 
     gSP.geometryMode    = 0;
+    gRSP.bGeometryGBI2  = false;
+    gRSP.flatVertex     = 0;
     gDP.otherMode.l     = 0;
     gDP.otherMode.h     = RSP_OTHERMODE_FIRST_H;
     gRDP.fillColor      = 0xFFFFFFFF;
@@ -708,14 +710,33 @@ void ProcessVertexData(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
 bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)
 {
    bool textureFlag;
+   const uint32_t color[3] = { g_dwVtxDifColor[dwV0], g_dwVtxDifColor[dwV1], g_dwVtxDifColor[dwV2] };
+   const bool flat = gRSP.flatVertex != 0 && status.primitiveType != PRIM_DMA_TRI;
 
    SP_Timing(SP_Each_Triangle);
+
+   if (flat)
+   {
+      /* (the alpha is each vertex's, as the RSP has it) */
+      const uint32_t rgb = color[gRSP.flatVertex - 1] & 0x00FFFFFF;
+      g_dwVtxDifColor[dwV0] = rgb | (color[0] & 0xFF000000);
+      g_dwVtxDifColor[dwV1] = rgb | (color[1] & 0xFF000000);
+      g_dwVtxDifColor[dwV2] = rgb | (color[2] & 0xFF000000);
+   }
 
    textureFlag = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled || gRSP.ucode == 6 );
 
    InitVertex(dwV0, gRSP.numVertices, textureFlag);
    InitVertex(dwV1, gRSP.numVertices+1, textureFlag);
    InitVertex(dwV2, gRSP.numVertices+2, textureFlag);
+
+   if (flat)
+   {
+      /* another triangle may have them too */
+      g_dwVtxDifColor[dwV0] = color[0];
+      g_dwVtxDifColor[dwV1] = color[1];
+      g_dwVtxDifColor[dwV2] = color[2];
+   }
 
    if(gRSP.numVertices == 0 && g_curRomInfo.bEnableTxtLOD && gRDP.otherMode.text_lod)
    {

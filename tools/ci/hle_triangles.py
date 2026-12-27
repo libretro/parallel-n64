@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""The triangles of a display list that share vertices, by every renderer.
+
+Each cell is a quad with a colour of its own at each vertex, drawn as two
+triangles: smooth, flat (each of its first vertex's colour, whatever another
+triangle made of that vertex before, but with its own alpha), one of each in
+either order, by one command, and so with lights; across the edges of the screen, in front of the eye and behind it; and
+with two textures, from tiles 0 and 1 and from 7 and 0. The middle of each
+triangle is what angrylion draws there. (But where the RSP cuts a flat one to
+the screen its colour is of the cut one's first corner, wherever that is: the
+renderers have the vertex's. And glN64 and Rice take a shade between vertices
+with the perspective, which the RDP does not.) By F3DEX and by F3DEX2.
+
+  hle_triangles.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
+"""
+import argparse, os, struct, sys, tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gliden64_hle_dl as hle  # noqa: E402
+from rdp_depths import F3DEX  # noqa: E402
+
+F3DEX2 = (b"RSP Gfx ucode F3DEX       fifo 2.05  Yoshitaka Yasumoto 1998 Nintendo.", 0x9551177B)
+VERTICES = hle.UDATA + 0x800
+LIGHTS = VERTICES + 0x2000
+LIST = LIGHTS + 0x100
+SIZE = 32
+SMOOTH, LIT = 0x200, 0x20000
+RGB = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
+ALPHA = (255, 200, 80, 40)
+NORMALS = ((127, 0, 0), (0, 127, 0), (0, 0, 127), (90, 90, 0))
+# (what, the modes and vertices of each triangle, x, y, the w of its last vertex, tile)
+CELLS = []
+
+
+def add(what, *triangles, **at):
+    n = sum("x" not in c for c in CELLS)
+    cell = {"what": what, "tris": triangles, "w": 1.0, "tile": None, "alpha": False, "pair": False}
+    if "x" not in at:
+        cell["place"] = (24 + n % 6 * 46, 20 + n // 6 * 44)
+    cell.update(at)
+    CELLS.append(cell)
+
+
+FIRST, SECOND = (0, 1, 2), (0, 2, 3)
+# (these reach far over the screen: first, and the rest over them)
+for mode, what in ((SMOOTH, "smooth"), (0, "flat")):
+    add(what + ", to behind the eye", (mode, FIRST), (mode, (2, 3, 0)), w=-0.5, x=1, place=(60 if mode else 210, 190))
+for light in (0, LIT):
+    name = "lit, " if light else ""
+    add(name + "smooth", (SMOOTH | light, FIRST), (SMOOTH | light, SECOND))
+    add(name + "flat", (light, FIRST), (light, SECOND))
+    add(name + "flat, from vertices the other has", (light, FIRST), (light, (2, 3, 0)))
+    add(name + "flat, then smooth", (light, (1, 2, 0)), (SMOOTH | light, SECOND))
+    add(name + "flat, by one command", (light, FIRST), (light, (2, 3, 0)), pair=True)
+    add(name + "the alpha of flat ones", (light, FIRST), (light, (2, 3, 0)), alpha=True)
+    add(name + "smooth, then flat", (SMOOTH | light, FIRST), (light, (2, 3, 0)))
+for mode, what in ((SMOOTH, "smooth"), (0, "flat")):
+    add(what + ", across the left edge", (mode, FIRST), (mode, (2, 3, 0)), x=1, place=(-12, 20 if mode else 60))
+    add(what + ", across the right edge", (mode, FIRST), (mode, (2, 3, 0)), x=1, place=(300, 20 if mode else 60))
+    add(what + ", across the top", (mode, FIRST), (mode, (2, 3, 0)), x=1, place=(100 if mode else 160, -12))
+    add(what + ", in perspective", (mode, FIRST), (mode, (2, 3, 0)), w=2.0)
+for tile in (0, 7):
+    add("the second texture after tile %d" % tile, (SMOOTH, FIRST), (SMOOTH, SECOND), tile=tile)
+
+
+def scene(ex2):
+    """the list and its vertices"""
+    out, vertices = [], []
+
+    def cmd(a, b=0):
+        out.extend([a & 0xFFFFFFFF, b & 0xFFFFFFFF])
+
+    cmd(0xED000000, 0x005003C0)
+    cmd(0xE7000000)
+    cmd(0xFF10013F, hle.FB)
+    cmd(0xEF300000)
+    cmd(0xF7000000, 0x18C718C7)
+    cmd(0xF64FC3BC)
+    cmd(0xE7000000)
+    # the texture: 8x8, half of it red and half blue
+    cmd(0xEF0000F0 | 6 << 9, 0)
+    cmd(0xFD100007, hle.TEX)
+    cmd(0xF5100400, 0x05000000)
+    cmd(0xE6000000)
+    cmd(0xF4000000, 0x0501C01C)
+    cmd(0xE7000000)
+    # the viewport, the matrices; one light, and the ambient one
+    for a, b in (((0xDC080008, hle.VP), (0xDA380007, hle.MTX), (0xDA380003, hle.MTX + 64), (0xDB020000, 24),
+                  (0xDC08060A, LIGHTS), (0xDC08090A, LIGHTS + 16), (0xDB0E0000, 0xFFFF)) if ex2 else
+                 ((0x03800010, hle.VP), (0x01030040, hle.MTX), (0x01020040, hle.MTX + 64), (0xBC000002, 0x80000040),
+                  (0x03860010, LIGHTS), (0x03880010, LIGHTS + 16), (0xBC00000E, 0xFFFF))):
+        cmd(a, b)
+
+    def geometry(mode):
+        if ex2:
+            cmd(0xD9000000)
+            cmd(0xD9FFFFFF, 4 | mode & LIT | (0x200000 if mode & SMOOTH else 0))
+        else:
+            cmd(0xB6000000, 0xFFFFFFFF)
+            cmd(0xB7000000, 4 | mode)
+
+    def texture(on, tile):
+        cmd((0xD7000000 | on << 1 if ex2 else 0xBB000000 | on) | tile << 8, 0x80008000 if on else 0)
+
+    for n, cell in enumerate(CELLS):
+        x, y = cell["place"]
+        lit = cell["tris"][0][0] & LIT
+        for k, (px, py) in enumerate(((x, y + SIZE), (x + SIZE, y + SIZE), (x + SIZE, y), (x, y))):
+            # the matrix makes w of z
+            w = cell["w"] if k == 2 else 1.0
+            colour = struct.pack(">bbbB", *(NORMALS[k] + (ALPHA[k],))) if lit else struct.pack(">BBBB", *(RGB[k] + (ALPHA[k],)))
+            scale = w if w > 0 else 1.0
+            vertices.append(struct.pack(">hhhHhh", int((px - 160) * scale), int((120 - py) * scale), int((w - 1) * 256), 0, 0x66, 0xA0) + colour)
+        cmd(0xE7000000)
+        if cell["tile"] is None:
+            cmd(0xEF000CF0, 0)
+            if cell["alpha"]:
+                cmd(0xFA000000, 0xFFFFFFFF)
+                cmd(0xFC35FE6B, 0xFFFFF9FC)                                  # PRIMITIVE by the shade's alpha
+            else:
+                cmd(0xFCFFFFFF, 0xFFFE793C)                                  # SHADE
+            texture(0, 0)
+        else:
+            # TEXEL0 and then the second one alone, in perspective: the texel is
+            # red by the first tile, and without the shift or the offset (rdp_lists.py)
+            cmd(0xEF180CF0, 0)
+            cmd(0xFCFFFFFF, 0xFFFCF279)
+            first, second = cell["tile"], cell["tile"] + 1 & 7
+            cmd(0xF5100400, first << 24 | 0x000C0030)
+            cmd(0xF2000000, first << 24 | 0x1C01C)
+            cmd(0xF5100400, second << 24 | 0x000C003F)
+            cmd(0xF2018000, second << 24 | 0x3401C)
+            texture(1, first)
+        # (vertices are lit as they are loaded)
+        geometry(SMOOTH | lit)
+        cmd(0x01004008 if ex2 else 0x04000000 | 4 << 10 | 63, VERTICES + 64 * n)
+        words = [a << 17 | b << 9 | c << 1 for _, (a, b, c) in cell["tris"]]
+        if cell["pair"]:
+            geometry(cell["tris"][0][0])
+            cmd((0x06000000 if ex2 else 0xB1000000) | words[0], words[1])
+        else:
+            for (mode, _), word in zip(cell["tris"], words):
+                geometry(mode)
+                cmd(*((0x05000000 | word, 0) if ex2 else (0xBF000000, word)))
+    cmd(0xE7000000)
+    cmd(0xE9000000)
+    cmd(0xDF000000 if ex2 else 0xB8000000)
+    return struct.pack(">%dI" % len(out), *out), b"".join(vertices)
+
+
+def cartridge(path, ex2):
+    words, vertices = scene(ex2)
+    text, first = F3DEX2 if ex2 else F3DEX
+    assert len(vertices) <= LIGHTS - VERTICES
+    lights = struct.pack(">BBBxBBBxbbbx4x", 200, 120, 250, 200, 120, 250, 110, 50, 20) + struct.pack(">BBBxBBBx8x", 30, 40, 5, 30, 40, 5)
+    # x, y as they are; z makes only w: clip w = 1 + z / 256
+    hle.cartridge(path, False, "HLE TRIANGLES", control=0x3302, areas={
+        hle.DL: struct.pack(">4I", 0xDE010000 if ex2 else 0x06010000, LIST, 0xDF000000 if ex2 else 0xB8000000, 0),
+        hle.MTX: hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, 0.001, 1 / 256.0], [0, 0, 0, 1]]) +
+        hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
+        hle.TEX: struct.pack(">8H", *([0xF801] * 4 + [0x003F] * 4)) * 8,
+        hle.UCODE: struct.pack(">I", first).ljust(0x1000, b"\0"),
+        hle.UDATA: (b"\0" * 0x40 + text + b"\0").ljust(0x800, b"\0"),
+        VERTICES: vertices.ljust(LIGHTS - VERTICES, b"\0") + lights.ljust(LIST - LIGHTS, b"\0") + words})
+
+
+def points():
+    """(what, x, y), one near the middle of each triangle and on the screen"""
+    out = []
+    for cell in CELLS:
+        x, y = cell["place"]
+        for k, (dx, dy) in enumerate(((21, 21), (13, 11))):
+            if cell["w"] < 0:
+                # by the vertex the other triangle has not: they lie over each other
+                (ax, ay), (bx, by), (cx, cy) = (0, SIZE), (SIZE if k == 0 else 0, SIZE if k == 0 else 0), (SIZE, 0)
+                weights = 0.10, 0.84, 0.06
+                dx = (weights[0] * ax + weights[1] * bx) + weights[2] * (cx + x - 160)
+                dy = (weights[0] * ay + weights[1] * by) + weights[2] * (cy + y - 120)
+                w = 0.94 + 0.06 * cell["w"]
+                dx, dy = int((dx + 0.94 * (x - 160)) / w + 160 - x), int((dy + 0.94 * (y - 120)) / w + 120 - y)
+            if x < 0 and k:
+                dx, dy = 23, 3
+            if y < 0:
+                dx, dy = (24, 24) if k == 0 else (6, 20)
+            out.append(("%s: triangle %d" % (cell["what"], k + 1), min(x + dx, 316), y + dy))
+    return out
+
+
+def colours(frame, blue_first):
+    h, out = len(frame) // (4 * 640), []
+    for _, x, y in points():
+        o = 4 * (y * h // 240 * 640 + x * 2)
+        c = tuple(frame[o:o + 3])
+        out.append(c[::-1] if blue_first else c)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--core", required=True)
+    ap.add_argument("--host", required=True)
+    ap.add_argument("--gl")
+    ap.add_argument("--vk")
+    a = ap.parse_args()
+    runs = [("sw", a.host, "angrylion", [])]
+    for api, host in (("gl", a.gl), ("vk", a.vk)):
+        if host:
+            runs += [(api, host, gfx, []) for gfx in ("gliden64", "glide64", "gln64")]
+            runs += [(api, host, "rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]])]
+    failed = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for ex2 in (0, 1):
+            rom, want = os.path.join(tmp, "triangles%d.z64" % ex2), None
+            cartridge(rom, ex2)
+            for api, host, gfx, options in runs:
+                try:
+                    got = colours(hle.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp,
+                                          "vulkan" if api == "vk" else "opengl", gfx, options=options), api != "vk")
+                except RuntimeError as e:
+                    print("%s %-9s %s" % (api, gfx, e))
+                    failed += 1
+                    continue
+                if want is None:
+                    # (its F3DEX takes more from the microcode's data for texture
+                    # coordinates than there is of it here)
+                    want = [RGB[2] if what.startswith("the second texture") else RGB[2 if k & 1 else 0] if what.startswith("flat") and ("across" in what or "behind" in what) else c
+                            for k, ((what, _, _), c) in enumerate(zip(points(), got))]
+                    wrong = [w for (w, _, _), c in zip(points(), got) if max(c) < 30]
+                else:
+                    wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
+                             for (what, _, _), g, w in zip(points(), got, want) if max(abs(p - q) for p, q in zip(g, w)) > 24
+                             and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
+                             and not (gfx in ("gln64", "rice") and what.startswith("smooth, in perspective"))]
+                print("%s %-9s %-6s %s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX",
+                                           "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
+                failed += bool(wrong)
+    print("%d failed" % failed)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

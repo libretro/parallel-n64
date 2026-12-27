@@ -58,7 +58,7 @@ enum
 #define G64VK_BLEND1_SHIFT 24
 #define G64VK_BLEND_BYTES  0xffff0000u
 
-/* the vertex: Glitch64's VBufVertex */
+/* the vertex: Glitch64's grVertex */
 #define G64VK_VERTEX_STRIDE 36
 #define G64VK_OFF_POS    0
 #define G64VK_OFF_COLOR  16  /* b, g, r, a bytes */

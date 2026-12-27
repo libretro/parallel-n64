@@ -251,6 +251,12 @@ void gli_drawer_thick_line(SPVertex *_out, u32 _v0, u32 _v1, f32 _half, u32 _fla
 	check(_v0 == 1 && _v1 == 2 && _half == 1.5f, "a thick line from its vertices, half its width either side");
 	say("thick-line");
 }
+/* (TriangleList.c's own rule: tools/ci/hle_triangles.py) */
+bool gli_drawer_flat_colors(void)
+{
+	return (gSP.geometryMode & G_LIGHTING) == 0 &&
+		(gSP.geometryMode & (G_SHADE | G_SHADING_SMOOTH)) != (G_SHADE | G_SHADING_SMOOTH);
+}
 static gli_copy_rect copied;
 void gli_drawer_copy_rect(RectVertex *_v, const gli_copy_rect *_p) { (void)_v; copied = *_p; say("copy-rect"); }
 static u32 clipOut = 3;
@@ -587,7 +593,7 @@ static void test_triangles(void)
 			gSP.geometryMode = modes[i];
 			RSP.LLE = lle[i];
 			gli_drawer_draw_triangles();
-			check(tris[0].flatColors == flat[i], "flat colours without lighting, shading or smooth shading, not for LLE");
+			check(tris[0].flatColors == flat[i], "flat colours where the shading mode has them, not for LLE");
 		}
 		RSP.LLE = 0;
 		gSP.geometryMode = G_SHADE | 0x200;

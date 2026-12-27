@@ -369,6 +369,7 @@ void RSP_GBI1_ClearGeometryMode(Gfx *gfx)
     dwMask = ((gfx->words.w1));
 
     gSP.geometryMode &= ~dwMask;
+    gRSP.bGeometryGBI2 = false;
     RSP_GFX_InitGeometryMode();
 }
 
@@ -381,6 +382,7 @@ void RSP_GBI1_SetGeometryMode(Gfx *gfx)
     dwMask = ((gfx->words.w1));
 
     gSP.geometryMode |= dwMask;
+    gRSP.bGeometryGBI2 = false;
     RSP_GFX_InitGeometryMode();
 }
 
@@ -653,6 +655,9 @@ void RSP_GBI1_Tri1(Gfx *gfx)
                 RiceRender_SetCombinerAndBlender();
                 bTrisAdded = true;
             }
+            /* its command says of which vertex a flat one's colour is */
+            if (gRSP.flatVertex)
+                gRSP.flatVertex = 1 + (gfx->tri1.flag & 3) % 3;
             PrepareTriangle(dwV0, dwV1, dwV2);
         }
 
@@ -660,6 +665,9 @@ void RSP_GBI1_Tri1(Gfx *gfx)
         dwPC += 8;
 
     } while (gfx->words.cmd == (uint8_t)RSP_TRI1);
+
+    if (gRSP.flatVertex)
+        gRSP.flatVertex = 1;
 
     __RSP.PC[__RSP.PCi] = dwPC-8;
 

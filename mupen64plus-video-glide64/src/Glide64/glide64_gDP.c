@@ -94,7 +94,7 @@ void glide64gDPLLETriangle(const uint32_t *cmd)
    const bool untested    = !(cmd[0] >> 24 & 1) && !prim_depth
          && (gDP.otherMode.depthCompare || gDP.otherMode.depthUpdate);
    rdp_tri_point points[RDP_TRI_POINTS];
-   VERTEX vtxbuf[RDP_TRI_POINTS];
+   grVertex vtxbuf[RDP_TRI_POINTS];
    lle_texture tex[2];
    unsigned vn, k, i, textures = 0;
    float scale_x, scale_y, offset_x, offset_y, prim_z;
@@ -128,31 +128,30 @@ void glide64gDPLLETriangle(const uint32_t *cmd)
          textures |= 1 << i;
       }
 
-   memset(vtxbuf, 0, vn * sizeof(VERTEX));
    for (k = 0; k < vn; k++)
    {
       const rdp_tri_point *p = &points[k];
-      VERTEX *v = &vtxbuf[k];
+      grVertex *v = &vtxbuf[k];
+      /* untextured, W is the RDP's default of 3.0, 1.0 added as ever */
+      float w = persp ? (float)(4294901760.0 / (double)0x40000) : 1.0f, s = 0.0f, t = 0.0f;
       v->r = (uint8_t)RDP_TRI_SHADE(p->r);
       v->g = (uint8_t)RDP_TRI_SHADE(p->g);
       v->b = (uint8_t)RDP_TRI_SHADE(p->b);
       v->a = (uint8_t)RDP_TRI_SHADE(p->a);
-      /* untextured, W is the RDP's default of 3.0, 1.0 added as ever */
-      v->w = persp ? (float)(4294901760.0 / (double)0x40000) : 1.0f;
       if (texture)
       {
          if (persp)
          {
             /* the vertex W is the RDP's own: the GPU's perspective then
              * gives the RDP's S/W and T/W between the vertices */
-            v->ou = (float)(p->s / p->w * 1024.0);
-            v->ov = (float)(p->t / p->w * 1024.0);
-            v->w  = (float)(4294901760.0 / p->w);
+            s = (float)(p->s / p->w * 1024.0);
+            t = (float)(p->t / p->w * 1024.0);
+            w = (float)(4294901760.0 / p->w);
          }
          else
          {
-            v->ou = (float)(p->s / 2097152.0);
-            v->ov = (float)(p->t / 2097152.0);
+            s = (float)(p->s / 2097152.0);
+            t = (float)(p->t / 2097152.0);
          }
       }
       v->x       = (float)p->x * scale_x + offset_x;
@@ -165,26 +164,19 @@ void glide64gDPLLETriangle(const uint32_t *cmd)
          /* below 0 scaled alike: put to 0 at a corner it would bend the plane */
          v->z    = v->z < 0.0f && !settings.n64_z_scale ? v->z * Z_SCALE : ScaleZ(v->z);
       }
-      v->q       = 1.0f / v->w;
+      v->q       = 1.0f / w;
 
+      /* (each texture in its own unit: rdp.t0 and rdp.t1) */
       for (i = 0; i < 2; i++)
       {
-         const lle_texture *t = &tex[i];
-         if (!(textures >> i & 1))
-         {
-            v->u[i]   = v->ou;
-            v->v[i]   = v->ov;
-            continue;
-         }
-         v->u[i]      = ((v->ou * t->shift[0] - t->start[0]) * t->scale[0] + t->offset) / v->w;
-         v->v[i]      = ((v->ov * t->shift[1] - t->start[1]) * t->scale[1] + t->offset) / v->w;
-         v->u_w[i]    = v->u[i];
-         v->v_w[i]    = v->v[i];
+         const lle_texture *x = &tex[i];
+         const bool on   = (textures >> i & 1) != 0;
+         v->coord[2 * i]     = on ? ((s * x->shift[0] - x->start[0]) * x->scale[0] + x->offset) * v->q : s;
+         v->coord[2 * i + 1] = on ? ((t * x->shift[1] - x->start[1]) * x->scale[1] + x->offset) * v->q : t;
       }
    }
    grCullMode(GR_CULL_DISABLE);
-   ConvertCoordsConvert (vtxbuf, vn);
-   grDrawVertexArrayContiguous (list ? GR_TRIANGLES : GR_TRIANGLE_STRIP, vn, vtxbuf);
+   grDrawVertices (list ? GR_TRIANGLES : GR_TRIANGLE_STRIP, vn, vtxbuf);
    if (untested)
    {
       rdp.flags   |= ZBUF_ENABLED;

@@ -502,7 +502,7 @@ static void tex_cache(void)
    if (rdp.tex & 1)
       GetTexInfo (0, rdp.cur_tile);
    if (rdp.tex & 2)
-      GetTexInfo (1, rdp.cur_tile+1);
+      GetTexInfo (1, (rdp.cur_tile + 1) & 7);
 
    /* tile 0 in TMU 0, tile 1 in TMU 1: the shader runs the N64's
     * combiner itself (Combine.c), and reads both */
@@ -568,7 +568,7 @@ static void tex_cache(void)
          if (tmu >= NUM_TMU)
             continue;
 
-         tile = rdp.cur_tile + i;
+         tile = (rdp.cur_tile + i) & 7;
 
 
          if (rdp.cur_cache[i])
@@ -628,7 +628,7 @@ static void LoadTex(int id, int tmu)
    int shift, size_max, wid, hei, slot;
    uint32_t size_x, size_y, real_x, real_y, result;
    CACHE_LUT *cache;
-   int td = rdp.cur_tile + id;
+   int td = (rdp.cur_tile + id) & 7;
 
    if (texinfo[id].width < 0 || texinfo[id].height < 0)
       return;
