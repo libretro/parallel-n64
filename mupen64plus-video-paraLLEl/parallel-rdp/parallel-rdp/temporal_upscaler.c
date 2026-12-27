@@ -160,6 +160,10 @@ typedef struct upscaler_prim
    double plane[7][3];
    /* the constant colours it takes (rdp_upscaler_set_colors) */
    uint32_t colors[2];
+   /* and what of the shade: 0 where it is not known; and that, at the
+    * vertices of one given by those */
+   uint32_t shade_taken;
+   uint32_t shade[3];
    /* the renderer's name for it, or 0 */
    uint32_t writer;
    /* rdp_upscaler_texture_t: s and t are the planes from @picture on, 0
@@ -286,6 +290,9 @@ struct rdp_upscaler
    bool kin_made;
    uint64_t kind;
    uint32_t colors[2];
+   uint32_t shade_taken;
+   uint32_t shade[3];
+   bool shade_given;
 
    rdp_upscaler_vertex_t *vertices;
    unsigned cap_vertices;
@@ -811,6 +818,7 @@ static upscaler_prim_t *upscaler_add_prim(const rdp_upscaler_t *u, upscaler_reco
    p->kind      = kind;
    p->colors[0] = u->colors[0];
    p->colors[1] = u->colors[1];
+   p->shade_taken = u->shade_taken;
    p->flags     = flags;
    p->ordinal   = 0;
    p->writer    = 0;
@@ -1074,7 +1082,7 @@ void rdp_upscaler_set_blended(rdp_upscaler_t *u, bool flat)
 }
 
 /* Whether one of the four things a combiner takes, @a, @b, @c and @d, is
- * @which: 3 the primitive's colour, 5 the environment's */
+ * @which: 3 the primitive's colour, 4 the shade, 5 the environment's */
 #define UPSCALER_TAKES(a, b, c, d, which) \
    (((a) & 15) == (which) || ((b) & 15) == (which) || ((c) & 31) == (which) || ((d) & 7) == (which))
 
@@ -1084,11 +1092,11 @@ void rdp_upscaler_set_colors(rdp_upscaler_t *u, const uint32_t *combine, bool tw
    unsigned i;
    if (!u)
       return;
-   for (i = 0; i < 2; i++)
+   for (i = 0; i < 3; i++)
    {
-      const uint32_t which = i ? 5 : 3;
+      const uint32_t which = 3 + i;
       /* (as the multiplier, the alpha alone) */
-      const uint32_t alpha = i ? 12 : 10;
+      const uint32_t alpha = 10 + i;
       uint32_t mask        = 0;
       if (UPSCALER_TAKES(hi >> 5, lo >> 24, hi, lo >> 6, which)
             || (two_cycles && UPSCALER_TAKES(hi >> 20, lo >> 28, hi >> 15, lo >> 15, which)))
@@ -1097,26 +1105,82 @@ void rdp_upscaler_set_colors(rdp_upscaler_t *u, const uint32_t *combine, bool tw
             || (two_cycles && (UPSCALER_TAKES((hi >> 12) & 7, (lo >> 12) & 7, (hi >> 9) & 7, lo >> 9, which)
                   || ((hi >> 15) & 31) == alpha)))
          mask |= 0xffu;
-      u->colors[i] = (i ? env : prim) & mask;
+      if (i == 1)
+         u->shade_taken = mask;
+      else
+         u->colors[i / 2] = (i ? env : prim) & mask;
    }
 }
 
-/* How much of another colour @p is than @q, which it was, in
- * rdp_upscaler_vertex_t's levels: from an eighth of 64 on, all */
-static uint32_t upscaler_fade(const upscaler_prim_t *p, const upscaler_prim_t *q)
+void rdp_upscaler_set_shade(rdp_upscaler_t *u, const uint32_t *shade)
 {
-   unsigned i, k, most = 0;
+   if (!u)
+      return;
+   memcpy(u->shade, shade, sizeof(u->shade));
+   u->shade_given = true;
+}
+
+/* The most a byte of @a is from that of @b */
+static unsigned upscaler_bytes_apart(uint32_t a, uint32_t b)
+{
+   unsigned k, most = 0;
+   for (k = 0; k < 32 && a != b; k += 8)
+   {
+      const int now = (int)((a >> k) & 0xff), was = (int)((b >> k) & 0xff);
+      const unsigned d = (unsigned)(now > was ? now - was : was - now);
+      if (d > most)
+         most = d;
+   }
+   return most;
+}
+
+/* How far, of 255, the shade @p takes is from what it was on @q, a middle
+ * of it: at @x, @y now, @was_x, @was_y then, in native pixels, of one of the
+ * RDP's; of its vertices, @perm's of @q, of one given by those */
+static unsigned upscaler_shade_apart(const upscaler_prim_t *p, const upscaler_prim_t *q, const unsigned *perm,
+      double x, double y, double was_x, double was_y)
+{
+   const uint32_t taken = p->shade_taken & q->shade_taken;
+   unsigned i, sum = 0;
+   double most = 0.0;
+   if (!taken)
+      return 0;
+   if (p->flags & UPSCALER_VERTICES)
+   {
+      if (!(q->flags & UPSCALER_VERTICES))
+         return 0;
+      for (i = 0; i < 3; i++)
+         sum += upscaler_bytes_apart(p->shade[i] & taken, q->shade[perm[i]] & taken);
+      return sum / 3;
+   }
+   if ((q->flags & UPSCALER_VERTICES) || !(p->flags & q->flags & RDP_UPSCALER_SHADED))
+      return 0;
+   for (i = 0; i < 4; i++)
+      if ((taken >> (24 - 8 * i)) & 0xff)
+      {
+         /* (16.16) */
+         double now = (p->plane[i][0] + p->plane[i][1] * x + p->plane[i][2] * y) / 65536.0;
+         double was = (q->plane[i][0] + q->plane[i][1] * was_x + q->plane[i][2] * was_y) / 65536.0;
+         now  = now < 0.0 ? 0.0 : now > 255.0 ? 255.0 : now;
+         was  = was < 0.0 ? 0.0 : was > 255.0 ? 255.0 : was;
+         now -= was;
+         if (fabs(now) > most)
+            most = fabs(now);
+      }
+   return (unsigned)most;
+}
+
+/* How much of another colour @p is than @q, which it was, in
+ * rdp_upscaler_vertex_t's levels: from an eighth of 64 on, all. @shade: as
+ * upscaler_shade_apart has it. */
+static uint32_t upscaler_fade(const upscaler_prim_t *p, const upscaler_prim_t *q, unsigned shade)
+{
+   unsigned i, most = shade;
    for (i = 0; i < 2; i++)
    {
-      if (p->colors[i] == q->colors[i])
-         continue;
-      for (k = 0; k < 32; k += 8)
-      {
-         const int now = (int)((p->colors[i] >> k) & 0xff), was = (int)((q->colors[i] >> k) & 0xff);
-         const unsigned d = (unsigned)(now > was ? now - was : was - now);
-         if (d > most)
-            most = d;
-      }
+      const unsigned d = upscaler_bytes_apart(p->colors[i], q->colors[i]);
+      if (d > most)
+         most = d;
    }
    if (most >= 8)
       return RDP_UPSCALER_FADE_LEVELS << RDP_UPSCALER_FADE_SHIFT;
@@ -1274,6 +1338,11 @@ void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
    memset(p->grow_y, 0, sizeof(p->grow_y));
    memset(p->plane, 0, sizeof(p->plane));
    p->texels = texels;
+   if (u->shade_given)
+      memcpy(p->shade, u->shade, sizeof(p->shade));
+   else
+      p->shade_taken = 0;
+   u->shade_given = false;
    if (planes)
       memcpy(p->plane[4], planes, 9 * sizeof(double));
    for (i = 0; i < 3; i++)
@@ -2772,7 +2841,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          /* (without a scene there is nothing for it to be in front of) */
          novelty = (fresh ? UPSCALER_FRESH : 0u) | (flags && overlay ? UPSCALER_FRONT : 0u);
          if (q)
-            novelty |= upscaler_fade(p, q);
+            novelty |= upscaler_fade(p, q, 0);
          /* (and what is not, a backdrop, is behind all of it: that depth is
           * not kept, but says what hid it) */
          depth   = flags ? 0.0f : 1.0f;
@@ -2834,6 +2903,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool by_corners = false;
          bool backdrop   = false;
          bool slides     = false;
+         static const unsigned order[3] = { 0, 1, 2 };
+         unsigned shade  = 0;
 
          if (!still)
          {
@@ -3098,7 +3169,14 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             flags |= RDP_UPSCALER_BLENDED_SOLID;
          novelty = (fresh ? UPSCALER_FRESH : 0u) | (front && overlay ? UPSCALER_FRONT : 0u);
          if (q)
-            novelty |= upscaler_fade(p, q);
+         {
+            if (p->shade_taken && !(p->flags & UPSCALER_VERTICES))
+               upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+            shade    = upscaler_shade_apart(p, q, told ? order : perm, rx, ry,
+                  moved ? affine[0] * rx + affine[1] * ry + affine[2] : rx,
+                  moved ? affine[3] * rx + affine[4] * ry + affine[5] : ry);
+            novelty |= upscaler_fade(p, q, shade);
+         }
          /* (as a backdrop's rectangles are) */
          hidden  = !(flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE));
          if (hidden && !blended)

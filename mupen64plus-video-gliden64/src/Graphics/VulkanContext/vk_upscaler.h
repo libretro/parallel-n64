@@ -52,6 +52,8 @@ typedef struct gliden64_upscaler_view
    uint64_t kind;
    /* left, top, right and bottom, in native pixels */
    float scissor[4];
+   bool flat;                 /* a triangle is one colour, its vertices' flat one */
+   bool lit;                  /* their colours are normals, for the shader to light */
 } gliden64_upscaler_view;
 
 /* Triangles about to be drawn, as the game has them (what the GPU is given

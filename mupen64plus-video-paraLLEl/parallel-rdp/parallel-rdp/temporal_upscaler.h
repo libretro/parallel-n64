@@ -295,6 +295,11 @@ void rdp_upscaler_set_kind(rdp_upscaler_t *u, uint64_t kind);
  * both of its cycles; what it does not take of @prim and @env, r g b a from
  * the highest byte, does not count. */
 void rdp_upscaler_set_colors(rdp_upscaler_t *u, const uint32_t *combine, bool two_cycles, uint32_t prim, uint32_t env);
+/* And the shade at the three vertices of the triangle given next, as r g b a
+ * from the highest byte each, of one given by its vertices (the RDP's have
+ * it in their attributes): a thing that light falls on as it goes past is
+ * another colour too. For that one alone. */
+void rdp_upscaler_set_shade(rdp_upscaler_t *u, const uint32_t *shade);
 
 /* What the triangle just given shows: a sky is drawn on the same corners
  * every frame and moves within them, water slides on its own. */

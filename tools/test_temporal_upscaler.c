@@ -565,6 +565,66 @@ static void test_fades(void)
    }
 }
 
+/* So does one that light falls on: its shade is another, where it takes that */
+static void test_shade_fades(void)
+{
+   static const uint32_t shaded[2] = { 0x00000000u, 0x00000107u }, texel[2] = { 0x00000000u, 0x00000047u };
+   static const struct { bool taken; int by, move; unsigned level; const char *what; } c[] = {
+      { true, 0, 0, 0, "the shade it had" },
+      { true, 40, 0, 13, "a brighter one: all of it" },
+      { true, -2, 0, 4, "a little darker: a part" },
+      { false, 40, 0, 0, "a brighter one that is not taken" },
+      { true, 0, 12, 0, "the shade it had, elsewhere" }
+   };
+   unsigned i, given;
+   for (given = 0; given < 2; given++)
+      for (i = 0; i < sizeof(c) / sizeof(c[0]); i++)
+      {
+         rdp_upscaler_t *u = rdp_upscaler_new();
+         rdp_upscaler_geometry_t g;
+         int frame;
+         rdp_upscaler_configure(u, true, 8, false);
+         scanout(u, FB, &g);
+         for (frame = 0; frame < 2; frame++)
+         {
+            const int by = frame ? c[i].by : 0, move = frame ? c[i].move : 0;
+            const unsigned flags = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_SHADED;
+            rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+            rdp_upscaler_set_colors(u, c[i].taken ? shaded : texel, false, 0, 0);
+            if (given)
+            {
+               float xyz[9] = { 100.0f, 50.0f, 0.5f, 60.0f, 100.0f, 0.5f, 150.0f, 150.0f, 0.5f };
+               uint32_t shade[3];
+               unsigned k;
+               for (k = 0; k < 3; k++)
+               {
+                  xyz[3 * k] += (float)move;
+                  shade[k] = (uint32_t)(100 + 20 * (int)k + by) * 0x01010100u | 0xffu;
+               }
+               rdp_upscaler_set_shade(u, shade);
+               rdp_upscaler_triangle_vertices(u, xyz, NULL, sig(1), 1, flags);
+            }
+            else
+            {
+               rdp_upscaler_triangle_t t;
+               unsigned k;
+               make_triangle(&t, 100 + move, 50, 60 + move, 100, 150 + move, 150);
+               for (k = 0; k < 3; k++)
+               {
+                  /* (half a level a pixel across) */
+                  t.attr[k]    = (100 + by) * 65536;
+                  t.attr_dx[k] = 32768;
+                  t.attr_de[k] = 0;
+               }
+               rdp_upscaler_triangle(u, &t, sig(1), flags, 0, SCALE);
+            }
+            scanout(u, FB, &g);
+         }
+         CHECK(fade_of(&g) == c[i].level, c[i].what);
+         rdp_upscaler_free(u);
+      }
+}
+
 /* A window's motion is that of what is seen in it where one colour is all
  * there is behind the scene, not where a picture is, which has its own */
 static void test_over_plain(void)
@@ -2203,6 +2263,7 @@ static void test_all(void)
    test_translucent();
    test_over_plain();
    test_fades();
+   test_shade_fades();
    test_history();
 }
 

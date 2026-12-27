@@ -1317,6 +1317,8 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	_view->screen_scale[1] = -2.0f * scaleY;
 	_view->scale = pCurrent->m_scale;
 	_view->textured = 0;
+	_view->flat = 0;
+	_view->lit = 0;
 	_view->kind = upscaler_textured() ? upscaler_kind() : 0;
 	_view->scissor[0] = gDP.scissor.ulx;
 	_view->scissor[1] = gDP.scissor.uly;
@@ -1414,6 +1416,8 @@ static void upscaler_triangles(const gli_draw_triangles_params *_params, u32 _el
 	if (state & 4)
 		flags |= RDP_UPSCALER_TRANSLUCENT;
 	upscaler_texture(&view);
+	view.flat = _params->flatColors;
+	view.lit = gli_isHWLightingAllowed();
 	if (_params->whole != NULL) {
 		/* Cut at the edge of the screen a triangle has its corners there,
 		 * which stay where they are as it slides past: how far it went is

@@ -364,7 +364,8 @@ static bool upscaler_planes(const up_vertex *v, bool screen, const gliden64_upsc
 }
 
 static void upscaler_keep(const float *xyz, const double *planes, const gliden64_upscaler_view *view,
-      uint64_t signature, uint32_t texels, const rdp_upscaler_texture_t *texture, unsigned flags)
+      uint64_t signature, uint32_t texels, const rdp_upscaler_texture_t *texture, const uint32_t *shade,
+      unsigned flags)
 {
    if (view->cull)
    {
@@ -380,6 +381,8 @@ static void upscaler_keep(const float *xyz, const double *planes, const gliden64
       }
    }
    rdp_upscaler_set_kind(up_geometry, view->kind);
+   if (shade)
+      rdp_upscaler_set_shade(up_geometry, shade);
    rdp_upscaler_triangle_vertices(up_geometry, xyz, planes, signature, texels, flags);
    if (texture)
       rdp_upscaler_set_texture(up_geometry, texture);
@@ -404,6 +407,15 @@ static uint32_t upscaler_texels(const SPVertex *a, const SPVertex *b, const SPVe
    return (uint32_t)(h ^ (h >> 32));
 }
 
+static uint32_t upscaler_rgba(const float *c)
+{
+   uint32_t v = 0;
+   unsigned i;
+   for (i = 0; i < 4; i++)
+      v = (v << 8) | (uint32_t)(c[i] <= 0.0f ? 0.0f : c[i] >= 1.0f ? 255.0f : c[i] * 255.0f + 0.5f);
+   return v;
+}
+
 static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVertex *c,
       const gliden64_upscaler_view *view, uint64_t signature, unsigned flags)
 {
@@ -416,11 +428,15 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
    uint32_t texels;
    rdp_upscaler_texture_t texture;
    float st[6];
+   uint32_t shade[3];
 
    upscaler_vertex(a, &in[0]);
    upscaler_vertex(b, &in[1]);
    upscaler_vertex(c, &in[2]);
    have_planes = upscaler_planes(in, screen, view, planes);
+   shade[0] = upscaler_rgba(view->flat ? &a->flat_r : &a->r);
+   shade[1] = upscaler_rgba(view->flat ? &b->flat_r : &b->r);
+   shade[2] = upscaler_rgba(view->flat ? &c->flat_r : &c->r);
 
    /* (as the game gives them: they are its vertices' own) */
    texels = upscaler_texels(a, b, c);
@@ -472,14 +488,14 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
       if (in[i].w < UP_NEAR_W)
          flags |= RDP_UPSCALER_NEAR_CUT;
    upscaler_keep(xyz, have_planes ? planes : NULL, view, signature, texels,
-         view->textured ? &texture : NULL, flags);
+         view->textured ? &texture : NULL, view->lit ? NULL : shade, flags);
    if (n == 4)
    {
       float second[9];
       memcpy(&second[0], &xyz[0], 3 * sizeof(float));
       memcpy(&second[3], &xyz[6], 6 * sizeof(float));
       upscaler_keep(second, have_planes ? planes : NULL, view, signature, texels,
-            view->textured ? &texture : NULL, flags | RDP_UPSCALER_SECOND_HALF);
+            view->textured ? &texture : NULL, view->lit ? NULL : shade, flags | RDP_UPSCALER_SECOND_HALF);
    }
 }
 
@@ -597,15 +613,6 @@ void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
       vertices[i].x += 2.0f * jitter_x / view->viewport[2] * w;
       vertices[i].y += 2.0f * jitter_y / view->viewport[3] * w;
    }
-}
-
-static uint32_t upscaler_rgba(const float *c)
-{
-   uint32_t v = 0;
-   unsigned i;
-   for (i = 0; i < 4; i++)
-      v = (v << 8) | (uint32_t)(c[i] <= 0.0f ? 0.0f : c[i] >= 1.0f ? 255.0f : c[i] * 255.0f + 0.5f);
-   return v;
 }
 
 void gliden64_upscaler_colors(const uint32_t *combine, bool two_cycles, const float *prim, const float *env)
