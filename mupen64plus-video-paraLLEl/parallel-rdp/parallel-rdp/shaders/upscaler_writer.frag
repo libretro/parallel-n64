@@ -18,8 +18,8 @@ layout(location = 4) flat in vec3 vPlaneD0;
 layout(location = 5) flat in vec3 vPlaneD1;
 layout(location = 6) flat in vec3 vPlaneDW;
 /* the low 16 bits of the primitive's name as a writer, and the high 8, with
- * 256 more for one that shows what was not in the frame before and 512 for
- * one in front of the scene */
+ * 256 more for one that shows what was not in the frame before, 512 for
+ * one in front of the scene and 1024 for each level of its fading */
 layout(location = 7) flat in vec2 vWriter;
 layout(location = 0) out vec2 FragMotion;
 /* The mask, but what upscaler_seen.frag has of it, in even levels up to
@@ -93,8 +93,9 @@ void main()
 		discard;
 	vec2 motion = upscaler_motion();
 	uint novelty = uint(vWriter.y) >> 8u;
-	bool front = novelty >= 2u;
-	float mask = front ? 2.0 : 0.0;
+	bool front = (novelty & 2u) != 0u;
+	/* (what fades is another colour than its history) */
+	float mask = max(front ? 2.0 : 0.0, float(novelty >> 2u) * UPSCALER_FADE);
 	if (registers.before > 1.5)
 		mask = texelFetch(uBefore, ivec2(gl_FragCoord.xy), 0).x * 255.0;
 	else if ((novelty & 1u) != 0u)
@@ -120,7 +121,7 @@ void main()
 						mask = UPSCALER_NO_HISTORY;
 				}
 				else if (level != 0u && (level & 1u) == 0u)
-					mask = float(level + 1u);
+					mask = max(mask, float(level + 1u));
 				/* what comes out from behind anything else has none either */
 				if (!front && upscaler_uncovered(was, motion))
 					mask = UPSCALER_NO_HISTORY;

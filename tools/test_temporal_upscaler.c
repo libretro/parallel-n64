@@ -518,6 +518,53 @@ static void test_translucent(void)
    rdp_upscaler_free(u);
 }
 
+/* The level of fading of the first triangle drawn of @g */
+static unsigned fade_of(const rdp_upscaler_geometry_t *g)
+{
+   return g->num_vertices ? (unsigned)g->vertices[0].writer_high >> RDP_UPSCALER_FADE_SHIFT : 99;
+}
+
+/* A thing that fades is told to be another colour than it was, by as much
+ * as the constant colours it takes changed */
+static void test_fades(void)
+{
+   /* (cycle 1's, then what cycle 2 has: the texel by the shade and the
+    * environment's alpha; the texel alone; the texel by the primitive's
+    * colour in the first of two cycles) */
+   static const struct { uint32_t combine[2]; bool two; uint32_t prim[2], env[2]; unsigned level; const char *what; } c[] = {
+      { { 0x00121824u, 0xff33ffffu }, false, { 0, 0 }, { 0xffffffffu, 0xffffffffu }, 0, "nothing changed" },
+      { { 0x00000000u, 0x00000005u }, false, { 0, 0 }, { 0xffffff80u, 0xffffff78u }, 13, "the environment's alpha by 8: all of it" },
+      { { 0x00000000u, 0x00000005u }, false, { 0, 0 }, { 0xffffff80u, 0xffffff7eu }, 4, "by 2: a part" },
+      { { 0x00000000u, 0x00000005u }, false, { 0, 0 }, { 0x00ffff80u, 0xffffff80u }, 0, "its colour, which is not taken" },
+      { { 0x00000000u, 0x00000007u }, false, { 0, 0xffffffffu }, { 0, 0xffffffffu }, 0, "neither is taken" },
+      { { 0x00018000u, 0x00000007u }, true, { 0x10000000u, 0x40000000u }, { 0, 0 }, 13, "the primitive's, in the first of two cycles" },
+      { { 0x00018000u, 0x00000007u }, false, { 0x10000000u, 0x40000000u }, { 0, 0 }, 0, "which does not run" },
+      { { 0x0000000cu, 0x00000007u }, false, { 0, 0 }, { 0x000000ffu, 0x0000003fu }, 13, "the environment's alpha by which another is multiplied" }
+   };
+   unsigned i;
+   for (i = 0; i < sizeof(c) / sizeof(c[0]); i++)
+   {
+      rdp_upscaler_t *u = rdp_upscaler_new();
+      rdp_upscaler_geometry_t g;
+      rdp_upscaler_triangle_t t;
+      int frame;
+      rdp_upscaler_configure(u, true, 8, false);
+      scanout(u, FB, &g);
+      for (frame = 0; frame < 2; frame++)
+      {
+         rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+         rdp_upscaler_set_colors(u, c[i].combine, c[i].two, c[i].prim[frame], c[i].env[frame]);
+         make_triangle(&t, 100, 50, 60, 100, 150, 150);
+         rdp_upscaler_triangle(u, &t, sig(1), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE, 0, SCALE);
+         scanout(u, FB, &g);
+         if (!frame)
+            CHECK(fade_of(&g) == 0, "what was not there before does not fade");
+      }
+      CHECK(fade_of(&g) == c[i].level, c[i].what);
+      rdp_upscaler_free(u);
+   }
+}
+
 /* A window's motion is that of what is seen in it where one colour is all
  * there is behind the scene, not where a picture is, which has its own */
 static void test_over_plain(void)
@@ -2155,6 +2202,7 @@ static void test_all(void)
    test_planes();
    test_translucent();
    test_over_plain();
+   test_fades();
    test_history();
 }
 

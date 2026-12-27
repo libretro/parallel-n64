@@ -1303,6 +1303,7 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	const FrameBuffer *pDrawn;
 	const gli_fb *pCurrent;
 	f32 scaleX, scaleY;
+	u32 combine[2];
 	if (!gliden64_upscaler_active())
 		return 0;
 	pDrawn = gli_fb_drawn();
@@ -1321,6 +1322,12 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	_view->scissor[1] = gDP.scissor.uly;
 	_view->scissor[2] = gDP.scissor.lrx;
 	_view->scissor[3] = gDP.scissor.lry;
+	combine[0] = combine[1] = 0;
+	if (gDP.otherMode.cycleType <= G_CYC_2CYCLE) {
+		combine[0] = (u32)(gDP.combine.mux >> 32);
+		combine[1] = (u32)gDP.combine.mux;
+	}
+	gliden64_upscaler_colors(combine, gDP.otherMode.cycleType == G_CYC_2CYCLE, &gDP.primColor.r, &gDP.envColor.r);
 	*_state = vkr_draw_state(g_r, &_view->cull);
 	return 1;
 }
@@ -1403,7 +1410,8 @@ static void upscaler_triangles(const gli_draw_triangles_params *_params, u32 _el
 		flags |= RDP_UPSCALER_DEPTH_TEST;
 	if (state & 2)
 		flags |= RDP_UPSCALER_DEPTH_WRITE;
-	else if (state & 4)
+	/* (and one that writes its depth: a thing that fades away does) */
+	if (state & 4)
 		flags |= RDP_UPSCALER_TRANSLUCENT;
 	upscaler_texture(&view);
 	if (_params->whole != NULL) {

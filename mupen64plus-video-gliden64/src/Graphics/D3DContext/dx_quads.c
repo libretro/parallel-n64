@@ -125,6 +125,8 @@ const uint32_t *dxq_write(spv_module *m, int kind, unsigned samples, unsigned *c
  * jitter moves, and what stands still there shimmers. */
 #define MOTION_NEW        230.f
 #define MOTION_NO_HISTORY 231.f
+/* and what a level of a thing that fades has of it (rdp_upscaler_vertex_t) */
+#define MOTION_FADE       14.f
 
 enum { MP_INV_RESOLUTION = 0, MP_TRANSLUCENT, MP_ORIGIN, MP_FARTHEST, MP_BEFORE, MP_VIEW, MP_COUNT };
 
@@ -371,7 +373,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
       spv_v    fc, a0, a1, aw, d0, d1, dw, x, w, farthest;
       spv_var  frag_motion, frag_translucent, motion;
       spv_if_t has_planes, has_w, has_det, near_enough, other;
-      spv_v    in_name, mask, fresh, front, whole;
+      spv_v    in_name, mask, fresh, front, whole, fade;
       uint32_t names = 0, behind = 0; /* or the mask of the frame before */
       uint32_t depths = 0;            /* and its depth */
 
@@ -381,6 +383,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
       fresh.t    = T_F1;
       front      = fresh;
       whole      = fresh;
+      fade       = fresh;
       frag_motion.id = 0;
       for (k = 0; k < 6; k++)
       {
@@ -413,6 +416,9 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          spv_c over, translucent, is_own, draws;
          fresh = spv_floor(m, spv_mul(m, full, spv_f(m, 1.f / 65536.f)));
          own   = spv_sub(m, full, spv_mul(m, fresh, spv_f(m, 65536.f)));
+         fade  = spv_floor(m, spv_mul(m, fresh, spv_f(m, 0.25f)));
+         fresh = spv_sub(m, fresh, spv_mul(m, fade, spv_f(m, 4.f)));
+         fade  = spv_mul(m, fade, spv_f(m, MOTION_FADE / 255.f));
          front = spv_floor(m, spv_mul(m, fresh, spv_f(m, 0.5f)));
          fresh = spv_sub(m, fresh, spv_mul(m, front, spv_f(m, 2.f)));
          /* (and seen of what is not the pixel's writer) */
@@ -425,11 +431,13 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          {
             /* (the pixel's writer, new: all of it is) */
             mask = spv_max(m, blue, spv_mul(m, fresh, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f))));
+            /* (and as much of its writer's as that fades) */
+            fade = spv_mul(m, fade, spv_max(m, blue, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f))));
             /* 1 for the pixel's writer where there is a frame before */
             whole = spv_mul(m, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f)),
                   spv_step(m, spv_f(m, 0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1)));
             /* most are hidden, or whole (a frame shown again has its mask) */
-            if (spv_if(m, &other, spv_cond(spv_lt(m, spv_add(m, spv_add(m, mask, whole), spv_step(m, spv_f(m, 1.5f),
+            if (spv_if(m, &other, spv_cond(spv_lt(m, spv_add(m, spv_add(m, spv_max(m, mask, fade), whole), spv_step(m, spv_f(m, 1.5f),
                               spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1))), spv_f(m, 0.5f / 255.f)))))
                spv_kill(m);
             spv_endif(m, &other);
@@ -444,7 +452,8 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
             spv_endif(m, &other);
             /* (all of it where the frame before has nothing of it, and what
              * is in front of the scene known by a level of 2) */
-            mask = spv_max(m, spv_mul(m, fresh, spv_f(m, MOTION_NEW / 255.f)), spv_mul(m, front, spv_f(m, 2.f / 255.f)));
+            mask = spv_max(m, spv_max(m, spv_mul(m, fresh, spv_f(m, MOTION_NEW / 255.f)), fade),
+                  spv_mul(m, front, spv_f(m, 2.f / 255.f)));
             /* 1 where the frame before is asked: it is not new, nothing is mixed
              * over it, and this is not of those that may be seen through */
             whole = spv_mul(m, spv_step(m, spv_f(m, 0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1)),
@@ -507,7 +516,7 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          spv_v apart = spv_abs(m, spv_sub(m, spv_load(m, motion), spv_xy(m, from)));
          apart = spv_max(m, spv_x(m, apart, 0), spv_x(m, apart, 1));
          apart = spv_clamp(m, spv_sub(m, spv_mul(m, apart, spv_f(m, 5.f)), spv_f(m, 0.25f)), 0.f, 1.f);
-         mask  = spv_mul(m, mask, spv_max(m, apart, fresh));
+         mask  = spv_max(m, spv_mul(m, mask, spv_max(m, apart, fresh)), fade);
          /* (even, and not 2) */
          mask  = spv_min(m, spv_floor(m, spv_add(m, spv_mul(m, mask, spv_f(m, 127.f)), spv_f(m, 0.5f))), spv_f(m, MOTION_NEW / 2.f));
          mask  = spv_mul(m, spv_mul(m, mask, spv_step(m, spv_f(m, 1.5f), mask)), spv_f(m, 2.f / 255.f));

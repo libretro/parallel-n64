@@ -3876,6 +3876,7 @@ typedef struct d12_motion_draws
    uint32_t push_at;
    /* the draws of these flags only, and of none of those */
    unsigned with, without;
+   unsigned still_with;         /* but for these of those */
    int      tell_translucent;   /* the translucent ones said to be so */
    int      tell_blended;       /* all of them */
    int      whole;              /* on all their pixels, whoever wrote them, and no depth */
@@ -3891,7 +3892,7 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d1
       const int which = how->kind == D12_MOTION_SEEN ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
             | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->whole ? 2 : 0);
       const int translucent = how->whole ? 2 : how->tell_blended || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent);
-      if ((d->flags & how->with) != how->with || (d->flags & how->without))
+      if ((d->flags & how->with) != how->with || ((d->flags & how->without) && !(d->flags & how->still_with)))
          continue;
       if (which != bound)
       {
@@ -4080,6 +4081,7 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          how.without = RDP_UPSCALER_BLENDED;
          upscaler_draw(r, u, &how);
          how.kind = D12_MOTION_WRITER;
+         how.still_with = RDP_UPSCALER_BLENDED_SOLID;
          upscaler_draw(r, u, &how);
          for (i = 0; i < u->num_draws; i++)
             blended |= u->draws[i].flags & (RDP_UPSCALER_BLENDED | RDP_UPSCALER_OVER_PLAIN);

@@ -158,6 +158,8 @@ typedef struct upscaler_prim
    float grow_x[UPSCALER_OUTLINE], grow_y[UPSCALER_OUTLINE];
    /* r g b a s t w over native pixels: c + cx x + cy y */
    double plane[7][3];
+   /* the constant colours it takes (rdp_upscaler_set_colors) */
+   uint32_t colors[2];
    /* the renderer's name for it, or 0 */
    uint32_t writer;
    /* rdp_upscaler_texture_t: s and t are the planes from @picture on, 0
@@ -283,6 +285,7 @@ struct rdp_upscaler
    upscaler_table_t kin_ranks;
    bool kin_made;
    uint64_t kind;
+   uint32_t colors[2];
 
    rdp_upscaler_vertex_t *vertices;
    unsigned cap_vertices;
@@ -806,6 +809,8 @@ static upscaler_prim_t *upscaler_add_prim(const rdp_upscaler_t *u, upscaler_reco
    p            = &rec->prims[rec->num_prims];
    p->signature = signature;
    p->kind      = kind;
+   p->colors[0] = u->colors[0];
+   p->colors[1] = u->colors[1];
    p->flags     = flags;
    p->ordinal   = 0;
    p->writer    = 0;
@@ -1066,6 +1071,56 @@ void rdp_upscaler_set_blended(rdp_upscaler_t *u, bool flat)
    upscaler_prim_t *p     = rec && rec->num_prims ? &rec->prims[rec->num_prims - 1] : NULL;
    if (p && (p->flags & RDP_UPSCALER_RECT))
       p->flags |= flat ? RDP_UPSCALER_TRANSLUCENT | UPSCALER_FLAT : RDP_UPSCALER_TRANSLUCENT;
+}
+
+/* Whether one of the four things a combiner takes, @a, @b, @c and @d, is
+ * @which: 3 the primitive's colour, 5 the environment's */
+#define UPSCALER_TAKES(a, b, c, d, which) \
+   (((a) & 15) == (which) || ((b) & 15) == (which) || ((c) & 31) == (which) || ((d) & 7) == (which))
+
+void rdp_upscaler_set_colors(rdp_upscaler_t *u, const uint32_t *combine, bool two_cycles, uint32_t prim, uint32_t env)
+{
+   const uint32_t hi = combine[0], lo = combine[1];
+   unsigned i;
+   if (!u)
+      return;
+   for (i = 0; i < 2; i++)
+   {
+      const uint32_t which = i ? 5 : 3;
+      /* (as the multiplier, the alpha alone) */
+      const uint32_t alpha = i ? 12 : 10;
+      uint32_t mask        = 0;
+      if (UPSCALER_TAKES(hi >> 5, lo >> 24, hi, lo >> 6, which)
+            || (two_cycles && UPSCALER_TAKES(hi >> 20, lo >> 28, hi >> 15, lo >> 15, which)))
+         mask |= 0xffffff00u;
+      if (UPSCALER_TAKES((lo >> 21) & 7, (lo >> 3) & 7, (lo >> 18) & 7, lo, which) || (hi & 31) == alpha
+            || (two_cycles && (UPSCALER_TAKES((hi >> 12) & 7, (lo >> 12) & 7, (hi >> 9) & 7, lo >> 9, which)
+                  || ((hi >> 15) & 31) == alpha)))
+         mask |= 0xffu;
+      u->colors[i] = (i ? env : prim) & mask;
+   }
+}
+
+/* How much of another colour @p is than @q, which it was, in
+ * rdp_upscaler_vertex_t's levels: from an eighth of 64 on, all */
+static uint32_t upscaler_fade(const upscaler_prim_t *p, const upscaler_prim_t *q)
+{
+   unsigned i, k, most = 0;
+   for (i = 0; i < 2; i++)
+   {
+      if (p->colors[i] == q->colors[i])
+         continue;
+      for (k = 0; k < 32; k += 8)
+      {
+         const int now = (int)((p->colors[i] >> k) & 0xff), was = (int)((q->colors[i] >> k) & 0xff);
+         const unsigned d = (unsigned)(now > was ? now - was : was - now);
+         if (d > most)
+            most = d;
+      }
+   }
+   if (most >= 8)
+      return RDP_UPSCALER_FADE_LEVELS << RDP_UPSCALER_FADE_SHIFT;
+   return ((most * RDP_UPSCALER_FADE_LEVELS + 7) / 8) << RDP_UPSCALER_FADE_SHIFT;
 }
 
 void rdp_upscaler_set_kind(rdp_upscaler_t *u, uint64_t kind)
@@ -2716,6 +2771,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             ? RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_CUT_OUT : 0;
          /* (without a scene there is nothing for it to be in front of) */
          novelty = (fresh ? UPSCALER_FRESH : 0u) | (flags && overlay ? UPSCALER_FRONT : 0u);
+         if (q)
+            novelty |= upscaler_fade(p, q);
          /* (and what is not, a backdrop, is behind all of it: that depth is
           * not kept, but says what hid it) */
          depth   = flags ? 0.0f : 1.0f;
@@ -3037,7 +3094,11 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          /* (a sky's clouds may still let through what cleared the screen) */
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
             flags |= blended ? RDP_UPSCALER_BLENDED : RDP_UPSCALER_CUT_OUT;
+         if (blended && (p->flags & RDP_UPSCALER_DEPTH_WRITE))
+            flags |= RDP_UPSCALER_BLENDED_SOLID;
          novelty = (fresh ? UPSCALER_FRESH : 0u) | (front && overlay ? UPSCALER_FRONT : 0u);
+         if (q)
+            novelty |= upscaler_fade(p, q);
          /* (as a backdrop's rectangles are) */
          hidden  = !(flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE));
          if (hidden && !blended)

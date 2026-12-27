@@ -93,6 +93,10 @@ typedef struct rdp_upscaler_triangle
  * window, a wet floor, and its motion is the pixel's before it is asked how
  * far the two are apart. */
 #define RDP_UPSCALER_OVER_PLAIN     (1 << 13)
+/* Of one too: it writes its depth. Most are as solid as any other, a road
+ * drawn with the blender on, and are that on the pixels whose writer they
+ * are; what fades away is of these too. */
+#define RDP_UPSCALER_BLENDED_SOLID  (1 << 14)
 
 /* The framebuffer the VI showed */
 typedef struct rdp_upscaler_framebuffer
@@ -127,9 +131,13 @@ typedef struct rdp_upscaler_vertex
     * holds exactly, as the motion pass's shaders take them. Both 0: it has
     * no such name. 256 more in @writer_high: it shows a picture that was
     * not in the frame before, and has no history; 512 more: it is in front
-    * of the scene, and what comes out from behind it has none. */
+    * of the scene, and what comes out from behind it has none. And from
+    * RDP_UPSCALER_FADE_SHIFT on, up to RDP_UPSCALER_FADE_LEVELS: how much of
+    * another colour it is than in the frame before, whose history lags. */
    float writer_low, writer_high;
 } rdp_upscaler_vertex_t;
+#define RDP_UPSCALER_FADE_SHIFT  10
+#define RDP_UPSCALER_FADE_LEVELS 13
 
 /* The same of a whole primitive, for a GPU to make the vertices of: its
  * outline of six points, of which some may be one, is a fan of triangles from
@@ -280,6 +288,13 @@ void rdp_upscaler_triangle_vertices(rdp_upscaler_t *u, const float *xyz,
  * that turns, or that the game has in two places in memory in turns, comes
  * with a picture the frame before had not, and is found by this. */
 void rdp_upscaler_set_kind(rdp_upscaler_t *u, uint64_t kind);
+
+/* The constant colours those given from here on are drawn with: a thing that
+ * fades, or flashes, stays where it is and is another colour every frame.
+ * @combine: the two words of the combiner's command, @two_cycles: it runs
+ * both of its cycles; what it does not take of @prim and @env, r g b a from
+ * the highest byte, does not count. */
+void rdp_upscaler_set_colors(rdp_upscaler_t *u, const uint32_t *combine, bool two_cycles, uint32_t prim, uint32_t env);
 
 /* What the triangle just given shows: a sky is drawn on the same corners
  * every frame and moves within them, water slides on its own. */

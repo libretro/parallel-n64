@@ -56,8 +56,11 @@ void main()
 	float seen = float(word >> 24u) / 255.0;
 	/* (its pixel's writer, new: all of it is) */
 	bool fresh = ((uint(vWriter.y) >> 8u) & 1u) != 0u;
-	if (fresh && mine == (word & 0xffffffu))
+	bool own = mine == (word & 0xffffffu);
+	if (fresh && own)
 		seen = 1.0;
+	/* what fades is another colour than its history, as much as it is seen */
+	float fade = float(uint(vWriter.y) >> 10u) * (UPSCALER_FADE / 255.0) * (own ? 1.0 : seen);
 	if (registers.before > 0.5 && mine == (word & 0xffffffu))
 	{
 		vec2 motion = upscaler_motion();
@@ -69,7 +72,7 @@ void main()
 		}
 	}
 	/* most are hidden, or whole */
-	if (seen == 0.0)
+	if (seen == 0.0 && fade == 0.0)
 		discard;
 	if (!fresh)
 	{
@@ -77,6 +80,7 @@ void main()
 		vec2 apart = abs(upscaler_motion() - texelFetch(uBehind, pixel, 0).xy);
 		seen *= clamp(max(apart.x, apart.y) * 5.0 - 0.25, 0.0, 1.0);
 	}
+	seen = max(seen, fade);
 	/* (even, and not 2: upscaler_writer.frag) */
 	uint level = min(uint(seen * 127.0 + 0.5), uint(UPSCALER_NEW * 0.5));
 	FragSeen = level < 2u ? 0.0 : float(level * 2u) / 255.0;

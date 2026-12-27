@@ -599,6 +599,21 @@ void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
    }
 }
 
+static uint32_t upscaler_rgba(const float *c)
+{
+   uint32_t v = 0;
+   unsigned i;
+   for (i = 0; i < 4; i++)
+      v = (v << 8) | (uint32_t)(c[i] <= 0.0f ? 0.0f : c[i] >= 1.0f ? 255.0f : c[i] * 255.0f + 0.5f);
+   return v;
+}
+
+void gliden64_upscaler_colors(const uint32_t *combine, bool two_cycles, const float *prim, const float *env)
+{
+   if (up_on)
+      rdp_upscaler_set_colors(up_geometry, combine, two_cycles, upscaler_rgba(prim), upscaler_rgba(env));
+}
+
 void gliden64_upscaler_rect_blended(bool flat)
 {
    if (up_on)

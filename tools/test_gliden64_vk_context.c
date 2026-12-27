@@ -298,6 +298,10 @@ static int upscalerActive, upscalerOffered;
 bool gliden64_upscaler_active(void) { return upscalerActive; }
 bool gliden64_upscaler_offered(void) { return upscalerOffered; }
 void gliden64_upscaler_set_interface(const struct retro_hw_render_upscaler_interface *_i) { say("upscaler-iface:%d", _i != NULL); }
+void gliden64_upscaler_colors(const uint32_t *combine, bool two_cycles, const float *prim, const float *env)
+{
+   (void)combine; (void)two_cycles; (void)prim; (void)env;
+}
 void gliden64_upscaler_color_image(uint32_t _a, uint32_t _s, int _l) { say("colorimage:%u:%u:%d", _a, _s, _l); }
 static gliden64_upscaler_view lastView;
 static uint64_t lastSignature;
@@ -2128,7 +2132,8 @@ static void test_draw(void)
 	check(lastFlags == (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_TRANSLUCENT), "its compare; translucency kept");
 	gDP.otherMode.depthUpdate = 1;
 	ops->drawTriangles(ctx, &tp);
-	check(lastFlags == (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE), "its update");
+	check(lastFlags == (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TRANSLUCENT),
+		"its update, as translucent as it was");
 	config.frameBufferEmulation.N64DepthCompare = 0;
 	tp.mode = GLI_DM_TRIANGLE_STRIP;
 	tp.elements = NULL;

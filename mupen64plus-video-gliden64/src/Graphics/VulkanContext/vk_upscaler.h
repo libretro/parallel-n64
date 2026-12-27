@@ -25,6 +25,10 @@ extern "C" {
  * @size_log2 bytes a pixel, log2, -1 under a byte. */
 void gliden64_upscaler_color_image(uint32_t address, uint32_t stride, int size_log2);
 
+/* The constant colours what is drawn from here on takes, each r, g, b and a,
+ * and the combiner it takes them by (rdp_upscaler_set_colors) */
+void gliden64_upscaler_colors(const uint32_t *combine, bool two_cycles, const float *prim, const float *env);
+
 struct SPVertex;
 
 typedef struct gliden64_upscaler_view

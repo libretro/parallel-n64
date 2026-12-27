@@ -84,7 +84,8 @@ enum
    DXQ_MOTION_BESIDE_FS
 };
 #define DXQ_CUT_OUT 0x10000u
-#define DXQ_FRESH   256.f /* and twice that: in front of the scene (upscaler_writer.frag) */
+#define DXQ_FRESH   256.f /* and twice that: in front of the scene (upscaler_writer.frag), and four times
+                           * and on: a level of how much it fades (upscaler_motion.h's UPSCALER_FADE) */
 const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count);
 
 /* The WRITER pair's translucency for what is under all of the primitives,

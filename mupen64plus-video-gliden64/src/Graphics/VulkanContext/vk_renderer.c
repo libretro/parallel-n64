@@ -4604,6 +4604,7 @@ typedef struct up_draws
    int one;                     /* or one of them, whatever that is */
    /* the draws of these flags only, and of none of those */
    unsigned with, without;
+   unsigned still_with;         /* but for these of those */
    int tell_translucent;        /* the translucent ones said to be so */
    int tell_blended;            /* all of them */
    int whole;                   /* on all their pixels, whoever wrote them, and no depth */
@@ -4620,7 +4621,7 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
             | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->whole ? 2 : 0);
       const float translucent = how->whole ? DXQ_GROUND : how->tell_blended
             || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent) ? 1.f : 0.f;
-      if ((d->flags & how->with) != how->with || (d->flags & how->without))
+      if ((d->flags & how->with) != how->with || ((d->flags & how->without) && !(d->flags & how->still_with)))
          continue;
       if (which != bound)
       {
@@ -4825,6 +4826,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       how.without = RDP_UPSCALER_BLENDED;
       upscaler_draw(r, u, &how, &pc);
       how.pipes = r->up_writer;
+      how.still_with = RDP_UPSCALER_BLENDED_SOLID;
       upscaler_draw(r, u, &how, &pc);
       for (i = 0; i < u->num_draws; i++)
          blended |= u->draws[i].flags & (RDP_UPSCALER_BLENDED | RDP_UPSCALER_OVER_PLAIN);

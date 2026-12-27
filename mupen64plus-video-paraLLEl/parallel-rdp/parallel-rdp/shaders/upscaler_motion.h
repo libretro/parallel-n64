@@ -11,6 +11,8 @@
  * jitter moves, and what stands still there shimmers. */
 #define UPSCALER_NEW 230.0
 #define UPSCALER_NO_HISTORY 231.0
+/* and what a level of a thing that fades has of it (rdp_upscaler_vertex_t) */
+#define UPSCALER_FADE 14.0
 
 vec2 upscaler_motion()
 {

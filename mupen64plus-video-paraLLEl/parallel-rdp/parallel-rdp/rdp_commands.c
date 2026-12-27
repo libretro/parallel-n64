@@ -217,11 +217,13 @@ static void op_set_prim_color(rdp_commands_t *c, const uint32_t *words)
 	uint32_t color;
 	rdp_decode_prim_color(words, &min_level, &lod_frac, &color);
 	rdp_renderer_set_primitive_color(c->renderer, min_level, lod_frac, color);
+	c->upscaler_view.prim_color = color;
 }
 
 static void op_set_env_color(rdp_commands_t *c, const uint32_t *words)
 {
 	rdp_renderer_set_env_color(c->renderer, words[1]);
+	c->upscaler_view.env_color = words[1];
 }
 
 static void op_set_combine(rdp_commands_t *c, const uint32_t *words)

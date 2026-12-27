@@ -45,6 +45,8 @@ typedef struct rdp_upscaler_view
 {
 	uint32_t other_modes[2];
 	uint32_t combine[2];
+	/* the primitive's and the environment's colour */
+	uint32_t prim_color, env_color;
 	uint32_t tile[8][2];
 	/* where each tile starts, s then t, as its size command has them */
 	uint32_t tile_start[8][2];

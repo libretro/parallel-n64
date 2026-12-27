@@ -36,7 +36,9 @@ unsigned rdp_upscaler_view_flags(unsigned op, const rdp_static_state_t *static_s
 			flags |= RDP_UPSCALER_DEPTH_TEST;
 		if (depth_blend->flags & DEPTH_BLEND_DEPTH_UPDATE_BIT)
 			flags |= RDP_UPSCALER_DEPTH_WRITE;
-		/* (a decal moves with the surface it lies on) */
+		/* (a decal moves with the surface it lies on; and one that writes its
+		 * depth is its pixels' writer to the renderer, however little is seen
+		 * of it as it fades away) */
 		else if ((depth_blend->flags & DEPTH_BLEND_FORCE_BLEND_BIT) && depth_blend->z_mode != RDP_Z_MODE_DECAL)
 			flags |= RDP_UPSCALER_TRANSLUCENT;
 		if (static_state->flags & (RASTERIZATION_ALPHA_TEST_BIT | RASTERIZATION_CVG_TIMES_ALPHA_BIT))
@@ -67,6 +69,14 @@ static uint64_t upscaler_view_kind(const rdp_upscaler_view_t *view, unsigned op,
 	h = rdp_upscaler_hash(h, view->combine[1]);
 	h = rdp_upscaler_hash(h, view->tile[tile][0]);
 	return rdp_upscaler_hash(h, view->tile[tile][1]);
+}
+
+/* The constant colours it is drawn with */
+static void upscaler_view_colors(rdp_upscaler_t *u, const rdp_upscaler_view_t *view)
+{
+	static const uint32_t none[2] = { 0, 0 };
+	const unsigned cycle = (view->other_modes[0] >> 20) & 3;
+	rdp_upscaler_set_colors(u, cycle < 2 ? view->combine : none, cycle == 1, view->prim_color, view->env_color);
 }
 
 uint64_t rdp_upscaler_view_signature(const rdp_upscaler_view_t *view, unsigned op, unsigned tile)
@@ -155,6 +165,7 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 	tri.attr_dx[6] = attr->dwdx;
 	tri.attr_dx[7] = attr->dzdx;
 
+	upscaler_view_colors(u, view);
 	rdp_upscaler_set_kind(u, (op & 2) ? upscaler_view_kind(view, op, setup->tile) : 0);
 	rdp_upscaler_triangle(u, &tri, rdp_upscaler_view_signature(view, op, setup->tile),
 			rdp_upscaler_view_flags(op, static_state, depth_blend, view->prim_depth), view->prim_z, scale);
@@ -225,6 +236,7 @@ void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *v
 		window[2] = window[0] + window[2] * (float)(xl - xh) * 0.25f;
 		window[3] = window[1] + window[3] * (float)(yl - yh) * 0.25f;
 	}
+	upscaler_view_colors(u, view);
 	rdp_upscaler_set_kind(u, attr ? upscaler_view_kind(view, op, setup->tile) : 0);
 	rdp_upscaler_rectangle_image(u, (float)xh * 0.25f, (float)yh * 0.25f, (float)xl * 0.25f, (float)yl * 0.25f,
 			h ? h : 1, attr ? image : 0, attr ? window : NULL);
