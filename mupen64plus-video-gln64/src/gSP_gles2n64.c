@@ -827,7 +827,7 @@ void gln64gSPBranchLessZ( uint32_t branchdl, uint32_t vtx, float zval )
    struct SPVertex      *v = NULL;
    uint32_t address = RSP_SegmentToPhysical( branchdl );
 
-   if ((address + 8) > RDRAMSize)
+   if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE)
       return;
 
    v = (struct SPVertex*)&OGL.triangles.vertices[vtx];

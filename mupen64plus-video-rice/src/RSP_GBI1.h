@@ -157,6 +157,8 @@ void RSP_GBI1_BranchZ(Gfx *gfx)
     SP_Timing(RSP_GBI1_BranchZ);
 
     vtx = ((gfx->words.w0)&0xFFF)>>1;
+    if (vtx >= MAX_VERTS)
+        return;
     vtxdepth = g_vecProjected[vtx].z/g_vecProjected[vtx].w;
 
     if( vtxdepth <= (int32_t)(gfx->words.w1) || g_curRomInfo.bForceDepthBuffer )

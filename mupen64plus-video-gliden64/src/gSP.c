@@ -1446,7 +1446,7 @@ void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 	u32 zTest;
 	const u32 address = RSP_SegmentToPhysical( branchdl );
 
-	if ((address + 8) > RDRAMSize) {
+	if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE) {
 		return;
 	}
 
@@ -1462,7 +1462,7 @@ void gli_gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval )
 	SPVertex * v;
 	const u32 address = RSP_SegmentToPhysical( branchdl );
 
-	if ((address + 8) > RDRAMSize) {
+	if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE) {
 		return;
 	}
 
