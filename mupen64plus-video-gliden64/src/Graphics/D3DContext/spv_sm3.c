@@ -2392,7 +2392,11 @@ static void clamp_where_made(sm3_ctx *c)
       if (i->op == S_DEAD)
          continue;
       if (!i->out && i->op != S_KILL)
+      {
          c->vreg[i->dst].first++;
+         /* (the one put last can be gone by now) */
+         c->vreg[i->dst].def = at;
+      }
       for (k = 0; k < i->n_src; k++)
          if (i->s[k].kind == K_VREG)
             c->vreg[i->s[k].reg].last++;
