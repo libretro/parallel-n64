@@ -139,6 +139,64 @@ static INLINE void rsp_s2dex_axis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_ob
    }
 }
 
+/* A background, as the pieces of it that are each of one part of the image.
+ *
+ * The microcode reads an image on from row to row, and one drawn from its
+ * middle goes on past its right edge with what is next: the start of the row
+ * below, not of the same one. (Images that scroll are made for that.) Below
+ * the last row is the first. In one cycle nothing is drawn beyond the image,
+ * which one flipped has at its frame's right.
+ *
+ * @bg and @piece are the words of a uObjBg, or of a uObjScaleBg if @scaled, as
+ * they are in RDRAM: @piece is @bg but for its place, its size and where in
+ * the image it starts. 0 once there is no @k-th. */
+static INLINE int rsp_s2dex_bg_piece(uint32_t *piece, const uint32_t *bg, uint32_t k, int scaled)
+{
+   const uint32_t scale_w = scaled ? bg[7] >> 16 : 1024, scale_h = scaled ? bg[7] & 0xffff : 1024;
+   const uint32_t wide    = (bg[0] & 0xffff) << 3, high = (bg[2] & 0xffff) << 3; /* 1/32 of a texel */
+   uint32_t x             = bg[0] >> 16, y = bg[2] >> 16;
+   uint32_t frame_x       = bg[1] >> 16, frame_w = bg[1] & 0xffff, frame_h = bg[3] & 0xffff;
+   uint32_t past, from, to;
+
+   memcpy(piece, bg, 10 * sizeof(*piece));
+   if (!wide || !high || !scale_w || !scale_h)
+      return k == 0;
+   if (scaled)
+   {
+      const uint32_t all_w = wide * 128 / scale_w, all_h = high * 128 / scale_h;
+      if (frame_w > all_w)
+      {
+         if (bg[6] & 1)
+            frame_x += frame_w - all_w;
+         frame_w = all_w;
+      }
+      if (frame_h > all_h)
+         frame_h = all_h;
+   }
+   for (; x >= wide; x -= wide)
+      y += 32;
+   y = (y + 32 * k) % high;
+
+   /* from @past into the frame's texels on, and from the first quarter of a
+    * pixel that is */
+   past = k ? k * wide - x : 0;
+   from = (past * 128 + scale_w - 1) / scale_w;
+   to   = (((k + 1) * wide - x) * 128 + scale_w - 1) / scale_w;
+   if (k && from >= frame_w)
+      return 0;
+   if (to > frame_w)
+      to = frame_w;
+   if (k)
+      x = from * scale_w / 128 - past;
+   frame_x += (bg[6] & 1) ? frame_w - to : from;
+
+   piece[0] = x << 16 | (bg[0] & 0xffff);
+   piece[1] = (frame_x & 0xffff) << 16 | (to - from);
+   piece[2] = y << 16 | (bg[2] & 0xffff);
+   piece[3] = (bg[3] & 0xffff0000u) | frame_h;
+   return 1;
+}
+
 /* Is the microcode one of S2DEX's, by the name in its data at @data of the
  * @size bytes of @rdram? S2DEX2's lists look like F3DEX2's but for that. */
 static INLINE int rsp_s2dex_named(const void *rdram, uint32_t size, uint32_t data)

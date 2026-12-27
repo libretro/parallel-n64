@@ -118,6 +118,8 @@ struct gSPInfo
 		u32 address, width, height, format, size, palette;
 		f32 imageX, imageY, scaleW, scaleH;
 		u8 clampS, clampT;
+		u8 hashed;	/* crc is its texels': its next piece's too */
+		u64 crc;
 	} bgImage;
 
 	u32 geometryMode;

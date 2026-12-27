@@ -45,8 +45,8 @@ typedef struct DRAWIMAGE_t
 {
   float frameX;
   float frameY;
-  uint16_t frameW;
-  uint16_t frameH;
+  float frameW;
+  float frameH;
   uint16_t imageX;
   uint16_t imageY;
   uint16_t imageW;
@@ -426,61 +426,56 @@ static void DrawImage (DRAWIMAGE *d)
 
 //****************************************************************
 
-static void uc6_read_background_data (DRAWIMAGE *d, bool bReadScale)
+/* @bg: a uObjBg's words, or a uObjScaleBg's if @scaled */
+static void uc6_read_background_data (DRAWIMAGE *d, const uint32_t *bg, bool scaled)
 {
-   int imageYorig;
-   uint16_t imageFlip;
-   uint32_t addr  = RSP_SegmentToPhysical(__RSP.w1) >> 1;
+   d->imageX      = (bg[0] >> 16) >> 5;
+   d->imageW      = (bg[0] & 0xFFFF) >> 2;
+   d->frameX      = (int16_t)(bg[1] >> 16) / 4.0f;
+   d->frameW      = (bg[1] & 0xFFFF) / 4.0f;
 
-   d->imageX      = (((uint16_t *)gfx_info.RDRAM)[(addr+0)^1] >> 5);   // 0
-   d->imageW      = (((uint16_t *)gfx_info.RDRAM)[(addr+1)^1] >> 2);   // 1
-   d->frameX      = ((int16_t*)gfx_info.RDRAM)[(addr+2)^1] / 4.0f;       // 2
-   d->frameW      = ((uint16_t *)gfx_info.RDRAM)[(addr+3)^1] >> 2;             // 3
+   d->imageY      = (bg[2] >> 16) >> 5;
+   d->imageH      = (bg[2] & 0xFFFF) >> 2;
+   d->frameY      = (int16_t)(bg[3] >> 16) / 4.0f;
+   d->frameH      = (bg[3] & 0xFFFF) / 4.0f;
 
-   d->imageY      = (((uint16_t *)gfx_info.RDRAM)[(addr+4)^1] >> 5);   // 4
-   d->imageH      = (((uint16_t *)gfx_info.RDRAM)[(addr+5)^1] >> 2);   // 5
-   d->frameY      = ((int16_t*)gfx_info.RDRAM)[(addr+6)^1] / 4.0f;       // 6
-   d->frameH      = ((uint16_t *)gfx_info.RDRAM)[(addr+7)^1] >> 2;             // 7
-
-   d->imagePtr    = RSP_SegmentToPhysical(((uint32_t*)gfx_info.RDRAM)[(addr+8)>>1]);       // 8,9
-   d->imageFmt    = ((uint8_t *)gfx_info.RDRAM)[(((addr+11)<<1)+0)^3]; // 11
-   d->imageSiz    = ((uint8_t *)gfx_info.RDRAM)[(((addr+11)<<1)+1)^3]; // |
-   d->imagePal    = ((uint16_t *)gfx_info.RDRAM)[(addr+12)^1]; // 12
-   imageFlip      = ((uint16_t *)gfx_info.RDRAM)[(addr+13)^1];    // 13;
-   d->flipX       = (uint8_t)imageFlip & G_BG_FLAG_FLIPS;
-
-   if (bReadScale)
-   {
-      d->scaleX   = ((int16_t*)gfx_info.RDRAM)[(addr+14)^1] / 1024.0f;  // 14
-      d->scaleY   = ((int16_t*)gfx_info.RDRAM)[(addr+15)^1] / 1024.0f;  // 15
-   }
-   else
-      d->scaleX   = d->scaleY = 1.0f;
-
+   d->imagePtr    = RSP_SegmentToPhysical(bg[4]);
+   d->imageFmt    = (uint8_t)(bg[5] >> 8);
+   d->imageSiz    = (uint8_t)bg[5];
+   d->imagePal    = (uint16_t)(bg[6] >> 16);
+   d->flipX       = (uint8_t)bg[6] & G_BG_FLAG_FLIPS;
    d->flipY       = 0;
-   imageYorig     = ((int *)gfx_info.RDRAM)[(addr+16)>>1] >> 5;
+
+   d->scaleX      = scaled ? (int16_t)(bg[7] >> 16) / 1024.0f : 1.0f;
+   d->scaleY      = scaled ? (int16_t)bg[7] / 1024.0f : 1.0f;
    rdp.last_bg    = d->imagePtr;
 }
 
+/* a piece at a time (rsp_s2dex.h) */
 static void uc6_bg(bool first_cycle)
 {
    DRAWIMAGE d;
+   uint32_t piece[10], k;
+   const uint32_t addr = RSP_SegmentToPhysical(__RSP.w1) & BMASK & ~7;
 
-   if (rdp.skip_drawing)
+   if (rdp.skip_drawing || addr + sizeof(piece) > BMASK + 1)
       return;
 
-   uc6_read_background_data(&d, first_cycle);
-
-   if (settings.ucode == ucode_F3DEX2 || (settings.hacks&hack_PPL))
+   for (k = 0; rsp_s2dex_bg_piece(piece, (const uint32_t*)(gfx_info.RDRAM + addr), k, first_cycle); k++)
    {
-      /* can't draw from framebuffer */
-      if (d.imagePtr == gDP.colorImage.address || d.imagePtr == rdp.ocimg)
-         return;
-      if (!d.imagePtr)
-         return;
-   }
+      uc6_read_background_data(&d, piece, first_cycle);
 
-   DrawImage(&d);
+      if (settings.ucode == ucode_F3DEX2 || (settings.hacks&hack_PPL))
+      {
+         /* can't draw from framebuffer */
+         if (d.imagePtr == gDP.colorImage.address || d.imagePtr == rdp.ocimg)
+            return;
+         if (!d.imagePtr)
+            return;
+      }
+
+      DrawImage(&d);
+   }
 }
 
 static void uc6_bg_1cyc(uint32_t w0, uint32_t w1)
@@ -1064,7 +1059,7 @@ static void uc6_sprite2d(uint32_t w0, uint32_t w1)
          }
 #if 0
          FRDP ("imagePtr: %08lx\n", d.imagePtr);
-         FRDP ("frameX: %f, frameW: %d, frameY: %f, frameH: %d\n", d.frameX, d.frameW, d.frameY, d.frameH);
+         FRDP ("frameX: %f, frameW: %f, frameY: %f, frameH: %f\n", d.frameX, d.frameW, d.frameY, d.frameH);
          FRDP ("imageX: %d, imageW: %d, imageY: %d, imageH: %d\n", d.imageX, d.imageW, d.imageY, d.imageH);
          FRDP ("imageFmt: %d, imageSiz: %d, imagePal: %d, imageStride: %d\n", d.imageFmt, d.imageSiz, d.imagePal, stride);
          FRDP ("scaleX: %f, scaleY: %f\n", d.scaleX, d.scaleY);

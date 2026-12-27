@@ -3,8 +3,8 @@
 
 A cartridge built here hands the HLE RSP a display list of S2DEX 1.x's, or of
 S2DEX2's (told by their names): a background in one cycle and in copy mode, one
-of 8 bits through the palette, one read from its middle on, whose other half is
-its start; and each kind of object, its texture loaded by the RDP's commands or
+of 8 bits through the palette, one read from its middle on, which goes on with
+the start of the next row; and each kind of object, its texture loaded by the RDP's commands or
 by S2DEX's own, flipped, moved, scaled and turned. Textures S2DEX has the flag
 of are not loaded again, nor lists it has it of run (Graphics/RSP/rsp_s2dex.h).
 Every renderer must show every texel's own color where it goes, on GL and on
@@ -12,8 +12,9 @@ Vulkan.
 
   s2dex_images.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--host ./lrhost] [--kind KIND]
 
---host: with it, the render modes of objects too, against Angrylion (KIND
-"modes": them alone)
+--host: with it, Angrylion's backgrounds, which are by the microcode's own
+arithmetic, too, and the render modes of objects against its (KIND "modes":
+them alone; "backgrounds": those alone)
 """
 import argparse, os, struct, sys, tempfile
 
@@ -22,7 +23,26 @@ import gliden64_hle_dl as g  # noqa: E402
 
 BG, SPRITE, MATRIX, IMAGE, PALETTE = 0x203200, 0x203240, 0x203300, 0x203400, 0x203d00
 X, Y, W, H = 40, 40, 32, 32
-KINDS = ("one cycle", "copy", "copy, filtering", "8-bit", "from its middle", "copy, middle", "shrink 2", "sprite", "rectangle")
+# the backgrounds: from which texel on, flipped, texels a pixel, and the frame
+BACKGROUNDS = {
+    "one cycle": (0, 0, 0, 1, W),
+    "copy": (0, 0, 0, 1, W),
+    "copy, filtering": (0, 0, 0, 1, W),
+    "8-bit": (0, 0, 0, 1, W),
+    "from its middle": (16, 0, 0, 1, W),
+    "copy, middle": (16, 0, 0, 1, W),
+    "copy, tiles": (16, 0, 0, 1, W),
+    "scrolled": (20, 12, 0, 1, W),
+    "copy, scrolled": (20, 12, 0, 1, W),
+    "a row on": (W + 4, 0, 0, 1, W),
+    "flipped": (12, 0, 1, 1, W),
+    "copy, flipped": (12, 5, 1, 1, W),
+    "larger": (12, 5, 0, .5, 2 * W),
+    "beyond it": (12, 5, 0, 1, W + 8),
+    "copy, taller": (12, 5, 0, 1, H + 8),                                     # (than its image; as wide)
+    "shrink 2": (0, 0, 0, 1, W),
+}
+KINDS = tuple(BACKGROUNDS) + ("sprite", "rectangle")
 # the objects S2DEX loads itself: what is loaded, the command that draws it,
 # and what is told of either
 OBJECTS = {
@@ -107,6 +127,7 @@ def display_list(kind, second):
     cmd(0xED000000, 0x005003C0)
     cmd(0xBA001402, 2 << 20 if "copy" in kind else 0)
     cmd(0xBA000903, 0xC00)                                                   # (texels as they are, not converted)
+    cmd(0xBA000402, 0xF0)                                                    # (no dither)
     cmd(0xBA000C02, 0x2000 if "filtering" in kind else 0)                    # point sampled, or a filter copies ignore
     cmd(0xB900031D, 0 if "copy" in kind else 0x0F0A4000)
     cmd(0xFCFFFFFF, 0xFFFCF279)                                              # TEXEL0
@@ -220,8 +241,16 @@ def object_areas(kind):
 def wanted(kind, x, y):
     """the 5551 color shown at @x, @y of the N64's pixels from X, Y on (None: black)"""
     if kind not in OBJECTS:
-        u = (x + 16) % W if "middle" in kind else x
-        return (indexed(index(u, y)) if kind == "8-bit" else color(u, y)) if u < W and x < W and y < H else 0
+        if kind not in BACKGROUNDS:
+            return color(x, y) if x < W and y < H else 0
+        u, v, flip, step, frame = BACKGROUNDS[kind]
+        if "copy" not in kind:                                               # (these end where the image does)
+            frame = min(frame, int(W / step))
+        if x >= (W if "taller" in kind else frame) or y >= frame:
+            return 0
+        u += int((frame - 1 - x if flip else x) * step)
+        u, v = u % W, (v + int(y * step) + u // W) % H                       # past the right edge is the next row
+        return indexed(index(u, v)) if kind == "8-bit" else color(u, v)
     what, how = OBJECTS[kind][0], OBJECTS[kind][2] if len(OBJECTS[kind]) > 2 else ""
     h = H // 2 if how == "lower" else H
     if how == "scaled":
@@ -342,15 +371,32 @@ def render_modes(a, tmp):
     return failed
 
 
-def cartridge(path, kind, second=False):
+def background(kind):
+    """its uObjScaleBg, or its uObjBg with what guS2DInitBg works out"""
     ci8 = kind == "8-bit"
-    at = 16 if "middle" in kind else 0
-    bg = struct.pack(">HHhHHHhHIHBBHHHHiI", at << 5, W << 2, X << 2, W << 2, 0, H << 2, Y << 2, H << 2,
-                     IMAGE, 0, 2 if ci8 else 0, 1 if ci8 else 2, 0, 0, 1024, 1024, 0, 0)
+    u, v, flip, step, frame = BACKGROUNDS.get(kind, (0, 0, 0, 1, W))
+    tiles = "tiles" in kind
+    head = struct.pack(">HHhHHHhHIHBBHH", u << 5, W << 2, X << 2, (W if "taller" in kind else frame) << 2, v << 5, H << 2, Y << 2, frame << 2,
+                       IMAGE, 0xFFF4 if tiles else 0x0033, 2 if ci8 else 0, 1 if ci8 else 2, 0, flip)
+    if "copy" not in kind:
+        return head + struct.pack(">HHiI", int(1024 * step), int(1024 * step), v << 5, 0)
+    row = W // 4                                                             # (words, of 16-bit texels)
+    if not tiles:
+        high = 512 // row * 4
+        size = high * row * 2
+        return head + struct.pack(">HHHHHH", row, high, (size >> 1) - 1, 0x7FF // row + 1, row * 2, size)
+    wide = frame // 4 + 1
+    high = 512 // wide * 4
+    size = high * row * 2
+    return head + struct.pack(">HHHHHH", wide, high, size & 0xFFFF, high - 1, row * 2, size >> 16)
+
+
+def cartridge(path, kind, second=False, control=0x3002):
+    ci8 = kind == "8-bit"
     sprite = struct.pack(">hHHHhHHHHHBBBB", X << 2, 1024, W << 5, 0, Y << 2, 1024, H << 5, 0, W // 4, 0, 0, 2, 0, 0)
     texels = [(x, y) for y in range(H) for x in range(W)]
     image = b"".join(struct.pack(">B" if ci8 else ">H", index(x, y) if ci8 else color(x, y)) for x, y in texels)
-    areas = {g.DL: display_list(kind, second), BG: bg, SPRITE: sprite, IMAGE: image,
+    areas = {g.DL: display_list(kind, second), BG: background(kind), SPRITE: sprite, IMAGE: image,
              MATRIX: struct.pack(">iiiihhHH", 0x10000, 0, 0, 0x10000, 0, 0, 1024, 1024),
              PALETTE: b"".join(struct.pack(">H", indexed(i)) for i in range(256)),
              g.UCODE: struct.pack(">I", MICROCODES[second][1]).ljust(0x1000, b"\0"),
@@ -359,7 +405,7 @@ def cartridge(path, kind, second=False):
         del areas[SPRITE]
         areas.update(object_areas(kind))
         areas.update(lists(second))
-    g.cartridge(path, False, "S2DEX IMAGES", areas=areas)
+    g.cartridge(path, False, "S2DEX IMAGES", areas=areas, control=control)
 
 
 def index(x, y):
@@ -386,6 +432,21 @@ def wrong(frame, kind, bgra):
     return bad
 
 
+def angrylion_wrong(frame, kind):
+    """the N64's own pixels, not of the color wanted. In one cycle the
+    microcode draws one row and one column less than all of an image"""
+    size = BACKGROUNDS[kind][4]
+    less = "copy" not in kind and int(min(size, W / BACKGROUNDS[kind][3]))
+    bad = 0
+    for y in range(2 * H):
+        for x in range(2 * W):
+            if less and (y == less - 1 or x == (0 if BACKGROUNDS[kind][2] else less - 1)):
+                continue
+            c, px = wanted(kind, x, y), g.pixel(frame, 2 * (X + x), Y + 1 + y)
+            bad += (px[2] >> 3, px[1] >> 3, px[0] >> 3) != (c >> 11 & 31, c >> 6 & 31, c >> 1 & 31)
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
@@ -397,7 +458,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         for n, (second, kind) in enumerate((v, k) for v in (False, True) for k in KINDS + tuple(OBJECTS)):
-            if a.kind and kind != a.kind:
+            if a.kind and kind != a.kind and not (a.kind == "backgrounds" and kind in BACKGROUNDS):
                 continue
             rom = os.path.join(tmp, "%d.z64" % n)
             cartridge(rom, kind, second)
@@ -412,6 +473,15 @@ def main():
                         bad = str(e)[:80]
                     print("%-6s %-18s %-8s %-7s %s" % ("S2DEX2" if second else "S2DEX", kind, gfx, api, "%s of %d pixels wrong" % (bad, 4 * W * H) if bad else "ok"))
                     failed += bool(bad)
+        for kind in BACKGROUNDS if a.host else ():
+            if a.kind not in (None, "backgrounds", kind):
+                continue
+            rom = os.path.join(tmp, "bg.z64")
+            cartridge(rom, kind, control=0x3302)                             # (the VI: as it is)
+            bad = angrylion_wrong(g.run(os.path.abspath(a.host), os.path.abspath(a.core), rom, tmp, "opengl", "angrylion",
+                                        "opengl"), kind)
+            print("%-6s %-18s %-8s %-7s %s" % ("S2DEX", kind, "angrylion", "", "%d pixels wrong" % bad if bad else "ok"))
+            failed += bool(bad)
         if a.host and a.kind in (None, "modes"):
             failed += render_modes(a, tmp)
     print("%d failed" % failed)

@@ -74,6 +74,62 @@ static void names(void)
    CHECK(!rsp_s2dex_named(words, 0x100, 0));
 }
 
+/* every quarter of a pixel of a frame, in one piece of it alone and there as
+ * far on in the image as the frame's first is by the scale */
+static void backgrounds(void)
+{
+   static const uint32_t scales[] = { 1024, 512, 2048, 700, 1500 };
+   uint32_t n, seed = 1;
+
+   for (n = 0; n < 200000; n++)
+   {
+      const uint32_t scale = scales[n % 5], scaled = scale != 1024 || (n & 8), flip = (n >> 4) & 1;
+      const uint32_t wide  = 32 * (1 + (seed >> 8) % 40), high = 4 * (1 + (seed >> 16) % 60);
+      const uint32_t x     = (seed >> 4) % (wide * 12), y = 32 * ((seed >> 20) % 300);
+      const uint32_t w     = 1 + (seed >> 6) % 1280, h = 4 * (1 + (seed >> 12) % 240);
+      const uint32_t left  = (uint32_t)(-40) & 0xffff;
+      uint32_t bg[10], piece[10], k, at = 0, drawn = w, shift = 0;
+
+      seed = seed * 1664525u + 1013904223u;
+      memset(bg, 0x5a, sizeof(bg));
+      bg[0] = x << 16 | wide;
+      bg[1] = left << 16 | w;
+      bg[2] = y << 16 | high;
+      bg[3] = 8u << 16 | h;
+      bg[6] = flip;
+      bg[7] = scale << 16 | scale;
+      if (scaled && w > wide * 1024 / scale)
+      {
+         drawn = wide * 1024 / scale;
+         shift = flip ? w - drawn : 0;
+      }
+      for (k = 0; rsp_s2dex_bg_piece(piece, bg, k, scaled); k++)
+      {
+         const uint32_t width = piece[1] & 0xffff, from = piece[0] >> 16;
+         const uint32_t all   = x + at * scale / 128;
+         const int      place = (int16_t)(piece[1] >> 16) + 40 - (int)shift;
+
+         CHECK(width && place == (int)(flip ? drawn - at - width : at));
+         CHECK((piece[0] & 0xffff) == wide && from < wide * 8 && all - all / (wide * 8) * (wide * 8) == from);
+         CHECK(piece[2] >> 16 == (y + 32 * (all / (wide * 8))) % (high * 8) && (piece[2] & 0xffff) == high);
+         CHECK(piece[3] >> 16 == 8 && (piece[3] & 0xffff) == (scaled && h > high * 1024 / scale ? high * 1024 / scale : h));
+         CHECK(!memcmp(piece + 4, bg + 4, 6 * sizeof(*bg)));
+         /* no more than what of its last quarter is still the image's */
+         CHECK(from + (width - 1) * scale / 128 < wide * 8);
+         at += width;
+      }
+      CHECK(at == drawn);
+      if (failed)
+         return;
+   }
+
+   /* what has no size is left to who draws it, once */
+   {
+      uint32_t bg[10] = { 0 }, piece[10];
+      CHECK(rsp_s2dex_bg_piece(piece, bg, 0, 1) && !rsp_s2dex_bg_piece(piece, bg, 1, 1));
+   }
+}
+
 int main(void)
 {
    /* the four, and a word each side that is no-one's */
@@ -119,6 +175,7 @@ int main(void)
    CHECK(rsp_s2dex_select(status, 0xe4083340u, 6, 0xb0010620u, 0xffff) == 0x06203340u);
 
    objects();
+   backgrounds();
    names();
    printf(failed ? "rsp s2dex: FAILED\n" : "rsp s2dex: ok\n");
    return failed != 0;

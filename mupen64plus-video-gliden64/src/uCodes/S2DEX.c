@@ -399,7 +399,7 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 		f32 scaleW = gSP.bgImage.scaleW;
 		f32 scaleH = gSP.bgImage.scaleH;
 
-		/* BgRectCopyOnePiece() does not support scaleW and scaleH */
+		/* a copy does not support scaleW and scaleH */
 		if (gDP.otherMode.cycleType == G_CYC_COPY) {
 			scaleW = 1.0f;
 			scaleH = 1.0f;
@@ -426,12 +426,12 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 		_o->uls = imageX;
 		_o->ult = imageY;
 		_o->lrs = _o->uls + MIN(imageW, frameW * scaleW) - 1;
-		_o->lrt = _o->ult + MIN(imageH, frameH * scaleH) - 1;
+		_o->lrt = _o->ult + frameH * scaleH - 1; /* below its last row is the first */
 
 		gSP.bgImage.clampS = _o->lrs <= (imageW - 1) ? 1 : 0 ;
 		gSP.bgImage.clampT = _o->lrt <= (imageH - 1) ? 1 : 0 ;
 
-		/* G_CYC_COPY (BgRectCopyOnePiece()) does not allow texture filtering */
+		/* G_CYC_COPY does not allow texture filtering */
 		if (gDP.otherMode.cycleType != G_CYC_COPY) {
 			/* Correct texture coordinates -0.5f and +0.5 if G_OBJRM_BILERP */
 			/* bilinear interpolation is set */
@@ -462,7 +462,7 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 			}
 		}
 
-		/* BgRect1CycOnePiece() and BgRectCopyOnePiece() do only support */
+		/* BgRectOnePiece() does only support */
 		/* imageFlip in horizontal direction */
 		if ((_pObjScaleBg->imageFlip & G_BG_FLAG_FLIPS) != 0) {
 			SWAP_F32(_o->ulx, _o->lrx);
@@ -760,50 +760,34 @@ bool _useOnePieceBgCode(u32 address, bool * fbImage)
 	return *fbImage;
 }
 
+/* A background, a piece at a time (rsp_s2dex.h) */
 static
-void BgRect1CycOnePiece(u32 _bg, bool _fbImage)
+void BgRectOnePiece(u32 _bg, bool _fbImage, bool _scaled)
 {
 	ObjCoordinates objCoords;
-	uObjScaleBg *pObjScaleBg = (uObjScaleBg*)&RDRAM[_bg];
-	_loadBGImage(pObjScaleBg, true, _fbImage);
+	union { u32 words[10]; uObjScaleBg bg; } piece;
+	u32 k;
 
-	/* Zelda MM uses depth buffer copy in LoT and in pause screen. */
-	/* In later case depth buffer is used as temporal color buffer, and usual rendering must be used. */
-	/* Since both situations are hard to distinguish, do the both depth buffer copy and bg rendering. */
-	if ((config.generalEmulation.hacks & hack_ZeldaMM) != 0 &&
-		(gSP.bgImage.address == gDP.depthImageAddress || gli_depth_find(gSP.bgImage.address) != NULL)
-		)
-		gli_s2dex_copy_depth_buffer();
+	gSP.bgImage.hashed = 0;
+	for (k = 0; rsp_s2dex_bg_piece(piece.words, (const u32*)&RDRAM[_bg], k, _scaled); ++k) {
+		_loadBGImage(&piece.bg, _scaled, _fbImage);
 
-	gDP.otherMode.cycleType = G_CYC_1CYCLE;
-	gDP.changed |= CHANGED_CYCLETYPE;
-	gli_gSPTexture(1.0f, 1.0f, 0, 0, TRUE);
+		/* Zelda MM uses depth buffer copy in LoT and in pause screen. */
+		/* In later case depth buffer is used as temporal color buffer, and usual rendering must be used. */
+		/* Since both situations are hard to distinguish, do the both depth buffer copy and bg rendering. */
+		if (k == 0 && (config.generalEmulation.hacks & hack_ZeldaMM) != 0 &&
+			(gSP.bgImage.address == gDP.depthImageAddress || gli_depth_find(gSP.bgImage.address) != NULL)
+			)
+			gli_s2dex_copy_depth_buffer();
 
-	objcoords_bg(&objCoords, pObjScaleBg);
-	gSPDrawObjRect(&objCoords);
+		gDP.otherMode.cycleType = _scaled ? G_CYC_1CYCLE : G_CYC_COPY;
+		gDP.changed |= CHANGED_CYCLETYPE;
+		gli_gSPTexture(1.0f, 1.0f, 0, 0, TRUE);
 
-}
-
-static
-void BgRectCopyOnePiece(u32 _bg, bool _fbImage)
-{
-	ObjCoordinates objCoords;
-	uObjScaleBg *pObjBg = (uObjScaleBg*)&RDRAM[_bg];
-	_loadBGImage(pObjBg, false, _fbImage);
-
-	/* See comment to BgRect1CycOnePiece */
-	if ((config.generalEmulation.hacks & hack_ZeldaMM) != 0 &&
-		(gSP.bgImage.address == gDP.depthImageAddress || gli_depth_find(gSP.bgImage.address) != NULL)
-		)
-		gli_s2dex_copy_depth_buffer();
-
-	gDP.otherMode.cycleType = G_CYC_COPY;
-	gDP.changed |= CHANGED_CYCLETYPE;
-	gli_gSPTexture(1.0f, 1.0f, 0, 0, TRUE);
-
-	objcoords_bg(&objCoords, pObjBg);
-	gSPDrawObjRect(&objCoords);
-
+		objcoords_bg(&objCoords, &piece.bg);
+		gSPDrawObjRect(&objCoords);
+	}
+	gSP.bgImage.hashed = 0;
 }
 
 /*#define runCommand(w0, w1) gli_GBIcmd[_SHIFTR(w0, 24, 8)](w0, w1) */
@@ -1468,7 +1452,7 @@ void gli_S2DEX_BG_1Cyc(u32 w0, u32 w1)
 	const u32 bgAddr = RSP_SegmentToPhysical(w1);
 	bool fbImage = false;
 	if (_useOnePieceBgCode(bgAddr, &fbImage))
-		BgRect1CycOnePiece(bgAddr, fbImage);
+		BgRectOnePiece(bgAddr, fbImage, true);
 	else
 		BgRect1CycStripped(bgAddr);
 }
@@ -1478,7 +1462,7 @@ void gli_S2DEX_BG_Copy(u32 w0, u32 w1)
 	const u32 bgAddr = RSP_SegmentToPhysical(w1);
 	bool fbImage = false;
 	if (_useOnePieceBgCode(bgAddr, &fbImage))
-		BgRectCopyOnePiece(bgAddr, fbImage);
+		BgRectOnePiece(bgAddr, fbImage, false);
 	else
 		BgRectCopyStripped(bgAddr);
 }

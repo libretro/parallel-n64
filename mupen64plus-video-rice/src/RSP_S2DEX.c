@@ -36,21 +36,6 @@ uObjMtxReal gObjMtxReal = {1, 0, 0, 1, 0, 0, 0, 0};
 
 uint32_t g_TxtLoadBy = CMD_LOADBLOCK;
 
-/* Yoshi's Story uses this - 0x02 */
-void RSP_S2DEX_BG_COPY(Gfx *gfx)
-{
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uint32_t dwAddr;
-
-    SP_Timing(DP_Minimal16);
-    DP_Timing(DP_Minimal16);
-
-    dwAddr = RSPSegmentAddr((gfx->words.w1));
-    if (dwAddr + sizeof(uObjBg) > g_dwRamSize)
-        return;
-    RiceRender_ObjBGCopy((uObjBg*)(rdram_u8 + dwAddr));
-}
-
 void RSP_S2DEX_OBJ_RENDERMODE(Gfx *gfx)
 {
     gSP.objRendermode = gfx->words.w1;
@@ -69,19 +54,41 @@ void RSP_S2DEX_OBJ_RENDERMODE_2(Gfx *gfx)
     RSP_S2DEX_OBJ_RENDERMODE(gfx);
 }
 
+/* RDRAM from @segment's address on, @bytes of it (NULL: it has not as many) */
+static const void *s2dex_data(uint32_t segment, uint32_t bytes)
+{
+    const uint32_t addr = RSPSegmentAddr(segment) & (g_dwRamSize - 1) & ~7u;
+    return addr + bytes <= g_dwRamSize ? (const uint8_t*)gfx_info.RDRAM + addr : NULL;
+}
+
+/* A background, a piece at a time (rsp_s2dex.h) */
+static void s2dex_background(Gfx *gfx, bool scaled)
+{
+    const uint32_t *bg = (const uint32_t*)s2dex_data(gfx->words.w1, sizeof(uObjScaleBg));
+    union { uint32_t words[10]; uObjBg copy; uObjScaleBg scale; } piece;
+    uint32_t k;
+
+    if (!bg)
+        return;
+    for (k = 0; rsp_s2dex_bg_piece(piece.words, bg, k, scaled); k++)
+    {
+        if (scaled)
+            RiceRender_ObjBG1CYC(&piece.scale);
+        else
+            RiceRender_ObjBGCopy(&piece.copy);
+    }
+}
+
 /* Yoshi's Story uses this - 0x01 */
 void RSP_S2DEX_BG_1CYC(Gfx *gfx)
 {
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uint32_t dwAddr;
+    s2dex_background(gfx, true);
+}
 
-    SP_Timing(DP_Minimal16);
-    DP_Timing(DP_Minimal16);
-
-    dwAddr = RSPSegmentAddr((gfx->words.w1));
-    if (dwAddr + sizeof(uObjScaleBg) > g_dwRamSize)
-        return;
-    RiceRender_ObjBG1CYC((uObjScaleBg *)(rdram_u8 + dwAddr));
+/* Yoshi's Story uses this - 0x02 */
+void RSP_S2DEX_BG_COPY(Gfx *gfx)
+{
+    s2dex_background(gfx, false);
 }
 
 void RSP_S2DEX_BG_1CYC_2(Gfx *gfx)
@@ -102,13 +109,6 @@ static void s2dex_rdp(void (*command)(Gfx *), uint32_t w0, uint32_t w1)
     gfx.words.w0 = w0;
     gfx.words.w1 = w1;
     command(&gfx);
-}
-
-/* RDRAM from @segment's address on, @bytes of it (NULL: it has not as many) */
-static const void *s2dex_data(uint32_t segment, uint32_t bytes)
-{
-    const uint32_t addr = RSPSegmentAddr(segment) & (g_dwRamSize - 1) & ~7u;
-    return addr + bytes <= g_dwRamSize ? (const uint8_t*)gfx_info.RDRAM + addr : NULL;
 }
 
 /* An object's texture into TMEM by tile 7, or its palette, if it is not there

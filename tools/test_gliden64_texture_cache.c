@@ -89,8 +89,8 @@ u8 gli_tex_max_level(const struct gli_tex *_tex, u32 _tile) { (void)_tex; (void)
 u32 gli_tex_mip_step(struct gli_tex *_tex, u32 _l, u16 *_line, u32 _s) { (void)_tex; (void)_l; (void)_line; (void)_s; return 0; }
 u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_s) { (void)_t; (void)_s; return tileCrc; }
 static u64 bgCrc;
-static u32 dumps;
-u64 gli_tex_bg_crc(void) { return bgCrc; }
+static u32 dumps, hashes;
+u64 gli_tex_bg_crc(void) { ++hashes; return bgCrc; }
 void gli_tex_from_bg(struct gli_tex *_tex)
 {
 	_tex->width = _tex->realWidth = gSP.bgImage.width;
@@ -319,6 +319,7 @@ static void test_background(void)
 	config.textureFilter.txDump = 1;
 
 	/* 320x240 at 16 bits: whole, in the scratch, and dumped */
+	gSP.bgImage.hashed = 0;
 	gSP.bgImage.width = 320;
 	gSP.bgImage.height = 240;
 	bgCrc = 0x1111;
@@ -327,8 +328,18 @@ static void test_background(void)
 	check(gli_texture_current[0] != NULL && gli_texture_current[0]->crc == 0x1111, "a background is cached");
 	check(dumps == 1 && updates == 0 && lastInit.data != NULL && lastInit.width == 320,
 		"a background in the scratch is loaded whole and dumped");
+	/* its next piece: hashed no more, but with its own clamps */
+	hashes = dumps = 0;
+	gSP.bgImage.clampS = gSP.bgImage.clampT = 1;
+	gli_textures_update(0);
+	check(hashes == 0 && dumps == 0 && gli_texture_current[0]->crc == 0x1111, "a background's next piece is of the same texture");
+	check(gli_texture_current[0]->clampS == 1 && gli_texture_current[0]->clampT == 1, "clamped as this piece is");
+	gSP.bgImage.hashed = 0;
+	gli_textures_update(0);
+	check(hashes == 1 && dumps == 0, "the next background is hashed");
 
 	/* 2048x1024 at 16 bits is 4 MB, the scratch exactly; 2048x2048 is past it */
+	gSP.bgImage.hashed = 0;
 	gSP.bgImage.width = 2048;
 	gSP.bgImage.height = 2048;
 	bgCrc = 0x2222;

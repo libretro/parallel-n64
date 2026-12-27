@@ -959,6 +959,7 @@ static void _loadSpriteImage(const struct uSprite *_pSprite)
 	gSP.bgImage.size = _pSprite->imageSiz;
 	gSP.bgImage.palette = 0;
 	gDP.tiles[0].textureMode = TEXTUREMODE_BGIMAGE;
+	gSP.bgImage.hashed = 0;
 	gSP.bgImage.imageX = _pSprite->imageX;
 	gSP.bgImage.imageY = _pSprite->imageY;
 	gSP.bgImage.scaleW = gSP.bgImage.scaleH = 1.0f;
@@ -1484,7 +1485,7 @@ void ObjCoordinates2_new(struct ObjCoordinates *obj, const struct uObjScaleBg * 
    const float scaleH = gSP.bgImage.scaleH;
 
    const float width  = MIN(imageW/scaleW, frameW);
-   const float height = MIN(imageH/scaleH, frameH);
+   const float height = frameH; /* below its last row is the first */
 
    obj->ulx = frameX;
    obj->uly = frameY;
@@ -1552,48 +1553,43 @@ static void gln64gSPDrawObjRect(const struct ObjCoordinates *_coords)
 	gDP.colorImage.height = (uint32_t)(MAX(gDP.colorImage.height, (uint32_t)gDP.scissor.lry));
 }
 
+/* A background, a piece at a time (rsp_s2dex.h) */
+static void bg_rect( uint32_t _bg, bool _scaled )
+{
+	struct ObjCoordinates objCoords;
+	union { uint32_t words[10]; struct uObjScaleBg bg; } piece;
+	const uint32_t address = RSP_SegmentToPhysical( _bg );
+	uint32_t k;
+
+	if (address + sizeof(piece) > RDRAMSize)
+		return;
+	gSP.bgImage.hashed = 0;
+	for (k = 0; rsp_s2dex_bg_piece(piece.words, (const uint32_t*)&gfx_info.RDRAM[address], k, _scaled); k++)
+	{
+		_loadBGImage(&piece.bg, _scaled);
+
+		if (_scaled)
+		{
+			gDP.otherMode.cycleType = G_CYC_1CYCLE;
+			gDP.changed |= CHANGED_CYCLETYPE;
+		}
+		gln64gSPTexture(1.0f, 1.0f, 0, 0, true);
+		gDP.otherMode.texturePersp = 1;
+
+		ObjCoordinates2_new(&objCoords, &piece.bg);
+		gln64gSPDrawObjRect(&objCoords);
+	}
+	gSP.bgImage.hashed = 0;
+}
+
 void gln64gSPBgRect1Cyc( uint32_t _bg )
 {
-   struct ObjCoordinates objCoords;
-	const uint32_t address = RSP_SegmentToPhysical( _bg );
-	struct uObjScaleBg *objScaleBg = (struct uObjScaleBg*)&gfx_info.RDRAM[address];
-	_loadBGImage(objScaleBg, true);
-
-#ifdef GL_IMAGE_TEXTURES_SUPPORT
-	if (gSP.bgImage.address == gDP.depthImageAddress || depthBufferList().findBuffer(gSP.bgImage.address) != NULL)
-		_copyDepthBuffer();
-	// Zelda MM uses depth buffer copy in LoT and in pause screen.
-	// In later case depth buffer is used as temporal color buffer, and usual rendering must be used.
-	// Since both situations are hard to distinguish, do the both depth buffer copy and bg rendering.
-#endif // GL_IMAGE_TEXTURES_SUPPORT
-
-	gDP.otherMode.cycleType = G_CYC_1CYCLE;
-	gDP.changed |= CHANGED_CYCLETYPE;
-	gln64gSPTexture(1.0f, 1.0f, 0, 0, true);
-	gDP.otherMode.texturePersp = 1;
-
-	ObjCoordinates2_new(&objCoords, objScaleBg);
-	gln64gSPDrawObjRect(&objCoords);
+	bg_rect( _bg, true );
 }
 
 void gln64gSPBgRectCopy( uint32_t _bg )
 {
-   struct ObjCoordinates objCoords;
-	const uint32_t address = RSP_SegmentToPhysical( _bg );
-	struct uObjScaleBg *objBg = (struct uObjScaleBg*)&gfx_info.RDRAM[address];
-	_loadBGImage(objBg, false);
-
-#ifdef GL_IMAGE_TEXTURES_SUPPORT
-	if (gSP.bgImage.address == gDP.depthImageAddress || depthBufferList().findBuffer(gSP.bgImage.address) != NULL)
-		_copyDepthBuffer();
-	// See comment to gSPBgRect1Cyc
-#endif // GL_IMAGE_TEXTURES_SUPPORT
-
-	gln64gSPTexture( 1.0f, 1.0f, 0, 0, true );
-	gDP.otherMode.texturePersp = 1;
-
-   ObjCoordinates2_new(&objCoords, objBg);
-	gln64gSPDrawObjRect(&objCoords);
+	bg_rect( _bg, false );
 }
 
 void gln64gSPObjLoadTxtr( uint32_t tx )

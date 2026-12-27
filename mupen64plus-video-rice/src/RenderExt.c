@@ -312,15 +312,39 @@ void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile)
     RiceGL_DrawSpriteR(gRDP.fvPrimitiveColor);
 }
 
+/* An image from (@s0, @t0) on, @s1 and @t1 its texels where the frame ends:
+ * below its last row is the first */
+static void RiceRender_DrawBackground(float x0, float y0, float x1, float y1, float s0, float t0, float s1, float t1,
+      float width, float height, bool flip)
+{
+    const float texW  = g_textures[0].m_fTexWidth;
+    const float texH  = g_textures[0].m_fTexHeight;
+    const float depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
+    /* (rsp_s2dex_bg_piece's end up to a quarter of a pixel past the image) */
+    const float u0    = s0 / texW;
+    const float u1    = (s1 > width && s0 < width ? width : s1) / texW;
+
+    if( flip )
+    {
+        const float x = x0;
+        x0 = x1;
+        x1 = x;
+    }
+    if( t1 <= height )
+        RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, u0, t0/texH, u1, t1/texH, 0xffffffff, 0, depth, 1);
+    else
+    {
+        const float y = y0 + (y1 - y0) * (height - t0) / (t1 - t0);
+        RiceRender_DrawSimple2DTexture(x0, y0, x1, y, u0, t0/texH, u1, height/texH, 0xffffffff, 0, depth, 1);
+        RiceRender_DrawSimple2DTexture(x0, y, x1, y1, u0, 0, u1, (t1 - height)/texH, 0xffffffff, 0, depth, 1);
+    }
+}
+
 void RiceRender_ObjBGCopy(uObjBg *info)
 {
     TxtrInfo gti;
     uint32_t frameH, frameW, imageH, imageW;
     float x0, y0, x1, y1, s0, t0, texwidth, texheight;
-    float u0, v0, maxu, maxv, x2, y2, u1, v1, depth;
-    float texW, texH;
-    COLOR speColor = 0;
-    COLOR difColor = 0xffffffff;
 
     /* the texture */
     gti.Format      = info->imageFmt;
@@ -380,9 +404,6 @@ void RiceRender_ObjBGCopy(uObjBg *info)
         }
     }
 
-    texW = g_textures[0].m_fTexWidth;
-    texH = g_textures[0].m_fTexHeight;
-
     x0 = info->frameX / 4.0f;
     y0 = info->frameY / 4.0f;
     x1 = frameW / 4.0f + x0;
@@ -394,60 +415,11 @@ void RiceRender_ObjBGCopy(uObjBg *info)
     texwidth = imageW/4.0f;
     texheight = imageH/4.0f;
 
-    u0 = s0/texW;
-    v0 = t0/texH;
-    maxu = texwidth/texW;
-    maxv = texheight/texH;
-
-    x2 = x0 + (texwidth-s0);
-    y2 = y0 + (texheight-t0);
-    u1 = (x1-x2)/texW;
-    v1 = (y1-y2)/texH;
-
-    depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
-
+    /* (Command & Conquer's goes on past its end) */
     if( options.enableHackForGames == HACK_FOR_COMMANDCONQUER )
-    {
-        float s1 = (x1-x0) + s0;
-        float t1 = (y1-y0) + t0;
-        RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, u0, v0,
-            s1/texW, t1/texH, difColor, speColor, depth, 1);
-    }
-    else if( x2 >= x1 )
-    {
-        float s1 = (x1-x0) + s0;
-        if( y2 >= y1 )
-        {
-            float t1 = (y1-y0) + t0;
-            RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, u0, v0,
-                s1/texW, t1/texH, difColor, speColor, depth, 1);
-        }
-        else
-        {
-            RiceRender_DrawSimple2DTexture(x0, y0, x1, y2, u0, v0,
-                s1/texW, maxv, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x0, y2, x1, y1, u0, 0,
-                s1/texW, v1, difColor, speColor, depth, 1);
-        }
-    }
-    else
-    {
-        if( y2 >= y1 )
-        {
-            float t1 = (y1-y0) + t0;
-            RiceRender_DrawSimple2DTexture(x0, y0, x2, y1, u0, v0,
-                maxu, t1/texH, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x2, y0, x1, y1, 0, v0,
-                u1, t1/texH, difColor, speColor, depth, 1);
-        }
-        else
-        {
-            RiceRender_DrawSimple2DTexture(x0, y0, x2, y2, u0, v0, maxu, maxv, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x2, y0, x1, y2, 0, v0, u1, maxv, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x0, y2, x2, y1, u0, 0, maxu, v1, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x2, y2, x1, y1, 0, 0, u1, v1, difColor, speColor, depth, 1);
-        }
-    }
+        texwidth = texheight = 65536.0f;
+    RiceRender_DrawBackground(x0, y0, x1, y1, s0, t0, s0 + (x1-x0), t0 + (y1-y0), texwidth, texheight,
+        (info->imageFlip & 1) != 0);
 }
 
 /* without rotation */
@@ -456,10 +428,7 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     TxtrInfo gti;
     uint32_t imageWidth = bg->imageW/4;
     uint32_t imageHeight = bg->imageH/4;
-    float depth, x0, y0, x1, y1, s0, t0, scaleX, scaleY, texwidth, texheight;
-    float u0, v0, maxu, maxv, x2, y2, u1, v1, texW, texH;
-    COLOR speColor = 0;
-    COLOR difColor = 0xffffffff;
+    float x0, y0, x1, y1, s0, t0, scaleX, scaleY, texwidth, texheight;
 
     /* the texture */
     gti.Format = bg->imageFmt;
@@ -503,11 +472,6 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     RiceRender_RenderTextureDrawn();
     RiceRender_SetCombinerAndBlender();
 
-    depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
-
-    texW = g_textures[0].m_fTexWidth;
-    texH = g_textures[0].m_fTexHeight;
-
     x0 = bg->frameX / 4.0f;
     y0 = bg->frameY / 4.0f;
     x1 = bg->frameW / 4.0f + x0;
@@ -522,54 +486,10 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     texwidth = bg->imageW/4.0f;
     texheight = bg->imageH/4.0f;
 
-    u0 = s0/texW;
-    v0 = t0/texH;
-    maxu = texwidth/texW;
-    maxv = texheight/texH;
-
-    x2 = x0 + (texwidth-s0)/scaleX;
-    y2 = y0 + (texheight-t0)/scaleY;
-    u1 = (x1-x2)*scaleX/texW;
-    v1 = (y1-y2)*scaleY/texH;
-
     rice_combiner.alphaTest = false;
 
-    /* the image goes on from its other edge */
-    if( x2 >= x1 )
-    {
-        float s1 = (x1-x0)*scaleX + s0;
-        if( y2 >= y1 )
-        {
-            float t1 = (y1-y0)*scaleY + t0;
-            RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, u0, v0,
-                s1/texW, t1/texH, difColor, speColor, depth, 1);
-        }
-        else
-        {
-            RiceRender_DrawSimple2DTexture(x0, y0, x1, y2, u0, v0,
-                s1/texW, maxv, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x0, y2, x1, y1, u0, 0,
-                s1/texW, v1, difColor, speColor, depth, 1);
-        }
-    }
-    else
-    {
-        if( y2 >= y1 )
-        {
-            float t1 = (y1-y0)*scaleY + t0;
-            RiceRender_DrawSimple2DTexture(x0, y0, x2, y1, u0, v0,
-                maxu, t1/texH, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x2, y0, x1, y1, 0, v0,
-                u1, t1/texH, difColor, speColor, depth, 1);
-        }
-        else
-        {
-            RiceRender_DrawSimple2DTexture(x0, y0, x2, y2, u0, v0, maxu, maxv, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x2, y0, x1, y2, 0, v0, u1, maxv, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x0, y2, x2, y1, u0, 0, maxu, v1, difColor, speColor, depth, 1);
-            RiceRender_DrawSimple2DTexture(x2, y2, x1, y1, 0, 0, u1, v1, difColor, speColor, depth, 1);
-        }
-    }
+    RiceRender_DrawBackground(x0, y0, x1, y1, s0, t0, s0 + (x1-x0)*scaleX, t0 + (y1-y0)*scaleY, texwidth, texheight,
+        (bg->imageFlip & 1) != 0);
 }
 
 /* without rotation */

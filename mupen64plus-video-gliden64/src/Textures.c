@@ -980,9 +980,15 @@ void gli_textures_activate_ms_dummy(u32 _t)
 
 static void update_background(void)
 {
-	const u64 crc = gli_tex_bg_crc();
-	const u32 slot = gli_lru_find(&lru, crc);
+	u64 crc;
+	u32 slot;
 	gli_tex *tex;
+	if (!gSP.bgImage.hashed) {
+		gSP.bgImage.crc = gli_tex_bg_crc();
+		gSP.bgImage.hashed = 1;
+	}
+	crc = gSP.bgImage.crc;
+	slot = gli_lru_find(&lru, crc);
 	if (slot != GLI_LRU_NONE) {
 		tex = &pool[slot];
 		gli_lru_touch(&lru, slot);

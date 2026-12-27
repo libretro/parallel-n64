@@ -1279,19 +1279,25 @@ void _updateBackground(void)
    CachedTexture *current;
    CachedTexture *pCurrent;
 
-   numBytes = gSP.bgImage.width * gSP.bgImage.height << gSP.bgImage.size >> 1;
-   if (gSP.bgImage.address >= RDRAMSize)
-      numBytes = 0;
-   numBytes = MIN(numBytes, RDRAMSize - gSP.bgImage.address);
-   crc = Hash_Calculate( 0xFFFFFFFF, &gfx_info.RDRAM[gSP.bgImage.address], numBytes );
-
-   if (TEXTURE_LUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI)
+   if (!gSP.bgImage.hashed)
    {
-      if (gSP.bgImage.size == G_IM_SIZ_4b)
-         crc = Hash_Calculate( crc, &gDP.paletteCRC16[gSP.bgImage.palette], 4 );
-      else if (gSP.bgImage.size == G_IM_SIZ_8b)
-         crc = Hash_Calculate( crc, &gDP.paletteCRC256, 4 );
+      numBytes = gSP.bgImage.width * gSP.bgImage.height << gSP.bgImage.size >> 1;
+      if (gSP.bgImage.address >= RDRAMSize)
+         numBytes = 0;
+      numBytes = MIN(numBytes, RDRAMSize - gSP.bgImage.address);
+      crc = Hash_Calculate( 0xFFFFFFFF, &gfx_info.RDRAM[gSP.bgImage.address], numBytes );
+
+      if (TEXTURE_LUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI)
+      {
+         if (gSP.bgImage.size == G_IM_SIZ_4b)
+            crc = Hash_Calculate( crc, &gDP.paletteCRC16[gSP.bgImage.palette], 4 );
+         else if (gSP.bgImage.size == G_IM_SIZ_8b)
+            crc = Hash_Calculate( crc, &gDP.paletteCRC256, 4 );
+      }
+      gSP.bgImage.crc    = crc;
+      gSP.bgImage.hashed = 1;
    }
+   crc = gSP.bgImage.crc;
 
    //before we traverse cache, check to see if texture is already bound:
    if (_background_compare(cache.current[0], crc))

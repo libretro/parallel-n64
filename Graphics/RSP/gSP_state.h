@@ -84,6 +84,8 @@ struct gSPInfo
 		uint32_t address, width, height, format, size, palette;
 		float imageX, imageY, scaleW, scaleH;
 		uint32_t clampS, clampT; /* what is drawn of it is within it */
+        uint32_t crc;   /* of its texels, if hashed: its next piece's too */
+        uint8_t  hashed;
 	} bgImage;
 
 	uint32_t geometryMode;

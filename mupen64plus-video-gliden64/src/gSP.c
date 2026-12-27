@@ -1940,6 +1940,7 @@ void _loadSpriteImage(const uSprite *_pSprite)
 	gSP.bgImage.size = _pSprite->imageSiz;
 	gSP.bgImage.palette = 0;
 	gDP.tiles[0].textureMode = TEXTUREMODE_BGIMAGE;
+	gSP.bgImage.hashed = 0;
 	gSP.bgImage.imageX = _pSprite->imageX;
 	gSP.bgImage.imageY = _pSprite->imageY;
 	gSP.bgImage.scaleW = gSP.bgImage.scaleH = 1.0f;
