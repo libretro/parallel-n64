@@ -3032,6 +3032,8 @@ static BOOL device_samples(id dev, SEL s, nsuint n) { (void)dev; (void)s; return
 static nsuint device_most(id dev, SEL s) { (void)dev; (void)s; return 2048ul << 20; }
 static BOOL device_yes(id dev, SEL s) { (void)dev; (void)s; return 1; }
 static nsuint device_longest(id dev, SEL s) { (void)dev; (void)s; return 1024ul << 20; }
+/* (only whether it is there is asked: macOS 10.13 has it) */
+static nsuint device_tier(id dev, SEL s) { (void)dev; (void)s; return 0; }
 static nsuint device_used(id dev, SEL s) { (void)dev; (void)s; return 64ul << 20; }
 
 id mtlsim_device(void)
@@ -3103,6 +3105,7 @@ static void sim_setup(void)
    {
       method(c, "supportsFamily:", device_family);
       method(c, "maxBufferLength", device_longest);
+      method(c, "argumentBuffersSupport", device_tier);
       if (gpu_apple())
          method(c, "hasUnifiedMemory", device_yes);
       method(c, "recommendedMaxWorkingSetSize", device_most);

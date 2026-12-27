@@ -61,7 +61,7 @@ GENERIC = ("generic", {"GLIDEN64_VULKAN": "generic"})
 RINGS = ("rings", {"GLIDEN64_RING_BYTES": "65536"})
 RESET = ("reset", {"LRHOST_RESET_AT": "4"})
 # what the undefined behaviour sanitizer says of the renderer fails the run
-TURNED_DOWN = re.compile(r"Metal: .*(refused|not translated|no function|could not be made)|in this renderer's place|"
+TURNED_DOWN = re.compile(r"Metal: .*(refused|gave up|not translated|no function|could not be made)|in this renderer's place|"
                          r"gave this renderer no context")
 # (what Metal's validation says as it ends the run)
 VALIDATION = re.compile(r"failed assertion|validat|MTLDebug|\bassert", re.I)

@@ -298,6 +298,7 @@ struct vkr_renderer
    uint32_t done;            /* and the last that has completed */
    mtr_flight flights[MTR_MAX_FLIGHTS];
    unsigned flight_head, flight_tail;
+   int gave_up;              /* the GPU, on one of them: said once */
 
    mtr_pool geo, cb, up;
    unsigned grown;
@@ -595,8 +596,15 @@ static void poll_done(vkr_renderer *r)
    while (r->flight_tail != r->flight_head)
    {
       mtr_flight *f = &r->flights[r->flight_tail % MTR_MAX_FLIGHTS];
-      if (MTR_SEND(mtr_uint, (id, SEL))(f->cmd, r->sel.status) < MTR_STATUS_COMPLETED)
+      const mtr_uint status = MTR_SEND(mtr_uint, (id, SEL))(f->cmd, r->sel.status);
+      if (status < MTR_STATUS_COMPLETED)
          return;
+      /* (the first alone: the system ignores what comes after it) */
+      if (status > MTR_STATUS_COMPLETED && !r->gave_up)
+      {
+         r->gave_up = 1;
+         log_error("the GPU gave up on a command buffer", mtr_send(f->cmd, "error"));
+      }
       r->done = f->serial;
       RELEASE(f->cmd);
       r->flight_tail++;

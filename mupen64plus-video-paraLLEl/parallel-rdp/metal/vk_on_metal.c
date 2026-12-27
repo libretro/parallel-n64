@@ -937,7 +937,12 @@ typedef struct vkm_pipeline_cache
    retro_atomic_int_t n_fresh;
 } vkm_pipeline_cache;
 
-#define VKM_SYSTEM (TARGET_OS_IPHONE ? AIR_IOS : AIR_MACOS)
+/* The system the shaders are written for: Metal 2.0's, macOS 10.13 or iOS
+ * 11, where the device answers to what came with it. */
+static int vkm_system(const vkm_device *d)
+{
+   return (TARGET_OS_IPHONE ? AIR_IOS : AIR_MACOS) + (vkm_responds(d->dev, "argumentBuffersSupport") ? AIR_MACOS_10_13 : 0);
+}
 
 static uint32_t vkm_u32(const unsigned char *at)
 {
@@ -1001,7 +1006,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkm_CreatePipelineCache(VkDevice device, c
    /* another version's, or another translator's: none of it */
    if (data && info->initialDataSize >= VKM_CACHE_HEADER && vkm_u32(data) == VKM_CACHE_MAGIC
          && vkm_u32(data + 4) == VKM_CACHE_VERSION && vkm_u32(data + 8) == (uint32_t)SPVG_AIR_SOURCES
-         && vkm_u32(data + 12) == (uint32_t)VKM_SYSTEM && vkm_u32(data + 20) == (uint32_t)sizeof(spvg_air_info)
+         && vkm_u32(data + 12) == (uint32_t)vkm_system(d) && vkm_u32(data + 20) == (uint32_t)sizeof(spvg_air_info)
          && VKM_CACHE_HEADER + (uint64_t)vkm_u32(data + 16) * 16 <= info->initialDataSize)
    {
       c->data = data;
@@ -1124,7 +1129,7 @@ static int vkm_code_get(vkm_device *d, vkm_pipeline_cache *c, const VkPipelineSh
    for (at = 0; at < n_texels; at++)
       texels[at] = known[at].texel;
    memset(&blob, 0, sizeof(blob));
-   failed = spvg_air_from_spirv(scratch, s->words, s->count, VKM_SYSTEM, specs, n_specs, texels, (unsigned)n_texels,
+   failed = spvg_air_from_spirv(scratch, s->words, s->count, vkm_system(d), specs, n_specs, texels, (unsigned)n_texels,
          &code->info, &blob);
    if (failed)
    {
@@ -1183,7 +1188,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkm_GetPipelineCacheData(VkDevice device, 
    uint32_t head[6], n_index, old;
    uint64_t total, where;
    int i, kept = 0;
-   (void)device;
    if (!n_fresh)
    {
       *size = 0;
@@ -1220,7 +1224,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkm_GetPipelineCacheData(VkDevice device, 
    head[0] = VKM_CACHE_MAGIC;
    head[1] = VKM_CACHE_VERSION;
    head[2] = (uint32_t)SPVG_AIR_SOURCES;
-   head[3] = (uint32_t)VKM_SYSTEM;
+   head[3] = (uint32_t)vkm_system(VKM_PTR(vkm_device, device));
    head[4] = n_index;
    head[5] = (uint32_t)sizeof(spvg_air_info);
    memcpy(base, head, sizeof(head));

@@ -42,14 +42,14 @@ static const char *reason(id error)
    return error ? (const char*)send(send(error, "localizedDescription"), "UTF8String") : "no reason given";
 }
 
-static id function_of(const char *folder, const char *name)
+static id function_of(const char *folder, const char *name, const char *ending)
 {
    char path[1200];
    id data, lib, fn, error = NULL;
    void *bytes;
    long size;
    FILE *f;
-   sprintf(path, "%.900s/%.200s.metallib", folder, name);
+   sprintf(path, "%.900s/%.200s%.20s", folder, name, ending);
    f = fopen(path, "rb");
    if (!f)
    {
@@ -83,7 +83,7 @@ static id function_of(const char *folder, const char *name)
 static int take_pair(const char *folder, const char *fragment, const char *vertex, const char *colors)
 {
    id description, attachments, state, error = NULL;
-   const id v = function_of(folder, vertex), f = function_of(folder, fragment);
+   const id v = function_of(folder, vertex, ".metallib"), f = function_of(folder, fragment, ".metallib");
    unsigned long i;
    if (!v || !f)
       return 0;
@@ -132,7 +132,7 @@ static int take_kernel(const char *folder, const char *name, unsigned *ran)
    uint32_t places[M_MAX_PLACES][3], n_places, n_cases, c, i, k, bad = 0;
    size3 threads, one;
    id state, error = NULL, textures[M_MAX_PLACES];
-   const id fn = function_of(folder, name);
+   const id fn = function_of(folder, name, ".metallib");
    FILE *f;
    if (!fn)
       return 1;
@@ -317,6 +317,14 @@ int main(int argc, char **argv)
    }
    if (f)
       fclose(f);
+   {
+      /* (told, not held against it: a system before Metal 2.0 is given this) */
+      id error = NULL;
+      const id fn = function_of(argv[1], RAC_FIRST, "");
+      const id state = fn ? SEND(id, (id, SEL, id, id*))(device_,
+            SEL_OF("newComputePipelineStateWithFunction:error:"), fn, &error) : NULL;
+      printf("::notice::atomics in the AIR of Metal 1.1: %s\n", state ? "taken" : reason(error));
+   }
    printf("rdp metal: %u kernels, %u cases, %u fragment shaders with their vertex shaders, %u failed\n", kernels, ran, pairs, bad);
    return bad || !kernels || !pairs;
 }

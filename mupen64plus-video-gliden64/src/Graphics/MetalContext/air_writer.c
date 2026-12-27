@@ -290,9 +290,39 @@ static int reads_colors(const air_module *m)
    return 0;
 }
 
-/* Metal 2.3's AIR, which has a colour's second number (of two blended
- * together): Metal 1.1's has the one */
-static int is_later(const air_module *m) { return m->air_system != AIR_IOS && reads_colors(m); }
+/* The version of Metal the AIR is of: 11, 20 or 23. From 2.0 on a colour has
+ * a second number (of two blended together), and each call that samples,
+ * reads or writes a texture one argument more, its last (texture_access). */
+static int metal_version(const air_module *m)
+{
+   unsigned fn;
+   if (!AIR_IS_IOS(m->air_system) && reads_colors(m))
+      return 23;
+   if (m->air_system >= AIR_MACOS_10_13)
+      for (fn = AIR_FN_ATOMIC_ADD; fn <= AIR_FN_SHARED_XCHG; fn++)
+         if (m->air_fn_used[fn])
+            return 20;
+   return 11;
+}
+
+/* What a texture's type lets be done with it, which the calls end with from
+ * Metal 2.0 on: 0 sampled, 1 read, 2 written; -1: a call with no such end */
+static int texture_access(unsigned fn)
+{
+   switch (fn)
+   {
+      case AIR_FN_SAMPLE: case AIR_FN_READ: case AIR_FN_READ_UINT:
+      case AIR_FN_READ_ARRAY: case AIR_FN_READ_ARRAY_UINT:
+         return 0;
+      case AIR_FN_READ_MS:
+         return 1;
+      case AIR_FN_WRITE: case AIR_FN_WRITE_UINT:
+         return 2;
+      default:
+         break;
+   }
+   return -1;
+}
 
 /* a function returning one colour returns it as it is, any other a
  * structure with a member for each */
@@ -865,7 +895,10 @@ static void write_attributes(air_module *m)
    if (m->air_words_too)
    {
       record2(s, PARAMATTR_ENTRY, GROUP_WRITTEN, GROUP_DISCARD);  /* AIR_A_WRITE */
-      record2(s, PARAMATTR_ENTRY, GROUP_WRITTEN, GROUP_NOUNWIND); /* AIR_A_ATOMIC */
+      if (metal_version(m) >= 20)                                 /* AIR_A_ATOMIC */
+         record1(s, PARAMATTR_ENTRY, GROUP_NOUNWIND);
+      else
+         record2(s, PARAMATTR_ENTRY, GROUP_WRITTEN, GROUP_NOUNWIND);
       record1(s, PARAMATTR_ENTRY, GROUP_NOUNWIND);
    }
    exit_block(s);
@@ -874,6 +907,7 @@ static void write_attributes(air_module *m)
 static void write_types(air_module *m)
 {
    air_stream *s = &m->air_s;
+   const int metal = metal_version(m);
    unsigned fn, i;
 
    enter_block(s, BLOCK_TYPE, 4);
@@ -930,10 +964,13 @@ static void write_types(air_module *m)
       {
          const char *sig = air_fns[fn].air_sig;
          const unsigned n = (unsigned)strlen(sig);
-         record(s, TYPE_FUNCTION, 1 + n);
+         const int access = metal >= 20 && texture_access(fn) >= 0;
+         record(s, TYPE_FUNCTION, 1 + n + (access ? 1 : 0));
          put_op(s, 0);
          for (i = 0; i < n; i++)
             put_op(s, type_number(m, sig_type(sig[i])));
+         if (access)
+            put_op(s, AIR_T_I32);
       }
       record2(s, TYPE_POINTER, AIR_T_FN(m, fn), 0);
    }
@@ -1131,7 +1168,7 @@ static air_md md_out(air_module *m, const air_io *o)
       case AIR_OUT_COLOR:
          f[n++] = md_string(m, "air.render_target");
          f[n++] = md_i32(m, o->air_where);
-         if (is_later(m))
+         if (metal_version(m) >= 20)
             f[n++] = md_i32(m, 0);
          break;
       default:
@@ -1187,7 +1224,7 @@ static air_md md_arg(air_module *m, unsigned number)
       case AIR_ARG_COLOR:
          f[n++] = md_string(m, "air.render_target");
          f[n++] = md_i32(m, a->air_where);
-         if (is_later(m))
+         if (metal_version(m) >= 20)
             f[n++] = md_i32(m, 0);
          what = "color#";
          called = a->air_where;
@@ -1267,7 +1304,7 @@ static void write_metadata(air_module *m, int dry)
 {
    air_md f[8], flags[2], ident, version, language, options[3], entry;
    air_md outs[AIR_MAX_OUTS], args[AIR_MAX_ARGS];
-   const int later = is_later(m);
+   const int metal = metal_version(m);
    unsigned i;
 
    m->air_md_dry = dry;
@@ -1278,20 +1315,20 @@ static void write_metadata(air_module *m, int dry)
    f[0] = md_i32(m, 2);
    f[1] = md_string(m, "SDK Version");
    f[2] = md_constant(m, AIR_T_SDK, constant(m, AIR_T_SDK, AIR_K_SDK,
-            m->air_system == AIR_IOS ? 14u << 8 | 2u : 11u << 8 | 1u));
+            AIR_IS_IOS(m->air_system) ? 14u << 8 | 2u : 11u << 8 | 1u));
    flags[0] = md_node(m, f, 3);
    f[0] = md_i32(m, 1);
    f[1] = md_string(m, "wchar_size");
    f[2] = md_i32(m, 4);
    flags[1] = md_node(m, f, 3);
    ident = md_strings(m, "parallel-n64 air_writer.c");
-   f[0] = md_i32(m, later ? 2 : 1);
-   f[1] = md_i32(m, later ? 3 : 8);
+   f[0] = md_i32(m, metal >= 20 ? 2 : 1);
+   f[1] = md_i32(m, metal >= 20 ? metal - 20 : 8);
    f[2] = md_i32(m, 0);
    version = md_node(m, f, 3);
    f[0] = md_string(m, "Metal");
-   f[1] = md_i32(m, later ? 2 : 1);
-   f[2] = md_i32(m, later ? 3 : 1);
+   f[1] = md_i32(m, metal / 10);
+   f[2] = md_i32(m, metal % 10);
    f[3] = md_i32(m, 0);
    language = md_node(m, f, 4);
    options[0] = md_strings(m, "air.compile.denorms_disable");
@@ -1351,6 +1388,7 @@ static void write_symbols(air_module *m)
 static void write_code(air_module *m)
 {
    air_stream *s = &m->air_s;
+   const int metal = metal_version(m);
    const unsigned first_const = fn_value(m, AIR_FN_COUNT);
    const unsigned first_arg   = first_const + m->air_n_constants;
    const unsigned first_value = first_arg + m->air_n_args;
@@ -1412,15 +1450,23 @@ static void write_code(air_module *m)
             put_op(s, BACK(w[0])); put_op(s, BACK(w[1])); put_op(s, w[2]); put_op(s, 0);
             break;
          case AIR_I_CALL:
-            record(s, FUNC_CALL, 2 + n);
+         {
+            const int access = metal >= 20 ? texture_access(w[0]) : -1;
+            record(s, FUNC_CALL, 2 + n + (access >= 0 ? 1 : 0));
             put_op(s, air_fns[w[0]].air_called);
             put_op(s, 0); /* calling convention */
             put_op(s, here - fn_value(m, w[0]));
             for (i = 1; i < n; i++)
                put_op(s, BACK(w[i]));
+            if (access >= 0)
+            {
+               const uint32_t last = air_i32(m, access);
+               put_op(s, BACK(last));
+            }
             if (air_fns[w[0]].air_sig[0] != 'v')
                here++;
             break;
+         }
          case AIR_I_PHI:
             /* (these can be ahead, so they have a sign: never, here) */
             record(s, FUNC_PHI, 5);
@@ -1593,7 +1639,7 @@ void air_blob_free(air_blob *b)
 
 int air_finish(air_module *m, air_blob *out)
 {
-   const int ios = m->air_system == AIR_IOS, later = is_later(m);
+   const int ios = AIR_IS_IOS(m->air_system), metal = metal_version(m);
    air_stream *s = &m->air_s;
    uint8_t *head, *p, *entry, *info, *bitcode, *hash;
    size_t head_bytes, entries, public_at, public_bytes, private_at, private_bytes, code_bytes;
@@ -1602,6 +1648,9 @@ int air_finish(air_module *m, air_blob *out)
    if (m->air_overflow)
       return -1;
    write_metadata(m, 1);
+   if (metal >= 20)
+      for (i = 0; i < 3; i++)
+         (void)air_i32(m, (int32_t)i); /* texture_access's */
 
    /* the head: at most this, whatever the function */
    for (i = 0; i < m->air_n_args; i++)
@@ -1622,10 +1671,10 @@ int air_finish(air_module *m, air_blob *out)
    p = put_tag(p + 8, "OFFT", 24);
    memset(p, 0, 24);
    p = put_tag(p + 24, "VERS", 8);
-   p = put_le(p, later ? 2 : 1, 2);
-   p = put_le(p, later ? 3 : 8, 2);
-   p = put_le(p, later ? 2 : 1, 2);
-   p = put_le(p, later ? 3 : 1, 2);
+   p = put_le(p, metal >= 20 ? 2 : 1, 2);
+   p = put_le(p, metal >= 20 ? (uint64_t)metal - 20 : 8, 2);
+   p = put_le(p, (uint64_t)metal / 10, 2);
+   p = put_le(p, (uint64_t)metal % 10, 2);
    memcpy(p, "ENDT", 4);
    p += 4;
    put_le(entry, (uint64_t)(p - entry), 4);
@@ -1679,8 +1728,8 @@ int air_finish(air_module *m, air_blob *out)
    record1(s, MODULE_VERSION, 1);                /* operands by how far back they are */
    write_attributes(m);
    write_types(m);
-   record_string(s, MODULE_TRIPLE, ios ? "air64-apple-ios9.0.0" : later ? "air64-apple-macosx11.0.0"
-         : "air64-apple-macosx10.11.0");
+   record_string(s, MODULE_TRIPLE, ios ? (metal == 20 ? "air64-apple-ios11.0.0" : "air64-apple-ios9.0.0")
+         : metal == 23 ? "air64-apple-macosx11.0.0" : metal == 20 ? "air64-apple-macosx10.13.0" : "air64-apple-macosx10.11.0");
    record_string(s, MODULE_DATALAYOUT, "e-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-n8:16:32");
    write_functions(m);
    write_constants(m);

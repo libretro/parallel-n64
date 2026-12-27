@@ -76,6 +76,7 @@ typedef struct job
    unsigned        ran, clean, changed;
 } job;
 static job jobs_[T_MAX_JOBS];
+static int has_first_;
 static unsigned n_jobs_;
 static void *scratch_;
 
@@ -1406,7 +1407,7 @@ static void add(const uint32_t *words, unsigned count, const char *name, int pai
       j->words = words;
       j->count = count;
       j->pair = pair;
-      if (spvg_air_from_spirv(scratch_, words, count, AIR_MACOS, j->specs, j->n_specs,
+      if (spvg_air_from_spirv(scratch_, words, count, AIR_MACOS_10_13, j->specs, j->n_specs,
                stage == 5 ? texels_compute_ : texels_, stage == 5 ? 3 : 4,
                &j->info, &blob))
       {
@@ -1423,6 +1424,22 @@ static void add(const uint32_t *words, unsigned count, const char *name, int pai
          exit(1);
       }
       fclose(f);
+      if (stage == 5 && !has_first_)
+      {
+         /* one with atomics as a system before Metal 2.0 is given it: whether
+          * a newer one takes that is told, too, by tools/test_rdp_metal.c */
+         static air_blob first;
+         spvg_air_info info;
+         if (!spvg_air_from_spirv(scratch_, words, count, AIR_MACOS, j->specs, j->n_specs, texels_compute_, 3, &info, &first)
+               && (first.air_size != blob.air_size || memcmp(first.air_data, blob.air_data, first.air_size)))
+         {
+            sprintf(path, "%.300s/" RAC_FIRST, folder_);
+            f = fopen(path, "wb");
+            has_first_ = f && fwrite(first.air_data, 1, first.air_size, f) == first.air_size;
+            if (f)
+               fclose(f);
+         }
+      }
       n_jobs_++;
    }
 }

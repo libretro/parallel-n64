@@ -123,12 +123,30 @@ def comps(kind):
 
 LLVM_HAS = ("floor", "log2", "pow")
 
+# The calls that take a texture: how many arguments each has in Metal 1.1's
+# AIR, and the one more they end with from Metal 2.0's on, what may be done
+# with the texture. A Mac does not say where that is missing: its GPU hangs.
+TEXTURE_CALLS = {
+    "air.sample_texture_2d.v4f32": (7, 0),
+    "air.read_texture_2d.v4f32": (3, 0), "air.read_texture_2d.u.v4i32": (3, 0),
+    "air.read_texture_2d_ms.v4f32": (3, 1),
+    "air.read_texture_2d_array.v4f32": (4, 0), "air.read_texture_2d_array.u.v4i32": (4, 0),
+    "air.write_texture_2d.v4f32": (4, 2), "air.write_texture_2d.u.v4i32": (4, 2),
+}
 
-def define_air(name, result, args):
-    """What a function of Metal's does, for the ones the shaders call"""
+
+def define_air(name, result, args, from_20):
+    """What a function of Metal's does, for the ones the shaders call.
+    @from_20: in AIR of Metal 2.0 or later"""
     names = ["%%a%d" % i for i in range(len(args))]
     given = ", ".join("%s %s" % a for a in zip(args, names))
     head = "define internal %s @%s(%s) {\n" % (result, name, given)
+    if name in TEXTURE_CALLS:
+        count, access = TEXTURE_CALLS[name]
+        if len(args) != count + from_20:
+            fail("%s has %d arguments, not its version's %d" % (name, len(args), count + from_20))
+        if from_20:
+            head += "  %%may = icmp eq i32 %%a%d, %d\n  call void @mtlsim_expect(i1 %%may)\n" % (count, access)
     m = re.match(r"air\.(\w+)\.f32$", name)
     if m and m.group(1) in LLVM_HAS:
         llvm = "llvm.%s.f32" % m.group(1)
@@ -229,6 +247,8 @@ THREAD = ["air.thread_position_in_grid", "air.threadgroup_position_in_grid", "ai
 # MTLDataType
 DATA_TYPES = {3: "float", 4: "<2 x float>", 5: "<3 x float>", 6: "<4 x float>"}
 SYSTEMS = ("air64-apple-macosx10.11.0", "air64-apple-ios9.0.0")
+# those with atomics: Metal 2.0's
+WITH_20 = ("air64-apple-macosx10.13.0", "air64-apple-ios11.0.0")
 # a Mac's functions that read what their pixel has: Metal 2.3's, the first
 # there with that
 LATER = "air64-apple-macosx11.0.0"
@@ -251,7 +271,8 @@ def native(number, name, stage, bitcode, attributes, path):
     if raw:
         fail("%s: a %s, which is air.convert's" % (path, raw.group(1)))
     later = '"%s"' % LATER in text
-    if not later and not any('"%s"' % s in text for s in SYSTEMS):
+    of_20 = any('"%s"' % s in text for s in WITH_20)
+    if not later and not of_20 and not any('"%s"' % s in text for s in SYSTEMS):
         fail(path + ": AIR for another system")
     nodes = dict(re.findall(r"^(!\d+) = !\{(.*)\}$", text, re.M))
     named = dict(re.findall(r"^(![\w.]+) = !\{(.*)\}$", text, re.M))
@@ -267,8 +288,8 @@ def native(number, name, stage, bitcode, attributes, path):
     def named_node(what):
         return nodes[split_args(named[what])[0]]
 
-    if named_node("!air.language_version") != '!"Metal", i32 %s, i32 0' % ("2, i32 3" if later else "1, i32 1") \
-            or named_node("!air.version") != "i32 %s, i32 0" % ("2, i32 3" if later else "1, i32 8"):
+    if named_node("!air.language_version") != '!"Metal", i32 %s, i32 0' % ("2, i32 3" if later else "2, i32 0" if of_20 else "1, i32 1") \
+            or named_node("!air.version") != "i32 %s, i32 0" % ("2, i32 3" if later else "2, i32 0" if of_20 else "1, i32 8"):
         fail(path + ": a version that is not its system's")
     fetches = "air.compile.framebuffer_fetch_enable" in [strings(nodes[o])[0] for o in split_args(named["!air.compile_options"])]
     root = named.get(ENTRY[stage])
@@ -414,7 +435,7 @@ def native(number, name, stage, bitcode, attributes, path):
         if m:
             types = [re.sub(r" (nocapture|readonly)", "", a)
                      for a in split_args(re.sub(r" addrspace\(\d\)", "", m.group(3)))]
-            body.append(define_air(m.group(2), m.group(1), types))
+            body.append(define_air(m.group(2), m.group(1), types, later or of_20))
             continue
         # a word of a buffer is one that is there, or none
         line = re.sub(r"= getelementptr inbounds i32, ptr addrspace\([12]\) (%\w+), i32 (\S+)$",

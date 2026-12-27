@@ -10,6 +10,7 @@
 #define RAC_SIDE    64u      /* of each texture, and its layers: */
 #define RAC_LAYERS  4u
 #define RAC_MAGIC   0x31434152u
+#define RAC_FIRST   "atomics_of_11.library" /* a kernel in Metal 1.1's AIR */
 
 /* A file of cases, <shader>.cases next to <shader>.metallib, all of it
  * 32-bit words: RAC_MAGIC, the three sizes of a threadgroup, how many

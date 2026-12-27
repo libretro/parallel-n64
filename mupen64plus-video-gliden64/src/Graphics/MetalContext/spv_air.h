@@ -31,7 +31,7 @@ enum { AIR_BUFFER_VERTICES = 0, AIR_BUFFER_VALUES, AIR_BUFFER_PUSH, AIR_BUFFER_F
 
 /* 0 on success, the library in @out (grown as needed, kept for reuse).
  * scratch: air_scratch_size() bytes, kept between calls. @system: AIR_MACOS
- * or AIR_IOS. */
+ * or AIR_IOS, or a later one of theirs. */
 size_t air_scratch_size(void);
 int air_from_spirv(void *scratch, const uint32_t *spv, unsigned words, int system, air_blob *out);
 

@@ -10,7 +10,9 @@
  * (a system takes the AIR of every one before it), and the bitcode of LLVM
  * 3.5, which those systems read and the later ones still do. On macOS a
  * function that reads what its pixel has (air_color) is of Metal 2.3, for
- * macOS 11, the first where that can be asked of a Mac.
+ * macOS 11, the first where that can be asked of a Mac. One with atomics is
+ * of Metal 2.0 where the system has that (AIR_MACOS_10_13, AIR_IOS_11):
+ * Apple's compiler of today ends on those of Metal 1.1's AIR.
  *
  * The function is built in order: its arguments and results, then its
  * instructions, block after block, each block ended by its terminator;
@@ -38,7 +40,10 @@ typedef struct air_blob
    size_t   air_cap;
 } air_blob;
 
-enum { AIR_MACOS = 0, AIR_IOS = 1 }; /* tvOS takes iOS's */
+/* The first systems the AIR is for, whatever is in it, and those that have
+ * Metal 2.0. tvOS takes iOS's. */
+enum { AIR_MACOS = 0, AIR_IOS = 1, AIR_MACOS_10_13 = 2, AIR_IOS_11 = 3 };
+#define AIR_IS_IOS(system) ((system) & 1)
 
 /* types */
 enum

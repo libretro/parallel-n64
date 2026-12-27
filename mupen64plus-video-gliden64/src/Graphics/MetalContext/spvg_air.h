@@ -82,14 +82,14 @@ typedef struct spvg_air_info
 
 /* The translator's own sources, by CRC-32 (tools/ci/spvg_dxil_stamp.py
  * keeps it): what a library kept on disk was written by. */
-#define SPVG_AIR_SOURCES 0x5b870813u
+#define SPVG_AIR_SOURCES 0x6757bfbeu
 
 /* Bytes of scratch a translation needs: allocated once by the caller. */
 size_t spvg_air_scratch_size(void);
 
 /* 0 on success, the library in @out (grown as needed, kept for reuse) and
  * what it takes in @info.
- * @system: AIR_MACOS or AIR_IOS.
+ * @system: AIR_MACOS or AIR_IOS, or the later AIR_MACOS_10_13 or AIR_IOS_11.
  * @specs: the specialization constants that do not keep their defaults. */
 int spvg_air_from_spirv(void *scratch, const uint32_t *words, unsigned count, int system,
       const spvg_spec *specs, unsigned n_specs, const spvg_air_texel *texels, unsigned n_texels,
