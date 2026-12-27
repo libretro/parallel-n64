@@ -1009,11 +1009,11 @@ static void setup_variables(void)
    };
 
    static const struct retro_controller_info ports[] = {
-      { port, 4 },
-      { port, 4 },
-      { port, 4 },
-      { port, 4 },
-      { 0, 0 }
+      { port, sizeof(port) / sizeof(port[0]) },
+      { port, sizeof(port) / sizeof(port[0]) },
+      { port, sizeof(port) / sizeof(port[0]) },
+      { port, sizeof(port) / sizeof(port[0]) },
+      { NULL, 0 }
    };
 
     libretro_set_core_options(environ_cb, &categoriesSupported);
