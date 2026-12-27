@@ -164,6 +164,10 @@ static struct
    int migrating;
 } vk;
 
+/* what alpha is to be more than (the shaders' test): of GR_CMP_GEQUAL, half a
+ * step less than what it is to have */
+#define VK_ALPHA_REF (vk.alpha_test ? (vk.alpha_ref - (vk.alpha_func == GR_CMP_GEQUAL ? 0.5f : 0.0f)) / 255.0f : -1.0f)
+
 static void set_combiner(const glitch64_n64_combiner *c)
 {
    int i;
@@ -324,7 +328,7 @@ void vk_flush(void)
       flags |= G64VK_3POINT0;
    if (vk.three_point[1])
       flags |= G64VK_3POINT1;
-   vk.values.test[3] = vk.alpha_test ? vk.alpha_ref / 255.f : -1.f;
+   vk.values.test[3] = VK_ALPHA_REF;
    draw_bound(n, flags);
 }
 
@@ -1276,7 +1280,7 @@ void vk_grLfbWriteRegion(uint32_t dst_x, uint32_t dst_y, uint32_t src_width, uin
    vk.values.tex_sizes[0] = (float)src_width;
    vk.values.tex_sizes[1] = (float)src_height;
    /* the alpha test holds, as the GL copy shader has it */
-   vk.values.test[3] = vk.alpha_test ? vk.alpha_ref / 255.f : -1.f;
+   vk.values.test[3] = VK_ALPHA_REF;
    own_draw_begin(0);
    quad(v, (float)dst_x, (float)dst_y, (float)(dst_x + src_width), (float)(dst_y + src_height),
          (float)src_width, (float)src_height);

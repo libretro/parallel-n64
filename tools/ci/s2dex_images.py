@@ -14,9 +14,10 @@ Vulkan.
 
 --host: with it, Angrylion's backgrounds, which are by the microcode's own
 arithmetic, too, and, against its, the render modes of objects and backgrounds
-from a part of a texel on (KIND "modes", "fractions", "backgrounds": them alone)
+from a part of a texel on (KIND "modes", "fractions", "formats", "backgrounds":
+them alone)
 """
-import argparse, os, struct, sys, tempfile
+import argparse, os, random, struct, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gliden64_hle_dl as g  # noqa: E402
@@ -448,6 +449,86 @@ def fractions(a, tmp):
     return failed
 
 
+# backgrounds of every format one is of, but 32 bits: the microcode loads them as
+# if of 16, which the RDP does not have them as; and of those a copy shows the
+# colors of. The format, the size, and what else: the palette's kind, the alpha
+# compared, the frame's place (past the scissor, left or right) and the flip
+FORMATS = {"RGBA16": (0, 2), "CI4": (2, 0), "CI8": (2, 1), "IA4": (3, 0), "IA8": (3, 1), "IA16": (3, 2), "I4": (4, 0), "I8": (4, 1)}
+SHOWN = [(f, copy, 2, compared, X, 0) for f in FORMATS for copy in (0, 1) for compared in (0, 1)
+         if not copy or f in ("RGBA16", "CI4", "CI8")]
+SHOWN += [(f, copy, 3, 0, X, 0) for f in ("CI4", "CI8") for copy in (0, 1)]
+SHOWN += [(f, copy, 2, 0, x, flip) for f in ("RGBA16", "CI4", "CI8") for copy in (0, 1) for x in (-13, 262) for flip in (0, 1)]
+
+
+def formats_cartridge(path, fmt, copy, tlut, compared, x, flip):
+    """5, 3 of 96 x 64 texels on, each its own, 80 x 50 of them, over gray"""
+    form, siz = FORMATS[fmt]
+    wide, high = 96, 64
+    c, cmd = commands(False)
+    cmd(0xFF10013F, g.FB + 0x80000)
+    cmd(0xE7000000)
+    cmd(0xBA001402, 3 << 20)
+    cmd(0xFF10013F, g.FB)
+    cmd(0xF7000000, 0x18C718C7)
+    cmd(0xF64FC3BC)
+    cmd(0xE7000000)
+    cmd(0xED000000, 0x005003C0)
+    cmd(0xBA001402, 2 << 20 if copy else 0)
+    cmd(0xBA000903, 0xC00)
+    cmd(0xBA000C02, 0)
+    cmd(0xBA000402, 0xF0)
+    cmd(0xB900031D, 0 if copy else 0x0F0A4000)
+    cmd(0xB9000002, compared)
+    cmd(0xF9000000, 0x80)
+    cmd(0xFCFFFFFF, 0xFFFCF279)
+    if form == 2:
+        cmd(0xBA000E02, tlut << 14)
+        cmd(0xFD100000, PALETTE)
+        cmd(0xF5000100, 7 << 24)
+        cmd(0xE6000000)
+        cmd(0xF0000000, 7 << 24 | 255 << 14)
+    cmd(0x02000000 if copy else 0x01000000, BG)
+    cmd(0xE9000000)
+    cmd(0xB8000000)
+    row = (wide << siz) >> 4
+    lines = (256 if form == 2 else 512) // row * 4
+    size = lines * row * 2
+    bg = struct.pack(">HHhHHHhHIHBBHH", 5 << 5, wide << 2, x << 2, 80 << 2, 3 << 5, high << 2, Y << 2, 50 << 2,
+                     WIDE_IMAGE, 0x33, form, siz, 5, flip)
+    bg += struct.pack(">HHHHHH", row, lines, (size >> 1) - 1, 0x7FF // row + 1, row * 2, size) if copy else \
+        struct.pack(">HHiI", 1024, 1024, 3 << 5, 0)
+    some = random.Random(7)
+    g.cartridge(path, False, "S2DEX FORMATS", areas={
+        g.DL: struct.pack(">%dI" % len(c), *c), BG: bg, PALETTE: bytes(some.randrange(256) for _ in range(512)),
+        WIDE_IMAGE: bytes(some.randrange(256) for _ in range((wide * high << siz) >> 1)),
+        g.UCODE: struct.pack(">I", MICROCODES[0][1]).ljust(0x1000, b"\0"),
+        g.UDATA: (b"\0" * 0x40 + MICROCODES[0][0] + b"\0").ljust(0x800, b"\0")}, control=0x3302)
+
+
+def formats(a, tmp):
+    failed = 0
+    rom = os.path.join(tmp, "formats.z64")
+    for shown in SHOWN:
+        formats_cartridge(rom, *shown)
+        want = g.run(os.path.abspath(a.host), os.path.abspath(a.core), rom, tmp, "opengl", "angrylion", "opengl")
+        # (the VI shows nothing of the first and last pixels of a line)
+        at = [(x, y) for y in range(Y - 2, Y + 52) for x in range(max(shown[4] - 4, 4), min(shown[4] + 84, 312))]
+        for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
+            for gfx in ("gliden64", "gln64", "glide64", "rice") if host else ():
+                frame = g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
+                              options=tuple("parallel-n64-%s-API=%s" % (q, api) for q in ("gln64", "glide64", "rice")))
+                bad = 0
+                for x, y in at:
+                    b, c = g.pixel(want, 2 * x, y + 1)[:3], g.pixel(frame, 2 * x, 2 * y)[:3]
+                    # (glN64 has four bits of IA)
+                    bad += any(abs(p - q) > 18 for p, q in zip(b, c[::-1] if api == "vulkan" else c))
+                name = "%s%s%s at %d%s" % (shown[0], ", copied" * shown[1], {2: "", 3: ", IA palette"}[shown[2]] + ", compared" * shown[3],
+                                           shown[4], ", flipped" * shown[5])
+                print("formats %-40s %-8s %-7s %s" % (name, gfx, api, "%d pixels wrong" % bad if bad else "ok"))
+                failed += bool(bad)
+    return failed
+
+
 def background(kind):
     """its uObjScaleBg, or its uObjBg with what guS2DInitBg works out"""
     ci8 = kind == "8-bit"
@@ -563,6 +644,8 @@ def main():
             failed += render_modes(a, tmp)
         if a.host and a.kind in (None, "fractions"):
             failed += fractions(a, tmp)
+        if a.host and a.kind in (None, "formats"):
+            failed += formats(a, tmp)
     print("%d failed" % failed)
     return 1 if failed else 0
 

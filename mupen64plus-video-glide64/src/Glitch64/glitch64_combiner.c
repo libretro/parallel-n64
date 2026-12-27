@@ -85,6 +85,9 @@ typedef struct _shader_program_key
 } shader_program_key;
 
 static int alpha_ref, alpha_func;
+/* what alpha is to be more than (the shaders' test): of GR_CMP_GEQUAL, half a
+ * step less than what it is to have */
+#define ALPHA_REF (alpha_test ? (alpha_ref - (alpha_func == GR_CMP_GEQUAL ? 0.5f : 0.0f)) / 255.0f : -1.0f)
 bool alpha_test = 0;
 
 static shader_program_key *shader_programs = NULL;
@@ -1049,7 +1052,7 @@ static void update_uniforms(const shader_program_key *prog)
    glUniform4f(prog->exactSizes_location,
          (float)tex_exactWidth[0], (float)tex_exactHeight[0],
          (float)tex_exactWidth[1], (float)tex_exactHeight[1]);
-   glUniform1f(prog->alphaRef_location, alpha_test ? alpha_ref/255.0f : -1.0f);
+   glUniform1f(prog->alphaRef_location, ALPHA_REF);
    n64_upload(prog);
 }
 
@@ -1237,7 +1240,7 @@ void set_copy_shader(void)
 
    alphaRef_location = glGetUniformLocation(program_object_default, "alphaRef");
    if(alphaRef_location != -1)
-      glUniform1f(alphaRef_location,alpha_test ? alpha_ref/255.0f : -1.0f);
+      glUniform1f(alphaRef_location,ALPHA_REF);
 }
 
 /* The program grDepthImageWrite draws with: the game's vertex shader, and

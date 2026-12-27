@@ -278,6 +278,10 @@ static void init_cycle_copy(void)
 {
     COGLTexture *pTexture;
 
+    /* compared, what is transparent is not copied, whatever the threshold; to
+     * a frame buffer of 16 bits, where a texel has the bit for it */
+    rice_combiner.alphaRef = (gRDP.otherMode.alpha_compare & 1) && g_CI.dwSize == G_IM_SIZ_16b ? 0.5f : 0.0f;
+
     RiceGLTex_DisableMultiTexture();
     RiceGLTex_EnableUnit(0, true);
     if (RICE_ON_VK)
@@ -781,6 +785,7 @@ static void init_cycle12(uint32_t dwAlpha)
     bool combinerIsChanged = false;
 
     RiceGLTex_EnableMultiTexture();
+    c->alphaRef = (float)dwAlpha / 255.0f;
 
     if (c->mux.m_dwMux0 != c->lastMux0 || c->mux.m_dwMux1 != c->lastMux1
           || c->alphaTest != c->alphaTestPrevious || c->fog != c->fogPrevious || c->lastIndex < 0)
@@ -805,7 +810,6 @@ static void init_cycle12(uint32_t dwAlpha)
         c->lastMux1 = c->mux.m_dwMux1;
         c->alphaTestPrevious = c->alphaTest;
         c->fogPrevious = c->fog;
-        c->alphaRef = (float)dwAlpha / 255.0f;
     }
 
     set_constants(c->lastIndex);
