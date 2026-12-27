@@ -72,7 +72,11 @@ static TxtrCacheEntry *RiceRender_LoadRDRAM(TxtrInfo *gti)
     gti->WidthToLoad = gti->WidthToCreate;
     gti->pPhysicalAddress = (uint8_t*)gfx_info.RDRAM + gti->Address;
     gti->tileNo = -1;
-    return TextureManager_GetTexture(gti, false, true, false);
+    /* beside the image in its texture, where a filter reads too, is its edge */
+    gti->clampS = gti->clampT = 1;
+    gti->maskS = gti->maskT = 0;
+    gti->mirrorS = gti->mirrorT = 0;
+    return TextureManager_GetTexture(gti, false, true, true);
 }
 
 void RiceRender_DrawFrameBufferVI(void)
@@ -312,31 +316,28 @@ void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile)
     RiceGL_DrawSpriteR(gRDP.fvPrimitiveColor);
 }
 
-/* An image from (@s0, @t0) on, @s1 and @t1 its texels where the frame ends:
- * below its last row is the first */
-static void RiceRender_DrawBackground(float x0, float y0, float x1, float y1, float s0, float t0, float s1, float t1,
-      float width, float height, bool flip)
+/* An image from (@s0, @t0) on, by @ds and @dt a pixel: below its last row is
+ * the first */
+static void RiceRender_DrawBackground(float x0, float y0, float x1, float y1, float s0, float t0, float ds, float dt,
+      float height, bool flip)
 {
     const float texW  = g_textures[0].m_fTexWidth;
     const float texH  = g_textures[0].m_fTexHeight;
     const float depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
-    /* (rsp_s2dex_bg_piece's end up to a quarter of a pixel past the image) */
-    const float u0    = s0 / texW;
-    const float u1    = (s1 > width && s0 < width ? width : s1) / texW;
+    const bool point  = rice_render.filter == FILTER_POINT || gRDP.otherMode.cycle_type == G_CYC_COPY;
+    float s1, t1;
 
-    if( flip )
-    {
-        const float x = x0;
-        x0 = x1;
-        x1 = x;
-    }
-    if( t1 <= height )
-        RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, u0, t0/texH, u1, t1/texH, 0xffffffff, 0, depth, 1);
+    rsp_s2dex_bg_axis(s0, x1 - x0, ds, flip, point, windowSetting.fMultX, &s0, &s1);
+    rsp_s2dex_bg_axis(t0, y1 - y0, dt, 0,    point, windowSetting.fMultY, &t0, &t1);
+    s0 /= texW;
+    s1 /= texW;
+    if( t1 <= height || t0 >= height )
+        RiceRender_DrawSimple2DTexture(x0, y0, x1, y1, s0, t0/texH, s1, t1/texH, 0xffffffff, 0, depth, 1);
     else
     {
-        const float y = y0 + (y1 - y0) * (height - t0) / (t1 - t0);
-        RiceRender_DrawSimple2DTexture(x0, y0, x1, y, u0, t0/texH, u1, height/texH, 0xffffffff, 0, depth, 1);
-        RiceRender_DrawSimple2DTexture(x0, y, x1, y1, u0, 0, u1, (t1 - height)/texH, 0xffffffff, 0, depth, 1);
+        const float y = y0 + (height - t0) / dt;
+        RiceRender_DrawSimple2DTexture(x0, y0, x1, y, s0, t0/texH, s1, height/texH, 0xffffffff, 0, depth, 1);
+        RiceRender_DrawSimple2DTexture(x0, y, x1, y1, s0, 0, s1, (t1 - height)/texH, 0xffffffff, 0, depth, 1);
     }
 }
 
@@ -344,7 +345,7 @@ void RiceRender_ObjBGCopy(uObjBg *info)
 {
     TxtrInfo gti;
     uint32_t frameH, frameW, imageH, imageW;
-    float x0, y0, x1, y1, s0, t0, texwidth, texheight;
+    float x0, y0, x1, y1, s0, t0, texheight;
 
     /* the texture */
     gti.Format      = info->imageFmt;
@@ -412,14 +413,12 @@ void RiceRender_ObjBGCopy(uObjBg *info)
     s0 = info->imageX / 32.0f;
     t0 = info->imageY / 32.0f;
 
-    texwidth = imageW/4.0f;
     texheight = imageH/4.0f;
 
     /* (Command & Conquer's goes on past its end) */
     if( options.enableHackForGames == HACK_FOR_COMMANDCONQUER )
-        texwidth = texheight = 65536.0f;
-    RiceRender_DrawBackground(x0, y0, x1, y1, s0, t0, s0 + (x1-x0), t0 + (y1-y0), texwidth, texheight,
-        (info->imageFlip & 1) != 0);
+        texheight = 65536.0f;
+    RiceRender_DrawBackground(x0, y0, x1, y1, s0, t0, 1.0f, 1.0f, texheight, (info->imageFlip & 1) != 0);
 }
 
 /* without rotation */
@@ -428,7 +427,7 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     TxtrInfo gti;
     uint32_t imageWidth = bg->imageW/4;
     uint32_t imageHeight = bg->imageH/4;
-    float x0, y0, x1, y1, s0, t0, scaleX, scaleY, texwidth, texheight;
+    float x0, y0, x1, y1, s0, t0, scaleX, scaleY, texheight;
 
     /* the texture */
     gti.Format = bg->imageFmt;
@@ -441,9 +440,6 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
 
     gti.WidthToCreate  = imageWidth;
     gti.HeightToCreate = imageHeight;
-
-    gti.clampS = gti.clampT = 1;
-    gti.maskS = gti.maskT = 0;
 
     gti.Palette     = bg->imagePal;
     gti.PalAddress  = (uint8_t *) &g_wRDPTlut[0];
@@ -483,13 +479,11 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     scaleX = bg->scaleW/1024.0f;
     scaleY = bg->scaleH/1024.0f;
 
-    texwidth = bg->imageW/4.0f;
     texheight = bg->imageH/4.0f;
 
     rice_combiner.alphaTest = false;
 
-    RiceRender_DrawBackground(x0, y0, x1, y1, s0, t0, s0 + (x1-x0)*scaleX, t0 + (y1-y0)*scaleY, texwidth, texheight,
-        (bg->imageFlip & 1) != 0);
+    RiceRender_DrawBackground(x0, y0, x1, y1, s0, t0, scaleX, scaleY, texheight, (bg->imageFlip & 1) != 0);
 }
 
 /* without rotation */

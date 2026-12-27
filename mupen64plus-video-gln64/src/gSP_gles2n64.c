@@ -1471,46 +1471,39 @@ static void ObjCoordinates_new(struct ObjCoordinates *obj, const struct uObjSpri
 
 void ObjCoordinates2_new(struct ObjCoordinates *obj, const struct uObjScaleBg * _pObjScaleBg)
 {
-   const float frameX = _FIXED2FLOAT(_pObjScaleBg->frameX, 2);
-   const float frameY = _FIXED2FLOAT(_pObjScaleBg->frameY, 2);
-   const float frameW = _FIXED2FLOAT(_pObjScaleBg->frameW, 2);
-   const float frameH = _FIXED2FLOAT(_pObjScaleBg->frameH, 2);
+   const float width  = _FIXED2FLOAT(_pObjScaleBg->frameW, 2);
+   const float height = _FIXED2FLOAT(_pObjScaleBg->frameH, 2);
    const float imageX = gSP.bgImage.imageX;
    const float imageY = gSP.bgImage.imageY;
-   const float imageW = (float)(_pObjScaleBg->imageW>>2);
-   const float imageH = (float)(_pObjScaleBg->imageH >> 2);
-   //		const float imageW = (float)gSP.bgImage.width;
-   //		const float imageH = (float)gSP.bgImage.height;
    const float scaleW = gSP.bgImage.scaleW;
    const float scaleH = gSP.bgImage.scaleH;
+   const int flip     = _pObjScaleBg->imageFlip & 0x01;
 
-   const float width  = MIN(imageW/scaleW, frameW);
-   const float height = frameH; /* below its last row is the first */
-
-   obj->ulx = frameX;
-   obj->uly = frameY;
-   obj->lrx = frameX + width;
-   obj->lry = frameY + height;
+   obj->ulx = _FIXED2FLOAT(_pObjScaleBg->frameX, 2);
+   obj->uly = _FIXED2FLOAT(_pObjScaleBg->frameY, 2);
+   obj->lrx = obj->ulx + width;
+   obj->lry = obj->uly + height;
 
    if (gDP.tiles[0].textureMode == TEXTUREMODE_BGIMAGE)
    {
-      image_coords(imageX, scaleW, OGL.scaleX, width * scaleW, &obj->uls, &obj->lrs);
-      image_coords(imageY, scaleH, OGL.scaleY, height * scaleH, &obj->ult, &obj->lrt);
+      const int point = TextureCache_PointSampled();
+      rsp_s2dex_bg_axis(imageX, width,  scaleW, flip, point, OGL.scaleX, &obj->uls, &obj->lrs);
+      rsp_s2dex_bg_axis(imageY, height, scaleH, 0,    point, OGL.scaleY, &obj->ult, &obj->lrt);
+      /* (a sprite's have half a texel added) */
+      obj->uls -= 0.5f;
+      obj->lrs -= 0.5f;
+      obj->ult -= 0.5f;
+      obj->lrt -= 0.5f;
    }
    else
    {
-      obj->uls = imageX;
+      obj->uls = flip ? imageX + width * scaleW : imageX;
+      obj->lrs = flip ? imageX : imageX + width * scaleW;
       obj->ult = imageY;
-      obj->lrs = obj->uls + width * scaleW;
-      obj->lrt = obj->ult + height * scaleH;
+      obj->lrt = imageY + height * scaleH;
    }
-   gSP.bgImage.clampS = imageX >= 0.0f && imageX + width * scaleW <= imageW;
-   gSP.bgImage.clampT = imageY >= 0.0f && imageY + height * scaleH <= imageH;
-   if ((_pObjScaleBg->imageFlip & 0x01) != 0)
-   {
-      obj->ulx = obj->lrx;
-      obj->lrx = frameX;
-   }
+   gSP.bgImage.clampS = imageX + width * scaleW <= (float)(_pObjScaleBg->imageW >> 2);
+   gSP.bgImage.clampT = imageY + height * scaleH <= (float)(_pObjScaleBg->imageH >> 2);
 
    obj->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
    obj->w = 1.0f;

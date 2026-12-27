@@ -5,6 +5,8 @@
 #include <string.h>
 #include <retro_inline.h>
 
+#include "../RDP/rdp_texrect.h"
+
 /* What S2DEX does, for the plugins that draw its lists. C89.
  *
  * It keeps four words by which it knows what is done already.
@@ -139,6 +141,21 @@ static INLINE void rsp_s2dex_axis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_ob
    }
 }
 
+/* The image's row, in 1/32, a background scaled by @scale starts with. The
+ * microcode counts from @orig (imageYorig), of which it takes the whole row,
+ * and in whole pixels: @y is of use as how many of them it is from there. */
+static INLINE uint32_t rsp_s2dex_bg_row(uint32_t y, int32_t orig, uint32_t scale, uint32_t high)
+{
+   const uint32_t phase = y - (uint32_t)orig;
+   int32_t row;
+
+   if (phase >= 1u << 21) /* not from before it, nor from nowhere near */
+      return (y & ~31u) % high;
+   row = (orig & ~31) + (int32_t)((phase * 32 / scale * scale) >> 5);
+   row %= (int32_t)high;
+   return (uint32_t)row + (row < 0 ? high : 0);
+}
+
 /* A background, as the pieces of it that are each of one part of the image.
  *
  * The microcode reads an image on from row to row, and one drawn from its
@@ -146,6 +163,9 @@ static INLINE void rsp_s2dex_axis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_ob
  * below, not of the same one. (Images that scroll are made for that.) Below
  * the last row is the first. In one cycle nothing is drawn beyond the image,
  * which one flipped has at its frame's right.
+ *
+ * It has a fraction of a texel to start from across, if scaled; a copy has
+ * whole ones. Down: rsp_s2dex_bg_row.
  *
  * @bg and @piece are the words of a uObjBg, or of a uObjScaleBg if @scaled, as
  * they are in RDRAM: @piece is @bg but for its place, its size and where in
@@ -172,16 +192,21 @@ static INLINE int rsp_s2dex_bg_piece(uint32_t *piece, const uint32_t *bg, uint32
       }
       if (frame_h > all_h)
          frame_h = all_h;
+      y = rsp_s2dex_bg_row(y, (int32_t)bg[8], scale_h, high);
+   }
+   else
+   {
+      x &= ~31u;
+      y &= ~31u;
    }
    for (; x >= wide; x -= wide)
       y += 32;
    y = (y + 32 * k) % high;
 
-   /* from @past into the frame's texels on, and from the first quarter of a
-    * pixel that is */
+   /* from @past into the frame's texels on: its first pixel of them */
    past = k ? k * wide - x : 0;
-   from = (past * 128 + scale_w - 1) / scale_w;
-   to   = (((k + 1) * wide - x) * 128 + scale_w - 1) / scale_w;
+   from = (past * 32 + scale_w - 1) / scale_w * 4;
+   to   = (((k + 1) * wide - x) * 32 + scale_w - 1) / scale_w * 4;
    if (k && from >= frame_w)
       return 0;
    if (to > frame_w)
@@ -195,6 +220,22 @@ static INLINE int rsp_s2dex_bg_piece(uint32_t *piece, const uint32_t *bg, uint32
    piece[2] = y << 16 | (bg[2] & 0xffff);
    piece[3] = (bg[3] & 0xffff0000u) | frame_h;
    return 1;
+}
+
+/* What of the image a GPU of @scale pixels to the RDP's reads from where a
+ * piece of @size pixels starts to where it ends: @first on, by @step a pixel,
+ * or, @flip, back from the end of that. (In the mirror the RDP takes the texel
+ * a coordinate is short of.) */
+static INLINE void rsp_s2dex_bg_axis(float first, float size, float step, int flip, int point, float scale,
+      float *from, float *to)
+{
+   if (flip)
+   {
+      first += size * step - (point ? 1.0f / 32.0f : 1.0f);
+      step   = -step;
+   }
+   *from = point ? rdp_texrect_start(first, step, scale) : rdp_texrect_start_filtered(first, step, scale);
+   *to   = *from + size * step;
 }
 
 /* Is the microcode one of S2DEX's, by the name in its data at @data of the

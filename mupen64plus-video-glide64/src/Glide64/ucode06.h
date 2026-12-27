@@ -47,8 +47,8 @@ typedef struct DRAWIMAGE_t
   float frameY;
   float frameW;
   float frameH;
-  uint16_t imageX;
-  uint16_t imageY;
+  float imageX;
+  float imageY;
   uint16_t imageW;
   uint16_t imageH;
   uint32_t imagePtr;
@@ -81,23 +81,37 @@ static void DrawDepthImage (const DRAWIMAGE *d)
          x0, y0, x0 + d->imageW * rdp.scale_x, y0 + d->imageH * rdp.scale_y);
 }
 
+/* From @at on, up to where the next part of an image @size texels long starts,
+ * if that is before @end: @base is @at's part's first texel, @wrap that of the
+ * image, which starts over. Of a part the GPU reads from @half a texel on. */
+static float image_part(float at, float end, int size, int pitch, float half, int *base, int *wrap)
+{
+   const int n  = at > 0.0f ? (int)(at / size) : 0;
+   const float in = at - (float)(n * size) - half;
+   const int k  = in > 0.0f ? (int)(in / pitch) : 0;
+   float next   = (float)((k + 1) * pitch) + half;
+
+   if (next > (float)size)
+      next = (float)size;
+   next += (float)(n * size);
+   *base = k * pitch;
+   *wrap = n * size;
+   return next < end ? next : end;
+}
+
 static void DrawImage (DRAWIMAGE *d)
 {
-   int x_size, y_size, x_shift, y_shift, line;
-   int min_wrap_u, min_wrap_v, min_256_u, min_256_v;
-   float nul_y, nlr_x;
-   int nul_v, nlr_u;
-   int cur_wrap_v, cur_v;
-   int cb_v; // coordinate-base
-   int tb_v; // texture-base
+   int x_size, y_size, x_pitch, y_pitch, line;
+   bool point;
+   float half, u, v, next_u, next_v;
    float ful_u, ful_v, flr_u, flr_v;
    float ful_x, ful_y, flr_x, flr_y, mx, bx, my, by;
    float Z;
    struct gDPTile *tile;
-   int ul_u, ul_v, lr_u, lr_v;
+   float ul_u, ul_v, lr_u, lr_v;
    float ul_x, ul_y, lr_x, lr_y;
 
-   if (d->imageW == 0 || d->imageH == 0 || d->frameH == 0)
+   if (d->imageW == 0 || d->imageH == 0 || d->frameW <= 0.0f || d->frameH <= 0.0f)
       return;
 
    // choose optimum size for the format/size
@@ -105,46 +119,53 @@ static void DrawImage (DRAWIMAGE *d)
    {
       case 0:
          y_size  = 32;
-         y_shift = 5;
+         y_pitch = 32;
          if (rdp.tlut_mode < G_TT_RGBA16)
          {
             y_size  = 64;
-            y_shift = 6;
+            y_pitch = 64;
          }
          x_size  = 128;
-         x_shift = 7;
+         x_pitch = 128;
          line    = 8;
          break;
       case 1:
          y_size  = 32;
-         y_shift = 5;
+         y_pitch = 32;
          if (rdp.tlut_mode < G_TT_RGBA16)
          {
             y_size  = 64;
-            y_shift = 6;
+            y_pitch = 64;
          }
          x_size  = 64;
-         x_shift = 6;
+         x_pitch = 64;
          line    = 8;
          break;
       case 2:
          x_size  = 64;
          y_size  = 32;
-         x_shift = 6;
-         y_shift = 5;
+         x_pitch = 64;
+         y_pitch = 32;
          line    = 16;
          break;
       case 3:
          x_size  = 32;
          y_size  = 16;
-         x_shift = 4;
-         y_shift = 3;
+         x_pitch = 16;
+         y_pitch = 8;
          line    = 16;
          break;
       default:
          FRDP("DrawImage. unknown image size: %d\n", d->imageSiz);
          return;
    }
+   /* filtered, a part needs the next's first texels too */
+   point = point_sampled();
+   half  = point ? 0.0f : 0.5f;
+   if (!point && x_pitch == x_size)
+      x_pitch -= 16 >> d->imageSiz;
+   if (!point && y_pitch == y_size)
+      y_pitch -= 1;
 
    if (gDP.colorImage.width == 512 && !no_dlist) //RE2
    {
@@ -164,7 +185,7 @@ static void DrawImage (DRAWIMAGE *d)
    if ((settings.hacks&hack_PPL) > 0)
    {
       if (d->imageY > d->imageH)
-         d->imageY = (d->imageY % d->imageH);
+         d->imageY -= (float)((int)(d->imageY / d->imageH) * d->imageH);
    }
    else
    if ((settings.hacks&hack_Starcraft) > 0)
@@ -180,11 +201,6 @@ static void DrawImage (DRAWIMAGE *d)
          d->frameH -= (uint16_t)(2.0f*d->frameY);
    }
 
-
-   ul_u = (int)d->imageX;
-   ul_v = (int)d->imageY;
-   lr_u = (int)d->imageX + (int)(d->frameW * d->scaleX);
-   lr_v = (int)d->imageY + (int)(d->frameH * d->scaleY);
 
    ul_x = d->frameX;
    lr_x = d->frameX + d->frameW;
@@ -202,10 +218,22 @@ static void DrawImage (DRAWIMAGE *d)
       lr_y = d->frameY;
    }
 
-   min_wrap_u = ul_u / d->imageW;
-   min_wrap_v = ul_v / d->imageH;
-   min_256_u  = ul_u >> x_shift;
-   min_256_v  = ul_v >> y_shift;
+   /* what is read where the frame starts, and in it, from left to right and
+    * from up to down but for what is flipped */
+   rsp_s2dex_bg_axis(d->imageX, d->frameW, d->scaleX, d->flipX, point, rdp.scale_x, &ul_u, &lr_u);
+   rsp_s2dex_bg_axis(d->imageY, d->frameH, d->scaleY, d->flipY, point, rdp.scale_y, &ul_v, &lr_v);
+   if (d->flipX)
+   {
+      const float swap = ul_u;
+      ul_u = lr_u;
+      lr_u = swap;
+   }
+   if (d->flipY)
+   {
+      const float swap = ul_v;
+      ul_v = lr_v;
+      lr_v = swap;
+   }
 
    glide64gDPSetTextureImage(
          d->imageFmt,                              /* format - RGBA */
@@ -273,56 +301,39 @@ static void DrawImage (DRAWIMAGE *d)
    // Texture ()
    rdp.cur_tile = 0;
 
-   mx    = (float)(lr_x - ul_x) / (float)(lr_u - ul_u);
+   mx    = (lr_x - ul_x) / (lr_u - ul_u);
    bx    = ul_x - mx * ul_u;
 
-   my    = (float)(lr_y - ul_y) / (float)(lr_v - ul_v);
+   my    = (lr_y - ul_y) / (lr_v - ul_v);
    by    = ul_y - my * ul_v;
 
-
-   nul_v = ul_v;
-   nul_y = ul_y;
-
-   // #162
-
-   cur_wrap_v = min_wrap_v + 1;
-   cur_v      = min_256_v + 1;
-   cb_v       = ((cur_v-1)<<y_shift);
-   while (cb_v >= d->imageH) cb_v -= d->imageH;
-   tb_v       = cb_v;
    rdp.bg_image_height = d->imageH;
 
-   while (1)
+   for (v = ul_v; v < lr_v; v = next_v)
    {
-      int nul_u, cb_u, tb_u;
-      float nul_x, nlr_y;
-      int cur_wrap_u = min_wrap_u + 1;
-      int cur_u      = min_256_u + 1;
+      int base_v, wrap_v;
 
-      // calculate intersection with this point
-      int nlr_v      = MIN (MIN (cur_wrap_v*d->imageH, (cur_v<<y_shift)), lr_v);
-      nlr_y          = my * nlr_v + by;
+      next_v = image_part(v, lr_v, d->imageH, y_pitch, half, &base_v, &wrap_v);
+      ful_y  = (my * v + by) * rdp.scale_y + rdp.offset_y;
+      flr_y  = (my * next_v + by) * rdp.scale_y + rdp.offset_y;
 
-      nul_u          = ul_u;
-      nul_x          = ul_x;
-      cb_u           = ((cur_u-1)<<x_shift);
-      while (cb_u >= d->imageW)
-         cb_u       -= d->imageW;
-      tb_u           = cb_u;
-
-      while (1)
+      for (u = ul_u; u < lr_u; u = next_u)
       {
-         // calculate intersection with this point
-         nlr_u = MIN (MIN (cur_wrap_u * d->imageW, (cur_u<<x_shift)), lr_u);
-         nlr_x = mx * nlr_u + bx;
+         int base_u, wrap_u;
+
+         next_u = image_part(u, lr_u, d->imageW, x_pitch, half, &base_u, &wrap_u);
+         ful_x  = (mx * u + bx) * rdp.scale_x + rdp.offset_x;
+         flr_x  = (mx * next_u + bx) * rdp.scale_x + rdp.offset_x;
+         if (flr_x > rdp.scissor.lr_x && ful_x >= rdp.scissor.lr_x)
+            continue;
 
          // ** Load the texture, constant portions have been set above
          glide64gDPSetTileSize(
-               0,                /* tile */
-               tb_u,             /* uls  */
-               tb_v,             /* ult  */
-               tb_u+x_size-1,    /* lrs  */
-               tb_v+y_size-1     /* lrt  */
+               0,                                        /* tile */
+               base_u,                                   /* uls  */
+               base_v,                                   /* ult  */
+               base_u + x_size - 1,                      /* lrs  */
+               MIN(base_v + y_size, d->imageH) - 1       /* lrt  */
                );
 
          __RSP.w0 = ((int)g_gdp.tile[0].sh << 14) | ((int)g_gdp.tile[0].th << 2);
@@ -336,88 +347,47 @@ static void DrawImage (DRAWIMAGE *d)
                );
          TexCache ();
 
-         ful_u = (float)nul_u - cb_u;
-         flr_u = (float)nlr_u - cb_u;
-         ful_v = (float)nul_v - cb_v;
-         flr_v = (float)nlr_v - cb_v;
-
-         ful_u *= rdp.cur_cache[0]->c_scl_x;
-         ful_v *= rdp.cur_cache[0]->c_scl_y;
-         flr_u *= rdp.cur_cache[0]->c_scl_x;
-         flr_v *= rdp.cur_cache[0]->c_scl_y;
-
-         ful_x = nul_x * rdp.scale_x + rdp.offset_x;
-         flr_x = nlr_x * rdp.scale_x + rdp.offset_x;
-         ful_y = nul_y * rdp.scale_y + rdp.offset_y;
-         flr_y = nlr_y * rdp.scale_y + rdp.offset_y;
+         ful_u = (u      - wrap_u - base_u) * rdp.cur_cache[0]->c_scl_x;
+         flr_u = (next_u - wrap_u - base_u) * rdp.cur_cache[0]->c_scl_x;
+         ful_v = (v      - wrap_v - base_v) * rdp.cur_cache[0]->c_scl_y;
+         flr_v = (next_v - wrap_v - base_v) * rdp.cur_cache[0]->c_scl_y;
 
          /* Make the vertices */
-
-         if ((flr_x <= rdp.scissor.lr_x) || (ful_x < rdp.scissor.lr_x))
          {
-            VERTEX v[4];
+            VERTEX vtx[4];
 
-            v[0].x = ful_x;
-            v[0].y = ful_y;
-            v[0].z = Z;
-            v[0].q = 1.0f;
-            v[0].u[0] = ful_u;
-            v[0].v[0] = ful_v;
+            vtx[0].x = ful_x;
+            vtx[0].y = ful_y;
+            vtx[0].z = Z;
+            vtx[0].q = 1.0f;
+            vtx[0].u[0] = ful_u;
+            vtx[0].v[0] = ful_v;
 
-            v[1].x = flr_x;
-            v[1].y = ful_y;
-            v[1].z = Z;
-            v[1].q = 1.0f;
-            v[1].u[0] = flr_u;
-            v[1].v[0] = ful_v;
+            vtx[1].x = flr_x;
+            vtx[1].y = ful_y;
+            vtx[1].z = Z;
+            vtx[1].q = 1.0f;
+            vtx[1].u[0] = flr_u;
+            vtx[1].v[0] = ful_v;
 
-            v[2].x = ful_x;
-            v[2].y = flr_y;
-            v[2].z = Z;
-            v[2].q = 1.0f;
-            v[2].u[0] = ful_u;
-            v[2].v[0] = flr_v;
+            vtx[2].x = ful_x;
+            vtx[2].y = flr_y;
+            vtx[2].z = Z;
+            vtx[2].q = 1.0f;
+            vtx[2].u[0] = ful_u;
+            vtx[2].v[0] = flr_v;
 
-            v[3].x = flr_x;
-            v[3].y = flr_y;
-            v[3].z = Z;
-            v[3].q = 1.0f;
-            v[3].u[0] = flr_u;
-            v[3].v[0] = flr_v;
+            vtx[3].x = flr_x;
+            vtx[3].y = flr_y;
+            vtx[3].z = Z;
+            vtx[3].q = 1.0f;
+            vtx[3].u[0] = flr_u;
+            vtx[3].v[0] = flr_v;
 
-            ConvertCoordsConvert (v, 4);
-            grDrawVertexArrayContiguous (GR_TRIANGLE_STRIP, 4, v);
+            ConvertCoordsConvert (vtx, 4);
+            grDrawVertexArrayContiguous (GR_TRIANGLE_STRIP, 4, vtx);
          }
-
-         // increment whatever caused this split
-         tb_u += x_size - (x_size-(nlr_u-cb_u));
-         cb_u  = nlr_u;
-         if (nlr_u == cur_wrap_u * d->imageW)
-         {
-            cur_wrap_u ++;
-            tb_u = 0;
-         }
-         if (nlr_u == (cur_u<<x_shift))
-            cur_u ++;
-         if (nlr_u == lr_u)
-            break;
-         nul_u = nlr_u;
-         nul_x = nlr_x;
       }
-
-      tb_v += y_size - (y_size-(nlr_v-cb_v));
-      cb_v = nlr_v;
-      if (nlr_v == cur_wrap_v* d->imageH)
-      {
-         cur_wrap_v ++;
-         tb_v = 0;
-      }
-      if (nlr_v == (cur_v<<y_shift))
-         cur_v ++;
-      if (nlr_v == lr_v)
-         break;
-      nul_v = nlr_v;
-      nul_y = nlr_y;
    }
 
    rdp.allow_combine = 1;
@@ -429,12 +399,12 @@ static void DrawImage (DRAWIMAGE *d)
 /* @bg: a uObjBg's words, or a uObjScaleBg's if @scaled */
 static void uc6_read_background_data (DRAWIMAGE *d, const uint32_t *bg, bool scaled)
 {
-   d->imageX      = (bg[0] >> 16) >> 5;
+   d->imageX      = (bg[0] >> 16) / 32.0f;
    d->imageW      = (bg[0] & 0xFFFF) >> 2;
    d->frameX      = (int16_t)(bg[1] >> 16) / 4.0f;
    d->frameW      = (bg[1] & 0xFFFF) / 4.0f;
 
-   d->imageY      = (bg[2] >> 16) >> 5;
+   d->imageY      = (bg[2] >> 16) / 32.0f;
    d->imageH      = (bg[2] & 0xFFFF) >> 2;
    d->frameY      = (int16_t)(bg[3] >> 16) / 4.0f;
    d->frameH      = (bg[3] & 0xFFFF) / 4.0f;
@@ -1053,14 +1023,14 @@ static void uc6_sprite2d(uint32_t w0, uint32_t w1)
          {
             int scaleY = (int)d.scaleY;
             d.imageH /= scaleY;
-            d.imageY /= scaleY;
+            d.imageY = (float)((int)d.imageY / scaleY);
             stride *= scaleY;
             d.scaleY = 1.0f;
          }
 #if 0
          FRDP ("imagePtr: %08lx\n", d.imagePtr);
          FRDP ("frameX: %f, frameW: %f, frameY: %f, frameH: %f\n", d.frameX, d.frameW, d.frameY, d.frameH);
-         FRDP ("imageX: %d, imageW: %d, imageY: %d, imageH: %d\n", d.imageX, d.imageW, d.imageY, d.imageH);
+         FRDP ("imageX: %f, imageW: %d, imageY: %f, imageH: %d\n", d.imageX, d.imageW, d.imageY, d.imageH);
          FRDP ("imageFmt: %d, imageSiz: %d, imagePal: %d, imageStride: %d\n", d.imageFmt, d.imageSiz, d.imagePal, stride);
          FRDP ("scaleX: %f, scaleY: %f\n", d.scaleX, d.scaleY);
 #endif
@@ -1084,6 +1054,7 @@ static void uc6_sprite2d(uint32_t w0, uint32_t w1)
          float Z, ul_x, ul_y, lr_x, lr_y, lr_u, lr_v;
          struct gDPTile *tile;
          VERTEX v[4];
+         const int image_x = (int)d.imageX, image_y = (int)d.imageY;
          uint16_t line = d.imageW;
 
          if (line & 7) line += 8; // round up
@@ -1111,8 +1082,8 @@ static void uc6_sprite2d(uint32_t w0, uint32_t w1)
          g_gdp.tile[7].tmem = 0;
          g_gdp.tile[7].line = line;//(d.imageW>>3);
          g_gdp.tile[7].size = d.imageSiz;
-         __RSP.w0           = (d.imageX << 14) | (d.imageY << 2);
-         __RSP.w1           = 0x07000000 | ((d.imageX+d.imageW-1) << 14) | ((d.imageY+d.imageH-1) << 2);
+         __RSP.w0           = (image_x << 14) | (image_y << 2);
+         __RSP.w1           = 0x07000000 | ((image_x+d.imageW-1) << 14) | ((image_y+d.imageH-1) << 2);
          rdp_loadtile(__RSP.w0, __RSP.w1);
 
          glide64gDPSetTile(
@@ -1131,10 +1102,10 @@ static void uc6_sprite2d(uint32_t w0, uint32_t w1)
 
          glide64gDPSetTileSize(
                0,                      /* tile */
-               d.imageX,               /* uls  */
-               d.imageY,               /* ult  */
-               d.imageX+d.imageW-1,    /* lrs  */
-               d.imageY+d.imageH-1     /* lrt  */
+               image_x,                /* uls  */
+               image_y,                /* ult  */
+               image_x+d.imageW-1,     /* lrs  */
+               image_y+d.imageH-1      /* lrt  */
                );
 
          Z = set_sprite_combine_mode ();

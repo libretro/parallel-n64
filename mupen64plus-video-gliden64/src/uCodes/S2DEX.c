@@ -431,6 +431,25 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 		gSP.bgImage.clampS = _o->lrs <= (imageW - 1) ? 1 : 0 ;
 		gSP.bgImage.clampT = _o->lrt <= (imageH - 1) ? 1 : 0 ;
 
+		if (gDP.tiles[0].textureMode == TEXTUREMODE_BGIMAGE) {
+			const int point = gDP.otherMode.textureFilter == G_TF_POINT || gDP.otherMode.cycleType == G_CYC_COPY;
+			_o->ulx = frameX;
+			_o->uly = frameY;
+			_o->lrx = frameX + frameW;
+			_o->lry = frameY + frameH;
+			rsp_s2dex_bg_axis(imageX, frameW, scaleW, _pObjScaleBg->imageFlip & G_BG_FLAG_FLIPS, point, gli_s2dex_scale(),
+				&_o->uls, &_o->lrs);
+			rsp_s2dex_bg_axis(imageY, frameH, scaleH, 0, point, gli_s2dex_scale(), &_o->ult, &_o->lrt);
+			/* (a sprite's vertices have half a texel added) */
+			_o->uls -= 0.5f;
+			_o->lrs -= 0.5f;
+			_o->ult -= 0.5f;
+			_o->lrt -= 0.5f;
+			_o->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+			_o->w = 1.0f;
+			return;
+		}
+
 		/* G_CYC_COPY does not allow texture filtering */
 		if (gDP.otherMode.cycleType != G_CYC_COPY) {
 			/* Correct texture coordinates -0.5f and +0.5 if G_OBJRM_BILERP */
@@ -453,13 +472,6 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 			((gSP.objRendermode&G_OBJRM_BILERP) != 0 && gDP.otherMode.textureFilter == G_TF_POINT && (gSP.objRendermode&G_OBJRM_NOTXCLAMP) != 0)) {
 			_o->lrx += 1.0f / scaleW;
 			_o->lry += 1.0f / scaleH;
-			/* all of the first and the last texel, not from middle to middle */
-			if (gDP.tiles[0].textureMode == TEXTUREMODE_BGIMAGE) {
-				_o->uls -= 0.5f;
-				_o->ult -= 0.5f;
-				_o->lrs += 0.5f;
-				_o->lrt += 0.5f;
-			}
 		}
 
 		/* BgRectOnePiece() does only support */

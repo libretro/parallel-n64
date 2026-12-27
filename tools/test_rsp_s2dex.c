@@ -74,6 +74,56 @@ static void names(void)
    CHECK(!rsp_s2dex_named(words, 0x100, 0));
 }
 
+/* the row a background starts with, of 1/32 */
+static void background_rows(void)
+{
+   /* y, imageYorig, scale: row, of an image of 40 */
+   static const int32_t rows[][4] = {
+      { 100, 0, 1024, 96 }, { 100, 100, 1024, 96 }, { 131, 100, 1024, 96 }, { 132, 100, 1024, 128 },
+      { 24, 0, 512, 16 }, { 120, 0, 512, 112 }, { 296, 48, 512, 272 }, { 234, 0, 768, 216 },
+      { 100, 0, 2048, 64 }, { 100, -96, 512, 96 }, { 8, -96, 512, 0 }, { 0, -40, 1024, 40 * 32 - 32 },
+      { 40 * 32 + 70, 0, 1024, 64 }, { 70, 200, 512, 64 }, { 70, (int32_t)0x80000000, 512, 64 } };
+   unsigned i;
+
+   for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+      CHECK(rsp_s2dex_bg_row(rows[i][0], rows[i][1], rows[i][2], 40 * 32) == (uint32_t)rows[i][3]);
+}
+
+/* what a GPU reads for each of the RDP's pixels: the texel it takes, or, if
+ * filtered, what it weighs, on average over the pixel's own */
+static void background_axes(void)
+{
+   static const float steps[] = { 1.0f, 0.5f, 0.25f, 0.75f };
+   uint32_t n;
+
+   for (n = 0; n < 4 * 32 * 2 * 4; n++)
+   {
+      const float step  = steps[n & 3], first = 7.0f + ((n >> 2) & 31) / 32.0f, scale = (float)(1 << (n >> 8 & 3));
+      const int   flip  = (n >> 7) & 1;
+      const float size  = 24.0f, end = first + size * step;
+      float from, to;
+      int x;
+
+      rsp_s2dex_bg_axis(first, size, step, flip, 1, scale, &from, &to);
+      for (x = 0; x < 24; x++)
+      {
+         /* at the first of its pixels */
+         const float gpu  = from + (to - from) * (x + 0.5f / scale) / size;
+         const float rdp  = flip ? end - x * step : first + x * step;
+         CHECK((int)gpu == (flip && rdp == (float)(int)rdp ? (int)rdp - 1 : (int)rdp));
+      }
+      rsp_s2dex_bg_axis(first, size, step, flip, 0, scale, &from, &to);
+      for (x = 0; x < 24; x++)
+      {
+         const float gpu  = from + (to - from) * (x + 0.5f) / size - 0.5f;
+         const float rdp  = flip ? end - 1.0f - x * step : first + x * step;
+         CHECK(gpu - rdp < 0.001f && rdp - gpu < 0.001f);
+      }
+      if (failed)
+         return;
+   }
+}
+
 /* every quarter of a pixel of a frame, in one piece of it alone and there as
  * far on in the image as the frame's first is by the scale */
 static void backgrounds(void)
@@ -88,7 +138,7 @@ static void backgrounds(void)
       const uint32_t x     = (seed >> 4) % (wide * 12), y = 32 * ((seed >> 20) % 300);
       const uint32_t w     = 1 + (seed >> 6) % 1280, h = 4 * (1 + (seed >> 12) % 240);
       const uint32_t left  = (uint32_t)(-40) & 0xffff;
-      uint32_t bg[10], piece[10], k, at = 0, drawn = w, shift = 0;
+      uint32_t bg[10], piece[10], k, at = 0, drawn = w, shift = 0, start_x = x, start_y;
 
       seed = seed * 1664525u + 1013904223u;
       memset(bg, 0x5a, sizeof(bg));
@@ -98,6 +148,10 @@ static void backgrounds(void)
       bg[3] = 8u << 16 | h;
       bg[6] = flip;
       bg[7] = scale << 16 | scale;
+      bg[8] = (seed >> 3) % 700;
+      start_y = scaled ? rsp_s2dex_bg_row(y, (int32_t)bg[8], scale, high * 8) : y;
+      if (!scaled)
+         start_x &= ~31u;
       if (scaled && w > wide * 1024 / scale)
       {
          drawn = wide * 1024 / scale;
@@ -106,16 +160,16 @@ static void backgrounds(void)
       for (k = 0; rsp_s2dex_bg_piece(piece, bg, k, scaled); k++)
       {
          const uint32_t width = piece[1] & 0xffff, from = piece[0] >> 16;
-         const uint32_t all   = x + at * scale / 128;
+         const uint32_t all   = start_x + at * scale / 128;
          const int      place = (int16_t)(piece[1] >> 16) + 40 - (int)shift;
 
          CHECK(width && place == (int)(flip ? drawn - at - width : at));
          CHECK((piece[0] & 0xffff) == wide && from < wide * 8 && all - all / (wide * 8) * (wide * 8) == from);
-         CHECK(piece[2] >> 16 == (y + 32 * (all / (wide * 8))) % (high * 8) && (piece[2] & 0xffff) == high);
+         CHECK(piece[2] >> 16 == (start_y + 32 * (all / (wide * 8))) % (high * 8) && (piece[2] & 0xffff) == high);
          CHECK(piece[3] >> 16 == 8 && (piece[3] & 0xffff) == (scaled && h > high * 1024 / scale ? high * 1024 / scale : h));
          CHECK(!memcmp(piece + 4, bg + 4, 6 * sizeof(*bg)));
-         /* no more than what of its last quarter is still the image's */
-         CHECK(from + (width - 1) * scale / 128 < wide * 8);
+         /* whole pixels, but for the frame's last, that start within the image */
+         CHECK(at % 4 == 0 && from + (width - 1) / 4 * scale / 32 < wide * 8);
          at += width;
       }
       CHECK(at == drawn);
@@ -175,6 +229,8 @@ int main(void)
    CHECK(rsp_s2dex_select(status, 0xe4083340u, 6, 0xb0010620u, 0xffff) == 0x06203340u);
 
    objects();
+   background_rows();
+   background_axes();
    backgrounds();
    names();
    printf(failed ? "rsp s2dex: FAILED\n" : "rsp s2dex: ok\n");

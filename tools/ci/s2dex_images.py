@@ -13,8 +13,8 @@ Vulkan.
   s2dex_images.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--host ./lrhost] [--kind KIND]
 
 --host: with it, Angrylion's backgrounds, which are by the microcode's own
-arithmetic, too, and the render modes of objects against its (KIND "modes":
-them alone; "backgrounds": those alone)
+arithmetic, too, and, against its, the render modes of objects and backgrounds
+from a part of a texel on (KIND "modes", "fractions", "backgrounds": them alone)
 """
 import argparse, os, struct, sys, tempfile
 
@@ -371,6 +371,83 @@ def render_modes(a, tmp):
     return failed
 
 
+# backgrounds from a part of a texel on: from where, in 1/32, the row they are
+# counted from (imageYorig), the scale and the flip
+FRACTIONS = [(8, 0, 0, 1024, 0), (24, 0, 0, 1024, 0), (0, 16, 16, 1024, 0), (20 * 32 + 16, 100, 0, 1024, 0),
+             (24, 0, 0, 512, 0), (0, 120, 0, 512, 0), (70 * 32 + 8, 296, 48, 512, 0),
+             (8, 0, 0, 1024, 1), (24, 0, 0, 512, 1)]
+WIDE, HIGH, WIDE_IMAGE = 96, 48, g.UDATA + 0x800                             # (more than TMEM holds; after all else)
+FRAME = 88, 40
+
+
+def fractions_cartridge(path, part, filtered):
+    """red goes up and down every 8 texels across, green down"""
+    x, y, origin, scale, flip = part
+    c, cmd = commands(False)
+    cmd(0xFF10013F, g.FB + 0x80000)
+    cmd(0xE7000000)
+    cmd(0xBA001402, 3 << 20)
+    cmd(0xFF10013F, g.FB)
+    cmd(0xF7000000, 0x00010001)
+    cmd(0xF64FC3BC)
+    cmd(0xE7000000)
+    cmd(0xED000000, 0x005003C0)
+    cmd(0xBA001402, 0)
+    cmd(0xBA000903, 0xC00)
+    cmd(0xBA000C02, 0x2000 if filtered else 0)
+    cmd(0xBA000402, 0xF0)                                                    # (no dither)
+    cmd(0xB900031D, 0x0F0A4000)
+    cmd(0xFCFFFFFF, 0xFFFCF279)
+    cmd(0xB1000000, 8 if filtered else 0)
+    cmd(0x01000000, BG)
+    cmd(0xE9000000)
+    cmd(0xB8000000)
+    wave = lambda v: 4 * min(v & 15, 15 - (v & 15)) + 2
+    g.cartridge(path, False, "S2DEX FRACTIONS", areas={
+        g.DL: struct.pack(">%dI" % len(c), *c),
+        BG: struct.pack(">HHhHHHhHIHBBHHHHiI", x, WIDE << 2, X << 2, FRAME[0] << 2, y, HIGH << 2, Y << 2, FRAME[1] << 2,
+                        WIDE_IMAGE, 0x33, 0, 2, 0, flip, scale, scale, origin, 0),
+        WIDE_IMAGE: b"".join(struct.pack(">H", wave(u) << 11 | wave(v) << 6 | 31 << 1 | 1) for v in range(HIGH) for u in range(WIDE)),
+        g.UCODE: struct.pack(">I", MICROCODES[0][1]).ljust(0x1000, b"\0"),
+        g.UDATA: (b"\0" * 0x40 + MICROCODES[0][0] + b"\0").ljust(0x800, b"\0")}, control=0x3302)
+
+
+def fractions_wrong(frame, api, want, part, filtered):
+    """the pixels half a texel or more off: a texel is 32 of 255"""
+    bad = 0
+    # the one across which goes on with the next row, filtered, has some of both
+    seam = (WIDE * 32 - part[0]) * 32 // part[3] if filtered else None
+    for y in range(FRAME[1]):
+        for x in range(FRAME[0]):
+            if x == seam:
+                continue
+            b = g.pixel(want, 2 * (X + x), Y + 1 + y)
+            px = [g.pixel(frame, 2 * (X + x) + (k & 1), 2 * (Y + y) + (k >> 1)) for k in range(4)]
+            c = [sum(p[k] for p in px) / 4 for k in range(3)]
+            c = c if api == "vulkan" else c[::-1]
+            bad += b[0] < 200 or c[2] < 200 or abs(c[0] - b[2]) >= 16 or abs(c[1] - b[1]) >= 16
+    return bad
+
+
+def fractions(a, tmp):
+    failed = 0
+    rom = os.path.join(tmp, "fractions.z64")
+    for part in FRACTIONS:
+        for filtered in (False, True):
+            fractions_cartridge(rom, part, filtered)
+            want = g.run(os.path.abspath(a.host), os.path.abspath(a.core), rom, tmp, "opengl", "angrylion", "opengl")
+            for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
+                for gfx in ("gliden64", "gln64", "glide64", "rice") if host else ():
+                    frame = g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
+                                  options=tuple("parallel-n64-%s-API=%s" % (q, api) for q in ("gln64", "glide64", "rice")))
+                    bad = fractions_wrong(frame, api, want, part, filtered)
+                    print("fractions %-42s %-8s %-7s %s" % ("%.2f, %.2f from %.2f, x%d%s%s" % (
+                        part[0] / 32, part[1] / 32, part[2] / 32, 1024 // part[3], ", flipped" * part[4], ", filtered" * filtered),
+                        gfx, api, "%d pixels wrong" % bad if bad else "ok"))
+                    failed += bool(bad)
+    return failed
+
+
 def background(kind):
     """its uObjScaleBg, or its uObjBg with what guS2DInitBg works out"""
     ci8 = kind == "8-bit"
@@ -484,6 +561,8 @@ def main():
             failed += bool(bad)
         if a.host and a.kind in (None, "modes"):
             failed += render_modes(a, tmp)
+        if a.host and a.kind in (None, "fractions"):
+            failed += fractions(a, tmp)
     print("%d failed" % failed)
     return 1 if failed else 0
 
