@@ -1051,6 +1051,10 @@ static void gln64gDPLLETriangle(uint32_t _w0, int _texture)
 {
    const bool persp = gDP.otherMode.texturePersp != 0;
    const bool prim_depth = gDP.otherMode.depthSource == G_ZS_PRIM;
+   /* One without a depth is not tested and leaves none, as a display list's.
+    * (The RDP takes its first two words for one, which overflows across it.) */
+   const bool untested = !(__RDP.cmd[0] >> 24 & 1) && !prim_depth
+         && (gDP.otherMode.depthCompare || gDP.otherMode.depthUpdate);
    const uint32_t tile = _SHIFTR(_w0, 16, 3);
    struct SPVertex *vtx = (struct SPVertex*)&OGL.triangles.vertices[0];
    struct gDPTile *org0 = gSP.textureTile[0], *org1 = gSP.textureTile[1];
@@ -1087,7 +1091,17 @@ static void gln64gDPLLETriangle(uint32_t _w0, int _texture)
       gSP.textureTile[1] = &gDP.tiles[(tile + 1) & 7];
       gSP.changed |= CHANGED_TEXTURE;
    }
+   if (untested)
+   {
+      gSP.geometryMode &= ~G_ZBUFFER;
+      gDP.changed      |= CHANGED_RENDERMODE;
+   }
    OGL_DrawLLETriangle(n, list != 0);
+   if (untested)
+   {
+      gSP.geometryMode |= G_ZBUFFER;
+      gDP.changed      |= CHANGED_RENDERMODE;
+   }
    gSP.textureTile[0] = org0;
    gSP.textureTile[1] = org1;
 }

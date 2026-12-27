@@ -68,7 +68,7 @@ static void glide64gDPLLETriangle(uint32_t w0, int texture)
    rdp_tri_point points[RDP_TRI_POINTS];
    VERTEX vtxbuf[RDP_TRI_POINTS];
    unsigned vn, k;
-   int list;
+   int list, untested;
 
    rdp.cur_tile = (w0 >> 16) & 0x7;
    glide64_set_max_level((w0 >> 19) & 0x7);
@@ -76,6 +76,16 @@ static void glide64gDPLLETriangle(uint32_t w0, int texture)
    vn = rdp_tri_points(__RDP.cmd, PERSP_EN, points, &list);
    if (vn < 3)
       return;
+
+   /* One without a depth is not tested and leaves none, as a display list's.
+    * (The RDP takes its first two words for one, which overflows across it.) */
+   untested = !(__RDP.cmd[0] >> 24 & 1) && gDP.otherMode.depthSource != G_ZS_PRIM
+         && (gDP.otherMode.depthCompare || gDP.otherMode.depthUpdate);
+   if (untested)
+   {
+      rdp.flags   &= ~ZBUF_ENABLED;
+      g_gdp.flags |= UPDATE_ZBUF_ENABLED;
+   }
 
    update ();
 
@@ -132,6 +142,11 @@ static void glide64gDPLLETriangle(uint32_t w0, int texture)
    grCullMode(GR_CULL_DISABLE);
    ConvertCoordsConvert (vtxbuf, vn);
    grDrawVertexArrayContiguous (list ? GR_TRIANGLES : GR_TRIANGLE_STRIP, vn, vtxbuf);
+   if (untested)
+   {
+      rdp.flags   |= ZBUF_ENABLED;
+      g_gdp.flags |= UPDATE_ZBUF_ENABLED;
+   }
 }
 
 void glide64gDPTriangle(uint32_t w0, uint32_t w1, int shade, int texture, int zbuffer)

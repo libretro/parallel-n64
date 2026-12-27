@@ -974,6 +974,7 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 	SPVertex * vtx;
 	u32 numVtx;
 	int list;
+	int untested;
 	int j;
 	int xleft;
 	int xright;
@@ -1216,8 +1217,14 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 
 	if (_texture != 0)
 		gDP.changed |= CHANGED_TILE;
-	if (_zbuffer != 0)
-		gSP.geometryMode |= G_ZBUFFER;
+	/* One without a depth is not tested and leaves none, as a display list's.
+	 * (The RDP takes its first two words for one, which overflows across it.) */
+	untested = _zbuffer == 0 && gDP.otherMode.depthSource != G_ZS_PRIM &&
+		(gDP.otherMode.depthCompare != 0 || gDP.otherMode.depthUpdate != 0);
+	if (untested) {
+		gSP.geometryMode &= ~G_ZBUFFER;
+		gDP.changed |= CHANGED_RENDERMODE;
+	}
 
 	mode.shade = _shade != 0;
 	mode.texture = _texture != 0;
@@ -1230,6 +1237,10 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 		gli_drawer_draw_screen_triangles(numVtx);
 	else
 		gli_drawer_draw_screen_strip(numVtx);
+	if (untested) {
+		gSP.geometryMode |= G_ZBUFFER;
+		gDP.changed |= CHANGED_RENDERMODE;
+	}
 	gSP.textureTile[0] = textureTileOrg[0];
 	gSP.textureTile[1] = textureTileOrg[1];
 	gSP.texture.scales = textureScaleOrg[0];

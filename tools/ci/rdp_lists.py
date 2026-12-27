@@ -7,7 +7,8 @@ texture whose tile has no size but that of its load; a rectangle and a flipped
 one; where texels end, point sampled; a texture repeated and clamped; filtered
 ones (from three texels, where the renderer does); LOD_FRACTION with LOD off, which is
 1; the depth test, for triangles with depth of their own and with the
-primitive's, after a fill of the depth image with ones, and between the two;
+primitive's, after a fill of the depth image with ones, between the two, and for
+one with none;
 coverage times alpha, which cuts texels out only where the coverage is looked at.
 A pixel or two of each is what the RDP makes it.
 
@@ -148,6 +149,11 @@ def scene():
         out += [0x27000000, 0, ONE_CYCLE, P_BLEND | Z | PRIM_Z, 0x2e000000, prim] + blend(GREEN)
         out += [0x36000000 | (x + SIZE) * 4 << 12 | (190 + SIZE) * 4, x * 4 << 12 | 190 * 4]
         CHECKS.append(("a rectangle at the primitive's depth", x + 12, 202, seen))
+    # a triangle without a depth, which the RDP takes from the command itself: its
+    # first pixels are in front of what is halfway back
+    out += [0x27000000, 0, ONE_CYCLE, P_BLEND | Z] + blend(GREEN) + box(9, 200, 190, [0x40000000, 0, 0, 0])
+    out += blend(RED) + box(8, 200, 190)
+    CHECKS.append(("a triangle without a depth", 202, 191, RED))
     # texels of alpha 0, coverage times alpha: nothing is cut unless the coverage is looked at
     for x, mode, seen in ((100, CVG_X_ALPHA, GREEN), (130, CVG_X_ALPHA | AA, BLACK),
                           (160, CVG_X_ALPHA | CLR_ON_CVG | M_MEMORY, BLACK)):

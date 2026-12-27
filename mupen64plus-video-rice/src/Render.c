@@ -835,8 +835,9 @@ bool RiceRender_DrawTriangles(void)
     if (g_curRomInfo.bZHack)
         HackZAll();
 
-    /* triangles sent without a depth are in front of all, and leave none */
-    if (!__RSP.bLLE && !(gSP.geometryMode & G_ZBUFFER) && !gRDP.otherMode.depth_source)
+    /* Triangles sent without a depth are not tested, and leave none. (The RDP
+     * takes their first two words for one, which overflows across them.) */
+    if (!(gSP.geometryMode & G_ZBUFFER) && !gRDP.otherMode.depth_source)
         RiceGL_WithoutZ();
 
     RiceGL_ApplyZBias(rice_render.zBias);

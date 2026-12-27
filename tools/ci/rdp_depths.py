@@ -11,9 +11,10 @@ where its surface's slope is. (Opaque, the renderers have the same place in fron
 where the RDP does not: a GPU's depths are not the same to the bit. Nor do they
 leave out a decal in front of its surface, so neither is compared.)
 
-Last a quad behind another, but drawn without G_ZBUFFER: it is sent without a
-depth, and in front. angrylion's display lists go by the render mode there, so
-that is not taken from it.
+Last a quad behind another, but drawn without G_ZBUFFER, and so sent without a
+depth. The RDP takes the command's first two words for one, which overflows
+across the triangle: it is in front in places. The renderers draw it all, so
+that is not taken from angrylion.
 
 The modes are set in parts, as games do, once each has been set whole. By F3DEX
 and by Fast3D; angrylion's by F3DEX is the reference.

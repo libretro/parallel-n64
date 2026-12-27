@@ -1437,7 +1437,11 @@ static void RDP_ListTriangle(const uint32_t *cmd, bool texture)
     /* (it has no facing) */
     if (cullFront || cullBack)
         RiceGL_SetCullMode(false, false);
+    /* nor, without its coefficients, a depth: the opcode has them or not */
+    if (!(cmd[0] >> 24 & 1))
+        gSP.geometryMode &= ~G_ZBUFFER;
     RiceRender_DrawTriangles();
+    gSP.geometryMode |= G_ZBUFFER;
     if (cullFront || cullBack)
         RiceGL_SetCullMode(cullFront, cullBack);
     if (texture)
