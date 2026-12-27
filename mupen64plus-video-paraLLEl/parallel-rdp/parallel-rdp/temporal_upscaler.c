@@ -2254,6 +2254,48 @@ static const upscaler_prim_t *upscaler_match_cut(const rdp_upscaler_t *u,
    return best;
 }
 
+/* 1 less the depth of @p at @x, @y, in native pixels: as one over how far away
+ * it is there. 0 where that cannot be said. */
+static double upscaler_nearness(const upscaler_prim_t *p, double x, double y)
+{
+   /* (an outline's are along its left and its right edge, some of them one) */
+   static const unsigned char upscaler_threes[4][3] = { { 0, 1, 2 }, { 0, 3, 5 }, { 0, 2, 4 }, { 1, 3, 5 } };
+   const unsigned tries = (p->flags & UPSCALER_VERTICES) ? 1 : 4;
+   const unsigned char *of = NULL;
+   double most = 1.0, near_by, a, b;
+   unsigned i;
+   for (i = 0; i < tries; i++)
+   {
+      const unsigned char *t = upscaler_threes[i];
+      const double twice = ((double)p->x[t[1]] - p->x[t[0]]) * ((double)p->y[t[2]] - p->y[t[0]])
+         - ((double)p->x[t[2]] - p->x[t[0]]) * ((double)p->y[t[1]] - p->y[t[0]]);
+      if (fabs(twice) > fabs(most))
+      {
+         most = twice;
+         of   = t;
+      }
+   }
+   if (!of)
+      return 0.0;
+   x      -= p->x[of[0]];
+   y      -= p->y[of[0]];
+   a       = (x * ((double)p->y[of[2]] - p->y[of[0]]) - y * ((double)p->x[of[2]] - p->x[of[0]])) / most;
+   b       = (y * ((double)p->x[of[1]] - p->x[of[0]]) - x * ((double)p->y[of[1]] - p->y[of[0]])) / most;
+   near_by = 1.0 - (p->z[of[0]] + a * ((double)p->z[of[1]] - p->z[of[0]]) + b * ((double)p->z[of[2]] - p->z[of[0]]));
+   return near_by > 0.0 ? near_by : 0.0;
+}
+
+/* Whether @p at (@x, @y), @was in the frame before, is as far away as it was
+ * there, by half or twice, or that cannot be said: nothing goes farther in a
+ * frame, and the next one of its kind, along a corridor, is. */
+static bool upscaler_as_near(const upscaler_prim_t *p, double x, double y,
+      const upscaler_prim_t *was, double was_x, double was_y)
+{
+   const double now  = upscaler_nearness(p, x, y);
+   const double then = upscaler_nearness(was, was_x, was_y);
+   return now <= 1e-5 || then <= 1e-5 || (then < now * 2.0 && now < then * 2.0);
+}
+
 /* As upscaler_match, for a triangle given by its vertices, by the texels
  * those have, which are what they were, wherever it is in the order: a game
  * draws a part of the scene or does not, and all that come after it are
@@ -2283,7 +2325,8 @@ static const upscaler_prim_t *upscaler_match_texels(const rdp_upscaler_t *u,
       index = q->alike;
       if (     q->signature != p->signature || q->texels != p->texels
             || !(q->flags & RDP_UPSCALER_PERSPECTIVE)
-            || !upscaler_plane_motion(p, q, pick, rx, ry, d))
+            || !upscaler_plane_motion(p, q, pick, rx, ry, d)
+            || !upscaler_as_near(p, rx, ry, q, rx + d[0], ry + d[1]))
          continue;
       k    = (long)q->ordinal - (long)p->ordinal;
       dx   = d[0] - trail->move_x;
@@ -2659,37 +2702,6 @@ static void upscaler_planes_out(const double (*p)[3], const double (*q)[3],
       }
 }
 
-/* 1 less the depth of @p at @x, @y, in native pixels: as one over how far away
- * it is there. 0 where that cannot be said. */
-static double upscaler_nearness(const upscaler_prim_t *p, double x, double y)
-{
-   /* (an outline's are along its left and its right edge, some of them one) */
-   static const unsigned char upscaler_threes[4][3] = { { 0, 1, 2 }, { 0, 3, 5 }, { 0, 2, 4 }, { 1, 3, 5 } };
-   const unsigned tries = (p->flags & UPSCALER_VERTICES) ? 1 : 4;
-   const unsigned char *of = NULL;
-   double most = 1.0, near_by, a, b;
-   unsigned i;
-   for (i = 0; i < tries; i++)
-   {
-      const unsigned char *t = upscaler_threes[i];
-      const double twice = ((double)p->x[t[1]] - p->x[t[0]]) * ((double)p->y[t[2]] - p->y[t[0]])
-         - ((double)p->x[t[2]] - p->x[t[0]]) * ((double)p->y[t[1]] - p->y[t[0]]);
-      if (fabs(twice) > fabs(most))
-      {
-         most = twice;
-         of   = t;
-      }
-   }
-   if (!of)
-      return 0.0;
-   x      -= p->x[of[0]];
-   y      -= p->y[of[0]];
-   a       = (x * ((double)p->y[of[2]] - p->y[of[0]]) - y * ((double)p->x[of[2]] - p->x[of[0]])) / most;
-   b       = (y * ((double)p->x[of[1]] - p->x[of[0]]) - x * ((double)p->y[of[1]] - p->y[of[0]])) / most;
-   near_by = 1.0 - (p->z[of[0]] + a * ((double)p->z[of[1]] - p->z[of[0]]) + b * ((double)p->z[of[2]] - p->z[of[0]]));
-   return near_by > 0.0 ? near_by : 0.0;
-}
-
 /* Has @pl, upscaler_planes_out's, say too how much nearer each pixel was in the
  * frame before: the planes @q's are then scaled for their w to be to @p's as
  * the two are near, and the motion they give is the same at any scale. @x, @y:
@@ -3032,6 +3044,16 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                if (p->kind && !(p->flags & RDP_UPSCALER_NEAR_CUT))
                   q = upscaler_match_kin(u, rec, p, fb, ox, oy, &kin_trail, &kin_kind, perm);
                fresh = true;
+            }
+            /* (where it was cut behind the eye and is not now, its corners
+             * found the next of its kind) */
+            if ((p->flags & UPSCALER_VERTICES) && q && q != &u->turned && !upscaler_same_corners(p, q))
+            {
+               float to[6];
+               upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+               upscaler_affine(p, q, perm, to);
+               if (!upscaler_as_near(p, rx, ry, q, to[0] * rx + to[1] * ry + to[2], to[3] * rx + to[4] * ry + to[5]))
+                  q = NULL;
             }
             if ((p->flags & UPSCALER_VERTICES) && (!q || q->texels != p->texels))
             {

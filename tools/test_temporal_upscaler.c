@@ -1149,6 +1149,75 @@ static double nearer_by(const rdp_upscaler_vertex_t *v, double x, double y)
       / (aw[0] * px + aw[1] * py + aw[2]);
 }
 
+/* A floor from its two nearer corners to the farther third, those behind the
+ * eye cut off as vk_upscaler.c does */
+static void draw_ground(rdp_upscaler_t *u, const double (*at)[3], uint64_t signature)
+{
+   double v4[3][4], planes[9], cut[3][3];
+   float xyz[9];
+   unsigned i, k, flags = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE;
+   for (i = 0; i < 3; i++)
+   {
+      const double w = -at[i][2];
+      v4[i][3] = w;
+      v4[i][0] = 160.0 + 160.0 * at[i][0] / w;
+      v4[i][1] = 120.0 - 160.0 * at[i][1] / w;
+   }
+   vertex_planes((const double (*)[4])v4, planes);
+   memcpy(cut, at, sizeof(cut));
+   for (i = 0; i < 2; i++)
+      if (at[i][2] > -0.0625)
+      {
+         const double t = (-0.0625 - at[2][2]) / (at[i][2] - at[2][2]);
+         for (k = 0; k < 3; k++)
+            cut[i][k] = at[2][k] + t * (at[i][k] - at[2][k]);
+         flags |= RDP_UPSCALER_NEAR_CUT;
+      }
+   for (i = 0; i < 3; i++)
+   {
+      const double w = -cut[i][2];
+      xyz[3 * i]     = (float)(160.0 + 160.0 * cut[i][0] / w);
+      xyz[3 * i + 1] = (float)(120.0 - 160.0 * cut[i][1] / w);
+      xyz[3 * i + 2] = (float)(1.0 - 1.0 / w);
+   }
+   rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+   rdp_upscaler_triangle_vertices(u, xyz, planes, signature, 0, flags);
+}
+
+/* A corridor's floor, whose sections are all alike, and a camera that goes
+ * back: the nearest is no longer behind the eye, and was itself. The next
+ * one was much more like it, by its corners. */
+static void test_comes_from_behind(void)
+{
+   static const double floor_[3][3] = {
+      { -400.0, -50.0, 0.0 }, { 400.0, -50.0, 0.0 }, { 0.0, -50.0, -600.0 } };
+   static const double starts[2] = { 10.0, -10.0 };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   const rdp_upscaler_vertex_t *v;
+   double mx, my;
+   unsigned frame, part, i;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 2; frame++)
+   {
+      for (part = 0; part < 2; part++)
+      {
+         double at[3][3];
+         memcpy(at, floor_, sizeof(at));
+         for (i = 0; i < 3; i++)
+            at[i][2] += starts[frame] - 600.0 * part;
+         draw_ground(u, (const double (*)[3])at, sig(72));
+      }
+      scanout(u, FB, &g);
+   }
+   /* (100 away, and 80 before: 80 pixels under the middle, and 100) */
+   v = vertex_at(&g, 160 * SCALE, 200 * SCALE);
+   CHECK(v && plane_motion_at(v, 160.0 * SCALE + g.jitter_x, 200.0 * SCALE + g.jitter_y, &mx, &my)
+         && near(mx, 0.0, 0.1) && near(my, 20.0 * SCALE, 0.1), "what was cut behind the eye is found");
+   rdp_upscaler_free(u);
+}
+
 /* A camera that goes ahead: what is said of how far each pixel was, on a
  * floor that goes on under the eye and on a wall without planes */
 static void test_goes_ahead(double ahead)
@@ -1177,39 +1246,7 @@ static void test_goes_ahead(double ahead)
             near_wall[i][2]   += ahead;
          }
       }
-      /* (the corners behind the eye cut off, as vk_upscaler.c does) */
-      {
-         double v4[3][4], planes[9], cut[4][3];
-         float xyz[9];
-         unsigned i;
-         for (i = 0; i < 3; i++)
-         {
-            const double w = -near_ground[i][2];
-            v4[i][3] = w;
-            v4[i][0] = 160.0 + 160.0 * near_ground[i][0] / w;
-            v4[i][1] = 120.0 - 160.0 * near_ground[i][1] / w;
-         }
-         vertex_planes((const double (*)[4])v4, planes);
-         for (i = 0; i < 2; i++)
-         {
-            const double *far_ = near_ground[2], *by = near_ground[1 - i];
-            const double t = (-0.0625 - far_[2]) / (by[2] - far_[2]);
-            unsigned k;
-            for (k = 0; k < 3; k++)
-               cut[1 + i][k] = far_[k] + t * (by[k] - far_[k]);
-         }
-         memcpy(cut[0], near_ground[2], sizeof(cut[0]));
-         for (i = 0; i < 3; i++)
-         {
-            const double w = -cut[i][2];
-            xyz[3 * i]     = (float)(160.0 + 160.0 * cut[i][0] / w);
-            xyz[3 * i + 1] = (float)(120.0 - 160.0 * cut[i][1] / w);
-            xyz[3 * i + 2] = (float)(1.0 - 1.0 / w);
-         }
-         rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
-         rdp_upscaler_triangle_vertices(u, xyz, planes, sig(70), 0,
-               RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_NEAR_CUT);
-      }
+      draw_ground(u, (const double (*)[3])near_ground, sig(70));
       draw_world(u, (const double (*)[3])near_wall, 0.0, 0, sig(71), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE);
       scanout(u, FB, &g);
    }
@@ -2407,6 +2444,7 @@ static void test_all(void)
    test_planes();
    test_translucent();
    test_over_plain();
+   test_comes_from_behind();
    test_goes_ahead(0.0);
    test_goes_ahead(12.0);
    test_goes_ahead(-12.0);

@@ -22,6 +22,9 @@ extern u32 screen_height;
 /* Behind this w a vertex has no place on screen */
 #define UP_NEAR_W 0.0625f
 
+/* and as many screens to a side of its middle nothing is seen of what is there */
+#define UP_ASIDE 2.0f
+
 static const struct retro_hw_render_upscaler_interface *up_iface;
 static struct retro_hw_upscaler_request up_request;
 static rdp_upscaler_t *up_geometry;
@@ -280,7 +283,7 @@ static void upscaler_vertex(const SPVertex *v, up_vertex *out)
    out->w = v->w;
 }
 
-/* Clip space to native pixels; @v->w over UP_NEAR_W */
+/* Clip space to native pixels; @v->w at least UP_NEAR_W */
 static void upscaler_project(const up_vertex *v, bool screen, const gliden64_upscaler_view *view,
       float *xyz)
 {
@@ -419,6 +422,51 @@ static uint32_t upscaler_rgba(const float *c)
    return v;
 }
 
+/* Where to cut @in, a part of which is behind the eye: as far from it as what
+ * goes is still all beyond one side of the screen, a floor's under it. Cut at
+ * UP_NEAR_W a corner is a million pixels away and far nearer than can be, and
+ * no rasterizer has the depth of such a triangle right on what is seen. */
+static float upscaler_cut_at(const up_vertex *in, bool screen, const gliden64_upscaler_view *view)
+{
+   float side[3][2];
+   float most = 0.0f, at = UP_NEAR_W;
+   unsigned i, k;
+   for (i = 0; i < 3; i++)
+   {
+      side[i][0] = screen ? in[i].x * view->screen_scale[0] - in[i].w : in[i].x;
+      side[i][1] = screen ? in[i].y * view->screen_scale[1] + in[i].w : in[i].y;
+      if (in[i].w > most)
+         most = in[i].w;
+   }
+   /* (some of it is to be left) */
+   while (at * 4.0f <= most)
+   {
+      const float next = at * 2.0f;
+      bool aside       = false;
+      for (k = 0; k < 4 && !aside; k++)
+      {
+         const float sign = (k & 1) ? -1.0f : 1.0f;
+         aside = true;
+         for (i = 0; i < 3 && aside; i++)
+         {
+            const up_vertex *p = &in[i];
+            const up_vertex *q = &in[(i + 1) % 3];
+            const float from   = sign * side[i][k >> 1];
+            const float to     = sign * side[(i + 1) % 3][k >> 1];
+            if (p->w < next && from <= UP_ASIDE * p->w)
+               aside = false;
+            else if ((p->w < next) != (q->w < next)
+                  && from + (to - from) * ((next - p->w) / (q->w - p->w)) <= UP_ASIDE * next)
+               aside = false;
+         }
+      }
+      if (!aside)
+         break;
+      at = next;
+   }
+   return at;
+}
+
 static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVertex *c,
       const gliden64_upscaler_view *view, uint64_t signature, unsigned flags)
 {
@@ -428,6 +476,8 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
    unsigned i, n = 0;
    bool screen = (a->modify & 0xff) != 0;
    bool have_planes;
+   bool behind = false;
+   float near_w;
    uint32_t texels;
    rdp_upscaler_texture_t texture;
    float st[6];
@@ -460,23 +510,26 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
       }
    }
 
-   /* cut at the near plane, where the rasterizer cuts it: a vertex behind
-    * the eye is nowhere on screen */
+   /* cut before the eye: a vertex behind it is nowhere on screen */
+   for (i = 0; i < 3; i++)
+      if (in[i].w < UP_NEAR_W)
+         behind = true;
+   near_w = behind ? upscaler_cut_at(in, screen, view) : UP_NEAR_W;
    for (i = 0; i < 3; i++)
    {
       const up_vertex *p = &in[i];
       const up_vertex *q = &in[(i + 1) % 3];
-      bool p_in = p->w >= UP_NEAR_W;
-      bool q_in = q->w >= UP_NEAR_W;
+      bool p_in = p->w >= near_w;
+      bool q_in = q->w >= near_w;
       if (p_in)
          out[n++] = *p;
       if (p_in != q_in)
       {
-         float t   = (UP_NEAR_W - p->w) / (q->w - p->w);
+         float t   = (near_w - p->w) / (q->w - p->w);
          out[n].x  = p->x + (q->x - p->x) * t;
          out[n].y  = p->y + (q->y - p->y) * t;
          out[n].z  = p->z + (q->z - p->z) * t;
-         out[n].w  = UP_NEAR_W;
+         out[n].w  = near_w;
          n++;
       }
    }
@@ -487,9 +540,8 @@ static void upscaler_triangle(const SPVertex *a, const SPVertex *b, const SPVert
    }
    for (i = 0; i < n; i++)
       upscaler_project(&out[i], screen, view, &xyz[3 * i]);
-   for (i = 0; i < 3; i++)
-      if (in[i].w < UP_NEAR_W)
-         flags |= RDP_UPSCALER_NEAR_CUT;
+   if (behind)
+      flags |= RDP_UPSCALER_NEAR_CUT;
    upscaler_keep(xyz, have_planes ? planes : NULL, view, signature, texels,
          view->textured ? &texture : NULL, view->lit ? NULL : shade, flags);
    if (n == 4)
