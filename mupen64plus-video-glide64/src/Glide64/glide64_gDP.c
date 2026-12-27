@@ -31,9 +31,8 @@ float set_sprite_combine_mode(void)
   Z = 0.0f;
   if ((gDP.otherMode.l & 0x00000030) && (((gDP.otherMode.h & RDP_CYCLE_TYPE) >> 20) < G_CYC_COPY))
   {
-    /* a display list's rectangles have been drawn without it since it broke
-     * Castlevania 64 */
-    if (__RSP.bLLE && gDP.otherMode.depthSource == G_ZS_PRIM)
+    /* (not for Castlevania 64's display lists, which that was found to break) */
+    if (gDP.otherMode.depthSource == G_ZS_PRIM && (__RSP.bLLE || !settings.rect_no_prim_depth))
       Z = g_gdp.prim_color.z & 0x7fff;
     FRDP ("prim_depth = %d, prim_dz = %d\n", g_gdp.prim_color.z, g_gdp.prim_color.dz);
     Z = ScaleZ(Z);

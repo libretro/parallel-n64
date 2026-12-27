@@ -462,7 +462,8 @@ static void InitVertex(uint32_t dwV, uint32_t vtxIndex, bool bTexture)
     TLITVERTEX *v = &g_vtxBuffer[vtxIndex];
     g_vtxProjected5[vtxIndex][0] = g_vtxTransformed[dwV].x;
     g_vtxProjected5[vtxIndex][1] = g_vtxTransformed[dwV].y;
-    g_vtxProjected5[vtxIndex][2] = g_vtxTransformed[dwV].z;
+    g_vtxProjected5[vtxIndex][2] = gRDP.otherMode.depth_source
+        ? (gRDP.fPrimitiveDepth * 2.0f - 1.0f) * g_vtxTransformed[dwV].w : g_vtxTransformed[dwV].z;
     g_vtxProjected5[vtxIndex][3] = g_vtxTransformed[dwV].w;
     g_vtxProjected5[vtxIndex][4] = g_fFogCoord[dwV];
 
@@ -649,15 +650,7 @@ void ProcessVertexData(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
         g_vecProjected[i].w = 1.0f / g_vtxTransformed[i].w;
         g_vecProjected[i].x = g_vtxTransformed[i].x * g_vecProjected[i].w;
         g_vecProjected[i].y = g_vtxTransformed[i].y * g_vecProjected[i].w;
-        if ((g_curRomInfo.bPrimaryDepthHack || options.enableHackForGames == HACK_FOR_NASCAR ) && gRDP.otherMode.depth_source )
-        {
-            g_vecProjected[i].z = gRDP.fPrimitiveDepth;
-            g_vtxTransformed[i].z = gRDP.fPrimitiveDepth*g_vtxTransformed[i].w;
-        }
-        else
-        {
-            g_vecProjected[i].z = g_vtxTransformed[i].z * g_vecProjected[i].w;
-        }
+        g_vecProjected[i].z = g_vtxTransformed[i].z * g_vecProjected[i].w;
 
         if( gRSP.bFogEnabled )
         {

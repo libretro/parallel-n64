@@ -223,8 +223,8 @@ void RiceRender_UpdateMux(void)
     RiceCombiner_Update((uint32_t)(rice_render.mux >> 32) | two | converted, (uint32_t)rice_render.mux);
 }
 
-/* a rectangle's depth in an RDP list, -1 to 1 as a triangle's: none of its own is the nearest */
-static float RiceRender_ListRectDepth(void)
+/* a rectangle's depth, -1 to 1 as a triangle's: the primitive's, else the nearest */
+float RiceRender_RectDepth(void)
 {
     return gRDP.otherMode.depth_source ? gRDP.fPrimitiveDepth * 2.0f - 1.0f : -1.0f;
 }
@@ -291,9 +291,7 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
     else
         dwColor = gRDP.primitiveColor;
 
-    depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0);
-    if (__RSP.bLLE)
-        depth = RiceRender_ListRectDepth();
+    depth = RiceRender_RectDepth();
 
     RiceGL_ApplyRDPScissor(false);
     rice_combiner.fog = false;
@@ -507,8 +505,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     /* (its depth is turned about where it is drawn) */
     RiceRender_TexRectCorners(nX0, nY0, nX1, nY1,
           colorFlag ? diffuseColor : gRDP.primitiveColor,
-          __RSP.bLLE ? (1.0f - RiceRender_ListRectDepth()) * 0.5f :
-          gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0);
+          (1.0f - RiceRender_RectDepth()) * 0.5f);
 
     if (rice_combiner.tex1Enabled)
     {
@@ -650,8 +647,7 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
     RiceRender_TexRectFlipCoordinates(gRSP.curTile, nX1 - nX0, nY1 - nY0, fS0, fT0, fScaleS, fScaleT, uv1);
 
     RiceRender_TexRectCorners(nX0, nY0, nX1, nY1, gRDP.primitiveColor,
-          __RSP.bLLE ? (1.0f - RiceRender_ListRectDepth()) * 0.5f :
-          gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0);
+          (1.0f - RiceRender_RectDepth()) * 0.5f);
 
     /* as TexRect's, with the texture coordinates of corners 1 and 3
        swapped */

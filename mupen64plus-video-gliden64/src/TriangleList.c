@@ -56,9 +56,10 @@ void gli_drawer_add_triangle(s32 _v0, s32 _v1, s32 _v2)
 	}
 
 	if (gDP.otherMode.depthSource == G_ZS_PRIM) {
+		const f32 z = gli_prim_depth_clip();
 		for (i = firstIndex; i < num; ++i) {
 			SPVertex *vtx = &vertices[elements[i]];
-			vtx->z = gDP.primDepth.z * vtx->w;
+			vtx->z = z * vtx->w;
 		}
 	}
 

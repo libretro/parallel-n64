@@ -1991,7 +1991,7 @@ void gli_gSPSprite2DBase(u32 _base)
 	gli_gSPTexture( 1.0f, 1.0f, 0, 0, TRUE );
 	gDP.otherMode.texturePersp = 1;
 
-	z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+	z = gli_rect_depth_clip();
 	w = 1.0f;
 
 	scaleX = 1.0f;

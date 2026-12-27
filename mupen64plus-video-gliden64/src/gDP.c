@@ -124,6 +124,33 @@ void gli_gDPSetPrimDepth( u16 z, u16 dz )
 	gDP.primDepth.deltaZ = _FIXED2FLOAT(_SHIFTR(dz, 0, 15), 15);
 }
 
+static f32 depth_clip(f32 z)
+{
+	f32 clip;
+	/* an RDP list's triangles are on the depth's own scale */
+	if (RSP.LLE || gSP.viewport.vscale[2] == 0.0f)
+		return z;
+	clip = (z - gSP.viewport.vtrans[2]) / gSP.viewport.vscale[2];
+	return clip < -1.0f ? -1.0f : clip > 1.0f ? 1.0f : clip;
+}
+
+f32 gli_prim_depth_clip(void)
+{
+	return depth_clip(gDP.primDepth.z);
+}
+
+f32 gli_rect_depth_clip(void)
+{
+	return depth_clip(gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z : 0.0f);
+}
+
+f32 gli_rect_depth_buffer(void)
+{
+	if (config.generalEmulation.enableFragmentDepthWrite != 0)
+		return gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z : 0.0f;
+	return gli_rect_depth_clip() * 0.5f + 0.5f;
+}
+
 void gli_gDPSetTexturePersp( u32 enable )
 {
 	gDP.otherMode.texturePersp = enable & 1;

@@ -322,7 +322,6 @@ typedef struct
     bool    bTextureScaleHack;
     bool    bFastLoadTile;
     bool    bUseSmallerTexture;
-    bool    bPrimaryDepthHack;
     bool    bTexture1Hack;
     bool    bDisableCulling;
     int     VIWidth;

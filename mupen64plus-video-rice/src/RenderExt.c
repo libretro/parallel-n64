@@ -249,7 +249,8 @@ void RiceRender_DrawSprite2D(Sprite2DInfo *info)
     RiceGLTex_SetUFlag(TEXTURE_UV_FLAG_CLAMP, 0);
     RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, 0);
 
-    depth = ( gRDP.otherMode.depth_source == 1 ) ? gRDP.fPrimitiveDepth : 0;
+    /* (it is turned about where it is drawn: here and below) */
+    depth = -RiceRender_RectDepth();
     RiceRender_DrawSimple2DTexture((float)x0, (float)y0, (float)x1, (float)y1, t0, s0, t1, s1, 0, 0xffffffff, depth, 1.0f);
 }
 
@@ -285,9 +286,7 @@ void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile)
     RiceRender_SpriteDrawn();
     RiceRender_SetCombinerAndBlender();
 
-    depth = 0.0;
-    if (gRDP.otherMode.depth_source==1)
-        depth = gRDP.fPrimitiveDepth;
+    depth = -RiceRender_RectDepth();
 
     RiceRender_ObjectAxis(&ax, RSP_S2DEX_SPRITE, sprite, tile, false, &u[0], &u[1]);
     RiceRender_ObjectAxis(&ay, RSP_S2DEX_SPRITE, sprite, tile, true,  &v[0], &v[1]);
@@ -323,7 +322,7 @@ static void RiceRender_DrawBackground(float x0, float y0, float x1, float y1, fl
 {
     const float texW  = g_textures[0].m_fTexWidth;
     const float texH  = g_textures[0].m_fTexHeight;
-    const float depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
+    const float depth = -RiceRender_RectDepth();
     const bool point  = rice_render.filter == FILTER_POINT || gRDP.otherMode.cycle_type == G_CYC_COPY;
     float s1, t1;
 
@@ -519,7 +518,7 @@ void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR)
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     /* draw the 2D sprite as 2 triangles */
-    depth = (gRDP.otherMode.depth_source == 1 ? gRDP.fPrimitiveDepth : 0.0f);
+    depth = -RiceRender_RectDepth();
     RiceRender_DrawSimple2DTexture(ax.from, ay.from, ax.to, ay.to, u0, v0, u1, v1, 0xffffffff, 0, depth, 1);
     /* return clamp type to original setting */
     RGL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, iClampS);

@@ -147,6 +147,8 @@ static struct gli_tex s_fbTexture;
 static struct FrameBuffer *s_shown;
 static u32 s_asked;
 struct FrameBuffer *gli_fb_find(u32 _address) { s_asked = _address; logs("find"); return s_shown; }
+/* as with the fragment depth write */
+f32 gli_rect_depth_buffer(void) { return gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z : 0.0f; }
 void gli_palette_update(void) { logs("palette"); }
 
 /* the shaders of one case, the bits of @_case: GL ES 2, image textures,

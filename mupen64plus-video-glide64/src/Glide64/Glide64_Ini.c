@@ -97,6 +97,7 @@ void ReadSpecialSettings (const char * name)
       settings.correct_viewport = 0;
       settings.zmode_compare_less = 0;
       settings.old_style_adither = 0;
+      settings.rect_no_prim_depth = 0;
       settings.n64_z_scale = 0;
       settings.pal230 = 0;
    }
@@ -1360,11 +1361,13 @@ void ReadSpecialSettings (const char * name)
       //depthmode = 0
       //fb_clear = 1
       settings.old_style_adither = 1;
+      settings.rect_no_prim_depth = 1;
    }
    else if (strstr(name, (const char *)"CASTLEVANIA")
          || strstr(name, (const char *)"CASTLEVANIA2"))
    {
 	  settings.old_style_adither = 1;
+      settings.rect_no_prim_depth = 1;
       //depthmode = 0
       //fb_clear = 1
 #ifndef HAVE_HWFBE

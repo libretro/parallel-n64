@@ -97,6 +97,7 @@ void RiceRender_SetTextureEnableAndScale(int dwTile, bool bEnable, float fScaleX
 /* a clip ratio from G_MW_CLIP's offset and value */
 void RiceRender_SetClipRatio(uint32_t type, uint32_t w1);
 /* a textured rectangle, its corners' texture coordinates flipped */
+float RiceRender_RectDepth(void);
 bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fScaleS, float fScaleT, bool colorFlag, uint32_t diffuseColor);
 bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0, float fScaleS, float fScaleT);
 /* the frame the CPU wrote, at the VI origin, put on screen (RenderExt.c) */

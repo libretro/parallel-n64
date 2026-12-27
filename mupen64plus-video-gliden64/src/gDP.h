@@ -292,6 +292,11 @@ extern gDPInfo gDP;
 #define GDP_BG_LUT (GDP_TEXTURE_LUT == G_TT_IA16 ? G_TT_IA16 : G_TT_RGBA16)
 
 void gli_gDPSetOtherMode( u32 mode0, u32 mode1 );
+/* where clip space has the primitive's depth, and a rectangle's: that, or the nearest */
+f32 gli_prim_depth_clip(void);
+f32 gli_rect_depth_clip(void);
+/* and the latter in the depth buffer */
+f32 gli_rect_depth_buffer(void);
 void gli_gDPSetPrimDepth( u16 z, u16 dz );
 void gli_gDPSetTexturePersp( u32 enable );
 void gli_gDPSetTextureLUT( u32 mode );

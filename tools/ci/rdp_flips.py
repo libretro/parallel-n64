@@ -28,7 +28,7 @@ from s2dex_images import MICROCODES  # noqa: E402
 SIZE = 32                       # of the texture and of a rectangle
 HLE_TEXELS = hle.UDATA + 0x800
 DEPTH = 0x300000
-F3DEX = (b"RSP Gfx ucode F3DEX       1.23  Yoshitaka Yasumoto Nintendo.", 0x05777c62)
+F3DEX = (b"RSP Gfx ucode F3DEX         1.23  Yoshitaka Yasumoto Nintendo.", 0x05777c62)
 NEAR = {False: 14, True: 18}    # of 255, point sampled and filtered; a texel's step is 33
 CASES = [(down, s, t, step, part) for down in (0, 1) for s in (0, 1) for t in (0, 1)
          for step in (0x400, 0x200, 0x300, 0x600) for part in (0, 16)]

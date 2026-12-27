@@ -40,9 +40,19 @@ void gln64gDPSetOtherMode( uint32_t mode0, uint32_t mode1 )
    gDP.changed |= CHANGED_RENDERMODE | CHANGED_CYCLETYPE;
 }
 
+/* a rectangle's in clip space: the primitive's, or the nearest */
+float gln64_rect_depth(void)
+{
+	if (gDP.otherMode.depthSource == G_ZS_PRIM)
+		return gDP.primDepth.z;
+	if (__RSP.bLLE || gSP.viewport.vscale[2] == 0)
+		return 0.0f;
+	return MIN(1.0f, MAX(-1.0f, -gSP.viewport.vtrans[2] / gSP.viewport.vscale[2]));
+}
+
 void gln64gDPSetPrimDepth( uint16_t z, uint16_t dz )
 {
-	if (gSP.viewport.vscale[2] == 0)
+	if (__RSP.bLLE || gSP.viewport.vscale[2] == 0)
 		gDP.primDepth.z = _FIXED2FLOAT(_SHIFTR(z, 0, 15), 15);
 	else
 		gDP.primDepth.z = MIN(1.0f, MAX(-1.0f, (_FIXED2FLOAT(_SHIFTR(z, 0, 15), 15) - gSP.viewport.vtrans[2]) / gSP.viewport.vscale[2]));

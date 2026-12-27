@@ -337,7 +337,7 @@ bool gli_texrect_add_rect(void)
 		if (!_lookAhead(true))
 			return false;
 
-		_startBatch(pRect, (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : 0.0f);
+		_startBatch(pRect, gli_rect_depth_clip());
 		l_ulx_i = l_curRect.ulx;
 		l_uly_i = l_curRect.uly;
 		l_lry_i = l_curRect.lry;
@@ -379,7 +379,7 @@ void gli_texrect_add_background_rect(void)
 	RectVertex * pRect = gli_drawer_rect();
 
 	if (l_numRects == 0) {
-		_startBatch(pRect, (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz);
+		_startBatch(pRect, gli_rect_depth_clip());
 		_startDrawing();
 	} else {
 		++l_numRects;

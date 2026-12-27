@@ -1139,7 +1139,7 @@ void _addVertices(const u32 _vert[3], SPVertex * _vertices)
 		}
 
 		if (gDP.otherMode.depthSource == G_ZS_PRIM)
-			vtx->z = gDP.primDepth.z * vtx->w;
+			vtx->z = gli_prim_depth_clip() * vtx->w;
 
 		dma[i] = *vtx;
 	}

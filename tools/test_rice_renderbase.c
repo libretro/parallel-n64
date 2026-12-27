@@ -299,9 +299,11 @@ static void rnd_modes(void)
    gSP.geometryMode = rnd() & (G_SHADE | G_FOG | G_TEXTURE_GEN_LINEAR);
    options.enableHackForGames = hacks[rnd() % (sizeof(hacks) / sizeof(hacks[0]))];
    options.bWinFrameMode = (rnd() % 6) == 0;
-   g_curRomInfo.bPrimaryDepthHack = rnd() % 2;
+   (void)rnd();
    draw(2, 1.0f);
    gRDP.otherMode._u64 = ((uint64_t)R[0] << 32) | R[1];
+   /* (test_lines has it) */
+   gRDP.otherMode.depth_source = 0;
    gRDP.fPrimitiveDepth = rndf(1.0f);
    gRDP.primitiveColor = rnd();
    draw(2, 1000.0f);
@@ -817,6 +819,15 @@ static void test_lines(void)
    }
    CHECK(cross3(0, 1, 2) * cross3(3, 4, 5) > 0);
 
+   /* at the primitive's depth, 0 to 1, if that is the source */
+   gRDP.otherMode.depth_source = 1;
+   gRDP.fPrimitiveDepth = 0.75f;
+   gRSP.numVertices = 0;
+   CHECK(PrepareLine(0, 1, 1.5f));
+   for (i = 0; i < 6; i++)
+      CHECK(near(g_vtxProjected5[i][2], 0.5f * g_vtxProjected5[i][3]));
+   gRDP.otherMode.depth_source = 0;
+
    /* nothing for ends that meet, or one behind the eye */
    line_end(1, -0.25f, -0.5f, 0.5f, 2.0f);
    gRSP.numVertices = 0;
@@ -832,7 +843,7 @@ int main(void)
       run_init, run_vertices, run_special, run_triangles, run_edges, run_setters
    };
    static const uint32_t golden[] = {
-      0xa4a6f2d6u, 0xc9efc4a0u, 0x93306c48u, 0xa0391b5au, 0x26635b2fu,
+      0xa4a6f2d6u, 0x4a9387eau, 0x0f46f467u, 0x8626125cu, 0xf816491fu,
       0x0507f023u
    };
    unsigned i;

@@ -366,6 +366,8 @@ static u32 optionsBits = 5;
 u32 gli_combiner_options_bits(void) { return optionsBits; }
 static int hwLighting;
 bool gli_isHWLightingAllowed(void) { return hwLighting; }
+/* as with the fragment depth write */
+f32 gli_rect_depth_buffer(void) { return gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z : 0.0f; }
 void gli_palette_update(void) { say("palette"); }
 void gli_api_user_cache_path(char *_p, size_t _size) { strncpy(_p, "/cache", _size); }
 /* the journal of before: where it was read, for which version, its keys */

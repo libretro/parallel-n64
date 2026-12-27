@@ -410,7 +410,7 @@ static void shader_activate(void *_p)
 		break;
 	case GLI_GLSL_TEXRECT_DRAW:
 		if (s->loc[LOC_PRIM_DEPTH] >= 0) {
-			const GLfloat depth = gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z : 0.0f;
+			const GLfloat depth = gli_rect_depth_buffer();
 			if (depth != s->depth) {
 				s->depth = depth;
 				glUniform1f(s->loc[LOC_PRIM_DEPTH], s->depth);

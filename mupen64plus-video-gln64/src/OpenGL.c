@@ -765,7 +765,7 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
 
    scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
    scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
-	Z      = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : 0.0f;
+	Z      = gln64_rect_depth();
 	W      = 1.0f;
 
    OGL.rect[0].x = (float)ulx * (2.0f * scaleX) - 1.0f;
@@ -1009,7 +1009,7 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 
    scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
    scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
-	Z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : 0.0f;
+	Z = gln64_rect_depth();
 	W = 1.0f;
 
    OGL.rect[0].x = (float) _params->ulx * (2.0f * scaleX) - 1.0f;

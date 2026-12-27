@@ -361,7 +361,7 @@ static void special_activate(void *_p)
 		break;
 	case VK_SPECIAL_TEXRECT_DRAW:
 		{
-			const f32 depth = gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z : 0.0f;
+			const f32 depth = gli_rect_depth_buffer();
 			vkr_special_params(g_r, s->p, (f32)s->alpha, depth, 0.f, 0.f);
 			gDP.changed |= CHANGED_COMBINE;
 		}

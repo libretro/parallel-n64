@@ -382,7 +382,7 @@ static void objcoords_sprite(ObjCoordinates * _o, const uObjSprite *_pObjSprite,
 	_o->uly = y.from;
 	_o->lry = y.to;
 
-	_o->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+	_o->z = gli_rect_depth_clip();
 	_o->w = 1.0f;
 }
 
@@ -445,7 +445,7 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 			_o->lrs -= 0.5f;
 			_o->ult -= 0.5f;
 			_o->lrt -= 0.5f;
-			_o->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+			_o->z = gli_rect_depth_clip();
 			_o->w = 1.0f;
 			return;
 		}
@@ -480,7 +480,7 @@ static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 			SWAP_F32(_o->ulx, _o->lrx);
 		}
 
-		_o->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+		_o->z = gli_rect_depth_clip();
 		_o->w = 1.0f;
 	}
 

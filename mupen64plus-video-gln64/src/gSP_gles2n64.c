@@ -1002,7 +1002,7 @@ void gln64gSPSprite2DBase( uint32_t _base )
    gln64gSPTexture( 1.0f, 1.0f, 0, 0, true );
    gDP.otherMode.texturePersp = 1;
 
-   z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+   z = gln64_rect_depth();
    w = 1.0f;
 
    scaleX = 1.0f;
@@ -1465,7 +1465,7 @@ static void ObjCoordinates_new(struct ObjCoordinates *obj, const struct uObjSpri
    obj->uly = y.from;
    obj->lry = y.to;
 
-   obj->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+   obj->z = gln64_rect_depth();
    obj->w = 1.0f;
 }
 
@@ -1505,7 +1505,7 @@ void ObjCoordinates2_new(struct ObjCoordinates *obj, const struct uObjScaleBg * 
    gSP.bgImage.clampS = imageX + width * scaleW <= (float)(_pObjScaleBg->imageW >> 2);
    gSP.bgImage.clampT = imageY + height * scaleH <= (float)(_pObjScaleBg->imageH >> 2);
 
-   obj->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+   obj->z = gln64_rect_depth();
    obj->w = 1.0f;
 }
 

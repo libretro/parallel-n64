@@ -204,6 +204,7 @@ typedef struct
    int correct_viewport; //correct viewport values
    int zmode_compare_less; //force GR_CMP_LESS for zmode=0 (opaque)and zmode=1 (interpenetrating)
    int old_style_adither; //apply alpha dither regardless of alpha_dither_mode
+   int rect_no_prim_depth; //a display list's rectangles are the nearest, whatever the primitive's depth
    int n64_z_scale; //scale vertex z value before writing to depth buffer, as N64 does.
 
    uint32_t hacks;

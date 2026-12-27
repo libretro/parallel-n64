@@ -12,7 +12,7 @@
 /* The four corners of @_rect (ulx, uly, lrx, lry) in clip space */
 static void positions(RectVertex *_v, const f32 *_rect, const f32 *_scale)
 {
-	const f32 z = gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z : 0.0f;
+	const f32 z = gli_rect_depth_clip();
 	const f32 x0 = _rect[0] * (2.0f * _scale[0]) - 1.0f;
 	const f32 y0 = _rect[1] * (2.0f * _scale[1]) - 1.0f;
 	const f32 x1 = _rect[2] * (2.0f * _scale[0]) - 1.0f;

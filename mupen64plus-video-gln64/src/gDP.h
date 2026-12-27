@@ -30,6 +30,7 @@ extern "C" {
 #define LOADTYPE_TILE           1
 
 void gln64gDPSetOtherMode( uint32_t mode0, uint32_t mode1 );
+float gln64_rect_depth(void);
 void gln64gDPSetPrimDepth( uint16_t z, uint16_t dz );
 void gln64gDPPipelineMode( uint32_t mode );
 void gln64gDPSetCycleType( uint32_t type );
