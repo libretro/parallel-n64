@@ -608,6 +608,11 @@ def main():
             failures += report("%s: what comes out from behind a score" % mode, came_out(dump))
             failures += report("%s: what the scene uncovers" % mode, came_into_view(dump))
             failures += report("%s: what goes with something nearer" % mode, beside(dump))
+            # (as good as nothing over it does not give it a history)
+            faint = os.path.join(tmp, "faint.z64")
+            cartridge(faint, True, bars=True, veil=8)
+            failures += report("%s: from behind a score, under a haze" % mode,
+                               came_out(run(host, core, faint, tmp, "640,480", fb)[0]))
             aside = os.path.join(tmp, "aside.z64")
             cartridge(aside, True, bars=ASIDE)
             failures += report("%s: black beside the scene stands still" % mode,

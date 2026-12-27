@@ -68,12 +68,6 @@ layout(set = 0, binding = 1) uniform texture2D uBefore;
 #include "upscaler_motion.h"
 #include "upscaler_uncovered.h"
 
-bool upscaler_in_view(vec2 at)
-{
-	return at.x >= registers.view.x && at.y >= registers.view.y
-		&& at.x <= registers.view.z && at.y <= registers.view.w;
-}
-
 void main()
 {
 	upscaler_slope = fwidth(gl_FragCoord.z);
@@ -101,8 +95,10 @@ void main()
 		mask = texelFetch(uBefore, ivec2(gl_FragCoord.xy), 0).x * 255.0;
 	else if ((novelty & 1u) != 0u)
 		mask = UPSCALER_NEW;
-	else if (registers.before > 0.5 && registers.translucent < 0.5 && (word >> 24u) == 0u)
+	else if (registers.before > 0.5 && registers.translucent < 0.5
+			&& ((word >> 24u) == 0u || registers.translucent > -0.5))
 	{
+		/* (something faint over the writer does not give it a history) */
 		vec2 was = gl_FragCoord.xy + motion;
 		/* What comes out from under a black bar was not in the frame
 		 * before, and the bar goes no further than this one: it is odd. */

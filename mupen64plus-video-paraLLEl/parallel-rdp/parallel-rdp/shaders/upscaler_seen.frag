@@ -7,7 +7,8 @@
  * where that says if the two move alike: a glass and the wall behind it
  * do while the view turns. So how much of the pixel is mixed counts by how
  * far apart they moved, and all of it where the frame before has nothing
- * of the one that is drawn, or, of a pixel's writer, had what hid it. */
+ * of the one that is drawn, or, of a pixel's writer, had what hid it, or did
+ * not have it in view: a floor's alpha may be dithered, and is not all. */
 layout(location = 0) in vec2 vMotion;
 layout(location = 1) flat in vec3 vPlaneA0;
 layout(location = 2) flat in vec3 vPlaneA1;
@@ -30,6 +31,7 @@ layout(push_constant, std430) uniform Registers
 	layout(offset = 32) ivec2 image;
 	layout(offset = 40) uint writer_offset;
 	layout(offset = 44) uint writer_stride;
+	layout(offset = 48) vec4 view;
 } registers;
 
 layout(set = 0, binding = 0, std430) readonly buffer Writers
@@ -65,7 +67,8 @@ void main()
 	if (registers.before > 0.5 && mine == (word & 0xffffffu))
 	{
 		vec2 motion = upscaler_motion();
-		if (upscaler_uncovered(gl_FragCoord.xy + motion, motion))
+		vec2 was = gl_FragCoord.xy + motion;
+		if ((upscaler_in_view(gl_FragCoord.xy) && !upscaler_in_view(was)) || upscaler_uncovered(was, motion))
 		{
 			/* (for this one frame: odd) */
 			FragSeen = UPSCALER_NO_HISTORY / 255.0;

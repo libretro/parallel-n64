@@ -47,13 +47,14 @@ SCORE = (140, 100, 180, 130)
 ASIDE = (8, 16, 120, 220)  # a scene the triangle goes past the edge of
 
 
-def own_list(alpha, slides=False, score=False, aside=False):
+def own_list(alpha, slides=False, score=False, aside=False, faint=False):
     """The frame cleared; a triangle (0x08, the major edge on the left)
     with its corners at (40, 60), (120, 120) and (40, 180), and where the
     words its three edges begin at are; then the rectangle over the whole
     frame that writes nothing. @slides: the backdrop moves with the
     triangle. @score: the triangle writes depth, a scene, and the rectangle is
-    small, and drawn. @aside: the scene ends at ASIDE, and
+    small, and drawn. @faint: with a haze over
+    all but the score. @aside: the scene ends at ASIDE, and
     so does what is cleared: nothing is drawn beside it. (To go without the
     backdrop, which would be.)"""
     clear = (ASIDE[0], ASIDE[1], ASIDE[2] - 1, ASIDE[3] - 1) if aside else (0, 0, hle.WIDTH - 1, hle.HEIGHT - 1)
@@ -92,8 +93,11 @@ def own_list(alpha, slides=False, score=False, aside=False):
     c += [120 << 16, -slope & 0xffffffff, 40 << 16, 0, 40 << 16, slope]
     if score:
         c += [0x40000000, 0, 0, 0,                                           # half way off
-              0x27000000, 0,
-              0x2F000000 | (6 << 9), 0x0F0A0000,
+              0x27000000, 0]
+        if faint:                                                            # a haze over the whole frame
+            c += [0x2F000000 | (6 << 9) | 0xF0, 0x00504240, 0x3A000000, 0xFFFFFF08,
+                  0x36000000 | ((hle.WIDTH * 4) << 12) | (hle.HEIGHT * 4), 0, 0x27000000, 0]
+        c += [0x2F000000 | (6 << 9), 0x0F0A0000,
               0x3A000000, 0x20E020FF,
               0x36000000 | ((SCORE[2] * 4) << 12) | (SCORE[3] * 4), ((SCORE[0] * 4) << 12) | (SCORE[1] * 4)]
     else:
@@ -108,8 +112,8 @@ def own_list(alpha, slides=False, score=False, aside=False):
     return struct.pack(">%dI" % len(c), *c), [hle.OWN + 4 * (e + k) for e in moves for k in (0, 2, 4)], 4 * backdrop
 
 
-def cartridge(path, alone=False, alpha=0xFF, slides=False, score=False, every=None, aside=False):
-    own, edges, backdrop = own_list(alpha, slides, score, aside)
+def cartridge(path, alone=False, alpha=0xFF, slides=False, score=False, every=None, aside=False, faint=False):
+    own, edges, backdrop = own_list(alpha, slides, score, aside, faint)
     if alone:
         # (the backdrop's command and the rectangle's become ones that do nothing)
         own = own[:backdrop] + bytes(32) + own[backdrop + 32:-16] + bytes(8) + own[-8:]
@@ -118,13 +122,13 @@ def cartridge(path, alone=False, alpha=0xFF, slides=False, score=False, every=No
                   step=[(e, STEP << 16) for e in edges], every=every)
 
 
-def run(core, host, alone, alpha, slides=False, score=False, every=None, aside=False):
+def run(core, host, alone, alpha, slides=False, score=False, every=None, aside=False, faint=False):
     """@every: the game draws a frame in so many, and each picture is to be
     handed over once, with the inputs for what the one before was"""
     with tempfile.TemporaryDirectory() as tmp:
         rom, dump, log = os.path.join(tmp, "writers.z64"), os.path.join(tmp, "dump"), os.path.join(tmp, "upscaler.log")
         os.mkdir(dump)
-        cartridge(rom, alone, alpha, slides, score, every, aside)
+        cartridge(rom, alone, alpha, slides, score, every, aside, faint)
         env = dict(os.environ, LRHOST_SYSTEM_DIR=os.path.join(tmp, "sys"), LRHOST_DUMPDIR=dump,
                    LRHOST_DUMP_FROM=str(moving.FIRST - 1), LRHOST_DUMP_TO=str(moving.LAST), LRHOST_DUMP_EVERY="1",
                    LRHOST_UPSCALER="640,480", LRHOST_UPSCALER_LOG=log)
@@ -138,6 +142,10 @@ def run(core, host, alone, alpha, slides=False, score=False, every=None, aside=F
         if aside:
             error = moving.stands_still(dump, ASIDE)
             print("black beside the scene stands still: %s" % ("FAIL (%s)" % error if error else "ok"))
+            return 1 if error else 0
+        if faint:
+            error = moving.came_out(dump)
+            print("nor under a haze what comes out from behind a score: %s" % ("FAIL (%s)" % error if error else "ok"))
             return 1 if error else 0
         if score:
             error = moving.came_out(dump)
@@ -201,6 +209,7 @@ def main():
         return run(a.core, a.host, True, ALPHAS[0])
     return max([run(a.core, a.host, False, ALPHAS[0], score=True, every=every) for every in (None, 4)]
                + [run(a.core, a.host, True, ALPHAS[0], score=True, aside=True)]
+               + [run(a.core, a.host, False, ALPHAS[0], score=True, faint=True)]
                + [run(a.core, a.host, False, alpha, slides) for alpha in ALPHAS for slides in (False, True)])
 
 

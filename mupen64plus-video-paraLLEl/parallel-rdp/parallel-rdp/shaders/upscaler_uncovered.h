@@ -1,7 +1,16 @@
 /* What the frame before had where a pixel was (upscaler_writer.frag and
- * upscaler_seen.frag, whose registers have inv_resolution) */
+ * upscaler_seen.frag, whose registers have inv_resolution and view) */
 /* the depth of the frame before */
 layout(set = 0, binding = 2) uniform texture2D uDepthBefore;
+
+/* Whether that is in what the frame before had its scene in (registers.view).
+ * What comes out from under a black bar, or in from beside the image, was not
+ * in the frame before. */
+bool upscaler_in_view(vec2 at)
+{
+	return at.x >= registers.view.x && at.y >= registers.view.y
+		&& at.x <= registers.view.z && at.y <= registers.view.w;
+}
 
 /* How far the depth goes on in a pixel, which main has to begin with: the
  * frame before was jittered another way, and its pixel is the nearest. A

@@ -489,10 +489,12 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
              * is in front of the scene known by a level of 2) */
             mask = spv_max(m, spv_max(m, spv_mul(m, fresh, spv_f(m, MOTION_NEW / 255.f)), fade),
                   spv_mul(m, front, spv_f(m, 2.f / 255.f)));
-            /* 1 where the frame before is asked: it is not new, nothing is mixed
-             * over it, and this is not of those that may be seen through */
+            /* 1 where the frame before is asked: it is not new, this is not of
+             * those that may be seen through, and is the pixel's writer or, of
+             * what is under all of them, nothing is mixed over it */
             whole = spv_mul(m, spv_step(m, spv_f(m, 0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1)),
-                  spv_mul(m, spv_sub(m, spv_f(m, 1.f), fresh), spv_mul(m, spv_step(m, blue, spv_f(m, 0.5f / 255.f)),
+                  spv_mul(m, spv_sub(m, spv_f(m, 1.f), fresh), spv_mul(m, spv_max(m, spv_step(m, blue, spv_f(m, 0.5f / 255.f)),
+                              spv_step(m, spv_f(m, -0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1))),
                         spv_step(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1), spv_f(m, 0.5f)))));
          }
       }
@@ -568,14 +570,20 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
          mask  = spv_min(m, spv_floor(m, spv_add(m, spv_mul(m, mask, spv_f(m, 127.f)), spv_f(m, 0.5f))), spv_f(m, MOTION_NEW / 2.f));
          mask  = spv_mul(m, spv_mul(m, mask, spv_step(m, spv_f(m, 1.5f), mask)), spv_f(m, 2.f / 255.f));
          /* (all of it, for this one frame, where the frame before had what
-          * hid it) */
+          * hid it, or did not have it in view) */
          {
-            spv_if_t mine;
+            spv_if_t mine, barred;
             spv_var  out = spv_local(m, T_F1);
             spv_store(m, out, mask);
             if (spv_if(m, &mine, spv_cond(spv_gt(m, whole, spv_f(m, 0.5f)))))
-               motion_uncovered(m, push, depths, spv_add(m, spv_xy(m, load_input(m, fc)), spv_load(m, motion)),
-                     was_at, front, spv_abs(m, spv_load(m, motion)), out);
+            {
+               spv_v was = spv_add(m, spv_xy(m, load_input(m, fc)), spv_load(m, motion));
+               motion_uncovered(m, push, depths, was, was_at, front, spv_abs(m, spv_load(m, motion)), out);
+               if (spv_if(m, &barred, spv_and(m, motion_in_view(m, push, spv_xy(m, load_input(m, fc))),
+                           spv_not(m, motion_in_view(m, push, was)))))
+                  spv_store(m, out, spv_f(m, MOTION_NO_HISTORY / 255.f));
+               spv_endif(m, &barred);
+            }
             spv_endif(m, &mine);
             mask = spv_load(m, out);
          }
