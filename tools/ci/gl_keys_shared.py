@@ -17,8 +17,8 @@ keys of its own lines at load.
     are read into it, each in lines of its game, and removed; one of
     another version removed and not read.
 
-Rice reaches no combiner on these ROMs: its files of before are written in
-here, which tests that they are gathered and built at load.
+Rice's files of before are written in here, with the keys it meets on these
+ROMs and some at random: they are to be gathered and built at load.
 
   gl_keys_shared.py --core parallel_n64_libretro.so --host ./lrhost_gl [--roms krom-roms]
 """
@@ -125,6 +125,13 @@ def main():
         check(got is not None and sorted(got) == sorted(both), "gln64: their keys in it, each in lines of its game")
         check(run(a, rom2, "gln64", sysdir, True), "gln64: the other game warm on what was gathered")
 
+    # Rice's own keys, for what is written in here below
+    with tempfile.TemporaryDirectory() as sysdir:
+        path = os.path.join(sysdir, "parallel-n64", "shaders", "rice.keys")
+        check(run(a, rom1, "rice", sysdir, False) and run(a, rom2, "rice", sysdir, False), "rice: ran")
+        met = dict((sections(path) if os.path.exists(path) else None) or [])
+        check(met.get(g1), "rice: the first game's keys after a line of its own")
+
     # Rice's files of before, written in here
     with tempfile.TemporaryDirectory() as sysdir:
         shaders = os.path.join(sysdir, "parallel-n64", "shaders")
@@ -132,7 +139,7 @@ def main():
         seeded = {}
         for g in (g1, g2):
             rnd = random.Random(g)
-            seeded[g] = ["%016x %x" % (rnd.getrandbits(64), flags & 3) for flags in range(6)]
+            seeded[g] = ["%016x %x" % (rnd.getrandbits(64), flags & 3) for flags in range(6)] + met.get(g, [])
             with open(os.path.join(shaders, "rice_%s.keys" % g), "w") as f:
                 f.write(HEADER % OLD_VERSION + "".join(k + "\n" for k in seeded[g]))
         check(run(a, rom1, "rice", sysdir, True), "rice: the files of before built at load")

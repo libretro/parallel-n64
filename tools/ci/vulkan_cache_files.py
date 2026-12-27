@@ -93,11 +93,11 @@ def gliden64_file(path):
 
 # Rice's and glN64's files: their records' version; a record is the key
 # (17 words), the blend functions and the games
-PLUGIN_VERSION = {"rice": 2, "gln64": 1}
+PLUGIN_VERSION = {"rice": 3, "gln64": 1}
 RICE_RECORD, RICE_KEY = 19 * 4, 17 * 4
 
 
-def rice_file(path, want=2):
+def rice_file(path, want=3):
     """the records and the pipeline cache of a whole rice-vulkan.cache (or
     gln64-vulkan.cache, of records' version @want), or None"""
     with open(path, "rb") as f:
