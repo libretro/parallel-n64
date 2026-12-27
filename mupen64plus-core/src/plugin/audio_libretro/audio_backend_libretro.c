@@ -195,7 +195,11 @@ void set_audio_format_via_libretro(unsigned int frequency,
    {
       struct retro_system_av_info info;
       extern void retro_get_system_av_info(struct retro_system_av_info *info);
+      extern void libretro_renderer_end_turn(void);
       retro_get_system_av_info(&info);
+      /* the game sets its rate in the middle of a frame, and the frontend
+       * may start its drivers anew for one */
+      libretro_renderer_end_turn();
       environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
    }
 }

@@ -1370,6 +1370,19 @@ static void present_frame(void)
    }
 }
 
+/* The frontend's D3D11 context, or its D3D9 device, given back: the core has
+ * it only while it draws. With threaded video the frontend waits for the
+ * D3D9 device wherever it needs it, the main thread with it: to return with
+ * it held, or to call the frontend for what its video takes part in, is to
+ * stop both for good. */
+void libretro_renderer_end_turn(void)
+{
+#if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
+   if (vkr_on_d3d11 || vkr_on_d3d9)
+      gliden64_renderer_end_turn();
+#endif
+}
+
 /* End of the frame slice, and the only place a video frame leaves the
  * core: exactly one video_cb per retro_run. Every renderer latches its
  * finished frame through retro_return(true); this presents it, or
@@ -1379,12 +1392,8 @@ static void present_frame(void)
  * forward, run-ahead and netplay always get their pulse. */
 void emu_step_render(void)
 {
-#if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
-   /* the frontend's D3D11 context, or its D3D9 device, is not held across
-    * video_refresh */
-   if (vkr_on_d3d11 || vkr_on_d3d9)
-      gliden64_renderer_end_turn();
-#endif
+   /* (not across video_refresh) */
+   libretro_renderer_end_turn();
    /* Hidden run-ahead / rewind frame: the frontend has video disabled and
     * will throw this frame away, so issue no video_cb at all.  Presenting
     * here -- above all a RETRO_HW_FRAME_BUFFER_VALID parallel-RDP frame --
@@ -1908,7 +1917,7 @@ extern void gliden64DestroyGfxContext(void);
 extern void gliden64ReinitGfxContext(void);
 #endif
 
-static void context_reset(void)
+static void context_reset_renderer(void)
 {
 #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
    bool was_parked = gfx_parked;
@@ -2062,6 +2071,13 @@ static void context_reset(void)
 
    aleck64_e90_gl_context_reset();
    reinit_gfx_plugin();
+}
+
+static void context_reset(void)
+{
+   context_reset_renderer();
+   /* the machine ran up to its first VI in there, and drew */
+   libretro_renderer_end_turn();
 }
 
 static void context_destroy(void)
@@ -5131,19 +5147,12 @@ void retro_run (void)
 
    /* Exactly one audio batch per retro_run iteration. */
    flush_audio_libretro();
-#if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
-   /* nor across the return */
-   if (vkr_on_d3d11 || vkr_on_d3d9)
-      gliden64_renderer_end_turn();
-#endif
+   libretro_renderer_end_turn();
    return;
 
 stopped:
-#if defined(HAVE_GLIDEN64) && defined(HAVE_VKR_D3D)
    /* a slice that stopped may still hold it */
-   if (vkr_on_d3d11 || vkr_on_d3d9)
-      gliden64_renderer_end_turn();
-#endif
+   libretro_renderer_end_turn();
    frame_latched = false;
    if (!frame_hidden)
       video_cb(NULL, screen_width, screen_height, screen_pitch);
@@ -5206,13 +5215,13 @@ size_t retro_serialize_size (void)
 
 bool retro_serialize(void *data, size_t size)
 {
+    bool saved;
     if (!g_EmulatorRunning)
        return false;
 
-    if (savestates_save_m64p(data, size))
-        return true;
-
-    return false;
+    saved = savestates_save_m64p(data, size) != 0;
+    libretro_renderer_end_turn();
+    return saved;
 }
 
 #ifdef HAVE_GLIDEN64
@@ -5240,6 +5249,7 @@ bool retro_unserialize(const void * data, size_t size)
         gliden64_upscaler_reset();
         gliden64_state_loaded();
 #endif
+        libretro_renderer_end_turn();
         /* The rumble motor is a latched on/off state driven by the game
          * writing to PAK_IO_RUMBLE; it is transient PIF/controller state and
          * is not part of the savestate. Loading a state while the motor is
@@ -5259,6 +5269,7 @@ bool retro_unserialize(const void * data, size_t size)
         return true;
     }
 
+    libretro_renderer_end_turn();
     return false;
 }
 

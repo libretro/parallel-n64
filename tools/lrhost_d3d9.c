@@ -48,7 +48,7 @@ static IDirect3DDevice9 *dev;
 static D3DPRESENT_PARAMETERS present;
 static struct retro_hw_render_callback hw;
 static struct retro_hw_render_interface_d3d9 iface;
-static int locks;
+static int locks, held;
 static IDirect3DTexture9 *handed;
 static IDirect3DSurface9 *staging;
 static unsigned staging_w, staging_h;
@@ -79,6 +79,16 @@ static void set_texture(void *h, IDirect3DTexture9 *t)
       IDirect3DTexture9_Release(handed);
    handed = t;
 }
+/* A frontend with threaded video waits here for the device: for ever, where
+ * the core left with it */
+static void not_held(const char *when)
+{
+   if (locks <= 0)
+      return;
+   if (!held++)
+      fprintf(stderr, "frame %ld: with the lock held %s\n", run_frame, when);
+}
+
 static unsigned get_sync_index(void *h) { (void)h; return 0; }
 static unsigned get_sync_index_mask(void *h) { (void)h; return 1; }
 static void wait_sync_index(void *h) { (void)h; if (locks > 0) fprintf(stderr, "wait_sync_index with the lock\n"); }
@@ -424,8 +434,10 @@ static bool env_cb(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
       case RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO:
       case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:
+         return true;
       case RETRO_ENVIRONMENT_SET_GEOMETRY:
       case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
+         not_held("while the core sets the picture or the rates");
          return true;
       case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
          *(unsigned*)data = 2;
@@ -697,6 +709,7 @@ static int lose_device(void)
    leave_untidy();
    if (hw.context_reset)
       hw.context_reset();
+   not_held("after context_reset");
    return 1;
 }
 
@@ -815,6 +828,7 @@ int main(int argc, char **argv)
    leave_untidy();
    if (hw.context_reset)
       hw.context_reset();
+   not_held("after context_reset");
 
    for (i = 0; i < nframes; i++)
    {
@@ -822,8 +836,7 @@ int main(int argc, char **argv)
       if (reset_every && i && i % reset_every == 0 && !lose_device())
          return 1;
       r_run();
-      if (locks > 0)
-         fprintf(stderr, "frame %ld: retro_run returned with the lock held\n", i);
+      not_held("after retro_run");
    }
    printf("frames: %ld presented, %ld duped\n", frames_presented, frames_duped);
    if (sm2_tier)
@@ -843,5 +856,5 @@ int main(int argc, char **argv)
       fprintf(stderr, "the core keeps something of the device\n");
       return 1;
    }
-   return 0;
+   return held != 0;
 }
