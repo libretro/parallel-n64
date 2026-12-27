@@ -8,8 +8,7 @@ its start; and each kind of object, its texture loaded by the RDP's commands or
 by S2DEX's own, flipped, moved, scaled and turned. Textures S2DEX has the flag
 of are not loaded again, nor lists it has it of run (Graphics/RSP/rsp_s2dex.h).
 Every renderer must show every texel's own color where it goes, on GL and on
-Vulkan. (GLideN64 puts objects where the microcode's corrections do: of them,
-those of a flag are compared, with the same one drawn without.)
+Vulkan.
 
   s2dex_images.py --core parallel_n64_libretro.so --gl ./lrhost_gl [--vk ./lrhost_vk] [--host ./lrhost] [--kind KIND]
 
@@ -248,7 +247,7 @@ RENDER_MODES = {0: "none", 0x10: "shrink 1", 0x20: "shrink 2", 0x40: "widen",
                 8: "filter", 0x18: "filter, shrink 1", 0x28: "filter, shrink 2", 0x48: "filter, widen"}
 SHAPES = [(draw, quarter, 1024, 1024, 0) for draw in ("rectangle", "sprite") for quarter in range(4)]
 SHAPES += [("rectangle", 0, 512, 1024, 0), ("sprite", 0, 512, 1024, 0), ("rectangle R", 0, 1024, 1024, 0),
-           ("rectangle R", 0, 512, 2048, 0), ("rectangle R", 0, 1024, 1024, 0x11), ("sprite", 0, 1024, 1024, 0x11)]
+           ("rectangle R", 0, 512, 2048, 0), ("rectangle R", 0, 1024, 1024, 0x11), ("rectangle", 0, 1024, 1024, 0x11), ("sprite", 0, 1024, 1024, 0x11)]
 SMALL = 8
 
 
@@ -328,7 +327,7 @@ def render_modes(a, tmp):
             want = modes_picture(g.run(os.path.abspath(a.host), os.path.abspath(a.core), rom, tmp, "opengl", "angrylion",
                                        "opengl"), "software")
             for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
-                for gfx in ("gln64", "glide64", "rice") if host else ():
+                for gfx in ("gliden64", "gln64", "glide64", "rice") if host else ():
                     frame = g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
                                   options=tuple("parallel-n64-%s-API=%s" % (q, api) for q in ("gln64", "glide64", "rice")))
                     bad = modes_wrong(modes_picture(frame, api), want, shape, mode)
@@ -397,7 +396,6 @@ def main():
     a = ap.parse_args()
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
-        plain = {}
         for n, (second, kind) in enumerate((v, k) for v in (False, True) for k in KINDS + tuple(OBJECTS)):
             if a.kind and kind != a.kind:
                 continue
@@ -406,20 +404,10 @@ def main():
             for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
                 for gfx in ("gliden64", "gln64", "glide64", "rice") if host else ():
                     # (GLideN64 puts sprites where the microcode's corrections do)
-                    flagged = kind in OBJECTS and OBJECTS[kind][-1] in ("again", "set", "set, others", "selected", "selected, last")
-                    if gfx == "gliden64" and kind not in KINDS[:7] and kind != "block" and not flagged:
-                        continue
                     try:
                         frame = g.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, api, gfx,
                                       options=tuple("parallel-n64-%s-API=%s" % (q, api) for q in ("gln64", "glide64", "rice")))
-                        if gfx != "gliden64" or kind in KINDS[:7]:
-                            bad = wrong(frame, kind, api != "vulkan")
-                        else:
-                            if kind == "block":
-                                plain[second, api] = frame
-                            bad = 0 if any(frame[k] for k in range(0, len(frame), 4)) else "none"
-                            if (second, api) in plain and frame != plain[second, api]:
-                                bad = "other than drawn plainly: all"
+                        bad = wrong(frame, kind, api != "vulkan")
                     except RuntimeError as e:
                         bad = str(e)[:80]
                     print("%-6s %-18s %-8s %-7s %s" % ("S2DEX2" if second else "S2DEX", kind, gfx, api, "%s of %d pixels wrong" % (bad, 4 * W * H) if bad else "ok"))

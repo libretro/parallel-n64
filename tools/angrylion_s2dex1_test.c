@@ -21,6 +21,11 @@
  * LOADSYNC and the rectangles in the wrong places. The expected stream
  * follows what cxd4 produces for the same commands in Yoshi's Story.
  *
+ * gSPObjRectangle had arithmetic of its own, which took a rectangle that
+ * starts off the screen from the wrong texel, and one flipped and shrunk; and
+ * S2DEX2's sprites were a texel short, never flipped and without render modes.
+ * All go by the microcode's own writers now.
+ *
  * Built by `make check-angrylion` (top-level Makefile). Exit status 0 on pass.
  */
 #include <stdio.h>
@@ -93,6 +98,89 @@ static void cmd(unsigned int w0, unsigned int w1)
     put32(dl_at, w0);
     put32(dl_at + 4u, w1);
     dl_at += 8u;
+}
+
+/* The texture rectangle, or the first sprite triangle, an object at (@x, @y)
+ * in quarters of a pixel makes of @w x @h texels */
+static void one_object(int version2, unsigned int mode, unsigned int flags,
+                       int x, int y, unsigned int w, unsigned int h,
+                       void (*draw)(const unsigned char *, unsigned int, unsigned int, RdpFifo *),
+                       unsigned int out[4])
+{
+    RdpFifo fifo;
+    s2dex_reset();
+    s2dex_set_version2(version2);
+    s2dex_set_scissor(0xed000000u, 0x005003c0u);
+    s2dex_set_obj_rendermode(mode);
+    put16(OBJ + 0x00u, (unsigned int)x);
+    put16(OBJ + 0x02u, 0x400u);
+    put16(OBJ + 0x04u, w << 5);
+    put16(OBJ + 0x08u, (unsigned int)y);
+    put16(OBJ + 0x0au, 0x400u);
+    put16(OBJ + 0x0cu, h << 5);
+    rdram[(OBJ + 0x17u) ^ 3u] = (unsigned char)flags;
+    rdp_fifo_init(&fifo, fifo_storage, 0x100000u, sizeof(fifo_storage));
+    memset(out, 0, 16);
+    draw(rdram, RDRAM_SIZE, OBJ, &fifo);
+    if (fifo.used >= 32u)
+        memcpy(out, fifo_storage + fifo.used - 16u, 16);
+    s2dex_set_obj_rendermode(0);
+    rdram[(OBJ + 0x17u) ^ 3u] = 0;
+}
+
+/* gSPObjRectangle, which draws what gSPObjRectangleR does by a matrix of none */
+static void test_rectangles(void)
+{
+    static const unsigned int modes[8] = { 0, 0x08u, 0x10u, 0x18u, 0x20u, 0x28u, 0x40u, 0x48u };
+    static const unsigned int flags[4] = { 0, 1, 0x10u, 0x11u };
+    static const int places[3] = { 64, 0, 1240 };
+    unsigned int out[4], other[4], m, f, p, v;
+    int same = 1;
+
+    /* Worms Armageddon (S2DEX2), as cxd4 has it: 16 texels from their right
+     * end on, then 11.5 pixels off the screen's left */
+    one_object(1, 0x08u, 1, 64 + 2, 64 + 2, 16, 16, s2dex_obj_rectangle, out);
+    CHECK((out[2] >> 16) == 0x01efu && (out[3] >> 16) == 0xfc00u, "flipped: S from 0x1ef, by -0x400");
+    one_object(1, 0x08u, 1, -44, 64 + 2, 16, 16, s2dex_obj_rectangle, out);
+    CHECK((out[1] & 0xfff000u) == 0 && (out[2] >> 16) == 0x007fu, "from the screen's left edge: S from 0x7f");
+    /* not flipped, the texels off the screen are passed over */
+    one_object(1, 0, 0, -40, 64, 16, 16, s2dex_obj_rectangle, out);
+    CHECK((out[1] & 0xfff000u) == 0 && (out[2] >> 16) == 10u * 32u, "10 pixels off the screen's left: the 11th texel");
+    one_object(1, 0, 0, 64, -40, 16, 16, s2dex_obj_rectangle, out);
+    CHECK((out[1] & 0xfffu) == 0 && (out[2] & 0xffffu) == 10u * 32u, "and off its top");
+    one_object(1, 0, 0, -80, 64, 16, 16, s2dex_obj_rectangle, out);
+    CHECK(out[0] == 0, "none of it on the screen: nothing drawn");
+
+    for (v = 0; v < 2; v++)
+        for (m = 0; m < 8; m++)
+            for (f = 0; f < 4; f++)
+                for (p = 0; p < 3; p++)
+                {
+                    one_object((int)v, modes[m], flags[f], places[p], 64, 16, 16, s2dex_obj_rectangle, out);
+                    one_object((int)v, modes[m], flags[f], places[p], 64, 16, 16, s2dex_obj_rectangle_r, other);
+                    /* (but for their render tiles) */
+                    out[1] &= 0xffffffu;
+                    other[1] &= 0xffffffu;
+                    same = same && memcmp(out, other, sizeof(out)) == 0;
+                }
+    CHECK(same, "with a matrix of none, on whole pixels, both rectangles are one");
+}
+
+/* S2DEX2's sprites are S2DEX 1.x's */
+static void test_sprites(void)
+{
+    static const unsigned int modes[4] = { 0, 0x08u, 0x18u, 0x20u };
+    unsigned int out[4], other[4], m, f;
+    int same = 1;
+
+    for (m = 0; m < 4; m++)
+        for (f = 0; f < 2; f++)
+        {
+            one_object(0, modes[m], f, 64, 64, 16, 16, s2dex_obj_sprite, out);
+            one_object(1, modes[m], f, 64, 64, 16, 16, s2dex_obj_sprite, other);
+            same = same && out[0] && memcmp(out, other, sizeof(out)) == 0;
+        }
+    CHECK(same, "S2DEX2's sprite is S2DEX 1.x's");
 }
 
 int main(void)
@@ -216,6 +304,9 @@ int main(void)
           "rectangles do not alternate render tiles 0, 2, 0");
     CHECK(ntri == 2u && tri_tiles[0] == 2 && tri_tiles[1] == 2,
           "sprite triangles do not carry render tile 2 in bits 16..18");
+
+    test_rectangles();
+    test_sprites();
 
     if (s_failures)
         return 1;

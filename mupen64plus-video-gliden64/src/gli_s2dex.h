@@ -15,6 +15,8 @@ void gli_s2dex_copy_depth_buffer(void);
 void gli_s2dex_load_fb_image(void);
 int gli_s2dex_use_fb_image(u32 _imagePtr, u32 _imageSiz, u32 _imageFmt);
 void gli_s2dex_background_drawing(int _on);
+/* how many pixels one of the N64's is, where the objects go */
+f32 gli_s2dex_scale(void);
 
 #ifdef __cplusplus
 }

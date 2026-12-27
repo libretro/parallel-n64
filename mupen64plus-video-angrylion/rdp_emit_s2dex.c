@@ -25,54 +25,9 @@
 #include "rdp_emit_f3dex2.h"
 #include "rdp_emit_state.h"
 
-/* S2DEX sprite quad uses four scratch vertex slots at the top of the RSP
- * vertex buffer so it never clobbers geometry a surrounding display list
- * loaded into the low indices. */
-#define S2DEX_SPR_V0 60
-
-/* A screen-space sprite corner: position is s10.2 << 14 (the bridge reads
- * it back >> 14), texcoords are S10.5 in the high half (sv/tv keep the raw
- * short), shade is a flat white (0..255 as s15.16), and w is a constant so
- * the texture maps affinely (only the S:T:W ratio matters, and an equal w
- * on every corner removes perspective). */
-static void s2dex_set_corner(GSPVertex *v, int sx, int sy,
-                             int sval, int tval)
-{
-    /* S10.5 texel coordinates are a signed 16-bit attribute; the 4x extent of
-     * a full-width (8192-texel) sprite reaches 0x8000, one past the positive
-     * limit, which overflows the s15.16 store below (32768<<16 == INT32_MIN)
-     * and flips the title's S negative (it samples off-texture and vanishes).
-     * Saturate S to the representable range -- the real RSP stops the inclusive
-     * right edge at texel 255 (S 0x1FE0), so clamping 0x8000 to 0x7FFF is
-     * sub-texel and matches the LLE sample. T is left as-is: the affected
-     * sprites here never exceed the T range, and tall-texture T saturation is a
-     * separate, unverified case. */
-    if (sval >  0x7fff) sval =  0x7fff;
-    if (sval < -0x8000) sval = -0x8000;
-    memset(v, 0, sizeof(*v));
-    v->scr_x = (int32_t)sx << 14;
-    v->scr_y = (int32_t)sy << 14;
-    v->scr_z = 0;
-    v->cw    = 0x00010000;          /* w == 1.0 (s15.16) */
-    v->w_raw = (int64_t)0x40000000; /* normalised affine W */
-    v->rsp_ok = 0;
-    v->rsp_invw = 0;
-    v->s  = (int32_t)sval << 16;
-    v->t  = (int32_t)tval << 16;
-    v->sv = (int16_t)sval;
-    v->tv = (int16_t)tval;
-    v->r = v->g = v->b = v->a = (int32_t)0xff << 16;
-    v->clip = 0;
-}
-
 /* ---- latched RSP state ------------------------------------------------- */
 
 /* DMEM 0x268: G_OBJ_RENDERMODE w1 low byte (handler at IMEM 0xe8). */
-/* Index a u32 corrector table as little-endian s16[] (as the microcode does). */
-#define S2DEX_S16AT(arr, i) \
-    ((int)(short)(((i) & 1u) ? (unsigned short)((arr)[(i) >> 1] >> 16) \
-                              : (unsigned short)((arr)[(i) >> 1] & 0xffffu)))
-
 static unsigned int s_obj_rendermode;
 
 /* DMEM 0x204/0x208: scissor fields split from the G_SETSCISSOR passthrough
@@ -1347,123 +1302,67 @@ void s2dex_obj_movemem(const unsigned char *r, unsigned int rdram_bytes,
     }
 }
 
-/* OBJ screen/texture coordinates, per olivieryuyu's decoding of the S2DEX
- * microcode. Both gSPObjRectangle(_R) and the BaseScale form of gSPObjSprite
- * build their rect this way: a render-mode corrector biases the edges and the
- * per-axis reciprocal is 0x80007FFF/scale. Outputs are s10.2 screen (xh/yh/
- * xl/yl) and s10.5 texture origin (sh/th); dsdx/dtdy are BaseScaleX/Y. */
-static void s2dex_obj_coords(int use_matrix, int objX, int objY,
-                             unsigned int imageW, unsigned int imageH,
-                             unsigned int scaleW, unsigned int scaleH,
-                             unsigned int flags,
-                             short *xh_o, short *yh_o, short *xl_o, short *yl_o,
-                             short *sh_o, short *th_o,
-                             unsigned int *bsx_o, unsigned int *bsy_o)
+/* The render tile an object draws from. S2DEX2 double-buffers its descriptor,
+ * tiles 0 and 2 per drawn object, so the next one can be configured while the
+ * previous rectangle is still in flight (which is also why the draws carry no
+ * syncs between them); S2DEX 1.x fences by its history. */
+static unsigned int s2dex_object_tile(RdpFifo *fifo)
 {
-    static const unsigned int A01[8] = {
-        0x00000000u, 0x00100020u, 0x00200040u, 0x00300060u,
-        0x0000FFF4u, 0x00100014u, 0x00200034u, 0x00300054u };
-    static const unsigned int A23[4] = {
-        0x0001FFFEu, 0xFFFEFFFEu, 0x00010000u, 0x00000000u };
-    static const unsigned int B03[4] = {
-        0xFFFC0000u, 0x00000001u, 0xFFFF0003u, 0xFFF00000u };
-    unsigned int rm = s_obj_rendermode;
-    unsigned int O1 = (rm & 0x70u) >> 3;   /* SHRINK1|SHRINK2|WIDEN */
-    unsigned int O2 = (rm & 0x18u) >> 2;   /* SHRINK1|BILERP */
-    unsigned int O3 = (rm & 0x08u) >> 1;   /* BILERP */
-    int A0 = S2DEX_S16AT(A01, (0u + O1) ^ 1u);
-    int A1 = S2DEX_S16AT(A01, (1u + O1) ^ 1u);
-    int A2 = S2DEX_S16AT(A23, (0u + O2) ^ 1u);
-    int B0 = S2DEX_S16AT(B03, (0u + O3) ^ 1u);
-    int B2 = S2DEX_S16AT(B03, (2u + O3) ^ 1u);
-    unsigned int sprW = scaleW ? scaleW : 1u;
-    unsigned int sprH = scaleH ? scaleH : 1u;
-    unsigned int bsx  = (unsigned int)(s_objmtx_bsx ? s_objmtx_bsx : 1);
-    unsigned int bsy  = (unsigned int)(s_objmtx_bsy ? s_objmtx_bsy : 1);
-    short xh, xl, yh, yl, sh, th;
-
-    if (use_matrix)
-    {
-        unsigned int swe = ((unsigned int)bsx * 0x40u * sprW) >> 16;
-        unsigned int she = ((unsigned int)bsy * 0x40u * sprH) >> 16;
-        int xhp, xlp, yhp, ylp;
-        if (!swe) swe = 1u;
-        if (!she) she = 1u;
-        xhp = (int)((((long long)objX << 16) * 0x0800
-                    * (0x80007FFFu / bsx)) >> 32)
-            + (((s_objmtx_x + A2) & B0) << 16);
-        xh  = (short)(xhp >> 16);
-        xlp = xhp + (int)((((long long)(imageW - A1) << 24)
-                    * (0x80007FFFu / swe)) >> 32);
-        xl  = (short)(xlp >> 16);
-        yhp = (int)((((long long)objY << 16) * 0x0800
-                    * (0x80007FFFu / bsy)) >> 32)
-            + (((s_objmtx_y + A2) & B0) << 16);
-        yh  = (short)(yhp >> 16);
-        ylp = yhp + (int)((((long long)(imageH - A1) << 24)
-                    * (0x80007FFFu / she)) >> 32);
-        yl  = (short)(ylp >> 16);
-        sh  = (short)(A0 + B2);
-        th  = (short)(sh - (int)(((yh & 3) * 0x0200 * she) >> 16));
-    }
-    else
-    {
-        xh = (short)((objX + A2) & B0);
-        xl = (short)((int)((((unsigned long long)(imageW - A1) << 24)
-              * (0x80007FFFu / sprW)) >> 48) + xh);
-        yh = (short)((objY + A2) & B0);
-        yl = (short)((int)((((unsigned long long)(imageH - A1) << 24)
-              * (0x80007FFFu / sprH)) >> 48) + yh);
-        sh = (short)(A0 + B2);
-        th = (short)(sh - (int)(((yh & 3) * 0x0200 * sprH) >> 16));
-    }
-
-    /* uObjSprite imageFlags: G_OBJ_FLAG_FLIPS (bit 0) mirrors the sprite
-     * horizontally -- the texel walk starts at the right edge and steps
-     * backward: S0 = imageW - 16 (the mirror of the unflipped -16 start,
-     * both in 10.5) with dsdx negated. Worms Armageddon's left-facing
-     * worms and crosshairs are drawn this way (cxd4: S 0x01f0, dsdx
-     * 0xfc00 for a 16-texel sprite). FLIPT (bit 4) is the vertical
-     * analog, unobserved so far and mirrored symmetrically. */
-    if (flags & 0x01u)
-        sh = (short)((int)(short)imageW + (A0 + B2) - 1);
-    if (flags & 0x10u)
-        th = (short)((int)(short)imageH + (A0 + B2) - 1
-                     - (int)(((yh & 3) * 0x0200 *
-                              (use_matrix ? ((unsigned int)(s_objmtx_bsy ?
-                               s_objmtx_bsy : 1) * 0x40u * sprH) >> 16
-                                          : sprH)) >> 16));
-    *xh_o = xh; *yh_o = yh; *xl_o = xl; *yl_o = yl;
-    *sh_o = sh; *th_o = th;
-    /* TEXRECT texel step per screen pixel (dsdx/dtdy, s5.10, 1.0 == 0x400).
-     * gSPObjRectangleR (use_matrix == 1) zooms by the object matrix, and the
-     * microcode's latched BaseScale already carries scale/|zoom| -- Yoshi's
-     * Story's RECTANGLE_R pause dialog relies on this exact value. But
-     * gSPObjRectangle (use_matrix == 0) bypasses the matrix, so the step is
-     * the sprite's own scale; the previous code used the latched BaseScale
-     * unconditionally, and Bakuretsu Muteki Bangaioh's in-game pause leaves
-     * BaseScale at a stale 0xffff (its panels are use_matrix == 0), so every
-     * panel TEXRECT carried dsdx = dtdy = 0xffff and garbled the frozen-
-     * screen texture into horizontal bands. Select per use_matrix so both
-     * games match cxd4 (Bangai-O 0x400, Yoshi 0x04ae). */
-    *bsx_o = (use_matrix ? bsx : sprW);
-    *bsy_o = (use_matrix ? bsy : sprH);
-    if (flags & 0x01u)
-        *bsx_o = (0u - *bsx_o) & 0xffffu;
-    if (flags & 0x10u)
-        *bsy_o = (0u - *bsy_o) & 0xffffu;
+    unsigned int tile;
+    s_obj_drawn = 1;
+    if (!s_s2dex2)
+        return s2dex1_next_tile(fifo);
+    tile = s_obj_rtile;
+    s_obj_rtile ^= 2u;
+    return tile;
 }
 
-/* S2DEX 1.x RECTANGLE_R: the resident writer's own X/Y lane arithmetic
- * (rsp_s2dex_rect_axis) through the object matrix BaseScale and
+/* a uObjSprite */
+typedef struct
+{
+    int          objX, objY;
+    unsigned int scaleW, scaleH, imageW, imageH, stride, address;
+    unsigned int fmt, siz, palette, flags;
+} S2dexObj;
+
+static int s2dex_read_obj(S2dexObj *obj, const unsigned char *r,
+                          unsigned int rdram_bytes, unsigned int addr)
+{
+    if (addr + 24u > rdram_bytes)
+        return 0;
+    obj->objX    = (int)(short)bg_rd_u16(r, addr + 0x00);
+    obj->scaleW  = bg_rd_u16(r, addr + 0x02);
+    obj->imageW  = bg_rd_u16(r, addr + 0x04);
+    obj->objY    = (int)(short)bg_rd_u16(r, addr + 0x08);
+    obj->scaleH  = bg_rd_u16(r, addr + 0x0a);
+    obj->imageH  = bg_rd_u16(r, addr + 0x0c);
+    obj->stride  = bg_rd_u16(r, addr + 0x10);
+    obj->address = bg_rd_u16(r, addr + 0x12);
+    obj->fmt     = r[(addr + 0x14) ^ 3];
+    obj->siz     = r[(addr + 0x15) ^ 3];
+    obj->palette = r[(addr + 0x16) ^ 3];
+    obj->flags   = r[(addr + 0x17) ^ 3];
+    return 1;
+}
+
+/* SETTILE and SETTILESIZE of its render tile */
+static void s2dex_obj_tile(int32_t packet[4], const S2dexObj *obj, unsigned int rtile)
+{
+    unsigned int size = (((obj->imageW & 0x7ff8u) << 9) | (obj->imageH >> 3)) - 0x4004u;
+    packet[0] = (int32_t)(0x35000000u | (((obj->fmt << 21) | (obj->siz << 19)
+                          | (obj->stride << 9) | obj->address) & 0xffffffu));
+    packet[1] = (int32_t)((rtile << 24) | (obj->palette << 20) | 0x80200u);
+    packet[2] = (int32_t)0x32000000u;
+    packet[3] = (int32_t)((rtile << 24) | (size & 0xffffffu));
+}
+
+/* gSPObjRectangle and gSPObjRectangleR: the microcode's own X/Y lane
+ * arithmetic (rsp_s2dex_rect_axis) through the object matrix BaseScale and
  * translation, with the render-mode corrections, the screen clip and the
- * flipped texel walk, on the alternating render tile. */
-static void s2dex1_rect_r(int objX, int objY, unsigned int scaleW,
-                          unsigned int scaleH, unsigned int imageW,
-                          unsigned int imageH, unsigned int stride,
-                          unsigned int address, unsigned int fmt,
-                          unsigned int siz, unsigned int palette,
-                          unsigned int flags, RdpFifo *fifo)
+ * flipped texel walk. The former goes by no matrix: its place is rounded as
+ * a matrix's is, at a BaseScale of one. An empty one draws nothing. S2DEX 1.x
+ * drops the carry of the place's fraction from the end point. */
+static void s2dex_rect(const S2dexObj *obj, int use_matrix, RdpFifo *fifo)
 {
     static const unsigned int a01[8] = {
         0, 0x00100020u, 0x00200040u, 0x00300060u,
@@ -1472,7 +1371,7 @@ static void s2dex1_rect_r(int objX, int objY, unsigned int scaleW,
         0x0001fffeu, 0xfffefffeu, 0x00010000u, 0 };
     int16_t correction[6];
     unsigned int row = a01[(s_obj_rendermode >> 4) & 7u];
-    unsigned int rtile, end, tile_size;
+    unsigned int rtile, end;
     int x[4], y[4];
     int copy = (f3dex2_othermode_high() & 0x300000u) == 0x200000u;
     int32_t packet[8];
@@ -1482,23 +1381,26 @@ static void s2dex1_rect_r(int objX, int objY, unsigned int scaleW,
     correction[3] = (s_obj_rendermode & 8u) ? -1 : -4;
     correction[4] = (s_obj_rendermode & 8u) ? -16 : 0;
     correction[5] = (s_obj_rendermode & 8u) ? 3 : 0;
-    if (!rsp_s2dex_rect_axis(objX, (int)scaleW, (int)imageW, s_objmtx_bsx,
-                             s_objmtx_x, correction, flags & 1u,
-                             (int)s_scis_ulx, (int)s_scis_lrx, 0, 1, x)
-        || !rsp_s2dex_rect_axis(objY, (int)scaleH, (int)imageH, s_objmtx_bsy,
-                                s_objmtx_y, correction, flags & 16u,
-                                (int)s_scis_uly, (int)s_scis_lry, 0x200, 1, y))
+    if (!rsp_s2dex_rect_axis(use_matrix ? obj->objX : 0, (int)obj->scaleW,
+                             (int)obj->imageW,
+                             use_matrix ? s_objmtx_bsx : 0x400,
+                             use_matrix ? s_objmtx_x : obj->objX,
+                             correction, obj->flags & 1u,
+                             (int)s_scis_ulx, (int)s_scis_lrx, 0,
+                             !s_s2dex2, x)
+        || !rsp_s2dex_rect_axis(use_matrix ? obj->objY : 0, (int)obj->scaleH,
+                                (int)obj->imageH,
+                                use_matrix ? s_objmtx_bsy : 0x400,
+                                use_matrix ? s_objmtx_y : obj->objY,
+                                correction, obj->flags & 16u,
+                                (int)s_scis_uly, (int)s_scis_lry, 0x200,
+                                !s_s2dex2, y))
         return;
-    rtile = s2dex1_next_tile(fifo);
+    rtile = s2dex_object_tile(fifo);
     end = ((unsigned int)x[1] << 12) | ((unsigned int)y[1] & 0xfffu);
     if (copy)
         end -= 0x4004u;
-    tile_size = (((imageW & 0x7ff8u) << 9) | (imageH >> 3)) - 0x4004u;
-    packet[0] = (int32_t)(0x35000000u | (((fmt << 21) | (siz << 19)
-                          | (stride << 9) | address) & 0xffffffu));
-    packet[1] = (int32_t)((rtile << 24) | (palette << 20) | 0x80200u);
-    packet[2] = (int32_t)0x32000000u;
-    packet[3] = (int32_t)((rtile << 24) | (tile_size & 0xffffffu));
+    s2dex_obj_tile(packet, obj, rtile);
     packet[4] = (int32_t)(0x24000000u | (end & 0xffffffu));
     packet[5] = (int32_t)((rtile << 24) | (((unsigned int)x[0] & 0xfffu) << 12)
                           | ((unsigned int)y[0] & 0xfffu));
@@ -1508,29 +1410,43 @@ static void s2dex1_rect_r(int objX, int objY, unsigned int scaleW,
     rdp_fifo_append(fifo, packet, 8);
 }
 
-/* S2DEX 1.x gSPObjSprite: the sprite overlay maps the four corners
- * through the object matrix and draws two of its own unshaded texture
- * triangles on the alternating render tile. */
-static void s2dex1_sprite(int objX, int objY, unsigned int scaleW,
-                          unsigned int scaleH, unsigned int imageW,
-                          unsigned int imageH, unsigned int stride,
-                          unsigned int address, unsigned int fmt,
-                          unsigned int siz, unsigned int palette,
-                          unsigned int flags, RdpFifo *fifo)
+void s2dex_obj_rectangle_r(const unsigned char *r, unsigned int rdram_bytes,
+                           unsigned int addr, RdpFifo *fifo)
 {
+    S2dexObj obj;
+    if (s2dex_read_obj(&obj, r, rdram_bytes, addr))
+        s2dex_rect(&obj, 1, fifo);
+}
+
+void s2dex_obj_rectangle(const unsigned char *r, unsigned int rdram_bytes,
+                         unsigned int addr, RdpFifo *fifo)
+{
+    S2dexObj obj;
+    if (s2dex_read_obj(&obj, r, rdram_bytes, addr))
+        s2dex_rect(&obj, 0, fifo);
+}
+
+/* gSPObjSprite: the sprite overlay maps the four corners through the object
+ * matrix and draws two of its own unshaded texture triangles on the render
+ * tile. */
+void s2dex_obj_sprite(const unsigned char *r, unsigned int rdram_bytes,
+                      unsigned int addr, RdpFifo *fifo)
+{
+    S2dexObj sprite;
     int obj[6];
     int32_t matrix[6];
     int16_t corners[4][4];
     int32_t packet[54];
-    unsigned int tile, limit;
+    unsigned int tile;
     int k, inside[4];
-    obj[0] = objX; obj[1] = (int)scaleW; obj[2] = (int)imageW;
-    obj[3] = objY; obj[4] = (int)scaleH; obj[5] = (int)imageH;
+    if (!s2dex_read_obj(&sprite, r, rdram_bytes, addr))
+        return;
+    obj[0] = sprite.objX; obj[1] = (int)sprite.scaleW; obj[2] = (int)sprite.imageW;
+    obj[3] = sprite.objY; obj[4] = (int)sprite.scaleH; obj[5] = (int)sprite.imageH;
     matrix[0] = s_objmtx_a; matrix[1] = s_objmtx_b;
     matrix[2] = s_objmtx_c; matrix[3] = s_objmtx_d;
     matrix[4] = s_objmtx_x; matrix[5] = s_objmtx_y;
-    limit = (((imageW & 0x7ff8u) << 9) | (imageH >> 3)) - 0x4004u;
-    rsp_s2dex_sprite_corners(corners, obj, matrix, s_obj_rendermode, flags);
+    rsp_s2dex_sprite_corners(corners, obj, matrix, s_obj_rendermode, sprite.flags);
     inside[0] = inside[1] = inside[2] = inside[3] = 0;
     for (k = 0; k < 4; k++)
     {
@@ -1541,350 +1457,13 @@ static void s2dex1_sprite(int objX, int objY, unsigned int scaleW,
     }
     if (!inside[0] || !inside[1] || !inside[2] || !inside[3])
         return;
-    tile = s2dex1_next_tile(fifo);
-    packet[0] = (int32_t)(0x35000000u | (((fmt << 21) | (siz << 19)
-                          | (stride << 9) | address) & 0xffffffu));
-    packet[1] = (int32_t)((tile << 24) | (palette << 20) | 0x80200u);
-    packet[2] = (int32_t)0x32000000u;
-    packet[3] = (int32_t)((tile << 24) | (limit & 0xffffffu));
+    tile = s2dex_object_tile(fifo);
+    s2dex_obj_tile(packet, &sprite, tile);
     packet[4] = (int32_t)0x27000000u;
     packet[5] = 0;
     rsp_s2dex_sprite_triangle(packet + 6, corners[2], corners[0], corners[1], tile);
     rsp_s2dex_sprite_triangle(packet + 30, corners[0], corners[1], corners[3], tile);
     rdp_fifo_append(fifo, packet, 54);
-}
-
-/* draw a uObjSprite at addr as a TEXTURE_RECTANGLE. use_matrix applies the
- * object matrix translation/scale (gSPObjSprite); gSPObjRectangle passes 0. */
-static void s2dex_draw_obj(GSPState *gsp, const unsigned char *r,
-                           unsigned int rdram_bytes,
-                           unsigned int addr, int use_matrix, int as_rect,
-                           RdpFifo *fifo)
-{
-    int          objX, objY;
-    unsigned int scaleW, scaleH, imageW, imageH, imageStride, imageAdrs;
-    unsigned int imageFmt, imageSiz, imagePal, imageFlags;
-    int          ulx, uly, lrx, lry;
-    int          sax, say, w_q, h_q;
-    unsigned int tw, th, lrs, lrt;
-    unsigned int settile_w0, settile_w1, settsz_w1;
-    unsigned int rtile;
-    int32_t      cw[6];
-    int32_t      tribuf[GSP_TRI_CMD_WORDS];
-    int          nc;
-
-    if (addr + 24u > rdram_bytes)
-        return;
-
-    objX        = (int)(short)bg_rd_u16(r, addr + 0x00);
-    scaleW      =            bg_rd_u16(r, addr + 0x02);
-    imageW      =            bg_rd_u16(r, addr + 0x04);
-    objY        = (int)(short)bg_rd_u16(r, addr + 0x08);
-    scaleH      =            bg_rd_u16(r, addr + 0x0a);
-    imageH      =            bg_rd_u16(r, addr + 0x0c);
-    imageStride =            bg_rd_u16(r, addr + 0x10);
-    imageAdrs   =            bg_rd_u16(r, addr + 0x12);
-    imageFmt    = r[(addr + 0x14) ^ 3];
-    imageSiz    = r[(addr + 0x15) ^ 3];
-    imagePal    = r[(addr + 0x16) ^ 3];
-    imageFlags  = r[(addr + 0x17) ^ 3];
-
-    if (!s_s2dex2)
-    {
-        if (!as_rect)
-        {
-            s2dex1_sprite(objX, objY, scaleW, scaleH, imageW, imageH,
-                          imageStride, imageAdrs, imageFmt, imageSiz,
-                          imagePal, imageFlags, fifo);
-            return;
-        }
-        if (use_matrix)
-        {
-            s2dex1_rect_r(objX, objY, scaleW, scaleH, imageW, imageH,
-                          imageStride, imageAdrs, imageFmt, imageSiz,
-                          imagePal, imageFlags, fifo);
-            return;
-        }
-    }
-
-    if (scaleW == 0u) scaleW = 1u;
-    if (scaleH == 0u) scaleH = 1u;
-
-    /* cxd4-derived screen mapping for an S2DEX OBJ sprite (verified
-     * bit-exact against the LLE RSP for Yoshi's Story: the "Nintendo
-     * PRESENTS" logo lands at xh=384, xl=892, yh=383, yl=579).
-     *
-     * The object matrix translation (X,Y) is the sprite's BOTTOM-LEFT
-     * screen anchor in s10.2. objX runs right; objY runs UP -- the OBJ
-     * Y axis is inverted relative to the screen -- so objY subtracts from
-     * the anchor. The drawn extent is the sprite's texel size scaled by
-     * its own u5.10 scale: extent_s10.2 = (imageU10.5 * scaleU5.10) >> 13,
-     * less one screen pixel (the RSP's inclusive right/bottom edge).
-     *
-     * The 2x2 part (A) carries the (square, unrotated) zoom Yoshi uses;
-     * B/C shear and a distinct D are not exercised by the test content and
-     * are left unmodelled (identity A == 0x00010000 reduces to objX/objY).
-     */
-    if (use_matrix)
-    {
-        int say_d = (s_objmtx_d < 0) ? -s_objmtx_d : s_objmtx_d;
-        sax = s_objmtx_x + (int)(((long long)objX * s_objmtx_a) >> 16);
-        say = s_objmtx_y - (int)(((long long)objY * say_d) >> 16);
-    }
-    else
-    {
-        sax = objX;
-        say = -objY;
-    }
-
-    /* The OBJ sprite's scaleW/scaleH are an inverse texel step (u5.10 dsdx),
-     * not a forward multiplier: a SMALLER scale draws a LARGER sprite. The
-     * drawn span is (texels - 1) (the RDP's inclusive right/bottom edge drops
-     * the last texel) divided by that step: screen_px = (texels-1)*1024/scale,
-     * texels = imageW>>5; in 10.2 screen units that is ((imageW>>5)-1)*4096
-     * /scale. This reduces to the old (imageW*scale>>13)-4 at scale==0x400
-     * (unity), so unity-scale sprites -- the scene, titles, the matrix-zoomed
-     * enemies -- stay stream-identical, while sub-unity fills (Yoshi's Story's
-     * pause panel, built from 0x44/0x55-scale sprites) take their true extent
-     * instead of collapsing to a few pixels. cxd4-derived: imageW 512, scaleW
-     * 0x44, A unity -> 232 px; scaleH 0x55, |D| 0.449 -> 81 px (both exact). */
-    {
-        int wt = ((int)imageW >> 5) - 1;
-        int ht = ((int)imageH >> 5) - 1;
-        w_q = (wt > 0) ? (wt * 4096) / (int)scaleW : 0;
-        h_q = (ht > 0) ? (ht * 4096) / (int)scaleH : 0;
-    }
-    /* The object matrix scales the sprite's extent, not just its anchor: a
-     * gSPObjSprite zoomed by A/D (e.g. Yoshi's Story enemies at A=0x5999,
-     * D=-0x5999 ~ 0.35x) must shrink the drawn quad by the same factor, or
-     * the full-size texel span is stretched across the zoomed screen rect
-     * and the sprite smears. Titles that draw at unity (A=0x10000) are
-     * unaffected. Use |A| for width and |D| for height (B/C unmodelled). */
-    if (use_matrix)
-    {
-        int sa = (s_objmtx_a < 0) ? -s_objmtx_a : s_objmtx_a;
-        int sd = (s_objmtx_d < 0) ? -s_objmtx_d : s_objmtx_d;
-        w_q = (int)(((long long)w_q * sa) >> 16);
-        h_q = (int)(((long long)h_q * sd) >> 16);
-    }
-    if (w_q < 0) w_q = 0;
-    if (h_q < 0) h_q = 0;
-
-    ulx = sax;                  /* left   */
-    lrx = sax + w_q;            /* right  */
-    lry = say;                  /* bottom */
-    uly = say - h_q;            /* top    */
-
-    if ((lrx <= ulx || lry <= uly) && !use_matrix)
-        return;
-
-
-    /* Screen-space sprite corners are passed straight to the triangle
-     * rasterizer as s10.2; off-screen-negative upper-left corners are left
-     * unclamped (a TEXRECT's 12-bit unsigned field would have to clamp, but
-     * a triangle's signed edge coordinates do not, and the RDP scissor trims
-     * the off-screen part). */
-
-    tw = (imageW >> 5); if (tw == 0u) tw = 1u;
-    th = (imageH >> 5); if (th == 0u) th = 1u;
-    rtile = 0u;
-    lrs = (tw - 1u) << 2;
-    lrt = (th - 1u) << 2;
-
-    /* SET_TILE (render tile 0) from the sprite's image attributes. */
-    settile_w0 = 0xf5000000u | ((imageFmt & 7u) << 21) | ((imageSiz & 3u) << 19)
-               | ((imageStride & 0x1ffu) << 9) | (imageAdrs & 0x1ffu);
-    /* Render tile, palette, clamp S and T (cm = G_TX_CLAMP = 2). The
-     * S2DEX2 object pipeline double-buffers the render tile descriptor,
-     * alternating tiles 0 and 2 per drawn object so the next tile can be
-     * configured while the previous rectangle is still in flight (which
-     * is also why the draws carry no syncs between them); S2DEX1 keeps
-     * the single render tile 0. */
-    if (s_s2dex2)
-    {
-        rtile = s_obj_rtile;
-        s_obj_rtile ^= 2u;
-    }
-    else if (as_rect)
-        rtile = s2dex1_next_tile(fifo);
-    settile_w1 = (rtile << 24)
-               | ((imagePal & 0xfu) << 20) | (2u << 18) | (2u << 8);
-    /* SET_TILE_SIZE w1: render tile, lrs/lrt (10.2). */
-    settsz_w1  = (rtile << 24) | ((lrs & 0xfffu) << 12) | (lrt & 0xfffu);
-
-    cw[0] = (int32_t)settile_w0;
-    cw[1] = (int32_t)settile_w1;
-    cw[2] = (int32_t)0xf2000000u;               /* SET_TILE_SIZE w0 (uls=ult=0) */
-    cw[3] = (int32_t)settsz_w1;
-    rdp_fifo_append(fifo, cw, 4);
-
-    /* gSPObjRectangle / gSPObjRectangleR build a TextureRectangle from the
-     * uObjSprite and hand it straight to the RDP (per the S2DEX manual): in
-     * copy / 1-2 cycle mode the rectangle is a TEXRECT, not a shaded quad.
-     * Yoshi's Story's pause dialog draws its panel text this way (RECTANGLE_R
-     * with a per-line OBJ matrix). The texel step per screen pixel is the
-     * sprite scale divided by the matrix zoom: dsdx = scaleW / |A| in s5.10,
-     * matching the LLE stream (scaleW 0x400 / A 0xb3ca -> 0x05b2). */
-    if (as_rect)
-    {
-        short xh, xl, yh, yl, sh, th_t;
-        unsigned int bsx, bsy, u_ulx, u_uly, u_lrx, u_lry;
-        s2dex_obj_coords(use_matrix, objX, objY, imageW, imageH,
-                         scaleW, scaleH, imageFlags,
-                         &xh, &yh, &xl, &yl, &sh, &th_t,
-                         &bsx, &bsy);
-        /* The TEXRECT coordinate fields are 12-bit unsigned: the
-         * microcode clips the rectangle against the screen instead of
-         * letting a negative corner wrap. A clipped-off left/top edge
-         * advances the texel start by the removed span times the raw
-         * (pre-flip) step -- cxd4: a flipped sprite at ulx -11.5 px
-         * emits ulx 0 with S walked from 0x1ef down to 0x07f -- and an
-         * overhanging right/bottom edge clamps to the 320x240 screen
-         * with the start untouched. */
-        if (xh < 0)
-        {
-            /* raw (pre-flip-negation) texel step */
-            int stepx = (int)(int16_t)(unsigned short)bsx;
-            if (stepx < 0) stepx = -stepx;
-            sh = (short)(sh + (((int)xh * stepx) >> 7));
-            xh = 0;
-        }
-        if (yh < 0)
-        {
-            int stepy = (int)(int16_t)(unsigned short)bsy;
-            if (stepy < 0) stepy = -stepy;
-            th_t = (short)(th_t + (((int)yh * stepy) >> 7));
-            yh = 0;
-        }
-        if (xl > 0x500) xl = 0x500;
-        if (yl > 0x3c0) yl = 0x3c0;
-        u_ulx = (unsigned int)xh & 0xfffu;
-        u_uly = (unsigned int)yh & 0xfffu;
-        u_lrx = (unsigned int)xl & 0xfffu;
-        u_lry = (unsigned int)yl & 0xfffu;
-        cw[0] = (int32_t)(0x24000000u | (u_lrx << 12) | u_lry);
-        cw[1] = (int32_t)((rtile << 24) | (u_ulx << 12) | u_uly);
-        cw[2] = (int32_t)((((unsigned int)sh & 0xffffu) << 16)
-                          | ((unsigned int)th_t & 0xffffu));
-        cw[3] = (int32_t)(((bsx & 0xffffu) << 16) | (bsy & 0xffffu));
-        rdp_fifo_append(fifo, cw, 4);
-        s_obj_drawn = 1;
-        return;
-    }
-    s_obj_drawn = 1;
-
-    /* Object matrix sprite: map the sprite's object-space rectangle through
-     * the full signed [A B; C D] (s15.16) about the matrix origin (X,Y), per
-     * S2DEX gSPObjSprite (x' = A*x + B*y + X, y' = C*x + D*y + Y). This covers
-     * rotation/shear (B/C != 0), but ALSO the axis-aligned flips: a sprite
-     * with A<0 (or D<0) extends left/up from the anchor, which the old |A|/|D|
-     * extent path got wrong by always extending right/down -- a flipped piece
-     * (Yoshi's Story's in-level fortune-flower head, objX=-64 A=-0x10000)
-     * landed on the wrong side of its anchor. For B==C==0, A>0, D<0 this
-     * reproduces the axis-aligned path bit for bit (the negative D carries the
-     * object-to-screen Y flip); for A<0 it now places the flipped sprite on
-     * the side cxd4 does. The extent (ow/oh) is the same inverse-texel-step
-     * span the axis-aligned path uses, so sprite size is unchanged. */
-    if (use_matrix)
-    {
-        int wt = ((int)imageW >> 5) - 1;
-        int ht = ((int)imageH >> 5) - 1;
-        long long ow = (wt > 0) ? ((long long)wt * 4096) / (long long)scaleW : 0;
-        long long oh = (ht > 0) ? ((long long)ht * 4096) / (long long)scaleH : 0;
-        int s_ext = (int)(imageW << 2);
-        int t_ext = (int)(imageH << 2);
-        /* Object-space rectangle, anchored at (objX,objY), extending +ow
-         * along object X and +oh along object Y (the same span the
-         * axis-aligned path uses before the matrix). Map all four corners
-         * through the full [A B; C D] (s15.16) about the matrix origin; the
-         * negative D term carries the object-to-screen Y flip exactly as the
-         * axis-aligned path's say/uly do, so B==C==0 reproduces it bit for
-         * bit. The |A|/|D| extent shortcut above cannot place these corners
-         * because it drops the B*objY / C*objX cross terms, which for a
-         * rotated petal are the whole displacement. */
-        long long ox0 = (long long)objX, oy0 = (long long)objY;
-        long long ox1 = ox0 + ow, oy1 = oy0 + oh;
-        int tlx, tly, trx, try_s, blx, bly, brx, bry;
-        blx = s_objmtx_x + (int)(((long long)s_objmtx_a * ox0
-                               + (long long)s_objmtx_b * oy0) >> 16);
-        bly = s_objmtx_y + (int)(((long long)s_objmtx_c * ox0
-                               + (long long)s_objmtx_d * oy0) >> 16);
-        brx = s_objmtx_x + (int)(((long long)s_objmtx_a * ox1
-                               + (long long)s_objmtx_b * oy0) >> 16);
-        bry = s_objmtx_y + (int)(((long long)s_objmtx_c * ox1
-                               + (long long)s_objmtx_d * oy0) >> 16);
-        tlx = s_objmtx_x + (int)(((long long)s_objmtx_a * ox0
-                               + (long long)s_objmtx_b * oy1) >> 16);
-        tly = s_objmtx_y + (int)(((long long)s_objmtx_c * ox0
-                               + (long long)s_objmtx_d * oy1) >> 16);
-        trx = s_objmtx_x + (int)(((long long)s_objmtx_a * ox1
-                               + (long long)s_objmtx_b * oy1) >> 16);
-        try_s = s_objmtx_y + (int)(((long long)s_objmtx_c * ox1
-                               + (long long)s_objmtx_d * oy1) >> 16);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 0], tlx, tly, 0,     t_ext);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 1], trx, try_s, s_ext, t_ext);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 2], blx, bly, 0,     0);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 3], brx, bry, s_ext, 0);
-        nc = gsp_triangle(gsp, tribuf, S2DEX_SPR_V0 + 0, S2DEX_SPR_V0 + 2,
-                          S2DEX_SPR_V0 + 1, 1, 0);
-        if (nc > 0) rdp_fifo_append(fifo, tribuf, nc);
-        nc = gsp_triangle(gsp, tribuf, S2DEX_SPR_V0 + 1, S2DEX_SPR_V0 + 2,
-                          S2DEX_SPR_V0 + 3, 1, 0);
-        if (nc > 0) rdp_fifo_append(fifo, tribuf, nc);
-        return;
-    }
-
-    /* Emit the sprite as two shaded textured triangles, the way the S2DEX
-     * RSP microcode does (a TEXRECT cannot supply the SHADE the sprite's
-     * combiner multiplies by, so a texrect comes out black). Texcoords run
-     * 0..imageW / 0..imageH in S10.5 across the quad; the shade is flat
-     * white so TEXEL*SHADE == TEXEL. */
-    /* The triangle bridge's affine-W normalisation lands the per-pixel S/T
-     * gradient at a quarter of the texel rate (the I4 sampler advances one
-     * texel every four pixels with the raw U10.5 extent), mapping only the
-     * texture's left/top quarter across the quad. Scaling the extent by 4
-     * brings the sample rate to 1 texel/pixel, cxd4-matched (dsdx 8 -> 32). */
-    /* The object Y axis is inverted (the matrix anchor is the sprite's
-     * bottom, objY counts up), so the screen-top corner samples the image
-     * bottom and the screen-bottom corner the image top: T runs t_ext at
-     * uly down to 0 at lry. Mapping T=0 to the screen top instead drew the
-     * sprite upside down. */
-    {
-        int s_ext = (int)(imageW << 2);
-        int t_ext = (int)(imageH << 2);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 0], ulx, uly, 0,     t_ext);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 1], lrx, uly, s_ext, t_ext);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 2], ulx, lry, 0,     0);
-        s2dex_set_corner(&gsp->vtx[S2DEX_SPR_V0 + 3], lrx, lry, s_ext, 0);
-    }
-
-    nc = gsp_triangle(gsp, tribuf, S2DEX_SPR_V0 + 0, S2DEX_SPR_V0 + 2,
-                      S2DEX_SPR_V0 + 1, 1, 0);
-    if (nc > 0) rdp_fifo_append(fifo, tribuf, nc);
-    nc = gsp_triangle(gsp, tribuf, S2DEX_SPR_V0 + 1, S2DEX_SPR_V0 + 2,
-                      S2DEX_SPR_V0 + 3, 1, 0);
-    if (nc > 0) rdp_fifo_append(fifo, tribuf, nc);
-}
-
-void s2dex_obj_sprite(GSPState *gsp, const unsigned char *r,
-                      unsigned int rdram_bytes,
-                      unsigned int addr, RdpFifo *fifo)
-{
-    s2dex_draw_obj(gsp, r, rdram_bytes, addr, 1, 0, fifo);
-}
-
-void s2dex_obj_rectangle_r(GSPState *gsp, const unsigned char *r,
-                           unsigned int rdram_bytes,
-                           unsigned int addr, RdpFifo *fifo)
-{
-    s2dex_draw_obj(gsp, r, rdram_bytes, addr, 1, 1, fifo);
-}
-
-void s2dex_obj_rectangle(GSPState *gsp, const unsigned char *r,
-                         unsigned int rdram_bytes,
-                         unsigned int addr, RdpFifo *fifo)
-{
-    s2dex_draw_obj(gsp, r, rdram_bytes, addr, 0, 1, fifo);
 }
 
 /* The scissor and the tile history go from task to task. */

@@ -2,6 +2,7 @@
 #include <retro_miscellaneous.h>
 #include <retro_inline.h>
 #include "S2DEX.h"
+#include "../../../Graphics/RDP/rdp_texrect.h"
 #include "../../../Graphics/RSP/rsp_s2dex.h"
 #include "F3D.h"
 #include "F3DEX.h"
@@ -288,106 +289,58 @@ typedef enum S2DEXVersion
 static
 S2DEXVersion gs_s2dexversion = eVer1_7;
 
-typedef struct S2DEXCoordCorrector S2DEXCoordCorrector;
-struct S2DEXCoordCorrector
+/* An object along one of its axes, as S2DEX 1.03 has it, which rounds more of
+ * it than the others: with a matrix the whole place, and the size too. Decoded
+ * by olivieryuyu */
+static void s2dex_axis_1_03(struct rsp_s2dex_axis * _axis, enum rsp_s2dex_object _kind, s16 _place, u16 _scale, u16 _image,
+	bool _flip, s16 _trans, u16 _base)
 {
-	s16 A0, A1, A2, A3, B0, B2, B3, B5, B7;
-};
+	/* (the first texel, what the size is less) by SHRINK 1, 2 and WIDEN */
+	static const s16 sizes[8][2] = {
+		{ 0x00, 0x00 }, { 0x10, 0x20 }, { 0x20, 0x40 }, { 0x30, 0x60 },
+		{ 0x00, -12 }, { 0x10, 0x14 }, { 0x20, 0x34 }, { 0x30, 0x54 }
+	};
+	/* (what the place has added) by BILERP and SHRINK 1 */
+	static const s16 places[4] = { 1, -2, 1, 0 };
+	/* (its mask, what the size has added, the first texel) by XLU, ANTIALIAS and BILERP */
+	static const s16 masks[8][3] = {
+		{ -4, 0, 0 }, { -4, 0, 0 }, { -4, 3, 0 }, { -4, 3, 0 },
+		{ -1, 0, -16 }, { -1, 0, -16 }, { -1, 0, -16 }, { -1, 0, -16 }
+	};
+	const u32 mode   = gSP.objRendermode;
+	const s16 * size = sizes[(mode >> 4) & 7];
+	const s16 * mask = masks[(mode >> 1) & 7];
+	const s16 add    = places[(mode >> 3) & 3];
+	const u32 base   = MAX(_base, (u16)(1));
+	u32 scale        = MAX(_scale, (u16)(1));
+	const bool bilerp = (mode & RSP_S2DEX_BILERP) != 0;
+	s16 from, to, first;
 
-static void s2dex_cc_init(S2DEXCoordCorrector * _cc)
-{
-	u32 O1;
-	u32 O2;
-	const s16 * CorrectorsB03_16;
-	u32 O3;
-		static const u32 CorrectorsA23[] = {
-			0x0001FFFE,
-			0xFFFEFFFE,
-			0x00010000,
-			0x00000000
-		};
-		static const u32 CorrectorsA01[] = {
-			0x00000000,
-			0x00100020,
-			0x00200040,
-			0x00300060,
-			0x0000FFF4,
-			0x00100014,
-			0x00200034,
-			0x00300054
-		};
-		static const s16 * CorrectorsA01_16 = (const s16*)(CorrectorsA01);
-
-		static const s16 * CorrectorsA23_16 = (const s16*)(CorrectorsA23);
-
-		O1 = (gSP.objRendermode & (G_OBJRM_SHRINKSIZE_1 | G_OBJRM_SHRINKSIZE_2 | G_OBJRM_WIDEN)) >> 3;
-		_cc->A0 = CorrectorsA01_16[(0 + O1) ^ 1];
-		_cc->A1 = CorrectorsA01_16[(1 + O1) ^ 1];
-		O2 = (gSP.objRendermode & (G_OBJRM_SHRINKSIZE_1 | G_OBJRM_BILERP)) >> 2;
-		_cc->A2 = CorrectorsA23_16[(0 + O2) ^ 1];
-		_cc->A3 = CorrectorsA23_16[(1 + O2) ^ 1];
-
-		CorrectorsB03_16 = NULL;
-		O3 = 0;
-		if (gs_s2dexversion == eVer1_3) {
-			static const u32 CorrectorsB03_v1_3[] = {
-				0xFFFC0000,
-				0x00000000,
-				0x00000001,
-				0x00000000,
-				0xFFFC0000,
-				0x00000000,
-				0x00000001,
-				0xFFFF0001,
-				0xFFFC0000,
-				0x00030000,
-				0x00000001,
-				0x00000000,
-				0xFFFC0000,
-				0x00030000,
-				0x00000001,
-				0xFFFF0000,
-				0xFFFF0003,
-				0x0000FFF0,
-				0x00000001,
-				0x0000FFFF,
-				0xFFFF0003,
-				0x0000FFF0,
-				0x00000001,
-				0xFFFFFFFF,
-				0xFFFF0003,
-				0x0000FFF0,
-				0x00000000,
-				0x00000000,
-				0xFFFF0003,
-				0x0000FFF0,
-				0x00000000,
-				0xFFFF0000
-			};
-			CorrectorsB03_16 = (const s16*)(CorrectorsB03_v1_3);
-			O3 = (_SHIFTL(gSP.objRendermode, 3, 16) & (G_OBJRM_SHRINKSIZE_1 | G_OBJRM_SHRINKSIZE_2 | G_OBJRM_WIDEN)) >> 1;
-			_cc->B0 = CorrectorsB03_16[(0 + O3) ^ 1];
-			_cc->B2 = CorrectorsB03_16[(2 + O3) ^ 1];
-			_cc->B3 = CorrectorsB03_16[(3 + O3) ^ 1];
-			_cc->B5 = CorrectorsB03_16[(5 + O3) ^ 1];
-			_cc->B7 = CorrectorsB03_16[(7 + O3) ^ 1];
-		} else {
-			static const u32 CorrectorsB03[] = {
-				0xFFFC0000,
-				0x00000001,
-				0xFFFF0003,
-				0xFFF00000
-			};
-			CorrectorsB03_16 = (const s16*)(CorrectorsB03);
-			O3 = (gSP.objRendermode & G_OBJRM_BILERP) >> 1;
-			_cc->B0 = CorrectorsB03_16[(0 + O3) ^ 1];
-			_cc->B2 = CorrectorsB03_16[(2 + O3) ^ 1];
-			_cc->B3 = CorrectorsB03_16[(3 + O3) ^ 1];
-			_cc->B5 = 0;
-			_cc->B7 = 0;
-		}
+	if (_kind == RSP_S2DEX_RECTANGLE_R) {
+		scale = MAX((base * 0x40 * scale) >> 16, 1u);
+		/* XH = AND ((((objX << 0x10) * 0x0800 * (0x80007FFF/BaseScaleX)) >> 0x30) + X + A2) by B0 */
+		/* XL = XH + AND (((((imageW - A1) * 0x100) *  (0x80007FFF/scaleW)) >> 0x20) + B2) by B0 */
+		from = (s16)(((((s64)(_place) * ((s64)1 << 27)) * (0x80007FFFU / base) >> 0x30) + _trans + add) & mask[0]);
+		to   = (s16)(((((((s64)(_image) - size[1]) * 0x100) * (0x80007FFFU / scale)) >> 0x20) + mask[1]) & mask[0]) + from;
+	} else {
+		/* XH = AND(objX + A2) by B0 */
+		/* XL = ((AND(objX + A2) by B0) << 16) + (((ImageW - A1) << 24)*(0x80007FFF / scaleW)) >> 48 */
+		from = (_place + add) & mask[0];
+		to   = (s16)((((s64)(_image) - size[1]) * 0x100 * (0x80007FFFU / scale)) >> 0x20) + from;
 	}
+	first = size[0] + mask[2] + (_flip ? _image - size[1] - 1 : 0);
 
+	_axis->step  = _FIXED2FLOAT(scale, 10) * (_flip ? -1.0f : 1.0f);
+	_axis->from  = _FIXED2FLOAT(from, 2);
+	_axis->to    = _FIXED2FLOAT(to, 2);
+	_axis->first = _FIXED2FLOAT(first, 5);
+	if (bilerp) {
+		/* from the pixel whose corner is within it (rsp_s2dex_axis) */
+		_axis->from  += 0.5f;
+		_axis->to    += 0.5f;
+		_axis->first += 0.5f * _axis->step;
+	}
+}
 
 typedef struct ObjCoordinates ObjCoordinates;
 struct ObjCoordinates
@@ -397,97 +350,41 @@ struct ObjCoordinates
 	f32 z, w;
 };
 
-#define CALC_ST(_B, _scaleH) do { \
-		const s16 B_ = (s16)(_B); \
-		const u32 scaleH_ = (u32)(_scaleH); \
-		sh = CC.A0 + B_; \
-		sl = sh + _pObjSprite->imageW + CC.A0 - CC.A1 - 1; \
-		th = sh - (((yh & 3) * 0x0200 * scaleH_) >> 16); \
-		tl = th + _pObjSprite->imageH + CC.A0 - CC.A1 - 1; \
-	} while (0)
-
-static void objcoords_sprite(ObjCoordinates * _o, const uObjSprite *_pObjSprite, bool _useMatrix)
+/* An object along one of its axes (rsp_s2dex.h), and its coordinates there: half
+ * a texel less than the GPU's, which a sprite's vertices have added */
+static void s2dex_axis(struct rsp_s2dex_axis * _axis, enum rsp_s2dex_object _kind, s16 _place, u16 _scale, u16 _image,
+	bool _flip, s16 _trans, u16 _base, f32 _res, f32 * _ul, f32 * _lr)
 {
-	s16 xh;
-	s16 xl;
-	s16 yh;
-	s16 yl;
-	s16 sh;
-	s16 sl;
-	s16 th;
-	s16 tl;
-	u16 objSpriteScaleW;
-	u16 objSpriteScaleH;
-		/* Fixed point coordinates calculation. Decoded by olivieryuyu */
-		S2DEXCoordCorrector CC;
-	s2dex_cc_init(&CC);
-				objSpriteScaleW = MAX(_pObjSprite->scaleW, (u16)(1));
-		objSpriteScaleH = MAX(_pObjSprite->scaleH, (u16)(1));
-		if (_useMatrix) {
-			const u32 scaleW = ((u32)(objMtx.BaseScaleX) * 0x40 * objSpriteScaleW) >> 16;
-			const u32 scaleH = ((u32)(objMtx.BaseScaleY) * 0x40 * objSpriteScaleH) >> 16;
-			if (gs_s2dexversion == eVer1_3) {
-				/* XH = AND ((((objX << 0x10) * 0x0800 * (0x80007FFF/BaseScaleX)) >> 0x30) + X + A2) by B0 */
-				/* XL = XH + AND (((((imageW - A1) * 0x100) *  (0x80007FFF/scaleW)) >> 0x20) + B2) by B0 */
-				/* YH = AND ((((objY << 0x10) * 0x0800 * (0x80007FFF/BaseScaleY)) >> 0x30) + Y + A2) by B0 */
-				/* YL = YH + AND (((((imageH - A1) * 0x100) *  (0x80007FFF/scaleH)) >> 0x20) + B2) by B0 */
-				xh = (s16)((((((s64)(_pObjSprite->objX) << 27) * (0x80007FFFU / (u32)(objMtx.BaseScaleX))) >> 0x30) + objMtx.X + CC.A2) & CC.B0);
-				xl = (s16)(((((((s64)(_pObjSprite->imageW) - CC.A1) << 8) * (0x80007FFFU / scaleW)) >> 0x20) + CC.B2) & CC.B0) + xh;
-				yh = (s16)((((((s64)(_pObjSprite->objY) << 27) * (0x80007FFFU / (u32)(objMtx.BaseScaleY))) >> 0x30) + objMtx.Y + CC.A2) & CC.B0);
-				yl = (s16)(((((((s64)(_pObjSprite->imageH) - CC.A1) << 8) * (0x80007FFFU / scaleH)) >> 0x20) + CC.B2) & CC.B0) + yh;
-				CALC_ST(CC.B3, scaleH);
-			} else {
-				s32 xlp;
-				s32 yhp;
-				s32 ylp;
-				/* XHP = ((objX << 16) * 0x0800 * (0x80007FFF / BaseScaleX)) >> 16 + ((AND(X + A2) by B0) << 16)) */
-				/* XH = XHP >> 16 */
-				/* XLP = XHP + (((ImageW - A1) << 24) * (0x80007FFF / scaleW)) >> 32 */
-				/* XL = XLP >> 16 */
-				/* YHP = ((objY << 16) * 0x0800 * (0x80007FFF / BaseScaleY)) >> 16 + ((AND(Y + A2) by B0) << 16)) */
-				/* YH = YHP >> 16 */
-				/* YLP = YHP + (((ImageH - A1) << 24) * (0x80007FFF / scaleH)) >> 32 */
-				/* YL = YLP >> 16 */
-				const s32 xhp = (((((s64)(_pObjSprite->objX) << 16) * 0x0800) * (0x80007FFFU / (u32)(objMtx.BaseScaleX))) >> 32) + (((objMtx.X + CC.A2) & CC.B0) << 16);
-				xh = (s16)(xhp >> 16);
-				xlp = xhp + (((((u64)(_pObjSprite->imageW) - CC.A1) << 24) * (0x80007FFFU / scaleW)) >> 32);
-				xl = (s16)(xlp >> 16);
-				yhp = (((((s64)(_pObjSprite->objY) << 16) * 0x0800) * (0x80007FFFU / (u32)(objMtx.BaseScaleY))) >> 32) + (((objMtx.Y + CC.A2) & CC.B0) << 16);
-				yh = (s16)(yhp >> 16);
-				ylp = yhp + (((((u64)(_pObjSprite->imageH) - CC.A1) << 24) * (0x80007FFFU / scaleH)) >> 32);
-				yl = (s16)(ylp >> 16);
-				CALC_ST(CC.B2, scaleH);
-			}
-		} else {
-			/* XH = AND(objX + A2) by B0 */
-			/* XL = ((AND(objX + A2) by B0) << 16) + (((ImageW - A1) << 24)*(0x80007FFF / scaleW)) >> 48 */
-			/* YH = AND(objY + A2) by B0 */
-			/* YL = ((AND(objY + A2) by B0) << 16) + (((ImageH - A1) << 24)*(0x80007FFF / scaleH)) >> 48 */
-			xh = (_pObjSprite->objX + CC.A2) & CC.B0;
-			xl = (s16)(((((u64)(_pObjSprite->imageW) - CC.A1) << 24) * (0x80007FFFU / (u32)(objSpriteScaleW))) >> 48) + xh;
-			yh = (_pObjSprite->objY + CC.A2) & CC.B0;
-			yl = (s16)(((((u64)(_pObjSprite->imageH) - CC.A1) << 24) * (0x80007FFFU / (u32)(objSpriteScaleH))) >> 48) + yh;
-			CALC_ST(CC.B2, objSpriteScaleH);
-		}
+	const bool point = gDP.otherMode.textureFilter == G_TF_POINT || gDP.otherMode.cycleType == G_CYC_COPY;
 
-		_o->ulx = _FIXED2FLOAT(xh, 2);
-		_o->lrx = _FIXED2FLOAT(xl, 2);
-		_o->uly = _FIXED2FLOAT(yh, 2);
-		_o->lry = _FIXED2FLOAT(yl, 2);
+	if (gs_s2dexversion == eVer1_3 && _kind != RSP_S2DEX_SPRITE)
+		s2dex_axis_1_03(_axis, _kind, _place, _scale, _image, _flip, _trans, _base);
+	else
+		rsp_s2dex_axis(_axis, _kind, gSP.objRendermode, _FIXED2FLOAT(_place, 2), _FIXED2FLOAT(_scale, 10),
+			_FIXED2FLOAT(_image, 5), _flip, _FIXED2FLOAT(_trans, 2), _FIXED2FLOAT(_base, 10));
+	*_ul = (point ? rdp_texrect_start(_axis->first, _axis->step, _res) :
+		rdp_texrect_start_filtered(_axis->first, _axis->step, _res)) - 0.5f;
+	*_lr = *_ul + (_axis->to - _axis->from) * _axis->step;
+}
 
-		_o->uls = _FIXED2FLOAT(sh, 5);
-		_o->lrs = _FIXED2FLOAT(sl, 5);
-		_o->ult = _FIXED2FLOAT(th, 5);
-		_o->lrt = _FIXED2FLOAT(tl, 5);
+static void objcoords_sprite(ObjCoordinates * _o, const uObjSprite *_pObjSprite, enum rsp_s2dex_object _kind)
+{
+	struct rsp_s2dex_axis x;
+	struct rsp_s2dex_axis y;
 
-		if ((_pObjSprite->imageFlags & G_BG_FLAG_FLIPS) != 0)
-			SWAP_F32(_o->uls, _o->lrs);
-		if ((_pObjSprite->imageFlags & G_BG_FLAG_FLIPT) != 0)
-			SWAP_F32(_o->ult, _o->lrt);
+	s2dex_axis(&x, _kind, _pObjSprite->objX, _pObjSprite->scaleW, _pObjSprite->imageW,
+		(_pObjSprite->imageFlags & G_BG_FLAG_FLIPS) != 0, objMtx.X, objMtx.BaseScaleX, gli_s2dex_scale(), &_o->uls, &_o->lrs);
+	s2dex_axis(&y, _kind, _pObjSprite->objY, _pObjSprite->scaleH, _pObjSprite->imageH,
+		(_pObjSprite->imageFlags & G_BG_FLAG_FLIPT) != 0, objMtx.Y, objMtx.BaseScaleY, gli_s2dex_scale(), &_o->ult, &_o->lrt);
 
-		_o->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
-		_o->w = 1.0f;
-	}
+	_o->ulx = x.from;
+	_o->lrx = x.to;
+	_o->uly = y.from;
+	_o->lry = y.to;
+
+	_o->z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+	_o->w = 1.0f;
+}
 
 static void objcoords_bg(ObjCoordinates * _o, const uObjScaleBg * _pObjScaleBg)
 {
@@ -732,7 +629,7 @@ void gSPObjRectangle(u32 _sp)
 	uObjSprite *objSprite = (uObjSprite*)&RDRAM[address];
 	gSPSetSpriteTile(objSprite);
 
-	objcoords_sprite(&objCoords, objSprite, false);
+	objcoords_sprite(&objCoords, objSprite, RSP_S2DEX_RECTANGLE);
 	gSPDrawObjRect(&objCoords);
 }
 
@@ -743,7 +640,7 @@ void gSPObjRectangleR(u32 _sp)
 	const u32 address = RSP_SegmentToPhysical(_sp);
 	const uObjSprite *objSprite = (uObjSprite*)&RDRAM[address];
 	gSPSetSpriteTile(objSprite);
-	objcoords_sprite(&objCoords, objSprite, true);
+	objcoords_sprite(&objCoords, objSprite, RSP_S2DEX_RECTANGLE_R);
 
 	if (objSprite->imageFmt == G_IM_FMT_YUV && (config.generalEmulation.hacks&hack_Ogre64)) /*Ogre Battle needs to copy YUV texture to frame buffer */
 		_drawYUVImageToFrameBuffer(&objCoords);
@@ -751,101 +648,46 @@ void gSPObjRectangleR(u32 _sp)
 
 }
 
-static INLINE f32 s2dex_calc_x(s16 _x0, s16 _x, s16 _y)
+/* The matrix's place */
+static f32 s2dex_place(s16 _place)
 {
-	const s16 X = _x0 + (s16)(((_x * objMtx.A) >> 16)) + (s16)(((_y * objMtx.B) >> 16));
-	return _FIXED2FLOAT(X, 2);
-}
-
-static INLINE f32 s2dex_calc_y(s16 _y0, s16 _x, s16 _y)
-{
-	const s16 Y = _y0 + (s16)(((_x * objMtx.C) >> 16)) + (s16)(((_y * objMtx.D) >> 16));
-	return _FIXED2FLOAT(Y, 2);
+	const f32 place = rsp_s2dex_place(gSP.objRendermode, _FIXED2FLOAT(_place, 2));
+	/* S2DEX 1.03: X1 = AND (X + B5) by B0 + B7, a quarter of a pixel on with XLU alone */
+	if (gs_s2dexversion == eVer1_3 && (gSP.objRendermode & (G_OBJRM_XLU | G_OBJRM_ANTIALIAS | G_OBJRM_BILERP)) == G_OBJRM_XLU)
+		return place + 0.25f;
+	return place;
 }
 
 static
 void gSPObjSprite(u32 _sp)
 {
-	S2DEXCoordCorrector CC;
-	s16 ulx;
-	s16 uly;
-	s16 lrx;
-	s16 lry;
-	f32 uls;
-	f32 lrs;
-	f32 ult;
-	f32 lrt;
-	float z;
-	SPVertex * pVtx;
-	SPVertex * vtx0;
-	SPVertex * vtx1;
-	SPVertex * vtx2;
-	SPVertex * vtx3;
-	s16 x0, y0;
+	u32 k;
+	ObjCoordinates objCoords;
 	const u32 address = RSP_SegmentToPhysical(_sp);
-	uObjSprite *objSprite = (uObjSprite*)&RDRAM[address];
+	const uObjSprite *objSprite = (const uObjSprite*)&RDRAM[address];
+	const f32 A = _FIXED2FLOAT(objMtx.A, 16);
+	const f32 B = _FIXED2FLOAT(objMtx.B, 16);
+	const f32 C = _FIXED2FLOAT(objMtx.C, 16);
+	const f32 D = _FIXED2FLOAT(objMtx.D, 16);
+	const f32 X = s2dex_place(objMtx.X);
+	const f32 Y = s2dex_place(objMtx.Y);
+	SPVertex * pVtx;
+
 	gSPSetSpriteTile(objSprite);
-
-	/* Fixed point coordinates calculation. Decoded by olivieryuyu */
-	/*	X1 = AND (X + B3) by B0 + ((objX + A3) * A) >> 16 + ((objY + A3) * B) >> 16 */
-	/*	Y1 = AND (Y + B3) by B0 + ((objX + A3) * C) >> 16 + ((objY + A3) * D) >> 16 */
-	/*	X2 = AND (X + B3) by B0 + (((((imageW - A1) * 0x0100)* (0x80007FFF/scaleW)) >> 32+ objX + A3) * A) >> 16  + (((((imageH - A1) * 0x0100)* (0x80007FFF/scaleH)) >> 32 + objY + A3) * B) >> 16 */
-	/*	Y2 = AND (Y + B3) by B0 + (((((imageW - A1) * 0x0100)* (0x80007FFF/scaleW)) >> 32 + objX + A3) * C) >> 16 + (((((imageH - A1) * 0x0100)* (0x80007FFF/scaleH)) >> 32 + objY + A3) * D) >> 16 */
-	s2dex_cc_init(&CC);
-	x0 = (gs_s2dexversion == eVer1_3) ?
-					((objMtx.X + CC.B5) & CC.B0) + CC.B7 :
-					((objMtx.X + CC.B3) & CC.B0);
-	y0 = (gs_s2dexversion == eVer1_3) ?
-					((objMtx.Y + CC.B5) & CC.B0) + CC.B7 :
-					((objMtx.Y + CC.B3) & CC.B0);
-	ulx = objSprite->objX + CC.A3;
-	uly = objSprite->objY + CC.A3;
-	lrx = (((((u64)(objSprite->imageW) - CC.A1) << 8) * (0x80007FFFU / (u32)(objSprite->scaleW))) >> 32) + ulx;
-	lry = (((((u64)(objSprite->imageH) - CC.A1) << 8) * (0x80007FFFU / (u32)(objSprite->scaleH))) >> 32) + uly;
-
-	uls = 0.0f;
-	lrs = _FIXED2FLOAT(objSprite->imageW, 5) - 1.0f;
-	ult = 0.0f;
-	lrt = _FIXED2FLOAT(objSprite->imageH, 5) - 1.0f;
-
-	if (objSprite->imageFlags & G_BG_FLAG_FLIPS)
-		SWAP_F32(uls, lrs);
-
-	if (objSprite->imageFlags & G_BG_FLAG_FLIPT)
-		SWAP_F32(ult, lrt);
-
-	z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : gSP.viewport.nearz;
+	objcoords_sprite(&objCoords, objSprite, RSP_S2DEX_SPRITE);
 
 	pVtx = gli_drawer_dma_vertices(4);
-
-	vtx0 = &pVtx[0];
-	vtx0->x = s2dex_calc_x(x0, ulx, uly);
-	vtx0->y = s2dex_calc_y(y0, ulx, uly);
-	vtx0->z = z;
-	vtx0->w = 1.0f;
-	vtx0->s = uls;
-	vtx0->t = ult;
-	vtx1 = &pVtx[1];
-	vtx1->x = s2dex_calc_x(x0, lrx, uly);
-	vtx1->y = s2dex_calc_y(y0, lrx, uly);
-	vtx1->z = z;
-	vtx1->w = 1.0f;
-	vtx1->s = lrs;
-	vtx1->t = ult;
-	vtx2 = &pVtx[2];
-	vtx2->x = s2dex_calc_x(x0, ulx, lry);
-	vtx2->y = s2dex_calc_y(y0, ulx, lry);
-	vtx2->z = z;
-	vtx2->w = 1.0f;
-	vtx2->s = uls;
-	vtx2->t = lrt;
-	vtx3 = &pVtx[3];
-	vtx3->x = s2dex_calc_x(x0, lrx, lry);
-	vtx3->y = s2dex_calc_y(y0, lrx, lry);
-	vtx3->z = z;
-	vtx3->w = 1.0f;
-	vtx3->s = lrs;
-	vtx3->t = lrt;
+	for (k = 0; k < 4; ++k) {
+		const f32 x = (k & 1) != 0 ? objCoords.lrx : objCoords.ulx;
+		const f32 y = (k & 2) != 0 ? objCoords.lry : objCoords.uly;
+		SPVertex * vtx = &pVtx[k];
+		vtx->x = A * x + B * y + X;
+		vtx->y = C * x + D * y + Y;
+		vtx->z = objCoords.z;
+		vtx->w = 1.0f;
+		vtx->s = (k & 1) != 0 ? objCoords.lrs : objCoords.uls;
+		vtx->t = (k & 2) != 0 ? objCoords.lrt : objCoords.ult;
+	}
 
 	gli_drawer_draw_sprite();
 

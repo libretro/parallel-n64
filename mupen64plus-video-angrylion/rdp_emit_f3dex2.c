@@ -680,20 +680,20 @@ void f3dex2_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
                 break;
             case 0xc2:                          /* G_OBJ_LDTX_SPRITE (txtr+sprite) */
                 s2dex_obj_loadtxtr(r, s_rdram_size, seg_addr(w1), fifo, seg_addr);
-                s2dex_obj_sprite(gsp, r, s_rdram_size, seg_addr(w1) + 24u, fifo);
+                s2dex_obj_sprite(r, s_rdram_size, seg_addr(w1) + 24u, fifo);
                 break;
             case 0xc3:                          /* G_OBJ_LDTX_RECT (txtr+rect) */
                 s2dex_obj_loadtxtr(r, s_rdram_size, seg_addr(w1), fifo, seg_addr);
-                s2dex_obj_rectangle(gsp, r, s_rdram_size, seg_addr(w1) + 24u, fifo);
+                s2dex_obj_rectangle(r, s_rdram_size, seg_addr(w1) + 24u, fifo);
                 break;
             case 0xb1:                          /* G_OBJ_RENDERMODE */
                 s2dex_set_obj_rendermode(w1);
                 break;
             case 0x03:                          /* G_OBJ_RECTANGLE */
-                s2dex_obj_rectangle(gsp, r, s_rdram_size, seg_addr(w1), fifo);
+                s2dex_obj_rectangle(r, s_rdram_size, seg_addr(w1), fifo);
                 break;
             case 0x04:                          /* G_OBJ_SPRITE */
-                s2dex_obj_sprite(gsp, r, s_rdram_size, seg_addr(w1), fifo);
+                s2dex_obj_sprite(r, s_rdram_size, seg_addr(w1), fifo);
                 break;
             case 0x05:                          /* G_OBJ_MOVEMEM (object matrix) */
                 s2dex_obj_movemem(r, s_rdram_size, w0, seg_addr(w1));
@@ -764,10 +764,10 @@ void f3dex2_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
             }
             case 0xc4:                          /* G_OBJ_LDTX_RECT_R: load + rect_R */
                 s2dex_obj_loadtxtr(r, s_rdram_size, seg_addr(w1), fifo, seg_addr);
-                s2dex_obj_rectangle_r(gsp, r, s_rdram_size, seg_addr(w1) + 24u, fifo);
+                s2dex_obj_rectangle_r(r, s_rdram_size, seg_addr(w1) + 24u, fifo);
                 break;
             case 0xb2:                          /* G_OBJ_RECTANGLE_R */
-                s2dex_obj_rectangle_r(gsp, r, s_rdram_size, seg_addr(w1), fifo);
+                s2dex_obj_rectangle_r(r, s_rdram_size, seg_addr(w1), fifo);
                 break;
             case 0xb0:                          /* G_SELECT_DL: with HALF_0 above */
             case 0xbb:                          /* G_TEXTURE (sprite tile sets scale) */
@@ -895,31 +895,31 @@ void f3dex2_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int addr,
                                    seg_addr);
                 break;
             case 0x01:                  /* G_OBJ_RECTANGLE */
-                s2dex_obj_rectangle(gsp, r, s_rdram_size, seg_addr(w1), fifo);
+                s2dex_obj_rectangle(r, s_rdram_size, seg_addr(w1), fifo);
                 break;
             case 0x02:                  /* G_OBJ_SPRITE */
-                s2dex_obj_sprite(gsp, r, s_rdram_size, seg_addr(w1), fifo);
+                s2dex_obj_sprite(r, s_rdram_size, seg_addr(w1), fifo);
                 break;
             case 0x06:                  /* G_OBJ_LDTX_SPRITE (txtr + sprite) */
                 s2dex_obj_loadtxtr(r, s_rdram_size, seg_addr(w1), fifo,
                                    seg_addr);
-                s2dex_obj_sprite(gsp, r, s_rdram_size, seg_addr(w1) + 24u,
+                s2dex_obj_sprite(r, s_rdram_size, seg_addr(w1) + 24u,
                                  fifo);
                 break;
             case 0x07:                  /* G_OBJ_LDTX_RECT (txtr + rect) */
                 s2dex_obj_loadtxtr(r, s_rdram_size, seg_addr(w1), fifo,
                                    seg_addr);
-                s2dex_obj_rectangle(gsp, r, s_rdram_size, seg_addr(w1) + 24u,
+                s2dex_obj_rectangle(r, s_rdram_size, seg_addr(w1) + 24u,
                                     fifo);
                 break;
             case 0x08:                  /* G_OBJ_LDTX_RECT_R (txtr + rect_R) */
                 s2dex_obj_loadtxtr(r, s_rdram_size, seg_addr(w1), fifo,
                                    seg_addr);
-                s2dex_obj_rectangle_r(gsp, r, s_rdram_size, seg_addr(w1) + 24u,
+                s2dex_obj_rectangle_r(r, s_rdram_size, seg_addr(w1) + 24u,
                                       fifo);
                 break;
             case 0xDA:                  /* G_OBJ_RECTANGLE_R */
-                s2dex_obj_rectangle_r(gsp, r, s_rdram_size, seg_addr(w1), fifo);
+                s2dex_obj_rectangle_r(r, s_rdram_size, seg_addr(w1), fifo);
                 break;
             case 0xDC:                  /* G_OBJ_MOVEMEM (object matrix) */
                 s2dex_obj_movemem(r, s_rdram_size, w0, seg_addr(w1));

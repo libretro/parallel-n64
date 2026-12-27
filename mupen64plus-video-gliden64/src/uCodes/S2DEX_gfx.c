@@ -101,3 +101,8 @@ void gli_s2dex_copy_depth_buffer(void)
 	gli_depth_save(gDP.depthImageAddress);
 }
 
+f32 gli_s2dex_scale(void)
+{
+	const struct gli_fb *pBuffer = gli_fb_of(gli_fb_current());
+	return pBuffer != NULL ? pBuffer->m_scale : g_window.scaleX;
+}
