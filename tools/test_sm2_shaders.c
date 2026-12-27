@@ -26,7 +26,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <d3d9.h>
-#include <d3dcommon.h>
+#include "ms_assemble.h"
 #endif
 #include <math.h>
 #include <stddef.h>
@@ -454,33 +454,16 @@ static int run_two(int pixel, int x, const sm3_two *two, const sm3_info *info)
 /* ---- the devices ---- */
 
 #ifdef _WIN32
-typedef HRESULT (WINAPI *assemble_t)(const void*, SIZE_T, const char*, const void*, void*, UINT, ID3DBlob**, ID3DBlob**);
-typedef HRESULT (WINAPI *disassemble_t)(const void*, SIZE_T, UINT, const char*, ID3DBlob**);
 static IDirect3D9       *d3d_;
 static IDirect3DDevice9 *device_;
-static assemble_t        assemble_;
-static disassemble_t     disassemble_;
-static unsigned          assembled_;
 
 static int open_device(void)
 {
    D3DPRESENT_PARAMETERS pp;
    D3DCAPS9 caps;
    HWND w = CreateWindowA("static", "sm2", WS_POPUP, 0, 0, 64, 64, NULL, NULL, NULL, NULL);
-   if (getenv("D3DCOMPILER_DLL"))
-   {
-      HMODULE h = LoadLibraryA(getenv("D3DCOMPILER_DLL"));
-      if (h)
-      {
-         *(FARPROC*)&assemble_    = GetProcAddress(h, "D3DAssemble");
-         *(FARPROC*)&disassemble_ = GetProcAddress(h, "D3DDisassemble");
-      }
-      if (!assemble_ || !disassemble_)
-      {
-         printf("FAIL no assembler in D3DCOMPILER_DLL\n");
-         return 0;
-      }
-   }
+   if (!ms_open())
+      return 0;
    memset(&pp, 0, sizeof(pp));
    pp.Windowed   = TRUE;
    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
@@ -494,49 +477,10 @@ static int open_device(void)
 
 static const char *device_takes(int pixel)
 {
-   static char why[600];
    HRESULT hr;
-   if (assemble_)
-   {
-      /* its disassembly has every rule the tokens could break in it but
-       * what they are after: so assembled again they are to be the same */
-      ID3DBlob *text = NULL, *again = NULL, *errors = NULL;
-      const char *bad = NULL;
-      hr = disassemble_(blob_.data, blob_.size, 0, NULL, &text);
-      if (FAILED(hr))
-         return "Microsoft's disassembler refused it";
-      {
-         char *t = (char*)ID3D10Blob_GetBufferPointer(text);
-         hr = assemble_(t, strlen(t), "sm2", NULL, NULL, 0, &again, &errors);
-      }
-      if (FAILED(hr))
-      {
-         sprintf(why, "Microsoft's validator: %.550s", errors ? (const char*)ID3D10Blob_GetBufferPointer(errors) : "refused");
-         bad = why;
-      }
-      else
-      {
-         /* (a number is printed in fewer digits than it has) */
-         const uint32_t *a = (const uint32_t*)ID3D10Blob_GetBufferPointer(again), *b = (const uint32_t*)blob_.data;
-         size_t n = ID3D10Blob_GetBufferSize(again) / 4, i;
-         for (i = 0; i < n && n == blob_.size / 4; i++)
-            if ((b[i] & 0xffffu) == 81 && (b[i] >> 24) == 5)
-               i += 5;
-            else if (a[i] != b[i])
-               break;
-         if (i < n)
-            bad = "Microsoft's assembler makes other tokens of its disassembly";
-         assembled_++;
-      }
-      if (text)
-         ID3D10Blob_Release(text);
-      if (again)
-         ID3D10Blob_Release(again);
-      if (errors)
-         ID3D10Blob_Release(errors);
-      if (bad)
-         return bad;
-   }
+   const char *bad = ms_takes(blob_.data, blob_.size);
+   if (bad)
+      return bad;
    if (pixel)
    {
       IDirect3DPixelShader9 *ps = NULL;
@@ -1187,8 +1131,8 @@ int main(int argc, char **argv)
    dx_blob_free(&blob_);
    free(scratch_);
 #ifdef _WIN32
-   if (assembled_)
-      printf("sm2 shaders: %u taken by Microsoft's validator\n", assembled_);
+   if (ms_assembled_)
+      printf("sm2 shaders: %u taken by Microsoft's validator\n", ms_assembled_);
 #endif
    if (failures_)
    {

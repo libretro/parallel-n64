@@ -8,13 +8,14 @@
  * nothing is read that was not written.
  *
  * On Windows each is given to a Direct3D 9 device as well, which must
- * make a shader of it.
+ * make a shader of it, and to Microsoft's validator (ms_assemble.h).
  *
  *   test_sm3_shaders [combiners a renderer] */
 #ifdef _WIN32
 #define COBJMACROS
 #include <windows.h>
 #include <d3d9.h>
+#include "ms_assemble.h"
 #endif
 #include <math.h>
 #include <stdio.h>
@@ -144,6 +145,8 @@ static int run_tokens(int pixel)
          continue;
       }
       n = len - 1;
+      if (op == 32 && type_of(d) == 0 && type_of(tok_at(at + 3)) == 0 && ((tok_at(at + 3) ^ d) & 0x7ffu) == 0)
+         broken_ = "a power written to the register of its exponent";
       if (op == 66 || op == 95)
       {
          uint32_t st = tok_at(at + 3);
@@ -259,6 +262,8 @@ static int open_device(void)
    D3DPRESENT_PARAMETERS pp;
    D3DCAPS9 caps;
    HWND w = CreateWindowA("static", "sm3", WS_POPUP, 0, 0, 64, 64, NULL, NULL, NULL, NULL);
+   if (!ms_open())
+      return 0;
    memset(&pp, 0, sizeof(pp));
    pp.Windowed   = TRUE;
    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
@@ -271,9 +276,12 @@ static int open_device(void)
    return 1;
 }
 
-static int device_takes(int pixel)
+static const char *device_takes(int pixel)
 {
    HRESULT hr;
+   const char *bad = ms_takes(blob_.data, blob_.size);
+   if (bad)
+      return bad;
    if (pixel)
    {
       IDirect3DPixelShader9 *ps = NULL;
@@ -296,11 +304,11 @@ static int device_takes(int pixel)
          IDirect3DVertexShader9_Release(vs);
       }
    }
-   return SUCCEEDED(hr);
+   return SUCCEEDED(hr) ? NULL : "the device made no shader of it";
 }
 #else
 static int open_device(void) { return 1; }
-static int device_takes(int pixel) { (void)pixel; return 1; }
+static const char *device_takes(int pixel) { (void)pixel; return NULL; }
 #endif
 
 /* ---- the comparison ---- */
@@ -398,6 +406,7 @@ static void check(const uint32_t *words, unsigned count, const char *what, unsig
    unsigned    run, i, k, off = 0, killed = 0;
    int         pixel, refused;
    char        why[160];
+   const char *bad;
 
    checked_++;
    if (!words)
@@ -439,9 +448,9 @@ static void check(const uint32_t *words, unsigned count, const char *what, unsig
    over_ += info.slots > T_SLOTS;
    spvp_parse(&parsed_, words, count);
    pixel = parsed_.stage == 4;
-   if (!device_takes(pixel))
+   if ((bad = device_takes(pixel)) != NULL)
    {
-      refuse(words, count, what, "the device made no shader of it");
+      refuse(words, count, what, bad);
       return;
    }
    for (run = 0; run < T_RUNS; run++)
@@ -652,6 +661,10 @@ int main(int argc, char **argv)
       printf("FAIL %u of %u shaders of more than %d instruction slots\n", over_, checked_, T_SLOTS);
       failures_ += over_;
    }
+#ifdef _WIN32
+   if (ms_assembled_)
+      printf("sm3 shaders: %u taken by Microsoft's validator\n", ms_assembled_);
+#endif
    if (failures_)
    {
       printf("sm3 shaders: %u of %u failed\n", failures_, checked_);

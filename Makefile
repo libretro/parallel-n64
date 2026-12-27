@@ -2898,12 +2898,12 @@ test_dx_shaders$(EXE_EXT): tools/test_dx_shaders.c $(GLIDEN64_SPIRV_SRC) $(DX_SH
 # And as Direct3D 9 shader model 3 (spv_sm3.c), each run against its SPIR-V
 SM3_SHADER_SRC := $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_parse.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/spv_sm3.c \
 	$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_container.c $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx_quads.c
-test_sm3_shaders$(EXE_EXT): tools/test_sm3_shaders.c tools/spv_run.h $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC)
+test_sm3_shaders$(EXE_EXT): tools/test_sm3_shaders.c tools/spv_run.h tools/ms_assemble.h $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(SM3_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(filter .exe,$(EXE_EXT)),-ld3d9) -lm
 
 # And as shader model 2, with less where a device takes no more (dx9_shaders.c)
 SM2_SHADER_SRC := $(SM3_SHADER_SRC) $(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext/dx9_shaders.c
-test_sm2_shaders$(EXE_EXT): tools/test_sm2_shaders.c tools/spv_run.h $(GLIDEN64_SPIRV_SRC) $(SM2_SHADER_SRC)
+test_sm2_shaders$(EXE_EXT): tools/test_sm2_shaders.c tools/spv_run.h tools/ms_assemble.h $(GLIDEN64_SPIRV_SRC) $(SM2_SHADER_SRC)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src/Graphics/VulkanContext -I$(VIDEODIR_GLIDEN64)/src/Graphics/D3DContext -I$(VIDEODIR_RICE) -I$(VIDEODIR_GLN64) -I$(LIBRETRO_COMM_DIR)/include $< $(GLIDEN64_SPIRV_SRC) $(SM2_SHADER_SRC) -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) $(if $(filter .exe,$(EXE_EXT)),-ld3d9) -lm
 
 # The Switch's code cache for the recompiler, on a libnx in software

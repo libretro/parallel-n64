@@ -3498,7 +3498,7 @@ static void give_registers(sm3_ctx *c)
          if (i->op == S_SINCOS && i->s[0].kind == K_VREG && c->vreg[i->s[0].reg].reg == r)
             continue;
          /* (nor a power to that of its exponent) */
-         if (c->two && i->op == S_POW && i->s[1].kind == K_VREG && c->vreg[i->s[1].reg].reg == r)
+         if (i->op == S_POW && i->s[1].kind == K_VREG && c->vreg[i->s[1].reg].reg == r)
             continue;
          /* (what is written over makes a texture read hang on it) */
          if (c->two && sm2_samples(i->op))

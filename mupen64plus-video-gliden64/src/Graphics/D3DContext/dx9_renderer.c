@@ -2072,6 +2072,15 @@ static int create_level(vkr_renderer *r)
    return r->level != NULL;
 }
 
+/* A shader every game needs, that did not come: without a word of it the
+ * picture stays as it was, and nothing says why */
+static int no_shader(const vkr_renderer *r, const char *kind, int k)
+{
+   if (log_cb)
+      log_cb(RETRO_LOG_ERROR, "Direct3D 9 refused the renderer's %s shader %d (shader model %d)\n", kind, k, r->two ? 2 : 3);
+   return 0;
+}
+
 static int create_shaders(vkr_renderer *r)
 {
    spv_module *m = &r->spv;
@@ -2086,32 +2095,32 @@ static int create_shaders(vkr_renderer *r)
       lit.vertex_lights = 1;
       w = vkr_write_vertex(m, &lit, VKR_VS_TRIANGLE, &count);
       if (!make_vs(r, &r->lit_vs, w, count, vs_linear(VKR_VS_TRIANGLE), 1u << 3))
-         return 0;
+         return no_shader(r, "lit vertex", 0);
    }
    for (k = 0; k < VKR_VS_COUNT; k++)
    {
       w = vkr_write_vertex(m, &r->cfg, k, &count);
       if (!make_vs(r, &r->vs[k], w, count, vs_linear(k), k == VKR_VS_TRIANGLE ? 1u << 3 : 0))
-         return 0;
+         return no_shader(r, "vertex", k);
    }
    for (k = 0; k < VKR_FS_COUNT; k++)
    {
       m->terse = r->two;
       w = vkr_write_special(m, &r->cfg, k, &count);
       if (!make_ps(r, &r->special_ps[k], w, count, 0))
-         return 0;
+         return no_shader(r, "special", k);
    }
    m->terse = 0;
    w = dxq_write(m, DXQ_VS, 1, &count);
    if (!make_vs(r, &r->quad_vs, w, count, 0, 0))
-      return 0;
+      return no_shader(r, "quad vertex", 0);
    for (k = DXQ_FS_COPY; k < DXQ_COUNT; k++)
    {
       if (k == DXQ_FS_DEPTH_RESOLVE || k == DXQ_FS_COLOR_RESOLVE)
          continue;
       w = dxq_write(m, k, 1, &count);
       if (!make_ps(r, &r->quad_ps[k], w, count, 0))
-         return 0;
+         return no_shader(r, "quad", k);
    }
 
    element(&e[0], 0, D3DDECLTYPE_FLOAT4, offsetof(vkr_tri_vertex, x));
@@ -4215,6 +4224,8 @@ vkr_renderer *vkr_create_d3d9(const struct retro_hw_render_interface_d3d9 *d3d, 
    return r;
 
 fail:
+   if (log_cb)
+      log_cb(RETRO_LOG_ERROR, "The renderer did not start on this Direct3D 9 device: there will be no picture\n");
    vkr_destroy(r);
    return NULL;
 }
