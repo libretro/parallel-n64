@@ -4620,6 +4620,7 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
       const int which = how->one ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
             | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->whole ? 2 : 0);
       const float translucent = how->whole ? DXQ_GROUND : how->tell_blended
+            || (how->one && (d->flags & RDP_UPSCALER_BLENDED_SOLID))
             || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent) ? 1.f : 0.f;
       if ((d->flags & how->with) != how->with || ((d->flags & how->without) && !(d->flags & how->still_with)))
          continue;

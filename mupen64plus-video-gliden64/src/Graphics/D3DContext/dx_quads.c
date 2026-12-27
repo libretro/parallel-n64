@@ -436,6 +436,10 @@ const uint32_t *dxq_write_motion(spv_module *m, int kind, unsigned *count)
             /* 1 for the pixel's writer where there is a frame before */
             whole = spv_mul(m, spv_step(m, spv_abs(m, spv_sub(m, own, have)), spv_f(m, 0.5f)),
                   spv_step(m, spv_f(m, 0.5f), spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1)));
+            /* (one that writes its depth was asked for that among the solid
+             * ones, by its depth: here it may be a part of it that is behind
+             * the one seen, by the same name) */
+            whole = spv_mul(m, whole, spv_step(m, spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_TRANSLUCENT, T_F1), spv_f(m, 0.5f)));
             /* most are hidden, or whole (a frame shown again has its mask) */
             if (spv_if(m, &other, spv_cond(spv_lt(m, spv_add(m, spv_add(m, spv_max(m, mask, fade), whole), spv_step(m, spv_f(m, 1.5f),
                               spv_load_member(m, push, SPV_PUSH_CONSTANT, MP_BEFORE, T_F1))), spv_f(m, 0.5f / 255.f)))))

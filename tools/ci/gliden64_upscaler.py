@@ -97,7 +97,7 @@ SCENE = (8, 16, 304, 220)
 SCORE = (140, 100, 180, 130)
 
 
-def display_list(cut_out=False, veil=None, slides=False, bars=False):
+def display_list(cut_out=False, veil=None, slides=False, bars=False, blender=False):
     c = []
     cmd = lambda w0, w1=0: c.extend([w0 & 0xffffffff, w1 & 0xffffffff])
     cmd(0xFF000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB)                    # SETCIMG RGBA16
@@ -116,6 +116,12 @@ def display_list(cut_out=False, veil=None, slides=False, bars=False):
         cmd(0xFE000000, hle.FB + 0x40000)                                    # SETZIMG
         cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A0020)                   # writes depth
         cmd(0xB7000000, 0x00000001)                                          # with a z-buffer
+    if blender:
+        # what is solid through the blender, over what is there by its alpha of
+        # 255, and writes its depth, as a game has its ground
+        cmd(0xFE000000, hle.FB + 0x40000)                                    # SETZIMG
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A0020)                   # writes depth
+        cmd(0xB7000000, 0x00000001)                                          # with a z-buffer
     cmd(0x03800010, hle.VP)                                                  # viewport
     cmd(0x01030040, hle.MTX)                                                 # projection, load
     cmd(0x01020040, hle.MTX + 64)                                            # modelview, load
@@ -123,6 +129,15 @@ def display_list(cut_out=False, veil=None, slides=False, bars=False):
     cmd(0x04300040, hle.VTX)                                                 # four vertices
     cmd(0xBF000000, (0 << 16) | (10 << 8) | 20)
     cmd(0xBF000000, (0 << 16) | (20 << 8) | 30)
+    if blender:
+        # (over what is solid without: alone it would be the frame's backdrop)
+        cmd(0xE7000000)
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x00504A60)
+        cmd(0xB7000000, 0x00000204)                                          # shaded: a draw of all that follow
+        cmd(0x04700080, hle.VTX)                                             # eight vertices
+        for at in (0, 40):                                                   # and the second four over the first
+            cmd(0xBF000000, (at << 16) | (at + 10 << 8) | at + 20)
+            cmd(0xBF000000, (at << 16) | (at + 20 << 8) | at + 30)
     if cut_out:
         cmd(0xE7000000)
         cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A4001)                   # alpha compare, by threshold
@@ -152,8 +167,8 @@ def vertex(x, y, z):
     return struct.pack(">hhhHhhBBBB", x, y, z, 0, 0, 0, 255, 255, 255, 255)
 
 
-def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False, every=None):
-    areas = {hle.DL: display_list(cut_out, veil, slides, bars)}
+def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False, every=None, blender=False):
+    areas = {hle.DL: display_list(cut_out, veil, slides, bars, blender)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
         near, far = 10.0, 1000.0
@@ -169,7 +184,8 @@ def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bar
         # unit a pixel is not, in a 16.16 matrix): a fifth of a unit to the
         # right and three fifths up put the left edge at 40.25 pixels and
         # the top at 69.75, half way through a pixel at twice the size
-        areas[hle.VTX] = b"".join(vertex(x, y, 0) for (x, y) in ((-96, -50), (-16, -50), (-16, 53), (-96, 53)))
+        corners = ((-96, -50), (-16, -50), (-16, 53), (-96, 53))
+        areas[hle.VTX] = b"".join(vertex(x, y, z) for z in ((1, -1) if blender else (0,)) for (x, y) in corners)
         areas[hle.MTX] = (hle.matrix([[1 / 128.0, 0, 0, 0], [0, 1 / 128.0, 0, 0], [0, 0, 0.5, 0], [0, 0, 0, 1]]) +
                           hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0.2, 0.6, 0, 1]]))
         # (a unit a frame down, from 40 above to where it still covers the middle)
@@ -248,6 +264,28 @@ def veiled(dump, alpha, slides):
             return "frame %d: the mask is %d under the veil, not %d" % (n, mask[inside], seen)
         if mask[240 * w + 40]:
             return "frame %d: the mask is %d where there is no veil" % (n, mask[240 * w + 40])
+    return None
+
+
+def trusted(dump):
+    """what stands still, solid though the blender draws it, has the history
+    it has, and so has what is by it: what is hidden behind it in the same
+    draw did not come out"""
+    for n in range(FIRST, LAST + 1):
+        w, h, px = frame(dump, n)
+        at = (240 * w + 180) * 4
+        if tuple(px[at:at + 3]) != tuple(QUAD):
+            return "frame %d: the rectangle is not where it is drawn" % n
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        with open("%s/%04d.depth.raw" % (dump, n), "rb") as f:
+            f.seek(4 * (240 * w + 180))
+            depth = struct.unpack("<f", f.read(4))[0]
+        if not 0.2 < depth < 0.3:
+            return "frame %d: a depth of %f, not of the one in front" % (n, depth)
+        told = sum(1 for m in mask if m)
+        if told:
+            return "frame %d: a mask on %d pixels" % (n, told)
     return None
 
 
@@ -529,6 +567,12 @@ def main():
                     dump, log = run(host, core, veil, tmp, "640,480", fb)
                     failures += report("%s: under a %s veil of %d" % (mode, "sliding" if slides else "still", alpha),
                                        veiled(dump, alpha, slides))
+
+            ground = os.path.join(tmp, "ground.z64")
+            cartridge(ground, False, blender=True)
+            ENV["LRHOST_SYNC_SLOTS"] = "3,0,1"
+            failures += report("%s: solid through the blender" % mode, trusted(run(host, core, ground, tmp, "640,480", fb)[0]))
+            del ENV["LRHOST_SYNC_SLOTS"]
 
             veil = os.path.join(tmp, "uncovered.z64")
             cartridge(veil, False, veil=0x40, slides=True)

@@ -3891,7 +3891,8 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const d1
       const rdp_upscaler_draw_t *d = &u->draws[i];
       const int which = how->kind == D12_MOTION_SEEN ? 0 : ((d->flags & RDP_UPSCALER_DEPTH_TEST) ? 1 : 0)
             | ((d->flags & RDP_UPSCALER_DEPTH_WRITE) && !how->whole ? 2 : 0);
-      const int translucent = how->whole ? 2 : how->tell_blended || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent);
+      const int translucent = how->whole ? 2 : how->tell_blended
+            || (how->kind == D12_MOTION_SEEN && (d->flags & RDP_UPSCALER_BLENDED_SOLID)) || ((d->flags & RDP_UPSCALER_TRANSLUCENT) && how->tell_translucent);
       if ((d->flags & how->with) != how->with || ((d->flags & how->without) && !(d->flags & how->still_with)))
          continue;
       if (which != bound)
