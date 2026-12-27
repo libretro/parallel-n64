@@ -1033,14 +1033,6 @@ void DLParser_RDPSetOtherMode(Gfx *gfx)
         uint32_t dwAlphaTestMode;
         bool bZUpdate;
         bool bZCompare;
-        if( (gDP.otherMode.l & ZMODE_DECAL) != ((gfx->words.w1) & ZMODE_DECAL) )
-        {
-            if( ((gfx->words.w1) & ZMODE_DECAL) == ZMODE_DECAL )
-                RiceRender_SetZBias( 2 );
-            else
-                RiceRender_SetZBias( 0 );
-        }
-
         gDP.otherMode.l = (gfx->words.w1);
 
         bZCompare = (gDP.otherMode.l & Z_COMPARE) ? true : false;

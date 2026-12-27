@@ -112,6 +112,9 @@ void RiceRender_InitOtherModes(void)
         RiceGL_SetZCompare(false);
     }
 
+    /* a decal is in front of the surface it is on */
+    RiceRender_SetZBias(gRDP.otherMode.zmode == 3 ? 2 : 0);
+
     if( gRDP.otherMode.cycle_type  >= G_CYC_COPY )
     {
         /* Disable zbuffer for COPY and FILL mode */

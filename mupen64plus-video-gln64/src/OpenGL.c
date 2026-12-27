@@ -77,7 +77,8 @@ static void _initStates(void)
    GLN_Enable(SCISSOR_TEST);
 
    GLN_DepthRange(0.0f, 1.0f);
-   GLN_PolygonOffset(-0.2f, -0.2f);
+   /* a decal's: at what its surface's slope is over a few pixels */
+   GLN_PolygonOffset(-3.0f, -3.0f);
    GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
 
    GLN_ClearColor( 0.0f, 0.0f, 0.0f, 0.0f);

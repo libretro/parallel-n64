@@ -1831,9 +1831,17 @@ void gli_gSPEndDisplayList(void)
 
 }
 
+static void set_geometry_mode(u32 mode)
+{
+	/* whether triangles have a depth is as much the depth test's as the render mode is */
+	if ((gSP.geometryMode ^ mode) & G_ZBUFFER)
+		gDP.changed |= CHANGED_RENDERMODE;
+	gSP.geometryMode = mode;
+}
+
 void gli_gSPGeometryMode( u32 clear, u32 set )
 {
-	gSP.geometryMode = (gSP.geometryMode & ~clear) | set;
+	set_geometry_mode((gSP.geometryMode & ~clear) | set);
 
 	gSP.changed |= CHANGED_GEOMETRYMODE;
 
@@ -1841,7 +1849,7 @@ void gli_gSPGeometryMode( u32 clear, u32 set )
 
 void gli_gSPSetGeometryMode( u32 mode )
 {
-	gSP.geometryMode |= mode;
+	set_geometry_mode(gSP.geometryMode | mode);
 
 	gSP.changed |= CHANGED_GEOMETRYMODE;
 
@@ -1849,7 +1857,7 @@ void gli_gSPSetGeometryMode( u32 mode )
 
 void gli_gSPClearGeometryMode( u32 mode )
 {
-	gSP.geometryMode &= ~mode;
+	set_geometry_mode(gSP.geometryMode & ~mode);
 
 	gSP.changed |= CHANGED_GEOMETRYMODE;
 

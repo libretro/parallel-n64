@@ -5,9 +5,15 @@ A triangle or a rectangle whose depth's source is the primitive (G_ZS_PRIM) is
 at that depth all over; a rectangle whose source is not is at the nearest. In
 each cell a blue quad at its vertices' depth and a red one so are drawn, both
 compared and written, in either order: which is in front says where the red is.
-Then two quads at the same place: the second is in front if a decal, and not if
-translucent. (Opaque, the renderers have it in front where the RDP does not: a
-GPU's depths are not the same to the bit. Rice does as much if translucent.)
+Then two quads at the same place, or the second a little nearer or farther, flat
+and sloped: translucent, only what is nearer is in front, and a decal is up to
+where its surface's slope is. (Opaque, the renderers have the same place in front
+where the RDP does not: a GPU's depths are not the same to the bit. Nor do they
+leave out a decal in front of its surface, so neither is compared.)
+
+Last a quad behind another, but drawn without G_ZBUFFER: it is sent without a
+depth, and in front. angrylion's display lists go by the render mode there, so
+that is not taken from it.
 
 The modes are set in parts, as games do, once each has been set whole. By F3DEX
 and by Fast3D; angrylion's by F3DEX is the reference.
@@ -23,7 +29,7 @@ F3DEX = (b"RSP Gfx ucode F3DEX         1.23  Yoshitaka Yasumoto Nintendo.", 0x05
 FAST3D = (b"RSP SW Version: 2.0D, 04-01-96", 0x006BD77F)
 DEPTH = 0x300000
 VERTICES = hle.UDATA + 0x800     # and the list after them: DL has not the room
-LIST = VERTICES + 0x2800
+LIST = VERTICES + 0x5800
 SIZE = 16
 COMPARE_UPDATE, FROM_PRIMITIVE = 0x30, 4
 BLUE, RED = 0x0000FFFF, 0xFF0000FF
@@ -31,7 +37,9 @@ BLUE, RED = 0x0000FFFF, 0xFF0000FF
 KINDS = ("a triangle at the primitive's depth", "a rectangle at the primitive's depth", "a rectangle")
 CELLS = [(kind, first, vertex, prim) for kind in range(3) for first in (0, 1) for vertex in (-800, -300, 300, 800)
          for prim in (0x0400, 0x1800, 0x3000, 0x5000, 0x6000, 0x7C00)]
-CELLS += [("mode", mode, vertex, 0) for mode in (2, 3) for vertex in (-300, 300)]
+CELLS += [("mode", 2, slope, off) for slope in (0, 300) for off in (-40, -4, 0, 4, 40)]
+CELLS += [("mode", 3, slope, off) for slope, off in ((0, 0), (0, 40), (300, 0), (300, 4), (300, 40))]
+CELLS += [("no depth", 0, vertex, 0) for vertex in (-300, 300)]
 
 
 def at(n):
@@ -41,7 +49,9 @@ def at(n):
 def name(cell):
     kind, first, vertex, prim = cell
     if kind == "mode":
-        return "the same place in depth mode %d (z %d)" % (first, vertex)
+        return "%s at %d from a quad of slope %d" % ("translucent" if first == 2 else "a decal", prim, vertex)
+    if kind == "no depth":
+        return "a triangle without a depth over a quad at %d" % vertex
     return "%s %04x, %s a quad at %d" % (KINDS[kind], prim, "before" if first else "after", vertex)
 
 
@@ -85,21 +95,29 @@ def scene(f3dex):
     cmd(0x01020040, hle.MTX + 64)
     for n, (kind, first, vertex, prim) in enumerate(CELLS):
         x, y = at(n)
-        for px, py in ((x, y + SIZE), (x + SIZE, y + SIZE), (x + SIZE, y), (x, y)):
-            vertices.append(struct.pack(">hhhHhhBBBB", px - 160, 120 - py, vertex, 0, 0, 0, 255, 255, 255, 255))
-        for red in ((1, 0) if first and kind != "mode" else (0, 1)):
+        ends = (-vertex, vertex) if kind == "mode" else (vertex, vertex)
+        for by in (0, prim if kind == "mode" else 500 - vertex if kind == "no depth" else 0):
+            for px, py, z in ((x, y + SIZE, 0), (x + SIZE, y + SIZE, 1), (x + SIZE, y, 1), (x, y, 0)):
+                vertices.append(struct.pack(">hhhHhhBBBB", px - 160, 120 - py, ends[z] + by, 0, 0, 0, 255, 255, 255, 255))
+        for red in ((1, 0) if first and kind in range(3) else (0, 1)):
             if not red:
                 modes(COMPARE_UPDATE)
                 cmd(0xFA000000, BLUE)
-                triangles(n)
+                triangles(2 * n)
+                continue
+            if kind == "no depth":
+                cmd(0xB6000000, 1)
+                cmd(0xFA000000, RED)
+                triangles(2 * n + 1)
+                cmd(0xB7000000, 1)
                 continue
             modes(COMPARE_UPDATE | (first << 10 if kind == "mode" else FROM_PRIMITIVE if kind < 2 else 0))
-            cmd(0xEE000000, prim << 16)
+            cmd(0xEE000000, prim << 16 if kind != "mode" else 0)
             cmd(0xFA000000, RED)
             if kind in (1, 2):
                 cmd(0xF6000000 | (x + SIZE) * 4 << 12 | (y + SIZE) * 4, x * 4 << 12 | y * 4)
             else:
-                triangles(n)
+                triangles(2 * n + 1)
     cmd(0xE7000000)
     cmd(0xE9000000)
     cmd(0xB8000000)
@@ -156,11 +174,11 @@ def main():
                 except RuntimeError as e:
                     got = str(e).ljust(len(CELLS))
                 if want is None:
-                    want = got
+                    want = "".join("R" if c[0] == "no depth" else g for c, g in zip(CELLS, got))
                     wrong = [] if set(got) == {"R", "B"} else ["angrylion draws " + got]
                 else:
                     wrong = ["%s is %s" % (name(c), {"R": "in front", "B": "behind"}.get(g, "missing"))
-                             for c, g, w in zip(CELLS, got, want) if g != w and not (gfx == "rice" and c[:2] == ("mode", 2))]
+                             for c, g, w in zip(CELLS, got, want) if g != w]
                 print("%s %-9s %-7s %s%s" % (api, gfx, "F3DEX" if f3dex else "Fast3D", options[0].split("-")[-1] + " " if options else "",
                                              "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:3])) if wrong else "ok"))
                 failed += bool(wrong)

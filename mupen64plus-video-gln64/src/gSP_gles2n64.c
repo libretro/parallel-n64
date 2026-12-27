@@ -1323,21 +1323,29 @@ void gln64gSPTexture( float sc, float tc, int32_t level, int32_t tile, int32_t o
    gSP.changed |= CHANGED_TEXTURE;
 }
 
+static void gln64_set_geometry_mode(uint32_t mode)
+{
+   /* whether triangles have a depth is as much the depth test's as the render mode is */
+   if ((gSP.geometryMode ^ mode) & G_ZBUFFER)
+      gDP.changed |= CHANGED_RENDERMODE;
+   gSP.geometryMode = mode;
+}
+
 void gln64gSPGeometryMode( uint32_t clear, uint32_t set )
 {
-   gSP.geometryMode = (gSP.geometryMode & ~clear) | set;
+   gln64_set_geometry_mode((gSP.geometryMode & ~clear) | set);
    gSP.changed |= CHANGED_GEOMETRYMODE;
 }
 
 void gln64gSPSetGeometryMode( uint32_t mode )
 {
-   gSP.geometryMode |= mode;
+   gln64_set_geometry_mode(gSP.geometryMode | mode);
    gSP.changed |= CHANGED_GEOMETRYMODE;
 }
 
 void gln64gSPClearGeometryMode( uint32_t mode )
 {
-   gSP.geometryMode &= ~mode;
+   gln64_set_geometry_mode(gSP.geometryMode & ~mode);
    gSP.changed |= CHANGED_GEOMETRYMODE;
 }
 

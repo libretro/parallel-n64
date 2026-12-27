@@ -27,12 +27,14 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 extern "C" {
 #endif
 
-/* depth tested (LEQUAL) and written, or neither (the ROM can force it on) */
+/* depth tested (LEQUAL, LESS if translucent) and written, or neither (the ROM can force it on) */
 void RiceGL_ZBufferEnable(bool zbuffer);
 /* depth tested, or ALWAYS passes */
 void RiceGL_SetZCompare(bool compare);
 /* depth written */
 void RiceGL_SetZUpdate(bool update);
+/* neither, until the next draw sets them */
+void RiceGL_WithoutZ(void);
 /* polygon offset on for a positive bias; nothing when the bias is the
  * last one set */
 void RiceGL_ApplyZBias(int bias);

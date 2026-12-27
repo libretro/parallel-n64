@@ -32,6 +32,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RSP_Parser.h"
 #include "Video.h"
 
+/* What is translucent is not in front of what is as near */
+static GLenum depth_func(void)
+{
+    return gRDP.otherMode.zmode == 2 ? GL_LESS : GL_LEQUAL;
+}
+
 void RiceGL_ZBufferEnable(bool zbuffer)
 {
     gRSP.bZBufferEnabled = zbuffer;
@@ -40,7 +46,7 @@ void RiceGL_ZBufferEnable(bool zbuffer)
     if (zbuffer)
     {
         RGL_DepthMask(GL_TRUE);
-        RGL_DepthFunc(GL_LEQUAL);
+        RGL_DepthFunc(depth_func());
     }
     else
     {
@@ -55,7 +61,7 @@ void RiceGL_SetZCompare(bool compare)
         compare = true;
 
     gRSP.bZBufferEnabled = compare;
-    RGL_DepthFunc(compare ? GL_LEQUAL : GL_ALWAYS);
+    RGL_DepthFunc(compare ? depth_func() : GL_ALWAYS);
 }
 
 void RiceGL_SetZUpdate(bool update)
@@ -63,6 +69,12 @@ void RiceGL_SetZUpdate(bool update)
     if (g_curRomInfo.bForceDepthBuffer)
         update = true;
     RGL_DepthMask(update ? GL_TRUE : GL_FALSE);
+}
+
+void RiceGL_WithoutZ(void)
+{
+    RGL_DepthFunc(GL_ALWAYS);
+    RGL_DepthMask(GL_FALSE);
 }
 
 void RiceGL_ApplyZBias(int bias)
