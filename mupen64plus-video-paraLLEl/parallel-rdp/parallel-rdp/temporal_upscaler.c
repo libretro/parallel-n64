@@ -240,6 +240,31 @@ typedef struct upscaler_record
    bool shown;
 } upscaler_record_t;
 
+/* What a record was when a state was saved, to be again when it is loaded:
+ * its triangles since are after those it had */
+typedef struct upscaler_record_mark
+{
+   uint64_t serial;
+   unsigned num_prims;
+   unsigned num_away;
+   unsigned num_named;
+   float view[4];
+   bool used;
+   bool shown;
+} upscaler_record_mark_t;
+
+/* A state saved: which, the records, and what is counted */
+typedef struct upscaler_mark
+{
+   const void *state;
+   upscaler_record_mark_t records[UPSCALER_RECORDS];
+   uint64_t serial;
+   uint32_t drawn_aside;
+   unsigned jitter_index;
+} upscaler_mark_t;
+/* (as many as a frontend goes back frames by) */
+#define UPSCALER_MARKS 16
+
 typedef struct upscaler_origin
 {
    uint32_t addr;
@@ -301,6 +326,14 @@ struct rdp_upscaler
 
    uint64_t serial;
    uint64_t shown_serial;
+   /* The states saved last, the first of them at @first_mark. @went_back: one
+    * was loaded, and a frame drawn again since has the serial it had, but may
+    * be another; @shown_sum is then what tells */
+   upscaler_mark_t marks[UPSCALER_MARKS];
+   unsigned first_mark;
+   unsigned num_marks;
+   bool went_back;
+   uint64_t shown_sum;
    uint32_t color_addr;
    uint32_t color_stride;
    int color_size_log2;
@@ -317,6 +350,8 @@ struct rdp_upscaler
    unsigned jitter_index;
    bool active;
    bool reset_pending;
+   /* rdp_upscaler_ignore */
+   bool ignoring;
 };
 
 static bool upscaler_grow(void **ptr, unsigned *cap, unsigned need, size_t size)
@@ -639,6 +674,9 @@ static void upscaler_forget(rdp_upscaler_t *u)
    upscaler_table_clear(&u->prev_exact);
    upscaler_table_clear(&u->prev_texels);
    u->shown_serial  = 0;
+   u->shown_sum     = 0;
+   u->num_marks     = 0;
+   u->went_back     = false;
    u->jitter_index  = 0;
    u->drawing       = NULL;
    u->reset_pending = true;
@@ -697,6 +735,25 @@ static void upscaler_draw_aside(rdp_upscaler_t *u)
       u->drawn_aside++;
 }
 
+/* @rec, the frame shown before, is drawn into again: its triangles stay
+ * that, and it takes the spare room */
+static void upscaler_leave_before(rdp_upscaler_t *u, upscaler_record_t *rec)
+{
+   upscaler_prim_t *prims = rec->prims;
+   unsigned cap           = rec->cap_prims;
+   upscaler_away_t *away  = rec->away;
+   unsigned cap_away      = rec->cap_away;
+   rec->prims        = u->spare;
+   rec->cap_prims    = u->cap_spare;
+   u->spare          = prims;
+   u->cap_spare      = cap;
+   rec->away         = u->spare_away;
+   rec->cap_away     = u->cap_spare_away;
+   u->spare_away     = away;
+   u->cap_spare_away = cap_away;
+   u->prev_record    = NULL;
+}
+
 /* The record of the frame being drawn into the color image, when the
  * VI shows that framebuffer; a frame starts with its first triangle
  * after the framebuffer was last shown */
@@ -707,7 +764,7 @@ static upscaler_record_t *upscaler_record_for_draw(rdp_upscaler_t *u)
    upscaler_record_t *rec = NULL;
    unsigned size_log2;
 
-   if (!u || !u->active)
+   if (!u || !u->active || u->ignoring)
       return NULL;
    if (u->color_size_log2 < 1)
    {
@@ -755,22 +812,7 @@ static upscaler_record_t *upscaler_record_for_draw(rdp_upscaler_t *u)
    {
       unsigned j      = u->jitter_index++ % u->jitter_phase;
       if (u->prev_record == rec)
-      {
-         /* (its triangles stay the frame before) */
-         upscaler_prim_t *prims = rec->prims;
-         unsigned cap           = rec->cap_prims;
-         upscaler_away_t *away  = rec->away;
-         unsigned cap_away      = rec->cap_away;
-         rec->prims     = u->spare;
-         rec->cap_prims = u->cap_spare;
-         u->spare       = prims;
-         u->cap_spare   = cap;
-         rec->away         = u->spare_away;
-         rec->cap_away     = u->cap_spare_away;
-         u->spare_away     = away;
-         u->cap_spare_away = cap_away;
-         u->prev_record = NULL;
-      }
+         upscaler_leave_before(u, rec);
       rec->num_prims  = 0;
       rec->num_away   = 0;
       upscaler_table_clear(&rec->ordinals);
@@ -3529,11 +3571,180 @@ static upscaler_record_t *upscaler_record_shown(rdp_upscaler_t *u, const rdp_ups
    return rec;
 }
 
+/* What was drawn, as a number: which, where, and in what colours */
+static uint64_t upscaler_sum(const upscaler_prim_t *prims, unsigned count)
+{
+   uint64_t h = rdp_upscaler_hash_init();
+   unsigned i, k;
+   for (i = 0; i < count; i++)
+   {
+      const upscaler_prim_t *p = &prims[i];
+      uint32_t at[9];
+      memcpy(&at[0], p->cx, sizeof(p->cx));
+      memcpy(&at[3], p->cy, sizeof(p->cy));
+      memcpy(&at[6], p->z, 3 * sizeof(float));
+      h = rdp_upscaler_hash(h, (uint32_t)p->signature);
+      h = rdp_upscaler_hash(h, (uint32_t)(p->signature >> 32));
+      for (k = 0; k < 9; k++)
+         h = rdp_upscaler_hash(h, at[k]);
+      h = rdp_upscaler_hash(h, p->texels);
+      h = rdp_upscaler_hash(h, p->colors[0]);
+      h = rdp_upscaler_hash(h, p->colors[1]);
+      if (!p->shade_taken || !(p->flags & UPSCALER_VERTICES))
+         continue;
+      for (k = 0; k < 3; k++)
+         h = rdp_upscaler_hash(h, p->shade[k]);
+   }
+   return h;
+}
+
+void rdp_upscaler_pass_over(rdp_upscaler_t *u, const rdp_upscaler_framebuffer_t *fb)
+{
+   upscaler_record_t *rec;
+   if (!u || !u->active)
+      return;
+   upscaler_remember_origin(u, fb);
+   rec = upscaler_record_shown(u, fb);
+   /* (what is drawn next is another frame) */
+   if (rec)
+      rec->shown = true;
+   u->drawing = NULL;
+}
+
+void rdp_upscaler_ignore(rdp_upscaler_t *u, bool ignore)
+{
+   if (u)
+      u->ignoring = ignore;
+}
+
+void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state)
+{
+   unsigned i;
+   upscaler_mark_t *to;
+   if (!u || !u->active)
+      return;
+   if (u->num_marks == UPSCALER_MARKS)
+   {
+      u->first_mark = (u->first_mark + 1) % UPSCALER_MARKS;
+      u->num_marks--;
+   }
+   to = &u->marks[(u->first_mark + u->num_marks++) % UPSCALER_MARKS];
+   for (i = 0; i < UPSCALER_RECORDS; i++)
+   {
+      const upscaler_record_t *rec = &u->records[i];
+      upscaler_record_mark_t *mark = &to->records[i];
+      mark->serial    = rec->serial;
+      mark->num_prims = rec->num_prims;
+      mark->num_away  = rec->num_away;
+      mark->num_named = rec->num_named;
+      memcpy(mark->view, rec->view, sizeof(mark->view));
+      mark->used      = rec->used;
+      mark->shown     = rec->shown;
+   }
+   to->state        = state;
+   to->serial       = u->serial;
+   to->drawn_aside  = u->drawn_aside;
+   to->jitter_index = u->jitter_index;
+}
+
+/* As many triangles of each signature as @rec has */
+static bool upscaler_count_again(upscaler_record_t *rec)
+{
+   unsigned i;
+   uint32_t *count;
+   upscaler_table_clear(&rec->ordinals);
+   for (i = 0; i < rec->num_prims; i++)
+   {
+      if (!(count = upscaler_table_get(&rec->ordinals, rec->prims[i].signature)))
+         return false;
+      if (*count <= rec->prims[i].ordinal)
+         *count = rec->prims[i].ordinal + 1;
+   }
+   for (i = 0; i < rec->num_away; i++)
+   {
+      if (!(count = upscaler_table_get(&rec->ordinals, rec->away[i].signature)))
+         return false;
+      if (*count <= rec->away[i].ordinal)
+         *count = rec->away[i].ordinal + 1;
+   }
+   return true;
+}
+
+/* @rec as it was at @mark, to be drawn on in */
+static bool upscaler_go_back(rdp_upscaler_t *u, upscaler_record_t *rec, const upscaler_record_mark_t *mark)
+{
+   rec->shown = mark->shown;
+   /* (whole: the next to be drawn there is another) */
+   if (mark->shown)
+      return true;
+   if (u->prev_record == rec)
+   {
+      const upscaler_prim_t *prims = rec->prims;
+      const upscaler_away_t *away  = rec->away;
+      upscaler_leave_before(u, rec);
+      rec->num_prims = rec->num_away = 0;
+      if (     !upscaler_grow((void**)&rec->prims, &rec->cap_prims, mark->num_prims, sizeof(*rec->prims))
+            || !upscaler_grow((void**)&rec->away, &rec->cap_away, mark->num_away, sizeof(*rec->away)))
+         return false;
+      if (mark->num_prims)
+         memcpy(rec->prims, prims, mark->num_prims * sizeof(*prims));
+      if (mark->num_away)
+         memcpy(rec->away, away, mark->num_away * sizeof(*away));
+   }
+   rec->num_prims = mark->num_prims;
+   rec->num_away  = mark->num_away;
+   rec->num_named = mark->num_named;
+   memcpy(rec->view, mark->view, sizeof(rec->view));
+   return upscaler_count_again(rec);
+}
+
+void rdp_upscaler_state_loaded(rdp_upscaler_t *u, const void *state)
+{
+   unsigned i;
+   const upscaler_mark_t *from = NULL;
+   if (!u || !u->active)
+      return;
+   /* (those saved after it are of frames there will not have been) */
+   while (u->num_marks && !from)
+   {
+      const upscaler_mark_t *last = &u->marks[(u->first_mark + u->num_marks - 1) % UPSCALER_MARKS];
+      if (last->state == state)
+         from = last;
+      else
+         u->num_marks--;
+   }
+   for (i = 0; i < UPSCALER_RECORDS; i++)
+   {
+      upscaler_record_t *rec             = &u->records[i];
+      const upscaler_record_mark_t *mark = from ? &from->records[i] : NULL;
+      /* (one begun since is not of the frames there are now; what it was
+       * then is gone, and is drawn over again before it is shown) */
+      if (     !rec->used || !mark || !mark->used
+            || mark->serial != rec->serial || !upscaler_go_back(u, rec, mark))
+         rec->used = false;
+   }
+   /* The frames drawn again are the ones there were, under the jitter they
+    * had: what is shown goes through all of it in its turn, not every other
+    * or third of it */
+   if (from)
+   {
+      u->serial       = from->serial;
+      u->drawn_aside  = from->drawn_aside;
+      u->jitter_index = from->jitter_index;
+   }
+   if (!u->went_back && u->prev)
+      u->shown_sum = upscaler_sum(u->prev, u->prev_count);
+   u->went_back = true;
+   u->drawing   = NULL;
+}
+
 uint64_t rdp_upscaler_drawn(rdp_upscaler_t *u, const rdp_upscaler_framebuffer_t *fb)
 {
    const upscaler_record_t *rec = upscaler_record_shown(u, fb);
    u->shown_start = fb->origin;
    u->shown_end   = fb->origin + ((fb->stride * fb->height) << fb->size_log2);
+   if (rec && u->went_back)
+      return rdp_upscaler_hash(rdp_upscaler_hash(upscaler_sum(rec->prims, rec->num_prims), (uint32_t)rec->serial), u->drawn_aside);
    return ((rec ? rec->serial : 0) << 32) | u->drawn_aside;
 }
 
@@ -3564,7 +3775,8 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
    if (rec)
    {
       /* shown again, unchanged: it stands still */
-      bool still    = rec->serial == u->shown_serial;
+      const uint64_t sum = u->went_back ? upscaler_sum(rec->prims, rec->num_prims) : 0;
+      bool still    = rec->serial == u->shown_serial && sum == u->shown_sum;
       float scene[4];
       out->jitter_x = rec->jitter_x;
       out->jitter_y = rec->jitter_y;
@@ -3582,6 +3794,7 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
          memcpy(u->view_before, scene, sizeof(scene));
          upscaler_keep(u, rec);
          u->shown_serial = rec->serial;
+         u->shown_sum    = sum;
       }
       rec->shown = true;
    }

@@ -10,6 +10,7 @@
 #include "Config.h"
 #include "gli_framebuffer.h"
 #include "DisplayWindow.h"
+#include "Graphics/VulkanContext/vk_ContextImpl.h"
 
 VIInfo VI = { 0, 0, 0, 0, 0.0f, 0.0f, (u32)-1, false, false };
 
@@ -181,7 +182,9 @@ void gli_VI_UpdateScreen(void)
 					gli_VI_UpdateSize();
 					bVIUpdated = true;
 				}
+				gliden64_upscaler_from_memory(true);
 				gli_fb_copy_from_rdram(*REG.VI_ORIGIN, bCFB);
+				gliden64_upscaler_from_memory(false);
 			}
 			gli_fb_render();
 			gli_fb_clear_changed();

@@ -1605,15 +1605,23 @@ bool gliden64_vulkan_present(void)
 	return true;
 }
 
-bool gliden64_vulkan_shown_again(unsigned _texture, const int *_dst, unsigned _look, bool _drawn)
+bool gliden64_vulkan_shown_again(unsigned _texture, const int *_dst, unsigned _look, bool _drawn, bool _same)
 {
-	s_again = g_r != NULL && _texture != 0 && !_drawn && gliden64_upscaler_active() && s_handed.whole && s_handed.texture == _texture
+	s_again = g_r != NULL && _texture != 0 && gliden64_upscaler_active()
+		&& (_same || (!_drawn && s_handed.whole && s_handed.texture == _texture))
 		&& s_handed.look == _look && memcmp(s_handed.dst, _dst, sizeof(s_handed.dst)) == 0;
 	s_next.texture = _texture;
 	s_next.look = _look;
 	memcpy(s_next.dst, _dst, sizeof(s_next.dst));
 	s_next.whole = _texture != 0;
+	if (s_again)
+		s_handed = s_next;
 	return s_again;
+}
+
+void gliden64_vulkan_shown_none(void)
+{
+	s_again = g_r != NULL;
 }
 
 void gliden64_vulkan_presented_size(unsigned *_width, unsigned *_height)

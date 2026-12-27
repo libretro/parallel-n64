@@ -60,7 +60,17 @@ enum rdp_processor_op
 	RDP_PROCESSOR_SET_QUIRKS = 4,
 	RDP_PROCESSOR_SCANOUT_PREPARE = 5,
 	RDP_PROCESSOR_NEXT_FRAME_CONTEXT = 6,
+	/* (one of rdp_processor_call: 8 is the RDP's first triangle) */
 	RDP_PROCESSOR_CALL = 7
+};
+
+/* What a RDP_PROCESSOR_CALL is of, in the low bits of its first word */
+enum rdp_processor_call
+{
+	RDP_PROCESSOR_CALL_FUNCTION = 0,
+	/* rdp_processor_upscaler_state_saved, _loaded */
+	RDP_PROCESSOR_CALL_STATE_SAVED = 1,
+	RDP_PROCESSOR_CALL_STATE_LOADED = 2
 };
 
 #define RDP_PROCESSOR_SYNC_FULL 0x29u
@@ -188,6 +198,10 @@ granite_image_t *rdp_processor_scanout(rdp_processor_t *p, const rdp_vi_scanout_
 /* Whether that made no image because it is the last one, pixel for pixel, and
  * the options said it was shown */
 bool rdp_processor_scanout_again(const rdp_processor_t *p);
+/* In turn with the commands: a state was saved, or one loaded to go on from
+ * where the game was (rdp_upscaler_state_saved, rdp_upscaler_state_loaded) */
+void rdp_processor_upscaler_state_saved(rdp_processor_t *p, const void *state);
+void rdp_processor_upscaler_state_loaded(rdp_processor_t *p, const void *state);
 /* After a scanout with the upscaler: its targets, with references for
  * the caller */
 void rdp_processor_upscaler_frame(rdp_processor_t *p, rdp_upscaler_targets_t *frame);

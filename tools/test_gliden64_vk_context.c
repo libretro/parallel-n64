@@ -2233,7 +2233,7 @@ static void test_draw(void)
 /* A picture and how it is drawn: whether the frame hands it over */
 static bool shows(unsigned _texture, const int *_dst, unsigned _look, bool _drawn)
 {
-	const bool again = gliden64_vulkan_shown_again(_texture, _dst, _look, _drawn);
+	const bool again = gliden64_vulkan_shown_again(_texture, _dst, _look, _drawn, false);
 	bool handed;
 	clear_log();
 	handed = gliden64_vulkan_present();
@@ -2273,19 +2273,29 @@ static void test_shown_again(void)
 	check(shows(21, other, 8, false), "drawn on with another read");
 	check(shows(22, other, 8, false) && shows(21, other, 8, false), "another buffer, and this one");
 	/* a frame the frontend hides: drawn, and never handed over */
-	(void)gliden64_vulkan_shown_again(22, other, 8, false);
+	(void)gliden64_vulkan_shown_again(22, other, 8, false, false);
 	check(shows(22, other, 8, false), "after one that was not handed over");
 	check(shows(0, other, 0, false) && shows(0, other, 0, false), "a frame of nothing");
 	check(shows(22, other, 8, false), "and the picture after it");
-	(void)gliden64_vulkan_shown_again(22, other, 8, false);
+	(void)gliden64_vulkan_shown_again(22, other, 8, false, false);
 	ops->bindFramebuffer(ctx, GLI_BT_DRAW_FRAMEBUFFER, 8);
 	ops->clearColorBuffer(ctx, 0.0f, 0.0f, 0.0f, 0.0f);
 	check(!gliden64_vulkan_present(), "drawn on after the window was left as it is: that picture still");
 	check(shows(22, other, 8, false), "and the next frame hands it over");
+	/* a state loaded: drawn again, elsewhere, and known to be what that was */
+	ops->bindFramebuffer(ctx, GLI_BT_DRAW_FRAMEBUFFER, 7);
+	ops->clearColorBuffer(ctx, 0.0f, 0.0f, 0.0f, 0.0f);
+	check(gliden64_vulkan_shown_again(21, other, 8, true, true) && !gliden64_vulkan_present(), "drawn again the same");
+	check(!shows(21, other, 8, false), "and it is then the one handed over");
+	check(!gliden64_vulkan_shown_again(21, dst, 8, true, true) && gliden64_vulkan_present(), "not elsewhere in the window");
+	/* a frame that is not shown */
+	gliden64_vulkan_shown_none();
+	check(!gliden64_vulkan_present(), "none to show");
+	check(!shows(21, dst, 8, false), "and the one before it is still that");
 	upscalerActive = 0;
-	(void)gliden64_vulkan_shown_again(22, other, 8, false);
+	(void)gliden64_vulkan_shown_again(22, other, 8, false, false);
 	(void)gliden64_vulkan_present();
-	check(!gliden64_vulkan_shown_again(22, other, 8, false), "not without the upscaler");
+	check(!gliden64_vulkan_shown_again(22, other, 8, false, false), "not without the upscaler");
 	stop();
 }
 

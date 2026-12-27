@@ -403,12 +403,25 @@ static float shownScale;
 static int shownSrc[4], shownDst[4];
 static int shownAgain;
 static u32 viStatusShown = 2;
-bool gliden64_vulkan_shown_again(unsigned _texture, const int *_dst, unsigned _look, bool _drawn)
+static int passes, same, sameGiven;
+bool gliden64_vulkan_shown_again(unsigned _texture, const int *_dst, unsigned _look, bool _drawn, bool _same)
 {
 	(void)_dst;
 	(void)_look;
 	(void)_drawn;
+	sameGiven = _same;
 	return _texture != 0 && shownAgain;
+}
+void gliden64_vulkan_shown_none(void) { say("shown-none"); }
+bool gliden64_upscaler_passes(unsigned _address, unsigned _stride, int _size, unsigned _width, unsigned _height, bool *_same)
+{
+	sayn("passes", _address);
+	(void)_stride;
+	(void)_size;
+	(void)_width;
+	(void)_height;
+	*_same = same != 0;
+	return passes != 0;
 }
 void gliden64_vulkan_shown(unsigned _address, unsigned _width, unsigned _size,
 	unsigned _height, float _scale, const int *_src, const int *_dst, unsigned _texture)
@@ -1825,6 +1838,21 @@ static void test_render(void)
 	render();
 	check(copiesMade == 0 && shownArgs[0] == 0 && has("swap"), "the picture it has: a frame, and nothing drawn");
 	shownAgain = 0;
+	same = 1;
+	render();
+	check(sameGiven, "drawn again the same, after a state");
+	gDP.changed |= CHANGED_CPU_FB_WRITE;
+	render();
+	check(!sameGiven, "not where the CPU has written since");
+	gDP.changed &= ~CHANGED_CPU_FB_WRITE;
+	same = 0;
+	passes = 1;
+	copiesMade = 0;
+	shownArgs[0] = 0;
+	clear_log();
+	render();
+	check(copiesMade == 0 && shownArgs[0] == 0 && has("shown-none") && has("swap"), "a frame that is not shown: nothing drawn");
+	passes = 0;
 	p->fb.m_pTexture->realWidth = 1000;
 	p->fb.m_pTexture->realHeight = 700;
 	render();

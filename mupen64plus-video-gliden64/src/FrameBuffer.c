@@ -612,7 +612,7 @@ static void list_render_buffer(void)
 	if (!gli_vi_update(&s_rdpUpdate, &rdpRes)) {
 		static const s32 nowhere[4] = { 0, 0, 0, 0 };
 		if (gliden64_vulkan_enabled())
-			(void)gliden64_vulkan_shown_again(0, nowhere, 0, false);
+			(void)gliden64_vulkan_shown_again(0, nowhere, 0, false, false);
 		BIND_FB(gli_ctx.drawFramebuffer, 0);
 		CLEAR_COLOR();
 		gli_window_swap_buffers();
@@ -672,6 +672,13 @@ static void list_render_buffer(void)
 		 * jitter it is drawn with */
 		s32 width = (s32)pBuffer->fb.m_pTexture->realWidth;
 		s32 height = (s32)pBuffer->fb.m_pTexture->realHeight;
+		bool same;
+		if (gliden64_upscaler_passes(pBuffer->fb.m_startAddress, pBuffer->fb.m_width, (int)pBuffer->fb.m_size - 1,
+				pBuffer->fb.m_width, (u32)(pBuffer->fb.m_pTexture->realHeight / pBuffer->fb.m_scale), &same)) {
+			gliden64_vulkan_shown_none();
+			gli_window_swap_buffers();
+			return;
+		}
 		if ((s32)g_window.screenWidth < width)
 			width = (s32)g_window.screenWidth;
 		if ((s32)g_window.screenHeight < height)
@@ -686,7 +693,8 @@ static void list_render_buffer(void)
 		if (config.stereo.mode == stereoOff && !in.immersive &&
 			gliden64_vulkan_shown_again((u32)pBuffer->fb.m_pTexture->name, rects.dst,
 				(*REG.VI_STATUS & 8) | (config.gammaCorrection.force != 0 ? 16 : 0) | (config.video.fxaa != 0 ? 32 : 0) |
-				((u32)(config.gammaCorrection.level * 256.0f) << 8), pBuffer->fb.m_changed != 0)) {
+				((u32)(config.gammaCorrection.level * 256.0f) << 8), pBuffer->fb.m_changed != 0,
+				same && (gDP.changed & CHANGED_CPU_FB_WRITE) == 0)) {
 			gli_window_swap_buffers();
 			return;
 		}

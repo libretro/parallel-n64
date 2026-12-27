@@ -55,6 +55,12 @@ void parallel_offer_upscaler_interface(const struct retro_hw_render_upscaler_int
 void parallel_set_upscaler_interface(const struct retro_hw_render_upscaler_interface *iface);
 bool parallel_upscaler_active(void);
 void parallel_upscaler_reset(void);
+/* The frontend shows nothing of the frame run next, as in run-ahead */
+void parallel_upscaler_hide(bool hidden);
+/* A state was saved, at @state; and one loaded to go on from where the game
+ * was: not a reset */
+void parallel_upscaler_state_saved(const void *state);
+void parallel_upscaler_state_loaded(const void *state);
 
 const VkApplicationInfo *parallel_get_application_info(void);
 bool parallel_create_device(struct retro_vulkan_context *context,

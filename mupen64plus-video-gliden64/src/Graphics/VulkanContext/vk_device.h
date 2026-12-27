@@ -97,6 +97,12 @@ bool gliden64_upscaler_active(void);
 bool gliden64_upscaler_offered(void);
 /* Nothing of the frames before applies to the next: a reset, a state load */
 void gliden64_upscaler_reset(void);
+/* The frontend shows nothing of the frame run next, as in run-ahead */
+void gliden64_upscaler_hide(bool hidden);
+/* A state was saved, at @state; and one loaded to go on from where the game
+ * was: not a reset */
+void gliden64_upscaler_state_saved(const void *state);
+void gliden64_upscaler_state_loaded(const void *state);
 /* Content closed */
 void gliden64_upscaler_close(void);
 

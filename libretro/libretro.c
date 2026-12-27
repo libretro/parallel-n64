@@ -404,6 +404,8 @@ static void gfx_unpark(void)
  * withhold the final video_cb on such frames; the renderers themselves run
  * unchanged so no display state desyncs and save/load stays correct. */
 int frame_hidden                    = 0;
+/* and whether one was since the last state loaded */
+static bool frame_was_hidden        = false;
 
 uint32_t gfx_plugin_accuracy        = 2;
 static enum fork_rsp_plugin_type
@@ -4951,6 +4953,14 @@ void retro_run (void)
          frame_hidden = (av_enable & RETRO_AV_ENABLE_VIDEO) ? 0 : 1;
       else
          frame_hidden = 0;
+      if (frame_hidden)
+         frame_was_hidden = true;
+#if defined(HAVE_PARALLEL)
+      parallel_upscaler_hide(frame_hidden != 0);
+#endif
+#ifdef HAVE_GLIDEN64
+      gliden64_upscaler_hide(frame_hidden != 0);
+#endif
    }
 
    if (g_real_stop)
@@ -5220,6 +5230,16 @@ bool retro_serialize(void *data, size_t size)
        return false;
 
     saved = savestates_save_m64p(data, size) != 0;
+    if (saved)
+    {
+#if defined(HAVE_PARALLEL)
+        if (parallel_initialized)
+            parallel_upscaler_state_saved(data);
+#endif
+#ifdef HAVE_GLIDEN64
+        gliden64_upscaler_state_saved(data);
+#endif
+    }
     libretro_renderer_end_turn();
     return saved;
 }
@@ -5234,6 +5254,23 @@ uint32_t core_cp0_count(void)
 }
 #endif
 
+/* Whether a state is loaded to go on from where the game is, a frame or a
+ * few back, as run-ahead does in every frame: the picture shown next goes on
+ * from the one shown last, and what is drawn for a temporal upscaler has that
+ * as its history. The frontend says so; from one that cannot, by its having
+ * run a frame since the last that it did not show. */
+static bool state_goes_on(void)
+{
+   int context        = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   const bool hidden  = frame_was_hidden;
+   frame_was_hidden   = false;
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
+      return hidden;
+   return context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE
+      || context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY
+      || context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+}
+
 bool retro_unserialize(const void * data, size_t size)
 {
     if (!g_EmulatorRunning)
@@ -5241,12 +5278,18 @@ bool retro_unserialize(const void * data, size_t size)
 
     if (savestates_load_m64p(data, size))
     {
+        const bool goes_on = state_goes_on();
 #if defined(HAVE_PARALLEL)
-        if (parallel_initialized)
+        if (parallel_initialized && goes_on)
+            parallel_upscaler_state_loaded(data);
+        else if (parallel_initialized)
             parallel_upscaler_reset();
 #endif
 #ifdef HAVE_GLIDEN64
-        gliden64_upscaler_reset();
+        if (goes_on)
+            gliden64_upscaler_state_loaded(data);
+        else
+            gliden64_upscaler_reset();
         gliden64_state_loaded();
 #endif
         libretro_renderer_end_turn();

@@ -127,6 +127,8 @@ static uint32_t field_count;
 /* the frame is the one before, and whether that was shown */
 static bool frame_again;
 static bool frame_shown;
+/* The frontend shows nothing of the frame being run */
+static bool frame_hidden_from_view;
 static struct
 {
 	bool there;
@@ -566,6 +568,23 @@ void parallel_upscaler_reset(void)
 	upscaler_policy.reset_pending = true;
 }
 
+void parallel_upscaler_hide(bool hidden)
+{
+	frame_hidden_from_view = hidden;
+}
+
+void parallel_upscaler_state_saved(const void *state)
+{
+	if (upscaler_policy.on && have_processor)
+		rdp_processor_upscaler_state_saved(&processor, state);
+}
+
+void parallel_upscaler_state_loaded(const void *state)
+{
+	if (upscaler_policy.on && have_processor)
+		rdp_processor_upscaler_state_loaded(&processor, state);
+}
+
 static uint64_t vk_handle(const void *handle, size_t size)
 {
 	uint64_t value = 0;
@@ -860,13 +879,15 @@ static void complete_frame(void)
 			processor_factor);
 	opts.upscaler.reset = upscaler_policy.reset_pending;
 	opts.upscaler.shown = frame_shown;
-	upscaler_policy.reset_pending = false;
+	opts.upscaler.hidden = frame_hidden_from_view;
+	if (!frame_hidden_from_view)
+		upscaler_policy.reset_pending = false;
 	image = rdp_processor_scanout(&processor, &opts, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 	index = vulkan->get_sync_index(vulkan->handle);
 	frame_again = !image && rdp_processor_scanout_again(&processor);
 	if (frame_again)
 	{
-		/* the frontend has it, upscaled: nothing to hand over */
+		/* the frontend has it, upscaled, or shows none: nothing to hand over */
 		rdp_processor_set_quirks(&processor, quirks());
 		rdp_processor_begin_frame_context(&processor);
 		if (after_frame)

@@ -23,8 +23,10 @@
  *   found again by its texels, where they were in it;
  * - where each pixel of a triangle on the screen was is told through
  *   perspective, and a slow pan is one where the screen cuts it too;
- * - and what is drawn after a part of the scene that comes or goes is found
- *   again far from its place in the order.
+ * - what is drawn after a part of the scene that comes or goes is found
+ *   again far from its place in the order;
+ * - and run ahead, or gone back some frames and on, the frames shown are to
+ *   the bit what they are without.
  *
  * Built by `make check-core` (top-level Makefile). Exit status 0 on pass.
  */
@@ -1018,6 +1020,127 @@ static void test_history(void)
    rdp_upscaler_configure(u, true, 8, false);
    scanout(u, FB2, &g);
    CHECK(g.reset, "turning the upscaler on starts over");
+   rdp_upscaler_free(u);
+}
+
+/* A game's frame @n, of @runs to a picture: a part of it is drawn, and the
+ * last that is whole shown, or passed over; true where there is one */
+static bool ahead_run(rdp_upscaler_t *u, unsigned n, unsigned runs, bool show, rdp_upscaler_geometry_t *g,
+      uint64_t *drawn)
+{
+   static const uint32_t buffers[3] = { FB, FB2, OFFSCR };
+   const unsigned picture = n / runs;
+   const unsigned shown   = (n + 1) / runs;
+   rdp_upscaler_framebuffer_t fb;
+   unsigned i;
+   for (i = n % runs; i < 6; i += runs)
+   {
+      /* (the same mesh twice, so that one counted twice is found out) */
+      const double x = 40.0 + 30.0 * i + 1.5 * picture;
+      rdp_upscaler_triangle_t t;
+      make_triangle(&t, x + 20, 50 + 5 * i, x, 80 + 5 * i, x + 25, 110 + 5 * i);
+      rdp_upscaler_set_color_image(u, buffers[picture % 3], STRIDE, 1);
+      rdp_upscaler_triangle(u, &t, sig(1 + i / 4), 0, 0, SCALE);
+   }
+   if (!shown)
+      return false;
+   memset(&fb, 0, sizeof(fb));
+   fb.origin    = buffers[(shown - 1) % 3];
+   fb.stride    = STRIDE;
+   fb.size_log2 = 1;
+   fb.width     = 320;
+   fb.height    = 240;
+   if (!show)
+   {
+      rdp_upscaler_pass_over(u, &fb);
+      return false;
+   }
+   *drawn = rdp_upscaler_drawn(u, &fb);
+   scanout(u, fb.origin, g);
+   return true;
+}
+
+#define AHEAD_FRAMES 40
+/* @ahead frames ahead in every one of them, or, with @back, that many back
+ * and on again in every fifth */
+static void test_ahead(unsigned runs, unsigned ahead, unsigned back)
+{
+   rdp_upscaler_t *plain = rdp_upscaler_new();
+   rdp_upscaler_t *u     = rdp_upscaler_new();
+   static rdp_upscaler_vertex_t kept[AHEAD_FRAMES + 8][256];
+   static rdp_upscaler_geometry_t frames[AHEAD_FRAMES + 8];
+   static bool again[AHEAD_FRAMES + 8];
+   /* (what names the states saved) */
+   static const char states[8] = { 0 };
+   rdp_upscaler_geometry_t g;
+   uint64_t drawn = 0, before = 0;
+   unsigned n, k;
+   bool same = true, repeats = true, moves = false;
+
+   rdp_upscaler_configure(plain, true, 8, false);
+   rdp_upscaler_configure(u, true, 8, false);
+   memset(frames, 0, sizeof(frames));
+   for (n = 0; n < AHEAD_FRAMES + 8; n++)
+   {
+      if (!ahead_run(plain, n, runs, true, &g, &drawn))
+         continue;
+      again[n]  = drawn == before;
+      before    = drawn;
+      frames[n] = g;
+      CHECK(g.num_vertices <= 256, "room for the frame");
+      if (g.num_vertices)
+         memcpy(kept[n], g.vertices, g.num_vertices * sizeof(*g.vertices));
+   }
+   before = 0;
+   for (n = 0; n < AHEAD_FRAMES; n++)
+   {
+      bool shown;
+      unsigned at = n;
+      if (n < 8)
+         shown = ahead_run(u, n, runs, true, &g, &drawn);
+      else if (back)
+      {
+         if (n % 5 == 0 && n >= 16)
+         {
+            rdp_upscaler_state_loaded(u, &states[(n - back) & 7]);
+            for (k = back; k; k--)
+            {
+               rdp_upscaler_state_saved(u, &states[(n - k) & 7]);
+               ahead_run(u, n - k, runs, false, &g, &drawn);
+            }
+         }
+         rdp_upscaler_state_saved(u, &states[n & 7]);
+         shown = ahead_run(u, n, runs, true, &g, &drawn);
+      }
+      else
+      {
+         ahead_run(u, n, runs, false, &g, &drawn);
+         rdp_upscaler_state_saved(u, &states[0]);
+         for (k = 1; k < ahead; k++)
+            ahead_run(u, n + k, runs, false, &g, &drawn);
+         at    = n + ahead;
+         shown = ahead_run(u, at, runs, true, &g, &drawn);
+         rdp_upscaler_state_loaded(u, &states[0]);
+      }
+      if (!shown)
+         continue;
+      /* (the first goes from an earlier one, and the next may be it again) */
+      if (n >= 8 + 2 * runs)
+      {
+         const rdp_upscaler_geometry_t *f = &frames[at];
+         same    = same && g.num_vertices == f->num_vertices && g.jitter_x == f->jitter_x && g.jitter_y == f->jitter_y
+               && g.still == f->still && !g.reset
+               && (!g.num_vertices || memcmp(g.vertices, kept[at], g.num_vertices * sizeof(*g.vertices)) == 0);
+         /* (not of one shown before the first was loaded) */
+         repeats = repeats && ((back && n <= 20) || (drawn == before) == again[at]);
+         moves   = moves || (g.num_vertices && !g.still);
+      }
+      before = drawn;
+   }
+   CHECK(moves, "there are frames to tell apart");
+   CHECK(same, back ? "gone back and on: the frames there would have been" : "run ahead: the frames there would have been");
+   CHECK(repeats, "and those shown again are known to be");
+   rdp_upscaler_free(plain);
    rdp_upscaler_free(u);
 }
 
@@ -2443,6 +2566,7 @@ static void test_thin(void)
 
 static void test_all(void)
 {
+   unsigned k;
    test_thin();
    test_turn();
    test_tip();
@@ -2496,6 +2620,12 @@ static void test_all(void)
    test_fades();
    test_shade_fades();
    test_history();
+   for (i = 1; i <= 2; i++)
+      for (k = 1; k <= 3; k++)
+      {
+         test_ahead(i, k, 0);
+         test_ahead(i, 0, k);
+      }
 }
 
 int main(void)

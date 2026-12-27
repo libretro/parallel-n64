@@ -30,6 +30,12 @@ static struct retro_hw_upscaler_request up_request;
 static rdp_upscaler_t *up_geometry;
 static bool up_on;
 static bool up_reset_pending = true;
+/* nothing is shown of the frame being run */
+static bool up_hidden;
+/* frames are drawn that were before (a state was loaded), and what was drawn
+ * of the last shown */
+static bool up_drawn_again;
+static uint64_t up_drawn_shown;
 static unsigned up_factor;
 /* the frames the factor was chosen for */
 static unsigned up_native_width;
@@ -91,6 +97,61 @@ bool gliden64_upscaler_offered(void)
 void gliden64_upscaler_reset(void)
 {
    up_reset_pending = true;
+}
+
+void gliden64_upscaler_hide(bool hidden)
+{
+   up_hidden = hidden;
+}
+
+void gliden64_upscaler_state_saved(const void *state)
+{
+   if (up_on)
+      rdp_upscaler_state_saved(up_geometry, state);
+}
+
+void gliden64_upscaler_state_loaded(const void *state)
+{
+   if (!up_on)
+      return;
+   rdp_upscaler_state_loaded(up_geometry, state);
+   up_drawn_again = true;
+   /* (it says which image is drawn into with the next draw) */
+   up_color.valid = false;
+}
+
+void gliden64_upscaler_from_memory(bool from)
+{
+   if (up_on)
+      rdp_upscaler_ignore(up_geometry, from && up_hidden);
+}
+
+bool gliden64_upscaler_passes(unsigned address, unsigned stride, int size_log2,
+      unsigned width, unsigned height, bool *same)
+{
+   rdp_upscaler_framebuffer_t fb;
+   uint64_t drawn;
+   *same = false;
+   if (!up_on || size_log2 < 1)
+      return false;
+   memset(&fb, 0, sizeof(fb));
+   fb.origin    = address;
+   fb.stride    = stride;
+   fb.size_log2 = (unsigned)size_log2;
+   fb.width     = width;
+   fb.height    = height;
+   if (up_hidden)
+   {
+      rdp_upscaler_pass_over(up_geometry, &fb);
+      return true;
+   }
+   /* (of no use before a state is loaded: then each frame is drawn once) */
+   if (!up_drawn_again)
+      return false;
+   drawn = rdp_upscaler_drawn(up_geometry, &fb);
+   *same = !up_reset_pending && drawn == up_drawn_shown && (drawn >> 32) != 0;
+   up_drawn_shown = drawn;
+   return false;
 }
 
 /* It takes the frame as drawn: at the size chosen for it, without
@@ -221,6 +282,8 @@ bool gliden64_upscaler_poll(void)
       rdp_upscaler_configure(up_geometry, on, upscaler_jitter_phase(), on && up_reset_pending);
       if (on && up_reset_pending)
       {
+         up_drawn_again   = false;
+         up_drawn_shown   = 0;
          up_color.valid   = false;
          up_reset_pending = false;
       }

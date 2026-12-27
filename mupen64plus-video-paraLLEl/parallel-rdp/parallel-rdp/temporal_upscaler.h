@@ -347,6 +347,17 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale,
       rdp_upscaler_outlines_fn outlines_of, void *ctx,
       rdp_upscaler_geometry_t *out);
+/* In place of the resolve, for a frame that is not to be shown (run-ahead):
+ * the next one shown goes on from the last that was. */
+void rdp_upscaler_pass_over(rdp_upscaler_t *u, const rdp_upscaler_framebuffer_t *fb);
+/* While set, what is drawn is no part of a frame: what a renderer puts in a
+ * framebuffer that is not to be shown, the game having drawn nothing. */
+void rdp_upscaler_ignore(rdp_upscaler_t *u, bool ignore);
+/* A state was saved, at @state, which only names it; and one loaded to go on
+ * from where the game was, where the picture shown last stays the frame
+ * before. Any other load is a reset (rdp_upscaler_configure). */
+void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state);
+void rdp_upscaler_state_loaded(rdp_upscaler_t *u, const void *state);
 /* What was drawn of @fb so far, as a number that never comes back once
  * more is: the frame it was last drawn in, and what was drawn over it by
  * another name. To be asked for each frame shown, before its resolve. */

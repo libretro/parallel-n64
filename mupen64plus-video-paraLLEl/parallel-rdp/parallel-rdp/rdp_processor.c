@@ -502,6 +502,14 @@ static bool scanned_already(rdp_processor_t *p)
 	return same;
 }
 
+static void upscaler_scanout_hidden(rdp_processor_t *p)
+{
+	rdp_upscaler_framebuffer_t fb;
+	bool gamma;
+	if (rdp_vi_upscaler_framebuffer(&p->vi, &fb, &gamma))
+		rdp_upscaler_pass_over(p->upscaler, &fb);
+}
+
 static void upscaler_scanout(rdp_processor_t *p)
 {
 	rdp_upscaler_targets_t targets;
@@ -521,6 +529,9 @@ static void upscaler_scanout(rdp_processor_t *p)
 		p->upscaler_frame = targets;
 	}
 }
+
+/* (from 8 on they are the RDP's) */
+typedef char rdp_processor_ops_fit[RDP_PROCESSOR_CALL < 8 ? 1 : -1];
 
 void rdp_processor_run(rdp_processor_t *p, unsigned num_words, const uint32_t *words)
 {
@@ -556,7 +567,12 @@ void rdp_processor_run(rdp_processor_t *p, unsigned num_words, const uint32_t *w
 		 * before it queued this command. */
 		rdp_renderer_flush_and_signal(&p->renderer);
 		p->scanout_again = false;
-		if (p->scanout_options.upscaler.enable && p->upscaler)
+		if (p->scanout_options.upscaler.hidden && p->scanout_options.upscaler.enable && p->upscaler)
+		{
+			upscaler_scanout_hidden(p);
+			p->scanout_again = true;
+		}
+		else if (p->scanout_options.upscaler.enable && p->upscaler)
 			p->scanout_again = scanned_already(p);
 		else
 			p->scanned.valid = false;
@@ -587,6 +603,15 @@ void rdp_processor_run(rdp_processor_t *p, unsigned num_words, const uint32_t *w
 		void (*fn)(void *);
 		const uintptr_t f = (uintptr_t)(((uint64_t)words[2] << 32) | words[1]);
 		const uintptr_t ctx = (uintptr_t)(((uint64_t)words[4] << 32) | words[3]);
+		const unsigned call = words[0] & 0xffffffu;
+		if (call != RDP_PROCESSOR_CALL_FUNCTION)
+		{
+			if (call == RDP_PROCESSOR_CALL_STATE_LOADED)
+				rdp_upscaler_state_loaded(p->upscaler, (const void *)ctx);
+			else
+				rdp_upscaler_state_saved(p->upscaler, (const void *)ctx);
+			break;
+		}
 		memcpy(&fn, &f, sizeof(fn));
 		fn((void *)ctx);
 		break;
@@ -657,6 +682,29 @@ void rdp_processor_run_on_command_thread(rdp_processor_t *p, void (*fn)(void *),
 	words[4] = (uint32_t)(c >> 32);
 	enqueue_inner(p, 5, words);
 	drain(p);
+}
+
+static void enqueue_upscaler_state(rdp_processor_t *p, enum rdp_processor_call call, const void *state)
+{
+	const uint64_t s = (uint64_t)(uintptr_t)state;
+	uint32_t words[5];
+	if (!p->upscaler)
+		return;
+	words[0] = ((uint32_t)RDP_PROCESSOR_CALL << 24) | (uint32_t)call;
+	words[1] = words[2] = 0;
+	words[3] = (uint32_t)s;
+	words[4] = (uint32_t)(s >> 32);
+	enqueue_inner(p, 5, words);
+}
+
+void rdp_processor_upscaler_state_saved(rdp_processor_t *p, const void *state)
+{
+	enqueue_upscaler_state(p, RDP_PROCESSOR_CALL_STATE_SAVED, state);
+}
+
+void rdp_processor_upscaler_state_loaded(rdp_processor_t *p, const void *state)
+{
+	enqueue_upscaler_state(p, RDP_PROCESSOR_CALL_STATE_LOADED, state);
 }
 
 typedef struct pipelines_ahead
