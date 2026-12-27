@@ -2836,6 +2836,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    float oy              = (float)(offset / rec->stride);
    float s               = (float)scale;
    unsigned overlay      = 0;
+   unsigned ground       = rec->num_prims;
    uint64_t signature    = 0;
    unsigned wide         = UPSCALER_WIDE_MISSES;
    unsigned view_moved   = 0;
@@ -2862,12 +2863,17 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    u->kin_made = false;
    upscaler_trail_start(u, &trail, signature);
    /* From here on nothing is drawn that depth has a say in: the
-    * rectangles are what is laid over the scene, not its background */
+    * rectangles are what is laid over the scene, not its background. And
+    * up to @ground nothing has a depth: what is drawn without one is behind
+    * all of it. After it a picture of all of a room is over the walls it is
+    * to be behind, whose depth it has. */
    for (i = 0; i < rec->num_prims; i++)
    {
       const unsigned flags = rec->prims[i].flags;
       if (flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE))
          overlay = i + 1;
+      if ((flags & RDP_UPSCALER_DEPTH_WRITE) && ground > i)
+         ground = i;
       room += (flags & RDP_UPSCALER_RECT) ? 6 : (flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
    }
 
@@ -2965,8 +2971,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          if (q)
             novelty |= upscaler_fade(p, q, 0);
          /* (and what is not, a backdrop, is behind all of it: that depth is
-          * not kept, but says what hid it) */
-         depth   = flags ? 0.0f : 1.0f;
+          * not kept, but says what hid it. Nothing did a picture over it,
+          * which may be in strips.) */
+         depth   = flags || (i > ground && p->x[0] < ox + UPSCALER_EDGE
+               && p->x[1] > ox + (float)fb->width - UPSCALER_EDGE) ? 0.0f : 1.0f;
          if (!flags && !blended && p->texels)
             plain = false;
          if (outlines)
@@ -3024,6 +3032,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool hidden = false;
          bool by_corners = false;
          bool backdrop   = false;
+         bool picture    = false;
          bool slides     = false;
          static const unsigned order[3] = { 0, 1, 2 };
          unsigned shade  = 0;
@@ -3321,6 +3330,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          }
          /* (as a backdrop's rectangles are) */
          hidden  = !(flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE));
+         /* (one that fills the screen: of what is smaller, a part of the
+          * scenery, someone who goes past hid it) */
+         picture = hidden && i > ground
+            && upscaler_cut(p, ox + 1.0f, oy + 1.0f, (float)fb->width - 2.0f, (float)fb->height - 2.0f) == 3;
          if (hidden && !blended)
             plain = false;
          if (plain && blended && (p->flags & RDP_UPSCALER_DEPTH_TEST))
@@ -3335,7 +3348,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                const unsigned k = (p->flags & UPSCALER_VERTICES) && j > 2 ? 2 : j;
                shape.x[j] = (p->x[k] - ox) * s + p->grow_x[k] + out->jitter_x;
                shape.y[j] = (p->y[k] - oy) * s + p->grow_y[k] + out->jitter_y;
-               shape.z[j] = front ? 0.0f : hidden ? 1.0f : p->z[k];
+               shape.z[j] = front || picture ? 0.0f : hidden ? 1.0f : p->z[k];
             }
             for (j = 0; j < 2 && moved; j++)
             {
@@ -3356,7 +3369,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             float y       = p->y[k] + p->grow_y[k] / s;
             v[j].x        = (x - ox) * s + out->jitter_x;
             v[j].y        = (y - oy) * s + out->jitter_y;
-            v[j].z        = front ? 0.0f : hidden ? 1.0f : p->z[k];
+            v[j].z        = front || picture ? 0.0f : hidden ? 1.0f : p->z[k];
             v[j].motion_x = moved ? (affine[0] * x + affine[1] * y + affine[2] - x) * s : 0.0f;
             v[j].motion_y = moved ? (affine[3] * x + affine[4] * y + affine[5] - y) * s : 0.0f;
             memcpy(v[j].plane, pl, sizeof(pl));

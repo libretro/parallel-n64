@@ -1184,6 +1184,47 @@ static void draw_ground(rdp_upscaler_t *u, const double (*at)[3], uint64_t signa
    rdp_upscaler_triangle_vertices(u, xyz, planes, signature, 0, flags);
 }
 
+/* A picture of a room, whole or in strips, drawn before what it is behind or
+ * over walls that are for their depth alone: it is behind all of it, or it is
+ * not. A part of the scenery without a depth is: who goes past it hid it. */
+static void test_room_picture(void)
+{
+   static const double picture[2][3][3] = {
+      { { -900.0, 900.0, -200.0 }, { 900.0, 900.0, -200.0 }, { 0.0, -1800.0, -200.0 } },
+      { { -50.0, 50.0, -200.0 }, { 50.0, 50.0, -200.0 }, { 0.0, -50.0, -200.0 } } };
+   static const double wall[3][3] = {
+      { -100.0, 20.0, -400.0 }, { 100.0, 20.0, -400.0 }, { 0.0, 60.0, -400.0 } };
+   static const uint32_t wide[2] = { 320 * 4 - 1, 200 * 4 };
+   unsigned after, what, frame, i;
+   for (after = 0; after < 2; after++)
+      for (what = 0; what < 4; what++)
+      {
+         const bool all = !(what & 1);
+         rdp_upscaler_t *u = rdp_upscaler_new();
+         rdp_upscaler_geometry_t g;
+         rdp_upscaler_configure(u, true, 8, false);
+         scanout(u, FB, &g);
+         for (frame = 0; frame < 2; frame++)
+         {
+            for (i = 0; i < 4; i++)
+            {
+               if (!i)
+                  rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+               if (i == 1 || i == 3)
+                  draw_world(u, wall, 0.0, 0, sig(80 + i), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE);
+               else if (i == 2 * after && what < 2)
+                  draw_world(u, picture[what], 0.0, 0, sig(80), 0);
+               else if (i == 2 * after)
+                  rdp_upscaler_rectangle(u, 0, 60 * 4, wide[what & 1], 66 * 4, sig(84));
+            }
+            scanout(u, FB, &g);
+         }
+         i = after ? 3 : 0;
+         CHECK(g.num_vertices >= 9 && g.vertices[i].z == (after && all ? 0.0f : 1.0f), "how far a room's picture is");
+         rdp_upscaler_free(u);
+      }
+}
+
 /* A corridor's floor, whose sections are all alike, and a camera that goes
  * back: the nearest is no longer behind the eye, and was itself. The next
  * one was much more like it, by its corners. */
@@ -2444,6 +2485,7 @@ static void test_all(void)
    test_planes();
    test_translucent();
    test_over_plain();
+   test_room_picture();
    test_comes_from_behind();
    test_goes_ahead(0.0);
    test_goes_ahead(12.0);
