@@ -588,24 +588,6 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			push.translucent = -1.0f;
 			set_push(cb, &push, true);
 			granite_cb_draw(cb, 3, 1, 0, 0);
-			/* and, in front of them all, the bars beside the scene */
-			count = rdp_upscaler_bars(geometry->scene, width, height, bars);
-			set_depth_test(cb, true, true);
-			push.translucent = -2.0f;
-			if (count)
-				set_push(cb, &push, true);
-			for (i = 0; i < count; i++)
-			{
-				VkRect2D bar;
-				bar.offset.x = bars[i].x0;
-				bar.offset.y = bars[i].y0;
-				bar.extent.width = (uint32_t)(bars[i].x1 - bars[i].x0);
-				bar.extent.height = (uint32_t)(bars[i].y1 - bars[i].y0);
-				granite_cb_set_scissor(cb, &bar);
-				granite_cb_draw(cb, 3, 1, 0, 0);
-			}
-			if (count)
-				begin_scissor(cb, geometry, width, height);
 		}
 		set_motion_pipeline(device, cb);
 		for (i = 0; i < geometry->num_draws; i++)
@@ -631,6 +613,27 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
 			granite_cb_set_texture(cb, 0, 1, before ? before->view : nothing->view, -1);
 			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
+			/* In front of all that is solid, the bars beside the scene. After
+			 * it: what is drawn without a depth test, a road, goes over them
+			 * by outline, and its motion would be the black's beside it. */
+			count = rdp_upscaler_bars(geometry->scene, width, height, bars);
+			set_depth_test(cb, true, true);
+			push.translucent = -2.0f;
+			if (count)
+				set_push(cb, &push, true);
+			for (i = 0; i < count; i++)
+			{
+				VkRect2D bar;
+				bar.offset.x = bars[i].x0;
+				bar.offset.y = bars[i].y0;
+				bar.extent.width = (uint32_t)(bars[i].x1 - bars[i].x0);
+				bar.extent.height = (uint32_t)(bars[i].y1 - bars[i].y0);
+				granite_cb_set_scissor(cb, &bar);
+				granite_cb_draw(cb, 3, 1, 0, 0);
+			}
+			if (count)
+				begin_scissor(cb, geometry, width, height);
+			push.translucent = 0.0f;
 			set_push(cb, &push, true);
 			draw_writers(cb, geometry, false);
 			if (plain)

@@ -4081,6 +4081,12 @@ static int upscaler_pass(vkr_renderer *r, d12_tex *t, const vkr_upscaler_frame *
          how.kind = D12_MOTION_SOLID;
          how.without = RDP_UPSCALER_BLENDED;
          upscaler_draw(r, u, &how);
+         /* (what of that has no depth test, a road, went over the bars) */
+         if (num_bars)
+         {
+            ID3D12GraphicsCommandList_ClearRenderTargetView(r->list, targets[0], none, num_bars, rects);
+            ID3D12GraphicsCommandList_ClearDepthStencilView(r->list, depth, D3D12_CLEAR_FLAG_DEPTH, 0.f, 0, num_bars, rects);
+         }
          how.kind = D12_MOTION_WRITER;
          how.still_with = RDP_UPSCALER_BLENDED_SOLID;
          upscaler_draw(r, u, &how);

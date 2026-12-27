@@ -94,6 +94,8 @@ STEP = 8
 # the scissor of a scene with black round it: left, top, right, bottom
 SCENE = (8, 16, 304, 220)
 # and what is drawn over it last, in front of it
+# and one the quad goes past the edge of
+ASIDE = (8, 16, 230, 220)
 SCORE = (140, 100, 180, 130)
 
 
@@ -112,7 +114,8 @@ def display_list(cut_out=False, veil=None, slides=False, bars=False, blender=Fal
     cmd(0xFA000000, (QUAD[0] << 24) | (QUAD[1] << 16) | (QUAD[2] << 8) | 0xFF)
     cmd(0xB6000000, 0xFFFFFFFF)                                              # clear geometry mode
     if bars:
-        cmd(0xED000000 | (SCENE[0] << 14) | (SCENE[1] << 2), (SCENE[2] << 14) | (SCENE[3] << 2))
+        left, top, right, bottom = SCENE if bars is True else bars
+        cmd(0xED000000 | (left << 14) | (top << 2), (right << 14) | (bottom << 2))
         cmd(0xFE000000, hle.FB + 0x40000)                                    # SETZIMG
         cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A0020)                   # writes depth
         cmd(0xB7000000, 0x00000001)                                          # with a z-buffer
@@ -393,6 +396,27 @@ def in_front(dump):
     return None
 
 
+def stands_still(dump, scene):
+    """What is beside the scene does not move with what goes past its edge
+    there, though that has no depth test to lose to the bars by."""
+    left, top, right, bottom = (2 * v for v in scene)
+    moves = 0
+    for n in range(FIRST, LAST + 1):
+        w, h = frame(dump, n)[:2]
+        with open("%s/%04d.mv.raw" % (dump, n), "rb") as f:
+            moved = struct.unpack("<%de" % (w * h * 2), f.read())
+        for y in range(h):
+            for x in range(w):
+                if max(abs(moved[2 * (y * w + x)]), abs(moved[2 * (y * w + x) + 1])) < 0.5:
+                    continue
+                if not (left <= x < right and top <= y < bottom):
+                    return "frame %d: a motion of %.1f, %.1f at %d, %d" % (
+                        (n,) + moved[2 * (y * w + x):2 * (y * w + x) + 2] + (x, y))
+                # (and what does go past it, or this shows nothing)
+                moves += x in (left, right - 1)
+    return None if moves > 100 else "%d pixels moved at the scene's edge" % moves
+
+
 def came_out(dump, count=lambda n: n > 100):
     """What comes out from behind a score has no history: the score's is
     there. The score has all of its own."""
@@ -552,6 +576,10 @@ def main():
             failures += report("%s: what comes out from behind a score" % mode, came_out(dump))
             failures += report("%s: what the scene uncovers" % mode, came_into_view(dump))
             failures += report("%s: what goes with something nearer" % mode, beside(dump))
+            aside = os.path.join(tmp, "aside.z64")
+            cartridge(aside, True, bars=ASIDE)
+            failures += report("%s: black beside the scene stands still" % mode,
+                               stands_still(run(host, core, aside, tmp, "640,480", fb)[0], ASIDE))
             if fb:
                 # a game that draws a frame in every four
                 slow = os.path.join(tmp, "slow.z64")

@@ -4640,6 +4640,29 @@ static void upscaler_draw(vkr_renderer *r, const vkr_upscaler_frame *u, const up
    }
 }
 
+/* The @count @bars beside the scene, in the pass begun: in front of all, and
+ * with @still without a motion too */
+static void upscaler_bars(vkr_renderer *r, const rdp_upscaler_bar_t *bars, unsigned count, int still)
+{
+   VkClearAttachment to[2];
+   VkClearRect rects[4];
+   unsigned i;
+   memset(to, 0, sizeof(to));
+   memset(rects, 0, sizeof(rects));
+   to[0].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+   to[1].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+   to[1].colorAttachment = 0;
+   for (i = 0; i < count; i++)
+   {
+      rects[i].rect.offset.x = bars[i].x0;
+      rects[i].rect.offset.y = bars[i].y0;
+      rects[i].rect.extent.width = (uint32_t)(bars[i].x1 - bars[i].x0);
+      rects[i].rect.extent.height = (uint32_t)(bars[i].y1 - bars[i].y0);
+      rects[i].layerCount = 1;
+   }
+   F(CmdClearAttachments)(r->cmd, still ? 2 : 1, to, count, rects);
+}
+
 /* Who wrote the pixels of the framebuffer shown, for the pass to read: its
  * sets given this frame's, and @before's mask and depth. Zero where that is not kept. */
 static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_up_set *before, const vkr_upscaler_frame *u)
@@ -4772,22 +4795,7 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
    /* In front of all that is drawn: the bars beside the scene */
    num_bars = rdp_upscaler_bars(u->scene, f->up.w, f->up.h, bars);
    if (num_bars)
-   {
-      VkClearAttachment near_;
-      VkClearRect rects[4];
-      memset(&near_, 0, sizeof(near_));
-      memset(rects, 0, sizeof(rects));
-      near_.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-      for (i = 0; i < num_bars; i++)
-      {
-         rects[i].rect.offset.x = bars[i].x0;
-         rects[i].rect.offset.y = bars[i].y0;
-         rects[i].rect.extent.width = (uint32_t)(bars[i].x1 - bars[i].x0);
-         rects[i].rect.extent.height = (uint32_t)(bars[i].y1 - bars[i].y0);
-         rects[i].layerCount = 1;
-      }
-      F(CmdClearAttachments)(r->cmd, 1, &near_, num_bars, rects);
-   }
+      upscaler_bars(r, bars, num_bars, 0);
 
    memset(&pc, 0, sizeof(pc));
    pc.inv_resolution[0] = 1.f / (float)f->up.w;
@@ -4826,6 +4834,9 @@ static int upscaler_pass(vkr_renderer *r, vkr_frame *f, const vkr_upscaler_frame
       how.pipes = r->up_solid;
       how.without = RDP_UPSCALER_BLENDED;
       upscaler_draw(r, u, &how, &pc);
+      /* (what of that has no depth test, a road, went over the bars) */
+      if (num_bars)
+         upscaler_bars(r, bars, num_bars, 1);
       how.pipes = r->up_writer;
       how.still_with = RDP_UPSCALER_BLENDED_SOLID;
       upscaler_draw(r, u, &how, &pc);
