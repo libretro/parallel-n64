@@ -26,6 +26,7 @@
 
 #include "cp0.h"
 #include "device/aleck64/aleck64.h"
+#include "device/memory/m64p_memory.h"
 #include "r4300_core.h"
 #include "new_dynarec/new_dynarec.h"
 #include "recomp.h"
@@ -71,6 +72,8 @@ void init_cp0(struct cp0* cp0, unsigned int count_per_op, unsigned int count_per
     memcpy(cp0->interrupt_handlers, interrupt_handlers, CP0_INTERRUPT_HANDLERS_COUNT*sizeof(*interrupt_handlers));
 }
 
+unsigned int cp0_nested_exceptions;
+
 void poweron_cp0(struct cp0* cp0)
 {
     uint32_t* cp0_regs;
@@ -98,6 +101,7 @@ void poweron_cp0(struct cp0* cp0)
 
     /* XXX: clarify what is done on poweron, in soft_reset and in execute... */
     cp0->interrupt_unsafe_state = 0;
+    cp0_nested_exceptions = 0;
     *cp0_next_interrupt = 0;
     *cp0_cycle_count = 0;
     cp0->last_addr = UINT32_C(0xbfc00000);
@@ -353,6 +357,19 @@ static int tlb_entry_matches(const struct tlb_entry* e, uint64_t address, uint32
         && (e->g || e->asid == asid);
 }
 
+/* Where an exception taken inside a handler goes: to the general vector. A
+ * handler that is itself nothing but one takes them for ever, with no branch
+ * to count its time at, and no frame would end. More of them than fit in one,
+ * and it waits where nothing is (fetch_of_nothing) for a reset, which is all
+ * that gets a console out of it too. */
+static uint32_t nested_vector(struct r4300_core* r4300, uint32_t vector)
+{
+    if (++cp0_nested_exceptions < 0x4000)
+        return vector;
+    cp0_nested_exceptions = 0;
+    return UINT32_C(0x80000000) + RDRAM_MAX_SIZE;
+}
+
 void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
@@ -379,7 +396,7 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
     exl = (status & CP0_STATUS_EXL) != 0;
     if (exl)
     {
-        generic_jump_to(r4300, UINT32_C(0x80000180));
+        generic_jump_to(r4300, nested_vector(r4300, UINT32_C(0x80000180)));
     }
     else
     {
@@ -442,13 +459,14 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
 static void exception_at(struct r4300_core* r4300, uint32_t vector)
 {
     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
+    const int nested   = (cp0_regs[CP0_STATUS_REG] & CP0_STATUS_EXL) != 0;
 
     cp0_update_count(r4300);
 
     /* An exception taken inside a handler (EXL already set) keeps the
      * handler's EPC and BD, so its own ERET still returns where the first
      * exception was taken. */
-    if (!(cp0_regs[CP0_STATUS_REG] & CP0_STATUS_EXL))
+    if (!nested)
     {
         cp0_regs[CP0_EPC_REG] = *r4300_pc(r4300);
 
@@ -470,8 +488,9 @@ static void exception_at(struct r4300_core* r4300, uint32_t vector)
     cp0_regs[CP0_STATUS_REG] |= CP0_STATUS_EXL;
 
     /* BEV selects the bootstrap vectors in the PIF ROM */
-    generic_jump_to(r4300, vector + ((cp0_regs[CP0_STATUS_REG] & CP0_STATUS_BEV)
-        ? UINT32_C(0xbfc00200) : UINT32_C(0x80000000)));
+    vector += (cp0_regs[CP0_STATUS_REG] & CP0_STATUS_BEV)
+        ? UINT32_C(0xbfc00200) : UINT32_C(0x80000000);
+    generic_jump_to(r4300, nested ? nested_vector(r4300, vector) : vector);
 
     r4300->cp0.last_addr = *r4300_pc(r4300);
 

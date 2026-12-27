@@ -9765,6 +9765,11 @@ int new_recompile_block(int addr)
     }
     //DebugMessage(M64MSG_VERBOSE, "source= %x",(intptr_t)source);
   }
+  else if ((u_int)addr >= 0x80000000 && (u_int)addr < 0xC0000000 && nothing_to_fetch(&g_dev.r4300, start & 0x1fffffff)) {
+    /* (it never changes either) */
+    source = (u_int *)fetch_of_nothing(start);
+    pagelimit = (start & 0xfffff000) + 0x1000;
+  }
   else {
     //DebugMessage(M64MSG_VERBOSE, "Compile at bogus memory address: %x ", (int)addr);
     DebugMessage(M64MSG_ERROR, "Compile at bogus memory address: %x", (int)addr);

@@ -252,6 +252,10 @@ void unaligned_fetch_exception(struct r4300_core* r4300, uint32_t address);
 void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w);
 void exception_general(struct r4300_core* r4300);
 
+/* Exceptions taken inside a handler since the last interrupt event. (Not in
+ * struct cp0, whose layout the recompilers' assembly has.) */
+extern unsigned int cp0_nested_exceptions;
+
 /* For an address compiled code or r4300_*_aligned_* do not take as it is: one
  * that is not of a multiple of @align_mask + 1, or no sign-extended 32-bit one.
  * Returns where the lower 4 GiB have what is at it; or less than 0, and the

@@ -147,7 +147,7 @@ static int idle_delay_slot_is_nop(struct r4300_core* r4300, uint32_t address)
             && address <= UINT32_C(0xc07fffff))
             return *aleck64_fast_mem(address) == 0;
     }
-    return *mem_base_u32(r4300->mem->base, address & UINT32_C(0x1ffffffc)) == 0;
+    return *fast_mem_access(r4300, UINT32_C(0x80000000) | (address & UINT32_C(0x1ffffffc))) == 0;
 }
 
 /* Determines whether a relative jump in a 16-bit immediate goes back to the

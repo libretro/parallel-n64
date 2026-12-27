@@ -339,8 +339,65 @@ unsigned int get_r4300_emumode(struct r4300_core* r4300)
     return r4300->emumode;
 }
 
+/* What is fetched where nothing answers: loops of nothing. A game that has
+ * gone astray ends up there, and would go on through one empty page after
+ * the other with no branch to count its time at, so that no frame ended and
+ * every page was compiled. In a loop it waits for an interrupt, as good as
+ * the console does. As long as the longest run a recompiler reads from the
+ * start of a page. */
+#define NOTHING_WORDS (1024 + 1024 / 4 + 8)
+
+uint32_t *fetch_of_nothing(uint32_t address)
+{
+    static uint32_t words[NOTHING_WORDS];
+    if (words[0] == 0)
+    {
+        unsigned i;
+        for (i = 0; i < NOTHING_WORDS; i += 2)
+            words[i] = UINT32_C(0x1000ffff); /* B to itself, a NOP after it */
+    }
+    return &words[(address & UINT32_C(0xfff)) >> 2];
+}
+
+/* Whether no memory is at physical @address: past the RDRAM up to the RSP's,
+ * the RCP's registers, and past the cartridge up to the PIF */
+int nothing_to_fetch(struct r4300_core* r4300, uint32_t address)
+{
+    if (address < RDRAM_MAX_SIZE)
+        return 0;
+    if (address < MM_RSP_MEM)
+        return 1;
+    if (address < MM_DOM2_ADDR1)
+        return address >= MM_RSP_REGS;
+    return address >= MM_CART_ROM && address < MM_PIF_MEM && !g_aleck64_enabled
+        && address - MM_CART_ROM >= g_dev.cart.cart_rom.rom_size;
+}
+
+/* A block ran into the next at @address: where the first page of RDRAM is
+ * from there on that has more than zeros, which do nothing but pass (their
+ * time is counted by the address). No page of them is compiled, a game
+ * gone astray would have most of the RDRAM's. */
+uint32_t past_empty_pages(struct r4300_core* r4300, uint32_t address)
+{
+    while ((address & UINT32_C(0xc0000000)) == UINT32_C(0x80000000)
+            && (address & UINT32_C(0x1fffffff)) < r4300->rdram->dram_size)
+    {
+        const uint32_t *mem = mem_base_u32(r4300->mem->base, address & UINT32_C(0x1ffffffc));
+        const uint32_t end  = (address & UINT32_C(0xfffff000)) + UINT32_C(0x1000);
+        uint32_t left;
+        for (left = (end - address) >> 2; left && *mem == 0; left--)
+            mem++;
+        if (left)
+            break;
+        address = end;
+    }
+    return address;
+}
+
 uint32_t *fast_mem_access(struct r4300_core* r4300, uint32_t address)
 {
+    uint32_t *mem;
+
     /* This code is performance critical, specially on pure interpreter mode.
      * Removing error checking saves some time, but the emulator may crash. */
 
@@ -359,7 +416,12 @@ uint32_t *fast_mem_access(struct r4300_core* r4300, uint32_t address)
 
     address &= UINT32_C(0x1ffffffc);
 
-    return mem_base_u32(r4300->mem->base, address);
+    if (address >= RDRAM_MAX_SIZE && nothing_to_fetch(r4300, address))
+        return fetch_of_nothing(address);
+
+    /* (NULL where the memory is held compressed and has no place for it) */
+    mem = mem_base_u32(r4300->mem->base, address);
+    return mem ? mem : fetch_of_nothing(address);
 }
 
 /* Read aligned word from memory.

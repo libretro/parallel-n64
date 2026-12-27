@@ -71,6 +71,9 @@ jobs:
       - name: Cached code across savestates
         run: make platform=unix check-savestate-code
 
+      - name: Games gone astray with each CPU core
+        run: make platform=unix check-stray-game
+
   gles2:
     name: GLES 2 builds (${{ matrix.name }})
     runs-on: ubuntu-24.04

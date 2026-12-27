@@ -201,7 +201,7 @@ void cached_interp_FIN_BLOCK(void)
     DECLARE_R4300
     if (!r4300->delay_slot)
     {
-        generic_jump_to(r4300, ((*r4300_pc_struct(r4300))-1)->addr+4);
+        generic_jump_to(r4300, past_empty_pages(r4300, ((*r4300_pc_struct(r4300))-1)->addr+4));
 /*
 #ifdef DBG
       if (g_DebuggerActive) update_debugger(*r4300_pc(r4300));

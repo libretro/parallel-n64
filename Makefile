@@ -1332,7 +1332,7 @@ clean: clean-tools
 
 clean-tools:
 	rm -f test_gliden64_spirv$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_dx_shaders$(EXE_EXT) test_rdp_dxil$(EXE_EXT) vk_dxil_roundtrip_layer.so lrhost_d3d9$(EXE_EXT) lrhost_d3d11$(EXE_EXT) lrhost_d3d12$(EXE_EXT) lrhost_deko3d$(EXE_EXT) lrhost_metal$(EXE_EXT) test_air_shaders$(EXE_EXT) test_air_metal$(EXE_EXT) test_rdp_air$(EXE_EXT) test_rdp_metal$(EXE_EXT) test_fetch_metal$(EXE_EXT) test_maxwell_shaders$(EXE_EXT) bake_shaders1$(EXE_EXT) bake_shaders2$(EXE_EXT) test_dk_kept$(EXE_EXT) test_switch_jit$(EXE_EXT) test_rdp_d3d12$(EXE_EXT) test_sm3_shaders$(EXE_EXT) test_sm2_shaders$(EXE_EXT) $(ANGRYLION_TOOLS) lrhost$(EXE_EXT) lrhost_vk$(EXE_EXT) lrhost_gl$(EXE_EXT) $(GLITCH64_TESTS) angrylion_replay$(EXE_EXT) $(ANGRYLION_CHECKS) dd_ipl_hle_test$(EXE_EXT) \
-		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
+		$(CORE_CHECKS) dynarec_long_block_test$(EXE_EXT) savestate_latch_test$(EXE_EXT) savestate_code_test$(EXE_EXT) stray_game_test$(EXE_EXT) cpu_fallback_test$(EXE_EXT) subsystem_save_test$(EXE_EXT) tools/test_prsp_dmem_wrap.o $(GRANITE_POOL_TEST_OBJS)
 
 # Angrylion benchmark and bit-exactness harnesses (tools/angrylion_*.c),
 # linked against the core's own angrylion objects: `make tools` after a
@@ -1700,6 +1700,26 @@ SAVESTATE_CODE_CHECK_DIR := savestate_code_check.tmp
 SAVESTATE_CODE_SAVE_AT := 16
 SAVESTATE_CODE_LOAD_AT := 100
 SAVESTATE_CODE_OPTS := parallel-n64-gfxplugin=angrylion parallel-n64-rspplugin=hle
+
+# Games gone astray, on each CPU core (tools/stray_game_test.c): held to a
+# time, and to the address space of a session that compiles no more for them
+STRAY_GAME_CHECK_DIR := stray_game_check_tmp
+stray_game_test$(EXE_EXT): tools/stray_game_test.c
+	$(CC) -O1 -g $< -o $@
+
+check-stray-game: $(TARGET) lrhost$(EXE_EXT) stray_game_test$(EXE_EXT)
+	@set -e; rm -rf $(STRAY_GAME_CHECK_DIR); mkdir -p $(STRAY_GAME_CHECK_DIR)/lrhost-system; \
+	for kind in fault again nothing cart slide; do \
+		./stray_game_test$(EXE_EXT) rom $$kind $(STRAY_GAME_CHECK_DIR)/$$kind.z64; \
+		for core in pure_interpreter cached_interpreter dynamic_recompiler dynamic_recompiler_ari64; do \
+			echo "== $$kind, $$core"; \
+			( cd $(STRAY_GAME_CHECK_DIR) && ulimit -v 2000000 && LRHOST_RAMDUMP=$${kind}_$$core.bin timeout 60 \
+				../lrhost$(EXE_EXT) ../$(TARGET) $$kind.z64 120 parallel-n64-gfxplugin=angrylion \
+				parallel-n64-rspplugin=hle parallel-n64-cpucore=$$core > /dev/null 2>&1 ) \
+				|| { echo "FAIL: it did not come back"; exit 1; }; \
+			if [ $$kind = slide ]; then ./stray_game_test$(EXE_EXT) check $(STRAY_GAME_CHECK_DIR)/$${kind}_$$core.bin; fi; \
+		done; \
+	done; rm -rf $(STRAY_GAME_CHECK_DIR)
 
 savestate_code_test$(EXE_EXT): tools/savestate_code_test.c
 	$(CC) -O1 -g $< -o $@
@@ -3189,7 +3209,7 @@ endif
 check-core: $(CORE_CHECKS)
 	@set -e; for t in $(CORE_CHECKS); do echo "== $$t"; ./$$t; done
 
-.PHONY: clean clean-tools tools check-angrylion check-core check-dynarec-block check-savestate-latch check-savestate-code check-cpu-fallback check-subsystem-save check-cxd4-vector
+.PHONY: clean clean-tools tools check-angrylion check-core check-dynarec-block check-savestate-latch check-savestate-code check-stray-game check-cpu-fallback check-subsystem-save check-cxd4-vector
 -include $(OBJECTS:.o=.d)
 
 # A header named by an existing .d file but since deleted is not an error:

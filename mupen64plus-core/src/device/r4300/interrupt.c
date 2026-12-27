@@ -594,6 +594,8 @@ void gen_interrupt(struct r4300_core* r4300)
     unsigned int* cp0_next_interrupt = r4300_cp0_next_interrupt(&r4300->cp0);
     int* cp0_cycle_count = r4300_cp0_cycle_count(&r4300->cp0);
 
+    cp0_nested_exceptions = 0;
+
     if (*r4300_stop(r4300) == 1)
     {
         g_gs_vi_counter = 0; /* debug */

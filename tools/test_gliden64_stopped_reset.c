@@ -25,12 +25,12 @@ static void make_cart(void)
     static const uint32_t boot[] = {
         0x3c08a440, 0xad00000c, 0x3409020d, 0xad090018, /* Set VI timing. */
         0x3c08a000, 0x34091234, 0xad092400, /* Signal boot in RAM. */
-        0x8d092404, 0x1120fffe, 0, /* Wait for the frontend to request a stop. */
-        0x49000000, /* BC2F: the cached interpreter stops on this instruction. */
+        0x8d092404, 0x1120fffe, 0, /* Wait for the frontend to let it go. */
+        0x49000000, /* BC2F: reserved, and there is no exception handler. */
     };
     size_t i;
     memcpy(rom, "\x80\x37\x12\x40\0\0\0\0\x80\0\x04\0", 12);
-    memcpy(rom + 0x20, "STOPPED CONTEXT TEST", 20);
+    memcpy(rom + 0x20, "STRAY  CONTEXT  TEST", 20);
     rom[0x3e] = 'E';
     for (i = 0; i < sizeof(boot) / sizeof(boot[0]); i++)
     {
@@ -101,8 +101,10 @@ int main(int argc, char **argv)
         state = malloc(save_size());
         assert(state && save(state, save_size()));
         ram[0x901] = 1;
-        run();
-        assert(!save(state, save_size()));
+        /* The game has gone astray: its frames go on as the console's do. */
+        for (i = 0; i < 4; i++)
+            run();
+        assert(save(state, save_size()));
 
         /* The replacement does not share object names with the old context.
          * Allocate frontend buffers before the core learns about the switch. */
@@ -137,7 +139,7 @@ int main(int argc, char **argv)
                         renderers[r], buffers[i], textures[i]);
                 return 1;
             }
-        printf("PASS: frontend objects survive stopped %s context replacement and unload\n", renderers[r]);
+        printf("PASS: frontend objects survive %s context replacement and unload\n", renderers[r]);
         gl_shutdown();
         gl_frame = NULL;
         gl_frame_cap = 0;

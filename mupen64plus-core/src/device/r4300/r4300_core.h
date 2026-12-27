@@ -241,6 +241,13 @@ unsigned int get_r4300_emumode(struct r4300_core* r4300);
  * Useful for getting fast access to a zone with executable code. */
 uint32_t *fast_mem_access(struct r4300_core* r4300, uint32_t address);
 
+/* Where no memory answers a fetch, and what is fetched there */
+int nothing_to_fetch(struct r4300_core* r4300, uint32_t address);
+uint32_t *fetch_of_nothing(uint32_t address);
+
+/* Where a run into the next page goes on, past those of zeros */
+uint32_t past_empty_pages(struct r4300_core* r4300, uint32_t address);
+
 int r4300_read_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_t* value);
 int r4300_read_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_t* value);
 int r4300_write_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_t value, uint32_t mask);
