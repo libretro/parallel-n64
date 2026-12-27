@@ -7,15 +7,16 @@
  *
  * The RDP takes texel floor(_c + x * _step) for the rectangle's pixel x. A GPU
  * reads at the middle of its own pixels, @_scale of them to one of the RDP's:
- * from what this gives, by _step a pixel, that is the same texel, all over
- * the RDP's pixel where it steps by a texel or less. */
+ * from what this gives, by _step a pixel, the first of them is the same texel,
+ * and all of them are where it steps by a whole texel or a half, a quarter
+ * ... of one. */
 static INLINE float rdp_texrect_start(float _c, float _step, float _scale)
 {
    const float size  = _step < 0.0f ? -_step : _step;
    /* what every pixel's coordinate has over a multiple of @unit has no part
     * in which texel it is in, and could put the GPU between two of them */
    float unit        = 1.0f;
-   float whole;
+   float whole, half;
 
    while (unit > 1.0f / 1024.0f && size / unit != (float)(int)(size / unit))
       unit *= 0.5f;
@@ -23,13 +24,13 @@ static INLINE float rdp_texrect_start(float _c, float _step, float _scale)
    if (whole > _c)
       whole -= unit;
 
-   /* pixels further than a texel apart: the first texel's middle */
-   if (size > _scale)
-      return whole + 0.5f - 0.5f * _step / _scale;
-   /* down from the end of the first texel, not from its start */
-   if (_step < 0.0f)
-      return whole + (size < 1.0f ? size : 1.0f);
-   return whole;
+   /* every pixel's coordinate is one of the units' starts: its GPU's first is
+    * read within that unit. In the middle of it, if not half a GPU's pixel
+    * from where the unit starts, or, down, from where it ends */
+   half = 0.5f * size / _scale;
+   if (half >= unit)
+      return whole + 0.5f * unit - 0.5f * _step / _scale;
+   return _step < 0.0f ? whole + unit : whole;
 }
 
 /* The same for one that is filtered. At pixel x the RDP weighs texel

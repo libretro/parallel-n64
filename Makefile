@@ -2208,8 +2208,13 @@ test_rsp_othermode$(EXE_EXT): tools/test_rsp_othermode.c Graphics/RSP/rsp_otherm
 	$(CC) -std=c89 -pedantic $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(LIBRETRO_COMM_DIR)/include \
 		tools/test_rsp_othermode.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# where a texture rectangle starts on a GPU (tools/test_rdp_texrect.c)
+test_rdp_texrect$(EXE_EXT): tools/test_rdp_texrect.c Graphics/RDP/rdp_texrect.h
+	$(CC) -std=c89 -pedantic $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(LIBRETRO_COMM_DIR)/include \
+		tools/test_rdp_texrect.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
+
 # what S2DEX has loaded and run already (tools/test_rsp_s2dex.c)
-test_rsp_s2dex$(EXE_EXT): tools/test_rsp_s2dex.c Graphics/RSP/rsp_s2dex.h
+test_rsp_s2dex$(EXE_EXT): tools/test_rsp_s2dex.c Graphics/RSP/rsp_s2dex.h Graphics/RDP/rdp_texrect.h
 	$(CC) -std=c89 -pedantic $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(LIBRETRO_COMM_DIR)/include \
 		tools/test_rsp_s2dex.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
@@ -3165,7 +3170,7 @@ CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
 CORE_CHECKS += test_gln64_scale$(EXE_EXT)
-CORE_CHECKS += test_rsp_othermode$(EXE_EXT) test_rsp_s2dex$(EXE_EXT)
+CORE_CHECKS += test_rsp_othermode$(EXE_EXT) test_rsp_s2dex$(EXE_EXT) test_rdp_texrect$(EXE_EXT)
 CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT)
 
 # A test's rule names its sources and few of the headers: one built before the
