@@ -201,9 +201,9 @@ static void test_known_pipelines(void)
 	/* no fetch bug when upscaled; extract_vram and the upscaler's color
 	 * pass at 1x and at 4x; the upscaler's motion pass by depth state,
 	 * its writers, with the mask and without, the mask alone, of those
-	 * seen through and of what is beside something nearer, and the depth in
-	 * steps */
-	CHECK(known_graphics == (4 + 1) + 2 * 16 + 2 + 4 + 2 * 2 + 2 + 1 && known_compute == 2 * 4 + 2 * 4 && known_bad == 0,
+	 * seen through and of what is beside something nearer, the motion of
+	 * what is seen over a plain colour, and the depth in steps */
+	CHECK(known_graphics == (4 + 1) + 2 * 16 + 2 + 4 + 2 * 2 + 2 + 1 + 1 && known_compute == 2 * 4 + 2 * 4 && known_bad == 0,
 			"and at 4x with the temporal upscaler");
 }
 
