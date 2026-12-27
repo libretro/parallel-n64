@@ -46,7 +46,8 @@ static struct
 	gli_readback readback;
 	/* what each slot's read was for */
 	color_copy geometry[GLI_READBACK_MAX_SLOTS];
-} c2r = { 0, NULL, NULL, NULL, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, NULL, { 1 }, { { 0 } } };
+	gli_readback_watch watch[GLI_READBACK_MAX_SLOTS];
+} c2r = { 0, NULL, NULL, NULL, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, NULL, { 1 }, { { 0 } }, { { 0 } } };
 
 static const u32 allowedRealWidths[3] = { 320, 480, 640 };
 
@@ -329,6 +330,26 @@ static void write_slot(u32 _slot, const color_copy *_g)
 	c2r.bufferReader->ops->clean_up(c2r.bufferReader);
 }
 
+static u32 copy_bytes(const color_copy *_g)
+{
+	return _g->numPixels << _g->size >> 1;
+}
+
+static void watch(u32 _slot)
+{
+	const color_copy *g = &c2r.geometry[_slot];
+	gli_readback_watch_set(&c2r.watch[_slot], RDRAM, RDRAMSize + 1, g->startAddress, copy_bytes(g));
+}
+
+/* what a copy wrote is no change by the game */
+static void rewatch(void)
+{
+	u32 i;
+	for (i = 0; i < c2r.readback.slots; ++i)
+		if (gli_readback_pending(&c2r.readback, i))
+			watch(i);
+}
+
 static int ready_op(void *_ctx, u32 _slot, int _wait)
 {
 	(void)_ctx;
@@ -339,9 +360,25 @@ static void write_op(void *_ctx, u32 _slot)
 {
 	(void)_ctx;
 	write_slot(_slot, &c2r.geometry[_slot]);
+	rewatch();
 }
 
-static const gli_readback_ops readback_ops = { ready_op, write_op, NULL };
+/* A picture left on screen is written; one the game has left is the next
+ * copy's to write, unless its RDRAM has been given to something else. */
+static int wanted_op(void *_ctx, u32 _slot)
+{
+	const color_copy *g = &c2r.geometry[_slot];
+	const u32 origin = *REG.VI_ORIGIN & 0xFFFFFFu;
+	(void)_ctx;
+	if (!gli_readback_watch_same(&c2r.watch[_slot], RDRAM))
+		return GLI_READBACK_DROP;
+	if ((*REG.VI_STATUS & 3) == 0 || *REG.VI_H_START == 0 ||
+			origin - g->startAddress >= copy_bytes(g))
+		return GLI_READBACK_LEAVE;
+	return GLI_READBACK_WRITE;
+}
+
+static const gli_readback_ops readback_ops = { ready_op, write_op, NULL, wanted_op };
 
 void gli_c2r_poll(void)
 {
@@ -351,6 +388,7 @@ void gli_c2r_poll(void)
 void gli_c2r_state_loaded(void)
 {
 	gli_readback_state_loaded(&c2r.readback, gli_core_count());
+	rewatch();
 }
 
 static void copy(u32 _startAddress, u32 _endAddress, bool _sync)
@@ -411,6 +449,7 @@ static void copy(u32 _startAddress, u32 _endAddress, bool _sync)
 		write_slot(slot, &g);
 	} else {
 		c2r.geometry[slot] = g;
+		watch(slot);
 		gli_readback_issued(&c2r.readback, now);
 	}
 

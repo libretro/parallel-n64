@@ -37,6 +37,9 @@
 #include "Graphics/gli_context.h"
 #include "Graphics/PixelBuffer.h"
 
+static u32 memory_[0x800000 / 4];
+u8 *RDRAM = (u8 *)memory_;
+
 static int failures;
 
 static void check(int _ok, const char *_what)

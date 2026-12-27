@@ -33,11 +33,12 @@ static struct
 	gli_readback readback;
 	/* what each slot's read was for */
 	gli_rdram_write geometry[GLI_READBACK_MAX_SLOTS];
+	gli_readback_watch watch[GLI_READBACK_MAX_SLOTS];
 	u32 frameCount;
 	gli_tex *pColorTexture;
 	gli_tex *pDepthTexture;
 	struct FrameBuffer *pCurFrameBuffer;
-} d2r = { 0, { NULL, NULL, NULL }, 1, 0, { 1 }, { { 0 } }, 0xFFFFFFFFu, NULL, NULL, NULL };
+} d2r = { 0, { NULL, NULL, NULL }, 1, 0, { 1 }, { { 0 } }, { { 0 } }, 0xFFFFFFFFu, NULL, NULL, NULL };
 
 static void init_texture(gli_tex *_t, u32 _bytes)
 {
@@ -243,13 +244,36 @@ static void write_slot(u32 _slot, const gli_rdram_write *_w)
 	buffer->ops->unbind(buffer);
 }
 
+static void watch(u32 _slot)
+{
+	const gli_rdram_write *w = &d2r.geometry[_slot];
+	gli_readback_watch_set(&d2r.watch[_slot], RDRAM, RDRAMSize + 1, w->startAddress, w->numPixels << 1);
+}
+
+/* what a copy wrote is no change by the game */
+static void rewatch(void)
+{
+	u32 i;
+	for (i = 0; i < d2r.readback.slots; ++i)
+		if (gli_readback_pending(&d2r.readback, i))
+			watch(i);
+}
+
 static void write_op(void *_ctx, u32 _slot)
 {
 	(void)_ctx;
 	write_slot(_slot, &d2r.geometry[_slot]);
+	rewatch();
 }
 
-static const gli_readback_ops readback_ops = { ready_op, write_op, NULL };
+/* nothing of it, once its RDRAM has been given to something else */
+static int wanted_op(void *_ctx, u32 _slot)
+{
+	(void)_ctx;
+	return gli_readback_watch_same(&d2r.watch[_slot], RDRAM) ? GLI_READBACK_WRITE : GLI_READBACK_DROP;
+}
+
+static const gli_readback_ops readback_ops = { ready_op, write_op, NULL, wanted_op };
 
 void gli_d2r_poll(void)
 {
@@ -259,6 +283,7 @@ void gli_d2r_poll(void)
 void gli_d2r_state_loaded(void)
 {
 	gli_readback_state_loaded(&d2r.readback, gli_core_count());
+	rewatch();
 }
 
 static bool copy(u32 _startAddress, u32 _endAddress, bool _sync)
@@ -313,6 +338,7 @@ static bool copy(u32 _startAddress, u32 _endAddress, bool _sync)
 			return 0;
 	} else {
 		d2r.geometry[slot] = w;
+		watch(slot);
 		gli_readback_issued(&d2r.readback, now);
 	}
 

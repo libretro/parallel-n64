@@ -81,7 +81,9 @@ static void write_op(void *_ctx, u32 _slot)
 	write_as(_slot, gpu.geometry[_slot]);
 }
 
-static const gli_readback_ops ops = { ready, write_op, NULL };
+static int answer = GLI_READBACK_WRITE;
+static int wanted_op(void *_ctx, u32 _slot) { (void)_ctx; (void)_slot; return answer; }
+static const gli_readback_ops ops = { ready, write_op, NULL, wanted_op };
 
 static int failures;
 static int quiet;
@@ -241,6 +243,28 @@ static void polls_and_states(u32 _slots, u32 _start)
 	poll(_start + half + 3 * FRAME);
 	wrote("a slow read is not written", 1, 0);
 
+	/* its RDRAM given to something else: never written, not by a copy
+	 * either; off the screen: the next copy's to write */
+	restart(_slots, 1);
+	issue(0, _start);
+	poll(_start + half);
+	answer = GLI_READBACK_DROP;
+	poll(_start + half + FRAME);
+	answer = GLI_READBACK_WRITE;
+	poll(_start + half + 2 * FRAME);
+	issue(1, _start + 3 * FRAME);
+	wrote("a read is written over what took its place", 0, 0);
+	restart(_slots, 1);
+	issue(0, _start);
+	answer = GLI_READBACK_LEAVE;
+	for (i = 0; i < 4; ++i)
+		poll(_start + half + i * FRAME);
+	wrote("a picture off the screen is written by a poll", 0, 0);
+	++gpu.now;
+	issue(1, _start + 5 * FRAME);
+	wrote("nor is it by the next copy", 1, 0);
+	answer = GLI_READBACK_WRITE;
+
 	/* a copy a frame: the copies write, the polls nothing */
 	restart(_slots, 1);
 	for (i = 0; i < 6; ++i) {
@@ -295,12 +319,46 @@ static void polls_and_states(u32 _slots, u32 _start)
 	wrote("a copy does not write the frame ahead's", 1, 0);
 }
 
+/* a load of another program under a picture, wherever it is in it */
+static void watches(void)
+{
+	static u32 memory[65536];
+	static gli_readback_watch w;
+	const u8 *m = (const u8 *)memory;
+	u32 at;
+	for (at = 0; at < 65536; ++at)
+		memory[at] = at * 2654435761u;
+	gli_readback_watch_set(&w, m, sizeof(memory), 0x4000, 320 * 240 * 2);
+	if (!gli_readback_watch_same(&w, m))
+		fail("nothing changed, and it is said to", 0, 0, 0, 0);
+	for (at = 0x4000 / 4; at + 256 <= (0x4000 + 320 * 240 * 2) / 4; at += 160) {
+		u32 i;
+		int same;
+		for (i = 0; i < 160; ++i)
+			memory[at + i] ^= 1;
+		same = gli_readback_watch_same(&w, m);
+		for (i = 0; i < 160; ++i)
+			memory[at + i] ^= 1;
+		if (same)
+			fail("a block loaded under it is not seen", 0, 0, at, 0);
+	}
+	memory[0x3FFC / 4] ^= 1;
+	if (!gli_readback_watch_same(&w, m))
+		fail("what is before it is taken for its own", 0, 0, 0, 0);
+	/* at the end of RDRAM, past it, and small */
+	gli_readback_watch_set(&w, m, sizeof(memory), sizeof(memory) - 64, 4096);
+	gli_readback_watch_set(&w, m, sizeof(memory), sizeof(memory) + 64, 4096);
+	if (!gli_readback_watch_same(&w, m) || w.count != 0)
+		fail("something watched past the end", 0, 0, 0, 0);
+}
+
 int main(void)
 {
 	unsigned runs = 0;
 	u32 slots, lag, syncEvery;
 	int current_failures;
 
+	watches();
 	for (slots = 1; slots <= 3; ++slots)
 		for (lag = 0; lag <= 5; ++lag)
 			for (syncEvery = 0; syncEvery <= 4; ++syncEvery) {
