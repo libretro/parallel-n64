@@ -1,4 +1,4 @@
-/* test_rdp_triangle -- Glide64 drawing RDP triangles with W at or
+/* test_rdp_triangle -- the renderers drawing RDP triangles with W at or
  * below zero.
  *
  * GoldenEye builds the frigate level's water and sky as RDP triangles on
@@ -62,7 +62,8 @@ static void check_cut(const char *_name, const rdp_tri_plane *_pl, const rdp_tri
    unsigned written, i, j, k;
    int list = 0;
 
-   written = rdp_tri_cut(_c, _n, 1, out, &list);
+   memcpy(out, _c, _n * sizeof(*out));
+   written = rdp_tri_cut(out, _n, 1, &list);
    check(list, "%s: not cut", _name);
    check(written % 3 == 0 && written <= RDP_TRI_MAX_POINTS(_n), "%s: %u points", _name, written);
 
@@ -198,21 +199,24 @@ int main(void)
    memcpy(ahead, water, sizeof(ahead));
    for (i = 0; i < 4; ++i)
       ahead[i].w = 0x8000 + i * 0x1000;
-   n = rdp_tri_cut(ahead, 4, 1, out, &list);
+   memcpy(out, ahead, sizeof(ahead));
+   n = rdp_tri_cut(out, 4, 1, &list);
    check(n == 4 && !list && memcmp(out, ahead, sizeof(ahead)) == 0, "ahead: changed (%u points)", n);
 
    check_cut("water", &pl, water, 4);
    check_cut("water, first triangle", &pl, &water[1], 3);
 
    /* without perspective W is not used: nothing cut */
-   n = rdp_tri_cut(water, 4, 0, out, &list);
-   check(n == 4 && !list, "no perspective: cut (%u points)", n);
+   memcpy(out, water, sizeof(water));
+   n = rdp_tri_cut(out, 4, 0, &list);
+   check(n == 4 && !list && memcmp(out, water, sizeof(water)) == 0, "no perspective: cut (%u points)", n);
 
    /* wholly behind: nothing drawn */
    memcpy(ahead, water, sizeof(ahead));
    for (i = 0; i < 4; ++i)
       ahead[i].w = -0x10000;
-   n = rdp_tri_cut(ahead, 4, 1, out, &list);
+   memcpy(out, ahead, sizeof(ahead));
+   n = rdp_tri_cut(out, 4, 1, &list);
    check(n == 0 && list, "behind: %u points", n);
 
    if (failures)

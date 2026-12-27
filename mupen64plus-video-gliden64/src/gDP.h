@@ -328,14 +328,7 @@ void gli_gDPPipeSync(void);
 void gli_gDPLoadSync(void);
 void gli_gDPNoOp(void);
 
-void gli_gDPTriFill( u32 w0, u32 w1 );
-void gli_gDPTriShade( u32 w0, u32 w1 );
-void gli_gDPTriTxtr( u32 w0, u32 w1 );
-void gli_gDPTriShadeTxtr( u32 w0, u32 w1 );
-void gli_gDPTriFillZ( u32 w0, u32 w1 );
-void gli_gDPTriShadeZ( u32 w0, u32 w1 );
-void gli_gDPTriTxtrZ( u32 w0, u32 w1 );
-void gli_gDPTriShadeTxtrZ( u32 w0, u32 w1 );
+void gli_gDPLLETriangle(const u32 * _cmd);
 
 bool gli_isCurrentColorImageDepthImage(void);
 bool gli_isDepthCompareEnabled(void);

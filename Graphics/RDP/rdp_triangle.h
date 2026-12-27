@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* The RDP's triangle commands as points a GPU draws, for the renderers that
- * give it triangles (Glide64, glN64). C89. */
+ * give it triangles (GLideN64, Glide64, glN64, Rice). C89. */
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,7 +38,10 @@ typedef struct rdp_tri_plane
 void rdp_tri_point_at(const rdp_tri_plane *_pl, double _x, double _y,
       rdp_tri_point *_p);
 
-/* The strip of @_n corners, as the points to draw in @_out. The GPU takes
+/* a triangle is at most as many as a strip */
+#define RDP_TRI_MAX_CORNERS 8
+
+/* The strip of @_n corners @_p, made the points to draw, in place. The GPU takes
  * texture coordinates by perspective from each vertex's W; where W
  * reaches zero or below inside the triangle, near the horizon, that is no
  * longer the RDP's S/W and T/W and the texture warps across the triangle.
@@ -46,11 +49,10 @@ void rdp_tri_point_at(const rdp_tri_plane *_pl, double _x, double _y,
  * RDP steps it, to where W is at least RDP_TRI_MIN_W, and given as
  * triangles. Returns the points written; @_list says whether they are
  * triangles rather than the strip. */
-unsigned rdp_tri_cut(const rdp_tri_point *_c, unsigned _n, int _persp,
-      rdp_tri_point *_out, int *_list);
+unsigned rdp_tri_cut(rdp_tri_point *_p, unsigned _n, int _persp, int *_list);
 
 /* the most points a command turns into */
-#define RDP_TRI_POINTS RDP_TRI_MAX_POINTS(8)
+#define RDP_TRI_POINTS RDP_TRI_MAX_POINTS(RDP_TRI_MAX_CORNERS)
 
 /* The triangle command @_cmd, with the coefficients its opcode says it has,
  * as rdp_tri_cut gives it. Fewer than 3 points: nothing to draw. Shade is 0

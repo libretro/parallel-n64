@@ -14,7 +14,7 @@
 #include "Config.h"
 #include "TextureFilterHandler.h"
 #include "gli_drawer.h"
-#include "gli_lle_tri.h"
+#include "../../Graphics/RDP/rdp_triangle.h"
 #include "gli_framebuffer.h"
 #include "../../Graphics/rdp_coverage.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
@@ -961,70 +961,57 @@ void gli_gDPNoOp(void)
  *    based on sources of ziggy's z64      *
  *******************************************/
 
-static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuffer, const u32 * _pRdpCmd)
+/* a shade of an RDP triangle, from its s15.16, to 8 bits */
+static f32 lle_shade(f64 _c)
 {
-	u32 tile;
+	_c = _c > 255.0 * 65536.0 ? 255.0 * 65536.0 : _c;
+	_c = _c < 0.0 ? 0.0 : _c;
+	return (f32)(s32)(_c / 65536.0) * FIXED2FLOATRECIPCOLOR8;
+}
+
+/* The triangle command @_cmd, with the coefficients its opcode says it has.
+ * The GPU takes S and T by perspective from each vertex's W: the RDP's own,
+ * nothing added to it, gives the RDP's S/W and T/W between them. */
+void gli_gDPLLETriangle(const u32 * _cmd)
+{
+	const u32 texture = _cmd[0] >> 25 & 1;
+	const int persp = gDP.otherMode.texturePersp != 0;
+	const int zprim = gDP.otherMode.depthSource == G_ZS_PRIM;
+	/* One without a depth is not tested and leaves none, as a display list's.
+	 * (The RDP takes its first two words for one, which overflows across it.) */
+	const int untested = (_cmd[0] >> 24 & 1) == 0 && !zprim &&
+		(gDP.otherMode.depthCompare != 0 || gDP.otherMode.depthUpdate != 0);
+	const u32 tile = _SHIFTR(_cmd[0], 16, 3);
 	gDPTile *textureTileOrg[2];
 	f32 textureScaleOrg[2];
-	/* an RDP triangle is at most eight corners as a strip */
-	gli_lle_corner corners[8];
-	gli_lle_plane plane;
-	u32 numCorners = 0;
-	gli_lle_mode mode;
+	rdp_tri_point points[RDP_TRI_POINTS];
 	SPVertex * vtx;
-	u32 numVtx;
 	int list;
-	int untested;
-	int j;
-	int xleft;
-	int xright;
-	int xleft_inc;
-	int xright_inc;
-	int r;
-	int g;
-	int b;
-	int a;
-	int z;
-	int s;
-	int t;
-	int w;
-	int drdx;
-	int dgdx;
-	int dbdx;
-	int dadx;
-	int dzdx;
-	int dsdx;
-	int dtdx;
-	int dwdx;
-	int drde;
-	int dgde;
-	int dbde;
-	int dade;
-	int dzde;
-	int dsde;
-	int dtde;
-	int dwde;
-	int flip;
-	s32 yl;
-	s32 ym;
-	s32 yh;
-	s32 xl;
-	s32 xm;
-	s32 xh;
-	s32 dxldy;
-	s32 dxhdy;
-	s32 dxmdy;
-	u32 w3;
-	u32 w4;
-	u32 w5;
-	u32 w6;
-	u32 w7;
-	u32 w8;
-	const u32 * shade_base;
-	const u32 * texture_base;
-	const u32 * zbuffer_base;
-	gSP.texture.level = _SHIFTR(_w1, 19, 3);
-	tile = _SHIFTR(_w1, 16, 3);
+	u32 i, n;
+
+	gSP.texture.level = _SHIFTR(_cmd[0], 19, 3);
+	n = rdp_tri_points(_cmd, persp, points, &list);
+	if (n < 3)
+		return;
+
+	vtx = gli_drawer_dma_vertices(n);
+	for (i = 0; i < n; ++i, ++vtx) {
+		const rdp_tri_point * const p = &points[i];
+		vtx->x = (f32)p->x;
+		vtx->y = (f32)p->y;
+		/* 1.0 is the farthest there is, for the primitive's depth too */
+		vtx->z = zprim ? gDP.primDepth.z : p->z < 2147483648.0 ? (f32)(p->z / 2147483648.0) : 1.0f;
+		vtx->w = texture != 0 && persp ? (f32)(4294901760.0 / p->w) : 1.0f;
+		vtx->r = lle_shade(p->r);
+		vtx->g = lle_shade(p->g);
+		vtx->b = lle_shade(p->b);
+		vtx->a = lle_shade(p->a);
+		if (texture != 0) {
+			vtx->s = (f32)(persp ? p->s / p->w * 1024.0 : p->s / 2097152.0);
+			vtx->t = (f32)(persp ? p->t / p->w * 1024.0 : p->t / 2097152.0);
+		}
+	}
+
 	textureTileOrg[0] = gSP.textureTile[0];
 	textureTileOrg[1] = gSP.textureTile[1];
 	gSP.textureTile[0] = &gDP.tiles[tile];
@@ -1037,206 +1024,18 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 	textureScaleOrg[1] = gSP.texture.scalet;
 	gSP.texture.scales = 1.0f;
 	gSP.texture.scalet = 1.0f;
-
-	drdx = 0;
-	dgdx = 0;
-	dbdx = 0;
-	dadx = 0;
-	dzdx = 0;
-	dsdx = 0;
-	dtdx = 0;
-	dwdx = 0;
-	drde = 0;
-	dgde = 0;
-	dbde = 0;
-	dade = 0;
-	dzde = 0;
-	dsde = 0;
-	dtde = 0;
-	dwde = 0;
-	flip = (_w1 & 0x800000) ? 1 : 0;
-
-
-	shade_base = _pRdpCmd + 8;
-	texture_base = _pRdpCmd + 8;
-	zbuffer_base = _pRdpCmd + 8;
-
-	if (_shade != 0) {
-		texture_base += 16;
-		zbuffer_base += 16;
-	}
-	if (_texture != 0) {
-		zbuffer_base += 16;
-	}
-
-	w3 = _pRdpCmd[2];
-	w4 = _pRdpCmd[3];
-	w5 = _pRdpCmd[4];
-	w6 = _pRdpCmd[5];
-	w7 = _pRdpCmd[6];
-	w8 = _pRdpCmd[7];
-
-	yl = (_w1 & 0x3fff);
-	ym = ((_w2 >> 16) & 0x3fff);
-	yh = ((_w2 >>  0) & 0x3fff);
-	xl = (s32)(w3);
-	xh = (s32)(w5);
-	xm = (s32)(w7);
-	dxldy = (s32)(w4);
-	dxhdy = (s32)(w6);
-	dxmdy = (s32)(w8);
-
-	if (yl & (0x800<<2)) yl |= 0xfffff000<<2;
-	if (ym & (0x800<<2)) ym |= 0xfffff000<<2;
-	if (yh & (0x800<<2)) yh |= 0xfffff000<<2;
-
-	yh &= ~3;
-
-	r = 0xff; g = 0xff; b = 0xff; a = 0xff; z = 0xffff0000; s = 0;  t = 0;  w = 0x30000;
-
-	if (_shade != 0) {
-		r    = (shade_base[0] & 0xffff0000) | ((shade_base[+4 ] >> 16) & 0x0000ffff);
-		g    = ((shade_base[0 ] << 16) & 0xffff0000) | (shade_base[4 ] & 0x0000ffff);
-		b    = (shade_base[1 ] & 0xffff0000) | ((shade_base[5 ] >> 16) & 0x0000ffff);
-		a    = ((shade_base[1 ] << 16) & 0xffff0000) | (shade_base[5 ] & 0x0000ffff);
-		drdx = (shade_base[2 ] & 0xffff0000) | ((shade_base[6 ] >> 16) & 0x0000ffff);
-		dgdx = ((shade_base[2 ] << 16) & 0xffff0000) | (shade_base[6 ] & 0x0000ffff);
-		dbdx = (shade_base[3 ] & 0xffff0000) | ((shade_base[7 ] >> 16) & 0x0000ffff);
-		dadx = ((shade_base[3 ] << 16) & 0xffff0000) | (shade_base[7 ] & 0x0000ffff);
-		drde = (shade_base[8 ] & 0xffff0000) | ((shade_base[12] >> 16) & 0x0000ffff);
-		dgde = ((shade_base[8 ] << 16) & 0xffff0000) | (shade_base[12] & 0x0000ffff);
-		dbde = (shade_base[9 ] & 0xffff0000) | ((shade_base[13] >> 16) & 0x0000ffff);
-		dade = ((shade_base[9 ] << 16) & 0xffff0000) | (shade_base[13] & 0x0000ffff);
-	}
-	if (_texture != 0) {
-		s    = (texture_base[0 ] & 0xffff0000) | ((texture_base[4 ] >> 16) & 0x0000ffff);
-		t    = ((texture_base[0 ] << 16) & 0xffff0000)      | (texture_base[4 ] & 0x0000ffff);
-		w    = (texture_base[1 ] & 0xffff0000) | ((texture_base[5 ] >> 16) & 0x0000ffff);
-		/* w = abs(w); */
-		dsdx = (texture_base[2 ] & 0xffff0000) | ((texture_base[6 ] >> 16) & 0x0000ffff);
-		dtdx = ((texture_base[2 ] << 16) & 0xffff0000)      | (texture_base[6 ] & 0x0000ffff);
-		dwdx = (texture_base[3 ] & 0xffff0000) | ((texture_base[7 ] >> 16) & 0x0000ffff);
-		dsde = (texture_base[8 ] & 0xffff0000) | ((texture_base[12] >> 16) & 0x0000ffff);
-		dtde = ((texture_base[8 ] << 16) & 0xffff0000)      | (texture_base[12] & 0x0000ffff);
-		dwde = (texture_base[9 ] & 0xffff0000) | ((texture_base[13] >> 16) & 0x0000ffff);
-	}
-	if (_zbuffer != 0) {
-		z    = zbuffer_base[0];
-		dzdx = zbuffer_base[1];
-		dzde = zbuffer_base[2];
-	}
-
-	/* every value as the RDP has it, a plane over the screen */
-	plane.x0 = (f64)xh / 65536.0;
-	plane.y0 = (f64)yh / 4.0;
-	plane.dxhdy = (f64)dxhdy / 65536.0;
-	plane.v[0] = r; plane.v[1] = g; plane.v[2] = b; plane.v[3] = a;
-	plane.v[4] = (f64)(u32)z; plane.v[5] = s; plane.v[6] = t; plane.v[7] = w;
-	plane.dvdx[0] = drdx; plane.dvdx[1] = dgdx; plane.dvdx[2] = dbdx; plane.dvdx[3] = dadx;
-	plane.dvdx[4] = dzdx; plane.dvdx[5] = dsdx; plane.dvdx[6] = dtdx; plane.dvdx[7] = dwdx;
-	plane.dvde[0] = drde; plane.dvde[1] = dgde; plane.dvde[2] = dbde; plane.dvde[3] = dade;
-	plane.dvde[4] = dzde; plane.dvde[5] = dsde; plane.dvde[6] = dtde; plane.dvde[7] = dwde;
-
-	xh <<= 2;  xm <<= 2;  xl <<= 2;
-
-#define XSCALE(x) ((float)(x)/(1<<18))
-#define YSCALE(y) ((float)(y)/(1<<2))
-#define PERSP_EN (gDP.otherMode.texturePersp != 0)
-
-	xleft = xm;
-	xright = xh;
-	xleft_inc = dxmdy;
-	xright_inc = dxhdy;
-
-	while (yh<ym &&
-		!((!flip && xleft < xright+0x10000) ||
-		 (flip && xleft > xright-0x10000))) {
-		xleft += xleft_inc;
-		xright += xright_inc;
-		yh++;
-	}
-
-	j = ym-yh;
-	if (j > 0) {
-		if ((!flip && xleft < xright) || (flip/* && xleft > xright*/))
-		{
-			gli_lle_corner_at(&plane, XSCALE(xleft), YSCALE(yh), &corners[numCorners++]);
-		}
-		if ((!flip/* && xleft < xright*/) || (/*flip &&*/ xleft > xright))
-		{
-			gli_lle_corner_at(&plane, XSCALE(xright), YSCALE(yh), &corners[numCorners++]);
-		}
-		xleft += xleft_inc*j;  xright += xright_inc*j;
-		/* render ... */
-	}
-
-	if (xl != xh)
-		xleft = xl;
-
-	/* if (yl-ym > 0) */
-	{
-		if ((!flip && xleft <= xright) ||
-				(flip/* && xleft >= xright*/))
-		{
-			gli_lle_corner_at(&plane, XSCALE(xleft), YSCALE(ym), &corners[numCorners++]);
-		}
-		if ((!flip/* && xleft <= xright*/) ||
-				(/*flip && */xleft >= xright))
-		{
-			gli_lle_corner_at(&plane, XSCALE(xright), YSCALE(ym), &corners[numCorners++]);
-		}
-	}
-	xleft_inc = dxldy;
-	xright_inc = dxhdy;
-
-	j = yl-ym;
-	/* j--; ? */
-	xleft += xleft_inc*j;  xright += xright_inc*j;
-
-	while (yl>ym &&
-		   !((!flip && xleft < xright+0x10000) ||
-			 (flip && xleft > xright-0x10000))) {
-		xleft -= xleft_inc;    xright -= xright_inc;
-		--j;
-		--yl;
-	}
-
-	/* render ... */
-	if (j >= 0) {
-		if ((!flip && xleft <= xright) ||
-				(flip/* && xleft >= xright*/))
-		{
-			gli_lle_corner_at(&plane, XSCALE(xleft), YSCALE(yl), &corners[numCorners++]);
-		}
-		if ((!flip/* && xleft <= xright*/) ||
-				(/*flip &&*/ xleft >= xright))
-		{
-			gli_lle_corner_at(&plane, XSCALE(xright), YSCALE(yl), &corners[numCorners++]);
-		}
-	}
-
-	if (_texture != 0)
+	if (texture != 0)
 		gDP.changed |= CHANGED_TILE;
-	/* One without a depth is not tested and leaves none, as a display list's.
-	 * (The RDP takes its first two words for one, which overflows across it.) */
-	untested = _zbuffer == 0 && gDP.otherMode.depthSource != G_ZS_PRIM &&
-		(gDP.otherMode.depthCompare != 0 || gDP.otherMode.depthUpdate != 0);
 	if (untested) {
 		gSP.geometryMode &= ~G_ZBUFFER;
 		gDP.changed |= CHANGED_RENDERMODE;
 	}
 
-	mode.shade = _shade != 0;
-	mode.texture = _texture != 0;
-	mode.persp = PERSP_EN;
-	mode.zprim = gDP.otherMode.depthSource == G_ZS_PRIM;
-	mode.primZ = gDP.primDepth.z;
-	vtx = gli_drawer_dma_vertices(GLI_LLE_MAX_VERTICES(8));
-	numVtx = gli_lle_vertices(corners, numCorners, &mode, vtx, &list);
 	if (list)
-		gli_drawer_draw_screen_triangles(numVtx);
+		gli_drawer_draw_screen_triangles(n);
 	else
-		gli_drawer_draw_screen_strip(numVtx);
+		gli_drawer_draw_screen_strip(n);
+
 	if (untested) {
 		gSP.geometryMode |= G_ZBUFFER;
 		gDP.changed |= CHANGED_RENDERMODE;
@@ -1246,51 +1045,6 @@ static void gDPLLETriangle(u32 _w1, u32 _w2, int _shade, int _texture, int _zbuf
 	gSP.texture.scales = textureScaleOrg[0];
 	gSP.texture.scalet = textureScaleOrg[1];
 	/* (the next draw is given its own tiles and scale again) */
-	if (_texture != 0)
+	if (texture != 0)
 		gSP.changed |= CHANGED_TEXTURE;
-}
-
-static void gDPTriangle(u32 _w1, u32 _w2, int shade, int texture, int zbuffer)
-{
-	gDPLLETriangle(_w1, _w2, shade, texture, zbuffer, RDP.cmd_lend);
-}
-
-void gli_gDPTriFill(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 0, 0, 0);
-}
-
-void gli_gDPTriShade(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 1, 0, 0);
-}
-
-void gli_gDPTriTxtr(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 0, 1, 0);
-}
-
-void gli_gDPTriShadeTxtr(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 1, 1, 0);
-}
-
-void gli_gDPTriFillZ(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 0, 0, 1);
-}
-
-void gli_gDPTriShadeZ(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 1, 0, 1);
-}
-
-void gli_gDPTriTxtrZ(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 0, 1, 1);
-}
-
-void gli_gDPTriShadeTxtrZ(u32 w0, u32 w1)
-{
-	gDPTriangle(w0, w1, 1, 1, 1);
 }

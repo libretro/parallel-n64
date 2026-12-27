@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "rdp_triangle.h"
 
 void rdp_tri_point_at(const rdp_tri_plane *_pl, double _x, double _y,
@@ -23,23 +25,20 @@ static void lerp(const rdp_tri_point *_a, const rdp_tri_point *_b, double _t,
       o[i] = a[i] + (b[i] - a[i]) * _t;
 }
 
-unsigned rdp_tri_cut(const rdp_tri_point *_c, unsigned _n, int _persp,
-      rdp_tri_point *_out, int *_list)
+unsigned rdp_tri_cut(rdp_tri_point *_p, unsigned _n, int _persp, int *_list)
 {
+   rdp_tri_point corners[RDP_TRI_MAX_CORNERS];
    unsigned i, k, written = 0;
    int cut = 0;
 
    if (_persp)
       for (i = 0; i < _n; ++i)
-         cut |= _c[i].w < RDP_TRI_MIN_W;
+         cut |= _p[i].w < RDP_TRI_MIN_W;
 
    *_list = cut;
    if (!cut)
-   {
-      for (i = 0; i < _n; ++i)
-         _out[i] = _c[i];
       return _n;
-   }
+   memcpy(corners, _p, _n * sizeof(*corners));
 
    /* each triangle of the strip, cut where W falls below the least */
    for (k = 0; k + 2 < _n; ++k)
@@ -48,7 +47,7 @@ unsigned rdp_tri_cut(const rdp_tri_point *_c, unsigned _n, int _persp,
       unsigned m = 0;
       for (i = 0; i < 3; ++i)
       {
-         const rdp_tri_point *a = &_c[k + i], *b = &_c[k + (i + 1) % 3];
+         const rdp_tri_point *a = &corners[k + i], *b = &corners[k + (i + 1) % 3];
          const double da = a->w - RDP_TRI_MIN_W, db = b->w - RDP_TRI_MIN_W;
          if (da >= 0.0)
             out[m++] = *a;
@@ -57,33 +56,24 @@ unsigned rdp_tri_cut(const rdp_tri_point *_c, unsigned _n, int _persp,
       }
       for (i = 1; i + 1 < m; ++i)
       {
-         _out[written++] = out[0];
-         _out[written++] = out[i];
-         _out[written++] = out[i + 1];
+         _p[written++] = out[0];
+         _p[written++] = out[i];
+         _p[written++] = out[i + 1];
       }
    }
    return written;
 }
 
-/* a coefficient's integer and fraction halves, which lie four words apart */
-static double coefficient(const uint32_t *_c, unsigned _i)
+/* Two coefficients, whose integer halves are in one word and the fractions
+ * in that four words on. Worked out before either is stored: they are read
+ * as a pair next. */
+static void pair(const uint32_t *_c, double *_o)
 {
-   const unsigned word = _i >> 1;
-   const uint32_t v = (_i & 1)
-      ? (_c[word] << 16) | (_c[word + 4] & 0xffff)
-      : (_c[word] & 0xffff0000) | (_c[word + 4] >> 16);
-   return (double)(int32_t)v;
-}
-
-static void coefficients(const uint32_t *_c, rdp_tri_plane *_pl, unsigned _at, unsigned _n)
-{
-   unsigned i;
-   for (i = 0; i < _n; ++i)
-   {
-      _pl->v[_at + i]    = coefficient(_c, i);
-      _pl->dvdx[_at + i] = coefficient(_c + 2, i);
-      _pl->dvde[_at + i] = coefficient(_c + 8, i);
-   }
+   const uint32_t whole = _c[0], part = _c[4];
+   const double a = (double)(int32_t)((whole & 0xffff0000) | (part >> 16));
+   const double b = (double)(int32_t)((whole << 16) | (part & 0xffff));
+   _o[0] = a;
+   _o[1] = b;
 }
 
 /* an edge's x @_n quarter lines on, wrapping as the RDP's does */
@@ -133,8 +123,6 @@ unsigned rdp_tri_points(const uint32_t *_cmd, int _persp,
    const unsigned opcode = (_cmd[0] >> 24) & 7;
    const int flip = (_cmd[0] & 0x800000) != 0;
    const uint32_t *next = _cmd + 8;
-   /* a triangle is at most eight corners as a strip */
-   rdp_tri_point corners[8];
    rdp_tri_plane plane;
    unsigned n = 0, row = 0, i;
    int32_t yl = edge_y(_cmd[0]), ym = edge_y(_cmd[1] >> 16), yh = edge_y(_cmd[1]) & ~3;
@@ -146,28 +134,50 @@ unsigned rdp_tri_points(const uint32_t *_cmd, int _persp,
    /* every value as the RDP has it, a plane over the screen; those the
     * command does not have as they always were drawn: the farthest Z, a W
     * of 3.0 */
-   for (i = 0; i < 8; ++i)
-      plane.v[i] = plane.dvdx[i] = plane.dvde[i] = 0.0;
-   plane.v[4]  = 4294901760.0;
-   plane.v[7]  = 196608.0;
    plane.x0    = (int32_t)_cmd[4] / 65536.0;
    plane.y0    = yh / 4.0;
    plane.dxhdy = dxhdy / 65536.0;
    if (opcode & 4)
    {
-      coefficients(next, &plane, 0, 4);
+      for (i = 0; i < 2; ++i)
+      {
+         pair(next + i,     &plane.v[i * 2]);
+         pair(next + 2 + i, &plane.dvdx[i * 2]);
+         pair(next + 8 + i, &plane.dvde[i * 2]);
+      }
       next += 16;
    }
+   else
+      for (i = 0; i < 4; ++i)
+         plane.v[i] = plane.dvdx[i] = plane.dvde[i] = 0.0;
    if (opcode & 2)
    {
-      coefficients(next, &plane, 5, 3);
-      next += 16;
+      double st[2], w[2];
+      const uint32_t *z = (opcode & 1) ? next + 16 : NULL;
+#define TEXTURE_PLANE(_at, _to, _z) \
+      pair(next + (_at), st); \
+      pair(next + (_at) + 1, w); \
+      (_to)[4] = (_z); \
+      (_to)[5] = st[0]; \
+      (_to)[6] = st[1]; \
+      (_to)[7] = w[0]
+      TEXTURE_PLANE(0, plane.v,    z ? (double)z[0]          : 4294901760.0);
+      TEXTURE_PLANE(2, plane.dvdx, z ? (double)(int32_t)z[1] : 0.0);
+      TEXTURE_PLANE(8, plane.dvde, z ? (double)(int32_t)z[2] : 0.0);
+#undef TEXTURE_PLANE
    }
-   if (opcode & 1)
+   else
    {
-      plane.v[4]    = (double)next[0];
-      plane.dvdx[4] = (double)(int32_t)next[1];
-      plane.dvde[4] = (double)(int32_t)next[2];
+      for (i = 4; i < 8; ++i)
+         plane.v[i] = plane.dvdx[i] = plane.dvde[i] = 0.0;
+      plane.v[4] = 4294901760.0;
+      plane.v[7] = 196608.0;
+      if (opcode & 1)
+      {
+         plane.v[4]    = (double)next[0];
+         plane.dvdx[4] = (double)(int32_t)next[1];
+         plane.dvde[4] = (double)(int32_t)next[2];
+      }
    }
 
    /* from where the edges are a pixel apart */
@@ -181,7 +191,7 @@ unsigned rdp_tri_points(const uint32_t *_cmd, int _persp,
    lines = ym - yh;
    if (lines > 0)
    {
-      n = add_row(&plane, flip, minor, major, yh, 0, corners, n, &row);
+      n = add_row(&plane, flip, minor, major, yh, 0, _out, n, &row);
       minor = edge_step(minor, dxmdy, lines);
       major = edge_step(major, dxhdy, lines);
 
@@ -190,12 +200,12 @@ unsigned rdp_tri_points(const uint32_t *_cmd, int _persp,
        * edge's end a corner of its own, as the RDP draws it */
       if (((double)minor - xl > 65536.0 || (double)xl - minor > 65536.0)
             && (flip ? minor > major : minor < major))
-         n = add_row(&plane, flip, minor, major, ym, 0, corners, n, &row);
+         n = add_row(&plane, flip, minor, major, ym, 0, _out, n, &row);
    }
 
    /* below YM the minor edge is L, from XL, whatever the M edge did */
    minor = xl;
-   n     = add_row(&plane, flip, minor, major, ym, 1, corners, n, &row);
+   n = add_row(&plane, flip, minor, major, ym, 1, _out, n, &row);
    lines = yl - ym;
    minor = edge_step(minor, dxldy, lines);
    major = edge_step(major, dxhdy, lines);
@@ -206,7 +216,7 @@ unsigned rdp_tri_points(const uint32_t *_cmd, int _persp,
       --yl;
    }
    if (yl >= ym)
-      n = add_row(&plane, flip, minor, major, yl, 1, corners, n, &row);
+      n = add_row(&plane, flip, minor, major, yl, 1, _out, n, &row);
 
-   return rdp_tri_cut(corners, n, _persp && (opcode & 2), _out, _list);
+   return rdp_tri_cut(_out, n, _persp && (opcode & 2), _list);
 }

@@ -370,52 +370,11 @@ void gli_RDP_TexRect( u32 w0, u32 w1 )
 	_TexRect(w0, w1, false);
 }
 
+/* any of the eight: its opcode says what coefficients it has */
 static
-void RDP_TriFill(u32 _w0, u32 _w1 )
+void RDP_Triangle(u32 _w0, u32 _w1 )
 {
-	gli_gDPTriFill(_w0, _w1);
-}
-
-static
-void RDP_TriShade(u32 _w0, u32 _w1 )
-{
-	gli_gDPTriShade(_w0, _w1);
-}
-
-static
-void RDP_TriTxtr(u32 _w0, u32 _w1 )
-{
-	gli_gDPTriTxtr(_w0, _w1);
-}
-
-static
-void RDP_TriShadeTxtr(u32 _w0, u32 _w1 )
-{
-	gli_gDPTriShadeTxtr(_w0, _w1);
-}
-
-static
-void RDP_TriFillZ(u32 _w0, u32 _w1 )
-{
-	gli_gDPTriFillZ(_w0, _w1);
-}
-
-static
-void RDP_TriShadeZ(u32 _w0, u32 _w1 )
-{
-	gli_gDPTriShadeZ(_w0, _w1);
-}
-
-static
-void RDP_TriTxtrZ(u32 _w0, u32 _w1 )
-{
-	gli_gDPTriTxtrZ(_w0, _w1);
-}
-
-static
-void RDP_TriShadeTxtrZ(u32 _w0, u32 _w1 )
-{
-	gli_gDPTriShadeTxtrZ(_w0, _w1);
+	gli_gDPLLETriangle(RDP.cmd_lend);
 }
 
 RDPInfo RDP;
@@ -472,8 +431,8 @@ GBIFunc LLEcmd[64] = {
 	/* 0x00 */
 	RDP_NoOp,			RDP_Unknown,		RDP_Unknown,		RDP_Unknown,
 	RDP_Unknown,		RDP_Unknown,		RDP_Unknown,		RDP_Unknown,
-	RDP_TriFill,		RDP_TriFillZ,		RDP_TriTxtr,		RDP_TriTxtrZ,
-	RDP_TriShade,		RDP_TriShadeZ,		RDP_TriShadeTxtr,	RDP_TriShadeTxtrZ,
+	RDP_Triangle,		RDP_Triangle,		RDP_Triangle,		RDP_Triangle,
+	RDP_Triangle,		RDP_Triangle,		RDP_Triangle,	RDP_Triangle,
 	/* 0x10 */
 	RDP_Unknown,		RDP_Unknown,		RDP_Unknown,		RDP_Unknown,
 	RDP_Unknown,		RDP_Unknown,		RDP_Unknown,		RDP_Unknown,
