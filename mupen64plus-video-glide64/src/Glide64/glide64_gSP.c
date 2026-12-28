@@ -140,8 +140,8 @@ void glide64gSPSegment(int32_t seg, int32_t base)
 
 void glide64gSPClipRatio(uint32_t r)
 {
-   rdp.clip_ratio = (float)vi_integer_sqrt(r);
-   g_gdp.flags |= UPDATE_VIEWPORT;
+   const int ratio = abs((int16_t)(r & 0xFFFF));
+   rdp.clip_ratio = (float)MAX(ratio, 1);
 }
 
 void glide64gSPClipVertex(uint32_t v)

@@ -76,3 +76,28 @@ unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float rat
       memcpy(out + i * floats, poly[cur][i], floats * sizeof(float));
    return n;
 }
+
+int rsp_clip_no_near_named(const void *rdram, uint32_t size, uint32_t data)
+{
+   static const char before[] = "RSP Gfx ucode ";
+   const uint8_t *bytes = (const uint8_t*)rdram;
+   uint32_t at, k;
+
+   data &= 0x1fffffff;
+   if (size < 0x800 || data > size - 0x800)
+      return 0;
+   for (at = data; at < data + 0x800 - 32; at++)
+   {
+      for (k = 0; k < sizeof(before) - 1 && bytes[(at + k) ^ 3] == (uint8_t)before[k]; k++) ;
+      if (k < sizeof(before) - 1)
+         continue;
+      for (at += k, k = 0; k < 12 && bytes[(at + k) ^ 3] > ' '; k++)
+         if (bytes[(at + k) ^ 3] == '.')
+         {
+            const uint8_t a = bytes[(at + k + 1) ^ 3], b = bytes[(at + k + 2) ^ 3], c = bytes[(at + k + 3) ^ 3];
+            return (a == 'N' && b == 'o' && c == 'N') || (a == 'R' && b == 'e' && c == 'j');
+         }
+      return 0;
+   }
+   return 0;
+}

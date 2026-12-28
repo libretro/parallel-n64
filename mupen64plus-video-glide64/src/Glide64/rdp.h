@@ -67,10 +67,6 @@ extern uint32_t gfx_plugin_accuracy;
 // Supported flags
 #define SUP_TEXMIRROR 0x00000001
 
-// Clipping flags
-#define CLIP_ZMAX 0x00000020
-#define CLIP_ZMIN 0x00000040
-
 // Flags
 #define RDP_ALPHA_COMPARE     0x00000003
 #define RDP_Z_SOURCE_SEL      0x00000004
@@ -326,7 +322,8 @@ struct RDP
    float scale_y, scale_y_bak;
 
    float clip_min_x, clip_max_x, clip_min_y, clip_max_y;
-   float clip_ratio;
+   float clip_ratio;    /* of the guard band (rsp_clip.h) */
+   int no_near_clip;    /* the microcode cuts nothing at the near plane */
 
    int updatescreen;
 
@@ -399,15 +396,6 @@ struct RDP
    int skip_drawing; //rendering is not required. used for frame buffer emulation
 
    //fog related slots. Added by Gonetz
-   // Clipping
-   int clip;     // clipping flags
-   VERTEX *vtx1; //[256] copy vertex buffer #1 (used for clipping)
-   VERTEX *vtx2; //[256] copy vertex buffer #2
-   VERTEX *vtxbuf;   // current vertex buffer (reset to vtx, used to determine current vertex buffer)
-   VERTEX *vtxbuf2;
-   int n_global;   // Used to pass the number of vertices from clip_z to clip_tri
-   int vtx_buffer;
-
    CACHE_LUT *cache[MAX_TMU]; //[MAX_CACHE]
    CACHE_LUT *cur_cache[MAX_TMU];
    int     n_cached[MAX_TMU];
@@ -491,26 +479,6 @@ static INLINE void ConvertCoordsConvert (VERTEX *v, int n)
       v[i].coord[(rdp.t1 << 1)  ] = v[i].u[1];
       v[i].coord[(rdp.t1 << 1)+1] = v[i].v[1];
    }
-}
-
-static INLINE uint32_t vi_integer_sqrt(uint32_t a)
-{
-   unsigned long op = a, res = 0, one = 1 << 30;
-
-   while (one > op) 
-      one >>= 2;
-
-   while (one != 0) 
-   {
-      if (op >= res + one) 
-      {
-         op -= res + one;
-         res += one << 1;
-      }
-      res >>= 1;
-      one >>= 2;
-   }
-   return res;
 }
 
 extern int SwapOK;

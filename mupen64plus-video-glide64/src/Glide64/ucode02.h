@@ -292,6 +292,9 @@ static bool uc2_is_s2dex;
 
 static void uc2_named(uint32_t data)
 {
+   /* and how it cuts triangles (rsp_clip.h) */
+   rdp.clip_ratio   = RSP_CLIP_DEFAULT_RATIO(settings.ucode == ucode_Fast3D);
+   rdp.no_near_clip = !settings.clip_zmin && rsp_clip_no_near_named(gfx_info.RDRAM, BMASK + 1, data);
    uc2_is_s2dex = settings.ucode == ucode_F3DEX2 && rsp_s2dex_named(gfx_info.RDRAM, BMASK + 1, data);
 }
 

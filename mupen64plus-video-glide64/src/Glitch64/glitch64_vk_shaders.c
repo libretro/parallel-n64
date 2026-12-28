@@ -106,7 +106,7 @@ const uint32_t *glitch64_vk_vertex(spv_module *m, unsigned *count)
 {
    g64_emit e;
    spv_v a_pos, a_col, a_tc0, a_tc1;
-   spv_var pos, v_shade, v_tc0, v_tc1, v_xy;
+   spv_var pos, v_shade, v_tc0, v_tc1, v_w, v_xy;
 
    e.m = m;
    e.key = NULL;
@@ -120,9 +120,8 @@ const uint32_t *glitch64_vk_vertex(spv_module *m, unsigned *count)
    v_shade = spv_output(m, T_F4, 0);
    v_tc0   = spv_output(m, T_F2, 1);
    v_tc1   = spv_output(m, T_F2, 2);
+   v_w     = spv_output(m, T_F1, 3);
    v_xy    = spv_output(m, T_F2, 4);
-   /* the RDP steps the shade evenly across the screen */
-   spv_decorate(m, v_shade.id, SPV_DEC_NOPERSPECTIVE);
 
    spv_begin_main(m);
    {
@@ -139,7 +138,11 @@ const uint32_t *glitch64_vk_vertex(spv_module *m, unsigned *count)
       /* GL's clip space over q, its depth's -1..1 as Vulkan's 0..1 */
       spv_store(m, pos, spv_vec4(m, spv_mul(m, x, inv), spv_mul(m, y, inv),
                spv_mul(m, spv_add(m, spv_mul(m, z, inv), inv), spv_f(m, 0.5f)), inv));
-      spv_store(m, v_shade, load_in(m, a_col));
+      /* the RDP steps the shade evenly across the screen: times w, and over
+       * it in the pixel. (NoPerspective is not kept by every driver where it
+       * clips.) */
+      spv_store(m, v_shade, spv_mul(m, load_in(m, a_col), spv_spread(m, inv, 4)));
+      spv_store(m, v_w, inv);
       spv_store(m, v_tc0, spv_div(m, spv_div(m, load_in(m, a_tc0), q), xy_(m, sizes)));
       spv_store(m, v_tc1, spv_div(m, spv_div(m, load_in(m, a_tc1), q), zw_(m, sizes)));
       spv_store(m, v_xy, spv_xy(m, p));
@@ -314,7 +317,7 @@ static spv_v level_of_samplers(g64_emit *e, const uint32_t *names, spv_v st)
 const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, unsigned *count)
 {
    g64_emit e;
-   spv_v v_shade, v_tc0, v_tc1, v_xy, frag;
+   spv_v v_shade, v_tc0, v_tc1, v_w, v_xy, frag;
    spv_var color, depth_out;
    uint32_t tex0, tex1, names[2];
 
@@ -349,9 +352,9 @@ const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, u
    v_shade = spv_input(m, T_F4, 0);
    v_tc0   = spv_input(m, T_F2, 1);
    v_tc1   = spv_input(m, T_F2, 2);
+   v_w     = spv_input(m, T_F1, 3);
    v_xy    = spv_input(m, T_F2, 4);
    frag    = spv_builtin_in(m, T_F4, SPV_BUILTIN_FRAGCOORD);
-   spv_decorate(m, v_shade.id, SPV_DEC_NOPERSPECTIVE);
 
    spv_begin_main(m);
    {
@@ -392,7 +395,7 @@ const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, u
          spv_v t1 = convert_texel(&e, t0, read_texel(&e, tex1, tc1, zw_(m, exact), G64VK_3POINT1));
          spv_v prim = u(&e, U_PRIM), env = u(&e, U_ENV), consts = u(&e, U_CONSTS);
          spv_v level = u(&e, U_LEVEL);
-         spv_v shade = load_in(m, v_shade);
+         spv_v shade = spv_div(m, load_in(m, v_shade), splat4(m, load_in(m, v_w)));
          spv_var lod = spv_local(m, T_F1);
          spv_var noise = spv_local(m, T_F1);
          spv_if_t l;

@@ -50,19 +50,10 @@
 #include "../../Graphics/RSP/gSP_funcs_C.h"
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/RSP/RSP_state.h"
+#include "../../../Graphics/RSP/rsp_clip.h"
 
 extern int dzdx;
 static int deltaZ;
-static VERTEX **org_vtx;
-
-typedef struct
-{
-   float d;
-   float x;
-   float y;
-} LineEquationType;
-
-#define EvaLine(li, x, y) ((li->x) * (x) + (li->y) * (y) + (li->d))
 
 /* The colours of a triangle that is not smooth, into the copies of its vertices
  * at @to: the primitive's without shade, or that of the vertex its command
@@ -84,731 +75,69 @@ static void triangle_colors(VERTEX *to, VERTEX **vtx)
    }
 }
 
-static void Create1LineEquation(LineEquationType *l, VERTEX *v1, VERTEX *v2, VERTEX *v3)
+/* A polygon with its corners on the screen, wound as its triangle: into RDRAM's
+ * depth buffer where the game may read that, and into the batch as a fan */
+void draw_fan(const grVertex *corners, unsigned count)
 {
-   float x = v3->sx;
-   float y = v3->sy;
+   grVertex *to;
+   unsigned i;
 
-   // Line between (x1,y1) to (x2,y2)
-   l->x    = v2->sy-v1->sy;
-   l->y    = v1->sx-v2->sx;
-   l->d    = -(l->x * v2->sx+ (l->y) * v2->sy);
-
-   if (EvaLine(l,x,y) * v3->oow < 0)
+   if (count < 3)
+      return;
+   DrawDepthBuffer(corners, count);
+   if ((rdp.rm & 0xC10) == 0xC10)
+      grDepthBiasLevel(-deltaZ);
+   to = grBatchTriangles(count - 2);
+   if (!to)
+      return;
+   for (i = 0; i < (count - 2) * 3; i++, to++)
    {
-      l->x = -l->x;
-      l->y = -l->y;
-      l->d = -l->d;
+      const grVertex *from = &corners[i % 3 ? i / 3 + i % 3 : 0];
+      *to   = *from;
+      to->z = ScaleZ(from->z);
    }
 }
 
-static INLINE void glide64_interpolate_colors(VERTEX *va, VERTEX *vb, VERTEX *res, float percent,
-      float va_oow, float vb_oow, float w)
+/* The line a triangle of the line microcodes is, @linew quarters of a pixel to
+ * either side */
+static void draw_line(const grVertex *corners, uint16_t linew)
 {
-   float ba = va->b * va_oow;
-   float bb = vb->b * vb_oow;
-   float ga = va->g * va_oow;
-   float gb = vb->g * vb_oow;
-   float ra = va->r * va_oow;
-   float rb = vb->r * vb_oow;
-   float aa = va->a * va_oow;
-   float ab = vb->a * vb_oow;
-   float fa = va->f * va_oow;
-   float fb = vb->f * vb_oow;
+   const grVertex *from = &corners[0], *to = &corners[1];
+   float width = linew * 0.25f, wx, wy;
+   grVertex v[4];
 
-   res->r   = (uint8_t)((ra + (rb - ra) * percent) * w);
-   res->g   = (uint8_t)((ga + (gb - ga) * percent) * w);
-   res->b   = (uint8_t)((ba + (bb - ba) * percent) * w);
-   res->a   = (uint8_t)((aa + (ab - aa) * percent) * w);
-   res->f   = (fa + (fb - fa) * percent) * w;
-}
+   if (fabs(from->x - to->x) < 0.01 && fabs(from->y - to->y) < 0.01)
+      to = &corners[2];
 
-#define interp3p(a, b, c, r1, r2) ((a)+(((b)+((c)-(b))*(r2))-(a))*(r1))
-
-static void InterpolateColors3(VERTEX *v1, VERTEX *v2, VERTEX *v3, VERTEX *out)
-{
-   LineEquationType line;
-   float aDot, bDot, scale1, tx, ty, s1, s2, den, w;
-   Create1LineEquation(&line, v2, v3, v1);
-
-   aDot   = (out->x * line.x + out->y * line.y);
-   bDot   = (v1->sx * line.x + v1->sy * line.y);
-   scale1 = ( -line.d - aDot) / ( bDot - aDot );
-   tx     = out->x + scale1 * (v1->sx - out->x);
-   ty     = out->y + scale1 * (v1->sy - out->y);
-   s1     = 101.0;
-   s2     = 101.0;
-   den    = tx - v1->sx;
-
-   if (fabs(den) > 1.0)
-      s1 = (out->x-v1->sx)/den;
-   if (s1 > 100.0f)
-      s1 = (out->y-v1->sy)/(ty-v1->sy);
-
-   den = v3->sx - v2->sx;
-   if (fabs(den) > 1.0)
-      s2 = (tx-v2->sx)/den;
-   if (s2 > 100.0f)
-      s2 =(ty-v2->sy)/(v3->sy-v2->sy);
-
-   w = 1.0f / interp3p(v1->oow,v2->oow,v3->oow,s1,s2);
-
-   out->r = (uint8_t)
-      (w * interp3p(v1->r*v1->oow,v2->r*v2->oow,v3->r*v3->oow,s1,s2));
-   out->g = (uint8_t)
-      (w * interp3p(v1->g*v1->oow,v2->g*v2->oow,v3->g*v3->oow,s1,s2));
-   out->b = (uint8_t)
-      (w * interp3p(v1->b*v1->oow,v2->b*v2->oow,v3->b*v3->oow,s1,s2));
-   out->a = (uint8_t)
-      (w * interp3p(v1->a*v1->oow,v2->a*v2->oow,v3->a*v3->oow,s1,s2));
-   out->f = interp3p(v1->f*v1->oow,v2->f*v2->oow,v3->f*v3->oow,s1,s2) * w;
-}
-
-
-static void clip_tri(int interpolate_colors)
-{
-   int i,j,index,n=rdp.n_global;
-
-   // Check which clipping is needed
-   if (rdp.clip & X_CLIP_MAX) // right of the screen
+   if (fabs(from->y - to->y) < 0.0001)
    {
-      // Swap vertex buffers
-      VERTEX *tmp     = rdp.vtxbuf2;
-      rdp.vtxbuf2     = rdp.vtxbuf;
-      rdp.vtxbuf      = tmp;
-      rdp.vtx_buffer ^= 1;
-      index           = 0;
-
-      // Check the vertices for clipping
-      for (i=0; i<n; i++)
-      {
-         bool save_inpoint = false;
-         VERTEX *first, *second, *current = NULL, *current2 = NULL;
-         j = i+1;
-         if (j == n)
-            j = 0;
-         first  = (VERTEX*)&rdp.vtxbuf2[i];
-         second = (VERTEX*)&rdp.vtxbuf2[j];
-
-         if (first->x <= rdp.clip_max_x)
-         {
-            if (second->x <= rdp.clip_max_x)   // Both are in, save the last one
-            {
-               save_inpoint = true;
-            }
-            else      // First is in, second is out, save intersection
-            {
-               current  = first;
-               current2 = second;
-            }
-         }
-         else
-         {
-            if (second->x <= rdp.clip_max_x) // First is out, second is in, save intersection & in point
-            {
-               current  = second;
-               current2 = first;
-
-               save_inpoint = true;
-            }
-         }
-
-         if (current && current2)
-         {
-            float percent       = (rdp.clip_max_x - current->x) / (current2->x - current->x);
-            rdp.vtxbuf[index].x = rdp.clip_max_x;
-            rdp.vtxbuf[index].y = current->y + (current2->y - current->y) * percent;
-            rdp.vtxbuf[index].z = current->z + (current2->z - current->z) * percent;
-            rdp.vtxbuf[index].q = current->q + (current2->q - current->q) * percent;
-            clip_tri_uv(current, current2, index, percent);
-            clip_tri_interp_colors(current, current2, index, percent, 8, interpolate_colors);
-
-         }
-
-         if (save_inpoint)
-         {
-            // Save the in point
-            rdp.vtxbuf[index++] = rdp.vtxbuf2[j];
-         }
-      }
-      n = index;
+      wx = 0.0f;
+      wy = width * rdp.scale_y;
    }
-
-   if (rdp.clip & X_CLIP_MIN) // left of the screen
+   else if (fabs(from->x - to->x) < 0.0001)
    {
-      // Swap vertex buffers
-      VERTEX *tmp = rdp.vtxbuf2;
-      rdp.vtxbuf2 = rdp.vtxbuf;
-      rdp.vtxbuf = tmp;
-      rdp.vtx_buffer ^= 1;
-      index = 0;
-
-      // Check the vertices for clipping
-      for (i=0; i<n; i++)
-      {
-         bool save_inpoint = false;
-         VERTEX *first, *second, *current = NULL, *current2 = NULL;
-         j = i+1;
-         if (j == n)
-            j = 0;
-         first = (VERTEX*)&rdp.vtxbuf2[i];
-         second = (VERTEX*)&rdp.vtxbuf2[j];
-
-         if (first->x >= rdp.clip_min_x)
-         {
-            if (second->x >= rdp.clip_min_x)   // Both are in, save the last one
-            {
-               save_inpoint = true;
-            }
-            else      // First is in, second is out, save intersection
-            {
-               current  = first;
-               current2 = second;
-            }
-         }
-         else
-         {
-            if (second->x >= rdp.clip_min_x) // First is out, second is in, save intersection & in point
-            {
-
-               current  = second;
-               current2 = first;
-
-               save_inpoint = true;
-            }
-         }
-
-         if (current && current2)
-         {
-            float percent       = (rdp.clip_min_x - current->x) / (current2->x - current->x);
-            rdp.vtxbuf[index].x = rdp.clip_min_x;
-            rdp.vtxbuf[index].y = current->y + (current2->y - current->y) * percent;
-            rdp.vtxbuf[index].z = current->z + (current2->z - current->z) * percent;
-            rdp.vtxbuf[index].q = current->q + (current2->q - current->q) * percent;
-            clip_tri_uv(current, current2, index, percent);
-            clip_tri_interp_colors(current, current2, index, percent, 8, interpolate_colors);
-         }
-
-         if (save_inpoint)
-         {
-            // Save the in point
-            rdp.vtxbuf[index++] = rdp.vtxbuf2[j];
-         }
-      }
-      n = index;
-   }
-
-   if (rdp.clip & Y_CLIP_MAX) // top of the screen
-   {
-      // Swap vertex buffers
-      VERTEX *tmp = rdp.vtxbuf2;
-      rdp.vtxbuf2 = rdp.vtxbuf;
-      rdp.vtxbuf = tmp;
-      rdp.vtx_buffer ^= 1;
-      index = 0;
-
-      // Check the vertices for clipping
-      for (i=0; i<n; i++)
-      {
-         bool save_inpoint = false;
-         VERTEX *first, *second, *current = NULL, *current2 = NULL;
-         j = i+1;
-         if (j == n)
-            j = 0;
-         first = (VERTEX*)&rdp.vtxbuf2[i];
-         second = (VERTEX*)&rdp.vtxbuf2[j];
-
-         if (first->y <= rdp.clip_max_y)
-         {
-            if (second->y <= rdp.clip_max_y)   // Both are in, save the last one
-            {
-               save_inpoint = true;
-            }
-            else      // First is in, second is out, save intersection
-            {
-               current  = first;
-               current2 = second;
-            }
-         }
-         else
-         {
-            if (second->y <= rdp.clip_max_y) // First is out, second is in, save intersection & in point
-            {
-               current  = second;
-               current2 = first;
-
-               save_inpoint = true;
-            }
-         }
-
-         if (current && current2)
-         {
-            float percent       = (rdp.clip_max_y - current->y) / (current2->y - current->y);
-            rdp.vtxbuf[index].x = current->x + (current2->x - current->x) * percent;
-            rdp.vtxbuf[index].y = rdp.clip_max_y;
-            rdp.vtxbuf[index].z = current->z + (current2->z - current->z) * percent;
-            rdp.vtxbuf[index].q = current->q + (current2->q - current->q) * percent;
-            clip_tri_uv(current, current2, index, percent);
-            clip_tri_interp_colors(current, current2, index, percent, 16, interpolate_colors);
-         }
-
-         if (save_inpoint)
-         {
-            // Save the in point
-            rdp.vtxbuf[index++] = rdp.vtxbuf2[j];
-         }
-      }
-      n = index;
-   }
-
-   if (rdp.clip & Y_CLIP_MIN) // bottom of the screen
-   {
-      // Swap vertex buffers
-      VERTEX *tmp = rdp.vtxbuf2;
-      rdp.vtxbuf2 = rdp.vtxbuf;
-      rdp.vtxbuf = tmp;
-      rdp.vtx_buffer ^= 1;
-      index = 0;
-
-      // Check the vertices for clipping
-      for (i=0; i<n; i++)
-      {
-         bool save_inpoint = false;
-         VERTEX *first, *second, *current = NULL, *current2 = NULL;
-         j = i+1;
-         if (j == n)
-            j = 0;
-         first = (VERTEX*)&rdp.vtxbuf2[i];
-         second = (VERTEX*)&rdp.vtxbuf2[j];
-
-         if (first->y >= rdp.clip_min_y)
-         {
-            if (second->y >= rdp.clip_min_y)   // Both are in, save the last one
-            {
-               save_inpoint = true;
-            }
-            else      // First is in, second is out, save intersection
-            {
-               current      = first;
-               current2     = second;
-            }
-         }
-         else
-         {
-            if (second->y >= rdp.clip_min_y) // First is out, second is in, save intersection & in point
-            {
-               current      = second;
-               current2     = first;
-               save_inpoint = true;
-            }
-         }
-
-         if (current && current2)
-         {
-            float percent       = (rdp.clip_min_y - current->y) / (current2->y - current->y);
-            rdp.vtxbuf[index].x = current->x + (current2->x - current->x) * percent;
-            rdp.vtxbuf[index].y = rdp.clip_min_y;
-            rdp.vtxbuf[index].z = current->z + (current2->z - current->z) * percent;
-            rdp.vtxbuf[index].q = current->q + (current2->q - current->q) * percent;
-            clip_tri_uv(current, current2, index, percent);
-            clip_tri_interp_colors(current, current2, index, percent, 16, interpolate_colors);
-         }
-
-         if (save_inpoint)
-         {
-            // Save the in point
-            rdp.vtxbuf[index++] = rdp.vtxbuf2[j];
-         }
-      }
-      n = index;
-   }
-
-   if (rdp.clip & CLIP_ZMAX) // far plane
-   {
-      // Swap vertex buffers
-      VERTEX *tmp;
-	  float maxZ;
-
-      tmp = (VERTEX*)rdp.vtxbuf2;
-      rdp.vtxbuf2 = rdp.vtxbuf;
-      rdp.vtxbuf = tmp;
-      rdp.vtx_buffer ^= 1;
-      index = 0;
-      maxZ = gSP.viewport.vtrans[2] + gSP.viewport.vscale[2];
-
-      // Check the vertices for clipping
-      for (i=0; i<n; i++)
-      {
-         bool save_inpoint = false;
-         VERTEX *first, *second, *current = NULL, *current2 = NULL;
-         j = i+1;
-         if (j == n)
-            j = 0;
-         first = (VERTEX*)&rdp.vtxbuf2[i];
-         second = (VERTEX*)&rdp.vtxbuf2[j];
-
-         if (first->z < maxZ)
-         {
-            if (second->z < maxZ)
-            {
-               /* Both are in, save the last one */
-               save_inpoint = true;
-            }
-            else
-            {
-               /* First is in, second is out, save intersection */
-               current  = first;
-               current2 = second;
-            }
-         }
-         else
-         {
-            if (second->z < maxZ)
-            {
-               /* First is out, second is in, save intersection & in point */
-               current      = second;
-               current2     = first;
-
-               if (second->z < maxZ)
-                  save_inpoint = true;
-            }
-         }
-
-         if (current && current2)
-         {
-            float percent       = (maxZ - current->z) / (current2->z - current->z);
-            rdp.vtxbuf[index].x = current->x + (current2->x - current->x) * percent;
-            rdp.vtxbuf[index].y = current->y + (current2->y - current->y) * percent;
-            rdp.vtxbuf[index].z = maxZ - 0.001f;;
-            rdp.vtxbuf[index].q = current->q + (current2->q - current->q) * percent;
-            clip_tri_uv(current, current2, index, percent);
-            clip_tri_interp_colors(current, current2, index, percent, 0, interpolate_colors);
-         }
-
-         /* Save the in point */
-         if (save_inpoint)
-            rdp.vtxbuf[index++] = rdp.vtxbuf2[j];
-      }
-      n = index;
-   }
-
-#if 0
-   if (rdp.clip & CLIP_ZMIN) // near Z
-   {
-      // Swap vertex buffers
-      VERTEX *tmp = rdp.vtxbuf2;
-      rdp.vtxbuf2 = rdp.vtxbuf;
-      rdp.vtxbuf = tmp;
-      rdp.vtx_buffer ^= 1;
-      index = 0;
-
-      // Check the vertices for clipping
-      for (i=0; i<n; i++)
-      {
-         j = i+1;
-         if (j == n) j = 0;
-
-         if (rdp.vtxbuf2[i].z >= 0.0f)
-         {
-            if (rdp.vtxbuf2[j].z >= 0.0f)   // Both are in, save the last one
-            {
-               rdp.vtxbuf[index++] = rdp.vtxbuf2[j];
-            }
-            else      // First is in, second is out, save intersection
-            {
-               float       percent = (-rdp.vtxbuf2[i].z) / (rdp.vtxbuf2[j].z - rdp.vtxbuf2[i].z);
-               rdp.vtxbuf[index].x = rdp.vtxbuf2[i].x + (rdp.vtxbuf2[j].x - rdp.vtxbuf2[i].x) * percent;
-               rdp.vtxbuf[index].y = rdp.vtxbuf2[i].y + (rdp.vtxbuf2[j].y - rdp.vtxbuf2[i].y) * percent;
-               rdp.vtxbuf[index].z = 0.0f;
-               rdp.vtxbuf[index].q = rdp.vtxbuf2[i].q + (rdp.vtxbuf2[j].q - rdp.vtxbuf2[i].q) * percent;
-               rdp.vtxbuf[index].u[0] = rdp.vtxbuf2[i].u[0] + (rdp.vtxbuf2[j].u[0] - rdp.vtxbuf2[i].u[0]) * percent;
-               rdp.vtxbuf[index].v[0] = rdp.vtxbuf2[i].v[0] + (rdp.vtxbuf2[j].v[0] - rdp.vtxbuf2[i].v[0]) * percent;
-               rdp.vtxbuf[index].u[1] = rdp.vtxbuf2[i].u[1] + (rdp.vtxbuf2[j].u[1] - rdp.vtxbuf2[i].u[1]) * percent;
-               rdp.vtxbuf[index].v[1] = rdp.vtxbuf2[i].v[1] + (rdp.vtxbuf2[j].v[1] - rdp.vtxbuf2[i].v[1]) * percent;
-               if (interpolate_colors)
-                  glide64_interpolate_colors(&rdp.vtxbuf2[i], &rdp.vtxbuf2[j], &rdp.vtxbuf[index++], percent, 1.0f, 1.0f, 1.0f);
-               else
-                  rdp.vtxbuf[index++].number = rdp.vtxbuf2[i].number | rdp.vtxbuf2[j].number;
-            }
-         }
-         else
-         {
-            //if (rdp.vtxbuf2[j].z < 0.0f)  // Both are out, save nothing
-            if (rdp.vtxbuf2[j].z >= 0.0f) // First is out, second is in, save intersection & in point
-            {
-               float       percent = (-rdp.vtxbuf2[j].z) / (rdp.vtxbuf2[i].z - rdp.vtxbuf2[j].z);
-               rdp.vtxbuf[index].x = rdp.vtxbuf2[j].x + (rdp.vtxbuf2[i].x - rdp.vtxbuf2[j].x) * percent;
-               rdp.vtxbuf[index].y = rdp.vtxbuf2[j].y + (rdp.vtxbuf2[i].y - rdp.vtxbuf2[j].y) * percent;
-               rdp.vtxbuf[index].z = 0.0f;;
-               rdp.vtxbuf[index].q = rdp.vtxbuf2[j].q + (rdp.vtxbuf2[i].q - rdp.vtxbuf2[j].q) * percent;
-               rdp.vtxbuf[index].u[0] = rdp.vtxbuf2[j].u[0] + (rdp.vtxbuf2[i].u[0] - rdp.vtxbuf2[j].u[0]) * percent;
-               rdp.vtxbuf[index].v[0] = rdp.vtxbuf2[j].v[0] + (rdp.vtxbuf2[i].v[0] - rdp.vtxbuf2[j].v[0]) * percent;
-               rdp.vtxbuf[index].u[1] = rdp.vtxbuf2[j].u[1] + (rdp.vtxbuf2[i].u[1] - rdp.vtxbuf2[j].u[1]) * percent;
-               rdp.vtxbuf[index].v[1] = rdp.vtxbuf2[j].v[1] + (rdp.vtxbuf2[i].v[1] - rdp.vtxbuf2[j].v[1]) * percent;
-               if (interpolate_colors)
-                  glide64_interpolate_colors(&rdp.vtxbuf2[j], &rdp.vtxbuf2[i], &rdp.vtxbuf[index++], percent, 1.0f, 1.0f, 1.0f);
-               else
-                  rdp.vtxbuf[index++].number = rdp.vtxbuf2[i].number | rdp.vtxbuf2[j].number;
-
-               // Save the in point
-               rdp.vtxbuf[index++] = rdp.vtxbuf2[j];
-            }
-         }
-      }
-      n = index;
-   }
-#endif
-
-   rdp.n_global = n;
-}
-
-static void render_tri (uint16_t linew, int old_interpolate)
-{
-   int i, n;
-
-   if (rdp.clip)
-      clip_tri(old_interpolate);
-
-   n = rdp.n_global;
-
-   if ((rdp.clip & CLIP_ZMIN) && (gDP.otherMode.l & G_OBJLT_TLUT))
-   {
-      int to_render = false;
-
-      for (i = 0; i < n; i++)
-      {
-         if (rdp.vtxbuf[i].z >= 0.0f)
-         {
-            to_render = true;
-            break;
-         }
-      }
-
-      if (!to_render) //all z < 0
-         return;
-   }
-
-   if (rdp.clip && !old_interpolate)
-   {
-      for (i = 0; i < n; i++)
-      {
-         float percent = 101.0f;
-         VERTEX * v1   = 0,  * v2 = 0;
-
-         switch (rdp.vtxbuf[i].number&7)
-         {
-            case 1:
-            case 2:
-            case 4:
-               continue;
-               break;
-            case 3:
-               v1 = org_vtx[0];
-               v2 = org_vtx[1];
-               break;
-            case 5:
-               v1 = org_vtx[0];
-               v2 = org_vtx[2];
-               break;
-            case 6:
-               v1 = org_vtx[1];
-               v2 = org_vtx[2];
-               break;
-            case 7:
-               InterpolateColors3(org_vtx[0], org_vtx[1], org_vtx[2], &rdp.vtxbuf[i]);
-               continue;
-               break;
-         }
-
-         switch (rdp.vtxbuf[i].number&24)
-         {
-            case 8:
-               percent = (rdp.vtxbuf[i].x-v1->sx)/(v2->sx-v1->sx);
-               break;
-            case 16:
-               percent = (rdp.vtxbuf[i].y-v1->sy)/(v2->sy-v1->sy);
-               break;
-            default:
-               {
-                  float d = (v2->sx-v1->sx);
-                  if (fabs(d) > 1.0)
-                     percent = (rdp.vtxbuf[i].x-v1->sx)/d;
-                  if (percent > 100.0f)
-                     percent = (rdp.vtxbuf[i].y-v1->sy)/(v2->sy-v1->sy);
-               }
-         }
-
-         {
-            float w = 1.0f / (v1->oow + (v2->oow - v1->oow) * percent);
-            glide64_interpolate_colors(v1, v2, &rdp.vtxbuf[i], percent, v1->oow, v2->oow, w);
-         }
-      }
-   }
-
-   ConvertCoordsConvert (rdp.vtxbuf, n);
-
-
-
-   if (linew > 0)
-   {
-      VERTEX v[4];
-      float width;
-
-      VERTEX *V0 = &rdp.vtxbuf[0];
-      VERTEX *V1 = &rdp.vtxbuf[1];
-
-      if (fabs(V0->x - V1->x) < 0.01 && fabs(V0->y - V1->y) < 0.01)
-         V1      = &rdp.vtxbuf[2];
-
-      V0->z      = ScaleZ(V0->z);
-      V1->z      = ScaleZ(V1->z);
-
-      v[0]       = *V0;
-      v[1]       = *V0;
-      v[2]       = *V1;
-      v[3]       = *V1;
-
-      width      = linew * 0.25f;
-
-      if (fabs(V0->y - V1->y) < 0.0001)
-      {
-         v[0].x = v[1].x  = V0->x;
-         v[2].x = v[3].x  = V1->x;
-
-         width           *= rdp.scale_y;
-         v[0].y = v[2].y  = V0->y - width;
-         v[1].y = v[3].y  = V0->y + width;
-      }
-      else if (fabs(V0->x - V1->x) < 0.0001)
-      {
-         v[0].y = v[1].y  = V0->y;
-         v[2].y = v[3].y  = V1->y;
-
-         width *= rdp.scale_x;
-         v[0].x = v[2].x  = V0->x - width;
-         v[1].x = v[3].x  = V0->x + width;
-      }
-      else
-      {
-         float dx  = V1->x - V0->x;
-         float dy  = V1->y - V0->y;
-         float len = sqrtf(dx*dx + dy*dy);
-         float wx  = dy * width * rdp.scale_x / len;
-         float wy  = dx * width * rdp.scale_y / len;
-         v[0].x    = V0->x + wx;
-         v[0].y    = V0->y - wy;
-         v[1].x    = V0->x - wx;
-         v[1].y    = V0->y + wy;
-         v[2].x    = V1->x + wx;
-         v[2].y    = V1->y - wy;
-         v[3].x    = V1->x - wx;
-         v[3].y    = V1->y + wy;
-      }
-
-      grDrawVertexArrayContiguous(GR_TRIANGLE_STRIP, 4, &v[0]);
+      wx = -width * rdp.scale_x;
+      wy = 0.0f;
    }
    else
    {
-      DrawDepthBuffer(rdp.vtxbuf, n);
-
-      if ((rdp.rm & 0xC10) == 0xC10)
-         grDepthBiasLevel(-deltaZ);
-
-      grDrawVertexArrayContiguous(GR_TRIANGLE_FAN, n,
-            rdp.vtx_buffer ? rdp.vtx2 : rdp.vtx1);
+      const float dx  = to->x - from->x;
+      const float dy  = to->y - from->y;
+      const float len = sqrtf(dx*dx + dy*dy);
+      wx = dy * width * rdp.scale_x / len;
+      wy = dx * width * rdp.scale_y / len;
    }
+
+   v[0]    = v[1] = *from;
+   v[2]    = v[3] = *to;
+   v[0].z  = v[1].z = ScaleZ(from->z);
+   v[2].z  = v[3].z = ScaleZ(to->z);
+   v[0].x += wx;   v[0].y -= wy;
+   v[1].x -= wx;   v[1].y += wy;
+   v[2].x += wx;   v[2].y -= wy;
+   v[3].x -= wx;   v[3].y += wy;
+   grDrawVertices(GR_TRIANGLE_STRIP, 4, v);
 }
-
-void do_triangle_stuff_2 (uint16_t linew, uint8_t no_clip, int old_interpolate)
-{
-   int i;
-   if (no_clip)
-      rdp.clip = 0;
-
-   for (i = 0; i < rdp.n_global; i++)
-   {
-      if (rdp.vtxbuf[i].x > rdp.clip_max_x)
-         rdp.clip |= X_CLIP_MAX;
-      if (rdp.vtxbuf[i].x < rdp.clip_min_x)
-         rdp.clip |= X_CLIP_MIN;
-      if (rdp.vtxbuf[i].y > rdp.clip_max_y)
-         rdp.clip |= Y_CLIP_MAX;
-      if (rdp.vtxbuf[i].y < rdp.clip_min_y)
-         rdp.clip |= Y_CLIP_MIN;
-   }
-
-   render_tri (linew, old_interpolate);
-}
-
-void do_triangle_stuff (uint16_t linew, int old_interpolate) // what else?? do the triangle stuff :P (to keep from writing code twice)
-{
-   int i;
-   float maxZ = (gDP.otherMode.depthSource != G_ZS_PRIM) ? gSP.viewport.vtrans[2] + gSP.viewport.vscale[2] : (g_gdp.prim_color.z & 0x7fff);
-   uint8_t no_clip = 2;
-
-   for (i=0; i< rdp.n_global; i++)
-   {
-      VERTEX *vtx = (VERTEX*)&rdp.vtxbuf[i];
-
-      if (vtx->not_zclipped)
-      {
-         //FRDP (" * NOT ZCLIPPPED: %d\n", vtx->number);
-         vtx->x    = vtx->sx;
-         vtx->y    = vtx->sy;
-         vtx->z    = vtx->sz;
-         vtx->q    = vtx->oow;
-         vtx->u[0] = vtx->u_w[0];
-         vtx->v[0] = vtx->v_w[0];
-         vtx->u[1] = vtx->u_w[1];
-         vtx->v[1] = vtx->v_w[1];
-      }
-      else
-      {
-         //FRDP (" * ZCLIPPED: %d\n", vtx->number);
-         vtx->q = 1.0f / vtx->w;
-         vtx->x = gSP.viewport.vtrans[0] + vtx->x * vtx->q * gSP.viewport.vscale[0] + rdp.offset_x;
-         vtx->y = gSP.viewport.vtrans[1] + vtx->y * vtx->q * gSP.viewport.vscale[1] + rdp.offset_y;
-         vtx->z = gSP.viewport.vtrans[2] + vtx->z * vtx->q * gSP.viewport.vscale[2];
-         if (rdp.tex >= 1)
-         {
-            vtx->u[0] *= vtx->q;
-            vtx->v[0] *= vtx->q;
-         }
-         if (rdp.tex >= 2)
-         {
-            vtx->u[1] *= vtx->q;
-            vtx->v[1] *= vtx->q;
-         }
-      }
-
-      if (gDP.otherMode.depthSource == G_ZS_PRIM)
-         vtx->z = (g_gdp.prim_color.z & 0x7fff);
-
-      // Don't remove clipping, or it will freeze
-      if (vtx->x > rdp.clip_max_x)
-         rdp.clip |= X_CLIP_MAX;
-      if (vtx->x < rdp.clip_min_x)
-         rdp.clip |= X_CLIP_MIN;
-      if (vtx->y > rdp.clip_max_y)
-         rdp.clip |= Y_CLIP_MAX;
-      if (vtx->y < rdp.clip_min_y)
-         rdp.clip |= Y_CLIP_MIN;
-      if (vtx->z > maxZ)
-         rdp.clip |= CLIP_ZMAX;
-      if (vtx->z < 0.0f)
-         rdp.clip |= CLIP_ZMIN;
-
-      no_clip &= vtx->screen_translated;
-   }
-   if (!no_clip)
-   {
-      if (!settings.clip_zmin)
-         rdp.clip &= ~CLIP_ZMIN;
-   }
-
-   do_triangle_stuff_2(linew, no_clip, old_interpolate);
-}
-
 
 void update_scissor(bool set_scissor)
 {
@@ -1034,10 +363,10 @@ void update(void)
          float scale_x = (float)fabs(gSP.viewport.vscale[0]);
          float scale_y = (float)fabs(gSP.viewport.vscale[1]);
 
-         rdp.clip_min_x = MAX((gSP.viewport.vtrans[0] - scale_x + rdp.offset_x) / rdp.clip_ratio, 0.0f);
-         rdp.clip_min_y = MAX((gSP.viewport.vtrans[1] - scale_y + rdp.offset_y) / rdp.clip_ratio, 0.0f);
-         rdp.clip_max_x = MIN((gSP.viewport.vtrans[0] + scale_x + rdp.offset_x) * rdp.clip_ratio, settings.res_x);
-         rdp.clip_max_y = MIN((gSP.viewport.vtrans[1] + scale_y + rdp.offset_y) * rdp.clip_ratio, settings.res_y);
+         rdp.clip_min_x = MAX(gSP.viewport.vtrans[0] - scale_x + rdp.offset_x, 0.0f);
+         rdp.clip_min_y = MAX(gSP.viewport.vtrans[1] - scale_y + rdp.offset_y, 0.0f);
+         rdp.clip_max_x = MIN(gSP.viewport.vtrans[0] + scale_x + rdp.offset_x, settings.res_x);
+         rdp.clip_max_y = MIN(gSP.viewport.vtrans[1] + scale_y + rdp.offset_y, settings.res_y);
 
          FRDP (" |- viewport - (%d, %d, %d, %d)\n", (uint32_t)rdp.clip_min_x, (uint32_t)rdp.clip_min_y, (uint32_t)rdp.clip_max_x, (uint32_t)rdp.clip_max_y);
          if (!rdp.scissor_set)
@@ -1080,76 +409,6 @@ static void draw_tri_depth(VERTEX **vtx)
       }
       dzdx = (int)(fdzdx * 65536.0);
    }
-}
-
-/* clip_w - clips aint the z-axis */
-static void clip_w (void)
-{
-   int i;
-   int index = 0;
-   int n = rdp.n_global;
-   VERTEX *tmp = (VERTEX*)rdp.vtxbuf2;
-
-   /* Swap vertex buffers */
-   rdp.vtxbuf2 = rdp.vtxbuf;
-   rdp.vtxbuf = tmp;
-   rdp.vtx_buffer ^= 1;
-
-   // Check the vertices for clipping
-   for (i=0; i < n; i++)
-   {
-      bool save_inpoint = false;
-      VERTEX *first, *second, *current = NULL, *current2 = NULL;
-      int j = i+1;
-      if (j == 3)
-         j = 0;
-      first = (VERTEX*)&rdp.vtxbuf2[i];
-      second = (VERTEX*)&rdp.vtxbuf2[j];
-
-      if (first->w >= 0.01f)
-      {
-         if (second->w >= 0.01f)    // Both are in, save the last one
-         {
-            save_inpoint = true;
-         }
-         else      // First is in, second is out, save intersection
-         {
-            current  = first;
-            current2 = second;
-         }
-      }
-      else
-      {
-         if (second->w >= 0.01f)  // First is out, second is in, save intersection & in point
-         {
-            current  = second;
-            current2 = first;
-
-            save_inpoint = true;
-         }
-      }
-
-      if (current && current2)
-      {
-         float percent = (-current->w) / (current2->w - current->w);
-         rdp.vtxbuf[index].not_zclipped = 0;
-         rdp.vtxbuf[index].x = current->x + (current2->x - current->x) * percent;
-         rdp.vtxbuf[index].y = current->y + (current2->y - current->y) * percent;
-         rdp.vtxbuf[index].z = current->z + (current2->z - current->z) * percent;
-         rdp.vtxbuf[index].w = settings.depth_bias * 0.01f;
-
-         clip_tri_uv(current, current2, index, percent);
-         clip_tri_interp_colors(first, second, index, percent, 0, 0);
-      }
-
-      if (save_inpoint)
-      {
-         // Save the in point
-         rdp.vtxbuf[index] = rdp.vtxbuf2[j];
-         rdp.vtxbuf[index++].not_zclipped = 1;
-      }
-   }
-   rdp.n_global = index;
 }
 
 static int cull_tri(VERTEX **v) // type changed to VERTEX** [Dave2001]
@@ -1212,8 +471,6 @@ static int cull_tri(VERTEX **v) // type changed to VERTEX** [Dave2001]
 static void draw_tri_uv_calculation(VERTEX *v)
 {
    unsigned i;
-   //FRDP(" * CALCULATING VERTEX U/V: %d\n", v->number);
-
    // Fix texture coordinates
    if (!v->uv_scaled)
    {
@@ -1240,45 +497,21 @@ static void draw_tri_uv_calculation(VERTEX *v)
    v->uv_calculated = rdp.tex_ctr;
 }
 
-/* A triangle all on the screen and in front of the eye, straight into the batch:
- * false where it is not, or its depth is to go to RDRAM too, and nothing is
- * drawn. */
-static bool draw_tri_on_screen(VERTEX **vtx)
+/* A triangle's vertices as they are on the screen, their depth @scaled to what
+ * the depth buffer holds or not */
+static void on_screen(grVertex *to, VERTEX **vtx, bool scaled)
 {
    const bool prim_depth = gDP.otherMode.depthSource == G_ZS_PRIM;
-   const float max_z     = gSP.viewport.vtrans[2] + gSP.viewport.vscale[2];
    const float prim_z    = (float)(g_gdp.prim_color.z & 0x7fff);
    const int t0 = rdp.t0 << 1, t1 = rdp.t1 << 1;
-   grVertex *to;
    int i;
 
-   if ((vtx[0]->scr_off | vtx[1]->scr_off | vtx[2]->scr_off) & 16)
-      return false;
-   if (gfx_plugin_accuracy >= 3 && fb_depth_render_enabled && dzdx && (rdp.flags & ZBUF_UPDATE))
-      return false;
-   /* (one whose vertices the game has put on the screen is not cut) */
-   if (!(vtx[0]->screen_translated & vtx[1]->screen_translated & vtx[2]->screen_translated & 2))
-      for (i = 0; i < 3; i++)
-      {
-         const VERTEX *v = vtx[i];
-         const float z   = prim_depth ? 0.0f : v->sz;
-         if (       v->sx > rdp.clip_max_x || v->sx < rdp.clip_min_x
-                 || v->sy > rdp.clip_max_y || v->sy < rdp.clip_min_y
-                 || (!prim_depth && z > max_z) || z < 0.0f)
-            return false;
-      }
-
-   if ((rdp.rm & 0xC10) == 0xC10)
-      grDepthBiasLevel(-deltaZ);
-   to = grBatchTriangles(1);
-   if (!to)
-      return true;
    for (i = 0; i < 3; i++, to++)
    {
       const VERTEX *v = vtx[i];
       to->x = v->sx;
       to->y = v->sy;
-      to->z = ScaleZ(prim_depth ? prim_z : v->sz);
+      to->z = scaled ? ScaleZ(prim_depth ? prim_z : v->sz) : prim_depth ? prim_z : v->sz;
       to->q = v->oow;
       to->b = v->b;
       to->g = v->g;
@@ -1289,12 +522,104 @@ static bool draw_tri_on_screen(VERTEX **vtx)
       to->coord[t1]     = v->u_w[1];
       to->coord[t1 + 1] = v->v_w[1];
    }
-   return true;
+}
+
+/* x, y, z and w; the coordinates of both textures; the colour */
+#define CUT_FLOATS 12
+
+/* A triangle that reaches out of what the RSP lets through (rsp_clip.h) as the
+ * polygon it makes of it, on the screen; its corners, 0 with nothing left */
+static unsigned cut_triangle(grVertex *to, VERTEX **vtx)
+{
+   const bool prim_depth = gDP.otherMode.depthSource == G_ZS_PRIM;
+   const float prim_z    = (float)(g_gdp.prim_color.z & 0x7fff);
+   const int t0 = rdp.t0 << 1, t1 = rdp.t1 << 1;
+   float v[3][CUT_FLOATS], corners[RSP_CLIP_CORNERS][CUT_FLOATS];
+   const float *tri[3];
+   unsigned i, n;
+
+   for (i = 0; i < 3; i++)
+   {
+      const VERTEX *from = vtx[i];
+      float *f = v[i];
+      f[0] = from->x;
+      f[1] = from->y;
+      f[2] = from->z;
+      f[3] = from->w;
+      if (from->screen_translated & 2)
+      {
+         /* put on the screen by the game: where that is from */
+         f[0] = (from->sx - rdp.offset_x - gSP.viewport.vtrans[0]) / gSP.viewport.vscale[0] * from->w;
+         f[1] = (from->sy - rdp.offset_y - gSP.viewport.vtrans[1]) / gSP.viewport.vscale[1] * from->w;
+      }
+      f[4]  = from->u[0];
+      f[5]  = from->v[0];
+      f[6]  = from->u[1];
+      f[7]  = from->v[1];
+      f[8]  = from->r;
+      f[9]  = from->g;
+      f[10] = from->b;
+      f[11] = from->a;
+      tri[i] = f;
+   }
+   n = rsp_clip_triangle(tri, CUT_FLOATS, rdp.clip_ratio, rdp.no_near_clip, corners[0]);
+
+   for (i = 0; i < n; i++, to++)
+   {
+      const float *f = corners[i];
+      const float q  = 1.0f / MAX(f[3], 0.0001f);
+      to->x = gSP.viewport.vtrans[0] + f[0] * q * gSP.viewport.vscale[0] + rdp.offset_x;
+      to->y = gSP.viewport.vtrans[1] + f[1] * q * gSP.viewport.vscale[1] + rdp.offset_y;
+      to->z = prim_depth ? prim_z : gSP.viewport.vtrans[2] + f[2] * q * gSP.viewport.vscale[2];
+      to->q = q;
+      to->coord[t0]     = f[4] * q;
+      to->coord[t0 + 1] = f[5] * q;
+      to->coord[t1]     = f[6] * q;
+      to->coord[t1 + 1] = f[7] * q;
+      to->r = (uint8_t)(f[8]  + 0.5f);
+      to->g = (uint8_t)(f[9]  + 0.5f);
+      to->b = (uint8_t)(f[10] + 0.5f);
+      to->a = (uint8_t)(f[11] + 0.5f);
+   }
+   return n;
+}
+
+/* Does the RSP cut it? */
+static bool is_cut(VERTEX **vtx)
+{
+   const int off    = vtx[0]->scr_off | vtx[1]->scr_off | vtx[2]->scr_off;
+   const int placed = (vtx[0]->screen_translated | vtx[1]->screen_translated | vtx[2]->screen_translated) & 2;
+   int i;
+
+   /* (those the game has put on the screen itself are where it wants them) */
+   if (placed)
+      return (off & Z_CLIP_MAX) && !(vtx[0]->screen_translated & vtx[1]->screen_translated & vtx[2]->screen_translated & 2);
+
+   for (i = 0; i < 3; i++)
+   {
+      const VERTEX *v = vtx[i];
+      if (off)
+      {
+         float xyzw[4];
+         xyzw[0] = v->x;
+         xyzw[1] = v->y;
+         xyzw[2] = v->z;
+         xyzw[3] = v->w;
+         if (rsp_clip_outside(xyzw, rdp.clip_ratio, rdp.no_near_clip))
+            return true;
+      }
+      /* (all on the screen: its depth is left) */
+      else if (v->z > v->w || (!rdp.no_near_clip && v->z < -v->w))
+         return true;
+   }
+   return false;
 }
 
 static void draw_tri (VERTEX **vtx, uint16_t linew)
 {
    VERTEX copies[3], *copy[3];
+   grVertex corners[RSP_CLIP_CORNERS];
+   unsigned n = 3;
    int i;
 
    for (i = 0; i < 3; i++)
@@ -1318,34 +643,26 @@ static void draw_tri (VERTEX **vtx, uint16_t linew)
       vtx = copy;
    }
 
-   if (!linew && draw_tri_on_screen(vtx))
+   if (is_cut(vtx))
+      n = cut_triangle(corners, vtx);
+   else if (!linew && !DEPTH_TO_RDRAM())
+   {
+      /* straight into the batch */
+      grVertex *to;
+      if ((rdp.rm & 0xC10) == 0xC10)
+         grDepthBiasLevel(-deltaZ);
+      to = grBatchTriangles(1);
+      if (to)
+         on_screen(to, vtx, true);
       return;
+   }
+   else
+      on_screen(corners, vtx, false);
 
-   org_vtx  = vtx;
-
-   rdp.clip = 0;
-
-   vtx[0]->not_zclipped = vtx[1]->not_zclipped = vtx[2]->not_zclipped = 1;
-
-   // Set vertex buffers
-   rdp.vtxbuf = rdp.vtx1;  // copy from v to rdp.vtx1
-   rdp.vtxbuf2 = rdp.vtx2;
-   rdp.vtx_buffer = 0;
-   rdp.n_global = 3;
-
-   rdp.vtxbuf[0] = *vtx[0];
-   rdp.vtxbuf[0].number = 1;
-   rdp.vtxbuf[1] = *vtx[1];
-   rdp.vtxbuf[1].number = 2;
-   rdp.vtxbuf[2] = *vtx[2];
-   rdp.vtxbuf[2].number = 4;
-
-   if ((vtx[0]->scr_off & 16) ||
-         (vtx[1]->scr_off & 16) ||
-         (vtx[2]->scr_off & 16))
-      clip_w();
-
-   do_triangle_stuff (linew, false);
+   if (!linew)
+      draw_fan(corners, n);
+   else if (n >= 3)
+      draw_line(corners, linew);
 }
 
 void cull_trianglefaces(VERTEX **v, unsigned iterations, bool do_update, bool do_cull, int32_t wd)

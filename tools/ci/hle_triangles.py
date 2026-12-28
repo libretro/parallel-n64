@@ -239,9 +239,6 @@ def main():
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
-                if ground and gfx == "glide64":
-                    # cuts to the screen, not to what the RSP does
-                    continue
                 try:
                     got = colours(hle.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp,
                                           "vulkan" if api == "vk" else "opengl", gfx, options=options), api != "vk", ground)

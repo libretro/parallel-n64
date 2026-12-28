@@ -57,6 +57,7 @@
 #include "../Glitch64/glide.h"
 #include "GlideExtensions.h"
 #include "rdp.h"
+#include "Util.h"
 
 #define ZLUT_SIZE 0x40000
 
@@ -1075,19 +1076,17 @@ float ScaleZ(float z)
    return z;
 }
 
-void DrawDepthBuffer(VERTEX * vtx, int n)
+/* @n corners' depth into RDRAM, unscaled as they have it */
+void DrawDepthBuffer(const grVertex *vtx, unsigned n)
 {
-   unsigned i     = 0;
-
-   /* only the depth buffer kept in RDRAM goes with the accuracy: the
-    * vertices' z is scaled to what the depth buffer holds at every one, or
-    * a game drawing its depth into it (Resident Evil 2) drew it at depths
-    * the triangles do not have */
-   if (gfx_plugin_accuracy >= 3 && fb_depth_render_enabled && dzdx && (rdp.flags & ZBUF_UPDATE))
+   /* goes with the accuracy: a game drawing its depth into it (Resident Evil
+    * 2) */
+   if (DEPTH_TO_RDRAM())
    {
       struct vertexi v[12];
-      int index = 0;
-      int inc   = 1;
+      int index  = 0;
+      int inc    = 1;
+      unsigned i;
 
       if (rdp.u_cull_mode == 1) //cull front
       {
@@ -1104,9 +1103,6 @@ void DrawDepthBuffer(VERTEX * vtx, int n)
       }
       DepthBufferRasterize(v, n, dzdx);
    }
-
-   for (i = 0; i < n; i++)
-      vtx[i].z = ScaleZ(vtx[i].z);
 }
 
 void DrawDepthBufferFog(void)

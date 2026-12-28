@@ -456,178 +456,16 @@ static void uc6_bg_copy(uint32_t w0, uint32_t w1)
    uc6_bg(false);
 }
 
-static void draw_split_triangle(VERTEX **vtx)
-{
-  int index,i,j, min_256,max_256, cur_256;
-  float percent;
-
-  vtx[0]->not_zclipped = 1;
-  vtx[1]->not_zclipped = 1;
-  vtx[2]->not_zclipped = 1;
-
-  min_256 = MIN((int)vtx[0]->u[0],(int)vtx[1]->u[0]); // bah, don't put two mins on one line
-  min_256 = MIN(min_256,(int)vtx[2]->u[0]) >> 8;  // or it will be calculated twice
-
-  max_256 = MAX((int)vtx[0]->u[0],(int)vtx[1]->u[0]); // not like it makes much difference
-  max_256 = MAX(max_256,(int)vtx[2]->u[0]) >> 8;  // anyway :P
-
-  for (cur_256=min_256; cur_256<=max_256; cur_256++)
-  {
-    int left_256 = cur_256 << 8;
-    int right_256 = (cur_256+1) << 8;
-
-    // Set vertex buffers
-    rdp.vtxbuf = rdp.vtx1;  // copy from v to rdp.vtx1
-    rdp.vtxbuf2 = rdp.vtx2;
-    rdp.vtx_buffer = 0;
-    rdp.n_global   = 3;
-    index          = 0;
-
-    // ** Left plane **
-    for (i=0; i<3; i++)
-    {
-       VERTEX *v2 = NULL;
-       VERTEX *v1 = (VERTEX*)vtx[i];
-
-       j = i+1;
-       if (j == 3)
-          j = 0;
-
-       v2 = (VERTEX*)vtx[j];
-
-       if (v1->u[0] >= left_256)
-       {
-          if (v2->u[0] >= left_256)   // Both are in, save the last one
-          {
-             rdp.vtxbuf[index]         = *v2;
-             rdp.vtxbuf[index].u[0]   -= left_256;
-             rdp.vtxbuf[index++].v[0] += rdp.cur_cache[0]->c_scl_y * (cur_256 * rdp.cur_cache[0]->splitheight);
-          }
-          else      // First is in, second is out, save intersection
-          {
-             percent = (left_256 - v1->u[0]) / (v2->u[0] - v1->u[0]);
-             rdp.vtxbuf[index].x    = v1->x + (v2->x - v1->x) * percent;
-             rdp.vtxbuf[index].y    = v1->y + (v2->y - v1->y) * percent;
-             rdp.vtxbuf[index].z    = 1;
-             rdp.vtxbuf[index].q    = 1;
-             rdp.vtxbuf[index].u[0] = 0.5f;
-             rdp.vtxbuf[index].v[0] = v1->v[0] + (v2->v[0] - v1->v[0]) * percent +
-                rdp.cur_cache[0]->c_scl_y * cur_256 * rdp.cur_cache[0]->splitheight;
-             rdp.vtxbuf[index].b    = (uint8_t)(v1->b + (v2->b - v1->b) * percent);
-             rdp.vtxbuf[index].g    = (uint8_t)(v1->g + (v2->g - v1->g) * percent);
-             rdp.vtxbuf[index].r    = (uint8_t)(v1->r + (v2->r - v1->r) * percent);
-             rdp.vtxbuf[index++].a  = (uint8_t)(v1->a + (v2->a - v1->a) * percent);
-          }
-       }
-       else
-       {
-          if (v2->u[0] >= left_256) // First is out, second is in, save intersection & in point
-          {
-             percent = (left_256 - v2->u[0]) / (v1->u[0] - v2->u[0]);
-             rdp.vtxbuf[index].x = v2->x + (v1->x - v2->x) * percent;
-             rdp.vtxbuf[index].y = v2->y + (v1->y - v2->y) * percent;
-             rdp.vtxbuf[index].z = 1;
-             rdp.vtxbuf[index].q = 1;
-             rdp.vtxbuf[index].u[0] = 0.5f;
-             rdp.vtxbuf[index].v[0] = v2->v[0] + (v1->v[0] - v2->v[0]) * percent +
-                rdp.cur_cache[0]->c_scl_y * cur_256 * rdp.cur_cache[0]->splitheight;
-             rdp.vtxbuf[index].b = (uint8_t)(v2->b + (v1->b - v2->b) * percent);
-             rdp.vtxbuf[index].g = (uint8_t)(v2->g + (v1->g - v2->g) * percent);
-             rdp.vtxbuf[index].r = (uint8_t)(v2->r + (v1->r - v2->r) * percent);
-             rdp.vtxbuf[index++].a = (uint8_t)(v2->a + (v1->a - v2->a) * percent);
-
-             // Save the in point
-             rdp.vtxbuf[index] = *v2;
-             rdp.vtxbuf[index].u[0] -= left_256;
-             rdp.vtxbuf[index++].v[0] += rdp.cur_cache[0]->c_scl_y * (cur_256 * rdp.cur_cache[0]->splitheight);
-          }
-       }
-    }
-    rdp.n_global = index;
-
-    rdp.vtxbuf = rdp.vtx2;  // now vtx1 holds the value, & vtx2 is the destination
-    rdp.vtxbuf2 = rdp.vtx1;
-    rdp.vtx_buffer ^= 1;
-    index = 0;
-
-    for (i=0; i<rdp.n_global; i++)
-    {
-       VERTEX *v1 = (VERTEX*)&rdp.vtxbuf2[i];
-       VERTEX *v2 = NULL;
-
-       j = i+1;
-       if (j == rdp.n_global)
-          j = 0;
-
-       v2 = (VERTEX*)&rdp.vtxbuf2[j];
-
-       // ** Right plane **
-       if (v1->u[0] <= 256.0f)
-       {
-          if (v2->u[0] <= 256.0f)   // Both are in, save the last one
-          {
-             rdp.vtxbuf[index++] = *v2;
-          }
-          else      // First is in, second is out, save intersection
-          {
-             percent = (right_256 - v1->u[0]) / (v2->u[0] - v1->u[0]);
-             rdp.vtxbuf[index].x = v1->x + (v2->x - v1->x) * percent;
-             rdp.vtxbuf[index].y = v1->y + (v2->y - v1->y) * percent;
-             rdp.vtxbuf[index].z = 1;
-             rdp.vtxbuf[index].q = 1;
-             rdp.vtxbuf[index].u[0] = 255.5f;
-             rdp.vtxbuf[index].v[0] = v1->v[0] + (v2->v[0] - v1->v[0]) * percent;
-             rdp.vtxbuf[index].b = (uint8_t)(v1->b + (v2->b - v1->b) * percent);
-             rdp.vtxbuf[index].g = (uint8_t)(v1->g + (v2->g - v1->g) * percent);
-             rdp.vtxbuf[index].r = (uint8_t)(v1->r + (v2->r - v1->r) * percent);
-             rdp.vtxbuf[index++].a = (uint8_t)(v1->a + (v2->a - v1->a) * percent);
-          }
-       }
-       else
-       {
-          if (v2->u[0] <= 256.0f) // First is out, second is in, save intersection & in point
-          {
-             percent = (right_256 - v2->u[0]) / (v1->u[0] - v2->u[0]);
-             rdp.vtxbuf[index].x = v2->x + (v1->x - v2->x) * percent;
-             rdp.vtxbuf[index].y = v2->y + (v1->y - v2->y) * percent;
-             rdp.vtxbuf[index].z = 1;
-             rdp.vtxbuf[index].q = 1;
-             rdp.vtxbuf[index].u[0] = 255.5f;
-             rdp.vtxbuf[index].v[0] = v2->v[0] + (v1->v[0] - v2->v[0]) * percent;
-             rdp.vtxbuf[index].b = (uint8_t)(v2->b + (v1->b - v2->b) * percent);
-             rdp.vtxbuf[index].g = (uint8_t)(v2->g + (v1->g - v2->g) * percent);
-             rdp.vtxbuf[index].r = (uint8_t)(v2->r + (v1->r - v2->r) * percent);
-             rdp.vtxbuf[index++].a = (uint8_t)(v2->a + (v1->a - v2->a) * percent);
-
-             // Save the in point
-             rdp.vtxbuf[index++] = *v2;
-          }
-       }
-    }
-    rdp.n_global = index;
-
-    do_triangle_stuff_2 (0, 1, 1);
-  }
-}
-
 static void uc6_draw_polygons (VERTEX v[4])
 {
+   grVertex corners[4];
+   int i;
 
-   {
-      rdp.vtxbuf = rdp.vtx1; // copy from v to rdp.vtx1
-      rdp.vtxbuf2 = rdp.vtx2;
-      rdp.vtx_buffer = 0;
-      rdp.n_global = 3;
-      memcpy (rdp.vtxbuf, v, sizeof(VERTEX)*3);
-      do_triangle_stuff_2 (0, 1, 1);
-
-      rdp.vtxbuf = rdp.vtx1; // copy from v to rdp.vtx1
-      rdp.vtxbuf2 = rdp.vtx2;
-      rdp.vtx_buffer = 0;
-      rdp.n_global = 3;
-      memcpy (rdp.vtxbuf, v+1, sizeof(VERTEX)*3);
-      do_triangle_stuff_2 (0, 1, 1);
-   }
+   ConvertCoordsConvert(v, 4);
+   for (i = 0; i < 4; i++)
+      memcpy(&corners[i], &v[i], sizeof(corners[i])); /* what a VERTEX starts with */
+   draw_fan(corners, 3);
+   draw_fan(corners + 1, 3);
    g_gdp.flags |= UPDATE_ZBUF_ENABLED | UPDATE_VIEWPORT;
 }
 
@@ -938,6 +776,7 @@ static void uc6_loaducode(uint32_t w0, uint32_t w1)
    microcheck ();
    uc0_loadothermode(RSP_SegmentToPhysical(gDP.half_1));
    uc6_startobjects();
+   uc2_named(RSP_SegmentToPhysical(gDP.half_1));
 }
 
 static void uc6_sprite2d(uint32_t w0, uint32_t w1)
@@ -1178,38 +1017,7 @@ static void uc6_sprite2d(uint32_t w0, uint32_t w1)
             v[i].y = (v[i].y * rdp.scale_y) + rdp.offset_y;
          }
 
-
-#if 0
-         // Set vertex buffers
-         if (rdp.cur_cache[0]->splits > 1)
-         {
-            VERTEX *vptr[3];
-            for (i = 0; i < 3; i++)
-               vptr[i] = &v[i];
-            draw_split_triangle(vptr);
-
-            for (i = 0; i < 3; i++)
-               vptr[i] = &v[i+1];
-            draw_split_triangle(vptr);
-         }
-         else
-#endif
-         {
-            rdp.vtxbuf = rdp.vtx1; // copy from v to rdp.vtx1
-            rdp.vtxbuf2 = rdp.vtx2;
-            rdp.vtx_buffer = 0;
-            rdp.n_global = 3;
-            memcpy (rdp.vtxbuf, v, sizeof(VERTEX)*3);
-            do_triangle_stuff_2 (0, 1, 1);
-
-            rdp.vtxbuf = rdp.vtx1; // copy from v to rdp.vtx1
-            rdp.vtxbuf2 = rdp.vtx2;
-            rdp.vtx_buffer = 0;
-            rdp.n_global = 3;
-            memcpy (rdp.vtxbuf, v+1, sizeof(VERTEX)*3);
-            do_triangle_stuff_2 (0, 1, 1);
-         }
-         g_gdp.flags |= UPDATE_ZBUF_ENABLED | UPDATE_VIEWPORT;
+         uc6_draw_polygons(v);
       }
       a    = __RSP.PC[__RSP.PCi] & BMASK;
       cmd0 = ((uint32_t*)gfx_info.RDRAM)[a>>2]; //check next command

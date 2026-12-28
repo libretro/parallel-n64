@@ -256,15 +256,13 @@ typedef struct
   float x_w, y_w, z_w, oow;
   float u_w[2];
   float v_w[2];
-  uint8_t  not_zclipped;
   uint8_t  screen_translated;
   uint8_t  uv_scaled;
   uint32_t uv_calculated;  // like crc
 
   float ou, ov;
 
-  int   number;   // way to identify it
-  int   scr_off, z_off; // off the screen?
+  int   scr_off; // off the screen?
 } VERTEX;
 
 extern int width, height;

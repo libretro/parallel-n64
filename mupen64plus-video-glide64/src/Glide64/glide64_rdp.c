@@ -237,6 +237,7 @@ uint8_t microcode[4096];
 uint32_t uc_crc;
 
 /* ** UCODE FUNCTIONS ** */
+#include "../../../Graphics/RSP/rsp_clip.h"
 #include "ucode.h"
 #include "glide64_gDP.h"
 #include "glide64_gSP.h"
@@ -274,15 +275,8 @@ void rdp_new(void)
 {
    unsigned i;
    unsigned      cpu = 0;
-   rdp.vtx1          = (VERTEX*)calloc(256, sizeof(VERTEX));
-   rdp.vtx2          = (VERTEX*)calloc(256, sizeof(VERTEX));
    rdp.vtx           = (VERTEX*)calloc(MAX_VTX, sizeof(VERTEX));
    rdp.frame_buffers = (COLOR_IMAGE*)calloc(NUMTEXBUF+2, sizeof(COLOR_IMAGE));
-
-   rdp.vtxbuf        = 0;
-   rdp.vtxbuf2       = 0;
-   rdp.vtx_buffer    = 0;
-   rdp.n_global      = 0;
 
    for (i = 0; i < MAX_TMU; i++)
    {
@@ -310,14 +304,6 @@ void rdp_new(void)
 void rdp_free(void)
 {
    int i;
-
-   if (rdp.vtx1)
-      free(rdp.vtx1);
-   rdp.vtx1           = NULL;
-
-   if (rdp.vtx2)
-      free(rdp.vtx2);
-   rdp.vtx2           = NULL;
 
    for (i = 0; i < MAX_TMU; i++)
    {
@@ -352,10 +338,6 @@ void rdp_reset(void)
 
    if (!rdp.vtx)
       return;
-
-   // set all vertex numbers
-   for (i = 0; i < MAX_VTX; i++)
-      rdp.vtx[i].number = i;
 
    gDPSetScissor(
          0,             /* mode */
@@ -1003,15 +985,12 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    vstd[0].u_w[1]   = 0.0f;
    vstd[0].v_w[0]            = 0.0f;
    vstd[0].v_w[1]            = 0.0f;
-   vstd[0].not_zclipped      = 0;
    vstd[0].screen_translated = 0;
    vstd[0].uv_scaled         = 0;
    vstd[0].uv_calculated     = 0;
    vstd[0].ou                = 0.0f;
    vstd[0].ov                = 0.0f;
-   vstd[0].number            = 0;
    vstd[0].scr_off           = 0;
-   vstd[0].z_off             = 0;
 
    vstd[1].x = s_lr_x;
    vstd[1].y = s_ul_y;
@@ -1046,15 +1025,12 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    vstd[1].u_w[1]   = 0.0f;
    vstd[1].v_w[0]            = 0.0f;
    vstd[1].v_w[1]            = 0.0f;
-   vstd[1].not_zclipped      = 0;
    vstd[1].screen_translated = 0;
    vstd[1].uv_scaled         = 0;
    vstd[1].uv_calculated     = 0;
    vstd[1].ou                = 0.0f;
    vstd[1].ov                = 0.0f;
-   vstd[1].number            = 0;
    vstd[1].scr_off           = 0;
-   vstd[1].z_off             = 0;
 
    vstd[2].x = s_ul_x;
    vstd[2].y = s_lr_y;
@@ -1089,15 +1065,12 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    vstd[2].u_w[1]   = 0.0f;
    vstd[2].v_w[0]            = 0.0f;
    vstd[2].v_w[1]            = 0.0f;
-   vstd[2].not_zclipped      = 0;
    vstd[2].screen_translated = 0;
    vstd[2].uv_scaled         = 0;
    vstd[2].uv_calculated     = 0;
    vstd[2].ou                = 0.0f;
    vstd[2].ov                = 0.0f;
-   vstd[2].number            = 0;
    vstd[2].scr_off           = 0;
-   vstd[2].z_off             = 0;
 
    vstd[3].x = s_lr_x;
    vstd[3].y = s_lr_y;
@@ -1132,15 +1105,12 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    vstd[3].u_w[1]   = 0.0f;
    vstd[3].v_w[0]            = 0.0f;
    vstd[3].v_w[1]            = 0.0f;
-   vstd[3].not_zclipped      = 0;
    vstd[3].screen_translated = 0;
    vstd[3].uv_scaled         = 0;
    vstd[3].uv_calculated     = 0;
    vstd[3].ou                = 0.0f;
    vstd[3].ov                = 0.0f;
-   vstd[3].number            = 0;
    vstd[3].scr_off           = 0;
-   vstd[3].z_off             = 0;
 
    if ( flip )
    {

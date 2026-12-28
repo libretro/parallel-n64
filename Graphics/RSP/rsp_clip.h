@@ -9,6 +9,8 @@
  * screen space comes out differently: across a vertex behind the eye it
  * has no screen position at all. */
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,6 +37,11 @@ unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float rat
 /* The clip ratio a task starts with: the microcode's data segment, which
  * holds it, is loaded with every task. F3D builds load 1, the later ones 2. */
 #define RSP_CLIP_DEFAULT_RATIO(_f3d) ((_f3d) ? 1 : 2)
+
+/* Whether the microcode whose data is at @data in RDRAM, of @size bytes in the
+ * host's words, is by its name ("RSP Gfx ucode F3DEX.NoN ...") one without
+ * near clipping. Those that reject triangles (.Rej) have none either. */
+int rsp_clip_no_near_named(const void *rdram, uint32_t size, uint32_t data);
 
 #ifdef __cplusplus
 }

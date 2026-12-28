@@ -544,15 +544,12 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
       v[0].u_w[1]   = 0.0f;
       v[0].v_w[0]            = 0.0f;
       v[0].v_w[1]            = 0.0f;
-      v[0].not_zclipped      = 0;
       v[0].screen_translated = 0;
       v[0].uv_scaled         = 0;
       v[0].uv_calculated     = 0;
       v[0].ou                = 0.0f;
       v[0].ov                = 0.0f;
-      v[0].number            = 0;
       v[0].scr_off           = 0;
-      v[0].z_off             = 0;
 
       v[1].x = (float)s_lr_x;
       v[1].y = (float)s_ul_y;
@@ -587,15 +584,12 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
       v[1].u_w[1]   = 0.0f;
       v[1].v_w[0]            = 0.0f;
       v[1].v_w[1]            = 0.0f;
-      v[1].not_zclipped      = 0;
       v[1].screen_translated = 0;
       v[1].uv_scaled         = 0;
       v[1].uv_calculated     = 0;
       v[1].ou                = 0.0f;
       v[1].ov                = 0.0f;
-      v[1].number            = 0;
       v[1].scr_off           = 0;
-      v[1].z_off             = 0;
 
       v[2].x = (float)s_ul_x;
       v[2].y = (float)s_lr_y;
@@ -630,15 +624,12 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
       v[2].u_w[1]   = 0.0f;
       v[2].v_w[0]            = 0.0f;
       v[2].v_w[1]            = 0.0f;
-      v[2].not_zclipped      = 0;
       v[2].screen_translated = 0;
       v[2].uv_scaled         = 0;
       v[2].uv_calculated     = 0;
       v[2].ou                = 0.0f;
       v[2].ov                = 0.0f;
-      v[2].number            = 0;
       v[2].scr_off           = 0;
-      v[2].z_off             = 0;
       
       v[3].x = (float)s_lr_x;
       v[3].y = (float)s_lr_y;
@@ -673,15 +664,12 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
       v[3].u_w[1]   = 0.0f;
       v[3].v_w[0]            = 0.0f;
       v[3].v_w[1]            = 0.0f;
-      v[3].not_zclipped      = 0;
       v[3].screen_translated = 0;
       v[3].uv_scaled         = 0;
       v[3].uv_calculated     = 0;
       v[3].ou                = 0.0f;
       v[3].ov                = 0.0f;
-      v[3].number            = 0;
       v[3].scr_off           = 0;
-      v[3].z_off             = 0;
 
       if (((gDP.otherMode.h & RDP_CYCLE_TYPE) >> 20) == G_CYC_FILL)
       {

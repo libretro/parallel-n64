@@ -85,7 +85,7 @@ void ZLUT_init(void);
 void ZLUT_release(void);
 
 void DrawDepthBufferFog(void);
-void DrawDepthBuffer(VERTEX * vtx, int n);
+void DrawDepthBuffer(const grVertex *vtx, unsigned n);
 
 void copyWhiteToRDRAM(void);
 
