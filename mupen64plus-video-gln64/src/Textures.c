@@ -943,7 +943,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
       wid_64 &= 0xFFFFFFF0;
       wid_64 >>= 3;
       line32 = tmptex->line << 1;
-      line32 = (line32 - wid_64) << 3;
+      line32 = (line32 - wid_64) * 8;
       if (wid_64 < 1) wid_64 = 1;
       width = wid_64 << 1;
       line32 = width + (line32 >> 2);
@@ -967,7 +967,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
             taddr = ((tline + tx) ^ xorval) & 0x3ff;
             gr = swapword(tmem16[taddr]);
             ab = swapword(tmem16[taddr | 0x400]);
-            pDest[j++] = (ab << 16) | gr;
+            pDest[j++] = ((uint32_t)ab << 16) | gr;
          }
       }
    } else if (tmptex->format == G_IM_FMT_YUV) {

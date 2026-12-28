@@ -203,7 +203,7 @@ typedef struct
 
     int     ucode;
     int     vertexMult; 
-    bool    bNearClip;
+    bool    noNear;             /* the microcode cuts nothing at the near plane */
     bool    bRejectVtx;
 
 

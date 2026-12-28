@@ -584,7 +584,7 @@ static unsigned cut_triangle(grVertex *to, VERTEX **vtx)
    return n;
 }
 
-/* Does the RSP cut it? */
+/* Does the RSP cut it, or keep its depth in the range? */
 static bool is_cut(VERTEX **vtx)
 {
    const int off    = vtx[0]->scr_off | vtx[1]->scr_off | vtx[2]->scr_off;
@@ -605,11 +605,11 @@ static bool is_cut(VERTEX **vtx)
          xyzw[1] = v->y;
          xyzw[2] = v->z;
          xyzw[3] = v->w;
-         if (rsp_clip_outside(xyzw, rdp.clip_ratio, rdp.no_near_clip))
+         if (rsp_clip_outside(xyzw, rdp.clip_ratio))
             return true;
       }
       /* (all on the screen: its depth is left) */
-      else if (v->z > v->w || (!rdp.no_near_clip && v->z < -v->w))
+      else if (v->z > v->w || v->z < -v->w)
          return true;
    }
    return false;

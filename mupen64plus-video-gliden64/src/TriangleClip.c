@@ -17,7 +17,7 @@ static f32 guard_ratio(void)
 
 u32 gli_tri_clip_vertex_outside(const SPVertex *_v)
 {
-	return _v->modify == 0 && rsp_clip_outside(&_v->x, guard_ratio(), gli_GBI->NoN);
+	return _v->modify == 0 && rsp_clip_outside(&_v->x, guard_ratio());
 }
 
 u32 gli_tri_clip_default_ratio(u32 _type)

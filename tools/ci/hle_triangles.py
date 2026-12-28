@@ -24,6 +24,7 @@ VERTICES = hle.UDATA + 0x800
 LIGHTS = VERTICES + 0x2000
 LIST = LIGHTS + 0x100
 SIZE = 32
+DEPTH = 0x300000
 SMOOTH, LIT = 0x200, 0x20000
 RGB = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
 ALPHA = (255, 200, 80, 40)
@@ -31,6 +32,8 @@ NORMALS = ((127, 0, 0), (0, 127, 0), (0, 0, 127), (90, 90, 0))
 # (what, the modes and vertices of each triangle, x, y, the w of its last vertex, tile)
 CELLS = []
 # the ground, from ahead of the eye to behind it: x, y and w of its vertices
+# (and a wall across it, at w 2.6, that shows which is in front)
+WALL = ((-480, -310, 2.6), (480, -310, 2.6), (480, 310, 2.6), (-480, 310, 2.6))
 GROUND = ((-300, -110, -1.0), (300, -110, -1.0), (320, -110, 3.0), (-320, -110, 3.0))
 
 
@@ -65,6 +68,11 @@ for tile in (0, 7):
     add("the second texture after tile %d" % tile, (SMOOTH, FIRST), (SMOOTH, SECOND), tile=tile)
 
 
+# what is drawn: the cells; the ground, and that in fog; the ground through the
+# near plane, by a microcode that cuts there and by one that does not (NoN)
+NEAR, NON = 3, 4
+
+
 def scene(ex2, ground):
     """the list and its vertices"""
     out, vertices = [], []
@@ -76,6 +84,13 @@ def scene(ex2, ground):
     cmd(0xE7000000)
     cmd(0xFF10013F, hle.FB)
     cmd(0xEF300000)
+    if ground >= NEAR:
+        cmd(0xFE000000, DEPTH)
+        cmd(0xFF10013F, DEPTH)
+        cmd(0xF7000000, 0xFFFCFFFC)
+        cmd(0xF64FC3BC)
+        cmd(0xE7000000)
+        cmd(0xFF10013F, hle.FB)
     cmd(0xF7000000, 0x18C718C7)
     cmd(0xF64FC3BC)
     cmd(0xE7000000)
@@ -99,7 +114,7 @@ def scene(ex2, ground):
     def geometry(mode):
         if ex2:
             cmd(0xD9000000)
-            cmd(0xD9FFFFFF, 4 | mode & (LIT | 0x10000) | (0x200000 if mode & SMOOTH else 0))
+            cmd(0xD9FFFFFF, 4 | mode & (LIT | 0x10001) | (0x200000 if mode & SMOOTH else 0))
         else:
             cmd(0xB6000000, 0xFFFFFFFF)
             cmd(0xB7000000, 4 | mode)
@@ -115,7 +130,10 @@ def scene(ex2, ground):
         cmd(0xFCFFFFFF, 0xFFFE793C)
         texture(0, 0)
         geometry(SMOOTH)
-        if ground > 1:
+        if ground >= NEAR:
+            cmd(0xEF000CF0, 0x0F0A4230)
+            geometry(SMOOTH | 1)
+        elif ground > 1:
             cmd(0xEF100CF0, 0xCB024000)
             cmd(0xF8000000, 0xFFFFFFFF)
             cmd(0xDB080000 if ex2 else 0xBC000008, 1024 << 16 | 80)
@@ -124,6 +142,12 @@ def scene(ex2, ground):
         for a, b, c in (FIRST, SECOND):
             word = a << 17 | b << 9 | c << 1
             cmd(*((0x05000000 | word, 0) if ex2 else (0xBF000000, word)))
+        if ground >= NEAR:
+            for x, y, w in WALL:
+                vertices.append(struct.pack(">hhhHhhBBBB", x, y, int((w - 1) * 256), 0, 0, 0, 200, 40, 220, 255))
+            cmd(0x01004008, VERTICES + 64)
+            for a, b, c in (FIRST, SECOND):
+                cmd(0x05000000 | a << 17 | b << 9 | c << 1)
     for n, cell in enumerate(CELLS if not ground else ()):
         x, y = cell["place"]
         lit = cell["tris"][0][0] & LIT
@@ -174,15 +198,25 @@ def cartridge(path, ex2, ground):
     words, vertices = scene(ex2, ground)
     text, first = F3DEX2 if ex2 else F3DEX
     assert len(vertices) <= LIGHTS - VERTICES
+    # the near plane, as F3DEX2's data has it
+    data = bytearray((b"\0" * 0x40 + text + b"\0").ljust(0x800, b"\0"))
+    if ground == NON:
+        data = bytearray(data.replace(b"F3DEX    ", b"F3DEX.NoN"))
+    if ground >= NEAR:
+        data[0x1a8:0x1b0] = struct.pack(">4h", 0, 0, int(ground != NON), 1)
+        # (and what angrylion's knows such data by: the constants after it, 2.08's)
+        data[0x1b0:0x1d0] = struct.pack(">16H", 0xFFFF, 4, 8, 0x7F00, 0, 0, 0, 0, 0, 0, 0x1000, 0x1CC, 0, 0xFFF8, 0, 0x20)
+    # z is as near as the near plane at w 1.4
+    z = (2.5 / 256, -2.4) if ground >= NEAR else (0.001, 0)
     lights = struct.pack(">BBBxBBBxbbbx4x", 200, 120, 250, 200, 120, 250, 110, 50, 20) + struct.pack(">BBBxBBBx8x", 30, 40, 5, 30, 40, 5)
     # x, y as they are; z makes only w: clip w = 1 + z / 256
     hle.cartridge(path, False, "HLE TRIANGLES", control=0x3302, areas={
         hle.DL: struct.pack(">4I", 0xDE010000 if ex2 else 0x06010000, LIST, 0xDF000000 if ex2 else 0xB8000000, 0),
-        hle.MTX: hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, 0.001, 1 / 256.0], [0, 0, 0, 1]]) +
+        hle.MTX: hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, z[0], 1 / 256.0], [0, 0, z[1], 1]]) +
         hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
         hle.TEX: struct.pack(">8H", *([0xF801] * 4 + [0x003F] * 4)) * 8,
         hle.UCODE: struct.pack(">I", first).ljust(0x1000, b"\0"),
-        hle.UDATA: (b"\0" * 0x40 + text + b"\0").ljust(0x800, b"\0"),
+        hle.UDATA: bytes(data),
         VERTICES: vertices.ljust(LIGHTS - VERTICES, b"\0") + lights.ljust(LIST - LIGHTS, b"\0") + words})
 
 
@@ -190,6 +224,8 @@ def points(ground):
     """(what, x, y), one near the middle of each triangle and on the screen"""
     out = []
     if ground:
+        if ground >= NEAR:
+            return [("the ground at %d, %d" % (x, y), x, y) for y in (150, 160, 191, 204, 214, 228) for x in (24, 90, 160, 230, 296)]
         return [("the ground%s at %d, %d" % (", in fog," if ground > 1 else "", x, y), x, y)
                 for y in (180, 196, 212, 228) for x in (24, 90, 160, 230, 296)]
     for cell in CELLS:
@@ -235,7 +271,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
@@ -251,12 +287,14 @@ def main():
                     # coordinates than there is of it here)
                     want = [RGB[2] if what.startswith("the second texture") else RGB[2 if k & 1 else 0] if what.startswith("flat") and ("across" in what or "behind" in what) else c
                             for k, ((what, _, _), c) in enumerate(zip(points(ground), got))]
-                    wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30]
+                    wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground != NEAR]
                 else:
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
-                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > (24, 32, 48)[ground]
-                             and what != "flat, to behind the eye: triangle 1"]    # (the other is over it)
-                print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ")[ground],
+                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > (24, 32, 48, 32, 32)[ground]
+                             and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
+                             # (Mesa's software renderers lose noperspective where they clip)
+                             and not (gfx == "gliden64" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
+                print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

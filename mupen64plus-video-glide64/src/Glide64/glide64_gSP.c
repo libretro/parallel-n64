@@ -123,7 +123,7 @@ void load_matrix (float m[4][4], uint32_t addr)
    for (x = 0; x < 16; x += 4)
    {
       for (y=0; y<4; y++)
-         m[x>>2][y] = (float)((((int32_t)src[(addr+x+y)^1]) << 16) | src[(addr+x+y+16)^1]) / 65536.0f;
+         m[x>>2][y] = (float)(int32_t)((uint32_t)src[(addr+x+y)^1] << 16 | src[(addr+x+y+16)^1]) / 65536.0f;
    }
 }
 

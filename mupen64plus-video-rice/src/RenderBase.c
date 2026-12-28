@@ -205,7 +205,7 @@ void InitRenderBase(void)
 
     gRSP.ucode      = 1;
     gRSP.vertexMult = 10;
-    gRSP.bNearClip  = false;
+    gRSP.noNear     = false;
     gRSP.bRejectVtx = false;
 
     gRDP.texturesAreReloaded = false;
@@ -733,7 +733,7 @@ static uint32_t cut_triangle(uint32_t at, const uint32_t dwV[3])
       f[11] = b->tcord[1].u; f[12] = b->tcord[1].v;
       in[i] = f;
    }
-   n = rsp_clip_triangle(in, CUT_FLOATS, (float)gRSP.clipRatio, 0, corners[0]);
+   n = rsp_clip_triangle(in, CUT_FLOATS, (float)gRSP.clipRatio, gRSP.noNear, corners[0]);
 
    for (i = 1; i + 1 < n; i++)
       for (k = 0; k < 3; k++, to++)
@@ -800,9 +800,9 @@ bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)
          gRDP.LODFrac = 0;
    }
 
-   if (rsp_clip_outside(&g_vtxTransformed[dwV0].x, ratio, 0)
-         || rsp_clip_outside(&g_vtxTransformed[dwV1].x, ratio, 0)
-         || rsp_clip_outside(&g_vtxTransformed[dwV2].x, ratio, 0))
+   if (rsp_clip_outside(&g_vtxTransformed[dwV0].x, ratio)
+         || rsp_clip_outside(&g_vtxTransformed[dwV1].x, ratio)
+         || rsp_clip_outside(&g_vtxTransformed[dwV2].x, ratio))
       gRSP.numVertices += cut_triangle(gRSP.numVertices, dwV);
    else
       gRSP.numVertices += 3;

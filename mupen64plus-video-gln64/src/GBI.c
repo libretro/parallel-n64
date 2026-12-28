@@ -9,6 +9,7 @@
 
 #include <encodings/crc32.h>
 
+#include "../../Graphics/RSP/rsp_clip.h"
 #include "gles2N64.h"
 #include "GBI.h"
 #include "RDP.h"
@@ -222,7 +223,7 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
    current->address = uc_start;
    current->dataAddress = uc_dstart;
    current->dataSize = uc_dsize;
-   current->NoN = false;
+   current->NoN = rsp_clip_no_near(gfx_info.RDRAM, RDRAMSize, uc_dstart) != 0;
    current->type = NONE;
 
    // See if we can identify it by CRC
@@ -233,7 +234,7 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
    {
       if (uc_crc == specialMicrocodes[i].crc)
       {
-         current->NoN  = specialMicrocodes[i].NoN;
+         current->NoN |= specialMicrocodes[i].NoN;
          current->type = specialMicrocodes[i].type;
          current_type  = current->type;
          return current;
@@ -267,8 +268,6 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
             type = F3D;
          else if (strncmp( &uc_str[4], "Gfx", 3 ) == 0)
          {
-            current->NoN = (strncmp( &uc_str[20], ".NoN", 4 ) == 0);
-
             if (strncmp( &uc_str[14], "F3D", 3 ) == 0)
             {
 					if (uc_str[28] == '1' || strncmp(&uc_str[28], "0.95", 4) == 0 || strncmp(&uc_str[28], "0.96", 4) == 0)
@@ -382,35 +381,7 @@ void GBI_MakeCurrent( MicrocodeInfo *current )
 			case ZSortp:	ZSort_Init();	break;
 			case F3DEX2CBFD:F3DEX2CBFD_Init(); break;
       }
-
-#ifdef NEW
-		if (current->NoN)
-      {
-         // Disable near and far plane clipping
-         glEnable(GL_DEPTH_CLAMP);
-         // Enable Far clipping plane in vertex shader
-         glEnable(GL_CLIP_DISTANCE0);
-      } else {
-			glDisable(GL_DEPTH_CLAMP);
-			glDisable(GL_CLIP_DISTANCE0);
-		}
-#endif
    }
-#ifdef NEW
-   else if (current->NoN != current->NoN)
-   {
-		if (current->NoN) {
-			// Disable near and far plane clipping
-			glEnable(GL_DEPTH_CLAMP);
-			// Enable Far clipping plane in vertex shader
-			glEnable(GL_CLIP_DISTANCE0);
-		}
-		else {
-			glDisable(GL_DEPTH_CLAMP);
-			glDisable(GL_CLIP_DISTANCE0);
-		}
-	}
-#endif
 
    GBI.current = current;
 }

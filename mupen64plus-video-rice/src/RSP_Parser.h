@@ -160,6 +160,8 @@ typedef struct {
     uint32_t  minor_ver;
     uint32_t  variant;
     bool      lines;    /* a line ucode, L3DEX or L3DEX2 */
+    bool      noNear;   /* one without near clipping (rsp_clip.h) */
+    bool      reject;
     char    rspstr[200];
 
     uint32_t  ucStart;
@@ -180,7 +182,6 @@ typedef struct
     uint32_t      crc_size;
     uint32_t      crc_800;
     const unsigned char * ucode_name;
-    bool        non_nearclip;
     bool        reject;
 } UcodeData;
 

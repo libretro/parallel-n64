@@ -325,7 +325,7 @@ void gln64gSPClipVertex(uint32_t v)
    if (vtx->y > +vtx->w)   vtx->clip |= CLIP_POSY;
    if (vtx->y < -vtx->w)   vtx->clip |= CLIP_NEGY;
    if (vtx->w < 0.01f)      vtx->clip |= CLIP_Z;
-   if (rsp_clip_outside(&vtx->x, (float)OGL.triangles.clipRatio, OGL.triangles.noNear)) vtx->clip |= CLIP_OUTSIDE;
+   if (rsp_clip_outside(&vtx->x, (float)OGL.triangles.clipRatio)) vtx->clip |= CLIP_OUTSIDE;
 }
 
 void gln64gSPProcessVertex(uint32_t v)

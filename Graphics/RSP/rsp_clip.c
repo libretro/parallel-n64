@@ -16,10 +16,10 @@ static float plane_distance(const float *v, unsigned plane, float ratio, int no_
    }
 }
 
-int rsp_clip_outside(const float *xyzw, float ratio, int no_near)
+int rsp_clip_outside(const float *xyzw, float ratio)
 {
    const float x = xyzw[0], y = xyzw[1], z = xyzw[2], w = xyzw[3], r = ratio * w;
-   return (z > w) | (x > r) | (x < -r) | (y > r) | (y < -r) | (!no_near & (z < -w));
+   return (z > w) | (x > r) | (x < -r) | (y > r) | (y < -r) | (z < -w);
 }
 
 unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float ratio, int no_near, float *out)
@@ -72,14 +72,20 @@ unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float rat
       cur ^= 1;
    }
 
-   for (i = 0; i < n; i++)
-      memcpy(out + i * floats, poly[cur][i], floats * sizeof(float));
+   for (i = 0; i < n; i++, out += floats)
+   {
+      memcpy(out, poly[cur][i], floats * sizeof(float));
+      if (out[2] < -out[3])
+         out[2] = -out[3];
+   }
    return n;
 }
 
-int rsp_clip_no_near_named(const void *rdram, uint32_t size, uint32_t data)
+int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data)
 {
    static const char before[] = "RSP Gfx ucode ";
+   /* x, y, z and w of that near plane */
+   static const uint8_t row[8] = { 0, 0, 0, 0, 0, 0, 0, 1 };
    const uint8_t *bytes = (const uint8_t*)rdram;
    uint32_t at, k;
 
@@ -99,5 +105,6 @@ int rsp_clip_no_near_named(const void *rdram, uint32_t size, uint32_t data)
          }
       return 0;
    }
-   return 0;
+   for (k = 0; k < sizeof(row) && bytes[(data + 0x98 + k) ^ 3] == row[k]; k++) ;
+   return k == sizeof(row);
 }

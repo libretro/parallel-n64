@@ -25,13 +25,18 @@ extern "C" {
 /* the most floats a vertex may have */
 #define RSP_CLIP_FLOATS  24
 
-/* Whether the vertex at @xyzw, in clip space, is outside of it */
-int rsp_clip_outside(const float *xyzw, float ratio, int no_near);
+/* Whether the vertex at @xyzw, in clip space, is outside of it: its triangle is
+ * for rsp_clip_triangle then, without near clipping too */
+int rsp_clip_outside(const float *xyzw, float ratio);
 
 /* The triangle of vertices @tri, each of @floats floats with x, y, z and w
  * first, cut into the corners at @out, @floats apart, wound as it was:
  * every float is taken along the edges in clip space, as the RSP makes the
- * vertices of a clipped polygon. Returns the corners, 0 with nothing left. */
+ * vertices of a clipped polygon. Returns the corners, 0 with nothing left.
+ *
+ * Without near clipping a corner nearer than the near plane is given that
+ * plane's depth, as the RSP writes no vertex nearer than 0 to the screen: the
+ * depth of the whole triangle goes by it, and the GPU has nothing to cut. */
 unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float ratio, int no_near, float *out);
 
 /* The clip ratio a task starts with: the microcode's data segment, which
@@ -39,9 +44,10 @@ unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float rat
 #define RSP_CLIP_DEFAULT_RATIO(_f3d) ((_f3d) ? 1 : 2)
 
 /* Whether the microcode whose data is at @data in RDRAM, of @size bytes in the
- * host's words, is by its name ("RSP Gfx ucode F3DEX.NoN ...") one without
- * near clipping. Those that reject triangles (.Rej) have none either. */
-int rsp_clip_no_near_named(const void *rdram, uint32_t size, uint32_t data);
+ * host's words, is one without near clipping: by its name ("RSP Gfx ucode
+ * F3DEX.NoN ..."), and those that reject triangles (.Rej) have none either; or,
+ * with no such name, by the near plane Fast3D has there (GoldenEye 007). */
+int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data);
 
 #ifdef __cplusplus
 }

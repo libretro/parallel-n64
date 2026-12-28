@@ -176,7 +176,7 @@ void RiceRender_SetCombinerAndBlender(void) { blender_calls++; }
 bool RiceRender_DrawTriangles(void) { gRSP.numVertices = 0; return true; }
 /* the triangles whole, as the C++ had them: the cut ones are
  * tools/test_gliden64_tri_clip.c's and tools/ci/hle_triangles.py's */
-int rsp_clip_outside(const float *xyzw, float ratio, int no_near) { (void)xyzw; (void)ratio; (void)no_near; return 0; }
+int rsp_clip_outside(const float *xyzw, float ratio) { (void)xyzw; (void)ratio; return 0; }
 unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float ratio, int no_near, float *out)
 {
    (void)tri; (void)floats; (void)ratio; (void)no_near; (void)out;

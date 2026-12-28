@@ -216,13 +216,16 @@ int main(void)
 		gli_tri_clip_vertex_outside(&wide[1]), "outside vertices called inside");
 
 	/* no near clipping in the microcode: a corner past the near plane,
-	 * in front of the eye and inside the guard band stays */
+	 * in front of the eye and inside the guard band stays, with the
+	 * plane's depth, as the RSP writes it */
 	check(gli_tri_clip_vertex_outside(&nearTri[0]), "near: vertex past the near plane called inside");
 	check_clipped("near", nearTri, 1);
 	ucode.NoN = true;
-	check(!gli_tri_clip_vertex_outside(&nearTri[0]), "NoN: near plane still clipped");
+	check(gli_tri_clip_vertex_outside(&nearTri[0]), "NoN: a depth out of range left so");
 	n = gli_tri_clip(nearTri, NULL, 3, out);
-	check(n == 3 && memcmp(out, nearTri, sizeof(nearTri)) == 0, "NoN: clipped (%u vertices)", n);
+	check(n == 3 && out[0].z == -out[0].w, "NoN: clipped (%u vertices), or its depth is not the near plane's", n);
+	out[0].z = nearTri[0].z;
+	check(n == 3 && memcmp(out, nearTri, sizeof(nearTri)) == 0, "NoN: more than its depth changed");
 	check_clipped("NoN hull", hull, 0);
 	check_clipped("NoN behind the eye", eyeTri, 0);
 	check_clipped("NoN far", farTri, 0);
