@@ -66,7 +66,8 @@ void F3DJFG_DMA_Vtx(uint32_t w0, uint32_t w1)
 
 void F3DDKR_DMA_Tri( uint32_t w0, uint32_t w1 )
 {
-   gln64gSPDMATriangles( w1, _SHIFTR( w0, 4, 12 ) );
+   gSP.texture.on = _SHIFTR( w0, 16, 4 );
+   gln64gSPDMATriangles( w1, _SHIFTR( w0, 20, 4 ) + 1 );
    gSP.vertexi = 0;
 }
 

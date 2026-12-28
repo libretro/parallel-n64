@@ -22,7 +22,7 @@ void ZSort_RDPCMD( uint32_t a, uint32_t _w1)
    if (addr)
    {
       __RSP.bLLE = true;
-      while(true)
+      while ((addr + 6) * 4 <= RDRAMSize)
       {
          uint32_t w1;
          uint32_t w0 = ((uint32_t*)gfx_info.RDRAM)[addr++];

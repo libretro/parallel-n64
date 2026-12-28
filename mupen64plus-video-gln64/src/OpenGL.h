@@ -117,8 +117,10 @@ void OGL_Stop();
 
 void OGL_AddTriangle(int v0, int v1, int v2);
 void OGL_DrawTriangles(void);
-void OGL_DrawDMATriangles(uint32_t _numVtx);
 void OGL_DrawTriangle(struct SPVertex *vertices, int v0, int v1, int v2);
+/* A triangle of vertices @v with texture coordinates of its own at each, @st:
+ * they are copied, for the next one to have others */
+void OGL_AddTriangleST(const int v[3], const float st[3][2]);
 void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list);
 void OGL_DrawSprite(void);
 void OGL_DrawLine(int v0, int v1, float width);

@@ -538,7 +538,8 @@ void gln64gSPLight( uint32_t l, int32_t n )
 	--n;
 	addrByte = RSP_SegmentToPhysical( l );
 
-	if ((addrByte + sizeof( Light )) > RDRAMSize)
+	/* (its position is after it) */
+	if ((addrByte + 40) > RDRAMSize)
 		return;
 
 	light = (Light*)&gfx_info.RDRAM[addrByte];
@@ -574,7 +575,8 @@ void gln64gSPLightCBFD( uint32_t l, int32_t n )
    Light *light = NULL;
 	uint32_t addrByte = RSP_SegmentToPhysical( l );
 
-	if ((addrByte + sizeof( Light )) > RDRAMSize)
+	/* (its position is after it) */
+	if ((addrByte + 40) > RDRAMSize)
 		return;
 
 	light = (Light*)&gfx_info.RDRAM[addrByte];
@@ -680,6 +682,10 @@ void gln64gSPCIVertex( uint32_t v, uint32_t n, uint32_t v0 )
    if ((address + sizeof( PDVertex ) * n) > RDRAMSize)
       return;
 
+   /* a vertex's colour is up to 255 bytes on, and four long */
+   if (gSP.vertexColorBase + 0x103 > RDRAMSize)
+      return;
+
    vertex = (PDVertex*)&gfx_info.RDRAM[address];
 
    if ((n + v0) <= INDEXMAP_SIZE)
@@ -763,7 +769,7 @@ void gln64gSPCBFDVertex( uint32_t a, uint32_t n, uint32_t v0 )
 	Vertex *vertex;
 	uint32_t address = RSP_SegmentToPhysical(a);
 
-	if ((address + sizeof( Vertex ) * n) > RDRAMSize)
+	if ((address + sizeof( Vertex ) * n) > RDRAMSize || gSP.vertexNormalBase + 2 * INDEXMAP_SIZE > RDRAMSize)
 		return;
 
 	vertex = (Vertex*)&gfx_info.RDRAM[address];
@@ -883,47 +889,45 @@ void gln64gSPSetVertexNormaleBase( uint32_t base )
 void gln64gSPDMATriangles( uint32_t tris, uint32_t n )
 {
    unsigned int i;
-   int32_t v0, v1, v2;
-   struct SPVertex *pVtx;
-   DKRTriangle *triangles;
+   const DKRTriangle *triangles;
    uint32_t address = RSP_SegmentToPhysical( tris );
 
    if (address + sizeof( DKRTriangle ) * n > RDRAMSize)
       return;
 
-   triangles = (DKRTriangle*)&gfx_info.RDRAM[address];
+   triangles = (const DKRTriangle*)&gfx_info.RDRAM[address];
 
-   for (i = 0; i < n; i++)
+   for (i = 0; i < n; i++, triangles++)
    {
-      int mode = 0;
-      if (!(triangles->flag & 0x40))
-      {
-         if (gSP.viewport.vscale[0] > 0)
-            mode |= G_CULL_BACK;
-         else
-            mode |= G_CULL_FRONT;
-      }
+      const int v[3] = { triangles->v0, triangles->v1, triangles->v2 };
+      float st[3][2];
+      uint32_t mode = 0;
 
-      if ((gSP.geometryMode&G_CULL_BOTH) != mode)
+      if (!(triangles->flag & 0x40))
+         mode = gSP.viewport.vscale[0] > 0 ? G_CULL_BACK : G_CULL_FRONT;
+
+      if ((gSP.geometryMode & G_CULL_BOTH) != mode)
       {
+         OGL_DrawTriangles();
          gSP.geometryMode &= ~G_CULL_BOTH;
          gSP.geometryMode |= mode;
          gSP.changed |= CHANGED_GEOMETRYMODE;
       }
 
-      v0 = triangles->v0;
-      v1 = triangles->v1;
-      v2 = triangles->v2;
-      OGL.triangles.vertices[v0].s = _FIXED2FLOAT( triangles->s0, 5 );
-      OGL.triangles.vertices[v0].t = _FIXED2FLOAT( triangles->t0, 5 );
-      OGL.triangles.vertices[v1].s = _FIXED2FLOAT( triangles->s1, 5 );
-      OGL.triangles.vertices[v1].t = _FIXED2FLOAT( triangles->t1, 5 );
-      OGL.triangles.vertices[v2].s = _FIXED2FLOAT( triangles->s2, 5 );
-      OGL.triangles.vertices[v2].t = _FIXED2FLOAT( triangles->t2, 5 );
-      triangles++;
+      if (v[0] >= INDEXMAP_SIZE || v[1] >= INDEXMAP_SIZE || v[2] >= INDEXMAP_SIZE)
+         continue;
+      st[0][0] = _FIXED2FLOAT( triangles->s0, 5 );
+      st[0][1] = _FIXED2FLOAT( triangles->t0, 5 );
+      st[1][0] = _FIXED2FLOAT( triangles->s1, 5 );
+      st[1][1] = _FIXED2FLOAT( triangles->t1, 5 );
+      st[2][0] = _FIXED2FLOAT( triangles->s2, 5 );
+      st[2][1] = _FIXED2FLOAT( triangles->t2, 5 );
+      OGL_AddTriangleST(v, (const float (*)[2])st);
    }
 
    OGL_DrawTriangles();
+   if (depthBuffer.current) depthBuffer.current->cleared = false;
+   gDP.colorImage.height = (uint32_t)(MAX( gDP.colorImage.height, (uint32_t)gDP.scissor.lry ));
 }
 
 void gln64gSP1Quadrangle( int32_t v0, int32_t v1, int32_t v2, int32_t v3)

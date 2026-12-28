@@ -729,13 +729,25 @@ void OGL_AddTriangle(int v0, int v1, int v2)
 	}
 }
 
-void OGL_DrawDMATriangles(uint32_t _numVtx)
+void OGL_AddTriangleST(const int v[3], const float st[3][2])
 {
-   if (_numVtx == 0)
-      return;
+   int i, at;
 
-   OGL_prepareDrawTriangle(true);
-	GLN_DrawArrays(GL_TRIANGLES, 0, _numVtx);
+   /* room for the three and for them cut, so that adding it draws nothing */
+   if (OGL.triangles.num && (!(gSP.geometryMode & G_SHADING_SMOOTH) ||
+            OGL.triangles.num + 3 * (RSP_CLIP_CORNERS - 2) > ELEMBUFF_SIZE ||
+            OGL.triangles.corners + 3 + RSP_CLIP_CORNERS > CORNERBUFF_SIZE))
+      OGL_DrawTriangles();
+
+   at = VERTBUFF_SIZE + OGL.triangles.corners;
+   OGL.triangles.corners += 3;
+   for (i = 0; i < 3; i++)
+   {
+      OGL.triangles.vertices[at + i]   = OGL.triangles.vertices[v[i]];
+      OGL.triangles.vertices[at + i].s = st[i][0];
+      OGL.triangles.vertices[at + i].t = st[i][1];
+   }
+   OGL_AddTriangle(at, at + 1, at + 2);
 }
 
 void OGL_DrawTriangles(void)
