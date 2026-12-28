@@ -203,3 +203,65 @@ void rdp_vi_scanout_memory_range(const uint32_t *registers, unsigned *offset, un
 	*offset = (unsigned)reg.vi_offset;
 	*length = (unsigned)((aa_height * reg.vi_width + aa_width) * pixel_size);
 }
+
+/* The bytes of a line of the framebuffer, 0 where none is shown */
+static uint32_t vi_line_size(const uint32_t *registers)
+{
+	const uint32_t width = registers[RDP_VI_REGISTER_WIDTH] & 0xfff;
+	const uint32_t type = registers[RDP_VI_REGISTER_CONTROL] & VI_CONTROL_TYPE_MASK;
+	if ((type & VI_CONTROL_TYPE_RGBA5551_BIT) == 0)
+		return 0;
+	return type == VI_CONTROL_TYPE_RGBA8888_BIT ? width * 4 : width * 2;
+}
+
+void rdp_vi_fields_follow(rdp_vi_fields_t *fields, const uint32_t *registers)
+{
+	const uint32_t origin = registers[RDP_VI_REGISTER_ORIGIN] & 0xffffff;
+	const uint32_t width = registers[RDP_VI_REGISTER_WIDTH] & 0xfff;
+	const uint32_t line = vi_line_size(registers);
+	const unsigned field = registers[RDP_VI_REGISTER_V_CURRENT_LINE] & 1;
+
+	if ((registers[RDP_VI_REGISTER_CONTROL] & VI_CONTROL_SERRATE_BIT) == 0)
+	{
+		memset(fields, 0, sizeof(*fields));
+		return;
+	}
+	/* (blanked: what was known of the picture still is) */
+	if (line == 0 || origin == 0)
+		return;
+
+	if (fields->seen && fields->width != width)
+		fields->down = 0;
+	else if (fields->seen && fields->field != field)
+	{
+		const bool lower = origin > fields->origin;
+		const uint32_t down = lower ? origin - fields->origin : fields->origin - origin;
+		/* (another framebuffer says nothing of it) */
+		if (down == line || down * 2 == line)
+		{
+			fields->down = down;
+			fields->lower = lower ? field : field ^ 1;
+		}
+		else if (down == 0)
+			fields->down = 0;
+	}
+	fields->origin = origin;
+	fields->width = width;
+	fields->field = field;
+	fields->seen = true;
+}
+
+uint32_t rdp_vi_fields_origin(const rdp_vi_fields_t *fields, const uint32_t *registers, bool *woven)
+{
+	const uint32_t origin = registers[RDP_VI_REGISTER_ORIGIN] & 0xffffff;
+	const uint32_t line = vi_line_size(registers);
+
+	*woven = false;
+	if (     (registers[RDP_VI_REGISTER_CONTROL] & VI_CONTROL_SERRATE_BIT) == 0
+			|| fields->down == 0 || (registers[RDP_VI_REGISTER_WIDTH] & 0xfff) != fields->width)
+		return origin;
+	*woven = fields->down != line;
+	if (fields->lower == (registers[RDP_VI_REGISTER_V_CURRENT_LINE] & 1) && origin > fields->down)
+		return origin - fields->down;
+	return origin;
+}

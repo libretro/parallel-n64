@@ -566,6 +566,7 @@ void rdp_processor_run(rdp_processor_t *p, unsigned num_words, const uint32_t *w
 		 * thread. The options and VI registers were written by the caller
 		 * before it queued this command. */
 		rdp_renderer_flush_and_signal(&p->renderer);
+		rdp_vi_fields_follow(&p->vi.fields, p->vi.registers);
 		p->scanout_again = false;
 		if (p->scanout_options.upscaler.hidden && p->scanout_options.upscaler.enable && p->upscaler)
 		{

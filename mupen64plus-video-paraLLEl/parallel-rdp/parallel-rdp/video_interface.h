@@ -179,6 +179,8 @@ typedef struct rdp_vi
 	unsigned prev_field;
 	granite_image_t *prev_upscaler_image;
 	rdp_upscaler_framebuffer_t prev_upscaler_fb;
+	/* where both fields of a picture for the upscaler start */
+	rdp_vi_fields_t fields;
 } rdp_vi_t;
 
 /* @vi: zeroed, or freed. Makes the gamma table; @device outlives the VI. */

@@ -1237,6 +1237,7 @@ bool rdp_vi_upscaler_framebuffer(const rdp_vi_t *vi, rdp_upscaler_framebuffer_t 
 {
 	rdp_vi_decoded_t regs;
 	int width, shown_x0, shown_x1;
+	bool woven;
 
 	rdp_vi_decode_registers(vi->registers, &regs, NULL);
 	memset(fb, 0, sizeof(*fb));
@@ -1246,10 +1247,12 @@ bool rdp_vi_upscaler_framebuffer(const rdp_vi_t *vi, rdp_upscaler_framebuffer_t 
 			|| regs.h_start >= VI_SCANOUT_WIDTH || regs.v_res <= 0 || width <= 0 || regs.max_y <= 0)
 		return false;
 	fb->size_log2 = (regs.status & VI_CONTROL_TYPE_MASK) == VI_CONTROL_TYPE_RGBA8888_BIT ? 2 : 1;
-	fb->origin = (uint32_t)regs.vi_offset & ~((1u << fb->size_log2) - 1u);
-	fb->stride = (uint32_t)regs.vi_width;
+	fb->origin = rdp_vi_fields_origin(&vi->fields, vi->registers, &woven) & ~((1u << fb->size_log2) - 1u);
+	fb->stride = (uint32_t)regs.vi_width >> (woven ? 1 : 0);
+	if (width > (int)fb->stride)
+		width = (int)fb->stride;
 	fb->width = (unsigned)width;
-	fb->height = (unsigned)regs.max_y;
+	fb->height = (unsigned)regs.max_y << (woven ? 1 : 0);
 	/* black beside what the scanout shows (the guard band it blanks at
 	 * the sides), as the screen has it */
 	shown_x0 = regs.min_x > 0 ? regs.min_x : 0;
@@ -1270,7 +1273,7 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 	granite_image_t *image;
 	granite_command_buffer_t *async_cb;
 	unsigned size_log2;
-	int width, height;
+	bool shows, gamma;
 	struct
 	{
 		int32_t fb_offset;
@@ -1280,7 +1283,7 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 	} push;
 
 	rdp_vi_decode_registers(vi->registers, &regs, NULL);
-	memset(fb, 0, sizeof(*fb));
+	shows = rdp_vi_upscaler_framebuffer(vi, fb, &gamma);
 	*repeat = false;
 	vi->frame_count++;
 
@@ -1290,11 +1293,8 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 		return NULL;
 	}
 
-	size_log2 = (regs.status & VI_CONTROL_TYPE_MASK) == VI_CONTROL_TYPE_RGBA8888_BIT ? 2 : 1;
-	width = regs.max_x < regs.vi_width ? regs.max_x : regs.vi_width;
-	height = regs.max_y;
-
-	if (regs.h_res <= 0 || regs.h_start >= VI_SCANOUT_WIDTH || regs.v_res <= 0 || width <= 0 || height <= 0)
+	size_log2 = fb->size_log2;
+	if (!shows)
 	{
 		/* As persist_frame_on_invalid_input: games strobe the invalid
 		 * state between valid frames. */
@@ -1321,7 +1321,7 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 	if (scaling_factor > 1)
 		update_upscaled_domain(vi, async_cb, size_log2);
 
-	target_info(&info, width * scaling_factor, height * scaling_factor, VK_FORMAT_R8G8B8A8_UNORM,
+	target_info(&info, fb->width * scaling_factor, fb->height * scaling_factor, VK_FORMAT_R8G8B8A8_UNORM,
 			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
 	info.misc = GRANITE_IMAGE_MISC_CONCURRENT_QUEUE_GRAPHICS_BIT |
 		GRANITE_IMAGE_MISC_CONCURRENT_QUEUE_ASYNC_COMPUTE_BIT;
@@ -1347,17 +1347,15 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 		granite_cb_set_storage_buffer(async_cb, 0, 1, vi->rdram, vi->rdram_offset, vi->rdram_size);
 	granite_cb_set_buffer_view(async_cb, 0, 2, vi->gamma_lut_view);
 
-	push.fb_offset = regs.vi_offset >> size_log2;
-	push.fb_width = regs.vi_width;
+	push.fb_offset = (int32_t)(fb->origin >> size_log2);
+	push.fb_width = (int32_t)fb->stride;
 	push.res_x = (int32_t)info.width;
 	push.res_y = (int32_t)info.height;
-	/* black beside what the scanout shows (the guard band it blanks at
-	 * the sides), as the screen has it */
-	push.shown_x0 = (regs.min_x > 0 ? regs.min_x : 0) * (int32_t)scaling_factor;
-	push.shown_x1 = (regs.max_x_clamp < width ? regs.max_x_clamp : width) * (int32_t)scaling_factor;
+	push.shown_x0 = (int32_t)(fb->shown_x0 * scaling_factor);
+	push.shown_x1 = (int32_t)(fb->shown_x1 * scaling_factor);
 
 	set_upscaler_color_pipeline(vi, async_cb, size_log2 == 2, scaling_factor,
-			(regs.status & VI_CONTROL_GAMMA_ENABLE_BIT) != 0);
+			gamma);
 	granite_cb_push_constants(async_cb, &push, 0, sizeof(push));
 	granite_cb_dispatch(async_cb, (info.width + 7) / 8, (info.height + 7) / 8, 1);
 
@@ -1368,10 +1366,6 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 
 	submit_async(vi, async_cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
-	{
-		bool gamma;
-		rdp_vi_upscaler_framebuffer(vi, fb, &gamma);
-	}
 	unref_image(&vi->prev_upscaler_image);
 	granite_image_ref(image);
 	vi->prev_upscaler_image = image;

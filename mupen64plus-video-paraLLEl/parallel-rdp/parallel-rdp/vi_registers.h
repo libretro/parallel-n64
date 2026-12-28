@@ -165,6 +165,29 @@ void rdp_vi_decode_registers(const uint32_t *registers, rdp_vi_decoded_t *decode
  * @length, both 0 when it shows nothing */
 void rdp_vi_scanout_memory_range(const uint32_t *registers, unsigned *offset, unsigned *length);
 
+/* Interlaced, the second field is half a line lower on the screen. It shows
+ * the framebuffer from a line further down than the first: the whole of it
+ * as that one does, or, where the VI's width is two lines of it, the lines
+ * between that one's. Zeroed at the start. */
+typedef struct rdp_vi_fields
+{
+	/* the last field that was seen */
+	uint32_t origin;
+	uint32_t width;
+	unsigned field;
+	bool seen;
+	/* how many bytes further down one of them starts, 0 while that is not
+	 * known, and which */
+	uint32_t down;
+	unsigned lower;
+} rdp_vi_fields_t;
+
+/* Once for every field, with its registers */
+void rdp_vi_fields_follow(rdp_vi_fields_t *fields, const uint32_t *registers);
+/* Where the picture both fields show starts. @woven: each shows every other
+ * line of it, and a line is half the VI's width. */
+uint32_t rdp_vi_fields_origin(const rdp_vi_fields_t *fields, const uint32_t *registers, bool *woven);
+
 /* If we risk sampling same Y coordinate for two scanlines we can
  * trigger the fetch bug, so there are workaround paths for it. */
 static INLINE bool rdp_vi_need_fetch_bug_emulation(const rdp_vi_decoded_t *decoded, unsigned scaling_factor)

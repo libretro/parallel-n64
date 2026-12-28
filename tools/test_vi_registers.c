@@ -201,12 +201,73 @@ static void test_pal(void)
 	CHECK(d.v_res == 240 && d.h_res == 640 && d.max_x == 320, "the lines are optional");
 }
 
+/* Interlaced: a field as the VI has it */
+static uint32_t field_shown(rdp_vi_fields_t *fields, unsigned field, uint32_t origin, bool *woven)
+{
+	regs[RDP_VI_REGISTER_V_CURRENT_LINE] = field;
+	regs[RDP_VI_REGISTER_ORIGIN] = origin;
+	rdp_vi_fields_follow(fields, regs);
+	return rdp_vi_fields_origin(fields, regs, woven);
+}
+
+static void test_fields(void)
+{
+	rdp_vi_fields_t f;
+	bool woven;
+
+	memset(&f, 0, sizeof(f));
+	ntsc_320x240();
+	CHECK(field_shown(&f, 0, 0x100000, &woven) == 0x100000 && field_shown(&f, 1, 0x100000 + 640, &woven) == 0x100000 + 640
+			&& !woven, "without interlacing a line further down is another picture");
+
+	/* 640 wide, all of it in both */
+	regs[RDP_VI_REGISTER_CONTROL] |= VI_CONTROL_SERRATE_BIT;
+	regs[RDP_VI_REGISTER_WIDTH] = 640;
+	CHECK(field_shown(&f, 0, 0x100500, &woven) == 0x100500, "the first field is where it is");
+	CHECK(field_shown(&f, 1, 0x100a00, &woven) == 0x100500 && !woven, "the second is a line down and starts with it");
+	CHECK(field_shown(&f, 0, 0x100500, &woven) == 0x100500, "and the first again");
+	CHECK(field_shown(&f, 1, 0x200a00, &woven) == 0x200500, "another framebuffer's second field too");
+	CHECK(field_shown(&f, 0, 0x200500, &woven) == 0x200500 && field_shown(&f, 0, 0x100500, &woven) == 0x100500
+			&& field_shown(&f, 1, 0x100a00, &woven) == 0x100500, "a field that comes twice changes nothing");
+	regs[RDP_VI_REGISTER_CONTROL] &= ~(uint32_t)VI_CONTROL_TYPE_MASK;
+	field_shown(&f, 1, 0, &woven);
+	regs[RDP_VI_REGISTER_CONTROL] |= VI_CONTROL_TYPE_RGBA5551_BIT;
+	CHECK(field_shown(&f, 1, 0x200a00, &woven) == 0x200500, "nor does a blank one");
+
+	/* the other field first, and the lower one the even one */
+	memset(&f, 0, sizeof(f));
+	CHECK(field_shown(&f, 0, 0x100a00, &woven) == 0x100a00 && field_shown(&f, 1, 0x100500, &woven) == 0x100500
+			&& field_shown(&f, 0, 0x100a00, &woven) == 0x100500, "either field can be the lower one");
+	/* a game that shows the same lines twice */
+	CHECK(field_shown(&f, 1, 0x100a00, &woven) == 0x100a00 && field_shown(&f, 0, 0x100a00, &woven) == 0x100a00,
+			"both at one place: neither is moved");
+
+	/* every other line of 640x480: the VI's lines are two of it */
+	memset(&f, 0, sizeof(f));
+	regs[RDP_VI_REGISTER_WIDTH] = 1280;
+	CHECK(field_shown(&f, 0, 0x100500, &woven) == 0x100500 && !woven, "one field alone says nothing");
+	CHECK(field_shown(&f, 1, 0x100a00, &woven) == 0x100500 && woven && field_shown(&f, 0, 0x200500, &woven) == 0x200500
+			&& woven, "half a line of the VI's between them: one picture of both");
+	regs[RDP_VI_REGISTER_WIDTH] = 320;
+	CHECK(field_shown(&f, 1, 0x100280, &woven) == 0x100280 && !woven, "another width starts over");
+
+	/* 32 bits */
+	memset(&f, 0, sizeof(f));
+	regs[RDP_VI_REGISTER_CONTROL] |= VI_CONTROL_TYPE_RGBA8888_BIT;
+	regs[RDP_VI_REGISTER_WIDTH] = 640;
+	CHECK(field_shown(&f, 0, 0x100a00, &woven) == 0x100a00 && field_shown(&f, 1, 0x101400, &woven) == 0x100a00 && !woven,
+			"a line is 640 pixels of four bytes");
+	regs[RDP_VI_REGISTER_CONTROL] &= ~(uint32_t)VI_CONTROL_SERRATE_BIT;
+	CHECK(field_shown(&f, 1, 0x101400, &woven) == 0x101400, "until it is not interlaced");
+}
+
 int main(void)
 {
 	test_full_frame();
 	test_windowed();
 	test_cut_off();
 	test_pal();
+	test_fields();
 
 	if (failures)
 	{
