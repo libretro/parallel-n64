@@ -260,7 +260,7 @@ static void gln64gSPPointLightVertex_CBFD(void *data, float * _vPos)
 
 	float intensity = 0.0f;
 
-	for (l = 0; l < gSP.numLights-1; ++l)
+	for (l = 0; l + 1 < gSP.numLights; ++l)
    {
 		light = (struct SPLight*)&gSP.lights[l];
 		intensity = DotProduct( &_vtx->nx, &light->x );
@@ -284,9 +284,9 @@ static void gln64gSPPointLightVertex_CBFD(void *data, float * _vPos)
 		b += light->b * intensity;
 	}
 
-	light = (struct SPLight*)&gSP.lights[gSP.numLights-1];
+	light = gSP.numLights > 0 ? &gSP.lights[gSP.numLights-1] : NULL;
 
-	intensity = DotProduct( &_vtx->nx, &light->x );
+	intensity = light ? DotProduct( &_vtx->nx, &light->x ) : 0.0f;
 
 	if (intensity > 0.0f)
    {
@@ -994,6 +994,13 @@ void gln64gSPSprite2DBase( uint32_t _base )
    const uint32_t address = RSP_SegmentToPhysical( _base );
    struct uSprite *pSprite = (struct uSprite*)&gfx_info.RDRAM[address];
 
+   if (address + sizeof(*pSprite) > RDRAMSize)
+      return;
+   /* four times what a tile reaches: a larger image is no sprite's */
+   if (pSprite->stride <= 0 || pSprite->stride > 4096
+         || pSprite->imageY + pSprite->imageH <= 0 || pSprite->imageY + pSprite->imageH > 4096)
+      return;
+
    if (pSprite->tlutPtr != 0)
    {
       gln64gDPSetTextureImage( 0, 2, 1, pSprite->tlutPtr );
@@ -1251,7 +1258,8 @@ void gln64gSPModifyVertex( uint32_t vtx, uint32_t where, uint32_t val )
 
 void gln64gSPNumLights( int32_t n )
 {
-   if (n <= 12)
+   /* and the ambient one after them */
+   if (n >= 0 && n < 12)
    {
       gSP.numLights = n;
       if (config.generalEmulation.enableHWLighting != 0)

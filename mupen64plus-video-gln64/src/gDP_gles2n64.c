@@ -475,14 +475,18 @@ static bool CheckForFrameBufferTexture(uint32_t _address, uint32_t _bytes)
 void gln64gDPLoadTile32b(uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt)
 {
    uint32_t i, j;
-	const uint32_t width = lrs - uls + 1;
-	const uint32_t height = lrt - ult + 1;
+	const uint32_t width = (lrs - uls + 1) & 0x3FF;
+	const uint32_t height = (lrt - ult + 1) & 0x3FF;
 	const uint32_t line = gDP.loadTile->line << 2;
 	const uint32_t tbase = gDP.loadTile->tmem << 2;
 	const uint32_t addr = gDP.textureImage.address >> 2;
 	const uint32_t * src = (const uint32_t*)gfx_info.RDRAM;
 	uint16_t * tmem16 = (uint16_t*)TMEM;
 	uint32_t c, ptr, tline, s, xorval;
+
+	/* the image may be of narrower texels than the tile: its rows are longer here */
+	if (height == 0 || addr + (height - 1 + ult) * gDP.textureImage.width + uls + width > RDRAMSize >> 2)
+		return;
 
 	for (j = 0; j < height; ++j)
    {
@@ -581,6 +585,8 @@ void gln64gDPLoadBlock32(uint32_t uls,uint32_t lrs, uint32_t dxt)
 		width = 1;
 	else if (width & 7)
 		width = (width & (~7)) + 8;
+	if (addr >= RDRAMSize >> 2)
+		return;
 
 	if (dxt != 0)
    {
@@ -597,6 +603,8 @@ void gln64gDPLoadBlock32(uint32_t uls,uint32_t lrs, uint32_t dxt)
          t = ((j >> 11) & 1) ? 3 : 1;
          if (t != oldt)
             i += line;
+         if (addr + i + 1 >= RDRAMSize >> 2)
+            break;
          ptr = ((tb + i) ^ t) & 0x3ff;
          c = src[addr + i];
          tmem16[ptr] = c >> 16;
@@ -611,7 +619,7 @@ void gln64gDPLoadBlock32(uint32_t uls,uint32_t lrs, uint32_t dxt)
    else
    {
       uint32_t c, ptr, i;
-      for (i = 0; i < width; i++)
+      for (i = 0; i < width && addr + i < RDRAMSize >> 2; i++)
       {
          ptr = ((tb + i) ^ 1) & 0x3ff;
          c = src[addr + i];

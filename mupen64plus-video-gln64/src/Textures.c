@@ -560,10 +560,21 @@ static void bucket_remove(CachedTexture *texture)
    *at = texture->next_alike;
 }
 
+/* a texture about to be freed is no longer the one a tile was last drawn with:
+ * the next draw looks there first */
+static void forget(const CachedTexture *texture)
+{
+   if (cache.current[0] == texture)
+      cache.current[0] = NULL;
+   if (cache.current[1] == texture)
+      cache.current[1] = NULL;
+}
+
 void TextureCache_RemoveBottom(void)
 {
    CachedTexture *newBottom = cache.bottom->higher;
 
+   forget( cache.bottom );
    bucket_remove( cache.bottom );
    GLN_DeleteTextures( 1, &cache.bottom->glName );
    cache.cachedBytes -= cache.bottom->textureBytes;
@@ -608,6 +619,7 @@ void TextureCache_Remove( CachedTexture *texture )
       texture->lower->higher = texture->higher;
    }
 
+   forget( texture );
    bucket_remove( texture );
    GLN_DeleteTextures( 1, &texture->glName );
    cache.cachedBytes -= texture->textureBytes;
@@ -709,6 +721,13 @@ uint32_t TextureCache_Modes(void)
    return TEXTURE_LUT | (COPIED ? COPIED_KEY : 0);
 }
 
+/* the table's row for a texture in the RDP's own terms: the formats it doesn't
+ * have (5-7) as the last one's */
+static const struct TextureLoadParameters *load_params(uint32_t lut, uint32_t size, uint32_t format)
+{
+   return (const struct TextureLoadParameters*)&imageFormat[LUT_ROWS(lut)][size & 3][MIN(format, G_IM_FMT_I)];
+}
+
 struct TileSizes
 {
 	uint32_t maskWidth, clampWidth, width, realWidth;
@@ -721,8 +740,7 @@ static void _calcTileSizes(uint32_t _t, struct TileSizes *_sizes, struct gDPTile
    struct gDPLoadTileInfo *info;
    uint32_t loadWidth = 0, loadHeight = 0;
    struct gDPTile * pTile = _t < 2 ? gSP.textureTile[_t] : &gDP.tiles[_t];
-   const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)
-      &imageFormat[LUT_ROWS(TEXTURE_LUT)][pTile->size][pTile->format];
+   const struct TextureLoadParameters *loadParams = load_params(TEXTURE_LUT, pTile->size, pTile->format);
    const uint32_t maxTexels = loadParams->maxTexels;
    const uint32_t tileWidth = ((pTile->lrs - pTile->uls) & 0x03FF) + 1;
    const uint32_t tileHeight = ((pTile->lrt - pTile->ult) & 0x03FF) + 1;
@@ -827,8 +845,8 @@ static void _loadBackground( CachedTexture *pTexture )
 	GLuint glInternalFormat;
 	GLenum glType;
 	bool bLoaded = false;
-	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)
-      &imageFormat[LUT_ROWS(pTexture->format == G_IM_FMT_CI ? BACKGROUND_LUT : G_TT_NONE)][pTexture->size][texel_format(pTexture->size, pTexture->format)];
+	const struct TextureLoadParameters *loadParams = load_params(pTexture->format == G_IM_FMT_CI ? BACKGROUND_LUT : G_TT_NONE,
+			pTexture->size, texel_format(pTexture->size, pTexture->format));
 	if (loadParams->autoFormat == GL_RGBA) {
 		pTexture->textureBytes = (pTexture->realWidth * pTexture->realHeight) << 2;
 		Row = loadParams->Row32;
@@ -1022,8 +1040,9 @@ static void _load(uint32_t _tile, CachedTexture *_pTexture)
 	GLint mipLevel = 0, maxLevel = 0;
 	CachedTexture tmptex = {0};
 
-	const struct TextureLoadParameters *loadParams = (const struct TextureLoadParameters*)&imageFormat[LUT_ROWS(TEXTURE_LUT)][_pTexture->size][texel_format(_pTexture->size, _pTexture->format)];
-	if (loadParams->autoFormat == GL_RGBA || again)
+	const struct TextureLoadParameters *loadParams = load_params(TEXTURE_LUT, _pTexture->size, texel_format(_pTexture->size, _pTexture->format));
+	/* 32-bit texels are decoded as they are, whatever the format */
+	if (loadParams->autoFormat == GL_RGBA || again || _pTexture->size == G_IM_SIZ_32b)
    {
 		sizeShift = 2;
 		_pTexture->textureBytes = (_pTexture->realWidth * _pTexture->realHeight) << sizeShift;
@@ -1454,7 +1473,7 @@ void TextureCache_Update( uint32_t _t )
          return;
    }
 
-	if (gDP.otherMode.textureLOD == G_TL_LOD && gSP.texture.level == gSP.texture.tile && _t == 1)
+	if (gDP.otherMode.textureLOD == G_TL_LOD && gSP.texture.level == gSP.texture.tile && _t == 1 && cache.current[0])
    {
 		cache.current[1] = cache.current[0];
 		TextureCache_ActivateTexture(_t, cache.current[_t]);
