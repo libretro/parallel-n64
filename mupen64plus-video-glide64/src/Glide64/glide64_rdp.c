@@ -339,7 +339,7 @@ void rdp_free(void)
 }
 
 /* what was drawn last came as RDP lists */
-static bool drawing_rdp_lists = false;
+bool glide64_drawing_rdp_lists = false;
 
 void rdp_reset(void)
 {
@@ -347,7 +347,7 @@ void rdp_reset(void)
    reset                = 1;
    rdp_drew_what_is_shown = false;
    dlist_drew_what_is_shown = false;
-   drawing_rdp_lists = false;
+   glide64_drawing_rdp_lists = false;
    RDP_ResetList();
 
    if (!rdp.vtx)
@@ -415,7 +415,7 @@ void glide64ProcessDList(void)
 {
   uint32_t dlist_start, dlist_length, a;
 
-  drawing_rdp_lists   = false;
+  glide64_drawing_rdp_lists   = false;
   no_dlist            = false;
   update_screen_count = 0;
   ChangeSize();
@@ -750,7 +750,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
       return;
    }
 
-   if (rdp.skip_drawing || (!fb_emulation_enabled && (gDP.colorImage.address == g_gdp.zb_address)) || __RDP.w3 == 0)
+   if (rdp.skip_drawing || (!fb_images_known && (gDP.colorImage.address == g_gdp.zb_address)) || __RDP.w3 == 0)
    {
       if ((settings.hacks&hack_PMario) && rdp.ci_status == CI_USELESS)
          colorimage_palette_modification();
@@ -1407,7 +1407,7 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
 {
    gdp_set_color_image(w0, w1);
 
-   if (fb_emulation_enabled && (rdp.num_of_ci < NUMTEXBUF))
+   if (fb_images_known && (rdp.num_of_ci < NUMTEXBUF))
    {
       COLOR_IMAGE *cur_fb  = (COLOR_IMAGE*)&rdp.frame_buffers[rdp.ci_count];
       COLOR_IMAGE *prev_fb = (COLOR_IMAGE*)&rdp.frame_buffers[rdp.ci_count?rdp.ci_count-1:0];
@@ -1589,7 +1589,7 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
    gDP.colorImage.address = RSP_SegmentToPhysical(w1);
    gDP.colorImage.width           = (w0 & 0xFFF) + 1;
 
-   if (fb_emulation_enabled && rdp.ci_count > 0)
+   if (fb_images_known && rdp.ci_count > 0)
       gDP.colorImage.height = rdp.frame_buffers[rdp.ci_count-1].height;
    else if (gDP.colorImage.width == 32)
       gDP.colorImage.height = 32;
@@ -1612,7 +1612,7 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
    }
    else
    {
-      if (!fb_emulation_enabled)
+      if (!fb_images_known)
          rdp.skip_drawing = false;
    }
 
@@ -1629,10 +1629,15 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
       if ((g_gdp.zb_address != gDP.colorImage.address) && (rdp.ocimg != gDP.colorImage.address) && SwapOK && viSwapOK
             )
       {
-         if (fb_emulation_enabled)
+         if (fb_images_known)
             rdp.maincimg[0] = rdp.frame_buffers[rdp.main_ci_index];
          else
-            rdp.maincimg[0].addr = gDP.colorImage.address;
+         {
+            rdp.maincimg[0].addr   = gDP.colorImage.address;
+            rdp.maincimg[0].width  = gDP.colorImage.width;
+            rdp.maincimg[0].height = gDP.colorImage.height;
+            rdp.maincimg[0].size   = g_gdp.fb_size;
+         }
          rdp.last_drawn_ci_addr = (settings.swapmode == 2) ? swapped_addr : rdp.maincimg[0].addr;
          swapped_addr = gDP.colorImage.address;
          newSwapBuffers();
@@ -1693,7 +1698,7 @@ void glide64FBRead(uint32_t addr)
     {
       uint32_t cimg = gDP.colorImage.address;
       gDP.colorImage.address = rdp.maincimg[1].addr;
-      if (fb_emulation_enabled)
+      if (fb_images_known)
       {
         uint32_t h;
         gDP.colorImage.width = rdp.maincimg[1].width;
@@ -2108,11 +2113,13 @@ output:   none
 *******************************************************************/
 void glide64ProcessRDPList(void)
 {
-   if (!drawing_rdp_lists)
+   if (!glide64_drawing_rdp_lists)
       rdp.scissor_set  = false;
-   if (RDP_FrameBegins() || !drawing_rdp_lists)
+   if (RDP_FrameBegins() || !glide64_drawing_rdp_lists)
       glide64ProcessRDPList_restorestate();
-   drawing_rdp_lists   = true;
+   glide64_drawing_rdp_lists = true;
+   rdp.ci_count        = 0;
+   rdp.num_of_ci       = 0;
    /* (there is drawing: the CPU's own is not looked for) */
    no_dlist            = false;
    update_screen_count = 0;

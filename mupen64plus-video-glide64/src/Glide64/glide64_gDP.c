@@ -277,18 +277,17 @@ void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
 
    rdp.timg.set_by = 0; /* load block */
 
-   /* do a quick boundary check before copying 
-    * to eliminate the possibility for exception */
-   if (ul_s >= 512)
-   {
-      lr_s = 1; /* 1 so that it doesn't die on memcpy */
-      ul_s = 511;
-   }
-   if (ul_s+lr_s > 512)
-      lr_s = 512-ul_s;
+   /* The RDP loads nothing where the right edge is before the left one.
+    * No more is read than TMEM and RDRAM have. */
+   if (lr_s < ul_s || addr > BMASK)
+      return;
+   if (lr_s - ul_s > 511)
+      lr_s = ul_s + 511;
 
    if (addr+(lr_s<<3) > BMASK+1)
-      lr_s = (uint16_t)((BMASK-addr)>>3);
+      lr_s = (BMASK-addr)>>3;
+   if (lr_s < ul_s)
+      return;
 
    /* angrylion's advice to use ul_s in texture image offset 
     * and cnt calculations.
@@ -305,6 +304,8 @@ void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
       //WriteLog(M64MSG_INFO, "rdp_loadblock wanted to write %u bytes after the end of tmem", ((g_gdp.tile[tile].tmem + cnt) << 3) - sizeof(g_gdp.tmem));
       cnt = (sizeof(g_gdp.tmem) >> 3) - (g_gdp.tile[tile].tmem);
    }
+   if (off + (cnt << 3) > BMASK + 1)
+      return;
 
    if (g_gdp.ti_size == G_IM_SIZ_32b)
       LoadBlock32b(tile, ul_s, ul_t, lr_s, dxt);
@@ -343,13 +344,17 @@ static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t
       uint8_t *dst, *end;
       uint32_t wid_64;
 
-      // check if points to bad location
-      if (offs + line_n*height > BMASK)
-         height = (BMASK - offs) / line_n;
+      wid_64 = g_gdp.tile[tile].line;
+
+      /* A line is read as long as it is in TMEM, the last one too, which can
+       * be longer than what is from one to the next in RDRAM */
+      if (offs + (wid_64 << 3) > BMASK)
+         return;
+      if (line_n && height > (BMASK - offs - (wid_64 << 3)) / line_n + 1)
+         height = (BMASK - offs - (wid_64 << 3)) / line_n + 1;
       if (height == 0)
          return;
 
-      wid_64 = g_gdp.tile[tile].line;
       dst    = ((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem << 3);
       end    = ((uint8_t*)g_gdp.tmem) + 4096 - (wid_64<<3);
       loadTile((uint32_t *)gfx_info.RDRAM, (uint32_t *)dst, wid_64, height, line_n, offs, (uint32_t *)end);

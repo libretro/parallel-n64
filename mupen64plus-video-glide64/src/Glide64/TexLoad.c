@@ -803,7 +803,7 @@ void LoadTile32b(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t width, ui
 
        for (i = 0; i < width; i++)
        {
-          uint32_t c = src[addr + s + i];
+          uint32_t c = src[(addr + s + i) & (BMASK >> 2)];
           uint32_t ptr = ((tline + i) ^ xorval) & 0x3ff;
           tmem16[ptr] = c >> 16;
           tmem16[ptr|0x400] = c & 0xffff;
@@ -848,11 +848,11 @@ void LoadBlock32b(uint32_t tile, uint32_t ul_s,
            if (t != oldt)
               i += line;
            ptr = ((tb + i) ^ t) & 0x3ff;
-           c = src[addr + i];
+           c = src[(addr + i) & (BMASK >> 2)];
            tmem16[ptr] = c >> 16;
            tmem16[ptr|0x400] = c & 0xffff;
            ptr = ((tb+ i + 1) ^ t) & 0x3ff;
-           c = src[addr + i + 1];
+           c = src[(addr + i + 1) & (BMASK >> 2)];
            tmem16[ptr] = c >> 16;
            tmem16[ptr|0x400] = c & 0xffff;
            j += dxt;
@@ -866,7 +866,7 @@ void LoadBlock32b(uint32_t tile, uint32_t ul_s,
         for (i = 0; i < width; i ++)
         {
             uint32_t ptr = ((tb + i) ^ 1) & 0x3ff;
-            uint32_t c = src[addr + i];
+            uint32_t c = src[(addr + i) & (BMASK >> 2)];
             tmem16[ptr] = c >> 16;
             tmem16[ptr|0x400] = c & 0xffff;
         }

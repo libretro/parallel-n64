@@ -118,6 +118,10 @@ extern uint32_t gfx_plugin_accuracy;
 #define  fb_cpu_write_hack       (1<<14)  //show images writed directly by CPU
 
 #define fb_emulation_enabled ((settings.frame_buffer&fb_emulation)>0)
+/* The colour images of a frame are looked for in its display list, before it
+ * is drawn. Lists for the RDP come as they are made and none is known ahead. */
+extern bool glide64_drawing_rdp_lists;
+#define fb_images_known (fb_emulation_enabled && !glide64_drawing_rdp_lists)
 #define fb_hwfbe_enabled ((settings.frame_buffer&(fb_emulation|fb_hwfbe))==(fb_emulation|fb_hwfbe))
 #define fb_depth_render_enabled ((settings.frame_buffer&fb_depth_render)>0)
 

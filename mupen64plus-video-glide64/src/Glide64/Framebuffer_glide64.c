@@ -926,7 +926,9 @@ void CopyFrameBuffer(void)
    uint32_t height = 0;
    uint32_t width  = gDP.colorImage.width;//*gfx_info.VI_WIDTH_REG;
 
-   if (fb_emulation_enabled && !(settings.hacks&hack_PPL))
+   if (glide64_drawing_rdp_lists)
+      height = MIN(gDP.colorImage.height, rdp.ci_lower_bound);
+   else if (fb_emulation_enabled && !(settings.hacks&hack_PPL))
    {
       int ind = (rdp.ci_count > 0) ? (rdp.ci_count-1) : 0;
       height = rdp.frame_buffers[ind].height;
