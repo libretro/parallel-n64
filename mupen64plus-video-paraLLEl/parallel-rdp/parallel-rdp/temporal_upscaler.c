@@ -176,6 +176,8 @@ typedef struct upscaler_prim
    bool mixed;
    double start[2];
    double period[2];
+   float other_start[2];
+   float other_period[2];
    /* native pixels it has moved by, too little at a time to be told from
     * the RSP's rounding, since it was last given a motion */
    double owed[2];
@@ -1270,8 +1272,10 @@ void rdp_upscaler_set_texture(rdp_upscaler_t *u, const rdp_upscaler_texture_t *t
    p->mixed = texture->mixed;
    for (i = 0; i < 2; i++)
    {
-      p->start[i]  = texture->start[i];
-      p->period[i] = texture->period[i];
+      p->start[i]        = texture->start[i];
+      p->period[i]       = texture->period[i];
+      p->other_start[i]  = (float)texture->other_start[i];
+      p->other_period[i] = (float)texture->other_period[i];
    }
 }
 
@@ -2060,6 +2064,66 @@ static bool upscaler_backdrop(const upscaler_prim_t *p, const upscaler_prim_t *q
       && d[0] * d[0] + d[1] * d[1] <= UPSCALER_BACKDROP * UPSCALER_BACKDROP;
 }
 
+/* How far it is from where a picture started to where it does, by the
+ * shortest way there is, as it repeats after @period or, at 0, does not */
+static double upscaler_start_apart(double was, double now, double period)
+{
+   const double by = was - now;
+   return period > 0.0 ? by - period * floor(by / period + 0.5) : by;
+}
+
+/* Of a triangle with two pictures mixed, whether they slide as one */
+static bool upscaler_slides_as_one(const upscaler_prim_t *p, const upscaler_prim_t *q)
+{
+   unsigned i;
+   for (i = 0; i < 2; i++)
+   {
+      const double by    = upscaler_start_apart(q->start[i], p->start[i], p->period[i]);
+      const double other = upscaler_start_apart(q->other_start[i], p->other_start[i], p->other_period[i]);
+      /* (the one's texels are not the other's) */
+      if (fabs(by - other) > (fabs(by) + fabs(other)) / 64.0)
+         return false;
+   }
+   return true;
+}
+
+/* And where they slide apart, by how much of another picture that makes it
+ * what it was: lightning is each frame another, a river hardly is. In
+ * RDP_UPSCALER_FADE_LEVELS, all of them from a render pixel on that either
+ * went. */
+static unsigned upscaler_changes(const upscaler_prim_t *p, const upscaler_prim_t *q, float s)
+{
+   static const double none[2] = { 0.0, 0.0 };
+   double now[3][3], was[3][3], at[2], most = 0.0;
+   double x = 0.0, y = 0.0;
+   unsigned i, k;
+   if (!p->mixed || !q->mixed || !upscaler_same_picture(p, q) || upscaler_slides_as_one(p, q))
+      return 0;
+   for (k = 0; k < 3; k++)
+   {
+      x += p->cx[k] / 3.0;
+      y += p->cy[k] / 3.0;
+   }
+   if (!upscaler_picture_planes(p, q, none, x, y, now, was, at))
+      return 0;
+   for (k = 0; k < 2; k++)
+   {
+      double slid[2], by[2], far;
+      for (i = 0; i < 2; i++)
+         slid[i] = k ? upscaler_start_apart(q->other_start[i], p->other_start[i], p->other_period[i])
+            : upscaler_start_apart(q->start[i], p->start[i], p->period[i]);
+      /* (further than one goes) */
+      if (!upscaler_picture_planes(p, q, slid, x, y, now, was, by))
+         return RDP_UPSCALER_FADE_LEVELS;
+      by[0] -= at[0];
+      by[1] -= at[1];
+      far    = sqrt(by[0] * by[0] + by[1] * by[1]) * s;
+      if (far > most)
+         most = far;
+   }
+   return most >= 1.0 ? RDP_UPSCALER_FADE_LEVELS : (unsigned)(most * RDP_UPSCALER_FADE_LEVELS);
+}
+
 /* Whether the picture of a triangle slides on it (water, a belt, a screen's
  * text): by where the picture starts, and by its coordinates where those
  * changed by as much at each corner. @perm: which of @q's corners @p's are;
@@ -2074,7 +2138,7 @@ static bool upscaler_slides(const upscaler_prim_t *p, const upscaler_prim_t *q,
    unsigned i, k;
    /* (one picture over another, a river's: neither says where the whole of
     * it goes, and the triangle does as well) */
-   if (p->mixed || !upscaler_same_picture(p, q))
+   if (!upscaler_same_picture(p, q) || (p->mixed && !upscaler_slides_as_one(p, q)))
       return false;
    for (i = 0; i < 2; i++)
       slid[i] = q->start[i] - p->start[i];
@@ -3158,6 +3222,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          bool slides     = false;
          static const unsigned order[3] = { 0, 1, 2 };
          unsigned shade  = 0;
+         uint32_t fade, changes;
 
          if (!still)
          {
@@ -3448,7 +3513,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             shade    = upscaler_shade_apart(p, q, told ? order : perm, rx, ry,
                   moved ? affine[0] * rx + affine[1] * ry + affine[2] : rx,
                   moved ? affine[3] * rx + affine[4] * ry + affine[5] : ry);
-            novelty |= upscaler_fade(p, q, shade);
+            fade     = upscaler_fade(p, q, shade);
+            changes  = upscaler_changes(p, q, s) << RDP_UPSCALER_FADE_SHIFT;
+            novelty |= changes > fade ? changes : fade;
          }
          /* (as a backdrop's rectangles are) */
          hidden  = !(flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE));

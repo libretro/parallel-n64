@@ -1394,6 +1394,18 @@ static void upscaler_texture(gliden64_upscaler_view *_view)
 	_view->texel_start[1] = tile->fult;
 	_view->texel_period[0] = tile->masks != 0 ? (float)(1 << tile->masks) * (tile->mirrors ? 2.0f : 1.0f) : 0.0f;
 	_view->texel_period[1] = tile->maskt != 0 ? (float)(1 << tile->maskt) * (tile->mirrort ? 2.0f : 1.0f) : 0.0f;
+	if (gSP.textureTile[1] == NULL)
+		_view->texel_mixed = 0;
+	if (_view->texel_mixed) {
+		/* (in the first's texels) */
+		const gDPTile *other = gSP.textureTile[1];
+		const float unitS = upscaler_texel_scale(tile->shifts & 15) / upscaler_texel_scale(other->shifts & 15);
+		const float unitT = upscaler_texel_scale(tile->shiftt & 15) / upscaler_texel_scale(other->shiftt & 15);
+		_view->other_start[0] = other->fuls * unitS;
+		_view->other_start[1] = other->fult * unitT;
+		_view->other_period[0] = other->masks != 0 ? (float)(1 << other->masks) * (other->mirrors ? 2.0f : 1.0f) * unitS : 0.0f;
+		_view->other_period[1] = other->maskt != 0 ? (float)(1 << other->maskt) * (other->mirrort ? 2.0f : 1.0f) * unitT : 0.0f;
+	}
 }
 
 /* Kept for the motion vectors, and moved by the frame's jitter */

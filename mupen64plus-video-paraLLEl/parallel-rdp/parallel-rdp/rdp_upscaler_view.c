@@ -96,18 +96,19 @@ static bool upscaler_view_mixed(const rdp_upscaler_view_t *view)
 	return ((hi >> 20) & 15) == 2 || (lo >> 28) == 2 || ((hi >> 15) & 31) == 2 || ((hi >> 15) & 31) == 9
 		|| ((lo >> 15) & 7) == 2
 		|| ((hi >> 5) & 15) == 1 || ((lo >> 24) & 15) == 1 || (hi & 31) == 1 || (hi & 31) == 8
-		|| ((lo >> 6) & 7) == 1;
+		|| ((lo >> 6) & 7) == 1
+		/* and its alpha, as lightning has it */
+		|| ((hi >> 12) & 7) == 2 || ((lo >> 12) & 7) == 2 || ((hi >> 9) & 7) == 2 || ((lo >> 9) & 7) == 2
+		|| ((lo >> 21) & 7) == 1 || ((lo >> 3) & 7) == 1 || ((lo >> 18) & 7) == 1 || (lo & 7) == 1;
 }
 
 /* Where the tile's picture starts and how often it repeats, in the units of
  * s and t (over w, in perspective) before the tile shifts them */
-static void upscaler_view_texture(const rdp_upscaler_view_t *view, unsigned tile, bool perspective,
-		rdp_upscaler_texture_t *texture)
+static void upscaler_view_tile(const rdp_upscaler_view_t *view, unsigned tile, bool perspective,
+		double *start, double *period)
 {
 	const uint32_t word = view->tile[tile & 7][1];
 	unsigned i;
-	texture->st = NULL;
-	texture->mixed = upscaler_view_mixed(view);
 	for (i = 0; i < 2; i++)
 	{
 		/* t's shift, mask and mirror bit are 10 above s's */
@@ -116,9 +117,19 @@ static void upscaler_view_texture(const rdp_upscaler_view_t *view, unsigned tile
 		/* a 32nd of a texel, as the RDP divides */
 		double unit = perspective ? 1.0 / 32768.0 : 65536.0;
 		unit *= shift > 10 ? 1.0 / (double)(1u << (16 - shift)) : (double)(1u << shift);
-		texture->start[i] = (double)view->tile_start[tile & 7][i] * 8.0 * unit;
-		texture->period[i] = mask ? (double)(32u << mask) * (bits & (1u << 8) ? 2.0 : 1.0) * unit : 0.0;
+		start[i] = (double)view->tile_start[tile & 7][i] * 8.0 * unit;
+		period[i] = mask ? (double)(32u << mask) * (bits & (1u << 8) ? 2.0 : 1.0) * unit : 0.0;
 	}
+}
+
+static void upscaler_view_texture(const rdp_upscaler_view_t *view, unsigned tile, bool perspective,
+		rdp_upscaler_texture_t *texture)
+{
+	memset(texture, 0, sizeof(*texture));
+	upscaler_view_tile(view, tile, perspective, texture->start, texture->period);
+	texture->mixed = upscaler_view_mixed(view);
+	if (texture->mixed)
+		upscaler_view_tile(view, tile + 1, perspective, texture->other_start, texture->other_period);
 }
 
 void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,

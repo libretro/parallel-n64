@@ -354,6 +354,47 @@ static bool same_as_direct(unsigned op, bool prim_depth, uint64_t sig_xor, unsig
 	return same;
 }
 
+/* A texel to a pixel, and the next tile's picture starts 4 texels further on
+ * in the second frame: how much of another picture that makes it. */
+static unsigned changed_by(uint32_t combine_hi, uint32_t combine_lo)
+{
+	rdp_upscaler_t *u = shown();
+	rdp_upscaler_geometry_t g;
+	rdp_upscaler_view_t v;
+	rdp_static_state_t s;
+	rdp_depth_blend_state_t d;
+	unsigned frame, level;
+	fill_view(&v);
+	v.other_modes[0] = 0xef182cffu;
+	v.combine[0] = combine_hi;
+	v.combine[1] = combine_lo;
+	memset(&s, 0, sizeof(s));
+	memset(&d, 0, sizeof(d));
+	d.flags = DEPTH_BLEND_DEPTH_TEST_BIT | DEPTH_BLEND_DEPTH_UPDATE_BIT;
+	for (frame = 0; frame < 2; frame++)
+	{
+		rdp_triangle_setup_t setup;
+		rdp_attribute_setup_t attr;
+		make_setup(&setup, &attr, 0);
+		attr.s = attr.t = attr.dsdy = attr.dtdx = attr.dtdy = attr.dsde = 0;
+		attr.dsdx = attr.dtde = 1 << 21;
+		attr.dtdy = 1 << 21;
+		v.tile_start[(setup.tile + 1) & 7][0] = (int)frame * 4 * 4;
+		rdp_upscaler_view_triangle(u, &v, 0x0a, &s, &d, SCALE, &setup, &attr);
+		scanout(u, &g);
+	}
+	level = g.num_vertices ? (unsigned)g.vertices[0].writer_high >> RDP_UPSCALER_FADE_SHIFT : 0;
+	rdp_upscaler_free(u);
+	return level;
+}
+
+static void test_mixed(void)
+{
+	CHECK(changed_by(0xfc121803u, 0xffffff78u) == 0, "a tile that is not taken changes nothing");
+	CHECK(changed_by(0xfc20a203u, 0xff13ff7fu) == RDP_UPSCALER_FADE_LEVELS, "mixed in by its colour it does");
+	CHECK(changed_by(0xfc61a5ffu, 0x1f10d23fu) == RDP_UPSCALER_FADE_LEVELS, "and by its alpha alone");
+}
+
 static void test_triangle(void)
 {
 	rdp_upscaler_t *u = rdp_upscaler_new();
@@ -621,6 +662,7 @@ int main(void)
 	test_signature();
 	test_triangle();
 	test_rectangle();
+	test_mixed();
 	test_scanout();
 	if (failures)
 	{

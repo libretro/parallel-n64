@@ -313,8 +313,11 @@ typedef struct rdp_upscaler_texture
     * without perspective) */
    double start[2];
    double period[2];
-   /* another picture is mixed with it, which may go elsewhere */
+   /* another picture is mixed with it, which may go elsewhere: where that
+    * starts and how often it repeats, in the same units */
    bool mixed;
+   double other_start[2];
+   double other_period[2];
 } rdp_upscaler_texture_t;
 void rdp_upscaler_set_texture(rdp_upscaler_t *u, const rdp_upscaler_texture_t *texture);
 /* A triangle that is not drawn, as it faces away: it has its place in the

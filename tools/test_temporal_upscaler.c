@@ -2228,27 +2228,33 @@ static void test_slow(void)
 
 /* A belt that goes 5 pixels right a frame, a texel of it 2 pixels, whose
  * picture slides on it: by 4 texels at each corner, or by where it starts;
- * not by a whole period, nor where its corners do not agree, nor where
- * another picture is mixed with it */
+ * not by a whole period, nor where its corners do not agree. Another picture
+ * mixed with it goes along with its coordinates, and as it starts elsewhere
+ * too; where that starts 4 texels the other way neither is followed, and what
+ * they are together is another picture than it was, or some of one where they
+ * went a 16th of that. */
 static void test_belt(void)
 {
-   enum { BELT_CORNERS = 0, BELT_START, BELT_PERIOD, BELT_UNEVEN, BELT_MIXED, BELT_CASES };
+   enum { BELT_CORNERS = 0, BELT_START, BELT_PERIOD, BELT_UNEVEN, BELT_MIXED, BELT_MIXED_START,
+      BELT_APART, BELT_APART_SLOW, BELT_CASES };
    static const char *const what[BELT_CASES] = {
       "a belt's picture slides by its coordinates", "a belt's picture slides by where it starts",
       "a whole period is no slide", "a picture that stretches does not slide",
-      "of two pictures neither is followed" };
+      "two pictures slide by their coordinates", "two pictures slide as one",
+      "of two pictures that slide apart neither is followed", "nor slowly" };
    int c, frame;
    for (c = 0; c < BELT_CASES; c++)
    {
       rdp_upscaler_t *u = rdp_upscaler_new();
       rdp_upscaler_geometry_t g;
       double mx = 0.0, my = 0.0, z;
-      const bool slides = c == BELT_CORNERS || c == BELT_START;
+      const bool slides = c == BELT_CORNERS || c == BELT_START || c == BELT_MIXED || c == BELT_MIXED_START;
       rdp_upscaler_configure(u, true, 8, false);
       scanout(u, FB, &g);
       for (frame = 0; frame < 2; frame++)
       {
-         const float x = 100.0f + 5.0f * (float)frame, off = 4.0f * (float)frame;
+         const float x = 100.0f + 5.0f * (float)frame;
+         const float off = (c == BELT_APART_SLOW ? 1.0f / 16.0f : 4.0f) * (float)frame;
          float xyz[9]  = { 0.0f, 60.0f, 1.0f, 0.0f, 60.0f, 1.0f, 0.0f, 120.0f, 1.0f };
          float st[6]   = { 0.0f, 0.0f, 40.0f, 0.0f, 0.0f, 30.0f };
          double planes[9] = { 0.0, 1.0 / 80.0, 0.0, -1.0, 0.0, 1.0 / 60.0, 1.0, 0.0, 0.0 };
@@ -2256,7 +2262,8 @@ static void test_belt(void)
          memset(&texture, 0, sizeof(texture));
          texture.period[0] = texture.period[1] = 32.0;
          texture.st        = st;
-         texture.mixed     = c == BELT_MIXED;
+         texture.mixed     = c >= BELT_MIXED;
+         texture.other_period[0] = texture.other_period[1] = 16.0;
          xyz[0]    = xyz[6] = x;
          xyz[3]    = x + 80.0f;
          planes[0] = -x / 80.0;
@@ -2264,6 +2271,12 @@ static void test_belt(void)
             st[0] += off, st[2] += off, st[4] += off;
          else if (c == BELT_START)
             texture.start[0] = -off;
+         else if (c > BELT_MIXED)
+         {
+            /* (12 further on is 4 back, over 16) */
+            texture.start[0]       = -off;
+            texture.other_start[0] = c == BELT_MIXED_START ? 16.0 - off : off;
+         }
          else if (c == BELT_PERIOD)
             st[0] += 8.0f * off, st[2] += 8.0f * off, st[4] += 8.0f * off;
          else
@@ -2280,6 +2293,12 @@ static void test_belt(void)
             && (plane_motion_at(&g.vertices[0], 120.0 * SCALE, 75.0 * SCALE, &mx, &my)
                || (!slides && motion_at(&g, 120.0 * SCALE, 75.0 * SCALE, &mx, &my, &z)))
             && near(mx, (slides ? 3.0 : -5.0) * SCALE, 0.01) && near(my, 0.0, 0.01), what[c]);
+      if (g.num_vertices == 3)
+      {
+         const unsigned level = (unsigned)g.vertices[0].writer_high >> RDP_UPSCALER_FADE_SHIFT;
+         CHECK(c == BELT_APART ? level == RDP_UPSCALER_FADE_LEVELS : c == BELT_APART_SLOW
+               ? level > 0 && level < RDP_UPSCALER_FADE_LEVELS : level == 0, "two that slide apart are another picture");
+      }
       rdp_upscaler_free(u);
    }
 }
