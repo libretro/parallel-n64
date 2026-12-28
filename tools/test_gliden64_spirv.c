@@ -41,9 +41,46 @@ static int shade_noperspective(const uint32_t *words, unsigned count)
    return 0;
 }
 
+/* The id an OpLoad gives of the input at @location, or 0 */
+static uint32_t loaded_input(const uint32_t *words, unsigned count, uint32_t location)
+{
+   unsigned i, j, k;
+   for (i = 5; i < count; i += words[i] >> 16)
+   {
+      if ((words[i] & 0xffff) != 71 || words[i + 2] != 30 || words[i + 3] != location)
+         continue;
+      for (j = 5; j < count; j += words[j] >> 16)
+      {
+         if ((words[j] & 0xffff) != 59 || words[j + 2] != words[i + 1] || words[j + 3] != 1)
+            continue; /* OpVariable, Input */
+         for (k = 5; k < count; k += words[k] >> 16)
+            if ((words[k] & 0xffff) == 61 && words[k + 3] == words[i + 1])
+               return words[k + 2];
+      }
+   }
+   return 0;
+}
+
+/* Or given times w and divided by it in the pixel, whatever the driver makes
+ * of NoPerspective: the input at 0 over the one at 3, spread to its size */
+static int shade_over_w(const uint32_t *words, unsigned count)
+{
+   const uint32_t shade = loaded_input(words, count, 0), w = loaded_input(words, count, 3);
+   uint32_t spread = 0;
+   unsigned i;
+   for (i = 5; shade && w && i < count; i += words[i] >> 16)
+   {
+      if ((words[i] & 0xffff) == 80 && words[i + 3] == w)
+         spread = words[i + 2]; /* OpCompositeConstruct */
+      if ((words[i] & 0xffff) == 136 && words[i + 3] == shade && spread && words[i + 4] == spread)
+         return 1; /* OpFDiv */
+   }
+   return 0;
+}
+
 static void check_shade(const uint32_t *words, unsigned count, const char *what)
 {
-   if (words && !shade_noperspective(words, count))
+   if (words && !shade_noperspective(words, count) && !shade_over_w(words, count))
    {
       printf("FAIL %s: shade interpolated with perspective\n", what);
       failures++;
