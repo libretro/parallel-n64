@@ -623,10 +623,15 @@ static void list_render_buffer(void)
 
 	if (RemoveFBBlackBars && !rdpRes.vi_ispal)
 	{
-		rdpRes.vi_vres = 240;
 		rdpRes.vi_minhpass = 0;
 		rdpRes.vi_maxhpass = 0;
-		rdpRes.vi_v_start = 0;
+		/* The few lines a full screen is short of. A picture of fewer, as
+		 * those of 213 or a wide one, has its bars: it would be at the top,
+		 * and what is after it in memory below it */
+		if (rdpRes.vi_vres >= 230) {
+			rdpRes.vi_vres = 240;
+			rdpRes.vi_v_start = 0;
+		}
 	}
 
 	pBuffer = list_find(rdpRes.vi_origin);

@@ -1742,9 +1742,15 @@ static void test_render(void)
 	/* black bars removed, NTSC only */
 	p = vi_buffer();
 	RemoveFBBlackBars = 1;
+	viResult.vi_vres = 237;
 	render();
 	check(srcResult.vi_vres == 240 && srcResult.vi_minhpass == 0 && srcResult.vi_maxhpass == 0 && srcResult.vi_v_start == 0,
 		"black bars removed");
+	p = vi_buffer();
+	viResult.vi_vres = 213;
+	render();
+	check(srcResult.vi_vres == 213 && srcResult.vi_minhpass == 0 && srcResult.vi_maxhpass == 0 && srcResult.vi_v_start == 5,
+		"those of a shorter picture are its own");
 	p = vi_buffer();
 	viResult.vi_ispal = 1;
 	render();
