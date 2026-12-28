@@ -67,6 +67,8 @@ typedef struct gli_fb
 	/* the console's clock at the vertical interrupt before it was last
 	 * drawn into */
 	u32 m_drawnAt;
+	/* and when it was copied to RDRAM, where it was since */
+	u32 m_copiedAt;
 	/* the swap the validity was last checked in */
 	u32 m_validityChecked;
 	/* RDRAM as the buffer left it, for the validity check, as much as

@@ -288,6 +288,8 @@ void gli_depth_list_destroy(void) { say("depth-list-destroy"); }
 
 /* ---- the copies ---- */
 
+void gli_fb_set_dirty(gli_fb *_fb) { _fb->m_cleared = 0; _fb->m_RdramCopySize = 0; }
+
 static u32 c2rAddress;
 static unsigned coreCount;
 unsigned gli_core_count(void) { return coreCount; }
@@ -1125,6 +1127,22 @@ static void test_state_loaded(void)
 	coreCount += 100 * 781250u;
 	gli_fb_state_loaded();
 	check(!a->fb.m_stale, "copied: RDRAM itself is compared");
+	/* drawn a frame before the state, and copied: before it, then after */
+	coreCount += 100 * 781250u;
+	gli_fb_poll_copies();
+	gli_fb_set_changed(10.0f);
+	a->fb.m_copiedToRdram = 1;
+	a->fb.m_copiedAt = coreCount + 781250u;
+	a->fb.m_RdramCopySize = 4;
+	coreCount += 3 * 781250u;
+	gli_fb_poll_copies();
+	coreCount -= 781250u;
+	gli_fb_state_loaded();
+	check(a->fb.m_copiedToRdram && a->fb.m_RdramCopySize == 4, "copied before the state was made: it has the picture");
+	a->fb.m_copiedAt = coreCount + 781250u;
+	gli_fb_state_loaded();
+	check(!a->fb.m_copiedToRdram && a->fb.m_RdramCopySize == 0 && !a->fb.m_stale, "copied after it: the buffer has it, RDRAM not");
+	a->fb.m_copiedToRdram = 1;
 	a->fb.m_isDepthBuffer = 1;
 	check(!loaded(a, 2, 100), "not a depth buffer");
 	a->fb.m_isDepthBuffer = 0;

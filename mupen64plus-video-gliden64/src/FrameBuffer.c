@@ -858,6 +858,13 @@ void gli_fb_state_loaded(void)
 		return;
 	for (pos = 0; pos < s_fbs.count; ++pos) {
 		gli_fb *fb = &AT(pos)->fb;
+		/* (drawn before that moment and copied after it: the state's RDRAM is
+		 * without the picture, which is still the newer) */
+		if (isNear && !fb->m_cfb && fb->m_copiedToRdram && !fb->m_stale &&
+				fb->m_drawnAt - interrupt >= 0x80000000u && fb->m_copiedAt - now - 1u < 0x7FFFFFFFu) {
+			fb->m_copiedToRdram = 0;
+			gli_fb_set_dirty(fb);
+		}
 		if (!fb->m_cfb && !fb->m_copiedToRdram && !fb->m_isDepthBuffer && !gli_fb_is_auxiliary(fb) &&
 				(!isNear || fb->m_drawnAt - interrupt < 0x80000000u))
 			fb->m_stale = fb->m_copiedToRdram = 1;

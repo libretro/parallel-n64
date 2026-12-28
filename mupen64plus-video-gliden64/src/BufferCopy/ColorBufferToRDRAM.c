@@ -157,6 +157,7 @@ static void copy_white(struct FrameBuffer *_pBuffer, gli_fb *fb)
 {
 	gli_rdram_write_white(fb->m_startAddress, fb->m_size);
 	fb->m_copiedToRdram = 1;
+	fb->m_copiedAt = gli_core_count();
 	gli_fb_copy_rdram(_pBuffer);
 	fb->m_cleared = 0;
 }
@@ -314,6 +315,7 @@ static void write_rdram(const u8 *_pixels, u32 _stride, const color_copy *_g)
 		gli_fb *fb = gli_fb_of(pBuffer);
 		if (fb->m_startAddress == _g->bufferAddress && fb->m_width == _g->width && fb->m_size == _g->size) {
 			fb->m_copiedToRdram = 1;
+			fb->m_copiedAt = gli_core_count();
 			gli_fb_copy_rdram(pBuffer);
 			fb->m_cleared = 0;
 		}
