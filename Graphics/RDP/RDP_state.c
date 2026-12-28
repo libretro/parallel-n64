@@ -463,6 +463,7 @@ static void rdp_run(const RDPCommand *commands, const uint32_t *cmd, unsigned wo
       __RDP.w2 = cmd[2];
       __RDP.w3 = cmd[3];
    }
+   __RDP.frame_begun = __RSP.cmd != RDP_SYNC_FULL;
    if (__RSP.cmd == RDP_SYNC_FULL)
       __RDP.frame_synced = __RDP.frame_syncs = true;
    commands[__RSP.cmd](cmd[0], cmd[1]);
@@ -512,6 +513,7 @@ void RDP_ResetList(void)
    __RDP.cmd          = __RDP.cmd_data;
    __RDP.frame_synced = false;
    __RDP.frame_drawn  = false;
+   __RDP.frame_begun  = false;
    __RDP.frame_fed    = false;
    __RDP.frame_syncs  = false;
 }
@@ -558,6 +560,8 @@ bool RDP_FrameDue(void)
    __RDP.frame_fed = false;
    if (due)
    {
+      if (!__RDP.frame_synced)
+         __RDP.frame_begun = false;
       __RDP.frame_synced = false;
       __RDP.frame_drawn  = false;
    }

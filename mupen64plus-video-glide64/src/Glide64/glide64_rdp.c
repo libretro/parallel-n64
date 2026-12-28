@@ -338,12 +338,16 @@ void rdp_free(void)
 
 }
 
+/* what was drawn last came as RDP lists */
+static bool drawing_rdp_lists = false;
+
 void rdp_reset(void)
 {
    int i;
    reset                = 1;
    rdp_drew_what_is_shown = false;
    dlist_drew_what_is_shown = false;
+   drawing_rdp_lists = false;
    RDP_ResetList();
 
    if (!rdp.vtx)
@@ -411,6 +415,7 @@ void glide64ProcessDList(void)
 {
   uint32_t dlist_start, dlist_length, a;
 
+  drawing_rdp_lists   = false;
   no_dlist            = false;
   update_screen_count = 0;
   ChangeSize();
@@ -2049,12 +2054,11 @@ static void rdphalf_cont(uint32_t w0, uint32_t w1)
 {
 }
 
+/* At the first list of a frame. The others go on with what there is: one can
+ * be of hundreds, over several vertical interrupts, and has one image to
+ * swap. The other modes are the RDP's and last over all of them. */
 static void glide64ProcessRDPList_restorestate(void)
 {
-   no_dlist                       = false;
-   update_screen_count            = 0;
-   ChangeSize();
-
    /* Set states */
    if (settings.swapmode > 0)
       SwapOK                      = true;
@@ -2082,10 +2086,6 @@ static void glide64ProcessRDPList_restorestate(void)
    gSP.fog.multiplier             = 0;
    gSP.fog.offset                 = 0;
 
-   if (rdp.vi_org_reg != *gfx_info.VI_ORIGIN_REG)		
-      rdp.tlut_mode                     = 0; /* is it correct? */
-
-   rdp.scissor_set      = false;
    gSP.DMAOffsets.tex_offset  = 0;
    gSP.DMAOffsets.tex_count   = 0;
    cpu_fb_write         = false;
@@ -2108,7 +2108,25 @@ output:   none
 *******************************************************************/
 void glide64ProcessRDPList(void)
 {
-   glide64ProcessRDPList_restorestate();
+   if (!drawing_rdp_lists)
+      rdp.scissor_set  = false;
+   if (RDP_FrameBegins() || !drawing_rdp_lists)
+      glide64ProcessRDPList_restorestate();
+   drawing_rdp_lists   = true;
+   /* (there is drawing: the CPU's own is not looked for) */
+   no_dlist            = false;
+   update_screen_count = 0;
+   /* (the VI can be off as a frame begins, and has no size then) */
+   if (rdp.scissor_set)
+   {
+      /* the RDP's stays until it is set again */
+      const uint32_t xh = g_gdp.__clip.xh, yh = g_gdp.__clip.yh;
+      const uint32_t xl = g_gdp.__clip.xl, yl = g_gdp.__clip.yl;
+      ChangeSize();
+      gDPSetScissor(0, (float)xh, (float)yh, (float)xl, (float)yl);
+   }
+   else
+      ChangeSize();
    if (RDP_ProcessList(rdp_command_table) && drawing_what_is_shown())
       rdp_drew_what_is_shown = true;
 }

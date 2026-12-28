@@ -38,6 +38,7 @@ typedef struct
    /* what the lists have drawn since the last frame was taken */
    bool frame_synced;   /* up to a sync full */
    bool frame_drawn;    /* anything */
+   bool frame_begun;    /* and since the last sync full */
    bool frame_fed;      /* a list came since the last VI interrupt */
    bool frame_syncs;    /* there has been a sync full since the reset */
 } RDPInfo;
@@ -396,6 +397,11 @@ bool RDP_ProcessList(const RDPCommand *commands);
  * a sync full, or once lists have stopped coming without one; whatever has
  * been drawn is one for a program that never sends it. */
 bool RDP_FrameDue(void);
+
+/* Before RDP_ProcessList: is the list the first of a frame, or does it go on
+ * with one? A frame can be of hundreds, over several VI interrupts, and the
+ * next can begin before the interrupt that shows it. */
+#define RDP_FrameBegins() (!__RDP.frame_begun)
 
 extern struct gdp_global g_gdp;
 

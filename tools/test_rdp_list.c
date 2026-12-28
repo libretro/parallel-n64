@@ -197,6 +197,21 @@ static void test_frames(void)
    check(!RDP_FrameDue(), "a last list");
    check(RDP_FrameDue(), "a last list without a sync full");
    check(!RDP_FrameDue(), "and no more");
+
+   /* which list a frame begins with */
+   RDP_ResetList();
+   check(RDP_FrameBegins(), "the first list of all");
+   one(0x36);
+   check(!RDP_FrameBegins(), "one that goes on");
+   one(0x29);
+   check(RDP_FrameBegins(), "the one after a sync full, before it is shown");
+   one(0x36);
+   check(!RDP_FrameBegins() && RDP_FrameDue(), "the next is under way as it is shown");
+   check(!RDP_FrameBegins(), "and still after");
+   check(!RDP_FrameDue() || RDP_FrameBegins(), "over once no list comes");
+   RDP_ResetList();
+   one(0x36);
+   check(!RDP_FrameBegins() && RDP_FrameDue() && RDP_FrameBegins(), "without a sync full, shown is over");
 }
 
 /* triangles in a display list: @halves commands before the last */

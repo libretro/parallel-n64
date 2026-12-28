@@ -1507,7 +1507,7 @@ void RDP_DLParser_Process(void)
     }
 
     /* as many lists as a frame is of count as one */
-    if (!__RDP.frame_drawn)
+    if (RDP_FrameBegins())
     {
         status.gDlistCount++;
         status.gRDPTime = (uint32_t) SDL_GetTicks();

@@ -346,6 +346,9 @@ void riceUpdateScreen(void)
         RiceGC_UpdateFrame();
         return;
     }
+    /* one that is not all there yet: a picture can take several of these */
+    if( !RDP_FrameBegins() )
+        return;
 
     if( currentRomOptions.screenUpdateSetting == SCREEN_UPDATE_AT_VI_UPDATE )
     {
