@@ -624,6 +624,7 @@ void gli_RDP_ProcessRDPList(void)
 	}
 
 	RSP.LLE = true;
+	RSP.fromRdpList = true;
 
 	dmem = (dp_status & 0x1) != 0;   /* XBUS_DMEM_DMA enabled */
 	base = dmem ? rsp_dmem : rdram;

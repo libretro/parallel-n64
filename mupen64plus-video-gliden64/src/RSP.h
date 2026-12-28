@@ -20,6 +20,9 @@ typedef struct
 	s32 count;
 	bool busy, halt, infloop;
 	bool LLE;
+	/* What was drawn last came as RDP commands, from an RSP that runs the
+	 * game's own microcode */
+	bool fromRdpList;
 	char romname[21];
 } RSPInfo;
 

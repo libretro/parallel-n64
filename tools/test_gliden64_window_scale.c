@@ -28,6 +28,7 @@ gDPInfo gDP;
 u32 screen_width = 640;
 u32 screen_height = 480;
 int retro_return(bool just_flipping) { (void)just_flipping; return 0; }
+void (*renderCallback)(int);
 bool gli_window_gpu_start(void) { return true; }
 void gli_window_gpu_stop(void) {}
 void gli_drawer_init_data(void) {}
@@ -79,6 +80,27 @@ static void check(volatile u32 window_w, volatile u32 window_h, volatile u32 nat
 	}
 }
 
+/* The other modes at a frame's end: a display list's start over, the RDP's
+ * own stay, whose picture may be half drawn */
+static void check_modes(void)
+{
+	RSP.LLE = false;
+	RSP.fromRdpList = true;
+	gDP.otherMode.h = 0x0008ac00;
+	gDP.otherMode.l = 0x00552220;
+	gli_window_swap_buffers();
+	if (gDP.otherMode.h != 0x0008ac00 || gDP.otherMode.l != 0x00552220) {
+		fprintf(stderr, "the modes of an RDP list are lost at the frame's end\n");
+		failures++;
+	}
+	RSP.fromRdpList = false;
+	gli_window_swap_buffers();
+	if (gDP.otherMode.h != 0x0CFF || gDP.otherMode.l != 0) {
+		fprintf(stderr, "a display list's modes do not start over\n");
+		failures++;
+	}
+}
+
 int main(void)
 {
 	u32 factor;
@@ -92,6 +114,7 @@ int main(void)
 	/* not whole: the quotient */
 	check(1000, 700, 320, 240);
 	check(1920, 1080, 320, 240);
+	check_modes();
 	if (failures) {
 		fprintf(stderr, "test_gliden64_window_scale: %d failed\n", failures);
 		return 1;

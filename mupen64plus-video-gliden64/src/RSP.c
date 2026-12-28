@@ -206,6 +206,7 @@ void gli_RSP_ProcessDList(void)
 		return;
 	}
 
+	RSP.fromRdpList = false;
 	if (config.stereo.mode == stereoOff) {
 		_runDisplayList();
 	} else {
@@ -343,6 +344,7 @@ void gli_RSP_Init(void)
 
 	RSP.uc_start = RSP.uc_dstart = 0;
 	RSP.LLE = false;
+	RSP.fromRdpList = false;
 	RSP.infloop = false;
 	RSP.stereoPass = RSP_STEREO_MONO;
 	gli_gSPStereoReset();

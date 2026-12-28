@@ -112,7 +112,9 @@ void gli_window_swap_buffers(void)
 	if (!g_window.holdsFrame)
 		retro_return(true);
 
-	if (!RSP.LLE) {
+	/* A display list starts with these. The RDP's own commands go on over an
+	 * interrupt, with the modes they had: a picture can take several */
+	if (!RSP.LLE && !RSP.fromRdpList) {
 		if ((config.generalEmulation.hacks & hack_doNotResetOtherModeL) == 0)
 			gDP.otherMode.l = 0;
 		if ((config.generalEmulation.hacks & hack_doNotResetOtherModeH) == 0)
