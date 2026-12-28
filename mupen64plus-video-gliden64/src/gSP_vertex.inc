@@ -429,6 +429,12 @@ static void VN(gSPProcessVertex)(u32 v, SPVertex * spVtx)
 	}
 
 	VN(gSPTransformVertex)(v, spVtx, gSP.matrix.combined );
+	if (rsp_matrix_is_flat(gSP.matrix.combined)) {
+		for (i = 0; i < VNUM; ++i) {
+			SPVertex * vtx = &spVtx[v+i];
+			rsp_meet_viewport(&vtx->x, &vtx->y, vtx->w, gSP.viewport.vscale[0], gSP.viewport.vscale[1]);
+		}
+	}
 
 	if (gli_window_is_adjust_screen() && (gDP.colorImage.width > VI.width * 98 / 100)) {
 		int i;

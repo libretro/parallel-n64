@@ -4,6 +4,7 @@
 #include "../../../Graphics/3dmath.h"
 #include "../../../Graphics/RDP/gDP_state.h"
 #include "../../../Graphics/RSP/gSP_state.h"
+#include "../../../Graphics/RSP/rsp_viewport.h"
 
 #include "glide64_gDP.h"
 #include "glide64_gSP.h"
@@ -461,12 +462,17 @@ static INLINE void pre_update(void)
  */
 void glide64gSPVertex(uint32_t v, uint32_t n, uint32_t v0)
 {
+   int flat;
+   float half_width, half_height;
    unsigned int i;
    float x, y, z;
    uint32_t iter = 16;
    void   *vertex  = (void*)(gfx_info.RDRAM + v);
 
    pre_update();
+   flat        = rsp_matrix_is_flat(rdp.combined);
+   half_width  = gSP.viewport.vscale[0] / rdp.scale_x;
+   half_height = gSP.viewport.vscale[1] / rdp.scale_y;
 
    for (i=0; i < (n * iter); i+= iter)
    {
@@ -487,6 +493,8 @@ void glide64gSPVertex(uint32_t v, uint32_t n, uint32_t v0)
       vtx->y = x*rdp.combined[0][1] + y*rdp.combined[1][1] + z*rdp.combined[2][1] + rdp.combined[3][1];
       vtx->z = x*rdp.combined[0][2] + y*rdp.combined[1][2] + z*rdp.combined[2][2] + rdp.combined[3][2];
       vtx->w = x*rdp.combined[0][3] + y*rdp.combined[1][3] + z*rdp.combined[2][3] + rdp.combined[3][3];
+      if (flat)
+         rsp_meet_viewport(&vtx->x, &vtx->y, vtx->w, half_width, half_height);
 
       vtx->uv_calculated = 0xFFFFFFFF;
       vtx->screen_translated = 0;
@@ -731,12 +739,17 @@ void glide64gSPSetVertexColorBase(uint32_t base)
 
 void glide64gSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
 {
+   int flat;
+   float half_width, half_height;
    unsigned int i;
    uint32_t addr   = RSP_SegmentToPhysical(v);
    vtx_uc7 *vertex = (vtx_uc7*)&gfx_info.RDRAM[addr];
    uint32_t iter   = 1;
 
    pre_update();
+   flat        = rsp_matrix_is_flat(rdp.combined);
+   half_width  = gSP.viewport.vscale[0] / rdp.scale_x;
+   half_height = gSP.viewport.vscale[1] / rdp.scale_y;
 
    for (i = 0; i < (n * iter); i += iter)
    {
@@ -756,6 +769,8 @@ void glide64gSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
       vert->y         = x*rdp.combined[0][1] + y*rdp.combined[1][1] + z*rdp.combined[2][1] + rdp.combined[3][1];
       vert->z         = x*rdp.combined[0][2] + y*rdp.combined[1][2] + z*rdp.combined[2][2] + rdp.combined[3][2];
       vert->w         = x*rdp.combined[0][3] + y*rdp.combined[1][3] + z*rdp.combined[2][3] + rdp.combined[3][3];
+      if (flat)
+         rsp_meet_viewport(&vert->x, &vert->y, vert->w, half_width, half_height);
 
       vert->uv_calculated     = 0xFFFFFFFF;
       vert->screen_translated = 0;
@@ -816,6 +831,8 @@ void glide64gSPSetVertexNormaleBase(uint32_t base)
 
 void glide64gSPCBFDVertex(uint32_t a, uint32_t n, uint32_t v0)
 {
+   int flat;
+   float half_width, half_height;
    uint32_t i;
    uint32_t addr        = RSP_SegmentToPhysical(a);
    void   *membase_ptr  = (void*)(gfx_info.RDRAM + addr);
@@ -825,6 +842,9 @@ void glide64gSPCBFDVertex(uint32_t a, uint32_t n, uint32_t v0)
       return;
 
    pre_update();
+   flat        = rsp_matrix_is_flat(rdp.combined);
+   half_width  = gSP.viewport.vscale[0] / rdp.scale_x;
+   half_height = gSP.viewport.vscale[1] / rdp.scale_y;
 
    for (i=0; i < (n * iter); i+= iter)
    {
@@ -847,6 +867,8 @@ void glide64gSPCBFDVertex(uint32_t a, uint32_t n, uint32_t v0)
       vert->y = x*rdp.combined[0][1] + y*rdp.combined[1][1] + z*rdp.combined[2][1] + rdp.combined[3][1];
       vert->z = x*rdp.combined[0][2] + y*rdp.combined[1][2] + z*rdp.combined[2][2] + rdp.combined[3][2];
       vert->w = x*rdp.combined[0][3] + y*rdp.combined[1][3] + z*rdp.combined[2][3] + rdp.combined[3][3];
+      if (flat)
+         rsp_meet_viewport(&vert->x, &vert->y, vert->w, half_width, half_height);
 
       vert->uv_calculated     = 0xFFFFFFFF;
       vert->screen_translated = 0;

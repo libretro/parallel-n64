@@ -13,6 +13,7 @@
 #include "3DMath.h"
 #include "CRC.h"
 #include "../../Graphics/RSP/rsp_s2dex.h"
+#include "../../Graphics/RSP/rsp_viewport.h"
 #include "VI.h"
 #include "Config.h"
 #include "gli_drawer.h"

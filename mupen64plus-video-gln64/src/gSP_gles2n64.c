@@ -9,6 +9,7 @@
 #include "gles2N64.h"
 #include "Debug.h"
 #include "../../Graphics/RSP/rsp_s2dex.h"
+#include "../../Graphics/RSP/rsp_viewport.h"
 #include "RSP.h"
 #include "GBI.h"
 #include "gSP.h"
@@ -335,6 +336,8 @@ void gln64gSPProcessVertex(uint32_t v)
       gln64gSPCombineMatrices();
 
    gln64gSPTransformVertex( &vtx->x, gSP.matrix.combined );
+   if (rsp_matrix_is_flat(gSP.matrix.combined))
+      rsp_meet_viewport(&vtx->x, &vtx->y, vtx->w, gSP.viewport.vscale[0], gSP.viewport.vscale[1]);
 
    if (gSP.viewport.vscale[0] < 0)
 		vtx->x = -vtx->x;
