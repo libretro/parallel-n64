@@ -104,24 +104,6 @@ static unsigned int s_rs_colors;
 /* Raw Rogue Squadron geometry-mode word (opcodes 0xB6/0xB7). */
 static unsigned int s_rs_geom;
 
-/* The fog parameter row (DMEM 0x160): 32-bit multiplier and offset
- * with the clamp constant at +8 (the init overlay presets it to 0xff).
- * The row is written by opcode 3 parameter 0x88 -- the parameter block
- * DMAs land at DMEM 0x120 + ((param - 0x80) << 3) -- and persists in
- * DMEM across tasks, so it is seeded from the live DMEM image (a
- * savestate restores it) and updated when the op arrives. */
-static int32_t s_rs_fog_mi, s_rs_fog_mf, s_rs_fog_oi, s_rs_fog_of;
-static int32_t s_rs_fog_k = 0xff;
-
-/* RDRAM base of the fog block published by Rogue Squadron's fog-setup task
- * (see rs_set_fog_block / rdp_emit_rs.h). 0 when no setup task has run. */
-static unsigned int s_rs_fog_block;
-
-void rs_set_fog_block(unsigned int rdram_addr)
-{
-    s_rs_fog_block = rdram_addr & 0x00ffffffu;
-}
-
 /* Streaming state: Rogue Squadron launches one persistent graphics task
  * whose display-list ring the CPU keeps appending to while the microcode
  * walks it -- the terminating 0xb8 is provisional and overwritten by each
@@ -134,7 +116,7 @@ static int s_rs_stream_active;
 static int s_rs_stream_stall;
 static unsigned int s_rs_stream_pc;
 static unsigned int s_rs_stream_page;
-static unsigned int s_rs_stream_stack[40];
+static unsigned int s_rs_stream_stack[20];
 static int s_rs_stream_sp;
 static int s_rs_stream_result;
 
@@ -155,44 +137,6 @@ int rs_run_dl_streaming(GSPState *gsp, RdpFifo *fifo,
     return s_rs_stream_result;
 }
 
-void rs_seed_fog_row(const unsigned char *dmem)
-{
-    if (dmem == 0)
-        return;
-    /* The fog coefficient row lives at DMEM 0x160, but the graphics task's own
-     * DMEM has it zero at seed time -- the microcode DMAs it in later. The row
-     * really comes from the RDRAM fog block published by the fog-setup task
-     * that runs immediately before this one (its ucode_data pointer, captured
-     * via rs_set_fog_block). Coefficients sit at fog_block + 0x160 as three
-     * big-endian 32-bit words (mi|mf, oi|of, k|--), read through rs_read_u32
-     * (the walker's RDRAM accessor, so the byte swizzle matches). Verified
-     * against the cxd4 LLE oracle: block 0x0a4e00 -> mi=0xf330 mf=0xd0fe
-     * oi=0x7cff of=0xc750 k=0x0d2f. Fall back to the DMEM row when no setup
-     * task has published a block. */
-    if (s_rs_fog_block != 0u && s_rs_fog_block + 0x16au <= s_rdram_size)
-    {
-        unsigned int c = s_rs_fog_block + 0x160u;
-        unsigned int w0 = rs_read_u32(c + 0u);
-        unsigned int w1 = rs_read_u32(c + 4u);
-        unsigned int w2 = rs_read_u32(c + 8u);
-        s_rs_fog_mi = (int32_t)((w0 >> 16) & 0xffffu);
-        s_rs_fog_mf = (int32_t)(w0 & 0xffffu);
-        s_rs_fog_oi = (int32_t)((w1 >> 16) & 0xffffu);
-        s_rs_fog_of = (int32_t)(w1 & 0xffffu);
-        s_rs_fog_k  = (int32_t)((w2 >> 16) & 0xffffu);
-    }
-    else
-    {
-        s_rs_fog_mi = (int32_t)((dmem[0x160u ^ 3u] << 8) | dmem[0x161u ^ 3u]);
-        s_rs_fog_mf = (int32_t)((dmem[0x162u ^ 3u] << 8) | dmem[0x163u ^ 3u]);
-        s_rs_fog_oi = (int32_t)((dmem[0x164u ^ 3u] << 8) | dmem[0x165u ^ 3u]);
-        s_rs_fog_of = (int32_t)((dmem[0x166u ^ 3u] << 8) | dmem[0x167u ^ 3u]);
-        s_rs_fog_k  = (int32_t)((dmem[0x168u ^ 3u] << 8) | dmem[0x169u ^ 3u]);
-    }
-    if (s_rs_fog_k == 0)
-        s_rs_fog_k = 0xff;
-}
-
 /* Patch the colour's alpha with the vertex's fog factor when fog is
  * on -- the triangle handler (live IMEM 0x13e0) tests bit 0 of the
  * geometry word's TOP halfword (lhu at DMEM 0x134, so word bit 16)
@@ -210,8 +154,8 @@ static unsigned int rs_fog_color_always(const GSPState *gsp, int slot,
 {
     int32_t f;
     f = rsp_fog_rs(gsp->vtx[slot].rs_ndc2z,
-                   s_rs_fog_mi, s_rs_fog_mf,
-                   s_rs_fog_oi, s_rs_fog_of, s_rs_fog_k);
+                   gsp->rs_fog_mi, gsp->rs_fog_mf,
+                   gsp->rs_fog_oi, gsp->rs_fog_of, gsp->rs_fog_k);
     return (c & 0xffffff00u) | ((unsigned int)f & 0xffu);
 }
 
@@ -221,8 +165,8 @@ static unsigned int rs_fog_color(const GSPState *gsp, int slot, unsigned int c)
     if (!(s_rs_geom & 0x00010000u))
         return c;
     f = rsp_fog_rs(gsp->vtx[slot].rs_ndc2z,
-                   s_rs_fog_mi, s_rs_fog_mf,
-                   s_rs_fog_oi, s_rs_fog_of, s_rs_fog_k);
+                   gsp->rs_fog_mi, gsp->rs_fog_mf,
+                   gsp->rs_fog_oi, gsp->rs_fog_of, gsp->rs_fog_k);
     return (c & 0xffffff00u) | ((unsigned int)f & 0xffu);
 }
 
@@ -469,23 +413,26 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
     unsigned int pend;
     int guard = 0;
 
-    s_rs_om_h = 0x2fu << 24;
-    s_rs_om_l = 0u;
-    s_rs_colors = 0u;
-    s_rs_geom = 0u;
-    s_rs_tex_on = 0;
-    s_rs_tsc_s = 0x10000;
-    s_rs_tsc_t = 0x10000;
+    /* What the list sets stays set until its task ends: a slice goes on
+     * with what the one before it left. */
+    if (!(s_rs_streaming && s_rs_stream_active))
+    {
+        s_rs_om_h = 0x2fu << 24;
+        s_rs_om_l = 0u;
+        s_rs_colors = 0u;
+        s_rs_geom = 0u;
+        s_rs_tex_on = 0;
+        s_rs_tsc_s = 0x10000;
+        s_rs_tsc_t = 0x10000;
+        gsp->rs_fog_mi = gsp->rs_fog_mf = 0;
+        gsp->rs_fog_oi = gsp->rs_fog_of = 0;
+        gsp->rs_fog_k = 0xff;
+    }
 
     gsp->clip_near_z = 1;
     gsp->clip_ratio = 2;
     gsp->rs_clip_model = 1;
     rsp_tri_set_rs_sort(1);
-    gsp->rs_fog_mi = s_rs_fog_mi;
-    gsp->rs_fog_mf = s_rs_fog_mf;
-    gsp->rs_fog_oi = s_rs_fog_oi;
-    gsp->rs_fog_of = s_rs_fog_of;
-    gsp->rs_fog_k  = s_rs_fog_k;
     gsp->clip_fan_first = 3;
     gsp->mvp_trans_last = 1;
     gsp->viewport.rs_model = 0;
@@ -523,7 +470,7 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
         page = s_rs_stream_page;
         pend = page + 0x108u;
         sp = s_rs_stream_sp;
-        for (k = 0; k < sp * 2 && k < 40; k++)
+        for (k = 0; k < sp * 2 && k < 20; k++)
             stack[k] = s_rs_stream_stack[k];
     }
 
@@ -542,7 +489,7 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
             s_rs_stream_sp = sp;
             {
                 int k;
-                for (k = 0; k < sp * 2 && k < 40; k++)
+                for (k = 0; k < sp * 2 && k < 20; k++)
                     s_rs_stream_stack[k] = stack[k];
             }
             s_rs_stream_active = 1;
@@ -815,7 +762,7 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
                  * halfword at +30, and drawn as quads.
                  *
                  * The decoder samples heights as s8 << 4 with a column
-                 * stride of (byte3 << 1) bytes and a row stride of
+                 * stride of (1 << byte3) bytes and a row stride of
                  * (byte1 << byte3) bytes; colours are 4-byte entries on a
                  * k0-scaled row walk, averaged between grid points when
                  * the sample lands on an upsampled (masked) position.
@@ -840,7 +787,7 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
                 unsigned int Wd = (rs_read_u8(pc + 38u) << 8) | rs_read_u8(pc + 39u);
                 unsigned int stp = (rs_read_u8(pc + 30u) << 8) | rs_read_u8(pc + 31u);
                 int n = (b1 >= 1u) ? (int)(((b1 - 1u) >> b3) + 1u) : 1;
-                int t0 = (int)(b3 << 1);
+                int t0 = 1 << b3;
                 int t1 = (int)(b1 << b3);
                 unsigned int t6h = (b2 & 0xf0u) >> 4;
                 int hgt[8][8];
@@ -1292,13 +1239,13 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
             {
                 /* Fog parameter row: 32-bit multiplier and offset
                  * (DMA target DMEM 0x160). */
-                s_rs_fog_mi = (int32_t)((rs_read_u8(pc + 8u) << 8)
+                gsp->rs_fog_mi = (int32_t)((rs_read_u8(pc + 8u) << 8)
                                         | rs_read_u8(pc + 9u));
-                s_rs_fog_mf = (int32_t)((rs_read_u8(pc + 10u) << 8)
+                gsp->rs_fog_mf = (int32_t)((rs_read_u8(pc + 10u) << 8)
                                         | rs_read_u8(pc + 11u));
-                s_rs_fog_oi = (int32_t)((rs_read_u8(pc + 12u) << 8)
+                gsp->rs_fog_oi = (int32_t)((rs_read_u8(pc + 12u) << 8)
                                         | rs_read_u8(pc + 13u));
-                s_rs_fog_of = (int32_t)((rs_read_u8(pc + 14u) << 8)
+                gsp->rs_fog_of = (int32_t)((rs_read_u8(pc + 14u) << 8)
                                         | rs_read_u8(pc + 15u));
             }
             else if (param == 0x82u)
@@ -1449,12 +1396,17 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
         case 0x0bu: case 0xbcu:        /* moveword */
         {
             unsigned int index = w0 & 0xffu;
-            unsigned int fm, fo;
             if (index == 0x08u)
             {
-                fm = (w1 >> 16) & 0xffffu;
-                fo = w1 & 0xffffu;
-                gsp_set_fog(gsp, (int)(int16_t)fm, (int)(int16_t)fo);
+                /* the fog row's multiplier and, by the next index, its
+                 * offset: 16.16 each (DMEM 0x160 and 0x164) */
+                gsp->rs_fog_mi = (int32_t)((w1 >> 16) & 0xffffu);
+                gsp->rs_fog_mf = (int32_t)(w1 & 0xffffu);
+            }
+            else if (index == 0x0au)
+            {
+                gsp->rs_fog_oi = (int32_t)((w1 >> 16) & 0xffffu);
+                gsp->rs_fog_of = (int32_t)(w1 & 0xffffu);
             }
             else if (index == 0x0eu)
             {
@@ -1553,7 +1505,7 @@ void rs_run_dl(GSPState *gsp, RdpFifo *fifo, unsigned int dl_addr)
                 s_rs_stream_sp = sp;
                 {
                     int k;
-                    for (k = 0; k < sp * 2 && k < 40; k++)
+                    for (k = 0; k < sp * 2 && k < 20; k++)
                         s_rs_stream_stack[k] = stack[k];
                 }
                 s_rs_stream_active = 1;
@@ -1578,15 +1530,36 @@ void rs_stream_drop(void)
     s_rs_stream_stall = 0;
 }
 
-/* (what a slice sets before it reads is not here) */
 void rdp_emit_state_rs(RdpEmitState *st)
 {
-    ST_WORDS(st, s_rs_fog_block);
+    unsigned int unused = 0u;   /* (an address, before) */
+    unsigned int modes[20];
+    memset(modes, 0, sizeof(modes));
+    modes[0] = 1u;
+    modes[1] = s_rs_om_h;
+    modes[2] = s_rs_om_l;
+    modes[3] = s_rs_colors;
+    modes[4] = s_rs_geom;
+    modes[5] = (unsigned int)s_rs_tex_on;
+    modes[6] = (unsigned int)s_rs_tsc_s;
+    modes[7] = (unsigned int)s_rs_tsc_t;
+    ST_WORDS(st, unused);
     ST_WORDS(st, s_rs_stream_active);
     ST_WORDS(st, s_rs_stream_stall);
     ST_WORDS(st, s_rs_stream_pc);
     ST_WORDS(st, s_rs_stream_page);
     ST_WORDS(st, s_rs_stream_stack);
+    ST_WORDS(st, modes);        /* all 0 in a state from before */
+    if (st->load)
+    {
+        s_rs_om_h = modes[0] ? modes[1] : 0x2fu << 24;
+        s_rs_om_l = modes[2];
+        s_rs_colors = modes[3];
+        s_rs_geom = modes[4];
+        s_rs_tex_on = modes[5] != 0u;
+        s_rs_tsc_s = modes[0] ? (int32_t)modes[6] : 0x10000;
+        s_rs_tsc_t = modes[0] ? (int32_t)modes[7] : 0x10000;
+    }
     ST_WORDS(st, s_rs_stream_sp);
     ST_WORDS(st, s_rs_tile_w);
     ST_WORDS(st, s_rs_tile_h);

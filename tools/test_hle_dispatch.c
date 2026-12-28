@@ -28,7 +28,6 @@ int angrylion_rs_dlist(int resume) { (void)resume; return s_rs_result; }
 int angrylion_naboo_dlist(int resume, int emit) { (void)resume; (void)emit; return s_rs_result; }
 int angrylion_streaming_dlist(int resume) { (void)resume; return 0; }
 int angrylion_zboss_dlist(int resume, unsigned int *sp_status) { (void)resume; (void)sp_status; return 0; }
-void rs_set_fog_block(unsigned int addr) { (void)addr; }
 void HleCheckInterrupts(void* user_defined) { (void)user_defined; }
 int HleForwardTask(void* user_defined) { (void)user_defined; return -1; }
 void HleProcessAlistList(void* user_defined) { (void)user_defined; }
