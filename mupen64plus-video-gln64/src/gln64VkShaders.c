@@ -95,7 +95,7 @@ const uint32_t *gln64_vk_vertex(spv_module *m, int zhack, unsigned *count)
    v_shade = spv_output(m, T_F4, 0);
    v_tc0   = spv_output(m, T_F2, 1);
    v_tc1   = spv_output(m, T_F2, 2);
-   v_fog   = spv_output(m, T_F1, 3);
+   v_fog   = spv_output(m, T_F2, 3);
 
    spv_begin_main(m);
    {
@@ -106,7 +106,10 @@ const uint32_t *gln64_vk_vertex(spv_module *m, int zhack, unsigned *count)
       spv_if_t tri, fog;
       spv_c is_tri = spv_cond(spv_eq(m, value(m, ubo, GLN64_VK_RENDER), spv_f(m, 1.0f)));
 
-      spv_store(m, v_shade, load_in(m, a_col));
+      /* the shade and the fog times W, as ShaderCombiner.c has them */
+      spv_v on_screen = spv_max(m, w, spv_f(m, 1.0f / 65536.0f));
+
+      spv_store(m, v_shade, spv_mul(m, load_in(m, a_col), spv_spread(m, on_screen, 4)));
       spv_store(m, z_out, z);
       /* the triangles' texture coordinates as the GL vertex shader has
        * them: uTexScale's s for tile 0, its t for tile 1, each of the
@@ -136,13 +139,13 @@ const uint32_t *gln64_vk_vertex(spv_module *m, int zhack, unsigned *count)
 
       /* the fog's factor, where it is on (left 0 where not: nothing
        * reads it then) */
-      spv_store(m, v_fog, spv_f(m, 0.0f));
+      spv_store(m, v_fog, spv_vec2(m, spv_f(m, 0.0f), on_screen));
       if (spv_if(m, &fog, spv_cond(spv_ne(m, value(m, ubo, GLN64_VK_FOG_ON), spv_f(m, 0.0f)))))
       {
          spv_v f = spv_add(m, spv_mul(m, spv_max(m, spv_f(m, -1.0f), spv_div(m, z, w)),
                                       value(m, ubo, GLN64_VK_FOG_SCALE)),
                            value(m, ubo, GLN64_VK_FOG_OFFSET));
-         spv_store(m, v_fog, spv_clamp(m, f, 0.f, 1.f));
+         spv_store(m, v_fog, spv_vec2(m, spv_mul(m, spv_clamp(m, f, 0.f, 1.f), on_screen), on_screen));
       }
       spv_endif(m, &fog);
 
@@ -229,14 +232,15 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, int three_p
    v_shade = spv_input(m, T_F4, 0);
    v_tc0   = spv_input(m, T_F2, 1);
    v_tc1   = spv_input(m, T_F2, 2);
-   v_fog   = spv_input(m, T_F1, 3);
+   v_fog   = spv_input(m, T_F2, 3);
 
    spv_begin_main(m);
    {
       spv_v flags = spv_load_member(m, pc, SPV_PUSH_CONSTANT, PC_FLAGS, T_I1);
       spv_v t0 = spv_zero(m, T_F4), t1 = spv_zero(m, T_F4);
       spv_v prim  = vec4_of(m, ubo, GLN64_VK_PRIM), env = vec4_of(m, ubo, GLN64_VK_ENV);
-      spv_v shade = load_in(m, v_shade);
+      spv_v fog   = load_in(m, v_fog);
+      spv_v shade = spv_div(m, load_in(m, v_shade), spv_spread(m, spv_x(m, fog, 1), 4));
       spv_v one = spv_vec(m, T_F4, 1.f, 1.f, 1.f, 1.f), zero = spv_zero(m, T_F4);
       spv_v k = vec4_of(m, ubo, GLN64_VK_ALPHA_REF);
       spv_v v[GLN64_VK_INPUTS];
@@ -313,7 +317,7 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, int three_p
       /* mix(gl_FragColor, uFogColor, vFactor), alpha too */
       if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_FOG)))
          spv_store(m, out, spv_mix(m, spv_load(m, comb), vec4_of(m, ubo, GLN64_VK_FOG_COLOR),
-                  spv_spread(m, load_in(m, v_fog), 4)));
+                  spv_spread(m, spv_div(m, spv_x(m, fog, 0), spv_x(m, fog, 1)), 4)));
       spv_endif(m, &f);
       if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_BLENDCOLOR)))
          spv_store(m, out, spv_vec3_1(m, spv_xyz(m, vec4_of(m, ubo, GLN64_VK_FOG_COLOR)),

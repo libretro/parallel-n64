@@ -1,0 +1,78 @@
+/* Triangles cut as the RSP cuts them (rsp_clip.h). C89. */
+#include <string.h>
+
+#include "rsp_clip.h"
+
+static float plane_distance(const float *v, unsigned plane, float ratio, int no_near)
+{
+   switch (plane)
+   {
+      case 0:  return no_near ? 1.0f : v[2] + v[3];
+      case 1:  return v[3] - v[2];
+      case 2:  return ratio * v[3] - v[0];
+      case 3:  return ratio * v[3] + v[0];
+      case 4:  return ratio * v[3] - v[1];
+      default: return ratio * v[3] + v[1];
+   }
+}
+
+int rsp_clip_outside(const float *xyzw, float ratio, int no_near)
+{
+   const float x = xyzw[0], y = xyzw[1], z = xyzw[2], w = xyzw[3], r = ratio * w;
+   return (z > w) | (x > r) | (x < -r) | (y > r) | (y < -r) | (!no_near & (z < -w));
+}
+
+unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float ratio, int no_near, float *out)
+{
+   float room[2][RSP_CLIP_CORNERS][RSP_CLIP_FLOATS];
+   const float *poly[2][RSP_CLIP_CORNERS];
+   unsigned n = 3, cur = 0, plane, i, k;
+
+   for (i = 0; i < 3; i++)
+      poly[0][i] = tri[i];
+
+   for (plane = 0; plane < RSP_CLIP_PLANES && n; plane++)
+   {
+      const float **in = poly[cur], **to = poly[cur ^ 1];
+      float d[RSP_CLIP_CORNERS];
+      unsigned m = 0, inside = 0, made = 0;
+
+      for (i = 0; i < n; i++)
+      {
+         d[i]    = plane_distance(in[i], plane, ratio, no_near);
+         inside += d[i] >= 0.0f;
+      }
+      if (inside == n)
+         continue;
+      for (i = 0; i < n; i++)
+      {
+         const unsigned j = i + 1 < n ? i + 1 : 0;
+         if (d[i] >= 0.0f)
+         {
+            /* (kept for as long as the polygon is read from its room) */
+            if (in[i] >= &room[0][0][0] && in[i] < &room[0][0][0] + sizeof(room) / sizeof(float))
+            {
+               memcpy(room[cur ^ 1][made], in[i], floats * sizeof(float));
+               to[m++] = room[cur ^ 1][made++];
+            }
+            else
+               to[m++] = in[i];
+         }
+         if ((d[i] >= 0.0f) != (d[j] >= 0.0f))
+         {
+            const float t = d[i] / (d[i] - d[j]);
+            const float *a = in[i], *b = in[j];
+            float *o = room[cur ^ 1][made++];
+            for (k = 0; k < floats; k++)
+               o[k] = a[k] + (b[k] - a[k]) * t;
+            to[m++] = o;
+         }
+      }
+      n    = m;
+      cur ^= 1;
+   }
+
+   for (i = 0; i < n; i++)
+      memcpy(out + i * floats, poly[cur][i], floats * sizeof(float));
+   return n;
+}

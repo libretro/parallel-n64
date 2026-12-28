@@ -9,11 +9,7 @@ extern "C" {
 
 struct SPVertex;
 
-/* The RSP clips a triangle reaching past the near or far plane or the
- * guard band into a polygon of new vertices, and the RDP interpolates its
- * shade in screen space. Clipped by the GPU instead, shade interpolated in
- * screen space comes out differently: across a vertex behind the eye it
- * has no screen position at all. */
+/* GLideN64's triangles cut as the RSP cuts them, by rsp_clip.h */
 
 /* Whether vertex @_v, in clip space, is outside what the RSP clips to */
 u32 gli_tri_clip_vertex_outside(const struct SPVertex *_v);

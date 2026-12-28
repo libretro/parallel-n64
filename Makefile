@@ -2827,8 +2827,8 @@ test_rdp_triangle$(EXE_EXT): tools/test_rdp_triangle.c $(ROOT_DIR)/Graphics/RDP/
 	$(CC) -std=c89 -D_DEFAULT_SOURCE $(CHECK_CFLAGS) $(CHECK_SANITIZE) tools/test_rdp_triangle.c $(ROOT_DIR)/Graphics/RDP/rdp_triangle.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
 # GLideN64 clipping triangles as the RSP does (tools/test_gliden64_tri_clip.c)
-test_gliden64_tri_clip$(EXE_EXT): tools/test_gliden64_tri_clip.c $(VIDEODIR_GLIDEN64)/src/TriangleClip.c $(VIDEODIR_GLIDEN64)/src/gli_tri_clip.h
-	$(CC) -std=c89 -D_DEFAULT_SOURCE $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(LIBRETRO_COMM_DIR)/include tools/test_gliden64_tri_clip.c $(VIDEODIR_GLIDEN64)/src/TriangleClip.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
+test_gliden64_tri_clip$(EXE_EXT): tools/test_gliden64_tri_clip.c $(VIDEODIR_GLIDEN64)/src/TriangleClip.c $(VIDEODIR_GLIDEN64)/src/gli_tri_clip.h $(ROOT_DIR)/Graphics/RSP/rsp_clip.c $(ROOT_DIR)/Graphics/RSP/rsp_clip.h
+	$(CC) -std=c89 -D_DEFAULT_SOURCE $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(VIDEODIR_GLIDEN64)/src -I$(LIBRETRO_COMM_DIR)/include tools/test_gliden64_tri_clip.c $(VIDEODIR_GLIDEN64)/src/TriangleClip.c $(ROOT_DIR)/Graphics/RSP/rsp_clip.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
 
 # Glide64's and glN64's RDP command lists (tools/test_rdp_list.c)
 test_rdp_list$(EXE_EXT): tools/test_rdp_list.c $(ROOT_DIR)/Graphics/RDP/RDP_state.c $(ROOT_DIR)/Graphics/RDP/RDP_state.h

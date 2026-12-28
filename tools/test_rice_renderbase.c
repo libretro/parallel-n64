@@ -173,6 +173,15 @@ void ProcessVertexData_Rogue_Squadron(uint32_t dwXYZAddr, uint32_t dwColorAddr, 
 #else
 RiceRenderState rice_render;
 void RiceRender_SetCombinerAndBlender(void) { blender_calls++; }
+bool RiceRender_DrawTriangles(void) { gRSP.numVertices = 0; return true; }
+/* the triangles whole, as the C++ had them: the cut ones are
+ * tools/test_gliden64_tri_clip.c's and tools/ci/hle_triangles.py's */
+int rsp_clip_outside(const float *xyzw, float ratio, int no_near) { (void)xyzw; (void)ratio; (void)no_near; return 0; }
+unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float ratio, int no_near, float *out)
+{
+   (void)tri; (void)floats; (void)ratio; (void)no_near; (void)out;
+   return 0;
+}
 #define SET_MUX(m) (rice_render.mux = (m))
 #define SET_UV2(v, a, b, c, d) RiceRender_SetVertexUV2f(&(v), a, b, c, d)
 #define SET_UV1(v, a, b) RiceRender_SetVertexUVf(&(v), a, b)
@@ -376,7 +385,7 @@ static uint32_t run_init(void)
    InitRenderBase();
    /* (without what a flat triangle's colour is of, which the C++ did not have) */
    fold(&gRSP, offsetof(RSP_Options, flatVertex));
-   CHECK(gRSP.flatVertex == 0 && !gRSP.bGeometryGBI2);
+   CHECK(gRSP.flatVertex == 0 && !gRSP.bGeometryGBI2 && gRSP.clipRatio == 1);
    /* (without the key's center and scale, which the C++ did not have) */
    fold(&gRDP, offsetof(RDP_Options, fvKeyCenter));
    fold(gRDP.fvKeyScale + 4, sizeof(gRDP) - offsetof(RDP_Options, fvKeyScale) - sizeof(gRDP.fvKeyScale));

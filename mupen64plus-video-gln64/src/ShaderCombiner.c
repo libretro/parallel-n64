@@ -36,6 +36,13 @@ static int uber_only;
 #define GL_COMPLETION_STATUS_KHR 0x91B1
 #endif
 
+/* The shade, and the fog that is the RDP's in its alpha, are taken evenly along
+ * the screen: times W here, which the GPU then divides by W, and over the
+ * same of 1 there. OpenGL.c cuts the triangles whose W is not above 0. */
+#define SHADE_VARYING \
+"varying highp vec4 vShadeColorW;                           \n" \
+"varying highp vec2 vFactorW;                               \n"
+
 const char *_frag_header = "                                \n"
 #if !defined(HAVE_OPENGLES) /* Desktop GL fix */
 "#version 120                                               \n"
@@ -56,8 +63,9 @@ const char *_frag_header = "                                \n"
 "uniform lowp vec4 uKeyCenter;                              \n"\
 "uniform lowp vec4 uKeyScale;                               \n"\
 "                                                           \n"\
-"varying lowp float vFactor;                                \n"\
-"varying lowp vec4 vShadeColor;                             \n"\
+SHADE_VARYING
+"#define vFactor (vFactorW.x / vFactorW.y)                  \n"
+"#define vShadeColor (vShadeColorW / vFactorW.y)            \n"
 "varying mediump vec2 vTexCoord0;                           \n"\
 "varying mediump vec2 vTexCoord1;                           \n"\
 "                                                           \n"\
@@ -179,15 +187,16 @@ const char *_vert = "                                       \n"
 "uniform mediump vec2 	uCacheScale[2];                     \n"\
 "uniform mediump vec2 	uCacheOffset[2];                    \n"\
 "                                                           \n"\
-"varying lowp float     vFactor;                            \n"\
-"varying lowp vec4 		vShadeColor;                        \n"\
+SHADE_VARYING
 "varying mediump vec2 	vTexCoord0;                         \n"\
 "varying mediump vec2 	vTexCoord1;                         \n"\
 "                                                           \n"\
 "void main()                                                \n"\
 "{                                                          \n"\
 "gl_Position = aPosition;                                   \n"\
-"vShadeColor = aColor;                                      \n"\
+"highp float w = max(aPosition.w, 1.0 / 65536.0);           \n"\
+"vShadeColorW = aColor * w;                                 \n"\
+"vFactorW = vec2(0.0, w);                                   \n"\
 "                                                           \n"\
 "if (uRenderState == 1.0)                                   \n"\
 "{                                                          \n"\
@@ -208,9 +217,9 @@ const char *_vert = "                                       \n"
 const char * _vertfog = "                                   \n"\
 "if (uEnableFog)                                            \n"\
 "{                                                          \n"\
-"vFactor = max(-1.0, aPosition.z / aPosition.w)             \n"\
+"float fog = max(-1.0, aPosition.z / aPosition.w)           \n"\
 "   * uFogScale + uFogOffset;                          \n"\
-"vFactor = clamp(vFactor, 0.0, 1.0);                        \n"\
+"vFactorW.x = clamp(fog, 0.0, 1.0) * w;                     \n"\
 "}                                                          \n";
 
 const char * _vertzhack = "                                 \n"\

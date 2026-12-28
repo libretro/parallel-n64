@@ -39,6 +39,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RenderTexture.h"
 #include "Video.h"
 #include "ucode.h"
+#include "../../Graphics/RSP/rsp_clip.h"
 
 
 #ifdef _MSC_VER
@@ -848,6 +849,7 @@ void DLParser_Process(OSTask * pTask)
     }
 
     rsp_s2dex_reset_status(gSP.status);
+    gRSP.clipRatio = RSP_CLIP_DEFAULT_RATIO(gRSP.ucode == 0);
     gSP.objRendermode = 0;
     rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data);
     rsp_othermode_start_f3dex2(&g_ownOtherMode2, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data,

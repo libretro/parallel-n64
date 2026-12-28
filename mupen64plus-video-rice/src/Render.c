@@ -856,6 +856,9 @@ bool RiceRender_DrawTriangles(void)
 void RiceRender_SetClipRatio(uint32_t type, uint32_t w1)
 {
    bool modified = false;
+   const int ratio = abs((short)w1);
+
+   gRSP.clipRatio = ratio > 1 ? ratio : 1;
    switch (type)
    {
       case G_MWO_CLIP_RNX:

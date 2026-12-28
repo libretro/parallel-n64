@@ -38,6 +38,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../Graphics/GBI.h"
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
+#include "../../Graphics/RSP/rsp_clip.h"
 
 #ifdef _MSC_VER
 #define noinline __declspec(noinline)
@@ -196,6 +197,7 @@ void InitRenderBase(void)
     gSP.geometryMode    = 0;
     gRSP.bGeometryGBI2  = false;
     gRSP.flatVertex     = 0;
+    gRSP.clipRatio      = 1;
     gDP.otherMode.l     = 0;
     gDP.otherMode.h     = RSP_OTHERMODE_FIRST_H;
     gRDP.fillColor      = 0xFFFFFFFF;
@@ -707,8 +709,56 @@ void ProcessVertexData(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
     }
 }
 
+/* The triangle of the vertices at @at on, cut as the RSP cuts it: the shade is
+ * taken along the screen, and a vertex behind the eye is nowhere on it. (Its
+ * depths are those of the vertices @dwV: a primitive's cuts nothing.) Returns
+ * the vertices it is then, of up to RSP_CLIP_CORNERS - 2 triangles. */
+#define CUT_FLOATS 13
+static uint32_t cut_triangle(uint32_t at, const uint32_t dwV[3])
+{
+   float v[3][CUT_FLOATS], corners[RSP_CLIP_CORNERS][CUT_FLOATS];
+   const float *in[3];
+   const TLITVERTEX first = g_vtxBuffer[at];
+   uint32_t i, k, n, c, to = at;
+
+   for (i = 0; i < 3; i++)
+   {
+      const TLITVERTEX *b = &g_vtxBuffer[at + i];
+      float *f = v[i];
+      memcpy(f, g_vtxProjected5[at + i], 5 * sizeof(float));
+      f[2] = g_vtxTransformed[dwV[i]].z;
+      for (c = 0; c < 4; c++)
+         f[5 + c] = g_oglVtxColors[at + i][c];
+      f[9]  = b->tcord[0].u; f[10] = b->tcord[0].v;
+      f[11] = b->tcord[1].u; f[12] = b->tcord[1].v;
+      in[i] = f;
+   }
+   n = rsp_clip_triangle(in, CUT_FLOATS, (float)gRSP.clipRatio, 0, corners[0]);
+
+   for (i = 1; i + 1 < n; i++)
+      for (k = 0; k < 3; k++, to++)
+      {
+         const float *f = corners[k ? i + k - 1 : 0];
+         TLITVERTEX *b  = &g_vtxBuffer[to];
+         *b = first;
+         memcpy(g_vtxProjected5[to], f, 5 * sizeof(float));
+         if (gRDP.otherMode.depth_source)
+            g_vtxProjected5[to][2] = (gRDP.fPrimitiveDepth * 2.0f - 1.0f) * f[3];
+         for (c = 0; c < 4; c++)
+            g_oglVtxColors[to][c] = (uint8_t)(f[5 + c] + 0.5f);
+         b->r = g_oglVtxColors[to][0]; b->g = g_oglVtxColors[to][1];
+         b->b = g_oglVtxColors[to][2]; b->a = g_oglVtxColors[to][3];
+         b->tcord[0].u = f[9];  b->tcord[0].v = f[10];
+         b->tcord[1].u = f[11]; b->tcord[1].v = f[12];
+         g_vtxIndex[to] = (uint16_t)to;
+      }
+   return to - at;
+}
+
 bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)
 {
+   const uint32_t dwV[3] = { dwV0, dwV1, dwV2 };
+   const float ratio = (float)gRSP.clipRatio;
    bool textureFlag;
    const uint32_t color[3] = { g_dwVtxDifColor[dwV0], g_dwVtxDifColor[dwV1], g_dwVtxDifColor[dwV2] };
    const bool flat = gRSP.flatVertex != 0 && status.primitiveType != PRIM_DMA_TRI;
@@ -725,6 +775,10 @@ bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)
    }
 
    textureFlag = (rice_combiner.tex0Enabled || rice_combiner.tex1Enabled || gRSP.ucode == 6 );
+
+   /* room for it cut */
+   if (gRSP.numVertices + 3 * (RSP_CLIP_CORNERS - 2) > sizeof(g_vtxIndex) / sizeof(g_vtxIndex[0]))
+      RiceRender_DrawTriangles();
 
    InitVertex(dwV0, gRSP.numVertices, textureFlag);
    InitVertex(dwV1, gRSP.numVertices+1, textureFlag);
@@ -746,7 +800,12 @@ bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)
          gRDP.LODFrac = 0;
    }
 
-   gRSP.numVertices += 3;
+   if (rsp_clip_outside(&g_vtxTransformed[dwV0].x, ratio, 0)
+         || rsp_clip_outside(&g_vtxTransformed[dwV1].x, ratio, 0)
+         || rsp_clip_outside(&g_vtxTransformed[dwV2].x, ratio, 0))
+      gRSP.numVertices += cut_triangle(gRSP.numVertices, dwV);
+   else
+      gRSP.numVertices += 3;
    status.dwNumTrisRendered++;
 
    return true;

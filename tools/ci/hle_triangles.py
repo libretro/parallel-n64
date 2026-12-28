@@ -4,12 +4,12 @@
 Each cell is a quad with a colour of its own at each vertex, drawn as two
 triangles: smooth, flat (each of its first vertex's colour, whatever another
 triangle made of that vertex before, but with its own alpha), one of each in
-either order, by one command, and so with lights; across the edges of the screen, in front of the eye and behind it; and
-with two textures, from tiles 0 and 1 and from 7 and 0. The middle of each
+either order, by one command, and so with lights; across the edges of the
+screen, in front of the eye and behind it; and with two textures, from tiles 0 and 1 and from 7 and 0. Then the ground, from
+ahead of the eye to behind it, alone and in fog (F3DEX2). The middle of each
 triangle is what angrylion draws there. (But where the RSP cuts a flat one to
 the screen its colour is of the cut one's first corner, wherever that is: the
-renderers have the vertex's. And glN64 and Rice take a shade between vertices
-with the perspective, which the RDP does not.) By F3DEX and by F3DEX2.
+renderers have the vertex's.) By F3DEX and by F3DEX2.
 
   hle_triangles.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
@@ -30,6 +30,8 @@ ALPHA = (255, 200, 80, 40)
 NORMALS = ((127, 0, 0), (0, 127, 0), (0, 0, 127), (90, 90, 0))
 # (what, the modes and vertices of each triangle, x, y, the w of its last vertex, tile)
 CELLS = []
+# the ground, from ahead of the eye to behind it: x, y and w of its vertices
+GROUND = ((-300, -110, -1.0), (300, -110, -1.0), (320, -110, 3.0), (-320, -110, 3.0))
 
 
 def add(what, *triangles, **at):
@@ -63,7 +65,7 @@ for tile in (0, 7):
     add("the second texture after tile %d" % tile, (SMOOTH, FIRST), (SMOOTH, SECOND), tile=tile)
 
 
-def scene(ex2):
+def scene(ex2, ground):
     """the list and its vertices"""
     out, vertices = [], []
 
@@ -90,11 +92,14 @@ def scene(ex2):
                  ((0x03800010, hle.VP), (0x01030040, hle.MTX), (0x01020040, hle.MTX + 64), (0xBC000002, 0x80000040),
                   (0x03860010, LIGHTS), (0x03880010, LIGHTS + 16), (0xBC00000E, 0xFFFF))):
         cmd(a, b)
+    # the clip ratio, 2 as the games have it
+    for at, ratio in ((4, 2), (12, 2), (20, 0xFFFE), (28, 0xFFFE)):
+        cmd(0xDB040000 | at if ex2 else 0xBC000004 | at << 8, ratio)
 
     def geometry(mode):
         if ex2:
             cmd(0xD9000000)
-            cmd(0xD9FFFFFF, 4 | mode & LIT | (0x200000 if mode & SMOOTH else 0))
+            cmd(0xD9FFFFFF, 4 | mode & (LIT | 0x10000) | (0x200000 if mode & SMOOTH else 0))
         else:
             cmd(0xB6000000, 0xFFFFFFFF)
             cmd(0xB7000000, 4 | mode)
@@ -102,7 +107,24 @@ def scene(ex2):
     def texture(on, tile):
         cmd((0xD7000000 | on << 1 if ex2 else 0xBB000000 | on) | tile << 8, 0x80008000 if on else 0)
 
-    for n, cell in enumerate(CELLS):
+    if ground:
+        # smooth, and with fog: from the depth, in the shade's alpha
+        for k, (x, y, w) in enumerate(GROUND):
+            vertices.append(struct.pack(">hhhHhhBBBB", x, y, int((w - 1) * 256), 0, 0, 0, *(RGB[k] + (255,))))
+        cmd(0xEF000CF0, 0)
+        cmd(0xFCFFFFFF, 0xFFFE793C)
+        texture(0, 0)
+        geometry(SMOOTH)
+        if ground > 1:
+            cmd(0xEF100CF0, 0xCB024000)
+            cmd(0xF8000000, 0xFFFFFFFF)
+            cmd(0xDB080000 if ex2 else 0xBC000008, 1024 << 16 | 80)
+            geometry(SMOOTH | 0x10000)
+        cmd(0x01004008 if ex2 else 0x04000000 | 4 << 10 | 63, VERTICES)
+        for a, b, c in (FIRST, SECOND):
+            word = a << 17 | b << 9 | c << 1
+            cmd(*((0x05000000 | word, 0) if ex2 else (0xBF000000, word)))
+    for n, cell in enumerate(CELLS if not ground else ()):
         x, y = cell["place"]
         lit = cell["tris"][0][0] & LIT
         for k, (px, py) in enumerate(((x, y + SIZE), (x + SIZE, y + SIZE), (x + SIZE, y), (x, y))):
@@ -148,8 +170,8 @@ def scene(ex2):
     return struct.pack(">%dI" % len(out), *out), b"".join(vertices)
 
 
-def cartridge(path, ex2):
-    words, vertices = scene(ex2)
+def cartridge(path, ex2, ground):
+    words, vertices = scene(ex2, ground)
     text, first = F3DEX2 if ex2 else F3DEX
     assert len(vertices) <= LIGHTS - VERTICES
     lights = struct.pack(">BBBxBBBxbbbx4x", 200, 120, 250, 200, 120, 250, 110, 50, 20) + struct.pack(">BBBxBBBx8x", 30, 40, 5, 30, 40, 5)
@@ -164,9 +186,12 @@ def cartridge(path, ex2):
         VERTICES: vertices.ljust(LIGHTS - VERTICES, b"\0") + lights.ljust(LIST - LIGHTS, b"\0") + words})
 
 
-def points():
+def points(ground):
     """(what, x, y), one near the middle of each triangle and on the screen"""
     out = []
+    if ground:
+        return [("the ground%s at %d, %d" % (", in fog," if ground > 1 else "", x, y), x, y)
+                for y in (180, 196, 212, 228) for x in (24, 90, 160, 230, 296)]
     for cell in CELLS:
         x, y = cell["place"]
         for k, (dx, dy) in enumerate(((21, 21), (13, 11))):
@@ -186,9 +211,9 @@ def points():
     return out
 
 
-def colours(frame, blue_first):
+def colours(frame, blue_first, ground):
     h, out = len(frame) // (4 * 640), []
-    for _, x, y in points():
+    for _, x, y in points(ground):
         o = 4 * (y * h // 240 * 640 + x * 2)
         c = tuple(frame[o:o + 3])
         out.append(c[::-1] if blue_first else c)
@@ -209,13 +234,17 @@ def main():
             runs += [(api, host, "rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]])]
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for ex2 in (0, 1):
-            rom, want = os.path.join(tmp, "triangles%d.z64" % ex2), None
-            cartridge(rom, ex2)
+        # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2)):
+            rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
+            cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
+                if ground and gfx == "glide64":
+                    # cuts to the screen, not to what the RSP does
+                    continue
                 try:
                     got = colours(hle.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp,
-                                          "vulkan" if api == "vk" else "opengl", gfx, options=options), api != "vk")
+                                          "vulkan" if api == "vk" else "opengl", gfx, options=options), api != "vk", ground)
                 except RuntimeError as e:
                     print("%s %-9s %s" % (api, gfx, e))
                     failed += 1
@@ -224,14 +253,13 @@ def main():
                     # (its F3DEX takes more from the microcode's data for texture
                     # coordinates than there is of it here)
                     want = [RGB[2] if what.startswith("the second texture") else RGB[2 if k & 1 else 0] if what.startswith("flat") and ("across" in what or "behind" in what) else c
-                            for k, ((what, _, _), c) in enumerate(zip(points(), got))]
-                    wrong = [w for (w, _, _), c in zip(points(), got) if max(c) < 30]
+                            for k, ((what, _, _), c) in enumerate(zip(points(ground), got))]
+                    wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30]
                 else:
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
-                             for (what, _, _), g, w in zip(points(), got, want) if max(abs(p - q) for p, q in zip(g, w)) > 24
-                             and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
-                             and not (gfx in ("gln64", "rice") and what.startswith("smooth, in perspective"))]
-                print("%s %-9s %-6s %s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX",
+                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > (24, 32, 48)[ground]
+                             and what != "flat, to behind the eye: triangle 1"]    # (the other is over it)
+                print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

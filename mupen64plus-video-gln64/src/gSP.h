@@ -28,6 +28,8 @@
 
 #define CLIP_Z      0x10
 
+/* outside of what the RSP clips to (rsp_clip.h) */
+#define CLIP_OUTSIDE 0x20
 #define CLIP_ALL    0x1F // CLIP_NEGX|CLIP_POSX|CLIP_NEGY|CLIP_POSY|CLIP_Z
 
 void gln64gSPLoadUcodeEx( uint32_t uc_start, uint32_t uc_dstart, uint16_t uc_dsize );

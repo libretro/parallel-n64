@@ -31,6 +31,7 @@
 #include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/image_convert.h"
+#include "../../Graphics/RSP/rsp_clip.h"
 
 //Note: 0xC0 is used by 1080 alot, its an unknown command.
 
@@ -324,6 +325,7 @@ void gln64gSPClipVertex(uint32_t v)
    if (vtx->y > +vtx->w)   vtx->clip |= CLIP_POSY;
    if (vtx->y < -vtx->w)   vtx->clip |= CLIP_NEGY;
    if (vtx->w < 0.01f)      vtx->clip |= CLIP_Z;
+   if (rsp_clip_outside(&vtx->x, (float)OGL.triangles.clipRatio, OGL.triangles.noNear)) vtx->clip |= CLIP_OUTSIDE;
 }
 
 void gln64gSPProcessVertex(uint32_t v)
@@ -1156,6 +1158,8 @@ void gln64gSPSegment( int32_t seg, int32_t base )
 
 void gln64gSPClipRatio( uint32_t r )
 {
+   const int ratio = abs((int16_t)(r & 0xFFFF));
+   OGL.triangles.clipRatio = MAX(ratio, 1);
 }
 
 void gln64gSPInsertMatrix( uint32_t where, uint32_t num )
@@ -1227,7 +1231,7 @@ void gln64gSPModifyVertex( uint32_t vtx, uint32_t where, uint32_t val )
             vtx0->x *= vtx0->w;
             vtx0->y = -(scrY - gSP.viewport.vtrans[1]) / gSP.viewport.vscale[1];
             vtx0->y *= vtx0->w;
-            vtx0->clip &= ~(CLIP_POSX | CLIP_NEGX | CLIP_POSY | CLIP_NEGY);
+            vtx0->clip &= ~(CLIP_POSX | CLIP_NEGX | CLIP_POSY | CLIP_NEGY | CLIP_OUTSIDE);
          }
          break;
       case G_MWO_POINT_ZSCREEN:
@@ -1235,7 +1239,7 @@ void gln64gSPModifyVertex( uint32_t vtx, uint32_t where, uint32_t val )
             float scrZ = _FIXED2FLOAT((int16_t)_SHIFTR(val, 16, 16), 15);
             vtx0->z = (scrZ - gSP.viewport.vtrans[2]) / (gSP.viewport.vscale[2]);
             vtx0->z *= vtx0->w;
-            vtx0->clip &= ~CLIP_Z;
+            vtx0->clip &= ~(CLIP_Z | CLIP_OUTSIDE);
          }
          break;
    }

@@ -58,6 +58,8 @@ extern "C" {
 #define INDEXMAP_SIZE 64
 #define VERTBUFF_SIZE 256
 #define ELEMBUFF_SIZE 1024
+/* room after the RSP's vertices for those a triangle is given of its own */
+#define CORNERBUFF_SIZE 192
 
 typedef struct
 {
@@ -71,9 +73,12 @@ typedef struct
 
 typedef struct triangles_t
 {
-   struct SPVertex    vertices[VERTBUFF_SIZE];
-   GLubyte     elements[ELEMBUFF_SIZE];
+   struct SPVertex    vertices[VERTBUFF_SIZE + CORNERBUFF_SIZE];
+   GLushort    elements[ELEMBUFF_SIZE];
    int         num;
+   int         corners;    /* of CORNERBUFF_SIZE, taken by those batched */
+   int         clipRatio;
+   int         noNear;     /* the microcode cuts nothing at the near plane */
 } triangles_t;
 
 typedef struct

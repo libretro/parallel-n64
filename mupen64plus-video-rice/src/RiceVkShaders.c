@@ -95,7 +95,7 @@ const uint32_t *rice_vk_vertex(spv_module *m, unsigned *count)
     v_shade = spv_output(m, T_F4, 0);
     v_tc0   = spv_output(m, T_F2, 1);
     v_tc1   = spv_output(m, T_F2, 2);
-    v_fog   = spv_output(m, T_F1, 3);
+    v_fog   = spv_output(m, T_F2, 3);
 
     spv_begin_main(m);
     {
@@ -106,11 +106,13 @@ const uint32_t *rice_vk_vertex(spv_module *m, unsigned *count)
         /* GL's clip space: its depth's -w..w as Vulkan's 0..w */
         spv_store(m, pos, spv_vec4(m, spv_x(m, p, 0), spv_x(m, p, 1),
                  spv_mul(m, spv_add(m, spv_x(m, p, 2), w), spv_f(m, 0.5f)), w));
-        spv_store(m, v_shade, load_in(m, a_col));
+        /* the shade and the fog times W, as the GL shader has them */
+        w = spv_max(m, w, spv_f(m, 1.0f / 65536.0f));
+        spv_store(m, v_shade, spv_mul(m, load_in(m, a_col), spv_spread(m, w, 4)));
         spv_store(m, v_tc0, load_in(m, a_tc0));
         spv_store(m, v_tc1, load_in(m, a_tc1));
-        /* as the GL vertex shader has it */
-        spv_store(m, v_fog, spv_clamp(m, spv_div(m, spv_sub(m, hi, load_in(m, a_fog)), spv_sub(m, hi, lo)), 0.f, 1.f));
+        spv_store(m, v_fog, spv_vec2(m, spv_mul(m, spv_clamp(m, spv_div(m, spv_sub(m, hi, load_in(m, a_fog)),
+                          spv_sub(m, hi, lo)), 0.f, 1.f), w), w));
     }
     spv_end_main(m);
     return spv_finish(m, count);
@@ -160,7 +162,7 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
     v_shade = spv_input(m, T_F4, 0);
     v_tc0   = spv_input(m, T_F2, 1);
     v_tc1   = spv_input(m, T_F2, 2);
-    v_fog   = spv_input(m, T_F1, 3);
+    v_fog   = spv_input(m, T_F2, 3);
 
     spv_begin_main(m);
     {
@@ -189,7 +191,8 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
             {
                 spv_v t1 = spv_zero(m, T_F4);
                 spv_v prim = value(m, ubo, U_PRIM), env = value(m, ubo, U_ENV);
-                spv_v shade = load_in(m, v_shade);
+                spv_v fog_w = load_in(m, v_fog);
+                spv_v shade = spv_div(m, load_in(m, v_shade), spv_spread(m, spv_x(m, fog_w, 1), 4));
                 spv_v one = spv_vec(m, T_F4, 1.f, 1.f, 1.f, 1.f), zero = spv_zero(m, T_F4);
                 /* the inputs by MUX_, then each with its alpha in all four:
                  * what a colour's replicated alpha reads */
@@ -271,7 +274,7 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
                     spv_v cc = spv_load(m, comb);
                     spv_v fc = value(m, ubo, U_FOG_COLOR);
                     spv_store(m, out, spv_vec3_1(m, spv_mix(m, spv_xyz(m, fc), spv_xyz(m, cc),
-                                    spv_spread(m, load_in(m, v_fog), 3)), spv_x(m, cc, 3)));
+                                    spv_spread(m, spv_div(m, spv_x(m, fog_w, 0), spv_x(m, fog_w, 1)), 3)), spv_x(m, cc, 3)));
                 }
                 spv_endif(m, &k);
                 if (spv_if(m, &k, flag(m, flags, key, RICE_VK_ALPHA)))

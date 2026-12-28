@@ -28,6 +28,7 @@ static const char *fragmentHeader =
 #if !defined(HAVE_OPENGLES)
 "#define lowp                                               \n"
 "#define mediump                                            \n"
+"#define highp                                              \n"
 #else
 "precision lowp float;                                      \n"
 #endif
@@ -48,10 +49,12 @@ static const char *fragmentHeader =
 "uniform float AlphaRef;                                    \n"
 "uniform vec4 FogColor;                                     \n"
 "                                                           \n"
-"varying lowp vec4  vShadeColor;                            \n"
+"varying highp vec4 vShadeColorW;                           \n"
 "varying mediump vec2  vTexCoord0;                          \n"
 "varying lowp vec2  vTexCoord1;                             \n"
-"varying lowp float vFog;                                   \n"
+"varying highp vec2 vFogW;                                  \n"
+"#define vShadeColor (vShadeColorW / vFogW.y)               \n"
+"#define vFog (vFogW.x / vFogW.y)                           \n"
 "                                                           \n"
 "void main()                                                \n"
 "{                                                          \n"

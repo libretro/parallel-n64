@@ -73,8 +73,9 @@ static const char *vertexShader =
 #if !defined(HAVE_OPENGLES)
 "#define lowp                                               \n"
 "#define mediump                                            \n"
+"#define highp                                              \n"
 #endif
-"attribute mediump vec4 aPosition;                          \n"
+"attribute highp vec4 aPosition;                            \n"
 "attribute lowp vec4    aColor;                             \n"
 "attribute lowp vec2    aTexCoord0;                         \n"
 "attribute lowp vec2    aTexCoord1;                         \n"
@@ -83,20 +84,23 @@ static const char *vertexShader =
 "                                                           \n"
 "uniform vec2 FogMinMax;                                    \n"
 "                                                           \n"
-"varying lowp float vFactor;                                \n"
-"varying lowp vec4  vShadeColor;                            \n"
+"varying highp vec4 vShadeColorW;                           \n"
 "varying mediump vec2 vTexCoord0;                           \n"
 "varying lowp vec2    vTexCoord1;                           \n"
-"varying lowp float   vFog;                                 \n"
+"varying highp vec2   vFogW;                                \n"
 "                                                           \n"
 "void main()                                                \n"
 "{                                                          \n"
 "    gl_Position = aPosition;                               \n"
-"    vShadeColor = aColor;                                  \n"
+/* The shade, and the fog that is the RDP's in its alpha, are taken evenly along
+ * the screen: times W here, which the GPU then divides by W, and over the
+ * same of 1 there. RenderBase.c cuts the triangles whose W is not above 0. */
+"    highp float w = max(aPosition.w, 1.0 / 65536.0);       \n"
+"    vShadeColorW = aColor * w;                             \n"
 "    vTexCoord0 = aTexCoord0;                               \n"
 "    vTexCoord1 = aTexCoord1;                               \n"
-"    vFog = (FogMinMax[1] - aFogCoord) / (FogMinMax[1] - FogMinMax[0]); \n"
-"    vFog = clamp(vFog, 0.0, 1.0);                          \n"
+"    float fog = (FogMinMax[1] - aFogCoord) / (FogMinMax[1] - FogMinMax[0]); \n"
+"    vFogW = vec2(clamp(fog, 0.0, 1.0), 1.0) * w;           \n"
 "}                                                          \n"
 "                                                           \n";
 

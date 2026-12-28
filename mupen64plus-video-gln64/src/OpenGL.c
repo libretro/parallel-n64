@@ -30,6 +30,7 @@
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RSP/gSP_state.h"
+#include "../../Graphics/RSP/rsp_clip.h"
 
 GLInfo OGL;
 
@@ -636,14 +637,51 @@ static void texrect_coords(float _ul, float _step, float _len, float _scale,
    *_last  = *_first + _step * _len;
 }
 
+/* the floats of a vertex, x to t */
+#define VERTEX_FLOATS (offsetof(struct SPVertex, HWLight) / sizeof(float))
+
+/* The triangle last added, cut as the RSP cuts it: the shade is taken along
+ * the screen, and a vertex behind the eye is nowhere on it */
+static void cut_triangle(void)
+{
+   float corners[RSP_CLIP_CORNERS][VERTEX_FLOATS];
+   const struct SPVertex *first;
+   const float *in[3];
+   int i, k, n, at = VERTBUFF_SIZE + OGL.triangles.corners;
+
+   OGL.triangles.num -= 3;
+   for (i = 0; i < 3; i++)
+      in[i] = &OGL.triangles.vertices[OGL.triangles.elements[OGL.triangles.num + i]].x;
+   first = &OGL.triangles.vertices[OGL.triangles.elements[OGL.triangles.num]];
+   n     = (int)rsp_clip_triangle(in, VERTEX_FLOATS, (float)OGL.triangles.clipRatio, OGL.triangles.noNear, corners[0]);
+
+   for (i = 0; i < n; i++)
+   {
+      struct SPVertex *vtx = &OGL.triangles.vertices[at + i];
+      *vtx = *first;
+      memcpy(vtx, corners[i], sizeof(corners[i]));
+   }
+   OGL.triangles.corners += n;
+   for (i = 1; i + 1 < n; i++)
+      for (k = 0; k < 3; k++)
+         OGL.triangles.elements[OGL.triangles.num++] = (GLushort)(at + (k ? i + k - 1 : 0));
+}
+
 void OGL_AddTriangle(int v0, int v1, int v2)
 {
    uint32_t i;
+   const uint32_t outside = OGL.triangles.vertices[v0].clip | OGL.triangles.vertices[v1].clip | OGL.triangles.vertices[v2].clip;
    struct SPVertex *vtx = NULL;
+   uint32_t first;
 
    /* the last flat triangle's vertices can be this one's too */
    if (!(gSP.geometryMode & G_SHADING_SMOOTH) && OGL.triangles.num)
       OGL_DrawTriangles();
+   /* room for it cut */
+   if (OGL.triangles.num + 3 * (RSP_CLIP_CORNERS - 2) > ELEMBUFF_SIZE ||
+         OGL.triangles.corners + RSP_CLIP_CORNERS > CORNERBUFF_SIZE)
+      OGL_DrawTriangles();
+   first = OGL.triangles.num;
 
    OGL.triangles.elements[OGL.triangles.num++] = v0;
    OGL.triangles.elements[OGL.triangles.num++] = v1;
@@ -678,9 +716,12 @@ void OGL_AddTriangle(int v0, int v1, int v2)
       }
    }
 
+   if (outside & CLIP_OUTSIDE)
+      cut_triangle();
+
 	if (gDP.otherMode.depthSource == G_ZS_PRIM)
    {
-		for (i = OGL.triangles.num - 3; i < OGL.triangles.num; ++i)
+		for (i = first; i < OGL.triangles.num; ++i)
       {
 			vtx = (struct SPVertex*)&OGL.triangles.vertices[OGL.triangles.elements[i]];
 			vtx->z = gDP.primDepth.z * vtx->w;
@@ -704,8 +745,9 @@ void OGL_DrawTriangles(void)
 
    OGL_prepareDrawTriangle(false);
 
-   GLN_DrawElements(GL_TRIANGLES, OGL.triangles.num, GL_UNSIGNED_BYTE, OGL.triangles.elements);
+   GLN_DrawElements(GL_TRIANGLES, OGL.triangles.num, GL_UNSIGNED_SHORT, OGL.triangles.elements);
    OGL.triangles.num = 0;
+   OGL.triangles.corners = 0;
 }
 
 void OGL_DrawLine(int v0, int v1, float width )
@@ -1280,10 +1322,13 @@ bool OGL_Start(void)
    OGL.renderState = RS_NONE;
    gSP.changed = gDP.changed = 0xFFFFFFFF;
 
-   memset(OGL.triangles.vertices, 0, VERTBUFF_SIZE * sizeof(struct SPVertex));
-   memset(OGL.triangles.elements, 0, ELEMBUFF_SIZE * sizeof(GLubyte));
+   memset(OGL.triangles.vertices, 0, sizeof(OGL.triangles.vertices));
+   memset(OGL.triangles.elements, 0, sizeof(OGL.triangles.elements));
 
    OGL.triangles.num = 0;
+   OGL.triangles.corners = 0;
+   OGL.triangles.clipRatio = 1;
+   OGL.triangles.noNear = 0;
 
    return true;
 }

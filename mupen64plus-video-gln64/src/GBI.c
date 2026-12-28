@@ -28,6 +28,7 @@
 #include "F3DEX2CBFD.h"
 #include "ZSort.h"
 # include "convert.h"
+#include "OpenGL.h"
 #include "Common.h"
 
 #include "Debug.h"
@@ -333,6 +334,8 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
 void GBI_MakeCurrent( MicrocodeInfo *current )
 {
    int i;
+
+   OGL.triangles.noNear = current->NoN;
    if (current != GBI.top)
    {
       if (current == GBI.bottom)
