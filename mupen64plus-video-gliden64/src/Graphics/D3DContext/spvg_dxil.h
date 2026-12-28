@@ -47,7 +47,7 @@ size_t spvg_scratch_size(void);
 /* Names the translator: what it writes for a module changes only when
  * this does, so DXIL kept on disk under it can be used again. The CRC-32
  * of the sources (tools/ci/spvg_dxil_stamp.py checks it, and writes it). */
-#define SPVG_DXIL_SOURCES 0xf5e49d82u
+#define SPVG_DXIL_SOURCES 0x23213be5u
 
 /* A vertex shader's position keeps Vulkan's clip space (y down), where
  * D3D's has y up: for what goes back to Vulkan (the tests). */

@@ -391,6 +391,8 @@ else ifneq (,$(findstring osx,$(platform)))
    HAVE_VKR_METAL ?= 1
    ifeq ($(HAVE_VKR_METAL),1)
       LDFLAGS += -lobjc
+      # and parallel-RDP on that driver, a choice beside the others
+      HAVE_PARALLEL = 1
    endif
    PLATCFLAGS += -DHAVE_POSIX_MEMALIGN
 
@@ -487,6 +489,7 @@ else ifneq (,$(findstring ios,$(platform)))
       HAVE_NEON=$(HAVE_VKR_METAL)
       ifeq ($(HAVE_VKR_METAL),1)
          LDFLAGS += -lobjc
+         HAVE_PARALLEL=1
       endif
    else
       # -mcpu=cortex-a8 is only valid for a pure 32-bit armv7 invocation.
@@ -540,6 +543,7 @@ else ifeq ($(platform), tvos-arm64)
       HAVE_NEON=$(HAVE_VKR_METAL)
       ifeq ($(HAVE_VKR_METAL),1)
          LDFLAGS += -lobjc
+         HAVE_PARALLEL=1
       endif
    CC_AS = perl ./tools/gas-preprocessor.pl $(CC)
    MINVERSION = -mappletvos-version-min=11.0

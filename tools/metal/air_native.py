@@ -135,14 +135,17 @@ TEXTURE_CALLS = {
 }
 
 
-def define_air(name, result, args, from_20):
+def define_air(name, result, args, from_20, from_23=False):
     """What a function of Metal's does, for the ones the shaders call.
-    @from_20: in AIR of Metal 2.0 or later"""
+    @from_20: in AIR of Metal 2.0 or later, @from_23: of 2.3"""
     names = ["%%a%d" % i for i in range(len(args))]
     given = ", ".join("%s %s" % a for a in zip(args, names))
     head = "define internal %s @%s(%s) {\n" % (result, name, given)
     if name in TEXTURE_CALLS:
         count, access = TEXTURE_CALLS[name]
+        if from_23 and "sample" in name:
+            count += 1  # the least level, before what may be done
+            head += "  %least = fcmp oeq float %a7, 0.0\n  call void @mtlsim_expect(i1 %least)\n"
         if len(args) != count + from_20:
             fail("%s has %d arguments, not its version's %d" % (name, len(args), count + from_20))
         if from_20:
@@ -435,7 +438,21 @@ def native(number, name, stage, bitcode, attributes, path):
         if m:
             types = [re.sub(r" (nocapture|readonly)", "", a)
                      for a in split_args(re.sub(r" addrspace\(\d\)", "", m.group(3)))]
-            body.append(define_air(m.group(2), m.group(1), types, later or of_20))
+            called, gives = m.group(2), m.group(1)
+            colour = re.match(r"\{ (<4 x (?:float|i32)>), i8 \}$", gives)
+            if bool(colour) != (later and called in TEXTURE_CALLS and gives != "void"):
+                fail("%s returns %s, not what its version's does" % (called, gives))
+            if colour:
+                # from Metal 2.3 on: the colour, and whether there is memory
+                inner = define_air(called, colour.group(1), types, True, True)
+                given = ", ".join("%s %%a%d" % (t, i) for i, t in enumerate(types))
+                body.append(inner.replace("@%s(" % called, "@%s.colour(" % called, 1))
+                body.append("define internal %s @%s(%s) {\n  %%c = call %s @%s.colour(%s)\n"
+                            "  %%r = insertvalue %s { %s undef, i8 1 }, %s %%c, 0\n  ret %s %%r\n}\n" % (
+                                gives, called, given, colour.group(1), called, given,
+                                gives, colour.group(1), colour.group(1), gives))
+            else:
+                body.append(define_air(called, gives, types, later or of_20))
             continue
         # a word of a buffer is one that is there, or none
         line = re.sub(r"= getelementptr inbounds i32, ptr addrspace\([12]\) (%\w+), i32 (\S+)$",

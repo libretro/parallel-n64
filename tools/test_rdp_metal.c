@@ -28,6 +28,9 @@ typedef struct region { unsigned long x, y, z; size3 size; } region;
 
 #define M_MAX_PLACES 32
 #define M_PUSH_WORDS 32u
+#define M_INPUTS 16u
+#define M_INPUT_BUFFER 30u
+#define M_FLOAT4 31u /* (MTLVertexFormatFloat4) */
 /* spvg_air.h's */
 enum { M_BUFFER = 0, M_CONSTANTS, M_PUSH, M_TEXELS, M_TEXTURE };
 enum { M_RGBA8_UINT = 73, M_RGBA32_UINT = 123, M_RGBA32_FLOAT = 125 };
@@ -82,7 +85,7 @@ static id function_of(const char *folder, const char *name, const char *ending)
  * each colour is, f or u */
 static int take_pair(const char *folder, const char *fragment, const char *vertex, const char *colors)
 {
-   id description, attachments, state, error = NULL;
+   id description, attachments, inputs, attributes, layout, state, error = NULL;
    const id v = function_of(folder, vertex, ".metallib"), f = function_of(folder, fragment, ".metallib");
    unsigned long i;
    if (!v || !f)
@@ -90,6 +93,19 @@ static int take_pair(const char *folder, const char *fragment, const char *verte
    description = send((id)objc_getClass("MTLRenderPipelineDescriptor"), "new");
    SEND(void, (id, SEL, id))(description, SEL_OF("setVertexFunction:"), v);
    SEND(void, (id, SEL, id))(description, SEL_OF("setFragmentFunction:"), f);
+   /* (what a vertex function takes is floats, from a buffer none has) */
+   inputs     = send((id)objc_getClass("MTLVertexDescriptor"), "vertexDescriptor");
+   attributes = send(inputs, "attributes");
+   for (i = 0; i < M_INPUTS; i++)
+   {
+      const id to = SEND(id, (id, SEL, unsigned long))(attributes, SEL_OF("objectAtIndexedSubscript:"), i);
+      SEND(void, (id, SEL, unsigned long))(to, SEL_OF("setFormat:"), M_FLOAT4);
+      SEND(void, (id, SEL, unsigned long))(to, SEL_OF("setOffset:"), i * 16);
+      SEND(void, (id, SEL, unsigned long))(to, SEL_OF("setBufferIndex:"), M_INPUT_BUFFER);
+   }
+   layout = SEND(id, (id, SEL, unsigned long))(send(inputs, "layouts"), SEL_OF("objectAtIndexedSubscript:"), M_INPUT_BUFFER);
+   SEND(void, (id, SEL, unsigned long))(layout, SEL_OF("setStride:"), M_INPUTS * 16);
+   SEND(void, (id, SEL, id))(description, SEL_OF("setVertexDescriptor:"), inputs);
    attachments = send(description, "colorAttachments");
    for (i = 0; colors[i]; i++)
       SEND(void, (id, SEL, unsigned long))(SEND(id, (id, SEL, unsigned long))(attachments,

@@ -41,7 +41,7 @@ enum
 {
    AIR_I_BINOP = 1, AIR_I_CAST, AIR_I_CMP, AIR_I_SELECT, AIR_I_EXTRACT, AIR_I_INSERT, AIR_I_ALLOCA,
    AIR_I_ELEMENT, AIR_I_LOAD, AIR_I_STORE, AIR_I_ROW, AIR_I_CALL, AIR_I_PHI, AIR_I_BR, AIR_I_BR_IF,
-   AIR_I_PUT, AIR_I_RET, AIR_I_PHI_LIST, AIR_I_SWITCH, AIR_I_UNREACHABLE
+   AIR_I_PUT, AIR_I_RET, AIR_I_PHI_LIST, AIR_I_SWITCH, AIR_I_UNREACHABLE, AIR_I_FIRST
 };
 /* an instruction's code and how many operands follow, in its first word */
 #define AIR_I_CODE(w)     ((w) & 0xffu)
@@ -159,6 +159,8 @@ struct air_module
    uint32_t  air_n_blocks;   /* terminators so far */
    uint8_t   air_fn_used[AIR_FN_COUNT];   /* called */
    int       air_words_too;  /* it has types and functions after the base ones */
+   unsigned  air_n_pairs;    /* texture calls that return Metal 2.3's two things */
+   unsigned  air_n_plain;    /* and those that return the colour alone */
    unsigned  air_n_shared;
    uint16_t  air_const_slot[AIR_CONST_SLOTS];
    unsigned  air_n_constants;
@@ -292,7 +294,11 @@ static int reads_colors(const air_module *m)
 
 /* The version of Metal the AIR is of: 11, 20 or 23. From 2.0 on a colour has
  * a second number (of two blended together), and each call that samples,
- * reads or writes a texture one argument more, its last (texture_access). */
+ * reads or writes a texture one argument more, its last (texture_access).
+ * From 2.3 on one that samples or reads returns two things together, the
+ * colour and whether the texture has memory there, and one that samples has
+ * the least level it may take before that last argument. Apple's compiler
+ * says nothing of a call that is another version's: the GPU hangs. */
 static int metal_version(const air_module *m)
 {
    unsigned fn;
@@ -377,7 +383,9 @@ air_ref air_zero(air_module *m, unsigned type)  { return constant(m, type, AIR_K
 #define AIR_T_RESULTS(m)  (AIR_T_FIXED + 2 * (m)->air_n_arrays)
 #define AIR_N_WORD_TYPES  5
 #define AIR_N_FNS(m)      ((m)->air_words_too ? (unsigned)AIR_FN_COUNT : (unsigned)AIR_FN_BASE_COUNT)
-#define AIR_T_FN(m, fn)   (AIR_T_RESULTS(m) + 1 + ((m)->air_words_too ? AIR_N_WORD_TYPES : 0) + 2 * (fn))
+#define AIR_N_PAIR_TYPES  3 /* a byte; four floats and one, four ints and one */
+#define AIR_T_PAIRS(m)    (AIR_T_RESULTS(m) + 1 + ((m)->air_words_too ? AIR_N_WORD_TYPES : 0))
+#define AIR_T_FN(m, fn)   (AIR_T_PAIRS(m) + ((m)->air_n_pairs ? AIR_N_PAIR_TYPES : 0) + 2 * (fn))
 #define AIR_T_COUNT(m)    AIR_T_FN(m, AIR_N_FNS(m))
 
 /* a type's number in the bitcode: what those of words and arrays are is
@@ -512,6 +520,19 @@ air_ref air_call(air_module *m, unsigned fn, const air_ref *args, unsigned count
       m->air_words_too = 1;
    if (air_fns[fn].air_sig[0] == 'v')
       return AIR_NONE;
+   if (texture_access(fn) >= 0)
+   {
+      if (metal_version(m) >= 23)
+      {
+         /* the colour, of the two things the call returns */
+         const air_ref both = value(m);
+         w = instruction(m, AIR_I_FIRST, 1);
+         w[0] = both;
+         m->air_n_pairs++;
+      }
+      else
+         m->air_n_plain++;
+   }
    return value(m);
 }
 
@@ -770,7 +791,7 @@ enum
    CST_SETTYPE = 1, CST_NULL = 2, CST_UNDEF = 3, CST_INTEGER = 4, CST_FLOAT = 6, CST_DATA = 22,
    MD_STRING = 1, MD_NAME = 4, MD_NODE = 8, MD_NAMED_NODE = 10,
    VST_ENTRY = 1,
-   FUNC_DECLAREBLOCKS = 1, FUNC_BINOP = 2, FUNC_CAST = 3, FUNC_EXTRACTELT = 6, FUNC_INSERTELT = 7,
+   FUNC_DECLAREBLOCKS = 1, FUNC_BINOP = 2, FUNC_CAST = 3, FUNC_EXTRACTELT = 6, FUNC_EXTRACTVAL = 26, FUNC_INSERTELT = 7,
    FUNC_RET = 10, FUNC_BR = 11, FUNC_SWITCH = 12, FUNC_UNREACHABLE = 15, FUNC_PHI = 16, FUNC_ALLOCA = 19, FUNC_LOAD = 20, FUNC_STORE = 24,
    FUNC_INSERTVAL = 27, FUNC_CMP2 = 28, FUNC_VSELECT = 29, FUNC_INBOUNDS_GEP = 30, FUNC_CALL = 34
 };
@@ -950,6 +971,14 @@ static void write_types(air_module *m)
       record1(s, TYPE_OPAQUE, 0);
       record2(s, TYPE_POINTER, type_number(m, AIR_T_TEX_ARRAY_STRUCT), 1);
    }
+   if (m->air_n_pairs)
+   {
+      record1(s, TYPE_INTEGER, 8);
+      record(s, TYPE_STRUCT_ANON, 3);
+      put_op(s, 0); put_op(s, AIR_T_F4); put_op(s, AIR_T_PAIRS(m));
+      record(s, TYPE_STRUCT_ANON, 3);
+      put_op(s, 0); put_op(s, AIR_T_I4); put_op(s, AIR_T_PAIRS(m));
+   }
    for (fn = 0; fn < AIR_N_FNS(m); fn++)
    {
       if (fn == AIR_FN_MAIN)
@@ -965,10 +994,16 @@ static void write_types(air_module *m)
          const char *sig = air_fns[fn].air_sig;
          const unsigned n = (unsigned)strlen(sig);
          const int access = metal >= 20 && texture_access(fn) >= 0;
-         record(s, TYPE_FUNCTION, 1 + n + (access ? 1 : 0));
+         const int least = metal >= 23 && fn == AIR_FN_SAMPLE;
+         record(s, TYPE_FUNCTION, 1 + n + least + (access ? 1 : 0));
          put_op(s, 0);
          for (i = 0; i < n; i++)
-            put_op(s, type_number(m, sig_type(sig[i])));
+            if (!i && access && m->air_n_pairs && sig[0] != 'v')
+               put_op(s, AIR_T_PAIRS(m) + (sig[0] == 'F' ? 1 : 2));
+            else
+               put_op(s, type_number(m, sig_type(sig[i])));
+         if (least)
+            put_op(s, AIR_T_F1);
          if (access)
             put_op(s, AIR_T_I32);
       }
@@ -1452,12 +1487,18 @@ static void write_code(air_module *m)
          case AIR_I_CALL:
          {
             const int access = metal >= 20 ? texture_access(w[0]) : -1;
-            record(s, FUNC_CALL, 2 + n + (access >= 0 ? 1 : 0));
+            const int least = metal >= 23 && w[0] == AIR_FN_SAMPLE;
+            record(s, FUNC_CALL, 2 + n + least + (access >= 0 ? 1 : 0));
             put_op(s, air_fns[w[0]].air_called);
             put_op(s, 0); /* calling convention */
             put_op(s, here - fn_value(m, w[0]));
             for (i = 1; i < n; i++)
                put_op(s, BACK(w[i]));
+            if (least)
+            {
+               const uint32_t none = air_f32(m, 0);
+               put_op(s, BACK(none));
+            }
             if (access >= 0)
             {
                const uint32_t last = air_i32(m, access);
@@ -1467,6 +1508,10 @@ static void write_code(air_module *m)
                here++;
             break;
          }
+         case AIR_I_FIRST:
+            record2(s, FUNC_EXTRACTVAL, BACK(w[0]), 0);
+            here++;
+            break;
          case AIR_I_PHI:
             /* (these can be ahead, so they have a sign: never, here) */
             record(s, FUNC_PHI, 5);
@@ -1645,12 +1690,16 @@ int air_finish(air_module *m, air_blob *out)
    size_t head_bytes, entries, public_at, public_bytes, private_at, private_bytes, code_bytes;
    unsigned i, attributes = 0, names = 0;
 
-   if (m->air_overflow)
+   /* (what decides the version is among the arguments, all there before the
+    * first call) */
+   if (m->air_overflow || (metal >= 23 ? m->air_n_plain : m->air_n_pairs))
       return -1;
    write_metadata(m, 1);
    if (metal >= 20)
       for (i = 0; i < 3; i++)
          (void)air_i32(m, (int32_t)i); /* texture_access's */
+   if (metal >= 23)
+      (void)air_f32(m, 0); /* the least level */
 
    /* the head: at most this, whatever the function */
    for (i = 0; i < m->air_n_args; i++)

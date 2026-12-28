@@ -114,6 +114,7 @@ jobs:
           path: |
             air-shaders/*.metallib
             rdp-air/*.metallib
+            rdp-air/*.library
             rdp-air/*.cases
             rdp-air/pairs.txt
             reference

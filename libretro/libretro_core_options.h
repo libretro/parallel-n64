@@ -147,7 +147,8 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 #endif
             { NULL, NULL },
         },
-#ifdef HAVE_PARALLEL
+/* (a choice, and not the default, where it came after GLideN64) */
+#if defined(HAVE_PARALLEL) && !defined(__APPLE__)
         "parallel"
 #elif defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
         "gliden64"

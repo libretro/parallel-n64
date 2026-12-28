@@ -82,7 +82,7 @@ typedef struct spvg_air_info
 
 /* The translator's own sources, by CRC-32 (tools/ci/spvg_dxil_stamp.py
  * keeps it): what a library kept on disk was written by. */
-#define SPVG_AIR_SOURCES 0x6757bfbeu
+#define SPVG_AIR_SOURCES 0x1dc525b1u
 
 /* Bytes of scratch a translation needs: allocated once by the caller. */
 size_t spvg_air_scratch_size(void);
