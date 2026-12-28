@@ -69,7 +69,7 @@ static void op_triangle(rdp_commands_t *c, const uint32_t *words)
 static void rectangle(rdp_commands_t *c, unsigned op, const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr)
 {
 	rdp_upscaler_view_rectangle(c->upscaler, &c->upscaler_view, op, setup, attr,
-			(c->static_state.flags & RASTERIZATION_COPY_BIT) != 0);
+			c->static_state.flags);
 	if (rdp_upscaler_view_flags(op, &c->static_state, &c->depth_blend, false) & RDP_UPSCALER_TRANSLUCENT)
 		rdp_upscaler_set_blended(c->upscaler, attr == NULL);
 }

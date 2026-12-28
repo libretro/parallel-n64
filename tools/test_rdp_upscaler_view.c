@@ -411,7 +411,7 @@ static float rectangle_motion(bool filled, bool other)
 		attr.dsdx = attr.dtde = 1 << 21;
 		if (frame && other)
 			attr.s = 32 << 21;
-		rdp_upscaler_view_rectangle(u, &v, filled ? 0x36 : 0x24, &setup, filled ? NULL : &attr, false);
+		rdp_upscaler_view_rectangle(u, &v, filled ? 0x36 : 0x24, &setup, filled ? NULL : &attr, 0);
 		scanout(u, &g);
 	}
 	CHECK(g.num_vertices == 6, "a rectangle is in the pass");
@@ -440,9 +440,10 @@ static void test_picture(bool cut, bool copy, bool flip)
 		const int32_t from = frame && cut ? 8 << 21 : 0;
 		make_setup(&setup, &attr, 0);
 		setup.xh = x0 << 15;
-		setup.xm = setup.xl = x1 << 15;
+		/* (in copy cycle its last pixel and quarter line are in it) */
+		setup.xm = setup.xl = (x1 - (copy ? 1 : 0)) << 15;
 		setup.yh = y0 * 4;
-		setup.ym = setup.yl = y1 * 4;
+		setup.ym = setup.yl = y1 * 4 - (copy ? 1 : 0);
 		attr.s = attr.t = attr.dsdx = attr.dsde = attr.dtdx = attr.dtde = 0;
 		if (flip)
 		{
@@ -456,7 +457,7 @@ static void test_picture(bool cut, bool copy, bool flip)
 			attr.dsdx = copy ? along * 4 : along;
 			attr.dtde = along;
 		}
-		rdp_upscaler_view_rectangle(u, &v, flip ? 0x25 : 0x24, &setup, &attr, copy);
+		rdp_upscaler_view_rectangle(u, &v, flip ? 0x25 : 0x24, &setup, &attr, copy ? RASTERIZATION_COPY_BIT : 0);
 		scanout(u, &g);
 	}
 	CHECK(g.num_vertices == 6, "it is in the pass");
@@ -470,16 +471,49 @@ static void test_picture(bool cut, bool copy, bool flip)
 	rdp_upscaler_free(u);
 }
 
+/* As large as what is drawn of it: from 40, 100 to 55, 115.75 */
+static void test_last_pixel(uint32_t raster_flags, float right, float bottom)
+{
+	rdp_upscaler_t *u = shown();
+	rdp_upscaler_geometry_t g;
+	rdp_upscaler_view_t v;
+	rdp_triangle_setup_t setup;
+	rdp_attribute_setup_t attr;
+	float x = 0.0f, y = 0.0f;
+	unsigned i;
+	fill_view(&v);
+	make_setup(&setup, &attr, 0);
+	setup.xh = 40 << 15;
+	setup.xm = setup.xl = 55 << 15;
+	setup.yh = 100 * 4;
+	setup.ym = setup.yl = 115 * 4 + 3;
+	rdp_upscaler_view_rectangle(u, &v, 0x36, &setup, NULL, raster_flags);
+	scanout(u, &g);
+	for (i = 0; i < g.num_vertices; i++)
+	{
+		if (g.vertices[i].x > x)
+			x = g.vertices[i].x;
+		if (g.vertices[i].y > y)
+			y = g.vertices[i].y;
+	}
+	CHECK(fabs(x - g.jitter_x - right * SCALE) < 0.01 && fabs(y - g.jitter_y - bottom * SCALE) < 0.01,
+			"the pixel its right edge is on is in it where the RDP draws that");
+	rdp_upscaler_free(u);
+}
+
 static void test_rectangle(void)
 {
 	rdp_upscaler_view_t v;
 	rdp_triangle_setup_t setup;
 	fill_view(&v);
 	memset(&setup, 0, sizeof(setup));
-	rdp_upscaler_view_rectangle(NULL, &v, 0x24, &setup, NULL, false);
+	rdp_upscaler_view_rectangle(NULL, &v, 0x24, &setup, NULL, 0);
 	CHECK(rectangle_motion(false, false) == -6.0f * SCALE, "a textured rectangle slides");
 	CHECK(rectangle_motion(true, false) == -6.0f * SCALE, "and a filled one");
 	CHECK(rectangle_motion(false, true) == -6.0f * SCALE, "and one that shows another part of its picture where it was");
+	test_last_pixel(0, 55.0f, 115.75f);
+	test_last_pixel(RASTERIZATION_FILL_BIT, 56.0f, 116.0f);
+	test_last_pixel(RASTERIZATION_COPY_BIT, 56.0f, 116.0f);
 	test_picture(false, false, false);
 	test_picture(true, false, false);
 	test_picture(true, true, false);

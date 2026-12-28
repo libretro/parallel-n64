@@ -75,9 +75,9 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 		rdp_triangle_setup_t *setup, rdp_attribute_setup_t *attr);
 
 /* The same for a rectangle, which is not moved; @attr NULL for one filled,
- * @copy_cycle for one drawn four pixels at a time */
+ * @raster_flags: the static state's (RASTERIZATION_*) */
 void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,
-		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr, bool copy_cycle);
+		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr, uint32_t raster_flags);
 
 enum rdp_upscaler_frame
 {

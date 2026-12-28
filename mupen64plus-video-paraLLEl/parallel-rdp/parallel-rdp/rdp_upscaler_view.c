@@ -192,15 +192,25 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 }
 
 void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *view, unsigned op,
-		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr, bool copy_cycle)
+		const rdp_triangle_setup_t *setup, const rdp_attribute_setup_t *attr, uint32_t raster_flags)
 {
+	const bool copy_cycle = (raster_flags & RASTERIZATION_COPY_BIT) != 0;
 	const uint32_t xh = (uint32_t)setup->xh >> 13, xl = (uint32_t)setup->xl >> 13;
 	const uint32_t yh = (uint32_t)setup->yh, yl = (uint32_t)setup->yl;
 	uint64_t h, image;
+	float x1 = (float)xl * 0.25f, y1 = (float)yl * 0.25f;
 	float window[4];
 
 	if (!u || !rdp_upscaler_is_active(u))
 		return;
+
+	/* In these cycles the pixel its right edge is on is in it, and so is the
+	 * line its last quarter is on */
+	if (raster_flags & (RASTERIZATION_COPY_BIT | RASTERIZATION_FILL_BIT))
+	{
+		x1 = (float)((xl >> 2) + 1);
+		y1 = (float)((yl >> 2) + 1);
+	}
 
 	/* what it shows, from which texel on, and its size: not where */
 	h = image = rdp_upscaler_view_signature(view, op, setup->tile);
@@ -233,12 +243,12 @@ void rdp_upscaler_view_rectangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *v
 		}
 		if (copy_cycle)
 			window[2] *= 0.25f;
-		window[2] = window[0] + window[2] * (float)(xl - xh) * 0.25f;
-		window[3] = window[1] + window[3] * (float)(yl - yh) * 0.25f;
+		window[2] = window[0] + window[2] * (x1 - (float)xh * 0.25f);
+		window[3] = window[1] + window[3] * (y1 - (float)yh * 0.25f);
 	}
 	upscaler_view_colors(u, view);
 	rdp_upscaler_set_kind(u, attr ? upscaler_view_kind(view, op, setup->tile) : 0);
-	rdp_upscaler_rectangle_image(u, (float)xh * 0.25f, (float)yh * 0.25f, (float)xl * 0.25f, (float)yl * 0.25f,
+	rdp_upscaler_rectangle_image(u, (float)xh * 0.25f, (float)yh * 0.25f, x1, y1,
 			h ? h : 1, attr ? image : 0, attr ? window : NULL);
 }
 

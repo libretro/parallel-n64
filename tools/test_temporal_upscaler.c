@@ -2047,6 +2047,104 @@ static void test_overlay(void)
    rdp_upscaler_free(u);
 }
 
+/* The writer and what it is told of at a pixel, the last drawn there */
+static float written_at(const rdp_upscaler_geometry_t *g, float x, float y)
+{
+   unsigned i;
+   float high = -1.0f;
+   for (i = 0; i + 6 <= g->num_vertices; i += 6)
+   {
+      const rdp_upscaler_vertex_t *v = &g->vertices[i];
+      if (x > v[0].x && x < v[4].x && y > v[0].y && y < v[4].y)
+         high = v[0].writer_high;
+   }
+   return high;
+}
+
+/* A map of 100 by 60 over the scene and a mark on it: @away: 0 it stays, 1
+ * it is gone, 2 it went on by 20, 3 the map slides by 10 as it goes, 4 it was
+ * under the map */
+static void test_mark(int away)
+{
+   const unsigned zbuf = RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE;
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   int frame;
+   unsigned i;
+
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 3; frame++)
+   {
+      const float slid = frame && away == 3 ? 10.0f : 0.0f;
+      rdp_upscaler_triangle_t t;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, 100, 50, 60, 100, 150, 150);
+      rdp_upscaler_triangle(u, &t, sig(1), zbuf | RDP_UPSCALER_DEPTH_CONSTANT, 0x60000000, SCALE);
+      rdp_upscaler_set_writer(u, 1);
+      for (i = 0; i < 2; i++)
+      {
+         if ((i == 0) != (away == 4))
+         {
+            rdp_upscaler_rectangle_corners(u, 200.0f + slid, 100.0f, 300.0f + slid, 160.0f, sig(70));
+            rdp_upscaler_set_writer(u, 2);
+         }
+         else if (!frame || away == 0 || away == 2)
+         {
+            const float x = frame && away == 2 ? 260.0f : 240.0f;
+            rdp_upscaler_rectangle_corners(u, x, 120.0f, x + 3.0f, 123.0f, sig(71));
+            rdp_upscaler_set_writer(u, 3);
+         }
+      }
+      scanout(u, FB, &g);
+      if (frame && !as_outlines)
+      {
+         const bool bare = frame == 1 && away >= 1 && away <= 3;
+         CHECK(written_at(&g, (241.5f + slid) * SCALE, 121.5f * SCALE) == (bare ? 768.0f : 512.0f),
+               "what a mark was on has no history there, for a frame");
+         CHECK(written_at(&g, (237.0f + slid) * SCALE, 121.5f * SCALE) == 512.0f
+               && written_at(&g, (246.0f + slid) * SCALE, 121.5f * SCALE) == 512.0f
+               && written_at(&g, (241.5f + slid) * SCALE, 117.0f * SCALE) == 512.0f, "and all about it has");
+      }
+      CHECK(frame == 0 || as_outlines || g.num_draws == 2, "as part of the same draw");
+   }
+   rdp_upscaler_free(u);
+}
+
+/* Off and on again, with a mark of before that is not there after it */
+static void test_mark_forgotten(void)
+{
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   int frame;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 4; frame++)
+   {
+      rdp_upscaler_triangle_t t;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      make_triangle(&t, 100, 50, 60, 100, 150, 150);
+      rdp_upscaler_triangle(u, &t, sig(1), RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE, 0, SCALE);
+      rdp_upscaler_set_writer(u, 1);
+      rdp_upscaler_rectangle_corners(u, 200.0f, 100.0f, 300.0f, 160.0f, sig(70));
+      rdp_upscaler_set_writer(u, 2);
+      if (frame < 2)
+      {
+         rdp_upscaler_rectangle_corners(u, 240.0f, 120.0f, 243.0f, 123.0f, sig(71));
+         rdp_upscaler_set_writer(u, 3);
+      }
+      scanout(u, FB, &g);
+      if (frame == 1)
+      {
+         rdp_upscaler_configure(u, false, 1, false);
+         rdp_upscaler_configure(u, true, 8, false);
+         scanout(u, FB, &g);
+      }
+   }
+   CHECK(as_outlines || written_at(&g, 241.5f * SCALE, 121.5f * SCALE) == 512.0f, "what was before it was off is forgotten");
+   rdp_upscaler_free(u);
+}
+
 /* A strip of triangles, uneven as a mesh's are, further on than they are
  * large. @kind 0: by their vertices, all told of; 1: as the RDP gets them,
  * and those that came to face away are not among them */
@@ -2585,6 +2683,9 @@ static void test_all(void)
    test_scene(10);
    test_rectangles();
    test_overlay();
+   for (i = 0; i < 5; i++)
+      test_mark(i);
+   test_mark_forgotten();
    test_seen_through(RDP_UPSCALER_TRANSLUCENT);
    test_seen_through(RDP_UPSCALER_DEPTH_WRITE);
    test_first_layer();

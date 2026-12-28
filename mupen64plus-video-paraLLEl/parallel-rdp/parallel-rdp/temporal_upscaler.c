@@ -72,6 +72,10 @@
  * digit, which is nothing like the next */
 #define UPSCALER_GLYPH_WIDE    16.0f
 #define UPSCALER_GLYPH_HIGH    32.0f
+/* No more of a HUD that went are looked under, nor more parts of what is left
+ * of it found there */
+#define UPSCALER_LIFTED        64
+#define UPSCALER_BARE          256
 /* What a triangle shows slid on it where its coordinates changed at the
  * corners by this many times what they changed apart from each other; and
  * counts from this far on, in native pixels, of the RDP's rounded triangles
@@ -669,6 +673,7 @@ static void upscaler_forget(rdp_upscaler_t *u)
    }
    u->num_places    = 0;
    u->prev          = NULL;
+   u->prev_count    = 0;
    u->prev_record   = NULL;
    upscaler_table_clear(&u->prev_table);
    upscaler_table_clear(&u->prev_exact);
@@ -2861,6 +2866,93 @@ static void upscaler_put_outline(rdp_upscaler_outline_t *o, const upscaler_shape
       memset(o->plane, 0, sizeof(o->plane));
 }
 
+/* A rectangle for the motion pass, as an outline or as six vertices: from
+ * @x[0], @y[0] to @x[1], @y[1] in native pixels of the image, @move how far
+ * its left, right, top and bottom are from where they were */
+static void upscaler_put_rect(rdp_upscaler_outline_t *outline, rdp_upscaler_vertex_t *v,
+      const rdp_upscaler_geometry_t *out, const float *x, const float *y, const double *move,
+      float ox, float oy, float s, float depth, uint32_t writer, uint32_t novelty)
+{
+   static const unsigned char corners[6][2] = {
+      { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+   const float writer_low  = (float)(writer & 0xffffu);
+   const float writer_high = (float)(((writer >> 16) & 0xffu) | novelty);
+   unsigned j;
+   if (outline)
+   {
+      const double wide = x[1] - x[0], high = y[1] - y[0];
+      upscaler_shape_t shape;
+      memset(&shape, 0, sizeof(shape));
+      /* (round the corners, and at the last of them for the rest) */
+      for (j = 0; j < UPSCALER_OUTLINE; j++)
+      {
+         shape.x[j] = (x[j == 1 || j == 2] - ox) * s + out->jitter_x;
+         shape.y[j] = (y[j >= 2] - oy) * s + out->jitter_y;
+         shape.z[j] = depth;
+      }
+      shape.motion[0] = wide != 0.0 ? (move[1] - move[0]) / wide : 0.0;
+      shape.motion[2] = move[0] * s - shape.motion[0] * shape.x[0];
+      shape.motion[4] = high != 0.0 ? (move[3] - move[2]) / high : 0.0;
+      shape.motion[5] = move[2] * s - shape.motion[4] * shape.y[0];
+      upscaler_put_outline(outline, &shape, NULL, writer_low, writer_high);
+   }
+   for (j = 0; j < 6 && v; j++)
+   {
+      v[j].x        = (x[corners[j][0]] - ox) * s + out->jitter_x;
+      v[j].y        = (y[corners[j][1]] - oy) * s + out->jitter_y;
+      v[j].z        = depth;
+      v[j].motion_x = (float)move[corners[j][0]] * s;
+      v[j].motion_y = (float)move[corners[j][1] + 2] * s;
+      memset(v[j].plane, 0, sizeof(v[j].plane));
+      v[j].writer_low  = writer_low;
+      v[j].writer_high = writer_high;
+   }
+}
+
+/* Of the frame before, what was laid over its scene as rectangles and is not
+ * where it was: their places, from 1, to @lifted; how many */
+static unsigned upscaler_lifted(const rdp_upscaler_t *u, unsigned *lifted)
+{
+   unsigned count = 0;
+   unsigned i;
+   for (i = u->prev_count; i > 0 && count < UPSCALER_LIFTED; i--)
+   {
+      const upscaler_prim_t *q = &u->prev[i - 1];
+      if (q->flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE))
+         break;
+      if ((q->flags & RDP_UPSCALER_RECT) && q->signature && !q->stayed && !(q->flags & UPSCALER_FLAT))
+         lifted[count++] = i;
+   }
+   return count;
+}
+
+/* What of @p, a rectangle in front of the scene that was @q, came out from
+ * under @over, which was drawn after that: @x and @y, or false. (The depth of
+ * both is the nearest there is, and does not tell.) */
+static bool upscaler_laid_bare(const upscaler_prim_t *p, const upscaler_prim_t *q,
+      const upscaler_prim_t *over, float s, float *x, float *y)
+{
+   const float move_x = q->x[0] - p->x[0];
+   const float move_y = q->y[0] - p->y[0];
+   /* (its edge was elsewhere by a part of a pixel, with the frame's jitter) */
+   const float edge   = 1.0f / s;
+   if (over <= q)
+      return false;
+   x[0] = over->x[0] - move_x - edge;
+   x[1] = over->x[1] - move_x + edge;
+   y[0] = over->y[0] - move_y - edge;
+   y[1] = over->y[1] - move_y + edge;
+   if (x[0] < p->x[0])
+      x[0] = p->x[0];
+   if (x[1] > p->x[1])
+      x[1] = p->x[1];
+   if (y[0] < p->y[0])
+      y[0] = p->y[0];
+   if (y[1] > p->y[1])
+      y[1] = p->y[1];
+   return x[0] < x[1] && y[0] < y[1];
+}
+
 static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale, bool still,
       rdp_upscaler_outlines_fn outlines_of, void *ctx,
@@ -2895,6 +2987,10 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
    uint64_t kin_kind     = 0;
    /* how much earlier in the frame before the last one known was drawn */
    long turn             = 0;
+   unsigned lifted[UPSCALER_LIFTED];
+   unsigned num_lifted   = 0;
+   unsigned num_bare     = 0;
+   unsigned bare;
 
    if (!rec->num_prims || !upscaler_grow((void**)&u->draws, &u->cap_draws,
             rec->num_prims, sizeof(*u->draws)))
@@ -2919,13 +3015,6 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       room += (flags & RDP_UPSCALER_RECT) ? 6 : (flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
    }
 
-   if (outlines_of)
-      outlines = outlines_of(ctx, rec->num_prims);
-   else if (upscaler_grow((void**)&u->vertices, &u->cap_vertices, room, sizeof(*u->vertices)))
-      vertices = u->vertices;
-   if (!vertices && !outlines)
-      return;
-
    /* A digit still in a score is not the one that came to stand beside it */
    for (i = 0; i < rec->num_prims && !still; i++)
    {
@@ -2935,6 +3024,16 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             && (index = upscaler_table_find(&u->prev_exact, upscaler_exact_key(p))))
          u->prev[index - 1].stayed = true;
    }
+   if (!still)
+      num_lifted = upscaler_lifted(u, lifted);
+   bare = num_lifted ? UPSCALER_BARE : 0;
+
+   if (outlines_of)
+      outlines = outlines_of(ctx, rec->num_prims + bare);
+   else if (upscaler_grow((void**)&u->vertices, &u->cap_vertices, room + bare * 6, sizeof(*u->vertices)))
+      vertices = u->vertices;
+   if (!vertices && !outlines)
+      return;
 
    for (i = 0; i < rec->num_prims; i++)
    {
@@ -2958,8 +3057,6 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       blended = upscaler_blended(p, &layer, &over);
       if (p->flags & RDP_UPSCALER_RECT)
       {
-         static const unsigned char corners[6][2] = {
-            { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
          unsigned perm[3];
          const upscaler_prim_t *q;
          /* Nothing on it shows where it is: all there is to see is behind
@@ -3019,37 +3116,20 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
                && p->x[1] > ox + (float)fb->width - UPSCALER_EDGE) ? 0.0f : 1.0f;
          if (!flags && !blended && p->texels)
             plain = false;
-         if (outlines)
-         {
-            const double wide = p->x[1] - p->x[0], high = p->y[1] - p->y[0];
-            upscaler_shape_t shape;
-            memset(&shape, 0, sizeof(shape));
-            /* (round the corners, and at the last of them for the rest) */
-            for (j = 0; j < UPSCALER_OUTLINE; j++)
-            {
-               shape.x[j] = (p->x[j == 1 || j == 2] - ox) * s + out->jitter_x;
-               shape.y[j] = (p->y[j >= 2] - oy) * s + out->jitter_y;
-               shape.z[j] = depth;
-            }
-            shape.motion[0] = wide != 0.0 ? (move[1] - move[0]) / wide : 0.0;
-            shape.motion[2] = move[0] * s - shape.motion[0] * shape.x[0];
-            shape.motion[4] = high != 0.0 ? (move[3] - move[2]) / high : 0.0;
-            shape.motion[5] = move[2] * s - shape.motion[4] * shape.y[0];
-            upscaler_put_outline(&outlines[num_vertices], &shape, NULL, (float)(p->writer & 0xffffu),
-                  (float)(((p->writer >> 16) & 0xffu) | novelty));
-         }
-         for (j = 0; j < 6 && v; j++)
-         {
-            v[j].x        = (p->x[corners[j][0]] - ox) * s + out->jitter_x;
-            v[j].y        = (p->y[corners[j][1]] - oy) * s + out->jitter_y;
-            v[j].z        = depth;
-            v[j].motion_x = (float)move[corners[j][0]] * s;
-            v[j].motion_y = (float)move[corners[j][1] + 2] * s;
-            memset(v[j].plane, 0, sizeof(v[j].plane));
-            v[j].writer_low  = (float)(p->writer & 0xffffu);
-            v[j].writer_high = (float)(((p->writer >> 16) & 0xffu) | novelty);
-         }
+         upscaler_put_rect(outlines ? &outlines[num_vertices] : NULL, v, out, p->x, p->y, move,
+               ox, oy, s, depth, p->writer, novelty);
          count = outlines ? 1 : 6;
+         /* (again, over itself) */
+         for (j = 0; j < num_lifted && (novelty & UPSCALER_FRONT) && q && !fresh && num_bare < bare; j++)
+         {
+            float x[2], y[2];
+            if (!upscaler_laid_bare(p, q, &u->prev[lifted[j] - 1], s, x, y))
+               continue;
+            upscaler_put_rect(outlines ? &outlines[num_vertices + count] : NULL, v ? v + count : NULL, out, x, y,
+                  move, ox, oy, s, depth, p->writer, novelty | UPSCALER_FRESH);
+            count += outlines ? 1 : 6;
+            num_bare++;
+         }
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
             flags |= RDP_UPSCALER_CUT_OUT | (blended ? RDP_UPSCALER_BLENDED : 0);
       }
