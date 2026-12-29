@@ -4,7 +4,9 @@
 TMEM is filled once, and again for the texels of 32 bits. Each cell is a tile of it: narrow and flat ones repeated or
 turned round, in every size of texel; ones past TMEM's end, which go on from its
 start (each half on its own for 32 bits); masks of more bits than the RDP's ten;
-and the formats after intensity, which are intensity too.
+and the formats after intensity, which are intensity too. The last cells go from
+a tile's load into a block's, whose lines are turned as they are loaded, and
+round TMEM's lower half through a palette.
 
 angrylion is the reference: each texel, four pixels across and down, is held to
 the pixel in its middle.
@@ -35,6 +37,8 @@ CELLS += [tile(fmt, size, 16, 16, 4, 4, 0, at) for fmt, size, at in ((0, 3, 250)
 CELLS += [tile(fmt, size, 16, 16, 4, 4) for fmt in (5, 6, 7) for size in (0, 1, 2)]
 CELLS += [tile(0, 2, 16, 16, 12, 4), tile(4, 1, 16, 16, 4, 11), tile(4, 0, 16, 16, 15, 15)]
 CELLS.sort(key=lambda cell: cell[1] == 3)
+LOADED = len(CELLS)
+CELLS += [tile(0, 2, 16, 16, 4, 4, 0, 500), tile(4, 1, 16, 16, 4, 4, 0, 500, 4), tile(2, 1, 16, 16, 4, 4, 0, 249), tile(2, 0, 16, 16, 4, 4, 0, 252, 3)]
 
 
 def name(cell):
@@ -49,12 +53,19 @@ def scene():
     loaded = None
     for k, (fmt, size, w, h, masks, maskt, mirror, tmem, line) in enumerate(CELLS):
         x, y = k % ACROSS * 32 + 12, k // ACROSS * 32 + 2
-        if loaded != max(size, 2): # all of TMEM
+        if k == LOADED:
+            # half of TMEM by lines of 32 bytes, and three such lines at its end
+            out += SYNC + [0x3d100000, (TEXELS & 0x1fffffff) + 0x200, 0x35100000, 7 << 24] + SYNC + [0x33000000, 7 << 24 | 1023 << 12 | 512]
+            out += SYNC + [0x3d100000 | 39, TEXELS & 0x1fffffff, 0x35100000 | 4 << 9 | 500, 7 << 24] + SYNC
+            out += [0x34000000 | 8 << 12 | 4, 7 << 24 | 17 * 4 << 12 | 3 * 4] + SYNC
+        elif k == LOADED + 2:
+            out += SYNC + [0x3d100000, (TEXELS & 0x1fffffff) + 0x700, 0x35000100, 7 << 24] + SYNC + [0x30000000, 7 << 24 | 255 * 4 << 12] + SYNC
+        elif k < LOADED and loaded != max(size, 2): # all of TMEM
             loaded = max(size, 2)
             out += SYNC + [0x3d000000 | loaded << 19, TEXELS & 0x1fffffff, 0x35000000 | loaded << 19, 7 << 24] + SYNC
             out += [0x33000000, 7 << 24 | (1023 if loaded == 3 else 2047) << 12] + SYNC
-        out += SYNC + [0x2f000000 | 6 << 9, 0, 0x35000000 | fmt << 21 | size << 19 | line << 9 | tmem,
-                       mirror << 18 | maskt << 14 | mirror << 8 | masks << 4]
+        out += SYNC + [0x2f000000 | 6 << 9 | (fmt == 2) << 15, 0, 0x35000000 | fmt << 21 | size << 19 | line << 9 | tmem,
+                       (5 << 20 if fmt == 2 and not size else 0) | mirror << 18 | maskt << 14 | mirror << 8 | masks << 4]
         out += [0x32000000, (w - 1) * 4 << 12 | (h - 1) * 4]
         out += [0x24000000 | (x + 4 * TEXEL) * 4 << 12 | (y + 4 * TEXEL) * 4, x * 4 << 12 | y * 4, 0, 256 << 16 | 256]
     return out + SYNC + [0x29000000, 0]

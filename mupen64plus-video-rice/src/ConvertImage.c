@@ -76,9 +76,24 @@ static bool Paletted(const TxtrInfo *tinfo)
 uint32_t ReadTexel(const TxtrInfo *tinfo, uint32_t x, uint32_t y)
 {
     const bool tmem = RiceConfig_UseFullTMEM() && tinfo->tileNo >= 0;
+    const bool round = tinfo->tileNo >= 0 && tinfo->Round;
     uint32_t at, first, second = 0;
 
-    if (tmem)
+    if (round)
+    {
+        const struct gDPTile *tile = &gDP.tiles[tinfo->tileNo];
+        if (tinfo->Size == G_IM_SIZ_32b)
+        {
+            at = ((tile->tmem + y * tile->line) * 16 + x * 4) ^ ((y & 1) << 3);
+            return COLOR_RGBA(RiceTMEM_Byte(tinfo, at), RiceTMEM_Byte(tinfo, at + 1),
+                    RiceTMEM_Byte(tinfo, at + 2), RiceTMEM_Byte(tinfo, at + 3));
+        }
+        at = ((tile->tmem + y * tile->line) * 8 + ((x << tinfo->Size) >> 1)) ^ ((y & 1) << 2);
+        first = RiceTMEM_Byte(tinfo, at);
+        if (tinfo->Size == G_IM_SIZ_16b)
+            second = RiceTMEM_Byte(tinfo, at + 1);
+    }
+    else if (tmem)
     {
         const struct gDPTile *tile = &gDP.tiles[tinfo->tileNo];
         at = ((tile->tmem + y * tile->line) * 8 + ((x << tinfo->Size) >> 1)) ^ ((y & 1) << 2);
@@ -108,6 +123,20 @@ uint32_t ReadTexel(const TxtrInfo *tinfo, uint32_t x, uint32_t y)
         else
             entry = ((const uint16_t*)tinfo->PalAddress)[first ^ 1];
         return tinfo->TLutFmt == TLUT_FMT_IA16 ? ConvertIA16ToRGBA(entry) : Convert555ToRGBA(entry);
+    }
+    /* those that have conversions of their own where they do not go round */
+    if (round && tinfo->Format == G_IM_FMT_RGBA && tinfo->Size == G_IM_SIZ_16b)
+        return Convert555ToRGBA((uint16_t)(first << 8 | second));
+    if (round && tinfo->Format == G_IM_FMT_IA)
+    {
+        if (tinfo->Size == G_IM_SIZ_4b)
+            return ConvertIA4ToRGBA((uint8_t)first);
+        if (tinfo->Size == G_IM_SIZ_8b)
+        {
+            second = FourToEight[first & 0xF];
+            first  = FourToEight[first >> 4];
+        }
+        return COLOR_RGBA(first, first, first, second);
     }
     if (tinfo->Size == G_IM_SIZ_16b)
         return COLOR_RGBA(first, second, first, second);

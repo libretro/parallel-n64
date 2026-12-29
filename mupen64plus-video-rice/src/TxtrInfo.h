@@ -67,17 +67,20 @@ typedef struct TxtrInfo
     bool  mirrorT;
 
     int   tileNo;
+    /* the bytes of TMEM it goes round, past their end; 0 if it does not */
+    uint32_t Round;
 } TxtrInfo;
 
 /* the tile's format, palette and how it wraps */
 static INLINE void TxtrInfo_SetTile(TxtrInfo *ti, const struct gDPTile *tile)
 {
-    ti->Format  = tile->format;
+    /* (5 to 7 are intensity too) */
+    ti->Format  = tile->format > G_IM_FMT_I ? G_IM_FMT_I : tile->format;
     ti->Size    = tile->size;
     ti->Palette = tile->palette;
 
-    ti->maskS   = tile->masks;
-    ti->maskT   = tile->maskt;
+    ti->maskS   = tile->masks > 10 ? 10 : tile->masks; /* as the RDP */
+    ti->maskT   = tile->maskt > 10 ? 10 : tile->maskt;
     ti->mirrorS = tile->mirrors;
     ti->mirrorT = tile->mirrort;
     ti->clampS  = tile->clamps;
@@ -103,6 +106,7 @@ static INLINE bool TxtrInfo_Equal(const TxtrInfo *a, const TxtrInfo *b)
         a->Format == b->Format &&
         a->Size == b->Size &&
         a->Pitch == b->Pitch &&
+        a->Round == b->Round &&
         a->bSwapped == b->bSwapped &&
         a->mirrorS == b->mirrorS &&
         a->mirrorT == b->mirrorT &&

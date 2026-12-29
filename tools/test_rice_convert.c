@@ -40,6 +40,8 @@ bool conkerSwapHack;
 static bool full_tmem;
 static uint32_t text_tlut;
 bool RiceConfig_UseFullTMEM(void) { return full_tmem; }
+/* (textures that go round TMEM: tools/ci/rdp_wraps.py) */
+uint8_t RiceTMEM_Byte(const TxtrInfo *tinfo, uint32_t at) { (void)tinfo; (void)at; return 0; }
 uint32_t RiceRDP_TextTlut(void) { return text_tlut; }
 static void set_full_tmem(bool on) { full_tmem = on; }
 static void set_text_tlut(uint32_t t) { text_tlut = t; }

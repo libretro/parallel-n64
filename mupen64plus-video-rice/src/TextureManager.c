@@ -669,7 +669,9 @@ static void ConvertTexture(TxtrCacheEntry *pEntry, bool fromTMEM)
 {
    ConvertFunction pF;
 
-   if (options.bUseFullTMEM && fromTMEM && status.bAllowLoadFromTMEM)
+   if (pEntry->ti.tileNo >= 0 && pEntry->ti.Round)
+      pF = ConvertTexels;
+   else if (options.bUseFullTMEM && fromTMEM && status.bAllowLoadFromTMEM)
       pF = gConvertFunctions_FullTMEM[pEntry->ti.Format][pEntry->ti.Size];
    else if (gRDP.otherMode.text_tlut >= 2)
       pF = gConvertTlutFunctions[pEntry->ti.Format][pEntry->ti.Size];
@@ -684,7 +686,9 @@ static void ConvertTexture_16(TxtrCacheEntry *pEntry, bool fromTMEM)
 {
    ConvertFunction pF;
 
-   if (options.bUseFullTMEM && fromTMEM && status.bAllowLoadFromTMEM)
+   if (pEntry->ti.tileNo >= 0 && pEntry->ti.Round)
+      pF = ConvertTexels_16;
+   else if (options.bUseFullTMEM && fromTMEM && status.bAllowLoadFromTMEM)
       pF = gConvertFunctions_16_FullTMEM[pEntry->ti.Format][pEntry->ti.Size];
    else if (gRDP.otherMode.text_tlut >= 2)
       pF = gConvertTlutFunctions_16[pEntry->ti.Format][pEntry->ti.Size];
@@ -772,6 +776,20 @@ static uint32_t PaletteCRC(const TxtrInfo *ti, uint32_t maxCI, bool fromTMEM)
    return crc;
 }
 
+/* of all the texels can be read from, and where in it they are */
+static uint32_t RoundCRC(const TxtrInfo *ti)
+{
+   uint32_t crc = gDP.tiles[ti->tileNo].tmem | (uint32_t)gDP.tiles[ti->tileNo].line << 9, i;
+
+   for (i = 0; i < ti->Round; i += 4)
+   {
+      crc  = (crc << 4) + ((crc >> 28) & 15);
+      crc += ((uint32_t)RiceTMEM_Byte(ti, i) << 24 | (uint32_t)RiceTMEM_Byte(ti, i + 1) << 16 |
+            (uint32_t)RiceTMEM_Byte(ti, i + 2) << 8 | RiceTMEM_Byte(ti, i + 3)) ^ i;
+   }
+   return crc;
+}
+
 /* ---- the cache ---- */
 
 TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool doCRCCheck, bool AutoExtendTexture)
@@ -828,6 +846,8 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
    {
       if (loadFromTextureBuffer)
          dwAsmCRC = RiceFB_RenderTextureCRC(txtBufIdxToLoadFrom);
+      else if (pgti->tileNo >= 0 && pgti->Round)
+         dwAsmCRC = RoundCRC(pgti);
       else
          CalculateRDRAMCRC(pgti->pPhysicalAddress, pgti->LeftToLoad, pgti->TopToLoad, pgti->WidthToLoad,
                pgti->HeightToLoad, pgti->Size, pgti->Pitch);
@@ -839,6 +859,8 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
 
       if (pgti->Size == G_IM_SIZ_16b)
          maxCI = 0xFF;
+      else if (pgti->tileNo >= 0 && pgti->Round)
+         maxCI = pgti->Size == G_IM_SIZ_4b ? 0xF : 0xFF;
       else if (!pEntry || pEntry->dwCRC != dwAsmCRC || pEntry->maxCI < 0)
          maxCI = CalculateMaxCI(pgti->pPhysicalAddress, pgti->LeftToLoad, pgti->TopToLoad, pgti->WidthToLoad,
                pgti->HeightToLoad, pgti->Size, pgti->Pitch);

@@ -158,6 +158,31 @@ void ComputeTileDimension(int mask, int clamp, int mirror, int width, uint32_t *
 
 bool conkerSwapHack=false;
 
+/* Whether a texture's lines go on past TMEM's end, from its start: past that of
+ * half of it for 32 bits, which are in both, and for texels of the palette, which
+ * is in the other. Then it is read as TMEM has it, by what was loaded where.
+ * (From TMEM's start it is as good loaded no higher and repeated.) */
+static bool GoesRoundTMEM(const struct gDPTile *tile, const TMEMLoadMapInfo *info, TxtrInfo *gti)
+{
+    const bool wide      = gti->Size == G_IM_SIZ_32b;
+    const bool paletted  = !wide && gti->TLutFmt >= TLUT_FMT_RGBA16;
+    const uint32_t words = wide || paletted ? 0x100 : 0x200;
+    /* all lines there are of it, and not only what one tile's load had */
+    const uint32_t lines = gti->maskT ? MIN(gti->HeightToCreate, 1u << gti->maskT) : gti->HeightToLoad;
+    const uint32_t width = wide ? (gti->WidthToLoad + 1) >> 1 : ((gti->WidthToLoad << gti->Size >> 1) + 7) >> 3;
+
+    if( gti->Format == G_IM_FMT_YUV || tile->tmem == 0 || tile->tmem >= words || tile->line == 0 ||
+        gti->WidthToLoad == 0 || lines == 0 || (wide && info->dwSize != G_IM_SIZ_32b) )
+        return false;
+    if( tile->tmem + (lines - 1) * tile->line + width <= words || !IsTmemFlagValid(0) )
+        return false;
+    gti->Round = wide ? 0x1000 : words << 3;
+    gti->Pitch = tile->line << 3;
+    gti->HeightToLoad = lines;
+    gti->LeftToLoad = gti->TopToLoad = 0;
+    return true;
+}
+
 bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gti)
 {
     uint32_t total64BitWordsToLoad;
@@ -231,8 +256,8 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
         }
     }
 
-    dwTileMaskWidth = tile->masks > 0 ? (1 << tile->masks ) : 0;
-    dwTileMaskHeight = tile->maskt > 0 ? (1 << tile->maskt ) : 0;
+    dwTileMaskWidth = gti->maskS > 0 ? (1 << gti->maskS) : 0;
+    dwTileMaskHeight = gti->maskT > 0 ? (1 << gti->maskT) : 0;
 
     if( dwTileWidth < 0 || dwTileHeight < 0)
     {
@@ -256,11 +281,11 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
         dwTileHeight--;
     }
 
-    ComputeTileDimension(tile->masks, tile->clamps,
+    ComputeTileDimension(gti->maskS, tile->clamps,
         tile->mirrors, dwTileWidth, &gti->WidthToCreate, &gti->WidthToLoad);
     tile->width = gti->WidthToCreate;
 
-    ComputeTileDimension(tile->maskt, tile->clampt,
+    ComputeTileDimension(gti->maskT, tile->clampt,
         tile->mirrort, dwTileHeight, &gti->HeightToCreate, &gti->HeightToLoad);
     tile->height = gti->HeightToCreate;
 
@@ -338,6 +363,8 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
         gti->TopToLoad = (info->tl<<info->dwSize)>> tile->size;
     }
 
+    if( GoesRoundTMEM(tile, info, gti) )
+        return true;
     total64BitWordsToLoad = (gti->HeightToLoad*gti->WidthToLoad)>>(4-tile->size);
     if( total64BitWordsToLoad + tile->tmem > 0x200 )
     {
@@ -376,8 +403,8 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
     /* Now Initialize the texture dimension */
     int loadwidth, loadheight;
 
-    int maskwidth = tile->masks ? (1 << tile->masks ) : 0;
-    int maskheight = tile->maskt ? (1 << tile->maskt ) : 0;
+    int maskwidth = gti->maskS ? (1 << gti->maskS) : 0;
+    int maskheight = gti->maskT ? (1 << gti->maskT) : 0;
     int clampwidth = abs(tileinfo->hilite_sh - tileinfo->hilite_sl) +1;
     int clampheight = abs(tileinfo->hilite_th - tileinfo->hilite_tl) +1;
     int linewidth = tile->line << (5 - tile->size);
@@ -583,6 +610,8 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
     }
 
     /* Double check */
+    if( GoesRoundTMEM(tile, info, gti) )
+        return true;
     total64BitWordsToLoad = (gti->HeightToLoad*gti->WidthToLoad)>>(4-tile->size);
     if( total64BitWordsToLoad + tile->tmem > 0x200 )
     {
@@ -664,9 +693,10 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
     if( !options.bUseFullTMEM && tile->size == G_IM_SIZ_4b )
         gti.PalAddress += 16  * 2 * tile->palette; 
 
-    gti.Address = (info->dwLoadAddress+(tile->tmem-infoTmemAddr)*8) & (g_dwRamSize-1) ;
+    gti.Address = (info->dwLoadAddress+(tile->tmem-infoTmemAddr)*(tile->size == G_IM_SIZ_32b ? 16 : 8)) & (g_dwRamSize-1) ;
     gti.pPhysicalAddress = ((uint8_t*)rdram_uint32_t) + gti.Address;
     gti.tileNo = tileno;
+    gti.Round  = 0;
 
     if( g_curRomInfo.bTxtSizeMethod2 )
     {
@@ -1257,7 +1287,8 @@ uint32_t GetValidTmemInfoIndex(uint32_t tmemAddr)
       if( g_TmemFlag[i] != 0 )
       {
          uint32_t y;
-         for( y=0x20; y != 0; y-- )
+         /* (none that starts after it) */
+         for( y = i == index ? bitIndex + 1 : 0x20; y != 0; y-- )
          {
             uint32_t j = y - 1;
             if( (g_TmemFlag[i] & (1u<<j)) != 0 )
@@ -1269,6 +1300,36 @@ uint32_t GetValidTmemInfoIndex(uint32_t tmemAddr)
    }
    TRACE0("Error, check me");
    return 0;
+}
+
+uint8_t RiceTMEM_Byte(const TxtrInfo *tinfo, uint32_t at)
+{
+   /* 32 bits have 64 of them in each half: @at is of the two together */
+   const uint32_t unit = tinfo->Size == G_IM_SIZ_32b ? 16 : 8;
+   const TMEMLoadMapInfo *info;
+   uint32_t first, rel, row, bpl;
+
+   at   &= tinfo->Round - 1;
+   first = GetValidTmemInfoIndex(at / unit);
+   if( !IsTmemFlagValid(first) )
+      return 0;
+   info  = &g_tmemLoadAddrMap[first];
+   rel   = at - first * unit;
+   bpl   = info->dwWidth << info->dwSize >> 1;
+
+   /* every other line of a load has its halves the other way round */
+   if( info->bSetBy == CMD_LOADTILE )
+   {
+      const uint32_t line = info->dwLine * unit;
+      if( line == 0 )
+         return 0;
+      row = rel / line;
+      rel = (rel % line ^ (row & 1 ? unit >> 1 : 0)) + row * bpl;
+   }
+   else if( (rel >> 3) * info->dxt >> 11 & 1 )
+      rel ^= unit >> 1;
+   rel += info->dwLoadAddress + (uint32_t)info->tl * bpl + ((uint32_t)info->sl << info->dwSize >> 1);
+   return rel < g_dwRamSize ? ((const uint8_t*)gfx_info.RDRAM)[rel ^ 3] : 0;
 }
 
 #endif
