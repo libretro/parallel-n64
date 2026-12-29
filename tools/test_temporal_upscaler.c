@@ -2959,6 +2959,59 @@ static void test_seams(void)
    rdp_upscaler_free(u);
 }
 
+/* Scenery cut at the edge of the scissor stays there: jittered further in, a
+ * line of what is behind it would be seen beside it. What is on it goes with
+ * the rest. */
+static void test_border(void)
+{
+   static const double of[2][6] = {
+      { 8, 12, 312, 12, 8, 228 }, { 312, 12, 8, 228, 312, 228 } };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned frame, i, open = 0, astray = 0;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 8; frame++)
+   {
+      rdp_upscaler_triangle_t t[2];
+      double y;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      rdp_upscaler_set_scissor(u, 8.0f, 12.0f, 312.0f, 228.0f);
+      for (i = 0; i < 2; i++)
+      {
+         make_triangle(&t[i], of[i][0], of[i][1], of[i][2], of[i][3], of[i][4], of[i][5]);
+         /* (as it is across the screen, and down it) */
+         t[i].attr[4]    = (int32_t)(of[i][0] * 65536.0);
+         t[i].attr_dx[4] = 65536;
+         t[i].attr_de[4] = (int32_t)((double)t[i].dxhdy * 8.0);
+         t[i].attr[5]    = (int32_t)(of[i][1] * 65536.0);
+         t[i].attr_dx[5] = 0;
+         t[i].attr_de[5] = 65536;
+         rdp_upscaler_triangle(u, &t[i], sig(1), 0, 0, 2);
+      }
+      scanout(u, FB, &g);
+      open += t[0].yh > 12 * 4 || t[1].yl < 228 * 4;
+      for (y = 13 * 4; y < 227 * 4; y++)
+      {
+         const double at = y - (double)(t[0].yh & ~3), after = y - (double)(t[1].yh & ~3);
+         open += ((double)t[0].xh + at * (double)t[0].dxhdy) / 32768.0 > 8.0
+            && ((double)t[0].xm + at * (double)t[0].dxmdy) / 32768.0 > 8.0;
+         open += ((double)t[1].xh + after * (double)t[1].dxhdy) / 32768.0 < 312.0
+            && ((double)t[1].xm + after * (double)t[1].dxmdy) / 32768.0 < 312.0;
+      }
+      for (i = 0; i < 2; i++)
+      {
+         /* where the major edge is, in the first line */
+         const double x = (double)t[i].xh / 32768.0, line = (double)(t[i].yh >> 2);
+         astray += !near((double)t[i].attr[4] / 65536.0, x - g.jitter_x / 2.0, 0.01)
+            || !near((double)t[i].attr[5] / 65536.0, line - g.jitter_y / 2.0, 0.01);
+      }
+   }
+   CHECK(!open, "nothing is seen between the scenery and the edge it was cut at");
+   CHECK(!astray, "and what is on it goes with the jitter");
+   rdp_upscaler_free(u);
+}
+
 /* One of a mesh that faced away and turns to face was where its own corners
  * were, not where the nearest that was drawn is; and the ones after it go by
  * the mesh's move, not by that */
@@ -3041,6 +3094,7 @@ static void test_all(void)
    test_turn();
    test_tip();
    test_seams();
+   test_border();
    test_view();
    unsigned i;
    for (i = 0; i < 16; i++)

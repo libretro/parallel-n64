@@ -1071,6 +1071,22 @@ static bool upscaler_pointed(double apart, double closes)
    return fabs(apart) < 1.0 || (apart * closes > 0.0 && fabs(apart) <= fabs(closes));
 }
 
+/* Where a side of a triangle that was at @from goes, moved @by: no further in
+ * than the scissor's, at @low and @high, when it was there or past it. The
+ * scenery was cut there, and what is behind it would be seen beside it. */
+static double upscaler_side(double from, double by, double low, double high)
+{
+   const double to = from + by;
+   if (high > low)
+   {
+      if (from <= low && to > low)
+         return low;
+      if (from >= high && to < high)
+         return high;
+   }
+   return to;
+}
+
 /* Moves @tri by the jitter, in render pixels: moving it down by dy
  * moves each edge along its slope; the attributes, anchored at the
  * major edge, follow it. The line it bends at goes with them, by the
@@ -1080,9 +1096,10 @@ static bool upscaler_pointed(double apart, double closes)
  * so that a line of what is behind was between the two. At a point its edges
  * end it where they meet, and it may go on as far as they do; a flat end is
  * where the raster can have it, which is one place for what is on either
- * side of it. */
+ * side of it. One at the edge of @scissor stays there, and so does an upright
+ * side. */
 static void upscaler_jitter_triangle(rdp_upscaler_triangle_t *tri,
-      float jitter_x, float jitter_y, unsigned scale)
+      float jitter_x, float jitter_y, unsigned scale, const float scissor[4])
 {
    /* (xh and xm are those of the line it starts in, which the raster has in
     * 28 bits) */
@@ -1090,7 +1107,9 @@ static void upscaler_jitter_triangle(rdp_upscaler_triangle_t *tri,
    const int32_t base = tri->yh & ~3;
    const double dxh = (double)tri->dxhdy, dxm = (double)tri->dxmdy, dxl = (double)tri->dxldy;
    const bool bends = tri->ym > tri->yh && tri->ym < tri->yl;
-   double dx, dy, top, bottom, first;
+   const double left = (double)scissor[0] * 32768.0, right = (double)scissor[2] * 32768.0;
+   const double above = (double)scissor[1] * 4.0, below = (double)scissor[3] * 4.0;
+   double dx, dy, top, bottom, first, major;
    int32_t down, yh, ym, yl, lines;
    unsigned i;
    if (jitter_x == 0.0f && jitter_y == 0.0f)
@@ -1116,11 +1135,11 @@ static void upscaler_jitter_triangle(rdp_upscaler_triangle_t *tri,
          ? (double)tri->xl + (double)(tri->yl - tri->ym) * dxl - (double)tri->xh - (double)(tri->yl - base) * dxh
          : (double)tri->xm - (double)tri->xh + (double)(tri->yl - base) * (dxm - dxh);
       if (!upscaler_pointed(top, (tri->ym > tri->yh ? dxm : dxl) - dxh))
-         yh += down;
+         yh = (int32_t)upscaler_side((double)yh, (double)down, above, below);
       else if (dy < 0.0)
          yh += (int32_t)floor(dy * 4.0);
       if (!upscaler_pointed(bottom, dxh - (tri->ym < tri->yl ? dxl : dxm)))
-         yl += down;
+         yl = (int32_t)upscaler_side((double)yl, (double)down, above, below);
       else if (dy > 0.0)
          yl += (int32_t)ceil(dy * 4.0);
       /* the line it starts in, where the edges and the attributes are */
@@ -1147,14 +1166,30 @@ static void upscaler_jitter_triangle(rdp_upscaler_triangle_t *tri,
       else if (tri->ym >= tri->yl || ym > yl)
          ym = yl;
    }
-   tri->xh = upscaler_offset(tri->xh, dx * 32768.0 - 4.0 * dy * dxh);
-   tri->xm = upscaler_offset(tri->xm, dx * 32768.0 - 4.0 * dy * dxm);
-   tri->xl = upscaler_offset(tri->xl, dx * 32768.0 + ((double)(ym - tri->ym) - 4.0 * dy) * dxl);
+   major = dx * 32768.0;
+   if (tri->dxhdy)
+      tri->xh = upscaler_offset(tri->xh, major - 4.0 * dy * dxh);
+   else
+   {
+      const double from = (double)tri->xh;
+      major   = upscaler_side(from, major, left, right) - from;
+      tri->xh = upscaler_offset(tri->xh, major);
+   }
+   if (tri->dxmdy)
+      tri->xm = upscaler_offset(tri->xm, dx * 32768.0 - 4.0 * dy * dxm);
+   else
+      tri->xm = upscaler_offset(0, upscaler_side((double)tri->xm, dx * 32768.0, left, right));
+   if (tri->dxldy)
+      tri->xl = upscaler_offset(tri->xl, dx * 32768.0 + ((double)(ym - tri->ym) - 4.0 * dy) * dxl);
+   else
+      tri->xl = upscaler_offset(0, upscaler_side((double)tri->xl, dx * 32768.0, left, right));
    tri->yh = yh;
    tri->ym = ym;
    tri->yl = yl;
    for (i = 0; i < 8; i++)
-      tri->attr[i] = upscaler_offset(tri->attr[i], -dy * (double)tri->attr_de[i]);
+      /* (they are those at the major edge, which may have stayed) */
+      tri->attr[i] = upscaler_offset(tri->attr[i],
+            (major / 32768.0 - dx) * (double)tri->attr_dx[i] - dy * (double)tri->attr_de[i]);
 }
 
 /* The jitter of the frame being drawn: of the record in progress, else
@@ -1206,7 +1241,7 @@ void rdp_upscaler_triangle(rdp_upscaler_t *u, rdp_upscaler_triangle_t *tri,
       {
          float jitter_x, jitter_y;
          upscaler_frame_jitter(u, &jitter_x, &jitter_y);
-         upscaler_jitter_triangle(tri, jitter_x, jitter_y, scale);
+         upscaler_jitter_triangle(tri, jitter_x, jitter_y, scale, u->scissor);
       }
       return;
    }
@@ -1311,7 +1346,7 @@ void rdp_upscaler_triangle(rdp_upscaler_t *u, rdp_upscaler_triangle_t *tri,
 #undef UPSCALER_L
    }
 
-   upscaler_jitter_triangle(tri, rec->jitter_x, rec->jitter_y, scale);
+   upscaler_jitter_triangle(tri, rec->jitter_x, rec->jitter_y, scale, u->scissor);
 }
 
 void rdp_upscaler_set_writer(rdp_upscaler_t *u, uint32_t writer)
