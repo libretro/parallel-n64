@@ -490,7 +490,7 @@ static bool env_cb(unsigned cmd, void *data)
     case RETRO_ENVIRONMENT_SET_HW_RENDER:
     {
         struct retro_hw_render_callback *cb = (struct retro_hw_render_callback*)data;
-        if (cb->context_type != RETRO_HW_CONTEXT_OPENGL && cb->context_type != RETRO_HW_CONTEXT_OPENGL_CORE) return false;
+        if (!gl_is_context(cb->context_type)) return false;
         cb->get_current_framebuffer = gl_get_current_framebuffer;
         cb->get_proc_address = gl_get_proc_address;
         gl_hw = *cb;
@@ -687,7 +687,7 @@ int main(int argc, char **argv)
     load_ms = now_ms();
     if (!r_load(&game)) { fprintf(stderr, "retro_load_game failed\n"); return 1; }
 #ifdef LRHOST_GL
-    if (gl_hw.context_type == RETRO_HW_CONTEXT_OPENGL || gl_hw.context_type == RETRO_HW_CONTEXT_OPENGL_CORE)
+    if (gl_is_context(gl_hw.context_type))
     {
         struct retro_system_av_info gav;
         r_get_av(&gav);

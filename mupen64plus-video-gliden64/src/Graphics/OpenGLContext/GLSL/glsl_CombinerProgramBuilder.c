@@ -64,7 +64,8 @@ static const char *const vs_textured_triangle[] = {
 	"uniform mediump vec2 uCacheOffset[2];				\n",
 	"uniform mediump vec2 uCacheShiftScale[2];			\n"
 	"uniform lowp ivec2 uCacheFrameBuffer;				\n"
-	"SHADE OUT lowp vec4 vShadeColor;							\n"
+	"OUT highp vec4 vShadeColor;							\n"
+	"OUT highp float vShadeW;							\n"
 	"OUT highp vec2 vTexCoord0;						\n"
 	"OUT highp vec2 vTexCoord1;						\n"
 	"OUT mediump vec2 vLodTexCoord;						\n"
@@ -109,7 +110,9 @@ static const char *const vs_textured_triangle[] = {
 	"      vShadeColor.a = fp;										\n"
 	"    else														\n"
 	"      vShadeColor.rgb = vec3(fp);								\n"
-	"  }															\n",
+	"  }															\n"
+	"  vShadeW = max(gl_Position.w, 1.0/65536.0);					\n"
+	"  vShadeColor *= vShadeW;										\n",
 	NULL
 };
 
@@ -123,7 +126,8 @@ static const char *const vs_triangle[] = {
 	"uniform mediump vec2 uFogScale;	\n"
 	"uniform mediump vec2 uScreenCoordsScale;\n"
 	"									\n"
-	"SHADE OUT lowp vec4 vShadeColor;			\n"
+	"OUT highp vec4 vShadeColor;			\n"
+	"OUT highp float vShadeW;			\n"
 	"OUT lowp float vNumLights;			\n"
 	"																\n"
 	"void main()													\n"
@@ -153,7 +157,9 @@ static const char *const vs_triangle[] = {
 	"      vShadeColor.a = fp;										\n"
 	"    else														\n"
 	"      vShadeColor.rgb = vec3(fp);								\n"
-	"  }															\n",
+	"  }															\n"
+	"  vShadeW = max(gl_Position.w, 1.0/65536.0);					\n"
+	"  vShadeColor *= vShadeW;										\n",
 	NULL
 };
 
@@ -162,7 +168,8 @@ static const char *const vs_textured_rect[] = {
 	"IN highp vec2 aTexCoord0;							\n"
 	"IN highp vec2 aTexCoord1;							\n"
 	"													\n"
-	"SHADE OUT lowp vec4 vShadeColor;							\n"
+	"OUT highp vec4 vShadeColor;							\n"
+	"OUT highp float vShadeW;							\n"
 	"OUT highp vec2 vTexCoord0;						\n"
 	"OUT highp vec2 vTexCoord1;						\n"
 	"uniform lowp vec4 uRectColor;						\n"
@@ -170,6 +177,7 @@ static const char *const vs_textured_rect[] = {
 	"{													\n"
 	"  gl_Position = aRectPosition;						\n"
 	"  vShadeColor = uRectColor;						\n"
+	"  vShadeW = 1.0;						\n"
 	"  vTexCoord0 = aTexCoord0;							\n"
 	"  vTexCoord1 = aTexCoord1;							\n",
 	NULL
@@ -178,12 +186,14 @@ static const char *const vs_textured_rect[] = {
 static const char *const vs_rect[] = {
 	"IN highp vec4 aRectPosition;						\n"
 	"													\n"
-	"SHADE OUT lowp vec4 vShadeColor;							\n"
+	"OUT highp vec4 vShadeColor;							\n"
+	"OUT highp float vShadeW;							\n"
 	"uniform lowp vec4 uRectColor;						\n"
 	"void main()										\n"
 	"{													\n"
 	"  gl_Position = aRectPosition;						\n"
-	"  vShadeColor = uRectColor;						\n",
+	"  vShadeColor = uRectColor;						\n"
+	"  vShadeW = 1.0;						\n",
 	NULL
 };
 
@@ -295,7 +305,7 @@ static const char *const blender2_pc[] = {
 
 static const char *const legacy_blender[] = {
 	"  if (uFogUsage == 1) \n"
-	"    fragColor.rgb = mix(fragColor.rgb, uFogColor.rgb, vShadeColor.a); \n",
+	"    fragColor.rgb = mix(fragColor.rgb, uFogColor.rgb, shadeColor.a); \n",
 	NULL
 };
 
@@ -404,7 +414,8 @@ static const char *const tex_vars_ms[] = {
 };
 
 static const char *const tex_vars_in[] = {
-	"SHADE IN lowp vec4 vShadeColor;	\n"
+	"IN highp vec4 vShadeColor;	\n"
+	"IN highp float vShadeW;	\n"
 	"IN highp vec2 vTexCoord0;\n"
 	"IN highp vec2 vTexCoord1;\n"
 	"IN mediump vec2 vLodTexCoord;\n"
@@ -453,7 +464,8 @@ static const char *const notex_vars_fog_usage[] = {
 };
 
 static const char *const notex_vars_in[] = {
-	"SHADE IN lowp vec4 vShadeColor;	\n"
+	"IN highp vec4 vShadeColor;	\n"
+	"IN highp float vShadeW;	\n"
 	"IN lowp float vNumLights;	\n",
 	NULL
 };
@@ -748,7 +760,7 @@ static const char *const main2_vars[] = {
 
 static const char *const blend_mux[] = {
 	"  lowp mat4 muxPM = mat4(vec4(0.0), vec4(0.0), uBlendColor, uFogColor);	\n"
-	"  lowp vec4 muxA = vec4(0.0, uFogColor.a, vShadeColor.a, 0.0);				\n"
+	"  lowp vec4 muxA = vec4(0.0, uFogColor.a, shadeColor.a, 0.0);				\n"
 	"  lowp vec4 muxB = vec4(0.0, 1.0, 1.0, 0.0);								\n",
 	NULL
 };
@@ -1539,16 +1551,6 @@ struct gli_glsl_builder
 
 /*---------------The parts-------------*/
 
-/* The RDP interpolates shade, fog included, in screen space, not with
- * perspective like the texture coordinates: where the language has no
- * noperspective it stays with perspective */
-static const char *shade_interpolation(const gli_gl_info *_info)
-{
-	if (_info->isGLES2 || (_info->isGLESX && !_info->noPerspective))
-		return "# define SHADE\n";
-	return "# define SHADE noperspective\n";
-}
-
 static void make_vertex_header(gli_glsl_header *_h, const gli_gl_info *_info)
 {
 	if (_info->isGLES2) {
@@ -1563,7 +1565,6 @@ static void make_vertex_header(gli_glsl_header *_h, const gli_gl_info *_info)
 		header_version(_h, _info, "core");
 		header_put(_h, "# define IN in\n# define OUT out\n");
 	}
-	header_put(_h, shade_interpolation(_info));
 }
 
 static void put_vertex_end(gli_glsl_text *_t, const gli_gl_info *_info)
@@ -1616,7 +1617,6 @@ static void make_fragment_header(gli_glsl_header *_h, const gli_gl_info *_info)
 		}
 		header_put(_h, defines);
 	}
-	header_put(_h, shade_interpolation(_info));
 }
 
 static void put_blender1(gli_glsl_text *_t)
@@ -2146,6 +2146,10 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 
 	/* Write body */
 	put_main(t, info, cycleType == G_CYC_2CYCLE);
+	/* the RDP steps the shade, fog included, evenly along the screen, not in
+	 * perspective like the texture coordinates: the vertex has it times w.
+	 * Not every GL ES has noperspective, nor every driver where it clips */
+	put(t, "  lowp vec4 shadeColor = vShadeColor / vShadeW;\n");
 
 	if (cycleType <= G_CYC_2CYCLE && config.generalEmulation.enableLegacyBlending == 0)
 		put_lines(t, blend_mux);
@@ -2165,11 +2169,11 @@ static void fragment_source(gli_glsl_builder *_b, u32 _inputs, bool _lod, bool _
 	}
 
 	if (_hwl)
-		put(t, "  calc_light(vNumLights, vShadeColor.rgb, input_color);\n");
+		put(t, "  calc_light(vNumLights, shadeColor.rgb, input_color);\n");
 	else
-		put(t, "  input_color = vShadeColor.rgb;\n");
+		put(t, "  input_color = shadeColor.rgb;\n");
 
-	put(t, "  vec_color = vec4(input_color, vShadeColor.a);\n");
+	put(t, "  vec_color = vec4(input_color, shadeColor.a);\n");
 	put_text(t, &_b->combiner);
 	put(t, "\n");
 

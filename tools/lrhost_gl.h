@@ -1,7 +1,7 @@
 /* OpenGL HW render support for lrhost, built when LRHOST_GL is defined
  * (lrhost_gl). Headless: an EGL context with no surface (Mesa's
  * EGL_PLATFORM=surfaceless and llvmpipe need no GPU), of the profile and
- * version the core asks for, and a framebuffer object the core draws into.
+ * version the core asks for, GL or GL ES (a core built with FORCE_GLES=1), and a framebuffer object the core draws into.
  * Every presented frame is read back, flipped to top-down rows, so a frame
  * can be signed and dumped exactly as for a software core. */
 #include <EGL/egl.h>
@@ -46,6 +46,16 @@ static void (*p_glPixelStorei)(GLHenum, GLHint);
 static void (*p_glBindBuffer)(GLHenum, GLHuint);
 static void (*p_glFinish)(void);
 
+static int gl_is_es(enum retro_hw_context_type t)
+{
+    return t == RETRO_HW_CONTEXT_OPENGLES2 || t == RETRO_HW_CONTEXT_OPENGLES3 || t == RETRO_HW_CONTEXT_OPENGLES_VERSION;
+}
+
+static int gl_is_context(enum retro_hw_context_type t)
+{
+    return t == RETRO_HW_CONTEXT_OPENGL || t == RETRO_HW_CONTEXT_OPENGL_CORE || gl_is_es(t);
+}
+
 static uintptr_t gl_get_current_framebuffer(void) { return gl_fbo; }
 
 static retro_proc_address_t gl_get_proc_address(const char *sym)
@@ -60,7 +70,8 @@ static int gl_init(unsigned max_w, unsigned max_h)
     EGLint major, minor, n;
     EGLConfig cfg;
     EGLint *ctx_attr = gl_ctx_attr;
-    const EGLint cfg_attr[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE };
+    const int es = gl_is_es(gl_hw.context_type);
+    const EGLint cfg_attr[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, es ? EGL_OPENGL_ES2_BIT : EGL_OPENGL_BIT, EGL_NONE };
     int i = 0;
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
@@ -73,10 +84,17 @@ static int gl_init(unsigned max_w, unsigned max_h)
         gl_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (gl_dpy == EGL_NO_DISPLAY || !eglInitialize(gl_dpy, &major, &minor))
     { fprintf(stderr, "lrhost_gl: no EGL display\n"); return 0; }
-    if (!eglBindAPI(EGL_OPENGL_API) || !eglChooseConfig(gl_dpy, cfg_attr, &cfg, 1, &n) || n < 1)
+    if (!eglBindAPI(es ? EGL_OPENGL_ES_API : EGL_OPENGL_API) || !eglChooseConfig(gl_dpy, cfg_attr, &cfg, 1, &n) || n < 1)
     { fprintf(stderr, "lrhost_gl: no OpenGL config\n"); return 0; }
 
-    if (gl_hw.context_type == RETRO_HW_CONTEXT_OPENGL_CORE)
+    if (es)
+    {
+        const int asked = gl_hw.context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION;
+        ctx_attr[i++] = EGL_CONTEXT_MAJOR_VERSION;
+        ctx_attr[i++] = asked ? (EGLint)gl_hw.version_major : gl_hw.context_type == RETRO_HW_CONTEXT_OPENGLES3 ? 3 : 2;
+        ctx_attr[i++] = EGL_CONTEXT_MINOR_VERSION; ctx_attr[i++] = asked ? (EGLint)gl_hw.version_minor : 0;
+    }
+    else if (gl_hw.context_type == RETRO_HW_CONTEXT_OPENGL_CORE)
     {
         ctx_attr[i++] = EGL_CONTEXT_MAJOR_VERSION; ctx_attr[i++] = (EGLint)gl_hw.version_major;
         ctx_attr[i++] = EGL_CONTEXT_MINOR_VERSION; ctx_attr[i++] = (EGLint)gl_hw.version_minor;
@@ -91,7 +109,7 @@ static int gl_init(unsigned max_w, unsigned max_h)
     gl_egl_ctx = eglCreateContext(gl_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
     if (gl_egl_ctx == EGL_NO_CONTEXT || !eglMakeCurrent(gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, gl_egl_ctx))
     { fprintf(stderr, "lrhost_gl: cannot make a %s %u.%u context current\n",
-              gl_hw.context_type == RETRO_HW_CONTEXT_OPENGL_CORE ? "core" : "compatibility",
+              es ? "GL ES" : gl_hw.context_type == RETRO_HW_CONTEXT_OPENGL_CORE ? "core" : "compatibility",
               gl_hw.version_major, gl_hw.version_minor); return 0; }
 
 #define GLP(n) *(void **)&p_##n = (void *)eglGetProcAddress(#n); if (!p_##n) { fprintf(stderr, "lrhost_gl: no %s\n", #n); return 0; }
