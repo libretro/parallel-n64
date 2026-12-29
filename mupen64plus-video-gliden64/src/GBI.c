@@ -7,6 +7,7 @@
 #include "N64.h"
 #include "GLideN64.h"
 #include "GBI.h"
+#include "../../Graphics/RSP/rsp_clip.h"
 #include "RDP.h"
 #include "RSP.h"
 #include "uCodes/F3D.h"
@@ -444,6 +445,13 @@ void gli_GBI_loadMicrocode(u32 uc_start, u32 uc_dstart, u16 uc_dsize)
 		current->NoN = it->NoN;
 		current->negativeY = it->negativeY;
 		current->fast3DPersp = it->fast3DPerspNorm;
+		_makeCurrent(current);
+		return;
+	}
+
+	if (rsp_ucode_is_t3dux(RDRAM, RDRAMSize + 1, uc_dstart)) {
+		current->type = T3DUX;
+		current->NoN = false;
 		_makeCurrent(current);
 		return;
 	}

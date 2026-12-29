@@ -394,9 +394,21 @@ static bool drawing_what_is_shown(void)
 }
 
 
+/* The table a microcode's lists are looked through by for the images they draw
+ * to (ucodeFB.h): another's where its commands for that are the same, or -1 */
+static int fb_table_of(int ucode)
+{
+   switch (ucode)
+   {
+      case ucode_F3DTEXA:       return ucode_Fast3D;
+      case ucode_F3DEX2ACCLAIM: return ucode_F3DEX2;
+      default:                  return ucode >= 0 && ucode <= ucode_CBFD ? ucode : -1;
+   }
+}
+
 void glide64ProcessDList(void)
 {
-  uint32_t dlist_start, dlist_length, a;
+  uint32_t dlist_start, dlist_length, a, without = 0;
 
   glide64_drawing_rdp_lists   = false;
   no_dlist            = false;
@@ -467,7 +479,7 @@ void glide64ProcessDList(void)
   depth_buffer_fog                    = true;
 
   //analyze possible frame buffer usage
-  if (fb_emulation_enabled)
+  if (fb_emulation_enabled && fb_table_of(settings.ucode) >= 0)
     DetectFrameBufferUsage();
   if (!(settings.hacks&hack_Lego) || rdp.num_of_ci > 1)
     rdp.last_bg = 0;
@@ -490,6 +502,13 @@ void glide64ProcessDList(void)
     return;
   }
 
+  /* a list that is not looked through for its images is drawn without them */
+  if (fb_table_of(settings.ucode) < 0)
+  {
+    without = settings.frame_buffer & fb_emulation;
+    settings.frame_buffer &= ~fb_emulation;
+  }
+
   // Start executing at the start of the display list
   __RSP.PCi           = 0;
   __RSP.PC[__RSP.PCi] = dlist_start;
@@ -499,9 +518,9 @@ void glide64ProcessDList(void)
   uc2_named(*(uint32_t*)(gfx_info.DMEM+0xFD8));
   __RSP.halt          = 0;
 
-  if (settings.ucode == ucode_Turbo3d)
-     Turbo3D();
-  else
+  if (settings.ucode == ucode_Turbo3d || settings.ucode == ucode_T3DUX)
+     Turbo3D(settings.ucode == ucode_T3DUX);
+  else if (settings.ucode >= 0) /* (-1 is one there are no commands for) */
   {
      /* A display list that never ends (one read with the wrong
       * microcode's table, where its end is some other command, or one a
@@ -543,6 +562,7 @@ void glide64ProcessDList(void)
     rdp.scale_x = rdp.scale_x_bak;
     rdp.scale_y = rdp.scale_y_bak;
   }
+  settings.frame_buffer |= without;
   /* the subscreen-delay white copy was the frame-skipping path's; with a
    * frame presented every VI it never applies */
   if (settings.frame_buffer & fb_ref)
@@ -1859,8 +1879,8 @@ void DetectFrameBufferUsage(void)
       // Go to the next instruction
       __RSP.PC[__RSP.PCi] = (a+8) & BMASK;
 
-      if ((uintptr_t)((void*)(gfx_instruction_lite[settings.ucode][__RSP.w0 >> 24])))
-         gfx_instruction_lite[settings.ucode][__RSP.w0 >> 24](__RSP.w0, __RSP.w1);
+      if (fb_table_of(settings.ucode) >= 0 && gfx_instruction_lite[fb_table_of(settings.ucode)][__RSP.w0 >> 24])
+         gfx_instruction_lite[fb_table_of(settings.ucode)][__RSP.w0 >> 24](__RSP.w0, __RSP.w1);
 
       RSP_CheckDLCounter();
    }while (!__RSP.halt);

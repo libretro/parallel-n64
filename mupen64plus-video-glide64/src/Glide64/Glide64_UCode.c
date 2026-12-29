@@ -3,6 +3,7 @@
 
 #include "Glide64_UCode.h"
 #include "rdp.h"
+#include "../../../Graphics/RSP/rsp_clip.h"
 
 extern uint8_t microcode[4096];
 extern uint32_t uc_crc;
@@ -253,12 +254,11 @@ void microcheck(void)
    else if (
          uc_crc == 0x1f120bbb
          || uc_crc == 0xf9893f70
-         || uc_crc == UCODE_LAST_LEGION_UX
          )
    {
       settings.ucode = 21;
       if (log_cb)
-         log_cb(RETRO_LOG_INFO, "Microcode 21 - ???.\n");
+         log_cb(RETRO_LOG_INFO, "Microcode 21 - Turbo3D.\n");
    }
    else if (
          uc_crc == 0x0d7bbffb
@@ -300,6 +300,14 @@ void microcheck(void)
          log_cb(RETRO_LOG_INFO, "Microcode 2 - F3DEX 2.XX (The Legend of Zelda: Ocarina of Time)\n");
    }
 #endif
+
+   /* by its data: Last Legion UX and Toukon Road have more than one */
+   if (rsp_ucode_is_t3dux(gfx_info.RDRAM, BMASK + 1, *(uint32_t*)(gfx_info.DMEM+0xFD8)))
+   {
+      settings.ucode = 22;
+      if (log_cb)
+         log_cb(RETRO_LOG_INFO, "Microcode 22 - T3DUX.\n");
+   }
 
    if (log_cb)
       log_cb(RETRO_LOG_INFO, "microcheck: old ucode: %d,  new ucode: %d\n", old_ucode, settings.ucode);

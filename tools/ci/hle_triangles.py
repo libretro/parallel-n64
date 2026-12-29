@@ -219,6 +219,70 @@ def turbo_scene():
     return struct.pack(">%dI" % len(out), *out).ljust(0x800, b"\0") + bytes(things)
 
 
+# T3DUX's: a square of colors at the corners and one of a flat color, each
+# nearer than the other in half of the cells; and textures, of four bits by the
+# triangles' own palettes, by corners the triangles say the numbers of
+UX = 18
+UXS = [(w, flat) for w in (1.5, 2.0, 3.0) for flat in (0, 1)]
+
+
+def ux_scene():
+    """as turbo_scene's"""
+    things = bytearray()
+
+    def put(data):
+        at = LIST + 0x800 + len(things)
+        things.extend(data.ljust(len(data) + 7 & ~7, b"\0"))
+        return at
+
+    def commands(*words):
+        return put(struct.pack(">%dI" % len(words), *words) + bytes(8))
+    # one colour of each palette is in the texture
+    tlut = put(struct.pack(">64H", *([c for c in (0xF801, 0x07C1, 0x003F, 0xFFC1) for _ in range(16)])))
+    texels = put(struct.pack(">8I", *([0x11111111] * 8)))
+    halves = put(struct.pack(">8H", *([0xF801] * 4 + [0x003F] * 4)) * 8)
+    start = commands(0xED000000, 0x005003C0, 0xFF10013F, hle.FB, 0xEF300000, 0, 0xFE000000, DEPTH, 0xFF10013F, DEPTH,
+                     0xF7000000, 0xFFFCFFFC, 0xF64FC3BC, 0, 0xE7000000, 0, 0xFF10013F, hle.FB, 0xF7000000, 0x18C718C7, 0xF64FC3BC, 0, 0xE7000000, 0)
+    whole = put(struct.pack(">HHI2I16I8hI", 0xFFFF, 0, 0, 0x00300000, 0, *([0] * 16 + [640, 480, 0x1FF, 0, 640, 480, 0x1FF, 0, start])))
+
+    def state(flat, textured, vertices, triangles, what, mode=(0x00000CF0, 0x0F0A4230)):
+        return put(struct.pack(">I8B3I", 0, 0 if flat else 1, 0 if textured else 1, vertices, 0, triangles, 0, 0, 0, what, *mode) +
+                   hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, 2.5 / 256, 1 / 256.0], [0, 0, -2.4, 1]]))
+
+    def places(x, y, w):
+        return b"".join(struct.pack(">3hH", int((px - 160) * w), int((120 - py) * w), int((w - 1) * 256), 0)
+                        for px, py in ((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30)))
+    shade = commands(0xE7000000, 0, 0xFCFFFFFF, 0xFFFE793C)
+    out = []
+    for i, (w, flat) in enumerate(UXS):
+        x, y = branch_place(i)
+        # the flat colour is the fifth's, and none of the corners'
+        colours = put(struct.pack(">8B", 250, 0, 0, 255, 0, 250, 0, 255) + struct.pack(">8B", 0, 0, 250, 255, 250, 250, 0, 255) + struct.pack(">4B", 250, 0, 250, 255))
+        triangles = put(b"".join(bytes((a, b, c, 4, 0, 0, 0, 0)) for a, b, c in (FIRST[::-1], SECOND[::-1])))
+        for at in (w, w + 0.25):
+            f = flat ^ (at != w)
+            out += [0 if out else whole, state(f, 0, 4, 2, shade), put(places(x, y, at)), triangles, colours, 0]
+    decal = (0xE7000000, 0, 0xFCFFFFFF, 0xFFFCF279)
+    corners = struct.pack(">8h", 0, 0, 256, 0, 256, 256, 0, 256)
+    # (the corners are numbered from after the vertices' colours)
+    for i, persp in ((len(UXS), 1), (len(UXS) + 1, 0)):
+        load = commands(*decal + (0xFD100007, halves, 0xF5100400, 0x07000000, 0xE6000000, 0, 0xF4000000, 0x0701C01C, 0xE7000000, 0,
+                                  0xF5100400, 0x000C0030, 0xF2000000, 0x0001C01C))
+        triangles = put(b"".join(bytes((a, b, c, 0, a + 4, b + 4, c + 4, 0)) for a, b, c in (FIRST[::-1], SECOND[::-1])))
+        out += [0, state(0, 1, 4, 2, load, (0x00080CF0 if persp else 0x00000CF0, 0x0F0A4000)), put(places(*branch_place(i) + (2.0,))), triangles, put(b"\xFF" * 16 + corners), 0]
+    # (two palettes in one object, and the last stays for the next)
+    load = commands(*decal + (0xFD100000, tlut, 0xF5000100, 0x07000000, 0xE8000000, 0, 0xF0000000, 0x070FC000, 0xE7000000, 0,
+                              0xFD500000 | 1, texels, 0xF5500200, 0x07000000, 0xE6000000, 0, 0xF4000000, 0x0700E01C, 0xE7000000, 0,
+                              0xF5400200, 0x000C0030, 0xF2000000, 0x0001C01C))
+    mode = 0x00088CF0, 0x0F0A4000
+    triangles = put(b"".join(bytes((a, b, c, 0, a + 4, b + 4, c + 4, pal)) for (a, b, c), pal in ((FIRST[::-1], 1), (SECOND[::-1], 2))))
+    out += [0, state(0, 1, 4, 2, load, mode), put(places(*branch_place(len(UXS) + 2) + (2.0,))), triangles, put(b"\xFF" * 16 + corners), 0]
+    triangles = put(b"".join(bytes((a, b, c, 0, a + 4, b + 4, c + 4, pal)) for (a, b, c), pal in ((FIRST[::-1], 0), (SECOND[::-1], 3))))
+    out += [0, state(0, 1, 4, 2, 0, mode), put(places(*branch_place(len(UXS) + 3) + (2.0,))), triangles, put(b"\xFF" * 16 + corners), 0]
+    out += [0, state(0, 0, 0, 0, commands(0xE7000000, 0, 0xE9000000, 0)), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    return struct.pack(">%dI" % len(out), *out).ljust(0x800, b"\0") + bytes(things)
+
+
 def turbo_text():
     """what the renderers know Turbo3D's by: the sum of its first 3 KB, and the
     CRC of its 4 KB, as words the other way round"""
@@ -283,6 +347,8 @@ def scene(ex2, ground):
         return pairs_scene(ex2)
     if ground == TURBO:
         return turbo_scene(), b""
+    if ground == UX:
+        return ux_scene(), b""
     if ground in (BRANCH, BRANCH_W):
         return branch_scene(ex2, ground)
     out, vertices = [], []
@@ -432,7 +498,9 @@ def cartridge(path, ex2, ground):
     if ground in (BRANCH, BRANCH_W):
         # (what angrylion's knows them by: the microcode's text reads it so)
         data[0x700:0x708] = struct.pack(">2I", 0x94000380, 0x84000006 if ground == BRANCH_W else 0x8C00001C)
-    if ground >= NEAR and ground != TURBO:
+    if ground == UX:
+        data = bytearray((b"\0" * 0x40 + b"T3DUX-0.85 Y.Yasumoto Nintendo").ljust(0x800, b"\0"))
+    if ground >= NEAR and ground not in (TURBO, UX):
         data[0x1a8:0x1b0] = struct.pack(">4h", 0, 0, int(ground not in (NON, BRANCH_W)), 1)
         # (and what angrylion's knows such data by: the constants after it, 2.08's)
         data[0x1b0:0x1d0] = struct.pack(">16H", 0xFFFF, 4, 8, 0x7F00, 0, 0, 0, 0, 0, 0, 0x1000, 0x1CC, 0, 0xFFF8, 0, 0x20)
@@ -441,7 +509,7 @@ def cartridge(path, ex2, ground):
     lights = struct.pack(">BBBxBBBxbbbx4x", 200, 120, 250, 200, 120, 250, 110, 50, 20) + struct.pack(">BBBxBBBx8x", 30, 40, 5, 30, 40, 5)
     # x, y as they are; z makes only w: clip w = 1 + z / 256
     hle.cartridge(path, False, "HLE TRIANGLES", control=0x3302, areas={
-        hle.DL: words[:0x800] if ground == TURBO else struct.pack(">4I", 0xDE010000 if ex2 else 0x06010000, LIST, 0xDF000000 if ex2 else 0xB8000000, 0),
+        hle.DL: words[:0x800] if ground in (TURBO, UX) else struct.pack(">4I", 0xDE010000 if ex2 else 0x06010000, LIST, 0xDF000000 if ex2 else 0xB8000000, 0),
         hle.MTX: hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, z[0], 1 / 256.0], [0, 0, z[1], 1]]) +
         hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
         hle.TEX: struct.pack(">8H", *([0xF801] * 4 + [0x003F] * 4)) * 8,
@@ -459,6 +527,11 @@ def points(ground):
             return [("the vertex at w %.1f, less than %d" % (w, v), branch_place(i)[0] + 16, branch_place(i)[1] + 16) for i, (_, w, v) in enumerate(branches(ground))]
         if ground == PAIRS:
             return [(what, branch_place(i)[0] + 22, branch_place(i)[1] + 9) for i, what in enumerate(PAIRED)]
+        if ground == UX:
+            return [("the %s at w %.1f, by the other" % ("flat one" if flat else "shaded one", w), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
+                    for i, (w, flat) in enumerate(UXS) for dx, dy in ((27, 2), (2, 27), (21, 9))] + \
+                   [("%s, %s" % (what, side), branch_place(len(UXS) + k)[0] + dx, branch_place(len(UXS) + k)[1] + 9 + 12 * (dx < 9))
+                    for k, what in enumerate(("textured", "textured without perspective", "by palettes", "by the last palette and one")) for side, dx in (("left", 5), ("right", 24))]
         if ground == TURBO:
             return [("the one placed, by one at w %.1f, %d farther%s" % (w, d, ", the other way" if r else ""), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
                     for i, (w, d, r) in enumerate(TURBOS) for dx, dy in ((22, 9), (9, 22))] + \
@@ -514,7 +587,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W), (0, PLACED), (1, PLACED), (0, PAIRS), (1, PAIRS), (0, TURBO)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W), (0, PLACED), (1, PLACED), (0, PAIRS), (1, PAIRS), (0, TURBO), (0, UX)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
@@ -533,13 +606,13 @@ def main():
                     wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground not in (NEAR, PRIM, FARTHEST)]
                 else:
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
-                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > ((24, 32, 48, 32, 32)[ground] if ground < FOG else 24)
+                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > ((24, 32, 48, 32, 32)[ground] if ground < FOG else 40 if ground == UX else 24)
                              and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
                              # (Mesa's software renderers lose noperspective where they clip)
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
                 print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",
                                                                                                         "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ",
-                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ", "placed, ", "in pairs, ", "Turbo3D's, ")[ground],
+                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ", "placed, ", "in pairs, ", "Turbo3D's, ", "T3DUX's, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

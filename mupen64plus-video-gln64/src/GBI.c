@@ -228,6 +228,13 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
    current->branchByW = rsp_branch_by_w(gfx_info.RDRAM, RDRAMSize, uc_dstart);
    current->type = NONE;
 
+   if (rsp_ucode_is_t3dux(gfx_info.RDRAM, RDRAMSize, uc_dstart))
+   {
+      current->type = T3DUX;
+      current_type  = current->type;
+      return current;
+   }
+
    // See if we can identify it by CRC
    uc_crc = encoding_crc32(0, &gfx_info.RDRAM[uc_start & 0x1FFFFFFF], 4096);
    LOG(LOG_MINIMAL, "UCODE CRC=0x%x\n", uc_crc);
@@ -381,6 +388,7 @@ void GBI_MakeCurrent( MicrocodeInfo *current )
          case F3DWRUS:   F3DWRUS_Init(); break;
          case F3DPD:     F3DPD_Init();   break;
 			case Turbo3D:	F3D_Init();		break;
+			case T3DUX:	F3D_Init();		break;
 			case ZSortp:	ZSort_Init();	break;
 			case F3DEX2CBFD:F3DEX2CBFD_Init(); break;
       }

@@ -95,8 +95,8 @@ void RSP_ProcessDList(void)
 	depthBufferList().setNotCleared();
 #endif
 
-   if (GBI_GetCurrentMicrocodeType() == Turbo3D)
-	   RunTurbo3D();
+   if (GBI_GetCurrentMicrocodeType() == Turbo3D || GBI_GetCurrentMicrocodeType() == T3DUX)
+	   RunTurbo3D(GBI_GetCurrentMicrocodeType() == T3DUX);
    else
       while (!__RSP.halt)
       {

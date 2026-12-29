@@ -49,6 +49,9 @@ unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float rat
  * with no such name, by the near plane Fast3D has there (GoldenEye 007). */
 int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data);
 
+/* Whether it is T3DUX (Graphics/HLE/Microcode/t3dux.h): "T3DUX-0.85 ..." */
+int rsp_ucode_is_t3dux(const void *rdram, uint32_t size, uint32_t data);
+
 #ifdef __cplusplus
 }
 #endif

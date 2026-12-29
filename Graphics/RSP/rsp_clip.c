@@ -125,6 +125,24 @@ int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data)
    return k == sizeof(row);
 }
 
+int rsp_ucode_is_t3dux(const void *rdram, uint32_t size, uint32_t data)
+{
+   static const char name[] = "T3DUX";
+   const uint8_t *bytes = (const uint8_t*)rdram;
+   uint32_t at, k;
+
+   data &= 0x1fffffff;
+   if (size < 0x800 || data > size - 0x800)
+      return 0;
+   for (at = data; at < data + 0x800 - sizeof(name); at++)
+   {
+      for (k = 0; k < sizeof(name) - 1 && bytes[(at + k) ^ 3] == (uint8_t)name[k]; k++) ;
+      if (k == sizeof(name) - 1)
+         return 1;
+   }
+   return 0;
+}
+
 int rsp_branch_by_w(const void *rdram, uint32_t size, uint32_t data)
 {
    static const char name[] = "F3DZEX";

@@ -54,6 +54,7 @@
 #define ucode_F3DTEXA 10      /* F3DTEXA    */
 #define ucode_F3DEX2ACCLAIM 11/* F3DEX2ACCLAIM */
 #define ucode_Turbo3d 21      /* TURBO3D    */
+#define ucode_T3DUX 22        /* T3DUX      */
 
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/GBI.h"

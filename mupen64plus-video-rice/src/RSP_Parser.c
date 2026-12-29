@@ -65,9 +65,10 @@ OSTask *g_pOSTask = NULL;
 UcodeInfo lastUcodeInfo;
 /* the ucode DLParser_CheckUcode last found is a line one, L3DEX or L3DEX2 */
 static bool ucodeCheckedLines;
-/* and is Turbo3D (RSP_Turbo3D.h), which goes for ucode 0 */
-static bool ucodeTurbo3D;
-static bool RSP_IsTurbo3D(uint32_t ucStart);
+/* and is one of these (RSP_Turbo3D.h), which go for ucode 0, or none */
+enum { UCODE_IS_TURBO3D = 1, UCODE_IS_T3DUX };
+static int ucodeTurbo3D;
+static int RSP_WhichTurbo3D(uint32_t ucStart, uint32_t ucDStart);
 UcodeInfo UsedUcodes[MAX_UCODE_INFO];
 const uint32_t maxUsedUcodes = sizeof(UsedUcodes)/sizeof(UcodeInfo);
 
@@ -720,7 +721,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
     if( options.enableHackForGames == HACK_FOR_ROGUE_SQUADRON )
     {
         ucodeCheckedLines = false;
-        ucodeTurbo3D      = false;
+        ucodeTurbo3D      = 0;
         return 17;
     }
 
@@ -796,7 +797,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
        }
 
        /* DLParser_SetuCode( ucode ); */
-       ucodeTurbo3D = RSP_IsTurbo3D(ucStart);
+       ucodeTurbo3D = RSP_WhichTurbo3D(ucStart, ucDStart);
        if ( ucodeTurbo3D )
           ucode = 0;
 
@@ -836,7 +837,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
 }
 
 extern int dlistMtxCount;
-static void RSP_RunTurbo3D(uint32_t list);
+static void RSP_RunTurbo3D(uint32_t list, int which);
 
 void DLParser_Process(OSTask * pTask)
 {
@@ -907,7 +908,7 @@ void DLParser_Process(OSTask * pTask)
     RiceRender_SetViewport(0, 0, windowSetting.uViWidth, windowSetting.uViHeight, 0x3FF);
 
     if (ucodeTurbo3D)
-        RSP_RunTurbo3D((uint32_t)pTask->t.data_ptr);
+        RSP_RunTurbo3D((uint32_t)pTask->t.data_ptr, ucodeTurbo3D);
     else
     {
         /* The main loop */

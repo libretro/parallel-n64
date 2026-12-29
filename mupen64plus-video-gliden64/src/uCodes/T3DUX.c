@@ -69,11 +69,7 @@ void T3DUX_ProcessRDP(u32 _cmds)
 		RSP.LLE = true;
 		w0 = ((u32*)RDRAM)[addr++];
 		w1 = ((u32*)RDRAM)[addr++];
-		RSP.cmd = _SHIFTR( w0, 24, 8 );
 		while (w0 + w1 != 0) {
-			gli_GBIcmd[RSP.cmd]( w0, w1 );
-			w0 = ((u32*)RDRAM)[addr++];
-			w1 = ((u32*)RDRAM)[addr++];
 			RSP.cmd = _SHIFTR( w0, 24, 8 );
 			switch (RSP.cmd) {
 			case G_TEXRECT:
@@ -86,6 +82,9 @@ void T3DUX_ProcessRDP(u32 _cmds)
 				t32uxSetTileW1 = w1;
 				break;
 			}
+			gli_GBIcmd[RSP.cmd]( w0, w1 );
+			w0 = ((u32*)RDRAM)[addr++];
+			w1 = ((u32*)RDRAM)[addr++];
 		}
 		RSP.LLE = false;
 	}
@@ -127,10 +126,12 @@ void T3DUX_LoadObject(u32 pstate, u32 pvtx, u32 ptri, u32 pcol)
 	gSP.texture.tile = tile;
 	gSP.textureTile[0] = &gDP.tiles[tile];
 	gSP.textureTile[1] = &gDP.tiles[(tile + 1) & 7];
-	gSP.texture.scales = 1.0f;
-	gSP.texture.scalet = 1.0f;
-
 	gli_gDPSetOtherMode(_SHIFTR(ostate->othermode0, 0, 24), ostate->othermode1);
+
+	/* without perspective the texture is by half of what the RSP has, and
+	 * this microcode has twice of the others' */
+	gSP.texture.scales = gSP.texture.scalet = gDP.otherMode.texturePersp != 0 ? 1.0f : 2.0f;
+	gSP.changed |= CHANGED_TEXTURE;
 
 	if ((ostate->matrixFlag & 1) == 0) /* load matrix */
 		gli_gSPForceMatrix(pstate + sizeof(T3DUXState));
@@ -159,7 +160,8 @@ void T3DUX_LoadObject(u32 pstate, u32 pvtx, u32 ptri, u32 pcol)
 	for (t = 0; t < ostate->triCount; ++t, ++tri) {
 		u32 vtxIdx[3], texIdx[3], v;
 
-		if (texturing && tri->pal != 0) {
+		/* (textured or not: it is there for the next object too) */
+		if (tri->pal != 0) {
 			const u32 w1 = t32uxSetTileW1 | (tri->pal << 20);
 			const u32 newPal = _SHIFTR(w1, 20, 4);
 			if (pal != newPal) {

@@ -42,49 +42,99 @@
 //****************************************************************
 #include "../../Graphics/GBI.h"
 #include "../../Graphics/HLE/Microcode/turbo3d.h"
+#include "../../Graphics/HLE/Microcode/t3dux.h"
 
 /******************Turbo3D microcode*************************/
 
+/* @size bytes of RDRAM at @addr: NULL where the game's address has them past
+ * its end */
+static const void *t3d_at(uint32_t addr, uint32_t size)
+{
+   return addr + size <= BMASK + 1 ? &gfx_info.RDRAM[addr & ~3u] : NULL;
+}
+
+/* the last G_SETTILE of such a list, for T3DUX */
+static uint32_t t3d_settile[2];
+
 static void t3dProcessRDP(uint32_t cmds)
 {
-   if (cmds)
-   {
-      __RSP.bLLE  = 1;
-      __RSP.w0    = ((uint32_t*)gfx_info.RDRAM)[cmds++];
-      __RSP.w1    = ((uint32_t*)gfx_info.RDRAM)[cmds++];
-      while (__RSP.w0 + __RSP.w1)
-      {
-         uint32_t cmd;
-         gfx_instruction[0][__RSP.w0 >> 24](__RSP.w0, __RSP.w1);
-         __RSP.w0 = ((uint32_t*)gfx_info.RDRAM)[cmds++];
-         __RSP.w1 = ((uint32_t*)gfx_info.RDRAM)[cmds++];
-         cmd      = __RSP.w0 >> 24;
+   const uint32_t *w;
+   uint32_t addr = RSP_SegmentToPhysical(cmds);
 
-         if (cmd == G_TEXRECT || cmd == G_TEXRECTFLIP)
-         {
-            __RDP.w2 = ((uint32_t*)gfx_info.RDRAM)[cmds++];
-            __RDP.w3 = ((uint32_t*)gfx_info.RDRAM)[cmds++];
-         }
+   if (addr < 4)
+      return;
+   __RSP.bLLE = 1;
+   while ((w = (const uint32_t*)t3d_at(addr, 8)) != NULL && w[0] + w[1])
+   {
+      const uint32_t cmd = w[0] >> 24;
+      __RSP.w0 = w[0];
+      __RSP.w1 = w[1];
+      addr    += 8;
+      if (cmd == G_TEXRECT || cmd == G_TEXRECTFLIP)
+      {
+         if ((w = (const uint32_t*)t3d_at(addr, 8)) == NULL)
+            break;
+         __RDP.w2 = w[0];
+         __RDP.w3 = w[1];
+         addr    += 8;
       }
-      __RSP.bLLE = 0;
+      else if (cmd == G_SETTILE)
+      {
+         t3d_settile[0] = __RSP.w0;
+         t3d_settile[1] = __RSP.w1;
+      }
+      gfx_instruction[0][cmd](__RSP.w0, __RSP.w1);
    }
+   __RSP.bLLE = 0;
 }
 
 static void t3dLoadGlobState(uint32_t pgstate)
 {
    unsigned s;
-   struct T3DGlobState *gstate = (struct T3DGlobState*)&gfx_info.RDRAM[RSP_SegmentToPhysical(pgstate)];
-   const uint32_t w0           = gstate->othermode0;
-   const uint32_t w1           = gstate->othermode1;
+   const struct T3DGlobState *gstate = (const struct T3DGlobState*)t3d_at(RSP_SegmentToPhysical(pgstate), sizeof(*gstate));
 
-   rdp_setothermode(w0, w1);
+   if (!gstate)
+      return;
+   rdp_setothermode(gstate->othermode0, gstate->othermode1);
 
    for (s = 0; s < 16; s++)
       glide64gSPSegment(s, gstate->segBases[s]);
 
    gSPViewport(pgstate + 80);
 
-   t3dProcessRDP(RSP_SegmentToPhysical(gstate->rdpCmds) >> 2);
+   t3dProcessRDP(gstate->rdpCmds);
+}
+
+/* @v, of which the attributes are there, put where the matrix has x, y and z */
+static void t3d_transform(VERTEX *v, float x, float y, float z)
+{
+   v->uv_scaled = 0;
+   v->x         = x*rdp.combined[0][0] + y*rdp.combined[1][0] + z*rdp.combined[2][0] + rdp.combined[3][0];
+   v->y         = x*rdp.combined[0][1] + y*rdp.combined[1][1] + z*rdp.combined[2][1] + rdp.combined[3][1];
+   v->z         = x*rdp.combined[0][2] + y*rdp.combined[1][2] + z*rdp.combined[2][2] + rdp.combined[3][2];
+   v->w         = x*rdp.combined[0][3] + y*rdp.combined[1][3] + z*rdp.combined[2][3] + rdp.combined[3][3];
+
+   if (fabs(v->w) < 0.001)
+      v->w              = 0.001f;
+   v->oow               = 1.0f / v->w;
+   v->x_w               = v->x * v->oow;
+   v->y_w               = v->y * v->oow;
+   v->z_w               = v->z * v->oow;
+
+   v->uv_calculated     = 0xFFFFFFFF;
+   v->screen_translated = 0;
+
+   v->scr_off = 0;
+   if (v->x < -v->w)
+      v->scr_off |= X_CLIP_MAX;
+   if (v->x > v->w)
+      v->scr_off |= X_CLIP_MIN;
+   if (v->y < -v->w)
+      v->scr_off |= Y_CLIP_MAX;
+   if (v->y > v->w)
+      v->scr_off |= Y_CLIP_MIN;
+   if (v->w < 0.1f)
+      v->scr_off |= Z_CLIP_MAX;
 }
 
 static void t3d_vertex(uint32_t addr, uint32_t v0, uint32_t n)
@@ -103,38 +153,12 @@ static void t3d_vertex(uint32_t addr, uint32_t v0, uint32_t n)
       v->flags     = ((uint16_t*)gfx_info.RDRAM)[(((addr+i) >> 1) + 3)^1];
       v->ou        = 2.0f * (float)((int16_t*)gfx_info.RDRAM)[(((addr+i) >> 1) + 4)^1];
       v->ov        = 2.0f * (float)((int16_t*)gfx_info.RDRAM)[(((addr+i) >> 1) + 5)^1];
-      v->uv_scaled = 0;
       v->r         = ((uint8_t*)gfx_info.RDRAM)[(addr+i + 12)^3];
       v->g         = ((uint8_t*)gfx_info.RDRAM)[(addr+i + 13)^3];
       v->b         = ((uint8_t*)gfx_info.RDRAM)[(addr+i + 14)^3];
       v->a         = ((uint8_t*)gfx_info.RDRAM)[(addr+i + 15)^3];
 
-      v->x         = x*rdp.combined[0][0] + y*rdp.combined[1][0] + z*rdp.combined[2][0] + rdp.combined[3][0];
-      v->y         = x*rdp.combined[0][1] + y*rdp.combined[1][1] + z*rdp.combined[2][1] + rdp.combined[3][1];
-      v->z         = x*rdp.combined[0][2] + y*rdp.combined[1][2] + z*rdp.combined[2][2] + rdp.combined[3][2];
-      v->w         = x*rdp.combined[0][3] + y*rdp.combined[1][3] + z*rdp.combined[2][3] + rdp.combined[3][3];
-
-      if (fabs(v->w) < 0.001)
-         v->w              = 0.001f;
-      v->oow               = 1.0f / v->w;
-      v->x_w               = v->x * v->oow;
-      v->y_w               = v->y * v->oow;
-      v->z_w               = v->z * v->oow;
-
-      v->uv_calculated     = 0xFFFFFFFF;
-      v->screen_translated = 0;
-
-      v->scr_off = 0;
-      if (v->x < -v->w)
-         v->scr_off |= X_CLIP_MAX;
-      if (v->x > v->w)
-         v->scr_off |= X_CLIP_MIN;
-      if (v->y < -v->w)
-         v->scr_off |= Y_CLIP_MAX;
-      if (v->y > v->w)
-         v->scr_off |= Y_CLIP_MIN;
-      if (v->w < 0.1f)
-         v->scr_off |= Z_CLIP_MAX;
+      t3d_transform(v, x, y, z);
    }
 }
 
@@ -161,10 +185,9 @@ static void t3dLoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
    struct T3DState *ostate = (struct T3DState*)&gfx_info.RDRAM[RSP_SegmentToPhysical(pstate)];
    rdp.cur_tile = (ostate->textureState)&7;
 
-   if (gSP.texture.scales < 0.001f)
-      gSP.texture.scales = 0.015625;
-   if (gSP.texture.scalet < 0.001f)
-      gSP.texture.scalet = 0.015625;
+   /* texels at their full size: it has no gSPTexture */
+   gSP.texture.scales = 0.015625;
+   gSP.texture.scalet = 0.015625;
 
    __RSP.w0 = ostate->othermode0;
    __RSP.w1 = ostate->othermode1;
@@ -191,7 +214,7 @@ static void t3dLoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
          t3d_place_vertices(addr, ostate->vtxCount);
    }
 
-   t3dProcessRDP(RSP_SegmentToPhysical(ostate->rdpCmds) >> 2);
+   t3dProcessRDP(ostate->rdpCmds);
 
    if (ptri)
    {
@@ -208,9 +231,113 @@ static void t3dLoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
    }
 }
 
-static void Turbo3D(void)
+/* @n vertices of T3DUX at @addr, their colors at @colors */
+static void t3dux_vertex(uint32_t addr, uint32_t colors, uint32_t n)
+{
+   uint32_t i;
+   const uint32_t *place = (const uint32_t*)t3d_at(addr, n * 8);
+   const uint32_t *color = (const uint32_t*)t3d_at(colors, n * 4);
+
+   if (!place || !color)
+      return;
+   for (i = 0; i < n; i++, place += 2)
+   {
+      VERTEX *v = &rdp.vtx[i];
+      v->flags  = 0;
+      v->ou     = v->ov = 0.0f;
+      v->r      = (uint8_t)(color[i] >> 24);
+      v->g      = (uint8_t)(color[i] >> 16);
+      v->b      = (uint8_t)(color[i] >> 8);
+      v->a      = (uint8_t)color[i];
+      t3d_transform(v, (float)(int16_t)(place[0] >> 16), (float)(int16_t)(place[0] & 0xFFFF), (float)(int16_t)(place[1] >> 16));
+   }
+}
+
+static void t3duxLoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri, uint32_t pcol)
+{
+   const uint32_t attribs    = RSP_SegmentToPhysical(pcol);
+   const struct T3DUXState *o = (const struct T3DUXState*)t3d_at(RSP_SegmentToPhysical(pstate), sizeof(*o));
+   const struct T3DUXTriN *tri;
+   uint32_t t, i;
+
+   if (!o)
+      return;
+   rdp.cur_tile = 0;
+
+   __RSP.w0 = o->othermode0;
+   __RSP.w1 = o->othermode1;
+   rdp_setothermode(__RSP.w0, __RSP.w1);
+
+   /* without perspective the texture is by half of what the RSP has, and this
+    * microcode has twice of the others' */
+   gSP.texture.scales = gSP.texture.scalet = gDP.otherMode.texturePersp ? 0.015625f : 0.03125f;
+
+   uc0_cleargeometrymode(0, ~0u);
+   uc0_setgeometrymode(0, G_SHADING_SMOOTH | G_SHADE | G_ZBUFFER | G_CULL_BACK);
+
+   if (!(o->matrixFlag & 1))
+   {
+      const uint32_t addr = RSP_SegmentToPhysical(pstate + sizeof(*o)) & BMASK;
+      if (t3d_at(addr, 64))
+         load_matrix(rdp.combined, addr);
+   }
+
+   g_gdp.flags |= UPDATE_SCISSOR;
+
+   if (pvtx)
+      t3dux_vertex(RSP_SegmentToPhysical(pvtx), attribs, o->vtxCount);
+
+   t3dProcessRDP(o->rdpCmds);
+
+   if (!ptri || !(tri = (const struct T3DUXTriN*)t3d_at(RSP_SegmentToPhysical(ptri), o->triCount * sizeof(*tri))))
+      return;
+
+   update();
+   for (t = 0; t < o->triCount; t++, tri++)
+   {
+      VERTEX *v[3];
+      const uint8_t tex[3] = { tri->v0tex, tri->v1tex, tri->v2tex };
+
+      if (tri->pal != 0 && t3d_settile[0] != 0 && T3DUX_TILE_PALETTE(t3d_settile[1], tri->pal) != t3d_settile[1])
+      {
+         t3d_settile[1] = T3DUX_TILE_PALETTE(t3d_settile[1], tri->pal);
+         rdp_settile(t3d_settile[0], t3d_settile[1]);
+      }
+      if (tri->v0 >= o->vtxCount || tri->v1 >= o->vtxCount || tri->v2 >= o->vtxCount)
+         continue;
+
+      v[0] = &rdp.vtx[tri->v0];
+      v[1] = &rdp.vtx[tri->v1];
+      v[2] = &rdp.vtx[tri->v2];
+      /* the attributes are the triangle's: its vertices have them until the
+       * next (it goes to the GPU's as it is drawn) */
+      for (i = 0; i < 3; i++)
+      {
+         const uint32_t *w;
+         if (T3DUX_IS_TEXTURED(o) && (w = (const uint32_t*)t3d_at(attribs + tex[i] * 4, 4)))
+         {
+            v[i]->ou            = 2.0f * (int16_t)(*w >> 16);
+            v[i]->ov            = 2.0f * (int16_t)(*w & 0xFFFF);
+            v[i]->uv_scaled     = 0;
+            v[i]->uv_calculated = 0xFFFFFFFF;
+         }
+         if (T3DUX_IS_FLAT(o) && (w = (const uint32_t*)t3d_at(attribs + tri->flag * 4, 4)))
+         {
+            v[i]->r = (uint8_t)(*w >> 24);
+            v[i]->g = (uint8_t)(*w >> 16);
+            v[i]->b = (uint8_t)(*w >> 8);
+            v[i]->a = (uint8_t)*w;
+         }
+      }
+      glide64gSP1Triangle(tri->v0, tri->v1, tri->v2, 0);
+   }
+}
+
+/* @ux: T3DUX's list (t3dux.h) */
+static void Turbo3D(int ux)
 {
    settings.ucode = ucode_Fast3D;
+   t3d_settile[0] = t3d_settile[1] = 0;
 
    do
    {
@@ -229,13 +356,16 @@ static void Turbo3D(void)
 
       if (pgstate)
          t3dLoadGlobState(pgstate);
-      t3dLoadObject(pstate, pvtx, ptri);
+      if (ux)
+         t3duxLoadObject(pstate, pvtx, ptri, ((uint32_t*)gfx_info.RDRAM)[(a>>2)+4]);
+      else
+         t3dLoadObject(pstate, pvtx, ptri);
 
       // Go to the next instruction
-      __RSP.PC[__RSP.PCi] += 16;
+      __RSP.PC[__RSP.PCi] += ux ? 24 : 16;
    }while(1);
 
    // rdp_fullsync();
    
-   settings.ucode = ucode_Turbo3d;
+   settings.ucode = ux ? ucode_T3DUX : ucode_Turbo3d;
 }

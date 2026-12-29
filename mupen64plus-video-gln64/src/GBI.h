@@ -24,6 +24,7 @@ extern "C" {
 #define F3DWRUS		12
 #define F3DEX2CBFD	13
 #define Turbo3D		14
+#define T3DUX		20
 #define ZSortp		15
 #define NONE		16
 

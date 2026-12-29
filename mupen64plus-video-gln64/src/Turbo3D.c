@@ -1,3 +1,4 @@
+#include <retro_miscellaneous.h>
 #include "Turbo3D.h"
 #include "N64.h"
 #include "RSP.h"
@@ -7,7 +8,9 @@
 #include "OpenGL.h"
 
 #include "../../Graphics/RDP/gDP_state.h"
+#include "DepthBuffer.h"
 #include "../../Graphics/HLE/Microcode/turbo3d.h"
+#include "../../Graphics/HLE/Microcode/t3dux.h"
 
 /******************Turbo3D microcode*************************/
 
@@ -17,6 +20,9 @@ static const void *rdram_at(uint32_t addr, uint32_t size)
 {
    return addr + size <= RDRAMSize ? &gfx_info.RDRAM[addr & ~3u] : NULL;
 }
+
+/* the last G_SETTILE of such a list, for T3DUX */
+static uint32_t setTile[2];
 
 static void Turbo3D_ProcessRDP(uint32_t _cmds)
 {
@@ -40,6 +46,11 @@ static void Turbo3D_ProcessRDP(uint32_t _cmds)
          __RDP.w2 = w[0];
          __RDP.w3 = w[1];
          addr    += 8;
+      }
+      else if (__RSP.cmd == 0xF5)
+      {
+         setTile[0] = w0;
+         setTile[1] = w1;
       }
       GBI.cmd[__RSP.cmd]( w0, w1 );
    }
@@ -143,11 +154,117 @@ void Turbo3D_LoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
 	}
 }
 
-void RunTurbo3D(void)
+/* @n vertices of T3DUX at @addr, their colors at @colors */
+static void T3DUX_LoadVertices(uint32_t addr, uint32_t colors, uint32_t n)
 {
+	uint32_t i;
+	const uint32_t *place = (const uint32_t*)rdram_at(addr, n * 8);
+	const uint32_t *color = (const uint32_t*)rdram_at(colors, n * 4);
+
+	if (!place || !color)
+		return;
+	for (i = 0; i < n; ++i, place += 2)
+	{
+		struct SPVertex *vtx = &OGL.triangles.vertices[i];
+		vtx->x = (float)(int16_t)(place[0] >> 16);
+		vtx->y = (float)(int16_t)(place[0] & 0xFFFF);
+		vtx->z = (float)(int16_t)(place[1] >> 16);
+		vtx->s = vtx->t = 0.0f;
+		vtx->r = (color[i] >> 24) * 0.0039215689f;
+		vtx->g = (color[i] >> 16 & 0xFF) * 0.0039215689f;
+		vtx->b = (color[i] >> 8 & 0xFF) * 0.0039215689f;
+		vtx->a = (color[i] & 0xFF) * 0.0039215689f;
+		gln64gSPProcessVertex(i);
+	}
+}
+
+static void T3DUX_LoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri, uint32_t pcol)
+{
+	const struct T3DUXState *o = (const struct T3DUXState*)rdram_at(RSP_SegmentToPhysical(pstate), sizeof(*o));
+	const uint32_t attribs = RSP_SegmentToPhysical(pcol);
+	const struct T3DUXTriN *tri;
+	struct SPVertex *vertices = OGL.triangles.vertices;
+	uint32_t n, at, t, i;
+
+	if (!o)
+		return;
+	gSP.texture.tile    = 0;
+	gSP.textureTile[0]  = &gDP.tiles[0];
+	gSP.textureTile[1]  = &gDP.tiles[1];
+	gSP.texture.scales  = 1.0f;
+	gSP.texture.scalet  = 1.0f;
+
+	gln64gDPSetOtherMode( _SHIFTR( o->othermode0, 0, 24 ), o->othermode1 );
+
+	if ((o->matrixFlag & 1) == 0)
+		gSPForceMatrix(pstate + sizeof(*o));
+
+	gln64gSPClearGeometryMode(~0u);
+	gln64gSPSetGeometryMode(G_SHADING_SMOOTH | G_SHADE | G_ZBUFFER | G_CULL_BACK);
+
+	/* (after them there is room for the corners of a triangle at least) */
+	n = MIN(o->vtxCount, VERTBUFF_SIZE - 3);
+	if (pvtx != 0)
+		T3DUX_LoadVertices(RSP_SegmentToPhysical(pvtx), attribs, n);
+
+	Turbo3D_ProcessRDP(o->rdpCmds);
+
+	if (ptri == 0 || !(tri = (const struct T3DUXTriN*)rdram_at(RSP_SegmentToPhysical(ptri), o->triCount * sizeof(*tri))))
+		return;
+
+	at = n;
+	for (t = 0; t < o->triCount; ++t, ++tri)
+	{
+		const uint8_t v[3]   = { tri->v0, tri->v1, tri->v2 };
+		const uint8_t tex[3] = { tri->v0tex, tri->v1tex, tri->v2tex };
+
+		if (tri->pal != 0 && setTile[0] != 0 && T3DUX_TILE_PALETTE(setTile[1], tri->pal) != setTile[1])
+		{
+			OGL_DrawTriangles();
+			setTile[1] = T3DUX_TILE_PALETTE(setTile[1], tri->pal);
+			GBI.cmd[0xF5](setTile[0], setTile[1]);
+		}
+		if (v[0] >= n || v[1] >= n || v[2] >= n)
+			continue;
+		if (at + 3 > VERTBUFF_SIZE)
+		{
+			OGL_DrawTriangles();
+			at = n;
+		}
+		/* a vertex has no attributes of its own: each corner is one more */
+		for (i = 0; i < 3; ++i)
+		{
+			struct SPVertex *vtx = &vertices[at + i];
+			const uint32_t *w;
+			*vtx = vertices[v[i]];
+			if (T3DUX_IS_TEXTURED(o) && (w = (const uint32_t*)rdram_at(attribs + tex[i] * 4, 4)))
+			{
+				vtx->s = _FIXED2FLOAT((int16_t)(*w >> 16), 5);
+				vtx->t = _FIXED2FLOAT((int16_t)(*w & 0xFFFF), 5);
+			}
+			if (T3DUX_IS_FLAT(o) && (w = (const uint32_t*)rdram_at(attribs + tri->flag * 4, 4)))
+			{
+				vtx->r = (*w >> 24) * 0.0039215689f;
+				vtx->g = (*w >> 16 & 0xFF) * 0.0039215689f;
+				vtx->b = (*w >> 8 & 0xFF) * 0.0039215689f;
+				vtx->a = (*w & 0xFF) * 0.0039215689f;
+			}
+		}
+		OGL_AddTriangle(at, at + 1, at + 2);
+		at += 3;
+	}
+	OGL_DrawTriangles();
+	if (depthBuffer.current)
+		depthBuffer.current->cleared = false;
+	gDP.colorImage.height = (uint32_t)(MAX( gDP.colorImage.height, (uint32_t)gDP.scissor.lry ));
+}
+
+void RunTurbo3D(int ux)
+{
+	setTile[0] = setTile[1] = 0;
 	do
    {
-      const uint32_t *w = (const uint32_t*)rdram_at(__RSP.PC[__RSP.PCi], 16);
+      const uint32_t *w = (const uint32_t*)rdram_at(__RSP.PC[__RSP.PCi], ux ? 24 : 16);
       const uint32_t pgstate = w ? w[0] : 0, pstate = w ? w[1] : 0;
       const uint32_t    pvtx = w ? w[2] : 0,   ptri = w ? w[3] : 0;
 
@@ -158,9 +275,12 @@ void RunTurbo3D(void)
       }
       if (pgstate != 0)
          Turbo3D_LoadGlobState(pgstate);
-      Turbo3D_LoadObject(pstate, pvtx, ptri);
+      if (ux)
+         T3DUX_LoadObject(pstate, pvtx, ptri, w[4]);
+      else
+         Turbo3D_LoadObject(pstate, pvtx, ptri);
 
       /* Go to the next instruction */
-      __RSP.PC[__RSP.PCi] += 16;
+      __RSP.PC[__RSP.PCi] += ux ? 24 : 16;
    }while (1);
 }
