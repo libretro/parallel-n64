@@ -1053,17 +1053,36 @@ static double upscaler_cross(double x0, double y0, double dx0,
    return y;
 }
 
+/* Whether two edges, @apart at a triangle's end and coming together by @closes
+ * a quarter line on past it, are at one point there: they are within a quarter
+ * line. Those of an end that is flat are not. */
+static bool upscaler_pointed(double apart, double closes)
+{
+   return fabs(apart) < 1.0 || (apart * closes > 0.0 && fabs(apart) <= fabs(closes));
+}
+
 /* Moves @tri by the jitter, in render pixels: moving it down by dy
  * moves each edge along its slope; the attributes, anchored at the
  * major edge, follow it. The line it bends at goes with them, by the
  * quarter lines it can be in: the flat edge to a spike's tip went on past
- * the tip, and drew a line there. */
+ * the tip, and drew a line there. So do those it starts and ends at: it was
+ * cut at where it had started, and what is above it had gone up from there,
+ * so that a line of what is behind was between the two. At a point its edges
+ * end it where they meet, and it may go on as far as they do; a flat end is
+ * where the raster can have it, which is one place for what is on either
+ * side of it. */
 static void upscaler_jitter_triangle(rdp_upscaler_triangle_t *tri,
       float jitter_x, float jitter_y, unsigned scale)
 {
+   /* (xh and xm are those of the line it starts in, which the raster has in
+    * 28 bits) */
+   const double most = 134217728.0;
+   const int32_t base = tri->yh & ~3;
+   const double dxh = (double)tri->dxhdy, dxm = (double)tri->dxmdy, dxl = (double)tri->dxldy;
+   const bool bends = tri->ym > tri->yh && tri->ym < tri->yl;
+   double dx, dy, top, bottom, first;
+   int32_t down, yh, ym, yl, lines;
    unsigned i;
-   double dx, dy;
-   int32_t down;
    if (jitter_x == 0.0f && jitter_y == 0.0f)
       return;
    dx      = (double)jitter_x / (double)scale;
@@ -1073,12 +1092,57 @@ static void upscaler_jitter_triangle(rdp_upscaler_triangle_t *tri,
    down    = (int32_t)floor(dy * 4.0);
    if (dy * 4.0 - (double)down > (double)(scale - 1) / (double)(2 * scale))
       down++;
-   if (tri->ym <= tri->yh || tri->ym >= tri->yl)
-      down = 0;
-   tri->ym = tri->ym + down;
-   tri->xh = upscaler_offset(tri->xh, dx * 32768.0 - 4.0 * dy * (double)tri->dxhdy);
-   tri->xm = upscaler_offset(tri->xm, dx * 32768.0 - 4.0 * dy * (double)tri->dxmdy);
-   tri->xl = upscaler_offset(tri->xl, dx * 32768.0 + ((double)down - 4.0 * dy) * (double)tri->dxldy);
+   yh      = tri->yh;
+   ym      = tri->ym + (bends ? down : 0);
+   yl      = tri->yl;
+   if (tri->yl > tri->yh)
+   {
+      /* how far the other edge is from the major one where it starts, and
+       * where it ends */
+      top    = tri->ym > tri->yh
+         ? (double)tri->xm - (double)tri->xh + (double)(tri->yh - base) * (dxm - dxh)
+         : (double)tri->xl + (double)(tri->yh - tri->ym) * dxl - (double)tri->xh - (double)(tri->yh - base) * dxh;
+      bottom = tri->ym < tri->yl
+         ? (double)tri->xl + (double)(tri->yl - tri->ym) * dxl - (double)tri->xh - (double)(tri->yl - base) * dxh
+         : (double)tri->xm - (double)tri->xh + (double)(tri->yl - base) * (dxm - dxh);
+      if (!upscaler_pointed(top, (tri->ym > tri->yh ? dxm : dxl) - dxh))
+         yh += down;
+      else if (dy < 0.0)
+         yh += (int32_t)floor(dy * 4.0);
+      if (!upscaler_pointed(bottom, dxh - (tri->ym < tri->yl ? dxl : dxm)))
+         yl += down;
+      else if (dy > 0.0)
+         yl += (int32_t)ceil(dy * 4.0);
+      /* the line it starts in, where the edges and the attributes are */
+      lines  = (yh >> 2) - (tri->yh >> 2);
+      first  = (double)lines * 4.0;
+      if (     yh >= yl || yh < -8192 || yl > 8191
+            || (lines && (fabs((double)tri->xh + first * dxh) >= most || fabs((double)tri->xm + first * dxm) >= most)))
+      {
+         yh    = tri->yh;
+         yl    = tri->yl;
+         lines = 0;
+      }
+      if (lines)
+      {
+         tri->xh = upscaler_offset(tri->xh, first * dxh);
+         tri->xm = upscaler_offset(tri->xm, first * dxm);
+         for (i = 0; i < 8; i++)
+            tri->attr[i] = upscaler_offset(tri->attr[i], (double)lines * (double)tri->attr_de[i]);
+      }
+      /* (one of but one edge on that side has it from its start, or to its
+       * end) */
+      if (tri->ym <= tri->yh || ym < yh)
+         ym = yh;
+      else if (tri->ym >= tri->yl || ym > yl)
+         ym = yl;
+   }
+   tri->xh = upscaler_offset(tri->xh, dx * 32768.0 - 4.0 * dy * dxh);
+   tri->xm = upscaler_offset(tri->xm, dx * 32768.0 - 4.0 * dy * dxm);
+   tri->xl = upscaler_offset(tri->xl, dx * 32768.0 + ((double)(ym - tri->ym) - 4.0 * dy) * dxl);
+   tri->yh = yh;
+   tri->ym = ym;
+   tri->yl = yl;
    for (i = 0; i < 8; i++)
       tri->attr[i] = upscaler_offset(tri->attr[i], -dy * (double)tri->attr_de[i]);
 }

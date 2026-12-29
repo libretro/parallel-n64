@@ -275,6 +275,7 @@ static void test_jitter(void)
    rdp_upscaler_triangle_t t, before;
    rdp_upscaler_geometry_t g;
    double dx, dy;
+   int32_t down;
    unsigned i;
 
    rdp_upscaler_configure(u, true, 8, false);
@@ -299,12 +300,15 @@ static void test_jitter(void)
 
    dx = g.jitter_x / SCALE;
    dy = g.jitter_y / SCALE;
-   CHECK(near(t.xh - before.xh, dx * 32768.0 - 4.0 * dy * before.dxhdy, 1.0), "the major edge moves");
-   CHECK(near(t.xm - before.xm, dx * 32768.0 - 4.0 * dy * before.dxmdy, 1.0), "the mid edge moves");
-   CHECK(near(t.xl - before.xl, dx * 32768.0 - 4.0 * dy * before.dxldy, 1.0), "the low edge moves");
-   CHECK(t.yh == before.yh && t.ym == before.ym && t.yl == before.yl, "the rows stay");
+   /* (its edges and attributes are those of the line it now starts in) */
+   down = (t.yh >> 2) - (before.yh >> 2);
+   CHECK(near(t.xh - before.xh, dx * 32768.0 + 4.0 * (down - dy) * before.dxhdy, 2.0), "the major edge moves");
+   CHECK(near(t.xm - before.xm, dx * 32768.0 + 4.0 * (down - dy) * before.dxmdy, 2.0), "the mid edge moves");
+   CHECK(near(t.xl - before.xl, dx * 32768.0 + (t.ym - before.ym - 4.0 * dy) * before.dxldy, 1.0), "the low edge moves");
+   CHECK(t.yh == before.yh + (int32_t)floor(4.0 * dy) && abs(t.ym - before.ym) <= 1 && t.yl == before.yl,
+         "it starts where it went up to, and ends where it did");
    for (i = 0; i < 8; i++)
-      CHECK(near(t.attr[i] - before.attr[i], -dy * before.attr_de[i], 1.0),
+      CHECK(near(t.attr[i] - before.attr[i], (down - dy) * before.attr_de[i], 2.0),
             "the attributes follow the major edge");
 
    /* the vertices drawn are where the jittered triangle is */
@@ -2766,6 +2770,57 @@ static void test_tip(void)
    rdp_upscaler_free(u);
 }
 
+/* What is on either side of an edge meets there however the frame moves it,
+ * most of all where that is all but level: nothing is seen between the two.
+ * As the raster has them, in eight lines to a native one. */
+static void test_seams(void)
+{
+   static const double of[6][6] = {
+      { 40, 40, 280, 40,   40, 50 },   { 280, 40,   40, 50,   280, 50.5 },
+      { 40, 50, 280, 50.5, 40, 60 },   { 280, 50.5, 40, 60,   280, 60 },
+      { 40, 60, 280, 60,   40, 70.25 }, { 280, 60,  40, 70.25, 280, 71 } };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned frame, i, open = 0, twice = 0, all = 0;
+   rdp_upscaler_configure(u, true, 8, false);
+   scanout(u, FB, &g);
+   for (frame = 0; frame < 8; frame++)
+   {
+      rdp_upscaler_triangle_t t[6];
+      double x, y;
+      rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+      for (i = 0; i < 6; i++)
+      {
+         make_triangle(&t[i], of[i][0], of[i][1], of[i][2], of[i][3], of[i][4], of[i][5]);
+         rdp_upscaler_triangle(u, &t[i], sig(1), 0, 0, 2);
+      }
+      for (y = 42 * 4; y < 69 * 4; y += 0.5)
+         for (x = 60.3; x < 260.0; x += 3.1)
+         {
+            unsigned in = 0;
+            for (i = 0; i < 6; i++)
+            {
+               const double base = (double)(t[i].yh & ~3);
+               const double h = (double)t[i].xh + (y - base) * (double)t[i].dxhdy;
+               const double o = y < (double)t[i].ym ? (double)t[i].xm + (y - base) * (double)t[i].dxmdy
+                  : (double)t[i].xl + (y - (double)t[i].ym) * (double)t[i].dxldy;
+               /* the odd ones are to the left of their major edge */
+               const double left = (i & 1 ? o : h) / 32768.0, right = (i & 1 ? h : o) / 32768.0;
+               in += y >= (double)t[i].yh && y < (double)t[i].yl && x > left - 0.02 && x < right + 0.02;
+            }
+            all++;
+            open  += !in;
+            twice += in > 1;
+         }
+      scanout(u, FB, &g);
+   }
+   CHECK(!open, "nothing is seen between two that meet");
+   CHECK(twice < all / 100, "and hardly any of one is over the other");
+   if (getenv("SEAMS"))
+      printf("seams: %u open, %u twice, of %u\n", open, twice, all);
+   rdp_upscaler_free(u);
+}
+
 /* One of a mesh that faced away and turns to face was where its own corners
  * were, not where the nearest that was drawn is; and the ones after it go by
  * the mesh's move, not by that */
@@ -2847,6 +2902,7 @@ static void test_all(void)
    test_thin();
    test_turn();
    test_tip();
+   test_seams();
    test_view();
    unsigned i;
    for (i = 0; i < 16; i++)

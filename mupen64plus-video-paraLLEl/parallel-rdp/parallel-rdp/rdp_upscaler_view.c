@@ -191,7 +191,9 @@ void rdp_upscaler_view_triangle(rdp_upscaler_t *u, const rdp_upscaler_view_t *vi
 	setup->xh = tri.xh;
 	setup->xm = tri.xm;
 	setup->xl = tri.xl;
+	setup->yh = (int16_t)tri.yh;
 	setup->ym = (int16_t)tri.ym;
+	setup->yl = (int16_t)tri.yl;
 	attr->r = tri.attr[0];
 	attr->g = tri.attr[1];
 	attr->b = tri.attr[2];
