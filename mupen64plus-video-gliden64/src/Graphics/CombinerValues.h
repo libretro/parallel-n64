@@ -1,6 +1,8 @@
 #ifndef COMBINER_VALUES_H
 #define COMBINER_VALUES_H
 
+#include <stddef.h>
+
 /* What the combiner shaders read, worked out from the N64's state here so
  * that a backend only has to get it to its shaders. Laid out for std140:
  * no member straddles what its type aligns to, and a Vulkan uniform block
@@ -23,7 +25,6 @@ extern "C" {
 		int blendMux2[4];
 		int convertParams[4];
 
-		float fogScale[2];
 		float noiseOffset[2];
 		float screenScale[2];
 		float depthScale[2];
@@ -77,13 +78,15 @@ extern "C" {
 		float k5;
 		int msaaSamples;
 		int pad0;
-		int pad1;
-		int pad2;
 
 		/* vec3 in the shaders, a vec4's room each */
 		float lightDirection[8][4];
 		float lightColor[8][4];
 	} CombinerValues;
+
+	/* (they are a uniform block too: its vec4s lie at every 16 bytes) */
+	typedef char combiner_values_lie_right[offsetof(CombinerValues, fogUsage) % 16 == 0 &&
+		offsetof(CombinerValues, lightDirection) % 16 == 0 ? 1 : -1];
 
 	/* Which parts of it a combiner needs. */
 	enum CombinerValueGroup {

@@ -170,6 +170,9 @@ void gli_gSPLightCBFD( u32 l, s32 n );
 void gli_gSPLookAt( u32 l, u32 n );
 void gli_gSPLightAcclaim(u32 l, s32 n);
 void gli_gSPLightVertex(SPVertex * _vtx);
+/* The fog of a vertex in clip space, 0..1, as the RSP has it in its alpha. A
+ * vertex behind the eye has none or all of it, by the side its z is of. */
+f32 gli_gSPVertexFog(const SPVertex * _vtx);
 #ifdef __NEON_OPT
 /* Neon/gSPNeon.c */
 void gSPTransformVector_NEON(float vtx[4], float mtx[4][4]);

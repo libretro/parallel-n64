@@ -414,6 +414,8 @@ static void VN(gSPTransformVertex)(u32 v, SPVertex * spVtx, float mtx[4][4])
 
 static void VN(gSPProcessVertex)(u32 v, SPVertex * spVtx)
 {
+	const u32 fogUsage = vertex_fog_usage();
+	f32 fog[VNUM];
 	float vPos[VNUM][4];
 	u32 i;
 	if (gSP.changed & CHANGED_MATRIX)
@@ -463,6 +465,11 @@ static void VN(gSPProcessVertex)(u32 v, SPVertex * spVtx)
 
 	if (gSP.matrix.billboard)
 		VN(gSPBillboardVertex)(v, spVtx);
+
+	if (fogUsage != 0) {
+		for (i = 0; i < VNUM; ++i)
+			fog[i] = gli_gSPVertexFog(&spVtx[v+i]);
+	}
 
 	VN(gSPApplyStereoConvergence)(v, spVtx);
 	VN(gSPClipVertex)(v, spVtx);
@@ -528,8 +535,16 @@ static void VN(gSPProcessVertex)(u32 v, SPVertex * spVtx)
 			spVtx[v].HWLight = 0;
 	}
 
-	for (i = 0; i < VNUM; ++i) {
-		SPVertex * vtx = &spVtx[v+i];
+	/* the fog is the vertex's from here on: corners cut from it have it in
+	 * proportion, and what changes the modes or the vertex leaves it */
+	if (fogUsage != 0) {
+		for (i = 0; i < VNUM; ++i) {
+			SPVertex * vtx = &spVtx[v+i];
+			if (fogUsage == 1)
+				vtx->a = fog[i];
+			else
+				vtx->r = vtx->g = vtx->b = fog[i];
+		}
 	}
 }
 

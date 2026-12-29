@@ -796,12 +796,15 @@ bool F5INDI_AddVertices(const u32 _vert[3], SPVertex * _vertices)
 	for (i = 0; i < 3; ++i) {
 		SPVertex * vtx = &_vertices[_vert[i]];
 
+		if ((gSP.geometryMode & G_FOG) != 0)
+			vtx->a = gli_gSPVertexFog(vtx);
+
 		if ((gSP.geometryMode & G_SHADE) == 0) {
 			/* Prim shading */
 			vtx->flat_r = gDP.primColor.r;
 			vtx->flat_g = gDP.primColor.g;
 			vtx->flat_b = gDP.primColor.b;
-			vtx->flat_a = gDP.primColor.a;
+			vtx->flat_a = (gSP.geometryMode & G_FOG) != 0 ? vtx->a : gDP.primColor.a;
 		}
 
 		if (gDP.otherMode.depthSource == G_ZS_PRIM)
@@ -1437,7 +1440,7 @@ void F5Naboo_TexrectGen(void)
 	gDP.primColor.a = _FIXED2FLOATCOLOR(_SHIFTR(primColor,  0, 8), 8);
 
 	if ((gSP.geometryMode & G_FOG) != 0) {
-		const u32 fogColor = (params[7] & 0xFFFFFF00) | (u32)(v->a*255.0f);
+		const u32 fogColor = (params[7] & 0xFFFFFF00) | (u32)(gli_gSPVertexFog(v)*255.0f);
 		gli_gDPSetFogColor(_SHIFTR(fogColor, 24, 8),	/* r */
 		                _SHIFTR(fogColor, 16, 8),	/* g */
 		                _SHIFTR(fogColor, 8, 8),	/* b */

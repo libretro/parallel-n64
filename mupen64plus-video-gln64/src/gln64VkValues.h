@@ -14,9 +14,6 @@ enum
    GLN64_VK_PRIM_LOD    = 13,  /* uPrimLODFrac */
    GLN64_VK_K4          = 14,
    GLN64_VK_K5          = 15,
-   GLN64_VK_FOG_ON      = 16,  /* uEnableFog, as a float */
-   GLN64_VK_FOG_SCALE   = 17,
-   GLN64_VK_FOG_OFFSET  = 18,
    GLN64_VK_RENDER      = 19,  /* uRenderState */
    GLN64_VK_TEX_SCALE   = 20,  /* uTexScale */
    GLN64_VK_THREE_POINT = 22,  /* uThreePoint, a tile each */

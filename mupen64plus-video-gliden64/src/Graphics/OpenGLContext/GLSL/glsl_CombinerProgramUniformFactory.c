@@ -33,7 +33,7 @@ static const uniform_name s_names[] = {
 	N("uBlendColor", F4, blendColor), N("uEnvColor", F4, envColor), N("uPrimColor", F4, primColor),
 	N("uRectColor", F4, rectColor),
 	N("uBlendMux1", I4, blendMux1), N("uBlendMux2", I4, blendMux2), N("uConvertParams", I4, convertParams),
-	N("uFogScale", F2, fogScale), N("uNoiseOffset", F2, noiseOffset), N("uScreenScale", F2, screenScale),
+	N("uNoiseOffset", F2, noiseOffset), N("uScreenScale", F2, screenScale),
 	N("uDepthScale", F2, depthScale), N("uScreenCoordsScale", F2, screenCoordsScale), N("uTexScale", F2, texScale),
 	N("uTexOffset[0]", F2, texOffset0), N("uTexOffset[1]", F2, texOffset1),
 	N("uCacheShiftScale[0]", F2, cacheShiftScale0), N("uCacheShiftScale[1]", F2, cacheShiftScale1),

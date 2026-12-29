@@ -579,7 +579,7 @@ static size_t header_of(char *_out, const char *_magic, u32 _keys, u32 _format,
 /* this session's */
 static size_t header(char *_out)
 {
-	return header_of(_out, "GLNC", 5, 0x41, "Stub Renderer", "4.6 Stub");
+	return header_of(_out, "GLNC", 5, 0x42, "Stub Renderer", "4.6 Stub");
 }
 
 /* a game's file of before's, of @_options */
@@ -945,12 +945,12 @@ static void headers(void)
 {
 	static const struct { const char *magic; u32 keys, format; const char *renderer, *version; } other[] = {
 		{ "GLNC", 5, 0x3D, "Stub Renderer", "4.6 Stub" },
-		{ "GLNC", 5, 0x40, "Stub Renderer", "4.6 Stub" },
-		{ "GLNC", 5, 0x42, "Stub Renderer", "4.6 Stub" },
-		{ "GLNC", 5, 0x41, "Stub Rendered", "4.6 Stub" },
-		{ "GLNC", 5, 0x41, "Stub Renderer", "4.5 Stub" },
-		{ "GLNC", 5, 0x41, "Stub Renderer!", "4.6 Stub" },
-		{ "GLNC", 5, 0x41, "Stub Renderer", "4.6 Stu" },
+		{ "GLNC", 5, 0x41, "Stub Renderer", "4.6 Stub" },
+		{ "GLNC", 5, 0x43, "Stub Renderer", "4.6 Stub" },
+		{ "GLNC", 5, 0x42, "Stub Rendered", "4.6 Stub" },
+		{ "GLNC", 5, 0x42, "Stub Renderer", "4.5 Stub" },
+		{ "GLNC", 5, 0x42, "Stub Renderer!", "4.6 Stub" },
+		{ "GLNC", 5, 0x42, "Stub Renderer", "4.6 Stu" },
 	};
 	static char buf[512], want[512];
 	size_t n, w;
@@ -1500,7 +1500,7 @@ static void room(void)
 	drop_files();
 	reset_combiners();
 	load(true);
-	w = header_of(want, "GLNC", 5, 0x41, renderer, "4.6 Stub");
+	w = header_of(want, "GLNC", 5, 0x42, renderer, "4.6 Stub");
 	CHECK(w == 1024 && file_is(CACHE, want, w));
 	close_storage(true);
 	renderer[most] = 'r';
@@ -1513,13 +1513,13 @@ static void room(void)
 	 * file of before left */
 	drop_files();
 	reset_combiners();
-	set_file(CACHE, want, header_of(want, "GLNC", 5, 0x41, "Stub Renderer", "4.6 Stub"));
+	set_file(CACHE, want, header_of(want, "GLNC", 5, 0x42, "Stub Renderer", "4.6 Stub"));
 	load(true);
 	compile_one(0x61ULL);
 	s_whole = 0;
 	close_storage(false);
 	s_whole = 1;
-	CHECK(file_is(CACHE, want, header_of(want, "GLNC", 5, 0x41, "Stub Renderer", "4.6 Stub")));
+	CHECK(file_is(CACHE, want, header_of(want, "GLNC", 5, 0x42, "Stub Renderer", "4.6 Stub")));
 	s_renderer = "Stub Renderer";
 	/* nor memory for it */
 	for (w = 2; w <= 3; ++w) {
@@ -1551,7 +1551,7 @@ static void room(void)
 	s_renderer = "Stub Renderer";
 	s_version = "4.6 Stub";
 	{
-		size_t e = header_of(want, "GLNC", 5, 0x41, "", "");
+		size_t e = header_of(want, "GLNC", 5, 0x42, "", "");
 		CHECK(file_is(CACHE, want, e));
 	}
 	close_storage(true);

@@ -71,6 +71,11 @@ for tile in (0, 7):
 # what is drawn: the cells; the ground, and that in fog; the ground through the
 # near plane, by a microcode that cuts there and by one that does not (NoN)
 NEAR, NON = 3, 4
+# fog that goes from none to near whole over that ground, cut at the near plane:
+# a corner made there has it of the triangle's vertices, not of its own depth;
+# the fog's mode set as the vertices are loaded and no more as they are drawn;
+# and with the alpha tested, which the fog is not in
+FOG, LOADED, TESTED = 5, 6, 7
 
 
 def scene(ex2, ground):
@@ -84,7 +89,7 @@ def scene(ex2, ground):
     cmd(0xE7000000)
     cmd(0xFF10013F, hle.FB)
     cmd(0xEF300000)
-    if ground >= NEAR:
+    if ground in (NEAR, NON):
         cmd(0xFE000000, DEPTH)
         cmd(0xFF10013F, DEPTH)
         cmd(0xF7000000, 0xFFFCFFFC)
@@ -130,19 +135,26 @@ def scene(ex2, ground):
         cmd(0xFCFFFFFF, 0xFFFE793C)
         texture(0, 0)
         geometry(SMOOTH)
-        if ground >= NEAR:
+        if ground in (NEAR, NON):
             cmd(0xEF000CF0, 0x0F0A4230)
             geometry(SMOOTH | 1)
         elif ground > 1:
-            cmd(0xEF100CF0, 0xCB024000)
-            cmd(0xF8000000, 0xFFFFFFFF)
-            cmd(0xDB080000 if ex2 else 0xBC000008, 1024 << 16 | 80)
+            cmd(0xEF100CF0, 0xCB024000 | (ground == TESTED))
+            if ground == TESTED:
+                # PRIMITIVE's alpha, just over the threshold; the fog colour's is none
+                cmd(0xFCFFFFFF, 0xFFFE763B)
+                cmd(0xFA000000, 0x00000090)
+                cmd(0xF9000000, 0x00000080)
+            cmd(0xF8000000, 0xFFFFFF00 if ground == TESTED else 0xFFFFFFFF)
+            cmd(0xDB080000 if ex2 else 0xBC000008, 256 << 16 if ground >= FOG else 1024 << 16 | 80)
             geometry(SMOOTH | 0x10000)
         cmd(0x01004008 if ex2 else 0x04000000 | 4 << 10 | 63, VERTICES)
+        if ground == LOADED:
+            geometry(SMOOTH)
         for a, b, c in (FIRST, SECOND):
             word = a << 17 | b << 9 | c << 1
             cmd(*((0x05000000 | word, 0) if ex2 else (0xBF000000, word)))
-        if ground >= NEAR:
+        if ground in (NEAR, NON):
             for x, y, w in WALL:
                 vertices.append(struct.pack(">hhhHhhBBBB", x, y, int((w - 1) * 256), 0, 0, 0, 200, 40, 220, 255))
             cmd(0x01004008, VERTICES + 64)
@@ -224,10 +236,10 @@ def points(ground):
     """(what, x, y), one near the middle of each triangle and on the screen"""
     out = []
     if ground:
-        if ground >= NEAR:
+        if ground in (NEAR, NON):
             return [("the ground at %d, %d" % (x, y), x, y) for y in (150, 160, 191, 204, 214, 228) for x in (24, 90, 160, 230, 296)]
         return [("the ground%s at %d, %d" % (", in fog," if ground > 1 else "", x, y), x, y)
-                for y in (180, 196, 212, 228) for x in (24, 90, 160, 230, 296)]
+                for y in ((172, 178, 184, 190) if ground >= FOG else (180, 196, 212, 228)) for x in (24, 90, 160, 230, 296)]
     for cell in CELLS:
         x, y = cell["place"]
         for k, (dx, dy) in enumerate(((21, 21), (13, 11))):
@@ -271,10 +283,13 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
+                # (Rice's fog is by the mode it is drawn in)
+                if gfx == "rice" and ground == LOADED:
+                    continue
                 try:
                     got = colours(hle.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp,
                                           "vulkan" if api == "vk" else "opengl", gfx, options=options), api != "vk", ground)
@@ -290,11 +305,12 @@ def main():
                     wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground != NEAR]
                 else:
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
-                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > (24, 32, 48, 32, 32)[ground]
+                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > (24, 32, 48, 32, 32, 24, 24, 24)[ground]
                              and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
                              # (Mesa's software renderers lose noperspective where they clip)
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
-                print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ")[ground],
+                print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",
+                                                                                                        "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

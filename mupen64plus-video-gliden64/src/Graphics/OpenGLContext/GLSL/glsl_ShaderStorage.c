@@ -32,7 +32,7 @@
 #include "glsl_Programs.h"
 
 #define SHADER_STORAGE_FOLDER_NAME "shaders"
-#define FORMAT_VERSION 0x41U
+#define FORMAT_VERSION 0x42U
 /* a game's file of before, whose header named the options too */
 #define OLD_FORMAT_VERSION 0x3EU
 #define KEYS_FORMAT_VERSION 0x05U

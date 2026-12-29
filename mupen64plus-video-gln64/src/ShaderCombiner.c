@@ -41,7 +41,7 @@ static int uber_only;
  * same of 1 there. OpenGL.c cuts the triangles whose W is not above 0. */
 #define SHADE_VARYING \
 "varying highp vec4 vShadeColorW;                           \n" \
-"varying highp vec2 vFactorW;                               \n"
+"varying highp float vShadeW;                               \n"
 
 const char *_frag_header = "                                \n"
 #if !defined(HAVE_OPENGLES) /* Desktop GL fix */
@@ -64,8 +64,7 @@ const char *_frag_header = "                                \n"
 "uniform lowp vec4 uKeyScale;                               \n"\
 "                                                           \n"\
 SHADE_VARYING
-"#define vFactor (vFactorW.x / vFactorW.y)                  \n"
-"#define vShadeColor (vShadeColorW / vFactorW.y)            \n"
+"#define vShadeColor (vShadeColorW / vShadeW)               \n"
 "varying mediump vec2 vTexCoord0;                           \n"\
 "varying mediump vec2 vTexCoord1;                           \n"\
 "                                                           \n"\
@@ -153,7 +152,7 @@ static const char *_uber_body =
 "else if (uTest.x > 1.5)                                    \n"
 "   gl_FragColor.rgb = uFogColor.rgb;                       \n"
 "else if (uTest.x > 0.5)                                    \n"
-"   gl_FragColor = mix(gl_FragColor, uFogColor, vFactor);   \n"
+"   gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, vShadeColor.a); \n"
 "if (uTest.y > 0.5)                                         \n"
 "{                                                          \n"
 "   bool failed = uTest.z > 0.5 ? gl_FragColor.a < uAlphaRef : gl_FragColor.a <= uAlphaRef; \n"
@@ -177,8 +176,6 @@ const char *_vert = "                                       \n"
 "attribute highp vec2   aTexCoord0;                         \n"\
 "attribute highp vec2   aTexCoord1;                         \n"\
 "                                                           \n"\
-"uniform bool		    uEnableFog;                         \n"\
-"uniform float			 uFogScale, uFogOffset;         \n"\
 "uniform float 			uRenderState;                       \n"\
 "                                                           \n"\
 "uniform mediump vec2 	uTexScale;                          \n"\
@@ -196,7 +193,7 @@ SHADE_VARYING
 "gl_Position = aPosition;                                   \n"\
 "highp float w = max(aPosition.w, 1.0 / 65536.0);           \n"\
 "vShadeColorW = aColor * w;                                 \n"\
-"vFactorW = vec2(0.0, w);                                   \n"\
+"vShadeW = w;                                               \n"\
 "                                                           \n"\
 "if (uRenderState == 1.0)                                   \n"\
 "{                                                          \n"\
@@ -213,14 +210,6 @@ SHADE_VARYING
 "vTexCoord1 = aTexCoord1;                                   \n"\
 "}                                                          \n"\
 "                                                           \n";
-
-const char * _vertfog = "                                   \n"\
-"if (uEnableFog)                                            \n"\
-"{                                                          \n"\
-"float fog = max(-1.0, aPosition.z / aPosition.w)           \n"\
-"   * uFogScale + uFogOffset;                          \n"\
-"vFactorW.x = clamp(fog, 0.0, 1.0) * w;                     \n"\
-"}                                                          \n";
 
 const char * _vertzhack = "                                 \n"\
 "if (uRenderState == 1.0)                                   \n"\
@@ -353,10 +342,7 @@ static void place_uniforms(ShaderProgram *p)
    p->uniforms.uKeyCenter.loc       = GLN64_VK_KEY_CENTER;
    p->uniforms.uKeyScale.loc        = GLN64_VK_KEY_SCALE;
    p->uniforms.uFogColor.loc        = GLN64_VK_FOG_COLOR;
-   p->uniforms.uEnableFog.loc       = GLN64_VK_FOG_ON;
    p->uniforms.uRenderState.loc     = GLN64_VK_RENDER;
-   p->uniforms.uFogScale.loc        = GLN64_VK_FOG_SCALE;
-   p->uniforms.uFogOffset.loc       = GLN64_VK_FOG_OFFSET;
    p->uniforms.uAlphaRef.loc        = GLN64_VK_ALPHA_REF;
    p->uniforms.uTexScale.loc        = GLN64_VK_TEX_SCALE;
    p->uniforms.uThreePoint.loc      = GLN64_VK_THREE_POINT;
@@ -425,10 +411,7 @@ static void locate_uniforms(ShaderProgram *p)
    LocateUniform(uKeyCenter);
    LocateUniform(uKeyScale);
    LocateUniform(uFogColor);
-   LocateUniform(uEnableFog);
    LocateUniform(uRenderState);
-   LocateUniform(uFogScale);
-   LocateUniform(uFogOffset);
    LocateUniform(uAlphaRef);
    LocateUniform(uTexScale);
    LocateUniform(uThreePoint);
@@ -471,10 +454,7 @@ static void force_uniforms(void)
    ShaderCombiner_UpdateConvertColor();
    ShaderCombiner_UpdateKeyColor();
    SC_ForceUniform4fv(uFogColor, fog_color());
-   SC_ForceUniform1i(uEnableFog, ((gSP.geometryMode & G_FOG)));
    SC_ForceUniform1f(uRenderState, (float) OGL.renderState);
-   SC_ForceUniform1f(uFogScale, (float) gSP.fog.multiplier / 256.0f);
-   SC_ForceUniform1f(uFogOffset, (float) gSP.fog.offset / 255.0f);
    SC_ForceUniform1f(uAlphaRef, ShaderCombiner_AlphaRef());
    SC_ForceUniform2f(uTexScale, gSP.texture.scales, gSP.texture.scalet);
 
@@ -676,7 +656,7 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
    //fog
    if (flags&SC_FOGENABLED)
    {
-      buffer += sprintf(buffer, "gl_FragColor = mix(gl_FragColor, uFogColor, vFactor); \n");
+      buffer += sprintf(buffer, "gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, vShadeColor.a); \n");
    }
 
    if (flags&SC_BLENDCOLOR)
@@ -856,7 +836,6 @@ void ShaderCombiner_Init(void)
       return;
 
    str += sprintf(str, "%s", _vert);
-   str += sprintf(str, "%s", _vertfog);
    if (config.zHack)
       str += sprintf(str, "%s", _vertzhack);
 

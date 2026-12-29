@@ -223,6 +223,7 @@ void F3DSWRS_PrepareVertices(const u32* _vert,
 	const u32 tscale1 = _SHIFTR(gSP.textureCoordScale[1], 0, 16);
 
 	SPVertex * vertices = gli_drawer_vertices();
+	const bool fogged = (gSP.geometryMode & G_FOG) != 0;
 
 	for (i = 0; i < _num; ++i) {
 		SPVertex * vtx = &vertices[_vert != NULL ? _vert[i] : i];
@@ -230,7 +231,7 @@ void F3DSWRS_PrepareVertices(const u32* _vert,
 		vtx->r = _FIXED2FLOATCOLOR(color[3], 8 );
 		vtx->g = _FIXED2FLOATCOLOR(color[2], 8 );
 		vtx->b = _FIXED2FLOATCOLOR(color[1], 8 );
-		vtx->a = _FIXED2FLOATCOLOR(color[0], 8 );
+		vtx->a = fogged ? gli_gSPVertexFog(vtx) : _FIXED2FLOATCOLOR(color[0], 8 );
 
 		if (_useTex) {
 			u32 VMUDN_S;
@@ -1129,13 +1130,15 @@ void _addVertices(const u32 _vert[3], SPVertex * _vertices)
 			vtx->flat_r = gDP.primColor.r;
 			vtx->flat_g = gDP.primColor.g;
 			vtx->flat_b = gDP.primColor.b;
-			vtx->flat_a = gDP.primColor.a;
+			vtx->flat_a = (gSP.geometryMode & G_FOG) != 0 ? vtx->a : gDP.primColor.a;
 		} else if ((gSP.geometryMode & G_SHADING_SMOOTH) == 0) {
 			/* Flat shading */
 			vtx->r = vtx->flat_r = vtx0->r;
 			vtx->g = vtx->flat_g = vtx0->g;
 			vtx->b = vtx->flat_b = vtx0->b;
-			vtx->a = vtx->flat_a = vtx0->a;
+			if ((gSP.geometryMode & G_FOG) == 0)
+				vtx->a = vtx0->a;
+			vtx->flat_a = vtx->a;
 		}
 
 		if (gDP.otherMode.depthSource == G_ZS_PRIM)
@@ -1362,7 +1365,7 @@ void F3DSWRS_TexrectGen(u32 _w0, u32 _w1)
 	gDP.primColor.a = _FIXED2FLOATCOLOR(_SHIFTR(primColor,  0, 8), 8);
 
 	if ((gSP.geometryMode & G_FOG) != 0) {
-		const u32 fogColor = (params[1] & 0xFFFFFF00) | (u32)(v->a*255.0f);
+		const u32 fogColor = (params[1] & 0xFFFFFF00) | (u32)(gli_gSPVertexFog(v)*255.0f);
 		gli_gDPSetFogColor( _SHIFTR( fogColor, 24, 8 ),	/* r */
 		                _SHIFTR( fogColor, 16, 8 ),	/* g */
 		                _SHIFTR( fogColor,  8, 8 ),	/* b */

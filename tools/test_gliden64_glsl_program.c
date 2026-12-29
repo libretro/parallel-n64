@@ -147,7 +147,7 @@ static int count_calls(void)
 static const char *const s_all[] = {
 	"uFogColor", "uCenterColor", "uScaleColor", "uBlendColor", "uEnvColor", "uPrimColor", "uRectColor",
 	"uBlendMux1", "uBlendMux2", "uConvertParams",
-	"uFogScale", "uNoiseOffset", "uScreenScale", "uDepthScale", "uScreenCoordsScale", "uTexScale",
+	"uNoiseOffset", "uScreenScale", "uDepthScale", "uScreenCoordsScale", "uTexScale",
 	"uTexOffset[0]", "uTexOffset[1]", "uCacheShiftScale[0]", "uCacheShiftScale[1]",
 	"uCacheScale[0]", "uCacheScale[1]", "uCacheOffset[0]", "uCacheOffset[1]",
 	"uTextureSize[0]", "uTextureSize[1]",
@@ -205,7 +205,6 @@ static const expect s_expect[] = {
 	{ "uBlendMux1", "4i", offsetof(CombinerValues, blendMux1), 16 },
 	{ "uBlendMux2", "4i", offsetof(CombinerValues, blendMux2), 16 },
 	{ "uConvertParams", "4i", offsetof(CombinerValues, convertParams), 16 },
-	{ "uFogScale", "2f", offsetof(CombinerValues, fogScale), 8 },
 	{ "uNoiseOffset", "2f", offsetof(CombinerValues, noiseOffset), 8 },
 	{ "uScreenScale", "2f", offsetof(CombinerValues, screenScale), 8 },
 	{ "uDepthScale", "2f", offsetof(CombinerValues, depthScale), 8 },
@@ -277,8 +276,8 @@ static void build_all(void)
 	CHECK(s_asked == 42 && !s_otherProgram);
 	CHECK(s_keyAsked == 0x1122334455667788ULL);
 	CHECK(u.groups == 0xABCu);
-	CHECK(u.count == 62 + 16);
-	CHECK(GLI_GLSL_UNIFORMS_MAX == 62 + 16);
+	CHECK(u.count == 61 + 16);
+	CHECK(GLI_GLSL_UNIFORMS_MAX == 61 + 16);
 	/* in the order asked, names first */
 	for (i = 0; i < u.count; ++i)
 		CHECK(u.entries[i].loc == (GLint)(100 + i));
@@ -287,7 +286,7 @@ static void build_all(void)
 	CHECK(is_entry(&u, "uRectColor", offsetof(CombinerValues, rectColor), 16));
 	CHECK(is_entry(&u, "uBlendMux1", offsetof(CombinerValues, blendMux1), 16));
 	CHECK(is_entry(&u, "uConvertParams", offsetof(CombinerValues, convertParams), 16));
-	CHECK(is_entry(&u, "uFogScale", offsetof(CombinerValues, fogScale), 8));
+	CHECK(is_entry(&u, "uNoiseOffset", offsetof(CombinerValues, noiseOffset), 8));
 	CHECK(is_entry(&u, "uTexOffset[1]", offsetof(CombinerValues, texOffset1), 8));
 	CHECK(is_entry(&u, "uTextureSize[1]", offsetof(CombinerValues, textureSize1), 8));
 	CHECK(is_entry(&u, "uFbMonochrome", offsetof(CombinerValues, fbMonochrome), 8));
@@ -302,7 +301,7 @@ static void build_all(void)
 	CHECK(is_entry(&u, "uLightDirection[7]", offsetof(CombinerValues, lightDirection) + 7 * 16, 12));
 	CHECK(is_entry(&u, "uLightColor[5]", offsetof(CombinerValues, lightColor) + 5 * 16, 12));
 	/* every named one where its value sits, of its size, sent by its call */
-	CHECK(EXPECTS == 62);
+	CHECK(EXPECTS == 61);
 	for (i = 0; i < EXPECTS; ++i)
 		CHECK(is_entry(&u, s_expect[i].name, s_expect[i].offset, s_expect[i].bytes));
 	{
@@ -317,7 +316,7 @@ static void build_all(void)
 			sprintf(want, ";%s %d ", s_expect[i].call, LOC(s_expect[i].name));
 			CHECK(i == 0 ? strncmp(s_log, want + 1, strlen(want + 1)) == 0 : strstr(s_log, want) != NULL);
 		}
-		CHECK(count_calls() == 62 + 16 + 6);
+		CHECK(count_calls() == 61 + 16 + 6);
 	}
 	/* every table entry checked against the values' layout */
 	for (i = 0; i < u.count; ++i)
@@ -379,7 +378,7 @@ static void build_some(void)
 static void update(void)
 {
 	static const char *const names[] = {
-		"uK4", "uFogScale", "uBlendMux1", "uFbMonochrome", "uClampMode", "uFogColor", "uLightColor[2]",
+		"uK4", "uDepthScale", "uBlendMux1", "uFbMonochrome", "uClampMode", "uFogColor", "uLightColor[2]",
 		"uTex0", "uDepthTex", NULL
 	};
 	static gli_glsl_uniforms u;
@@ -392,7 +391,7 @@ static void update(void)
 
 	memset(&s_src, 0, sizeof(s_src));
 	s_src.k4 = 1.5f;
-	s_src.fogScale[0] = 2.0f; s_src.fogScale[1] = 3.0f;
+	s_src.depthScale[0] = 2.0f; s_src.depthScale[1] = 3.0f;
 	s_src.blendMux1[0] = 1; s_src.blendMux1[1] = 2; s_src.blendMux1[2] = 3; s_src.blendMux1[3] = 4;
 	s_src.fbMonochrome[0] = 5; s_src.fbMonochrome[1] = 6;
 	s_src.clampMode = 7;
@@ -419,7 +418,7 @@ static void update(void)
 	CHECK(s_updates == 2);
 
 	/* each changed alone, one call; a value no uniform reads, none */
-	s_src.fogScale[1] = 4.0f;
+	s_src.depthScale[1] = 4.0f;
 	reset();
 	gli_glsl_uniforms_update(&u, 0);
 	CHECK(strcmp(s_log, "2f 101 2 4;") == 0);

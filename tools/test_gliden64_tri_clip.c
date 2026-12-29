@@ -39,6 +39,12 @@ gSPInfo gSP;
 static MicrocodeInfo ucode;
 const MicrocodeInfo *gli_GBI = &ucode;
 
+/* gSP.c's: what a vertex loaded here has */
+f32 gli_gSPVertexFog(const SPVertex *_vtx)
+{
+	return _vtx->z / _vtx->w * 0.25f + 0.5f;
+}
+
 static int failures;
 
 static void check(int _cond, const char *_fmt, ...)
@@ -239,6 +245,27 @@ int main(void)
 		check(!gli_tri_clip_vertex_outside(&s[0]), "screen space vertex called outside");
 		n = gli_tri_clip(s, NULL, 3, out);
 		check(n == 3 && memcmp(out, s, sizeof(s)) == 0, "screen space triangle clipped");
+	}
+
+	/* the fog, in the alpha: in proportion, as any other attribute, but anew
+	 * where the microcode loads the corners again */
+	{
+		static const u32 types[] = { F3DEX2, F5Rogue, F5Indi_Naboo };
+		const u32 type = ucode.type;
+		u32 t, k;
+		gSP.geometryMode = G_FOG;
+		for (t = 0; t < 3; ++t) {
+			u32 own = 0;
+			ucode.type = types[t];
+			n = gli_tri_clip(nearTri, NULL, 3, out);
+			for (k = 0; k < n; ++k)
+				own += out[k].a == gli_gSPVertexFog(&out[k]) && out[k].flat_a == out[k].a;
+			check(n > 3 && own == (t ? n : 0), "fog, microcode %u: %u of %u vertices have their own", types[t], own, n);
+		}
+		ucode.type = F3DEX2;
+		check_clipped("near, in fog", nearTri, 1);
+		gSP.geometryMode = 0;
+		ucode.type = type;
 	}
 
 	/* wholly behind the eye: nothing */

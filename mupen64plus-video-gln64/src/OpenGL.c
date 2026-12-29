@@ -23,6 +23,7 @@
 #include "Textures.h"
 #include "FrameBuffer.h"
 #include "ShaderCombiner.h"
+#include "gln64VkValues.h"
 #include "VI.h"
 #include "RSP.h"
 #include "Config.h"
@@ -427,12 +428,6 @@ static void _updateStates(void)
 	if (gSP.changed & CHANGED_LIGHT)
 		ShaderCombiner_UpdateLightParameters();
 
-   if (gSP.changed & CHANGED_FOGPOSITION)
-   {
-      SC_SetUniform1f(uFogScale, (float) gSP.fog.multiplier / 255.0f);
-      SC_SetUniform1f(uFogOffset, (float) gSP.fog.offset / 255.0f);
-   }
-
    if (modes != TextureCache_Modes())
    {
       modes = TextureCache_Modes();
@@ -487,7 +482,7 @@ void OGL_DrawTriangle(struct SPVertex *vertices, int v0, int v1, int v2)
 
 static void OGL_SetColorArray(void)
 {
-   if (scProgramCurrent->usesCol || gDP.otherMode.c1_m1b == 2)
+   if (scProgramCurrent->usesCol || (scProgramCurrent->vk_flags & GLN64_VK_FOG) || gDP.otherMode.c1_m1b == 2)
       GLN_EnableVertexAttribArray(SC_COLOR);
    else
       GLN_DisableVertexAttribArray(SC_COLOR);
@@ -696,7 +691,7 @@ void OGL_AddTriangle(int v0, int v1, int v2)
          vtx->flat_r = gDP.primColor.r;
          vtx->flat_g = gDP.primColor.g;
          vtx->flat_b = gDP.primColor.b;
-         vtx->flat_a = gDP.primColor.a;
+         vtx->flat_a = (gSP.geometryMode & G_FOG) ? vtx->a : gDP.primColor.a;
       }
    }
    else if ((gSP.geometryMode & G_SHADING_SMOOTH) == 0)

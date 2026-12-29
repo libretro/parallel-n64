@@ -9,7 +9,7 @@
    X(fogColor, T_F4) X(centerColor, T_F4) X(scaleColor, T_F4) X(blendColor, T_F4) \
    X(envColor, T_F4) X(primColor, T_F4) X(rectColor, T_F4) \
    X(blendMux1, T_I4) X(blendMux2, T_I4) X(convertParams, T_I4) \
-   X(fogScale, T_F2) X(noiseOffset, T_F2) X(screenScale, T_F2) X(depthScale, T_F2) \
+   X(noiseOffset, T_F2) X(screenScale, T_F2) X(depthScale, T_F2) \
    X(screenCoordsScale, T_F2) X(texScale, T_F2) X(texOffset0, T_F2) X(texOffset1, T_F2) \
    X(cacheShiftScale0, T_F2) X(cacheShiftScale1, T_F2) X(cacheScale0, T_F2) X(cacheScale1, T_F2) \
    X(cacheOffset0, T_F2) X(cacheOffset1, T_F2) \
@@ -1915,7 +1915,7 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       spv_var numl  = spv_local(m, T_F1);
       spv_var tc    = spv_local(m, T_F2);
       spv_v in_pos, in_mod, mx, my, mz, mw;
-      spv_if_t b, s, either;
+      spv_if_t b, either;
       int t;
 
       clip = declare_clip(e);
@@ -2003,31 +2003,6 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
          spv_store(m, p, spv_vec4(m, spv_add(m, spv_x(m, q, 0), spv_mul(m, spv_x(m, j, 0), w)),
                   spv_add(m, spv_x(m, q, 1), spv_mul(m, spv_x(m, j, 1), w)), spv_x(m, q, 2), w));
       }
-
-      if (spv_if(m, &b, spv_cond(spv_gt(m, u(e, U_fogUsage), spv_i(m, 0)))))
-      {
-         spv_v scale = u(e, U_fogScale);
-         spv_v az    = spv_x(m, in_pos, 2);
-         spv_v aw    = spv_x(m, in_pos, 3);
-         spv_var fp  = spv_local(m, T_F1);
-         spv_if_t near_;
-         if (spv_if(m, &near_, spv_and(m, spv_cond(spv_lt(m, az, spv_neg(m, aw))),
-                     spv_cond(spv_eq(m, my, spv_f(m, 0.f))))))
-            spv_store(m, fp, spv_add(m, spv_neg(m, spv_x(m, scale, 0)), spv_x(m, scale, 1)));
-         if (spv_else(m, &near_))
-            spv_store(m, fp, spv_add(m, spv_mul(m, spv_div(m, az, aw), spv_x(m, scale, 0)), spv_x(m, scale, 1)));
-         spv_endif(m, &near_);
-         {
-            spv_v f = spv_clamp(m, spv_load(m, fp), 0.f, 1.f);
-            spv_v c = spv_load(m, shade);
-            if (spv_if(m, &s, eq_i(e, u(e, U_fogUsage), 1)))
-               spv_store(m, shade, spv_vec3_1(m, spv_xyz(m, c), f));
-            if (spv_else(m, &s))
-               spv_store(m, shade, spv_vec4(m, f, f, f, spv_x(m, c, 3)));
-            spv_endif(m, &s);
-         }
-      }
-      spv_endif(m, &b);
 
       spv_store(m, v_shade, spv_load(m, shade));
       spv_store(m, v_nl, spv_load(m, numl));

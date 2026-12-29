@@ -328,6 +328,16 @@ void gln64gSPClipVertex(uint32_t v)
    if (rsp_clip_outside(&vtx->x, (float)OGL.triangles.clipRatio)) vtx->clip |= CLIP_OUTSIDE;
 }
 
+/* The fog, as the RSP has it in place of the alpha of a vertex loaded with
+ * the mode on: corners cut from it have it in proportion. One behind the eye
+ * has none or all of it, by the side its z is of. */
+static void vertex_fog(struct SPVertex *vtx)
+{
+   const float z   = vtx->z / MAX(vtx->w, 1.0f / 65536.0f);
+   const float fog = (z * gSP.fog.multiplier + gSP.fog.offset) * (1.0f / 255.0f);
+   vtx->a = fog > 0.0f ? MIN(fog, 1.0f) : 0.0f;
+}
+
 void gln64gSPProcessVertex(uint32_t v)
 {
    
@@ -352,6 +362,9 @@ void gln64gSPProcessVertex(uint32_t v)
    }
 
    gln64gSPClipVertex(v);
+
+   if (gSP.geometryMode & G_FOG)
+      vertex_fog(vtx);
 
    if (gSP.geometryMode & G_LIGHTING)
    {
@@ -1285,8 +1298,6 @@ void gln64gSPFogFactor( int16_t fm, int16_t fo )
 {
    gSP.fog.multiplier = fm;
    gSP.fog.offset     = fo;
-
-   gSP.changed |= CHANGED_FOGPOSITION;
 }
 
 void gln64gSPPerspNormalize( uint16_t scale )

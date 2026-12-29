@@ -36,8 +36,7 @@ struct fv4Uniform {GLint loc; float val[4];};
 typedef struct
 {
     struct iUniform uTex0, uTex1, uTexNoise;
-    struct iUniform uEnableFog;
-    struct fUniform uFogScale, uFogOffset, uAlphaRef, uPrimLODFrac, uRenderState, uK4, uK5;
+    struct fUniform uAlphaRef, uPrimLODFrac, uRenderState, uK4, uK5;
     struct fv4Uniform uEnvColor, uPrimColor, uFogColor, uKeyCenter, uKeyScale;
     struct fv2Uniform  uTexScale, uTexOffset[2], uCacheShiftScale[2],
         uCacheScale[2], uCacheOffset[2], uThreePoint;

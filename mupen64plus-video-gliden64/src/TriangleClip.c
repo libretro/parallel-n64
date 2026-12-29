@@ -28,6 +28,8 @@ u32 gli_tri_clip_default_ratio(u32 _type)
 u32 gli_tri_clip(const SPVertex *_vertices, const u16 *_elements, u32 _count, SPVertex *_out)
 {
 	const f32 r = guard_ratio();
+	/* Factor 5's loads the corners it cuts as vertices again, fog and all */
+	const bool fogged = (gli_GBI->type == F5Rogue || gli_GBI->type == F5Indi_Naboo) && (gSP.geometryMode & G_FOG) != 0;
 	u32 written = 0;
 	u32 tri;
 
@@ -57,7 +59,10 @@ u32 gli_tri_clip(const SPVertex *_vertices, const u16 *_elements, u32 _count, SP
 		for (i = 1; i + 1 < n; ++i) {
 			for (k = 0; k < 3; ++k) {
 				_out[written] = *v[0];
-				memcpy(&_out[written++], corners[k == 0 ? 0 : i + k - 1], sizeof(corners[0]));
+				memcpy(&_out[written], corners[k == 0 ? 0 : i + k - 1], sizeof(corners[0]));
+				if (fogged)
+					_out[written].a = _out[written].flat_a = gli_gSPVertexFog(&_out[written]);
+				++written;
 			}
 		}
 	}

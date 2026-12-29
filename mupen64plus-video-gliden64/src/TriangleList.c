@@ -28,7 +28,7 @@ static void flat_color(SPVertex *_vtx, const SPVertex *_from)
 	_vtx->flat_r = shade ? _from->r : gDP.primColor.r;
 	_vtx->flat_g = shade ? _from->g : gDP.primColor.g;
 	_vtx->flat_b = shade ? _from->b : gDP.primColor.b;
-	_vtx->flat_a = shade ? _vtx->a : gDP.primColor.a;
+	_vtx->flat_a = shade || (gSP.geometryMode & G_FOG) != 0 ? _vtx->a : gDP.primColor.a;
 }
 
 void gli_drawer_add_triangle(s32 _v0, s32 _v1, s32 _v2)

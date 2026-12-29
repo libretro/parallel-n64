@@ -134,7 +134,6 @@ static void updateFog(CombinerValues * _v)
 			usage = 2;
 	}
 	_v->fogUsage = usage;
-	SET2(_v->fogScale, gSP.fog.multiplierf, gSP.fog.offsetf);
 }
 
 static void updateBlend1Cycle(CombinerValues * _v)

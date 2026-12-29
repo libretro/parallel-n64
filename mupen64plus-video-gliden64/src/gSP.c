@@ -1101,6 +1101,27 @@ void gSPInverseTransformVector_default(float vec[3], float mtx[4][4])
 
 static void calcF3DAMTexCoords(const Vertex * _vertex, SPVertex * _vtx);
 
+f32 gli_gSPVertexFog(const SPVertex * _vtx)
+{
+	const f32 z = _vtx->z / (_vtx->w > 1.0f / 65536.0f ? _vtx->w : 1.0f / 65536.0f);
+	const f32 fog = z * gSP.fog.multiplierf + gSP.fog.offsetf;
+	return fog > 0.0f ? (fog < 1.0f ? fog : 1.0f) : 0.0f;
+}
+
+/* What of a vertex the fog is, in the modes it is loaded in: 0 nothing, 1 its
+ * alpha, 2 its color */
+static u32 vertex_fog_usage(void)
+{
+	if (gli_GBI->type == F3DAM) {
+		const s16 fogMode = (s16)(((gSP.geometryMode >> 13) & 9) + 0xFFF8);
+		if (fogMode == 0)
+			return 1;
+		if (fogMode > 0)
+			return 2;
+	}
+	return (gSP.geometryMode & G_FOG) != 0 ? 1 : 0;
+}
+
 #define VNUM 1U
 #include "gSP_vertex.inc"
 #undef VNUM
@@ -1786,8 +1807,8 @@ void gli_gSPFogFactor( s16 fm, s16 fo )
 {
 	gSP.fog.multiplier = fm;
 	gSP.fog.offset = fo;
-	gSP.fog.multiplierf = _FIXED2FLOAT(fm, 8);
-	gSP.fog.offsetf = _FIXED2FLOAT(fo, 8);
+	gSP.fog.multiplierf = fm / 255.0f;
+	gSP.fog.offsetf = fo / 255.0f;
 
 	gSP.changed |= CHANGED_FOGPOSITION;
 }
