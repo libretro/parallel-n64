@@ -121,6 +121,45 @@
 /* This near the edge of the screen, in native pixels, is at it */
 #define UPSCALER_EDGE 1.0f
 
+/* How the view moved (upscaler_view_fit): of how many triangles it is made out,
+ * how many it takes, how many of those a guess is made of and how many
+ * guesses; within how many native pixels of it one went that way, and by how
+ * much of its move more, and how
+ * much of all there is did: those that took another for theirs do not agree
+ * on where. A triangle that says another way, by more pixels than
+ * UPSCALER_VIEW_APART, went the view's where its surface is there, as near as
+ * it is to be but for UPSCALER_VIEW_NEAR of it, and shows there what it does;
+ * one that says nothing, too where that is as near but for
+ * UPSCALER_VIEW_THERE of it. What it shows is to stretch as the view has it,
+ * but for UPSCALER_VIEW_STRAIN of a pixel a pixel. And where
+ * UPSCALER_VIEW_ALL went the view's way, one that says another went it */
+#define UPSCALER_VIEW_SAMPLES 192
+#define UPSCALER_VIEW_LEAST   8
+#define UPSCALER_VIEW_GUESS   3
+#define UPSCALER_VIEW_GUESSES 256
+#define UPSCALER_VIEW_WITHIN  1.0
+#define UPSCALER_VIEW_LOOSE   0.02
+#define UPSCALER_VIEW_PART    0.25
+#define UPSCALER_VIEW_ROUNDS  3
+#define UPSCALER_VIEW_BEST    4
+#define UPSCALER_VIEW_JUDGES  128
+#define UPSCALER_VIEW_TELL    256
+/* the parts of the screen the triangles of the frame before are looked up by:
+ * one over more than so many is looked at for each */
+#define UPSCALER_CELLS_WIDE   20
+#define UPSCALER_CELLS_HIGH   15
+#define UPSCALER_CELLS_MOST   24
+/* as many players' parts of the screen have a view each, which is theirs where
+ * its edges are within so many pixels */
+#define UPSCALER_PARTS        4
+#define UPSCALER_PART_ALIKE   8.0f
+#define UPSCALER_VIEW_APART   4.0
+#define UPSCALER_VIEW_NEAR    0.1
+#define UPSCALER_VIEW_THERE   0.01
+#define UPSCALER_VIEW_LEVEL   0.005
+#define UPSCALER_VIEW_STRAIN  0.1
+#define UPSCALER_VIEW_ALL     0.9
+
 /* The vertices of a triangle of the RDP's in the pass: four, a fan */
 #define UPSCALER_FAN 12
 
@@ -152,6 +191,8 @@ typedef struct upscaler_prim
    uint32_t alike;
    /* of the frame before: the next rectangle of its kind, from 1 */
    uint32_t kin;
+   /* which of the record's parts of the screen it is in */
+   uint32_t part;
    /* of the frame before: a rectangle that is where it was; one whose
     * picture this frame has not */
    bool stayed;
@@ -242,6 +283,10 @@ typedef struct upscaler_record
    float jitter_x, jitter_y;
    /* what the scissor left of the image for its scene, in native pixels */
    float view[4];
+   /* and each of those it was drawn in, a player's; what comes after the last
+    * there is room for is in none */
+   float parts[UPSCALER_PARTS][4];
+   unsigned num_parts;
    bool used;
    bool shown;
 } upscaler_record_t;
@@ -255,6 +300,7 @@ typedef struct upscaler_record_mark
    unsigned num_away;
    unsigned num_named;
    float view[4];
+   unsigned num_parts;
    bool used;
    bool shown;
 } upscaler_record_mark_t;
@@ -277,6 +323,39 @@ typedef struct upscaler_origin
    uint32_t stride;
    unsigned size_log2;
 } upscaler_origin_t;
+
+/* Three places of a triangle, on the screen and as one over how far away they
+ * are, now and in the frame before, and how much of the screen it is */
+typedef struct upscaler_view_sample
+{
+   double now[3][3];
+   double was[3][3];
+   /* the w of its texels at those, now and then, which has a scale of its own */
+   double over_w[2][3];
+   double weight;
+} upscaler_view_sample_t;
+
+/* One of a cell's triangles, @prev's, and the next of them, from 1 */
+typedef struct upscaler_cell
+{
+   uint32_t index;
+   uint32_t next;
+} upscaler_cell_t;
+
+/* A triangle that may have gone with the view, and where it is said to have */
+typedef struct upscaler_stray
+{
+   uint32_t prim;
+   uint32_t first; /* its outline, or the first of its vertices */
+   uint32_t count;
+   uint32_t novelty;
+   bool known;     /* by how far, in native pixels: */
+   bool astray;    /* not where the view has it */
+   double move[2];
+   const upscaler_prim_t *was; /* what it was, */
+   unsigned of[3];             /* by these of its corners, or planes */
+   bool corners;
+} upscaler_stray_t;
 
 struct rdp_upscaler
 {
@@ -319,6 +398,26 @@ struct rdp_upscaler
    upscaler_table_t kin_table;
    upscaler_table_t kin_ranks;
    bool kin_made;
+   /* what is known of how the view moved, and what may have gone with it */
+   upscaler_view_sample_t view_samples[UPSCALER_VIEW_SAMPLES];
+   unsigned view_seen;
+   /* how it moved in the frame shown before, where that is known */
+   double view[UPSCALER_PARTS][15];
+   double view_depth[UPSCALER_PARTS];
+   bool view_known[UPSCALER_PARTS];
+   /* signature -> how many of it went with the view, and from 1 << 16 on how
+    * many did not */
+   upscaler_table_t view_votes;
+   /* the frame before's triangles by where they are, the last for the large;
+    * made in a frame that asks for them */
+   uint32_t cell_first[UPSCALER_CELLS_WIDE * UPSCALER_CELLS_HIGH + 1];
+   upscaler_cell_t *cells;
+   unsigned cap_cells;
+   unsigned num_cells;
+   bool cells_made;
+   upscaler_stray_t *strays;
+   unsigned cap_strays;
+   unsigned num_strays;
    uint64_t kind;
    uint32_t colors[2];
    uint32_t shade_taken;
@@ -637,8 +736,11 @@ void rdp_upscaler_free(rdp_upscaler_t *u)
    upscaler_table_free(&u->prev_table);
    upscaler_table_free(&u->prev_exact);
    upscaler_table_free(&u->prev_texels);
+   upscaler_table_free(&u->view_votes);
    free(u->vertices);
    free(u->draws);
+   free(u->strays);
+   free(u->cells);
    free(u);
 }
 
@@ -660,6 +762,9 @@ bool rdp_upscaler_reserve(rdp_upscaler_t *u, unsigned triangles)
    ok = upscaler_table_reserve(&u->prev_table, triangles) && ok;
    ok = upscaler_table_reserve(&u->prev_exact, triangles) && ok;
    ok = upscaler_table_reserve(&u->prev_texels, triangles) && ok;
+   ok = upscaler_table_reserve(&u->view_votes, triangles) && ok;
+   ok = upscaler_grow((void**)&u->cells, &u->cap_cells, triangles * 2, sizeof(*u->cells)) && ok;
+   ok = upscaler_grow((void**)&u->strays, &u->cap_strays, triangles, sizeof(*u->strays)) && ok;
    ok = upscaler_grow((void**)&u->vertices, &u->cap_vertices, triangles * UPSCALER_FAN, sizeof(*u->vertices)) && ok;
    ok = upscaler_grow((void**)&u->draws, &u->cap_draws, triangles, sizeof(*u->draws)) && ok;
    return ok;
@@ -676,6 +781,7 @@ static void upscaler_forget(rdp_upscaler_t *u)
    u->num_places    = 0;
    u->prev          = NULL;
    u->prev_count    = 0;
+   memset(u->view_known, 0, sizeof(u->view_known));
    u->prev_record   = NULL;
    upscaler_table_clear(&u->prev_table);
    upscaler_table_clear(&u->prev_exact);
@@ -831,6 +937,7 @@ static upscaler_record_t *upscaler_record_for_draw(rdp_upscaler_t *u)
       rec->jitter_y   = upscaler_halton(j, 3) - 0.5f;
       rec->used       = true;
       rec->shown      = false;
+      rec->num_parts  = 0;
       rec->view[0]    = rec->view[1] = UPSCALER_VIEW_OPEN;
       rec->view[2]    = rec->view[3] = -UPSCALER_VIEW_OPEN;
    }
@@ -851,6 +958,24 @@ static void upscaler_view_add(float *view, const float *more)
       if (more[2 + i] > view[2 + i])
          view[2 + i] = more[2 + i];
    }
+}
+
+/* The part of the screen the scissor @of is, one of @rec's: UPSCALER_PARTS for
+ * none */
+static uint32_t upscaler_part_of(upscaler_record_t *rec, const float *of)
+{
+   unsigned i, k;
+   for (i = 0; i < rec->num_parts; i++)
+   {
+      for (k = 0; k < 4; k++)
+         if (fabsf(rec->parts[i][k] - of[k]) > UPSCALER_PART_ALIKE)
+            break;
+      if (k == 4)
+         return i;
+   }
+   if (i < UPSCALER_PARTS)
+      memcpy(rec->parts[rec->num_parts++], of, sizeof(rec->parts[0]));
+   return i;
 }
 
 static upscaler_prim_t *upscaler_add_prim(const rdp_upscaler_t *u, upscaler_record_t *rec,
@@ -875,13 +1000,17 @@ static upscaler_prim_t *upscaler_add_prim(const rdp_upscaler_t *u, upscaler_reco
    p->picture   = 0;
    p->mixed     = false;
    p->kin       = 0;
+   p->part      = UPSCALER_PARTS;
    p->stayed    = false;
    p->gone      = false;
    p->owed[0]   = 0.0;
    p->owed[1]   = 0.0;
    /* (what depth has a say in is the scene) */
    if (!(flags & RDP_UPSCALER_RECT) && (flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE)))
+   {
       upscaler_view_add(rec->view, u->scissor);
+      p->part = upscaler_part_of(rec, u->scissor);
+   }
    if (!(flags & RDP_UPSCALER_RECT) || signature)
    {
       if (!(count = upscaler_table_get(&rec->ordinals, signature)))
@@ -2369,14 +2498,16 @@ static const upscaler_prim_t *upscaler_match_cut(const rdp_upscaler_t *u,
 }
 
 /* 1 less the depth of @p at @x, @y, in native pixels: as one over how far away
- * it is there. 0 where that cannot be said. */
-static double upscaler_nearness(const upscaler_prim_t *p, double x, double y)
+ * it is there, and @slope, if not NULL, how much more that is a pixel right,
+ * and down. 0 where that cannot be said. */
+static double upscaler_nearness_slope(const upscaler_prim_t *p, double x, double y, double *slope)
 {
    /* (an outline's are along its left and its right edge, some of them one) */
    static const unsigned char upscaler_threes[4][3] = { { 0, 1, 2 }, { 0, 3, 5 }, { 0, 2, 4 }, { 1, 3, 5 } };
    const unsigned tries = (p->flags & UPSCALER_VERTICES) ? 1 : 4;
    const unsigned char *of = NULL;
    double most = 1.0, near_by, a, b;
+   double x1, y1, x2, y2, z1, z2;
    unsigned i;
    for (i = 0; i < tries; i++)
    {
@@ -2393,10 +2524,26 @@ static double upscaler_nearness(const upscaler_prim_t *p, double x, double y)
       return 0.0;
    x      -= p->x[of[0]];
    y      -= p->y[of[0]];
-   a       = (x * ((double)p->y[of[2]] - p->y[of[0]]) - y * ((double)p->x[of[2]] - p->x[of[0]])) / most;
-   b       = (y * ((double)p->x[of[1]] - p->x[of[0]]) - x * ((double)p->y[of[1]] - p->y[of[0]])) / most;
-   near_by = 1.0 - (p->z[of[0]] + a * ((double)p->z[of[1]] - p->z[of[0]]) + b * ((double)p->z[of[2]] - p->z[of[0]]));
+   x1      = (double)p->x[of[1]] - p->x[of[0]];
+   y1      = (double)p->y[of[1]] - p->y[of[0]];
+   x2      = (double)p->x[of[2]] - p->x[of[0]];
+   y2      = (double)p->y[of[2]] - p->y[of[0]];
+   z1      = (double)p->z[of[1]] - p->z[of[0]];
+   z2      = (double)p->z[of[2]] - p->z[of[0]];
+   a       = (x * y2 - y * x2) / most;
+   b       = (y * x1 - x * y1) / most;
+   near_by = 1.0 - (p->z[of[0]] + a * z1 + b * z2);
+   if (slope)
+   {
+      slope[0] = (z2 * y1 - z1 * y2) / most;
+      slope[1] = (z1 * x2 - z2 * x1) / most;
+   }
    return near_by > 0.0 ? near_by : 0.0;
+}
+
+static double upscaler_nearness(const upscaler_prim_t *p, double x, double y)
+{
+   return upscaler_nearness_slope(p, x, y, NULL);
 }
 
 /* Whether @p at (@x, @y), @was in the frame before, is as far away as it was
@@ -2821,8 +2968,9 @@ static void upscaler_planes_out(const double (*p)[3], const double (*q)[3],
  * the two are near, and the motion they give is the same at any scale. @x, @y:
  * a pixel of @p's, from the middle of the pass's image, that is @rx, @ry in
  * native pixels, @s of those to one. @affine: how it moved where @pl does not
- * say, or NULL where it did not; then that is all @pl says. */
-static void upscaler_planes_near(float *pl, const upscaler_prim_t *p, const upscaler_prim_t *q,
+ * say, or NULL where it did not; then that is all @pl says. Without @q it was
+ * @near_by there. */
+static void upscaler_planes_near(float *pl, const upscaler_prim_t *p, const upscaler_prim_t *q, double near_by,
       double rx, double ry, double x, double y, double s, const float *affine)
 {
    double d[2] = { 0.0, 0.0 };
@@ -2857,7 +3005,7 @@ static void upscaler_planes_near(float *pl, const upscaler_prim_t *p, const upsc
       d[1] = (affine[3] * rx + affine[4] * ry + affine[5] - ry) * s;
    }
    now = upscaler_nearness(p, rx, ry);
-   was = upscaler_nearness(q, rx + d[0] / s, ry + d[1] / s);
+   was = q ? upscaler_nearness(q, rx + d[0] / s, ry + d[1] / s) : near_by;
    /* (as far as can be is no distance; and twice as near is another thing) */
    if (now > 1e-5 && was > 1e-5 && was < now * 2.0 && now < was * 2.0)
       by = was / now;
@@ -3017,6 +3165,962 @@ static bool upscaler_laid_bare(const upscaler_prim_t *p, const upscaler_prim_t *
    return x[0] < x[1] && y[0] < y[1];
 }
 
+/* How much of the screen @p is, in native pixels, at most a part of it: what
+ * is off the screen is not of it */
+static double upscaler_view_area(const upscaler_prim_t *p, const rdp_upscaler_framebuffer_t *fb)
+{
+   const double most = fb->width * (double)fb->height / 16.0;
+   const double area = fabs(upscaler_area(p, upscaler_perms[0])) / 2.0;
+   return area < most ? area : most;
+}
+
+/* Whether all of @p is given one depth: a sky is, which is not that near and
+ * does not come nearer as the view goes on. (A wall seen straight from the
+ * front is that rarely, and is known without.) */
+static bool upscaler_view_even(const upscaler_prim_t *p)
+{
+   const double a    = upscaler_nearness(p, p->cx[0], p->cy[0]);
+   const double b    = upscaler_nearness(p, p->cx[1], p->cy[1]);
+   const double c    = upscaler_nearness(p, p->cx[2], p->cy[2]);
+   const double most = a > b ? (a > c ? a : c) : (b > c ? b : c);
+   return fabs(a - b) <= 0.0005 * most && fabs(a - c) <= 0.0005 * most;
+}
+
+/* What @p, that was @q, says of how the view moved: its corners, by @perm, or
+ * without that the planes @pick, from its pixel at (@rx, @ry) half way to
+ * those */
+static void upscaler_view_known(rdp_upscaler_t *u, const upscaler_prim_t *p, const upscaler_prim_t *q,
+      const unsigned *perm, const unsigned *pick, double rx, double ry, float ox, float oy,
+      const rdp_upscaler_framebuffer_t *fb)
+{
+   const double weight = upscaler_view_area(p, fb);
+   upscaler_view_sample_t sample;
+   unsigned i, at;
+   if (weight < 1.0)
+      return;
+   for (i = 0; i < 3; i++)
+   {
+      double *now = sample.now[i], *was = sample.was[i];
+      now[0] = p->cx[i];
+      now[1] = p->cy[i];
+      if (perm)
+      {
+         was[0] = q->cx[perm[i]];
+         was[1] = q->cy[perm[i]];
+      }
+      else
+      {
+         double d[2];
+         now[0] = now[0] < ox ? ox : now[0] > ox + fb->width  ? ox + fb->width  : now[0];
+         now[1] = now[1] < oy ? oy : now[1] > oy + fb->height ? oy + fb->height : now[1];
+         now[0] = (now[0] + rx) / 2.0;
+         now[1] = (now[1] + ry) / 2.0;
+         if (!upscaler_plane_motion(p, q, pick, now[0], now[1], d))
+            return;
+         was[0] = now[0] + d[0];
+         was[1] = now[1] + d[1];
+      }
+      now[2] = upscaler_nearness(p, now[0], now[1]);
+      was[2] = upscaler_nearness(q, was[0], was[1]);
+      sample.over_w[0][i] = p->plane[6][0] + p->plane[6][1] * now[0] + p->plane[6][2] * now[1];
+      sample.over_w[1][i] = q->plane[6][0] + q->plane[6][1] * was[0] + q->plane[6][2] * was[1];
+      if (now[2] <= 1e-5 || was[2] <= 1e-5 || sample.over_w[0][i] <= 0.0)
+         return;
+   }
+   sample.weight = weight;
+   at = u->view_seen++;
+   if (at >= UPSCALER_VIEW_SAMPLES)
+      /* (any of them as likely as any other) */
+      at = (unsigned)(((uint64_t)(uint32_t)(at * 2654435761u) * (at + 1u)) >> 32);
+   if (at < UPSCALER_VIEW_SAMPLES)
+      u->view_samples[at] = sample;
+}
+
+/* The place @at after the movement @view: false where it is behind the eye */
+static bool upscaler_view_apply(const double *view, const double *at, double *out)
+{
+   const double w = view[12] * at[0] + view[13] * at[1] + view[14] * at[2] + 1.0;
+   unsigned i;
+   if (w < 1e-3)
+      return false;
+   for (i = 0; i < 3; i++)
+      out[i] = (view[4 * i] * at[0] + view[4 * i + 1] * at[1] + view[4 * i + 2] * at[2] + view[4 * i + 3]) / w;
+   return true;
+}
+
+/* How near the farthest a depth can say is. A depth is one over how far away
+ * it is less that, and w one over that alone, but for a scale: each triangle
+ * that comes nearer says it. The middle one of @count, by their weights; 0
+ * where too few do. Of the frame @before, or this. */
+static double upscaler_view_far(const upscaler_view_sample_t *samples, unsigned count, bool before)
+{
+   double far_at[UPSCALER_VIEW_SAMPLES], weight[UPSCALER_VIEW_SAMPLES];
+   double all    = 0.0;
+   double so_far = 0.0;
+   unsigned i, j, n = 0;
+   for (i = 0; i < count; i++)
+   {
+      const upscaler_view_sample_t *v = &samples[i];
+      const double (*at_of)[3]        = (const double (*)[3])(before ? v->was : v->now);
+      const double *over_w            = v->over_w[before ? 1 : 0];
+      unsigned near_by = 0, away = 0;
+      double w_near, w_away, at;
+      for (j = 1; j < 3; j++)
+      {
+         if (at_of[j][2] > at_of[near_by][2]) near_by = j;
+         if (at_of[j][2] < at_of[away][2])    away    = j;
+      }
+      w_near = over_w[near_by];
+      w_away = over_w[away];
+      if (w_away <= 0.0 || w_near < 1.05 * w_away || at_of[near_by][2] < 1.05 * at_of[away][2])
+         continue;
+      at = (at_of[near_by][2] * w_away - at_of[away][2] * w_near) / (w_near - w_away);
+      /* in its order */
+      for (j = n++; j > 0 && far_at[j - 1] > at; j--)
+      {
+         far_at[j] = far_at[j - 1];
+         weight[j] = weight[j - 1];
+      }
+      far_at[j] = at;
+      weight[j] = v->weight;
+      all      += v->weight;
+   }
+   if (n < UPSCALER_VIEW_LEAST)
+      return 0.0;
+   for (i = 0; i < n - 1; i++)
+   {
+      so_far += weight[i];
+      if (so_far >= 0.5 * all)
+         break;
+   }
+   return far_at[i] > 0.0 ? far_at[i] : 0.0;
+}
+
+/* The movement @view that takes the @count samples @of, or the first that
+ * many, nearest to where they were, each by its @weight, or alike. How much
+ * nearer each place was, and that times where it was, are each a plane over
+ * where it is, as only a view moves. What they do not say, as where all are
+ * on one plane, is that nothing moved. */
+static bool upscaler_view_solve(const upscaler_view_sample_t *samples, const unsigned *of,
+      const double *weight, unsigned count, double *view)
+{
+   double m[4][7];
+   double sum = 0.0;
+   unsigned i, j, k, n;
+   memset(m, 0, sizeof(m));
+   for (n = 0; n < count; n++)
+   {
+      const upscaler_view_sample_t *v = &samples[of ? of[n] : n];
+      const double by                 = weight ? weight[n] : 1.0;
+      if (by <= 0.0)
+         continue;
+      for (k = 0; k < 3; k++)
+      {
+         const double *a = v->now[k];
+         const double *b = v->was[k];
+         const double w  = a[2] / b[2];
+         double row[7];
+         row[0] = a[0];
+         row[1] = a[1];
+         row[2] = a[2];
+         row[3] = 1.0;
+         row[4] = b[0] * w;
+         row[5] = b[1] * w;
+         row[6] = w;
+         for (i = 0; i < 4; i++)
+            for (j = i; j < 7; j++)
+               m[i][j] += by * row[i] * row[j];
+      }
+   }
+   for (i = 0; i < 4; i++)
+      sum += m[i][i];
+   if (!(sum > 0.0))
+      return false;
+   sum *= 1e-9 / 4.0;
+   for (i = 0; i < 4; i++)
+   {
+      m[i][i] += sum;
+      for (j = 0; j < i; j++)
+         m[i][j] = m[j][i];
+   }
+   m[0][4] += sum;
+   m[1][5] += sum;
+   m[3][6] += sum;
+   for (i = 0; i < 4; i++)
+   {
+      if (!(m[i][i] > sum * 1e-6))
+         return false;
+      for (j = i + 1; j < 4; j++)
+      {
+         const double by = m[j][i] / m[i][i];
+         for (k = i; k < 7; k++)
+            m[j][k] -= by * m[i][k];
+      }
+   }
+   for (k = 0; k < 3; k++)
+      for (i = 4; i-- > 0;)
+      {
+         double v = m[i][4 + k];
+         for (j = i + 1; j < 4; j++)
+            v -= m[i][j] * m[j][4 + k];
+         m[i][4 + k] = v / m[i][i];
+      }
+   if (!(m[3][6] > 1e-3))
+      return false;
+   for (i = 0; i < 4; i++)
+   {
+      view[i]     = m[i][4] / m[3][6];
+      view[4 + i] = m[i][5] / m[3][6];
+      view[8 + i] = i == 2 ? 1.0 / m[3][6] : 0.0;
+      if (i < 3)
+         view[12 + i] = m[i][6] / m[3][6];
+   }
+   return true;
+}
+
+/* How far from where it was the movement @view takes the farthest place of
+ * @sample, squared, over how far that may be */
+static double upscaler_view_off(const double *view, const upscaler_view_sample_t *sample, double unit)
+{
+   double most = 0.0;
+   unsigned i;
+   for (i = 0; i < 3; i++)
+   {
+      const double dx    = sample->was[i][0] - sample->now[i][0];
+      const double dy    = sample->was[i][1] - sample->now[i][1];
+      const double loose = UPSCALER_VIEW_WITHIN * unit + UPSCALER_VIEW_LOOSE * sqrt(dx * dx + dy * dy);
+      double to[3], off;
+      if (!upscaler_view_apply(view, sample->now[i], to))
+         return 1e9;
+      to[0] -= sample->was[i][0];
+      to[1] -= sample->was[i][1];
+      off    = (to[0] * to[0] + to[1] * to[1]) / (loose * loose);
+      if (off > most)
+         most = off;
+   }
+   return most;
+}
+
+/* How much of the screen's @count samples went as @view says, but for @within of
+ * what they may be off, squared; 0 as soon as that cannot be @least */
+static double upscaler_view_agree(const double *view, const upscaler_view_sample_t *samples,
+      unsigned count, double unit, double within, double all, double least)
+{
+   double part = 0.0;
+   unsigned i;
+   for (i = 0; i < count; i++)
+   {
+      if (upscaler_view_off(view, &samples[i], unit) < within)
+         part += samples[i].weight;
+      else if ((all -= samples[i].weight) <= least)
+         return 0.0;
+   }
+   return part;
+}
+
+/* @view made to be that of all that went about its way, the closer the more */
+static bool upscaler_view_refine(const upscaler_view_sample_t *samples, unsigned count,
+      double unit, double *view)
+{
+   double weight[UPSCALER_VIEW_SAMPLES];
+   double wide = 9.0;
+   unsigned i, t;
+   for (t = 0; t < 5; t++, wide = wide > 0.5 ? wide * 0.4 : wide)
+   {
+      for (i = 0; i < count; i++)
+      {
+         const double off = upscaler_view_off(view, &samples[i], unit) / wide;
+         weight[i] = off < 4.0 ? samples[i].weight / ((1.0 + off) * (1.0 + off)) : 0.0;
+      }
+      if (!upscaler_view_solve(samples, NULL, weight, count, view))
+         return false;
+   }
+   return true;
+}
+
+/* Whether two movements are about one, as a few of the samples have it */
+static bool upscaler_view_same(const double *a, const double *b,
+      const upscaler_view_sample_t *samples, unsigned count, double unit)
+{
+   unsigned i, same = 0;
+   for (i = 0; i < 8; i++)
+   {
+      const double *at = samples[i * count / 8].now[0];
+      double p[3], q[3];
+      if (     upscaler_view_apply(a, at, p) && upscaler_view_apply(b, at, q)
+            && fabs(p[0] - q[0]) < 8.0 * unit && fabs(p[1] - q[1]) < 8.0 * unit)
+         same++;
+   }
+   return same >= 6;
+}
+
+/* How the view may have moved, of what is known of where things were: those
+ * ways most of it went, by how much of the screen it is, the first the most.
+ * In half widths of the image, @unit a native pixel, from its middle. How many
+ * there are in @view, up to UPSCALER_VIEW_BEST; @went: how much of the whole
+ * went the first. */
+static unsigned upscaler_view_fit(const upscaler_view_sample_t *samples, unsigned count,
+      double unit, double (*view)[15], double *went)
+{
+   double upto[UPSCALER_VIEW_SAMPLES];
+   double parts[UPSCALER_VIEW_BEST];
+   double all     = 0.0;
+   double missing = 1.0;
+   uint32_t dice  = 1;
+   unsigned i, k, t, found = 0;
+   *went = 0.0;
+   if (count < UPSCALER_VIEW_LEAST)
+      return 0;
+   for (i = 0; i < count; i++)
+      upto[i] = all += samples[i].weight;
+   /* until one of nothing but what is right has most likely been made */
+   for (t = 0; t < UPSCALER_VIEW_GUESSES && missing > 0.01; t++)
+   {
+      unsigned some[UPSCALER_VIEW_GUESS];
+      double guess[15];
+      double part, right;
+      for (i = 0; i < UPSCALER_VIEW_GUESS; i++)
+      {
+         unsigned low = 0, high = count - 1;
+         double at;
+         dice = dice * 1664525u + 1013904223u;
+         at   = all * (dice / 4294967296.0);
+         while (low < high)
+         {
+            const unsigned mid = (low + high) / 2;
+            if (upto[mid] <= at)
+               low = mid + 1;
+            else
+               high = mid;
+         }
+         some[i] = low;
+      }
+      if (upscaler_view_solve(samples, some, NULL, UPSCALER_VIEW_GUESS, guess))
+      {
+         /* (a guess of so few is off by more) */
+         part = upscaler_view_agree(guess, samples, count, unit, 4.0, all,
+               found < UPSCALER_VIEW_BEST ? 0.0 : parts[found - 1]);
+         if (part > 0.0)
+         {
+            for (k = 0; k < found; k++)
+               if (upscaler_view_same(guess, view[k], samples, count, unit))
+                  break;
+            if (k == found && found < UPSCALER_VIEW_BEST)
+               parts[found++] = 0.0;
+            else if (k == found)
+               k--;
+            if (part > parts[k])
+            {
+               /* in its order */
+               for (; k > 0 && parts[k - 1] < part; k--)
+               {
+                  parts[k] = parts[k - 1];
+                  memcpy(view[k], view[k - 1], sizeof(guess));
+               }
+               parts[k] = part;
+               memcpy(view[k], guess, sizeof(guess));
+            }
+         }
+      }
+      right   = found ? parts[0] / all : 0.0;
+      missing = 1.0;
+      for (i = 0; i <= t; i++)
+         missing *= 1.0 - right * right * right;
+   }
+   if (found)
+      *went = parts[0] / all;
+   return found;
+}
+
+static bool upscaler_cell_put(rdp_upscaler_t *u, unsigned cell, uint32_t index)
+{
+   if (!upscaler_grow((void**)&u->cells, &u->cap_cells, u->num_cells + 1, sizeof(*u->cells)))
+      return false;
+   u->cells[u->num_cells].index = index;
+   u->cells[u->num_cells].next  = u->cell_first[cell];
+   u->cell_first[cell]          = ++u->num_cells;
+   return true;
+}
+
+/* The triangles of the frame before that wrote their depth, by the cells of the
+ * screen, from (@ox, @oy), they are in */
+static void upscaler_make_cells(rdp_upscaler_t *u, float ox, float oy, const rdp_upscaler_framebuffer_t *fb)
+{
+   const float wide = UPSCALER_CELLS_WIDE / (float)fb->width;
+   const float high = UPSCALER_CELLS_HIGH / (float)fb->height;
+   unsigned i;
+   int x, y;
+   if (u->cells_made)
+      return;
+   u->cells_made = true;
+   u->num_cells  = 0;
+   memset(u->cell_first, 0, sizeof(u->cell_first));
+   for (i = 0; i < u->prev_count; i++)
+   {
+      const upscaler_prim_t *q = &u->prev[i];
+      float x0, x1, y0, y1;
+      int from_x, to_x, from_y, to_y;
+      if ((q->flags & RDP_UPSCALER_RECT) || !(q->flags & RDP_UPSCALER_DEPTH_WRITE) || !q->signature)
+         continue;
+      x0 = x1 = q->cx[0];
+      y0 = y1 = q->cy[0];
+      for (x = 1; x < 3; x++)
+      {
+         if (q->cx[x] < x0) x0 = q->cx[x];
+         if (q->cx[x] > x1) x1 = q->cx[x];
+         if (q->cy[x] < y0) y0 = q->cy[x];
+         if (q->cy[x] > y1) y1 = q->cy[x];
+      }
+      /* (upscaler_inside has it a pixel larger) */
+      x0 = (x0 - 1.0f - ox) * wide;
+      x1 = (x1 + 1.0f - ox) * wide;
+      y0 = (y0 - 1.0f - oy) * high;
+      y1 = (y1 + 1.0f - oy) * high;
+      if (!(x1 >= 0.0f && y1 >= 0.0f && x0 <= UPSCALER_CELLS_WIDE && y0 <= UPSCALER_CELLS_HIGH))
+         continue;
+      from_x = x0 > 0.0f ? (int)x0 : 0;
+      from_y = y0 > 0.0f ? (int)y0 : 0;
+      to_x   = x1 < UPSCALER_CELLS_WIDE - 1 ? (int)x1 : UPSCALER_CELLS_WIDE - 1;
+      to_y   = y1 < UPSCALER_CELLS_HIGH - 1 ? (int)y1 : UPSCALER_CELLS_HIGH - 1;
+      if ((to_x - from_x + 1) * (to_y - from_y + 1) > UPSCALER_CELLS_MOST)
+      {
+         if (!upscaler_cell_put(u, UPSCALER_CELLS_WIDE * UPSCALER_CELLS_HIGH, i))
+            return;
+         continue;
+      }
+      for (y = from_y; y <= to_y; y++)
+         for (x = from_x; x <= to_x; x++)
+            if (!upscaler_cell_put(u, y * UPSCALER_CELLS_WIDE + x, i))
+               return;
+   }
+}
+
+/* The next after @at, or the first where that is 0, of the frame before's that
+ * are drawn as @p is, in its part of the screen, and have (@x, @y) in them;
+ * NULL: no other.
+ * @large: whether it is at the large ones, false for the first. */
+static const upscaler_prim_t *upscaler_cell_next(const rdp_upscaler_t *u, unsigned cell,
+      const upscaler_prim_t *p, double x, double y, uint32_t *at, bool *large)
+{
+   uint32_t next = *at ? u->cells[*at - 1].next : u->cell_first[cell];
+   for (;;)
+   {
+      const upscaler_prim_t *q;
+      if (!next)
+      {
+         if (*large)
+            return NULL;
+         *large = true;
+         next   = u->cell_first[UPSCALER_CELLS_WIDE * UPSCALER_CELLS_HIGH];
+         if (!next)
+            return NULL;
+      }
+      q = &u->prev[u->cells[next - 1].index];
+      if (q->signature == p->signature && q->part == p->part && upscaler_inside(q, x, y))
+      {
+         *at = next;
+         return q;
+      }
+      next = u->cells[next - 1].next;
+   }
+}
+
+/* Of the frame before the triangle that is what @p is where the view's
+ * movement has @p's pixel at (@rx, @ry), at (@x, @y) and @near_by, or NULL:
+ * then it is another that was there, or it went its own way. @pick: the
+ * planes that say so too, of one that shows there what @p does; without
+ * @unlike it is to, within @apart, and @stretch pixels farther 8 pixels right
+ * and down of there. *@alike: whether it does. */
+static const upscaler_prim_t *upscaler_match_view(const rdp_upscaler_t *u, unsigned cell,
+      const upscaler_prim_t *p, double rx, double ry, double x, double y, double near_by,
+      const double (*stretch)[2], double apart, bool unlike, unsigned *pick, bool *alike)
+{
+   const upscaler_prim_t *best = NULL;
+   double least                = UPSCALER_VIEW_NEAR * near_by;
+   const upscaler_prim_t *q;
+   uint32_t at = 0;
+   bool large  = false;
+   *alike      = false;
+   while ((q = upscaler_cell_next(u, cell, p, x, y, &at, &large)))
+   {
+      unsigned planes[3], k;
+      double off, d[2];
+      bool shows;
+      off = fabs(upscaler_nearness(q, x, y) - near_by);
+      if (off >= UPSCALER_VIEW_NEAR * near_by)
+         continue;
+      shows = upscaler_pick_planes(p, q, rx, ry, planes, d) && planes[0] == 4
+         && fabs(rx + d[0] - x) < apart && fabs(ry + d[1] - y) < apart;
+      for (k = 0; k < 2 && shows; k++)
+      {
+         double to[2];
+         shows = upscaler_plane_motion(p, q, planes, k ? rx : rx + 8.0, k ? ry + 8.0 : ry, to)
+            && fabs(to[0] - d[0] - stretch[k][0]) < 8.0 * UPSCALER_VIEW_STRAIN
+            && fabs(to[1] - d[1] - stretch[k][1]) < 8.0 * UPSCALER_VIEW_STRAIN;
+      }
+      if ((!shows && (!unlike || off >= UPSCALER_VIEW_THERE * near_by)) || (*alike && !shows) || (*alike == shows && off >= least))
+         continue;
+      least  = off;
+      best   = q;
+      *alike = shows;
+      if (shows)
+         memcpy(pick, planes, sizeof(planes));
+   }
+   return best;
+}
+
+/* Where @stray, @p, was after all: by @dx, @dy render pixels away, or as the
+ * planes @pl say. What the renderer draws from may be written to only. */
+static void upscaler_stray_out(const upscaler_stray_t *stray, const upscaler_prim_t *p, uint32_t novelty,
+      double dx, double dy, const float *pl, rdp_upscaler_vertex_t *vertices, rdp_upscaler_outline_t *outlines)
+{
+   const float writer_high = (float)(((p->writer >> 16) & 0xffu) | novelty);
+   unsigned j;
+   if (outlines)
+   {
+      rdp_upscaler_outline_t *o = &outlines[stray->first];
+      for (j = 0; j < 6; j++)
+         o->motion[j] = j == 2 ? (float)dx : j == 5 ? (float)dy : 0.0f;
+      memcpy(o->plane, pl, sizeof(o->plane));
+      o->writer_high = writer_high;
+      return;
+   }
+   for (j = 0; j < stray->count; j++)
+   {
+      rdp_upscaler_vertex_t *v = &vertices[stray->first + j];
+      v->motion_x    = (float)dx;
+      v->motion_y    = (float)dy;
+      v->writer_high = writer_high;
+      memcpy(v->plane, pl, sizeof(v->plane));
+   }
+}
+
+/* The view as its movement was found: @view over what is @unit a native pixel
+ * from (@mid_x, @mid_y), and as near as it is and @far_at over @depth */
+typedef struct upscaler_view_moved
+{
+   double view[15];
+   double mid_x, mid_y, unit;
+   double far_at, depth;   /* that of the frame before is @far_was */
+   double far_was;
+} upscaler_view_moved_t;
+
+/* A triangle's place, which the view's movement has elsewhere */
+typedef struct upscaler_view_place
+{
+   double x, y;            /* a pixel of it, */
+   double move[2];         /* how far from there it was, */
+   double near_by;         /* and how near */
+   double stretch[2][2];   /* how much farther 8 pixels right, and down, are */
+   double slope[3];        /* its nearness over the screen, as the view has it */
+   double apart;           /* how many pixels off that may be */
+} upscaler_view_place_t;
+
+/* The samples as the view is to have them */
+static void upscaler_view_measure(const upscaler_view_moved_t *m, upscaler_view_sample_t *samples, unsigned count)
+{
+   unsigned i, j;
+   for (i = 0; i < count; i++)
+      for (j = 0; j < 6; j++)
+      {
+         double *at = j > 2 ? samples[i].was[j - 3] : samples[i].now[j];
+         at[0] = (at[0] - m->mid_x) * m->unit;
+         at[1] = (at[1] - m->mid_y) * m->unit;
+         at[2] = (at[2] + (j > 2 ? m->far_was : m->far_at)) / m->depth;
+      }
+}
+
+/* Where @p's pixel at (@rx, @ry) went as the view did. False where that cannot
+ * be said. */
+static bool upscaler_view_place(const upscaler_view_moved_t *m, const upscaler_prim_t *p,
+      double rx, double ry, upscaler_view_place_t *out)
+{
+   const double unit = m->unit;
+   double at[3], to[3];
+   double *n = out->slope;
+   unsigned k;
+   at[2] = upscaler_nearness_slope(p, rx, ry, n + 1);
+   if (at[2] <= 1e-5)
+      return false;
+   n[1] /= unit * m->depth;
+   n[2] /= unit * m->depth;
+   at[0] = (rx - m->mid_x) * unit;
+   at[1] = (ry - m->mid_y) * unit;
+   at[2] = (at[2] + m->far_at) / m->depth;
+   n[0]  = at[2] - n[1] * at[0] - n[2] * at[1];
+   if (!upscaler_view_apply(m->view, at, to) || to[2] <= 0.0)
+      return false;
+   out->x       = rx;
+   out->y       = ry;
+   out->move[0] = to[0] / unit + m->mid_x - rx;
+   out->move[1] = to[1] / unit + m->mid_y - ry;
+   out->near_by = to[2] * m->depth - m->far_was;
+   for (k = 0; k < 2; k++)
+   {
+      double by[3], went[3];
+      by[0] = at[0] + (k ? 0.0 : 8.0 * unit);
+      by[1] = at[1] + (k ? 8.0 * unit : 0.0);
+      by[2] = at[2] + 8.0 * unit * n[1 + k];
+      if (!upscaler_view_apply(m->view, by, went))
+         return false;
+      out->stretch[k][0] = (went[0] - to[0]) / unit - (k ? 0.0 : 8.0);
+      out->stretch[k][1] = (went[1] - to[1]) / unit - (k ? 8.0 : 0.0);
+   }
+   out->apart = UPSCALER_VIEW_APART * (UPSCALER_VIEW_WITHIN + UPSCALER_VIEW_LOOSE
+         * sqrt(out->move[0] * out->move[0] + out->move[1] * out->move[1]));
+   return true;
+}
+
+/* How far from where it is said to have been @stray was by the view */
+static double upscaler_stray_off(const upscaler_stray_t *stray, const upscaler_view_place_t *at)
+{
+   const double x = fabs(at->move[0] - stray->move[0]);
+   const double y = fabs(at->move[1] - stray->move[1]);
+   return x > y ? x : y;
+}
+
+/* Whether @stray may well have been where it is said to: as near as the view
+ * has it, and off to one side alone. What is known of the view, off a floor or
+ * a wall, says less of what is not on it, and is off by how far that is from
+ * it: along the one or the other. */
+static bool upscaler_stray_beside(const upscaler_stray_t *stray, const upscaler_view_place_t *at)
+{
+   double near_by;
+   if (!stray->known)
+      return false;
+   if (     fabs(at->move[0] - stray->move[0]) >= at->apart
+         && fabs(at->move[1] - stray->move[1]) >= at->apart)
+      return false;
+   near_by = upscaler_nearness(stray->was, at->x + stray->move[0], at->y + stray->move[1]);
+   return fabs(near_by - at->near_by) < UPSCALER_VIEW_LEVEL * at->near_by;
+}
+
+/* The cell of the screen (@x, @y) is in, which is on it */
+static unsigned upscaler_view_cell(double x, double y, const rdp_upscaler_framebuffer_t *fb)
+{
+   unsigned cx = (unsigned)(x * UPSCALER_CELLS_WIDE / fb->width);
+   unsigned cy = (unsigned)(y * UPSCALER_CELLS_HIGH / fb->height);
+   if (cx > UPSCALER_CELLS_WIDE - 1) cx = UPSCALER_CELLS_WIDE - 1;
+   if (cy > UPSCALER_CELLS_HIGH - 1) cy = UPSCALER_CELLS_HIGH - 1;
+   return cy * UPSCALER_CELLS_WIDE + cx;
+}
+
+/* upscaler_match_view, where that is on the screen */
+static const upscaler_prim_t *upscaler_stray_match(const rdp_upscaler_t *u, const upscaler_prim_t *p,
+      const upscaler_view_place_t *at, float ox, float oy,
+      const rdp_upscaler_framebuffer_t *fb, bool unlike, unsigned *pick, bool *alike)
+{
+   const double x = at->x + at->move[0];
+   const double y = at->y + at->move[1];
+   *alike = false;
+   if (x < ox || x > ox + fb->width || y < oy || y > oy + fb->height)
+      return NULL;
+   return upscaler_match_view(u, upscaler_view_cell(x - ox, y - oy, fb), p, at->x, at->y, x, y, at->near_by,
+         (const double (*)[2])at->stretch, at->apart, unlike, pick, alike);
+}
+
+/* What the triangles say of the view as @m has its movement: those that went as
+ * it has it, and those it finds. How much of all there is that is. Of each
+ * @step'th of them in @part of the screen. */
+static double upscaler_view_gather(rdp_upscaler_t *u, const upscaler_record_t *rec,
+      const rdp_upscaler_framebuffer_t *fb, float ox, float oy, const upscaler_view_moved_t *m, uint32_t part, unsigned step)
+{
+   double all = 0.0, some = 0.0;
+   unsigned i;
+   u->view_seen = 0;
+   for (i = 0; i < u->num_strays; i += step)
+   {
+      const upscaler_stray_t *stray = &u->strays[i];
+      const upscaler_prim_t *p      = &rec->prims[stray->prim];
+      double area;
+      const upscaler_prim_t *q;
+      upscaler_view_place_t at;
+      double rx, ry;
+      unsigned pick[3];
+      bool alike;
+      if (p->part != part)
+         continue;
+      area = upscaler_view_area(p, fb);
+      all += area;
+      upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+      if (!upscaler_view_place(m, p, rx, ry, &at))
+         continue;
+      if (stray->known && upscaler_stray_off(stray, &at) < at.apart)
+         upscaler_view_known(u, p, stray->was, stray->corners ? stray->of : NULL, stray->of, rx, ry, ox, oy, fb);
+      else if ((q = upscaler_stray_match(u, p, &at, ox, oy, fb, false, pick, &alike)))
+         upscaler_view_known(u, p, q, NULL, pick, rx, ry, ox, oy, fb);
+      else
+      {
+         if (upscaler_stray_beside(stray, &at))
+            upscaler_view_known(u, p, stray->was, stray->corners ? stray->of : NULL, stray->of, rx, ry, ox, oy, fb);
+         continue;
+      }
+      some += area;
+   }
+   return all > 0.0 ? some / all : 0.0;
+}
+
+/* How the view moved, of what the frame's triangles say: the ways most of them
+ * went are made out first, and the one before it, which it may go on with, and
+ * hold where those are. That is right which finds the most. What went as that
+ * has it, or is found by it, says more, until all the screen does. False where
+ * it is not of enough of them. @went: how much of all did at once. That of the
+ * player whose part of the screen is @which. */
+static bool upscaler_view_find(rdp_upscaler_t *u, const upscaler_record_t *rec,
+      const rdp_upscaler_framebuffer_t *fb, float ox, float oy, uint32_t which,
+      upscaler_view_moved_t *m, double *went)
+{
+   double views[UPSCALER_VIEW_BEST + 1][15];
+   double part = 0.0;
+   unsigned count, i, t, found;
+   const bool given = u->view_known[which];
+   u->view_known[which] = false;
+   u->view_seen         = 0;
+   for (i = 0; i < u->num_strays; i++)
+   {
+      const upscaler_stray_t *stray = &u->strays[i];
+      const upscaler_prim_t *p      = &rec->prims[stray->prim];
+      double rx, ry;
+      if (!stray->known || p->part != which)
+         continue;
+      upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+      upscaler_view_known(u, p, stray->was, stray->corners ? stray->of : NULL, stray->of, rx, ry, ox, oy, fb);
+   }
+   count = u->view_seen < UPSCALER_VIEW_SAMPLES ? u->view_seen : UPSCALER_VIEW_SAMPLES;
+   if (count < UPSCALER_VIEW_LEAST)
+      return false;
+   m->mid_x   = ox + fb->width / 2.0;
+   m->mid_y   = oy + fb->height / 2.0;
+   m->unit    = 2.0 / fb->width;
+   m->far_at  = upscaler_view_far(u->view_samples, count, false);
+   m->far_was = upscaler_view_far(u->view_samples, count, true);
+   /* (one, but for how well each is known, unless the game has another) */
+   if (fabs(m->far_at - m->far_was) < 0.03 * m->far_at)
+      m->far_at = m->far_was = (m->far_at + m->far_was) / 2.0;
+   m->depth   = 0.0;
+   for (i = 0; i < count; i++)
+      m->depth += u->view_samples[i].now[0][2] + m->far_at;
+   m->depth /= count;
+   upscaler_view_measure(m, u->view_samples, count);
+   found = upscaler_view_fit(u->view_samples, count, m->unit, views, went);
+   if (*went >= UPSCALER_VIEW_ALL)
+   {
+      memcpy(m->view, views[0], sizeof(m->view));
+      upscaler_view_refine(u->view_samples, count, m->unit, m->view);
+      return true;
+   }
+   if (given)
+   {
+      memcpy(views[found], u->view[which], sizeof(u->view[which]));
+      /* (of another measure of nearness) */
+      for (i = 2; i < 15; i += 4)
+         views[found][i] *= m->depth / u->view_depth[which];
+      for (i = 8; i < 12; i++)
+         views[found][i] *= u->view_depth[which] / m->depth;
+      found++;
+   }
+   upscaler_make_cells(u, ox, oy, fb);
+   for (i = 0; i < found; i++)
+   {
+      double finds;
+      memcpy(m->view, views[i], sizeof(m->view));
+      finds = upscaler_view_gather(u, rec, fb, ox, oy, m, which, 1 + u->num_strays / UPSCALER_VIEW_JUDGES);
+      if (finds > part)
+      {
+         part = finds;
+         memcpy(views[0], views[i], sizeof(m->view));
+      }
+   }
+   if (part <= 0.0)
+      return false;
+   memcpy(m->view, views[0], sizeof(m->view));
+   part = upscaler_view_gather(u, rec, fb, ox, oy, m, which, 1 + u->num_strays / UPSCALER_VIEW_TELL);
+   for (t = 0; t < UPSCALER_VIEW_ROUNDS; t++)
+   {
+      double finds;
+      count = u->view_seen < UPSCALER_VIEW_SAMPLES ? u->view_seen : UPSCALER_VIEW_SAMPLES;
+      if (count < UPSCALER_VIEW_LEAST)
+         break;
+      upscaler_view_measure(m, u->view_samples, count);
+      if (!upscaler_view_refine(u->view_samples, count, m->unit, m->view))
+         break;
+      finds = upscaler_view_gather(u, rec, fb, ox, oy, m, which, 1 + u->num_strays / UPSCALER_VIEW_TELL);
+      if (finds < part)
+         break;
+      part = finds;
+      memcpy(views[0], m->view, sizeof(m->view));
+   }
+   memcpy(m->view, views[0], sizeof(m->view));
+   if (part < UPSCALER_VIEW_PART)
+      return false;
+   memcpy(u->view[which], m->view, sizeof(m->view));
+   u->view_depth[which] = m->depth;
+   u->view_known[which] = true;
+   return true;
+}
+
+/* Whether all that is @p's in the frame before, where the view has it, is
+ * farther than it was: nothing hid it then, and the view is not known well
+ * there */
+static bool upscaler_view_beyond(const rdp_upscaler_t *u, const upscaler_prim_t *p, const upscaler_view_place_t *at,
+      float ox, float oy, const rdp_upscaler_framebuffer_t *fb)
+{
+   const double x = at->x + at->move[0];
+   const double y = at->y + at->move[1];
+   const upscaler_prim_t *q;
+   uint32_t from = 0;
+   bool large    = false;
+   bool beyond   = false;
+   unsigned cell;
+   if (x < ox || x > ox + fb->width || y < oy || y > oy + fb->height)
+      return false;
+   cell = upscaler_view_cell(x - ox, y - oy, fb);
+   while ((q = upscaler_cell_next(u, cell, p, x, y, &from, &large)))
+   {
+      if (upscaler_nearness(q, x, y) > (1.0 - 2.0 * UPSCALER_VIEW_THERE) * at->near_by)
+         return false;
+      beyond = true;
+   }
+   return beyond;
+}
+
+/* @stray, @p, was where the view's movement has it, @at: as @pick, its planes
+ * and those of what it was, @q, say, or without as the plane it is in went. @q
+ * is NULL where nothing is known to have been it. */
+static void upscaler_stray_follow(const upscaler_stray_t *stray, upscaler_prim_t *p, const upscaler_prim_t *q,
+      const upscaler_view_moved_t *m, const upscaler_view_place_t *at, const unsigned *pick, float s,
+      rdp_upscaler_vertex_t *vertices, rdp_upscaler_outline_t *outlines)
+{
+   static const unsigned own[3] = { 0, 1, 2 };
+   const double x   = at->x + at->move[0];
+   const double y   = at->y + at->move[1];
+   uint32_t novelty = stray->novelty & UPSCALER_FRONT;
+   uint32_t fade, changes;
+   float affine[6]  = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+   float pl[18];
+   affine[2] = (float)at->move[0];
+   affine[5] = (float)at->move[1];
+   if (pick)
+      upscaler_planes_out((const double (*)[3])p->plane, (const double (*)[3])q->plane, pick,
+            m->mid_x, m->mid_y, s, pl);
+   else
+   {
+      /* (over 1, x and y in native pixels) */
+      double now[3][3], was[3][3];
+      unsigned k;
+      for (k = 0; k < 3; k++)
+      {
+         const double *row = &m->view[k == 2 ? 12 : 4 * k];
+         const double one  = k == 2 ? 1.0 : row[3];
+         now[k][1] = (row[0] + row[2] * at->slope[1]) * m->unit;
+         now[k][2] = (row[1] + row[2] * at->slope[2]) * m->unit;
+         now[k][0] = one + row[2] * at->slope[0] - now[k][1] * m->mid_x - now[k][2] * m->mid_y;
+         was[k][0] = k == 0 ? -m->mid_x * m->unit : k == 1 ? -m->mid_y * m->unit : 1.0;
+         was[k][1] = k == 0 ? m->unit : 0.0;
+         was[k][2] = k == 1 ? m->unit : 0.0;
+      }
+      upscaler_planes_out((const double (*)[3])now, (const double (*)[3])was, own, m->mid_x, m->mid_y, s, pl);
+   }
+   upscaler_planes_near(pl, p, pick ? q : NULL, at->near_by, at->x, at->y, (at->x - m->mid_x) * s, (at->y - m->mid_y) * s, s, affine);
+   p->owed[0] = p->owed[1] = 0.0;
+   if (q)
+   {
+      fade     = upscaler_fade(p, q, upscaler_shade_apart(p, q, own, at->x, at->y, x, y));
+      changes  = upscaler_changes(p, q, s) << RDP_UPSCALER_FADE_SHIFT;
+      novelty |= changes > fade ? changes : fade;
+   }
+   upscaler_stray_out(stray, p, novelty, at->move[0] * s, at->move[1] * s, pl, vertices, outlines);
+}
+
+/* The triangles that took another for theirs, or found none: a landscape cut
+ * anew as it comes nearer, one of the same tile over and over. The view's
+ * movement says where they were, where the frame before had their surface
+ * there: that of the player whose @part of the screen it is. */
+static void upscaler_follow_view(rdp_upscaler_t *u, const upscaler_record_t *rec,
+      const rdp_upscaler_framebuffer_t *fb, float ox, float oy, float s,
+      uint32_t part, rdp_upscaler_vertex_t *vertices, rdp_upscaler_outline_t *outlines)
+{
+   static const float none[18];
+   const float *edge = rec->parts[part];
+   upscaler_view_moved_t m;
+   double went;
+   unsigned i, round;
+
+   if (!upscaler_view_find(u, rec, fb, ox, oy, part, &m, &went))
+      return;
+   upscaler_table_clear(&u->view_votes);
+   upscaler_make_cells(u, ox, oy, fb);
+   /* Those that show there what they do first. Then what is of the scenery, as
+    * others of its picture are that went with the view, and says it was
+    * elsewhere: that is another it took for its own. What goes by itself has
+    * no others that did. Where nothing is that it is, it was off the screen,
+    * or hidden, or cut another way: which of them the motion pass sees, and it
+    * has no history for this one frame, or it has. */
+   for (round = 0; round < 2; round++)
+      for (i = 0; i < u->num_strays; i++)
+      {
+         upscaler_stray_t *stray = &u->strays[i];
+         upscaler_prim_t *p      = &rec->prims[stray->prim];
+         const upscaler_prim_t *q;
+         upscaler_view_place_t at;
+         uint32_t *votes;
+         double rx, ry, off;
+         unsigned pick[3];
+         bool alike;
+
+         if (p->part != part)
+            continue;
+         if (round ? !stray->astray : stray->known && went >= UPSCALER_VIEW_ALL)
+            continue;
+         upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+         if (!upscaler_view_place(&m, p, rx, ry, &at))
+            continue;
+         off = upscaler_stray_off(stray, &at);
+         if (!round)
+         {
+            q     = NULL;
+            votes = upscaler_table_get(&u->view_votes, p->signature);
+            if (     (stray->known && off < at.apart)
+                  || (q = upscaler_stray_match(u, p, &at, ox, oy, fb, false, pick, &alike)))
+            {
+               if (votes && (*votes & 0xffffu) < 0xffffu)
+                  *votes += 1u;
+               if (q)
+                  upscaler_stray_follow(stray, p, q, &m, &at, pick, s, vertices, outlines);
+               continue;
+            }
+            stray->astray = !upscaler_stray_beside(stray, &at);
+            if (!stray->astray)
+               continue;
+            if (stray->known && votes && *votes < 0xffff0000u)
+               *votes += 1u << 16;
+            continue;
+         }
+         votes = upscaler_table_get(&u->view_votes, p->signature);
+         q     = upscaler_stray_match(u, p, &at, ox, oy, fb, true, pick, &alike);
+         if (     (stray->known || !q)
+               && (!votes || (*votes & 0xffffu) < 2 || (*votes & 0xffffu) * 2 < *votes >> 16))
+            continue;
+         if (!q && upscaler_view_beyond(u, p, &at, ox, oy, fb))
+            continue;
+         /* (an edge of the screen is where the view is known the least) */
+         if (!q && stray->known && off < 2.0 * at.apart)
+            continue;
+         /* (off its part of the screen it is another player's that is there) */
+         rx += at.move[0];
+         ry += at.move[1];
+         if (     !q && rec->num_parts > 1 && (rx < edge[0] || ry < edge[1] || rx > edge[2] || ry > edge[3])
+               && rx >= ox && ry >= oy && rx <= ox + fb->width && ry <= oy + fb->height)
+         {
+            p->owed[0] = p->owed[1] = 0.0;
+            upscaler_stray_out(stray, p, (stray->novelty & UPSCALER_FRONT) | UPSCALER_FRESH, 0.0, 0.0, none,
+                  vertices, outlines);
+         }
+         else
+            upscaler_stray_follow(stray, p, q, &m, &at, NULL, s, vertices, outlines);
+      }
+}
+
 static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
       const rdp_upscaler_framebuffer_t *fb, unsigned scale, bool still,
       rdp_upscaler_outlines_fn outlines_of, void *ctx,
@@ -3062,7 +4166,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
 
    memset(&image_trail, 0, sizeof(image_trail));
    memset(&kin_trail, 0, sizeof(kin_trail));
-   u->kin_made = false;
+   u->kin_made   = false;
+   u->num_strays = 0;
+   u->cells_made = false;
    upscaler_trail_start(u, &trail, signature);
    /* From here on nothing is drawn that depth has a say in: the
     * rectangles are what is laid over the scene, not its background. And
@@ -3484,7 +4590,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          if (q && !still && !fresh && !backdrop)
          {
             upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
-            upscaler_planes_near(pl, p, q, rx, ry, (rx - ox - fb->width / 2.0) * s, (ry - oy - fb->height / 2.0) * s,
+            upscaler_planes_near(pl, p, q, 0.0, rx, ry, (rx - ox - fb->width / 2.0) * s, (ry - oy - fb->height / 2.0) * s,
                   s, moved ? affine : NULL);
          }
          count = outlines ? 1 : (p->flags & UPSCALER_VERTICES) ? 3 : UPSCALER_FAN;
@@ -3516,6 +4622,28 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             fade     = upscaler_fade(p, q, shade);
             changes  = upscaler_changes(p, q, s) << RDP_UPSCALER_FADE_SHIFT;
             novelty |= changes > fade ? changes : fade;
+         }
+         if (     !still && !(p->flags & RDP_UPSCALER_TRANSLUCENT) && !backdrop && !slides
+               && (p->flags & RDP_UPSCALER_DEPTH_WRITE)
+               && (p->flags & RDP_UPSCALER_TEXTURED) && (p->flags & RDP_UPSCALER_PERSPECTIVE)
+               && !upscaler_view_even(p))
+         {
+            if (upscaler_grow((void**)&u->strays, &u->cap_strays, u->num_strays + 1, sizeof(*u->strays)))
+            {
+               upscaler_stray_t *stray = &u->strays[u->num_strays++];
+               upscaler_reference(p, ox, oy, fb->width, fb->height, &rx, &ry);
+               stray->prim    = i;
+               stray->first   = num_vertices;
+               stray->count   = count;
+               stray->novelty = novelty;
+               stray->known   = !fresh;
+               stray->astray  = false;
+               stray->was     = q;
+               stray->corners = !told && !planes;
+               memcpy(stray->of, stray->corners ? perm : pick, sizeof(stray->of));
+               stray->move[0] = told || planes ? d[0] : moved ? affine[0] * rx + affine[1] * ry + affine[2] - rx : 0.0;
+               stray->move[1] = told || planes ? d[1] : moved ? affine[3] * rx + affine[4] * ry + affine[5] - ry : 0.0;
+            }
          }
          /* (as a backdrop's rectangles are) */
          hidden  = !(flags & (RDP_UPSCALER_DEPTH_TEST | RDP_UPSCALER_DEPTH_WRITE));
@@ -3581,6 +4709,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
 
    if (!still)
    {
+      for (i = 0; i < rec->num_parts && u->num_strays; i++)
+         upscaler_follow_view(u, rec, fb, ox, oy, s, i, vertices, outlines);
       u->view_moved = view_moved > view_stayed;
       out->reset    = rec->num_prims >= UPSCALER_SCENE_LEAST && known * UPSCALER_SCENE_KNOWN < rec->num_prims;
    }
@@ -3785,6 +4915,7 @@ void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state)
       mark->num_away  = rec->num_away;
       mark->num_named = rec->num_named;
       memcpy(mark->view, rec->view, sizeof(mark->view));
+      mark->num_parts = rec->num_parts;
       mark->used      = rec->used;
       mark->shown     = rec->shown;
    }
@@ -3842,6 +4973,7 @@ static bool upscaler_go_back(rdp_upscaler_t *u, upscaler_record_t *rec, const up
    rec->num_away  = mark->num_away;
    rec->num_named = mark->num_named;
    memcpy(rec->view, mark->view, sizeof(rec->view));
+   rec->num_parts = mark->num_parts;
    return upscaler_count_again(rec);
 }
 

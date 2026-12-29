@@ -1670,6 +1670,166 @@ static void test_cut_tiles(void)
    }
 }
 
+/* The land triangle @tri from @cx, @cz, turned by @yaw: its texels are where on
+ * the land it is from @tile, however it is cut; a depth says no farther than
+ * 200 */
+static void draw_land(rdp_upscaler_t *u, const double tri[3][3], const double *from,
+      double tile_x, double tile_z, uint64_t signature, unsigned id)
+{
+   double at[3][2], of[3][3], planes[9], det;
+   float xyz[9];
+   unsigned i, k;
+   for (i = 0; i < 3; i++)
+   {
+      const double x = tri[i][0] - from[0], z = tri[i][2] - from[1];
+      const double w = -(z * cos(from[2]) + x * sin(from[2]));
+      at[i][0] = 160.0 + 160.0 * (x * cos(from[2]) - z * sin(from[2])) / w;
+      at[i][1] = 60.0 - 160.0 * tri[i][1] / w;
+      of[i][0] = (tri[i][0] - tile_x) / w;
+      of[i][1] = (tri[i][2] - tile_z) / w;
+      of[i][2] = 1.0 / w;
+      xyz[3 * i]     = (float)at[i][0];
+      xyz[3 * i + 1] = (float)at[i][1];
+      xyz[3 * i + 2] = (float)(1.0 - (1.0 / w - 1.0 / 200.0));
+   }
+   det = (at[1][0] - at[0][0]) * (at[2][1] - at[0][1]) - (at[2][0] - at[0][0]) * (at[1][1] - at[0][1]);
+   for (k = 0; k < 3; k++)
+   {
+      const double a = of[1][k] - of[0][k], b = of[2][k] - of[0][k];
+      planes[3 * k + 1] = (a * (at[2][1] - at[0][1]) - b * (at[1][1] - at[0][1])) / det;
+      planes[3 * k + 2] = (b * (at[1][0] - at[0][0]) - a * (at[2][0] - at[0][0])) / det;
+      planes[3 * k]     = of[0][k] - planes[3 * k + 1] * at[0][0] - planes[3 * k + 2] * at[0][1];
+   }
+   rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+   rdp_upscaler_triangle_vertices(u, xyz, planes, signature, id, RDP_UPSCALER_DEPTH_TEST
+         | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE);
+}
+
+/* Where the place @at of the land is on the screen, seen as draw_land does */
+static void land_at(const double *at, const double *from, double *out)
+{
+   const double x = at[0] - from[0], z = at[2] - from[1];
+   const double w = -(z * cos(from[2]) + x * sin(from[2]));
+   out[0] = (160.0 + 160.0 * (x * cos(from[2]) - z * sin(from[2])) / w) * SCALE;
+   out[1] = (60.0 - 160.0 * at[1] / w) * SCALE;
+}
+
+/* A landscape the view goes over, by the most of a tile, and turns from: a
+ * third of it is one tile over and over, of which the next is where the one
+ * before was. All of it went as the view did, as did a piece that is cut
+ * anew. What is new above it has no history, and what goes by itself went
+ * its own way. And two players go over it, each by a part of the screen, each
+ * another way. */
+static void test_land(unsigned players)
+{
+   static const double seen_from[2][2][3] = {
+      { { 0.0, 0.0, 0.0 }, { 0.4, -2.2, 0.08 } },
+      { { 0.5, 0.0, 0.05 }, { 0.3, -0.4, -0.02 } } };
+   double middle[102][3];
+   unsigned from[102];
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   unsigned n, i, j, k, count = 0, wrong = 0, seen = 0;
+   rdp_upscaler_configure(u, true, 8, false);
+   for (n = 0; n < 2; n++)
+   {
+      double tri[3][3];
+      scanout(u, FB, &g);
+      count = 0;
+      for (j = 0; j < 51 * players; j++)
+      {
+         /* in another order, seen from elsewhere */
+         const double (*views)[3] = seen_from[j / 51];
+         const unsigned l         = j % 51;
+         const double x0 = -9.0 + 3.0 * ((n ? 23 - l / 2 : l / 2) % 6);
+         const double z0 = -4.0 - 3.0 * ((n ? 23 - l / 2 : l / 2) / 6);
+         double tile_x   = x0, tile_z = z0;
+         uint64_t signature;
+         unsigned id;
+         i = n ? 23 - l / 2 : l / 2;
+         k = l & 1;
+         if (l < 48)
+         {
+            const double far_x = k ? 3.0 : 0.0;
+            tri[0][0] = x0 + far_x; tri[0][1] = -2.0;                 tri[0][2] = z0 - far_x;
+            tri[1][0] = x0 + 3.0;   tri[1][1] = -2.0 + 0.1 * (i % 3); tri[1][2] = z0;
+            tri[2][0] = x0;         tri[2][1] = -2.0;                 tri[2][2] = z0 - 3.0;
+            signature = sig(i % 3 ? 200 + i : 300);
+            id        = i % 3 ? l + 1 : 101;
+            if (n && i % 3)
+               id = 2 * i + k + 1;
+            /* a half of it */
+            if (n && i == 9 && !k)
+            {
+               tri[2][0] = 1.5;
+               tri[2][2] = -8.5;
+               id        = 102;
+            }
+         }
+         else
+         {
+            /* one that is not there before, one that goes to the side, and
+             * one that stands */
+            const double side = l == 49 && n ? 0.5 : 0.0;
+            if (l == 48 && !n)
+               continue;
+            tile_x    = side;
+            tile_z    = -8.0;
+            tri[0][0] = -2.0 + 2.0 * (l - 48) + side; tri[0][1] = -1.0; tri[0][2] = -8.0;
+            tri[1][0] = tri[0][0] + 1.0;              tri[1][1] = -1.0; tri[1][2] = -8.0;
+            tri[2][0] = tri[0][0];                    tri[2][1] = -1.5; tri[2][2] = -9.0;
+            signature = sig(400 + l);
+            id        = l + 100;
+         }
+         if (players > 1)
+            rdp_upscaler_set_scissor(u, 0.0f, j < 51 ? 0.0f : 120.0f, 320.0f, j < 51 ? 120.0f : 240.0f);
+         from[count] = j;
+         draw_land(u, (const double (*)[3])tri, views[n], tile_x, tile_z, signature, id);
+         for (k = 0; k < 3; k++)
+            middle[count][k] = (tri[0][k] + tri[1][k] + tri[2][k]) / 3.0;
+         count++;
+      }
+   }
+   scanout(u, FB, &g);
+   CHECK(g.num_vertices == 3 * count, "all of the land is there");
+   for (i = 0; i < count && g.num_vertices == 3 * count; i++)
+   {
+      const rdp_upscaler_vertex_t *v = &g.vertices[3 * i];
+      const bool fresh = ((unsigned)v->writer_high & 256u) != 0;
+      double now[2], was[2], mx = 0.0, my = 0.0;
+      const double (*views)[3] = seen_from[from[i] / 51];
+      const unsigned l         = from[i] % 51;
+      bool right;
+      land_at(middle[i], views[1], now);
+      if (l == 49)
+         middle[i][0] -= 0.5;
+      land_at(middle[i], views[0], was);
+      if (     now[0] < 0.0 || now[0] > 320.0 * SCALE || now[1] > 240.0 * SCALE
+            || was[0] < 0.0 || was[0] > 320.0 * SCALE || was[1] > 240.0 * SCALE)
+         continue;
+      /* (nor what is off its player's part) */
+      if (     players > 1 && (from[i] < 51 ? now[1] > 118.0 * SCALE || was[1] > 118.0 * SCALE
+               : now[1] < 122.0 * SCALE || was[1] < 122.0 * SCALE))
+         continue;
+      seen++;
+      if (l == 48)
+      {
+         CHECK(fresh, "what is new over the land has no history");
+         continue;
+      }
+      right = !fresh && plane_motion_at(v, now[0] + g.jitter_x, now[1] + g.jitter_y, &mx, &my)
+         && near(mx, was[0] - now[0], 0.3) && near(my, was[1] - now[1], 0.3);
+      if (l == 49)
+         CHECK(right, "what goes by itself over it went its own way");
+      else
+         wrong += !right;
+   }
+   CHECK(seen > 24 && !wrong, "all of a land went as the view did");
+   if (getenv("LAND"))
+      printf("land of %u: %u of %u wrong\n", players, wrong, seen);
+   rdp_upscaler_free(u);
+}
+
 /* The view turned down by 70 pixels at once and went to the side. Where the
  * floor's middle is there was only sky, and it is still known where each of
  * its pixels was: not only where its corners were, which is nowhere near
@@ -2711,6 +2871,8 @@ static void test_all(void)
    test_mesh();
    test_slow();
    test_cut_tiles();
+   test_land(1);
+   test_land(2);
    test_wall();
    test_slow_cut();
    test_creep(false);
