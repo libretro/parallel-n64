@@ -106,14 +106,17 @@ bool gli_drawer_is_rejected(s32 _v0, s32 _v1, s32 _v2)
 	return false;
 }
 
-/* Screen space position of vertex @_v */
+/* Screen space position of vertex @_v, and its depth over w, as those the
+ * game places itself have it */
 static void line_end(SPVertex *_out, const SPVertex *_v, f32 _ySign)
 {
 	*_out = *_v;
 	_out->x = _out->x / _out->w * gSP.viewport.vscale[0] + gSP.viewport.vtrans[0];
 	_out->y = _ySign * _out->y / _out->w * gSP.viewport.vscale[1] + gSP.viewport.vtrans[1];
-	_out->z = gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z :
-		_out->z / _out->w * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2];
+	if (gDP.otherMode.depthSource == G_ZS_PRIM)
+		_out->z = gli_prim_depth_clip();
+	else if ((_out->modify & MODIFY_Z) == 0)
+		_out->z = _out->z / _out->w;
 }
 
 void gli_drawer_thick_line(SPVertex *_out, u32 _v0, u32 _v1, f32 _halfWidth, u32 _flag)

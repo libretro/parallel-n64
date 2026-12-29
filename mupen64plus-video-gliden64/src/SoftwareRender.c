@@ -42,7 +42,7 @@ bool calcScreenCoordinates(const SPVertex * const * _vsrc, vertexclip * _vclip, 
 		if ((v->modify & MODIFY_Z) == 0) {
 			_vclip[i].z = (gSP.viewport.vtrans[2] + (v->z / v->w) * gSP.viewport.vscale[2]) * 32767.0f;
 		} else {
-			_vclip[i].z = v->z * 32767.0f;
+			_vclip[i].z = (gSP.viewport.vtrans[2] + v->z * gSP.viewport.vscale[2]) * 32767.0f;
 		}
 
 		clipTest(&_vclip[i]);

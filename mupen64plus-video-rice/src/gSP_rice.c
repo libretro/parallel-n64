@@ -13,6 +13,7 @@
 
 #include "../../Graphics/RSP/gSP_funcs_prot.h"
 #include "../../Graphics/GBI.h"
+#include "../../Graphics/RSP/rsp_viewport.h"
 
 /* (x, y, z, 0) of vec through m, then normalized */
 static void Vec3TransformNormal(XVECTOR4 *vec, const Matrix *m)
@@ -40,6 +41,8 @@ static void Vec3TransformNormal(XVECTOR4 *vec, const Matrix *m)
 
 void ricegSPModifyVertex(uint32_t vtx, uint32_t where, uint32_t val)
 {
+   if (vtx >= MAX_VERTS)
+      return;
    switch (where)
    {
       case G_MWO_POINT_RGBA:
@@ -64,32 +67,37 @@ void ricegSPModifyVertex(uint32_t vtx, uint32_t where, uint32_t val)
          break;
       case G_MWO_POINT_XYSCREEN:
          {
-            int16_t x = (int16_t)(uint16_t)(val>>16);
-            int16_t y = (int16_t)(uint16_t)(val&0xFFFF);
-            x /= 4;
-            y /= 4;
-
-            /* Should do viewport transform. */
-            x -= windowSetting.uViWidth/2;
-            y = windowSetting.uViHeight/2-y;
+            /* in quarters of a pixel */
+            float x = (int16_t)(uint16_t)(val>>16) / 4.0f;
+            float y = (int16_t)(uint16_t)(val&0xFFFF) / 4.0f;
+            const bool viewport = !status.bHandleN64RenderTexture && gRSP.nVPWidthN > 0 && gRSP.nVPHeightN > 0;
 
             if( options.bEnableHacks && ((*gfx_info.VI_X_SCALE_REG)&0xF) != 0 )
             {
                /* Tarzan: I don't know why Tarzan is different */
+               x -= windowSetting.uViWidth/2;
+               y  = windowSetting.uViHeight/2 - y;
                SetVertexXYZ(vtx, x/windowSetting.fViWidth, y/windowSetting.fViHeight, g_vecProjected[vtx].z);
+            }
+            else if (viewport)
+            {
+               /* where RiceGL_UpdateClipRectangle's puts it there again */
+               SetVertexXYZ(vtx, (x - gRSP.nVPLeftN) * 2.0f / gRSP.nVPWidthN - 1.0f,
+                     1.0f - (y - gRSP.nVPTopN) * 2.0f / gRSP.nVPHeightN, g_vecProjected[vtx].z);
             }
             else
             {
-               /* Toy Story 2 and other games */
+               /* (into a texture) */
+               x -= windowSetting.uViWidth/2;
+               y  = windowSetting.uViHeight/2 - y;
                SetVertexXYZ(vtx, x*2/windowSetting.fViWidth, y*2/windowSetting.fViHeight, g_vecProjected[vtx].z);
             }
          }
          break;
       case G_MWO_POINT_ZSCREEN:
          {
-            int z = val>>16;
-
-            SetVertexXYZ(vtx, g_vecProjected[vtx].x, g_vecProjected[vtx].y, (((float)z/0x03FF)+0.5f)/2.0f );
+            SetVertexXYZ(vtx, g_vecProjected[vtx].x, g_vecProjected[vtx].y,
+                  rsp_placed_depth(val, gRSP.fViewScaleZ, gRSP.fViewTransZ));
          }
          break;
    }

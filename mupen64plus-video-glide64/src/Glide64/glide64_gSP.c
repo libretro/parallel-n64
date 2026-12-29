@@ -629,7 +629,10 @@ void glide64gSPCullDisplayList( uint32_t v0, uint32_t vn )
 
 void glide64gSPModifyVertex( uint32_t vtx, uint32_t where, uint32_t val )
 {
-   VERTEX *v = (VERTEX*)&rdp.vtx[vtx];
+   VERTEX *v = (VERTEX*)&rdp.vtx[vtx < MAX_VTX ? vtx : 0];
+
+   if (vtx >= MAX_VTX && where != 0)
+      return;
 
    switch (where)
    {
@@ -684,9 +687,15 @@ void glide64gSPModifyVertex( uint32_t vtx, uint32_t where, uint32_t val )
          break;
       case G_MWO_POINT_ZSCREEN:
          {
-            float scr_z = _FIXED2FLOAT((int16_t)_SHIFTR(val, 16, 16), 15);
-            v->z_w      = (scr_z - gSP.viewport.vtrans[2]) / gSP.viewport.vscale[2];
+            if (v->w < 0.01f)
+            {
+               v->w   = 1.0f;
+               v->oow = 1.0f;
+            }
+            v->z_w      = rsp_placed_depth(val, gSP.viewport.vscale[2] / 32.0f, gSP.viewport.vtrans[2] / 32.0f);
             v->z        = v->z_w * v->w;
+            /* (where it is on the screen already) */
+            v->sz       = gSP.viewport.vtrans[2] + v->z_w * gSP.viewport.vscale[2];
          }
          break;
    }

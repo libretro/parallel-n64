@@ -5,6 +5,7 @@
  * one of the N64's. */
 
 #include <math.h>
+#include <stdint.h>
 
 #include <retro_inline.h>
 
@@ -12,6 +13,21 @@
 static INLINE int rsp_matrix_is_flat(float m[4][4])
 {
    return m[0][3] == 0.0f && m[1][3] == 0.0f && m[2][3] == 0.0f && m[3][3] > 0.0f;
+}
+
+/* The depth a game places a vertex at itself (gSPModifyVertex): the word is
+ * what the RSP keeps for the vertex, the depth on the screen, s15.16 of 0 to
+ * 1023. Over w in clip space, by the viewport's @scale and @trans for z as the
+ * game gives them (0x1ff mostly): just short of the far plane at the most, as
+ * the RDP's farthest is still nearer than an empty depth buffer. */
+static INLINE float rsp_placed_depth(uint32_t word, float scale, float trans)
+{
+   const float most = 0.9999f;
+   float z;
+   if (scale == 0.0f)
+      return 0.0f;
+   z = (float)(((double)(int32_t)word / 65536.0 - trans) / scale);
+   return z < -1.0f ? -1.0f : z > most ? most : z;
 }
 
 /* A picture over the whole screen is to end where the screen does. A game's

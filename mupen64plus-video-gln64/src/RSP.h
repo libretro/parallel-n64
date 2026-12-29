@@ -27,6 +27,9 @@ extern uint32_t gles2n64_DepthClearColor;
 
 void RSP_Init(void);
 void RSP_ProcessDList(void);
+/* where the RSP's DMA reads from for @address: it has no bits for less */
+#define RSP_DMA_ADDRESS(address) ((address) & ~7u)
+
 void RSP_LoadMatrix( float mtx[4][4], uint32_t address );
 void RSP_CheckDLCounter();
 

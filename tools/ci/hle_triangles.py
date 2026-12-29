@@ -85,11 +85,56 @@ PRIM, FARTHEST = 11, 12
 # lists that go elsewhere where a vertex is nearer than so much, by the depth it
 # has on the screen or (F3DZEX) by w: green where they do, red where not
 BRANCH, BRANCH_W = 13, 14
+# squares put where they are by gSPModifyVertex, their depths too, over others:
+# (w of the one behind, how much farther, what is placed)
+PLACED = 15
+PLACES = [(w, d, what) for what in ("xy", "xy, z", "z, xy", "z") for w in (1.5, 2.0, 3.0) for d in (-50, 50)]
+# (the last through a viewport over a part of the screen)
+PLACES += [(2.0, d, "xy, z in the smaller viewport") for d in (-50, 50)]
 WS = (3.0, 2.0, 1.5, 0.5)
 # (the vertex, its w, the value): the depth of one is 511 + 511 * z / w
 BRANCHES = [(k, w, v) for k, w in enumerate(WS) for v in
             sorted({max(int(511 + 511 * min(max((2.5 * (w - 1) - 2.4) / w, -1), 1)) + d, 0) for d in (-200, -24, 24, 200, 400)})]
 BRANCHES_W = [(k, w, v) for k, w in enumerate(WS) for v in range(5)]
+
+
+def depth_at(w):
+    """on the screen, of a vertex at @w"""
+    return int(511 + 511 * (2.5 * (w - 1) - 2.4) / w)
+
+
+def placed_scene(ex2):
+    vertices, out = [], [0xED000000, 0x005003C0, 0xE7000000, 0, 0xFF10013F, hle.FB, 0xEF300000, 0, 0xFE000000, DEPTH, 0xFF10013F, DEPTH]
+    out += [0xF7000000, 0xFFFCFFFC, 0xF64FC3BC, 0, 0xE7000000, 0, 0xFF10013F, hle.FB, 0xF7000000, 0x18C718C7, 0xF64FC3BC, 0, 0xE7000000, 0]
+    out += [0xDC080008, hle.VP, 0xDA380007, hle.MTX, 0xDA380003, hle.MTX + 64, 0xDB0E0000, 0xFFFF, 0xD9000000, 0x200005] if ex2 else \
+        [0x03800010, hle.VP, 0x01030040, hle.MTX, 0x01020040, hle.MTX + 64, 0xBC00000E, 0xFFFF, 0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x205]
+    out += [0xEF000CF0, 0x0F0A4230, 0xFCFFFFFF, 0xFFFE793C]
+    for i, (w, farther, what) in enumerate(PLACES):
+        x, y = branch_place(i)
+        corners = ((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30))
+        # the one behind, and the vertices to place: at another w, and where only
+        # the depth is placed, there already
+        for at, places, colour in ((w, corners, (250, 0, 0, 255)),
+                                   (2.2, corners if what == "z" else ((150, 110), (170, 110), (170, 130), (150, 130)), (0, 250, 0, 255))):
+            for px, py in places:
+                vertices.append(struct.pack(">hhhHhhBBBB", int((px - 160) * at), int((120 - py) * at), int((at - 1) * 256), 0, 0, 0, *colour))
+        smaller = what.endswith("viewport")
+        if smaller:
+            out += [0xDC080008 if ex2 else 0x03800010, LIGHTS + 0x80]
+        for k in range(smaller, 2):
+            out += [0x01004008 if ex2 else 0x04000000 | 4 << 10 | 63, VERTICES + 128 * i + 64 * k]
+            for step in what.replace(" in the smaller viewport", "").split(", ") if k else ():
+                for v, (px, py) in enumerate(corners):
+                    # (a quarter of a pixel, and a fraction of the depth)
+                    word = (4 * px + 2) << 16 | 4 * py + 1 if step == "xy" else (depth_at(w) + farther) << 16 | 0x8000
+                    where = 0x18 if step == "xy" else 0x1C
+                    # (F3DEX's by gSPMoveWord: angrylion's goes by the microcode's text for the other)
+                    out += [0x02000000 | where << 16 | v * 2 if ex2 else 0xBC00000C | v * 40 + where << 8, word]
+            for a, b, c in (FIRST, SECOND):
+                word = a << 17 | b << 9 | c << 1
+                out += [0x05000000 | word, 0] if ex2 else [0xBF000000, word]
+    out += [0xE7000000, 0, 0xE9000000, 0, 0xDF000000 if ex2 else 0xB8000000, 0]
+    return struct.pack(">%dI" % len(out), *out), b"".join(vertices)
 
 
 def branches(ground):
@@ -125,6 +170,8 @@ def branch_scene(ex2, ground):
 
 def scene(ex2, ground):
     """the list and its vertices"""
+    if ground == PLACED:
+        return placed_scene(ex2)
     if ground in (BRANCH, BRANCH_W):
         return branch_scene(ex2, ground)
     out, vertices = [], []
@@ -289,7 +336,8 @@ def cartridge(path, ex2, ground):
         hle.TEX: struct.pack(">8H", *([0xF801] * 4 + [0x003F] * 4)) * 8,
         hle.UCODE: struct.pack(">I", first).ljust(0x1000, b"\0"),
         hle.UDATA: bytes(data),
-        VERTICES: vertices.ljust(LIGHTS - VERTICES, b"\0") + lights.ljust(LIST - LIGHTS, b"\0") + words})
+        VERTICES: vertices.ljust(LIGHTS - VERTICES, b"\0") + (lights.ljust(0x80, b"\0") +
+                                                              struct.pack(">8h", 480, 360, 0x1FF, 0, 800, 480, 0x1FF, 0)).ljust(LIST - LIGHTS, b"\0") + words})
 
 
 def points(ground):
@@ -298,6 +346,9 @@ def points(ground):
     if ground:
         if ground in (BRANCH, BRANCH_W):
             return [("the vertex at w %.1f, less than %d" % (w, v), branch_place(i)[0] + 16, branch_place(i)[1] + 16) for i, (_, w, v) in enumerate(branches(ground))]
+        if ground == PLACED:
+            return [("the %s placed, by one at w %.1f, %d farther" % (what, w, d), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
+                    for i, (w, d, what) in enumerate(PLACES) for dx, dy in ((22, 9), (9, 22))]
         if ground in (NEAR, NON, PRIM, FARTHEST):
             return [("the ground at %d, %d" % (x, y), x, y) for y in (150, 160, 191, 204, 214, 228) for x in (24, 90, 160, 230, 296)]
         return [("the ground%s at %d, %d" % (", in fog," if ground > 1 else "", x, y), x, y)
@@ -345,7 +396,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W), (0, PLACED), (1, PLACED)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
@@ -370,7 +421,7 @@ def main():
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
                 print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",
                                                                                                         "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ",
-                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ")[ground],
+                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ", "placed, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

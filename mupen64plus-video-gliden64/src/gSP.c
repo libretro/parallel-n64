@@ -1466,7 +1466,6 @@ void gli_gSPBranchList( u32 dl )
 void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 {
 	const SPVertex * v;
-	bool less;
 	const u32 address = RSP_SegmentToPhysical( branchdl );
 
 	if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE) {
@@ -1474,11 +1473,9 @@ void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 	}
 
 	v = &gli_drawer_vertices()[vtx];
-	if ((v->modify & MODIFY_Z) != 0) /* the game's own word, by gli_gSPModifyVertex */
-		less = v->z * 65535.0f * 2048.0f < (f32)(s32)zval;
-	else
-		less = rsp_branch_less(v->z, v->w, gSP.viewport.vscale[2] * 1024.0f, gSP.viewport.vtrans[2] * 1024.0f, zval, 0) != 0;
-	if (less)
+	/* (one the game placed itself is over w already) */
+	if (rsp_branch_less(v->z, (v->modify & MODIFY_Z) != 0 ? 1.0f : v->w,
+			gSP.viewport.vscale[2] * 1024.0f, gSP.viewport.vtrans[2] * 1024.0f, zval, 0))
 		RSP.PC[RSP.PCi] = address;
 }
 
@@ -1728,7 +1725,10 @@ void gli_gSPInsertMatrix( u32 where, u32 num )
 
 void gli_gSPModifyVertex( u32 _vtx, u32 _where, u32 _val )
 {
-	SPVertex * vtx0 = &gli_drawer_vertices()[_vtx];
+	SPVertex * vtx0;
+	if (_vtx >= VERTBUFF_SIZE)
+		return;
+	vtx0 = &gli_drawer_vertices()[_vtx];
 	switch (_where) {
 		case G_MWO_POINT_RGBA:
 			vtx0->r = _FIXED2FLOATCOLOR(_SHIFTR( _val, 24, 8 ),8);
@@ -1773,9 +1773,8 @@ void gli_gSPModifyVertex( u32 _vtx, u32 _where, u32 _val )
 		break;
 		case G_MWO_POINT_ZSCREEN:
 		{
-			/* All 32 bits of _val are the z value (16.11) */
-			f32 scrZ = (f32)(_val) / 65535.0f / 2048.0f;
-			vtx0->z = scrZ;
+			/* over w: the vertex shader has it times that */
+			vtx0->z = rsp_placed_depth(_val, gSP.viewport.vscale[2] * 1024.0f, gSP.viewport.vtrans[2] * 1024.0f);
 			vtx0->clip &= ~CLIP_W;
 			vtx0->modify |= MODIFY_Z;
 		}

@@ -508,7 +508,7 @@ void gln64gSPDMAMatrix( uint32_t matrix, uint8_t index, uint8_t multiply )
 
 void gln64gSPViewport(uint32_t v)
 {
-   uint32_t address = RSP_SegmentToPhysical( v );
+   const uint32_t address = RSP_DMA_ADDRESS( RSP_SegmentToPhysical( v ) );
 
    if ((address + 16) > RDRAMSize)
       return;
@@ -822,7 +822,7 @@ void gln64gSPCBFDVertex( uint32_t a, uint32_t n, uint32_t v0 )
 
 void gln64gSPDisplayList( uint32_t dl )
 {
-   uint32_t address = RSP_SegmentToPhysical( dl );
+   const uint32_t address = RSP_DMA_ADDRESS( RSP_SegmentToPhysical( dl ) );
 
    if ((address + 8) > RDRAMSize)
       return;
@@ -837,7 +837,7 @@ void gln64gSPDisplayList( uint32_t dl )
 
 void gln64gSPBranchList( uint32_t dl )
 {
-   uint32_t address = RSP_SegmentToPhysical( dl );
+   const uint32_t address = RSP_DMA_ADDRESS( RSP_SegmentToPhysical( dl ) );
 
    if ((address + 8) > RDRAMSize)
       return;
@@ -849,7 +849,7 @@ void gln64gSPBranchList( uint32_t dl )
 void gln64gSPBranchLessZ( uint32_t branchdl, uint32_t vtx, uint32_t zval )
 {
    const struct SPVertex *v;
-   uint32_t address = RSP_SegmentToPhysical( branchdl );
+   const uint32_t address = RSP_DMA_ADDRESS( RSP_SegmentToPhysical( branchdl ) );
 
    if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE)
       return;
@@ -862,7 +862,7 @@ void gln64gSPBranchLessZ( uint32_t branchdl, uint32_t vtx, uint32_t zval )
 
 void gln64gSPDlistCount(uint32_t count, uint32_t v)
 {
-	uint32_t address = RSP_SegmentToPhysical( v );
+	const uint32_t address = RSP_DMA_ADDRESS( RSP_SegmentToPhysical( v ) );
 	if (address == 0 || (address + 8) > RDRAMSize)
 		return;
 
@@ -1003,7 +1003,7 @@ void gln64gSPSprite2DBase( uint32_t _base )
 	float z, w, scaleX, scaleY;
 	uint32_t flipX, flipY;
    //assert(RSP.nextCmd == 0xBE);
-   const uint32_t address = RSP_SegmentToPhysical( _base );
+   const uint32_t address = RSP_DMA_ADDRESS( RSP_SegmentToPhysical( _base ) );
    struct uSprite *pSprite = (struct uSprite*)&gfx_info.RDRAM[address];
 
    if (address + sizeof(*pSprite) > RDRAMSize)
@@ -1231,8 +1231,11 @@ void gln64gSPInsertMatrix( uint32_t where, uint32_t num )
 
 void gln64gSPModifyVertex( uint32_t vtx, uint32_t where, uint32_t val )
 {
-   int32_t v = vtx;
-   struct SPVertex *vtx0 = (struct SPVertex*)&OGL.triangles.vertices[v];
+   struct SPVertex *vtx0;
+
+   if (vtx >= VERTBUFF_SIZE)
+      return;
+   vtx0 = &OGL.triangles.vertices[vtx];
 
    switch (where)
    {
@@ -1259,9 +1262,7 @@ void gln64gSPModifyVertex( uint32_t vtx, uint32_t where, uint32_t val )
          break;
       case G_MWO_POINT_ZSCREEN:
          {
-            float scrZ = _FIXED2FLOAT((int16_t)_SHIFTR(val, 16, 16), 15);
-            vtx0->z = (scrZ - gSP.viewport.vtrans[2]) / (gSP.viewport.vscale[2]);
-            vtx0->z *= vtx0->w;
+            vtx0->z = rsp_placed_depth(val, gSP.viewport.vscale[2] * 1024.0f, gSP.viewport.vtrans[2] * 1024.0f) * vtx0->w;
             vtx0->clip &= ~(CLIP_Z | CLIP_OUTSIDE);
          }
          break;

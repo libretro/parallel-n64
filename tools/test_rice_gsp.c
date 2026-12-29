@@ -115,11 +115,33 @@ static void modify_vertex(void)
    ricegSPModifyVertex(5, G_MWO_POINT_XYSCREEN, (uint32_t)(400 << 16) | (uint32_t)(-40 & 0xFFFF));
    CHECK(xyz[1] == -60.0f / 320.0f && xyz[2] == 130.0f / 240.0f);   /* Tarzan's */
    options.bEnableHacks = false;
-   ricegSPModifyVertex(5, G_MWO_POINT_ZSCREEN, 0x03FF << 16);
-   CHECK(xyz[1] == 7.0f && xyz[2] == 8.0f && xyz[3] == 0.75f);
+   /* in the viewport, where there is one: 40 to 200 and 30 to 130, a
+    * quarter of a pixel too */
+   gRSP.nVPLeftN = 40;
+   gRSP.nVPTopN = 30;
+   gRSP.nVPWidthN = 160;
+   gRSP.nVPHeightN = 100;
+   ricegSPModifyVertex(5, G_MWO_POINT_XYSCREEN, (uint32_t)(481 << 16) | 220);
+   CHECK(xyz[1] == 80.25f * 2 / 160.0f - 1.0f && xyz[2] == 0.5f && xyz[3] == 0.25f);
+   status.bHandleN64RenderTexture = true;
+   ricegSPModifyVertex(5, G_MWO_POINT_XYSCREEN, (uint32_t)(400 << 16) | (uint32_t)(-40 & 0xFFFF));
+   CHECK(xyz[1] == -60.0f * 2 / 320.0f);     /* a texture's has none */
+   status.bHandleN64RenderTexture = false;
+   /* the depth, s15.16 by the viewport's */
+   gRSP.fViewScaleZ = 400.0f;
+   gRSP.fViewTransZ = 500.0f;
+   ricegSPModifyVertex(5, G_MWO_POINT_ZSCREEN, 700 << 16);
+   CHECK(xyz[1] == 7.0f && xyz[2] == 8.0f && xyz[3] == 0.5f);
+   ricegSPModifyVertex(5, G_MWO_POINT_ZSCREEN, 500 << 16 | 0x8000);
+   CHECK(xyz[3] == 0.5f / 400.0f);
    ricegSPModifyVertex(5, G_MWO_POINT_ZSCREEN, 0);
-   CHECK(xyz[3] == 0.25f);
+   CHECK(xyz[3] == -1.0f);
+   ricegSPModifyVertex(5, G_MWO_POINT_ZSCREEN, 0x03FF << 16);
+   CHECK(xyz[3] > 0.999f && xyz[3] < 1.0f);  /* nearer than an empty buffer */
    xyz[0] = -1.0f;
+   ricegSPModifyVertex(MAX_VERTS, G_MWO_POINT_ZSCREEN, 0);
+   ricegSPModifyVertex(1600, G_MWO_POINT_XYSCREEN, 0);
+   CHECK(xyz[0] == -1.0f);
    ricegSPModifyVertex(5, 0x7F, 0);
    CHECK(xyz[0] == -1.0f);
 }

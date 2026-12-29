@@ -30,7 +30,7 @@ void RSP_LoadMatrix( float mtx[4][4], uint32_t address )
    {
       int16_t integer[4][4];
       uint16_t fraction[4][4];
-   } *n64Mat = (struct _N64Matrix *)&gfx_info.RDRAM[address];
+   } *n64Mat = (struct _N64Matrix *)&gfx_info.RDRAM[RSP_DMA_ADDRESS(address)];
 
    for (i = 0; i < 4; i++)
       for (j = 0; j < 4; j++)
