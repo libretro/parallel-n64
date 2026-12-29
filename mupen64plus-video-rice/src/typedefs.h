@@ -401,5 +401,16 @@ typedef struct {
     uint32_t dwTmem;
 } TMEMLoadMapInfo;
 
+/* where 64 bits of TMEM are from in RDRAM. Of texels of 32 bits, whose halves
+ * are apart in TMEM, those of the first two are at 64 bits of the lower half and
+ * those of the other two at the same of the upper. */
+typedef struct {
+    uint32_t address;
+    uint32_t load;      /* the load they are of, from 1 on; 0 none */
+    uint32_t batch;     /* the loads between two draws */
+    uint8_t  swapped;   /* an odd line: its halves the other way round */
+    uint8_t  wide;      /* of 32 bits */
+} TMEMSource;
+
 #endif
 

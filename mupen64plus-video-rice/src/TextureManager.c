@@ -776,20 +776,6 @@ static uint32_t PaletteCRC(const TxtrInfo *ti, uint32_t maxCI, bool fromTMEM)
    return crc;
 }
 
-/* of all the texels can be read from, and where in it they are */
-static uint32_t RoundCRC(const TxtrInfo *ti)
-{
-   uint32_t crc = gDP.tiles[ti->tileNo].tmem | (uint32_t)gDP.tiles[ti->tileNo].line << 9, i;
-
-   for (i = 0; i < ti->Round; i += 4)
-   {
-      crc  = (crc << 4) + ((crc >> 28) & 15);
-      crc += ((uint32_t)RiceTMEM_Byte(ti, i) << 24 | (uint32_t)RiceTMEM_Byte(ti, i + 1) << 16 |
-            (uint32_t)RiceTMEM_Byte(ti, i + 2) << 8 | RiceTMEM_Byte(ti, i + 3)) ^ i;
-   }
-   return crc;
-}
-
 /* ---- the cache ---- */
 
 TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool doCRCCheck, bool AutoExtendTexture)
@@ -839,15 +825,16 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
       }
    }
 
-   /* already a CRC this frame (but a palette may change) */
-   if (pEntry && pEntry->dwTimeLastUsed == status.gRDPTime && status.gDlistCount != 0 && !status.bN64FrameBufferIsUsed)
+   /* already a CRC this frame (but a palette may change); not of one read from
+    * TMEM, which other loads can have changed */
+   if (pgti->tileNo >= 0 && pgti->Round)
+      dwAsmCRC = doCRCCheck ? RiceTMEM_CRC(pgti) : 0;
+   else if (pEntry && pEntry->dwTimeLastUsed == status.gRDPTime && status.gDlistCount != 0 && !status.bN64FrameBufferIsUsed)
       dwAsmCRC = pEntry->dwCRC;
    else if (doCRCCheck)
    {
       if (loadFromTextureBuffer)
          dwAsmCRC = RiceFB_RenderTextureCRC(txtBufIdxToLoadFrom);
-      else if (pgti->tileNo >= 0 && pgti->Round)
-         dwAsmCRC = RoundCRC(pgti);
       else
          CalculateRDRAMCRC(pgti->pPhysicalAddress, pgti->LeftToLoad, pgti->TopToLoad, pgti->WidthToLoad,
                pgti->HeightToLoad, pgti->Size, pgti->Pitch);

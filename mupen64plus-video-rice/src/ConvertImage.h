@@ -274,6 +274,8 @@ void ConvertCI8_IA16(CTexture *pTexture, const TxtrInfo *tinfo);
 uint32_t ReadTexel(const TxtrInfo *tinfo, uint32_t x, uint32_t y);
 /* a byte of TMEM, from where it was loaded: @at goes round what @tinfo does */
 uint8_t RiceTMEM_Byte(const TxtrInfo *tinfo, uint32_t at);
+/* and of all its bytes */
+uint32_t RiceTMEM_CRC(const TxtrInfo *tinfo);
 void ConvertTexels(CTexture *pTexture, const TxtrInfo *tinfo);
 void ConvertTexels_16(CTexture *pTexture, const TxtrInfo *tinfo);
 uint32_t ReadYUV(const TxtrInfo *tinfo, uint32_t x, uint32_t y);

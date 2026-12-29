@@ -139,6 +139,7 @@ struct gDPInfo gDP;
 RSP_Options gRSP;
 TmemType g_Tmem;
 bool conkerSwapHack;
+uint32_t RiceTMEM_CRC(const TxtrInfo *tinfo) { (void)tinfo; return 0; }
 uint8_t RiceTMEM_Byte(const TxtrInfo *tinfo, uint32_t at) { (void)tinfo; (void)at; return 0; }
 bool RiceConfig_UseFullTMEM(void) { return options.bUseFullTMEM; }
 uint32_t RiceRDP_TextTlut(void) { return gRDP.otherMode.text_tlut; }

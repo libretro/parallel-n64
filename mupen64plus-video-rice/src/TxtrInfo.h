@@ -67,7 +67,8 @@ typedef struct TxtrInfo
     bool  mirrorT;
 
     int   tileNo;
-    /* the bytes of TMEM it goes round, past their end; 0 if it does not */
+    /* read as TMEM has it, of which it goes round so many bytes; 0 if it
+     * is not (RDP_Texture.h) */
     uint32_t Round;
 } TxtrInfo;
 

@@ -357,6 +357,9 @@ extern SetImgInfo g_TI;
 extern TmemType g_Tmem;
 /* what each TMEM line was loaded from, 4KB of it */
 extern TMEMLoadMapInfo g_tmemLoadAddrMap[0x200];
+/* and each of its 64 bits (gDP_rice.c) */
+extern TMEMSource g_tmemSource[0x200];
+extern uint32_t g_tmemBatch;
 /* the last load that filled TMEM from 0, and from 0x100 */
 extern TMEMLoadMapInfo g_tmemInfo0;
 extern TMEMLoadMapInfo g_tmemInfo1;
