@@ -10,6 +10,7 @@ extern "C" {
 /******************Turbo3D microcode*************************/
 
 /* of an object's flag */
+#define T3D_NO_MTX      0x01     /* it has no matrix, the last one is still there */
 #define T3D_NO_XFM      0x02     /* its vertices are where they go on the screen */
 /* of an object's render state: all that the triangles take of it */
 #define T3D_CULL_BACK   0x2000

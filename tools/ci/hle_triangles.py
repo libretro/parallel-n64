@@ -189,7 +189,7 @@ def turbo_scene():
     # (all that is of its first half word: the other way round in the word)
     whole = put(struct.pack(">HHI2I16I8hI", 0xFFFF, 0, 0, 0x00300000, 0, *([0] * 16 + [640, 480, 0x1FF, 0, 640, 480, 0x1FF, 0, start])))
     # flag, triangles, where the vertices go, how many: from the last byte of the word
-    def state(screen, cull, count, commands):
+    def state(screen, cull, count, commands, mode=mode):
         return put(struct.pack(">2I4B3I", 0x2000 if cull else 0, 0, 4, 0, count, 2 if screen else 0, commands, *mode) +
                    hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, 2.5 / 256, 1 / 256.0], [0, 0, -2.4, 1]]))
     triangles = [put(bytes((a, b, c, 0, d, e, f, 0))) for (a, b, c), (d, e, f) in ((FIRST, SECOND), (FIRST[::-1], SECOND[::-1]))]
@@ -201,6 +201,20 @@ def turbo_scene():
         placed = put(b"".join(struct.pack(">hhIhhBBBB", 4 * px, 4 * py, depth_at(w) + farther << 16, 0, 0, 0, 250, 0, 255) for px, py in corners))
         # (the one placed asks for what faces away to be left out: it is not)
         out += [0 if out else whole, state(0, 0, 2, combine), behind, triangles[0], 0, state(1, 1, 2, combine), placed, triangles[other]]
+    # with a texture, red on its left and blue on its right, placed and not,
+    # and a rectangle of it by the object's own commands
+    for i, screen in ((len(TURBOS), 1), (len(TURBOS) + 1, 0)):
+        x, y = branch_place(i)
+        rx, ry = branch_place(i + 2)
+        commands = [0xE7000000, 0, 0xFCFFFFFF, 0xFFFCF279, 0xFD100007, hle.TEX, 0xF5100400, 0x07000000, 0xE6000000, 0, 0xF4000000, 0x0701C01C,
+                    0xE7000000, 0, 0xF5100400, 0x000C0030, 0xF2000000, 0x0001C01C]
+        if screen:
+            # (with no perspective, which a rectangle has nothing for)
+            commands += [0xEF000CF0, 0x0F0A4000, 0xE4000000 | 4 * (rx + 30) << 12 | 4 * (ry + 30), 4 * rx << 12 | 4 * ry, 0, 273 << 16 | 273, 0xE7000000, 0, 0xEF080CF0, 0x0F0A4000]
+        corners = [struct.pack(">hhIhhBBBB", 4 * px, 4 * py, 500 << 16, s, t, 0, 250, 0, 255) if screen else
+                   struct.pack(">hhhHhhBBBB", 2 * (px - 160), 2 * (120 - py), 256, 0, s, t, 0, 250, 0, 255)
+                   for px, py, s, t in ((x, y, 0, 0), (x + 30, y, 256, 0), (x + 30, y + 30, 256, 256), (x, y + 30, 0, 256))]
+        out += [0, state(screen, 0, 2, put(struct.pack(">%dI" % len(commands), *commands) + bytes(8)), (0x00080CF0, 0x0F0A4000)), put(b"".join(corners)), triangles[0]]
     out += [0, state(0, 0, 0, end), 0, 0, 0, 0, 0, 0]
     return struct.pack(">%dI" % len(out), *out).ljust(0x800, b"\0") + bytes(things)
 
@@ -447,7 +461,9 @@ def points(ground):
             return [(what, branch_place(i)[0] + 22, branch_place(i)[1] + 9) for i, what in enumerate(PAIRED)]
         if ground == TURBO:
             return [("the one placed, by one at w %.1f, %d farther%s" % (w, d, ", the other way" if r else ""), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
-                    for i, (w, d, r) in enumerate(TURBOS) for dx, dy in ((22, 9), (9, 22))]
+                    for i, (w, d, r) in enumerate(TURBOS) for dx, dy in ((22, 9), (9, 22))] + \
+                   [("the %s's %s" % (what, side), branch_place(len(TURBOS) + k)[0] + dx, branch_place(len(TURBOS) + k)[1] + 9)
+                    for k, what in enumerate(("textured one placed", "textured one", "rectangle")) for side, dx in (("left", 6), ("right", 24))]
         if ground == PLACED:
             return [("the %s placed, by one at w %.1f, %d farther" % (what, w, d), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
                     for i, (w, d, what) in enumerate(PLACES) for dx, dy in ((22, 9), (9, 22))]
@@ -519,8 +535,6 @@ def main():
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
                              for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > ((24, 32, 48, 32, 32)[ground] if ground < FOG else 24)
                              and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
-                             # (Rice has no Turbo3D: that it gets through it is all)
-                             and not (gfx == "rice" and ground == TURBO)
                              # (Mesa's software renderers lose noperspective where they clip)
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
                 print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",

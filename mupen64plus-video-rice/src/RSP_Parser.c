@@ -65,6 +65,9 @@ OSTask *g_pOSTask = NULL;
 UcodeInfo lastUcodeInfo;
 /* the ucode DLParser_CheckUcode last found is a line one, L3DEX or L3DEX2 */
 static bool ucodeCheckedLines;
+/* and is Turbo3D (RSP_Turbo3D.h), which goes for ucode 0 */
+static bool ucodeTurbo3D;
+static bool RSP_IsTurbo3D(uint32_t ucStart);
 UcodeInfo UsedUcodes[MAX_UCODE_INFO];
 const uint32_t maxUsedUcodes = sizeof(UsedUcodes)/sizeof(UcodeInfo);
 
@@ -717,6 +720,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
     if( options.enableHackForGames == HACK_FOR_ROGUE_SQUADRON )
     {
         ucodeCheckedLines = false;
+        ucodeTurbo3D      = false;
         return 17;
     }
 
@@ -735,6 +739,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
             lastUcodeInfo.ucDStart = ucDStart;
             lastUcodeInfo.ucSize = ucSize;
             ucodeCheckedLines = UsedUcodes[usedUcodeIndex].lines;
+            ucodeTurbo3D      = UsedUcodes[usedUcodeIndex].turbo3d;
             gRSP.noNear       = UsedUcodes[usedUcodeIndex].noNear;
             gRSP.branchByW    = UsedUcodes[usedUcodeIndex].branchByW;
             gRSP.bRejectVtx   = UsedUcodes[usedUcodeIndex].reject;
@@ -791,6 +796,9 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
        }
 
        /* DLParser_SetuCode( ucode ); */
+       ucodeTurbo3D = RSP_IsTurbo3D(ucStart);
+       if ( ucodeTurbo3D )
+          ucode = 0;
 
        strcpy( (char*)gLastMicrocodeString, (char*)str );
        /* the line ucodes say so: "RSP Gfx ucode L3DEX ..." */
@@ -808,10 +816,18 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
        UsedUcodes[usedUcodeIndex].crc_size = crc_size;
        UsedUcodes[usedUcodeIndex].used = true;
        UsedUcodes[usedUcodeIndex].lines = ucodeCheckedLines;
+       UsedUcodes[usedUcodeIndex].turbo3d = ucodeTurbo3D;
        UsedUcodes[usedUcodeIndex].noNear = gRSP.noNear = rsp_clip_no_near(gfx_info.RDRAM, g_dwRamSize, ucDStart) != 0;
        UsedUcodes[usedUcodeIndex].branchByW = gRSP.branchByW = rsp_branch_by_w(gfx_info.RDRAM, g_dwRamSize, ucDStart);
        UsedUcodes[usedUcodeIndex].reject = gRSP.bRejectVtx;
        strcpy( UsedUcodes[usedUcodeIndex].rspstr, (char*)str );
+
+       /* what the next task's is held to: RSP_SetUcode leaves it where the
+        * ucode is of the same number */
+       lastUcodeInfo.ucStart = ucStart;
+       lastUcodeInfo.used = true;
+       lastUcodeInfo.ucDStart = ucDStart;
+       lastUcodeInfo.ucSize = ucSize;
 
        TRACE2("New ucode has been detected:\n%s, ucode=%d", str, ucode);
 
@@ -820,6 +836,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
 }
 
 extern int dlistMtxCount;
+static void RSP_RunTurbo3D(uint32_t list);
 
 void DLParser_Process(OSTask * pTask)
 {
@@ -889,6 +906,9 @@ void DLParser_Process(OSTask * pTask)
     RiceRender_RenderReset();
     RiceRender_SetViewport(0, 0, windowSetting.uViWidth, windowSetting.uViHeight, 0x3FF);
 
+    if (ucodeTurbo3D)
+        RSP_RunTurbo3D((uint32_t)pTask->t.data_ptr);
+    else
     {
         /* The main loop */
         while( __RSP.PCi >= 0 )
@@ -1481,6 +1501,8 @@ static void (* const rdpListMap[64])(Gfx *gfx) =
     DLParser_SetFogColor, DLParser_SetBlendColor, DLParser_SetPrimColor, DLParser_SetEnvColor,
     DLParser_SetCombine, DLParser_SetTImg,     DLParser_SetZImg,     DLParser_SetCImg
 };
+
+#include "RSP_Turbo3D.h"
 
 /* a command of an RDP list, read where it is */
 static void RDP_ListCommand(uint32_t w0, uint32_t w1)
