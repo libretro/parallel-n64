@@ -222,19 +222,30 @@ void gli_Rasterize(vertexi * vtx, int vertices, int dzdx, const u16 * zLUT, u32 
 			/* Prestep initial z */
 
 			int prestep = (x1 << 16) - left_x;
-			int z = left_z + imul16(prestep, dzdx);
+			const int64_t first = (int64_t)left_z + (((int64_t)prestep * dzdx) >> 16);
+			const int64_t last = first + (int64_t)dzdx * (width - 1);
 
 			shift = x1 + y1*depthBufferWidth;
 			/*draw to depth buffer */
-			for (x = 0; x < width; x++)	{
-				trueZ = z / 8192;
-				if (trueZ < 0)
-					trueZ = 0;
-				encodedZ = zLUT[trueZ];
-				idx = (shift + x) ^ 1;
-				if (encodedZ < destptr[idx])
-					destptr[idx] = encodedZ;
-				z = MIN(z + dzdx, 0x7fffffff);
+			if (first >= 0 && last >= 0 && first <= 0x7fffffff && last <= 0x7fffffff) {
+				unsigned z = (unsigned)first;
+				for (x = 0; x < width; x++, z += (unsigned)dzdx) {
+					encodedZ = zLUT[z >> 13];
+					idx = (shift + x) ^ 1;
+					if (encodedZ < destptr[idx])
+						destptr[idx] = encodedZ;
+				}
+			} else {
+				/* it goes past the nearest or the farthest there is, and
+				 * stays there */
+				int64_t z = first;
+				for (x = 0; x < width; x++, z += dzdx) {
+					trueZ = z < 0 ? 0 : z > 0x7fffffff ? 0x3ffff : (int)(z >> 13);
+					encodedZ = zLUT[trueZ];
+					idx = (shift + x) ^ 1;
+					if (encodedZ < destptr[idx])
+						destptr[idx] = encodedZ;
+				}
 			}
 		}
 

@@ -299,7 +299,8 @@ static void DepthBufferRasterize(struct vertexi * vtx, int vertices, int dzdx)
 
          unsigned x;
          int       prestep = (x1 << 16) - left_x;
-         int             z = left_z + IMUL16(prestep, dzdx);
+         /* (wider than it is, as it may go past the nearest and the farthest) */
+         int64_t         z = (int64_t)left_z + (((int64_t)prestep * dzdx) >> 16);
          uint16_t *ptr_dst = (uint16_t*)(gfx_info.RDRAM + g_gdp.zb_address);
          int         shift = x1 + y1 * rdp.zi_width;
          /* Number of 16-bit depth entries that fit between zb_address and
@@ -317,11 +318,7 @@ static void DepthBufferRasterize(struct vertexi * vtx, int vertices, int dzdx)
          {
             int idx;
             uint16_t encodedZ;
-            int trueZ = z / 8192;
-            if (trueZ < 0)
-               trueZ = 0;
-            else if (trueZ > 0x3FFFF)
-               trueZ = 0x3FFFF;
+            int trueZ = z < 0 ? 0 : z > 0x7FFFFFFF ? 0x3FFFF : (int)(z >> 13);
             encodedZ = zLUT[trueZ];
             idx = (shift+x)^1;
             if(idx >= 0 && idx < zb_max && encodedZ < ptr_dst[idx])

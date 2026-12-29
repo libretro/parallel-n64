@@ -75,6 +75,8 @@ int gli_r2c_copy_image(u32 _address, u32 _size, u32 *_dst, u32 _width, u32 _heig
 {
 	u32 any = 0;
 	u32 x, y;
+	/* (the VI's origin may be odd) */
+	_address &= _size == G_IM_SIZ_16b ? ~1u : ~3u;
 	if (_size == G_IM_SIZ_16b) {
 		const u16 *src = (const u16 *)(RDRAM + _address);
 		const u32 bound = (RDRAMSize + 1 - _address) >> 1;
