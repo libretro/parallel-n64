@@ -107,14 +107,14 @@ void gliden64_upscaler_hide(bool hidden)
 void gliden64_upscaler_state_saved(const void *state)
 {
    if (up_on)
-      rdp_upscaler_state_saved(up_geometry, state);
+      rdp_upscaler_state_saved(up_geometry, state, 0);
 }
 
 void gliden64_upscaler_state_loaded(const void *state)
 {
    if (!up_on)
       return;
-   rdp_upscaler_state_loaded(up_geometry, state);
+   rdp_upscaler_state_loaded(up_geometry, state, NULL);
    up_drawn_again = true;
    /* (it says which image is drawn into with the next draw) */
    up_color.valid = false;

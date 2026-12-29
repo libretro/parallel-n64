@@ -608,9 +608,11 @@ void rdp_processor_run(rdp_processor_t *p, unsigned num_words, const uint32_t *w
 		if (call != RDP_PROCESSOR_CALL_FUNCTION)
 		{
 			if (call == RDP_PROCESSOR_CALL_STATE_LOADED)
-				rdp_upscaler_state_loaded(p->upscaler, (const void *)ctx);
+				/* (its texture memory is what it was then, and so is where that
+				 * came from, by which what is drawn is known) */
+				rdp_upscaler_state_loaded(p->upscaler, (const void *)ctx, &p->commands.upscaler_view.load_addr);
 			else
-				rdp_upscaler_state_saved(p->upscaler, (const void *)ctx);
+				rdp_upscaler_state_saved(p->upscaler, (const void *)ctx, p->commands.upscaler_view.load_addr);
 			break;
 		}
 		memcpy(&fn, &f, sizeof(fn));

@@ -160,12 +160,12 @@ static uint64_t expected_signature(const rdp_upscaler_view_t *v, unsigned op, un
 {
 	uint64_t h = rdp_upscaler_hash_init();
 	h = rdp_upscaler_hash(h, op);
-	h = rdp_upscaler_hash(h, v->other_modes[0]);
+	h = rdp_upscaler_hash(h, v->other_modes[0] & 0xffffffu);
 	h = rdp_upscaler_hash(h, v->other_modes[1]);
-	h = rdp_upscaler_hash(h, v->combine[0]);
+	h = rdp_upscaler_hash(h, v->combine[0] & 0xffffffu);
 	h = rdp_upscaler_hash(h, v->combine[1]);
-	h = rdp_upscaler_hash(h, v->tile[tile & 7][0]);
-	h = rdp_upscaler_hash(h, v->tile[tile & 7][1]);
+	h = rdp_upscaler_hash(h, v->tile[tile & 7][0] & 0xffffffu);
+	h = rdp_upscaler_hash(h, v->tile[tile & 7][1] & 0x7ffffffu);
 	return rdp_upscaler_hash(h, v->load_addr);
 }
 
@@ -198,6 +198,13 @@ static void test_signature(void)
 	CHECK(rdp_upscaler_view_signature(&v, 0x0e, 3 + 8) == base, "the tile index is 3 bits");
 	CHECK(rdp_upscaler_view_signature(&v, 0x0f, 3) != base, "another command is another signature");
 	CHECK(rdp_upscaler_view_signature(&v, 0x0e, 4) != base, "and another tile");
+	/* as a state that is loaded has them sent */
+	w = v;
+	w.other_modes[0] = (w.other_modes[0] & 0xffffffu) | 0x2f000000u;
+	w.combine[0] = (w.combine[0] & 0xffffffu) | 0x3c000000u;
+	w.tile[3][0] = (w.tile[3][0] & 0xffffffu) | 0x35000000u;
+	w.tile[3][1] ^= 0xf8000000u;
+	CHECK(rdp_upscaler_view_signature(&w, 0x0e, 3) == base, "what the RDP does not look at is not in it");
 
 #define CHANGED(field, what) \
 	do \

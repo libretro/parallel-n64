@@ -57,18 +57,20 @@ unsigned rdp_upscaler_view_flags(unsigned op, const rdp_static_state_t *static_s
 	return flags;
 }
 
-/* What it is drawn with but for the picture */
+/* What it is drawn with but for the picture. (The top bits of a command are
+ * its own, and a tile's words have some that the RDP does not look at: after a
+ * state is loaded they are as that is sent again, not as the game did.) */
 static uint64_t upscaler_view_kind(const rdp_upscaler_view_t *view, unsigned op, unsigned tile)
 {
 	uint64_t h = rdp_upscaler_hash_init();
 	tile &= 7;
 	h = rdp_upscaler_hash(h, op);
-	h = rdp_upscaler_hash(h, view->other_modes[0]);
+	h = rdp_upscaler_hash(h, view->other_modes[0] & 0xffffffu);
 	h = rdp_upscaler_hash(h, view->other_modes[1]);
-	h = rdp_upscaler_hash(h, view->combine[0]);
+	h = rdp_upscaler_hash(h, view->combine[0] & 0xffffffu);
 	h = rdp_upscaler_hash(h, view->combine[1]);
-	h = rdp_upscaler_hash(h, view->tile[tile][0]);
-	return rdp_upscaler_hash(h, view->tile[tile][1]);
+	h = rdp_upscaler_hash(h, view->tile[tile][0] & 0xffffffu);
+	return rdp_upscaler_hash(h, view->tile[tile][1] & 0x7ffffffu);
 }
 
 /* The constant colours it is drawn with */

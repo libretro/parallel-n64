@@ -313,6 +313,7 @@ typedef struct upscaler_record_mark
 typedef struct upscaler_mark
 {
    const void *state;
+   uint32_t loaded; /* what the renderer had last loaded, as it names it */
    upscaler_record_mark_t records[UPSCALER_RECORDS];
    uint64_t serial;
    uint32_t drawn_aside;
@@ -5046,7 +5047,7 @@ void rdp_upscaler_ignore(rdp_upscaler_t *u, bool ignore)
       u->ignoring = ignore;
 }
 
-void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state)
+void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state, uint32_t loaded)
 {
    unsigned i;
    upscaler_mark_t *to;
@@ -5072,6 +5073,7 @@ void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state)
       mark->shown     = rec->shown;
    }
    to->state        = state;
+   to->loaded       = loaded;
    to->serial       = u->serial;
    to->drawn_aside  = u->drawn_aside;
    to->jitter_index = u->jitter_index;
@@ -5129,7 +5131,7 @@ static bool upscaler_go_back(rdp_upscaler_t *u, upscaler_record_t *rec, const up
    return upscaler_count_again(rec);
 }
 
-void rdp_upscaler_state_loaded(rdp_upscaler_t *u, const void *state)
+void rdp_upscaler_state_loaded(rdp_upscaler_t *u, const void *state, uint32_t *loaded)
 {
    unsigned i;
    const upscaler_mark_t *from = NULL;
@@ -5159,6 +5161,8 @@ void rdp_upscaler_state_loaded(rdp_upscaler_t *u, const void *state)
     * or third of it */
    if (from)
    {
+      if (loaded)
+         *loaded      = from->loaded;
       u->serial       = from->serial;
       u->drawn_aside  = from->drawn_aside;
       u->jitter_index = from->jitter_index;

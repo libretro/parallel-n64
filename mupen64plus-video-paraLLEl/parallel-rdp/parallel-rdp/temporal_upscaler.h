@@ -358,9 +358,11 @@ void rdp_upscaler_pass_over(rdp_upscaler_t *u, const rdp_upscaler_framebuffer_t 
 void rdp_upscaler_ignore(rdp_upscaler_t *u, bool ignore);
 /* A state was saved, at @state, which only names it; and one loaded to go on
  * from where the game was, where the picture shown last stays the frame
- * before. Any other load is a reset (rdp_upscaler_configure). */
-void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state);
-void rdp_upscaler_state_loaded(rdp_upscaler_t *u, const void *state);
+ * before. Any other load is a reset (rdp_upscaler_configure). @loaded: where
+ * the renderer's last texture came from, if that is in its signatures: as it
+ * was at the one, back at the other, where that state is known; or NULL. */
+void rdp_upscaler_state_saved(rdp_upscaler_t *u, const void *state, uint32_t loaded);
+void rdp_upscaler_state_loaded(rdp_upscaler_t *u, const void *state, uint32_t *loaded);
 /* What was drawn of @fb so far, as a number that never comes back once
  * more is: the frame it was last drawn in, and what was drawn over it by
  * another name. To be asked for each frame shown, before its resolve. */

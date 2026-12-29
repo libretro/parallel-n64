@@ -1106,25 +1106,25 @@ static void test_ahead(unsigned runs, unsigned ahead, unsigned back)
       {
          if (n % 5 == 0 && n >= 16)
          {
-            rdp_upscaler_state_loaded(u, &states[(n - back) & 7]);
+            rdp_upscaler_state_loaded(u, &states[(n - back) & 7], NULL);
             for (k = back; k; k--)
             {
-               rdp_upscaler_state_saved(u, &states[(n - k) & 7]);
+               rdp_upscaler_state_saved(u, &states[(n - k) & 7], 0);
                ahead_run(u, n - k, runs, false, &g, &drawn);
             }
          }
-         rdp_upscaler_state_saved(u, &states[n & 7]);
+         rdp_upscaler_state_saved(u, &states[n & 7], 0);
          shown = ahead_run(u, n, runs, true, &g, &drawn);
       }
       else
       {
          ahead_run(u, n, runs, false, &g, &drawn);
-         rdp_upscaler_state_saved(u, &states[0]);
+         rdp_upscaler_state_saved(u, &states[0], 0);
          for (k = 1; k < ahead; k++)
             ahead_run(u, n + k, runs, false, &g, &drawn);
          at    = n + ahead;
          shown = ahead_run(u, at, runs, true, &g, &drawn);
-         rdp_upscaler_state_loaded(u, &states[0]);
+         rdp_upscaler_state_loaded(u, &states[0], NULL);
       }
       if (!shown)
          continue;
@@ -1831,6 +1831,28 @@ static void test_land(unsigned players)
    CHECK(seen > 24 && !wrong, "all of a land went as the view did");
    if (getenv("LAND"))
       printf("land of %u: %u of %u wrong\n", players, wrong, seen);
+   rdp_upscaler_free(u);
+}
+
+/* Where the last texture came from is what it was when the state loaded was
+ * saved; one that is not known leaves it */
+static void test_loaded(void)
+{
+   static const int states[3] = { 0, 0, 0 };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   uint32_t loaded   = 7;
+   rdp_upscaler_configure(u, true, 8, false);
+   rdp_upscaler_state_saved(u, &states[0], 100);
+   rdp_upscaler_state_saved(u, &states[1], 200);
+   rdp_upscaler_state_loaded(u, &states[1], &loaded);
+   CHECK(loaded == 200, "the texture of the state loaded");
+   rdp_upscaler_state_loaded(u, &states[0], &loaded);
+   CHECK(loaded == 100, "and of one before it");
+   loaded = 7;
+   rdp_upscaler_state_loaded(u, &states[2], &loaded);
+   CHECK(loaded == 7, "none of a state that was not saved here");
+   rdp_upscaler_state_saved(u, &states[0], 300);
+   rdp_upscaler_state_loaded(u, &states[0], NULL);
    rdp_upscaler_free(u);
 }
 
@@ -3046,6 +3068,7 @@ static void test_all(void)
    test_land(1);
    test_land(2);
    test_lit_land();
+   test_loaded();
    test_wall();
    test_slow_cut();
    test_creep(false);
