@@ -11,10 +11,27 @@
 
 #define ALOWORD(x)   (*((uint16_t*)&x))   // low word
 
-static INLINE void load4bCI(uint8_t *src, uint8_t *dst, int wid_64, int height, uint16_t line, int ext, uint16_t *palette)
+/* TMEM goes round, 64 bits at a time: all of it, or its lower half for what
+ * goes through the TLUT, which is in the other */
+#define TMEM_ALL 0x3FE
+#define TMEM_LOW 0x1FE
+#define TMEM32(at) (((const uint32_t*)g_gdp.tmem)[at])
+
+/* (a row of a narrow texture begins anywhere) */
+static INLINE uint8_t *put32(uint8_t *to, uint32_t texels)
 {
-    uint32_t *src32 =(uint32_t*)src;
-    uint32_t *dst32 =(uint32_t*)dst;
+   memcpy(to, &texels, sizeof(texels));
+   return to + sizeof(texels);
+}
+
+static INLINE uint32_t tmem_at(const uint8_t *src)
+{
+   return (uint32_t)(src - (const uint8_t*)g_gdp.tmem) >> 2;
+}
+
+static INLINE void load4bCI(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext, uint16_t *palette)
+{
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -23,55 +40,55 @@ static INLINE void load4bCI(uint8_t *src, uint8_t *dst, int wid_64, int height, 
 
         while (width--)
         {
-            uint32_t v12 = m64p_swap32(src32[odd]);
-            uint32_t v16 = m64p_swap32(src32[!odd]);
+            uint32_t v12 = m64p_swap32(TMEM32((at & TMEM_LOW) | odd));
+            uint32_t v16 = m64p_swap32(TMEM32((at & TMEM_LOW) | !odd));
             uint32_t pix = width + 1;
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v12 >> 23) & 0x1E)), 1);
             pix = pix << 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v12 >> 27) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v12 >> 15) & 0x1E)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v12 >> 19) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v12 >> 7) & 0x1E)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v12 >> 11) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + (2 *(uint8_t)v12 & 0x1E)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v12 >> 3) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v16 >> 23) & 0x1E)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v16 >> 27) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v16 >> 15) & 0x1E)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v16 >> 19) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v16 >> 7) & 0x1E)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v16 >> 11) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + (2 *(uint8_t)v16 & 0x1E)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((v16 >> 3) & 0x1E)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t*)&src[(line +(uintptr_t)src32 -(uintptr_t)src) & 0x7FF];
-        dst32 =(uint32_t*)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
 
         odd ^= 1;
     }
@@ -79,8 +96,7 @@ static INLINE void load4bCI(uint8_t *src, uint8_t *dst, int wid_64, int height, 
 
 static INLINE void load4bIAPal(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext, uint16_t *palette)
 {
-    uint32_t *src32 =(uint32_t*)src;
-    uint32_t *dst32 =(uint32_t*)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -88,55 +104,55 @@ static INLINE void load4bIAPal(uint8_t *src, uint8_t *dst, int wid_64, int heigh
         int width = wid_64;
         while (width--)
         {
-            uint32_t ab = m64p_swap32(src32[odd]);
-            uint32_t cd = m64p_swap32(src32[!odd]);
+            uint32_t ab = m64p_swap32(TMEM32((at & TMEM_LOW) | odd));
+            uint32_t cd = m64p_swap32(TMEM32((at & TMEM_LOW) | !odd));
             uint32_t pix = width + 1;
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((ab >> 23) & 0x1E)), 8);
             pix = pix << 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((ab >> 27) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((ab >> 15) & 0x1E)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((ab >> 19) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((ab >> 7) & 0x1E)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((ab >> 11) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + (2 *(uint8_t)ab & 0x1E)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((ab >> 3) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((cd >> 23) & 0x1E)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((cd >> 27) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((cd >> 15) & 0x1E)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((cd >> 19) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((cd >> 7) & 0x1E)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((cd >> 11) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + (2 *(uint8_t)cd & 0x1E)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((char *)palette + ((cd >> 3) & 0x1E)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t*)&src[(line +(uintptr_t)src32 -(uintptr_t)src) & 0x7FF];
-        dst32 =(uint32_t*)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
 
         odd ^= 1;
     }
@@ -148,7 +164,7 @@ static INLINE void load4bIAPal(uint8_t *src, uint8_t *dst, int wid_64, int heigh
 static INLINE void load4bIA(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext)
 {
    unsigned odd = 0;
-   const uint32_t *src32 = (const uint32_t*)src;
+   uint32_t at = tmem_at(src);
    uint16_t *dst16       = (uint16_t*)dst;
 
    while (height--)
@@ -159,7 +175,7 @@ static INLINE void load4bIA(uint8_t *src, uint8_t *dst, int wid_64, int height, 
          int half, k;
          for (half = 0; half < 2; half++)
          {
-            const uint32_t w = m64p_swap32(src32[half ? !odd : odd]);
+            const uint32_t w = m64p_swap32(TMEM32((at & TMEM_ALL) | (half ? !odd : odd)));
             for (k = 28; k >= 0; k -= 4)
             {
                const uint32_t n = (w >> k) & 0xF;
@@ -167,10 +183,10 @@ static INLINE void load4bIA(uint8_t *src, uint8_t *dst, int wid_64, int height, 
                *dst16++ = (uint16_t)(((n & 1) ? 0xFF00u : 0u) | (i << 5) | (i << 2) | (i >> 1));
             }
          }
-         src32 += 2;
+         at += 2;
       }
 
-      src32 = (const uint32_t*)((const char*)src32 + line);
+      at += line / 4;
       dst16 = (uint16_t*)((char*)dst16 + ext);
       odd ^= 1;
    }
@@ -178,8 +194,7 @@ static INLINE void load4bIA(uint8_t *src, uint8_t *dst, int wid_64, int height, 
 
 static INLINE void load4bI(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext)
 {
-    uint32_t *src32 =(uint32_t*)src;
-    uint32_t *dst32 =(uint32_t*)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -188,35 +203,34 @@ static INLINE void load4bI(uint8_t *src, uint8_t *dst, int wid_64, int height, i
 
         while (width--)
         {
-            uint32_t ab = m64p_swap32(src32[odd]);
-            uint32_t cd = m64p_swap32(src32[!odd]);
+            uint32_t ab = m64p_swap32(TMEM32((at & TMEM_ALL) | odd));
+            uint32_t cd = m64p_swap32(TMEM32((at & TMEM_ALL) | !odd));
             uint32_t pix;
 
             pix = ab >> 4;
-            *dst32++ = (16 * ((ab << 8) & 0xF000000)) | ((ab << 8) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * ((ab >> 16) & 0xF00)) | ((ab >> 16) & 0xF00) | (16 * (ab >> 28)) | (ab >> 28);
+            dst = put32(dst, (16 * ((ab << 8) & 0xF000000)) | ((ab << 8) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * ((ab >> 16) & 0xF00)) | ((ab >> 16) & 0xF00) | (16 * (ab >> 28)) | (ab >> 28));
 
             pix = ab << 12;
-            *dst32++ = (16 * ((ab << 24) & 0xF000000)) | ((ab << 24) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * (ab & 0xF00)) | (ab & 0xF00) | (16 * ((uint16_t)ab >> 12)) | ((uint16_t)ab >> 12);
+            dst = put32(dst, (16 * ((ab << 24) & 0xF000000)) | ((ab << 24) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * (ab & 0xF00)) | (ab & 0xF00) | (16 * ((uint16_t)ab >> 12)) | ((uint16_t)ab >> 12));
 
             pix = cd >> 4;
-            *dst32++ = (16 * ((cd << 8) & 0xF000000)) | ((cd << 8) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * ((cd >> 16) & 0xF00)) | ((cd >> 16) & 0xF00) | (16 * (cd >> 28)) | (cd >> 28);
+            dst = put32(dst, (16 * ((cd << 8) & 0xF000000)) | ((cd << 8) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * ((cd >> 16) & 0xF00)) | ((cd >> 16) & 0xF00) | (16 * (cd >> 28)) | (cd >> 28));
 
             pix = cd << 12;
-            *dst32++ = (16 * ((cd << 24) & 0xF000000)) | ((cd << 24) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * (cd & 0xF00)) | (cd & 0xF00) | (16 * ((uint16_t)cd >> 12)) | ((uint16_t)cd >> 12);
+            dst = put32(dst, (16 * ((cd << 24) & 0xF000000)) | ((cd << 24) & 0xF000000) | (16 * (pix & 0xF0000)) | (pix & 0xF0000) | (16 * (cd & 0xF00)) | (cd & 0xF00) | (16 * ((uint16_t)cd >> 12)) | ((uint16_t)cd >> 12));
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t*)((uint8_t*)src32 + line);
-        dst32 =(uint32_t*)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
         odd ^= 1;
     }
 }
 
 static INLINE void load8bCI(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext, uint16_t *palette)
 {
-    uint32_t *src32 =(uint32_t*)src;
-    uint32_t *dst32 =(uint32_t *)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -225,35 +239,35 @@ static INLINE void load8bCI(uint8_t *src, uint8_t *dst, int wid_64, int height, 
 
         while (width--)
         {
-            uint32_t abcd = m64p_swap32(src32[odd]);
-            uint32_t efgh = m64p_swap32(src32[!odd]);
+            uint32_t abcd = m64p_swap32(TMEM32((at & TMEM_LOW) | odd));
+            uint32_t efgh = m64p_swap32(TMEM32((at & TMEM_LOW) | !odd));
             uint32_t pix = width + 1;
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((abcd >> 15) & 0x1FE)), 1);
             pix = pix << 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((abcd >> 23) & 0x1FE)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + (2 *(uint16_t)abcd & 0x1FE)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((abcd >> 7) & 0x1FE)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((efgh >> 15) & 0x1FE)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((efgh >> 23) & 0x1FE)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + (2 *(uint16_t)efgh & 0x1FE)), 1);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t*)((uint8_t*)palette + ((efgh >> 7) & 0x1FE)), 1);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t*)&src[(line +(uintptr_t)src32 -(uintptr_t)src) & 0x7FF];
-        dst32 =(uint32_t*)((char *)dst32 + ext);
+        at += line / 4;
+        dst += ext;
 
         odd ^= 1;
     }
@@ -261,8 +275,7 @@ static INLINE void load8bCI(uint8_t *src, uint8_t *dst, int wid_64, int height, 
 
 static INLINE void load8bIA8(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext, uint16_t *palette)
 {
-    uint32_t *src32 =(uint32_t *)src;
-    uint32_t *dst32 =(uint32_t *)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -271,43 +284,42 @@ static INLINE void load8bIA8(uint8_t *src, uint8_t *dst, int wid_64, int height,
 
         while (width--)
         {
-            uint32_t abcd = m64p_swap32(src32[odd]);
-            uint32_t efgh = m64p_swap32(src32[!odd]);
+            uint32_t abcd = m64p_swap32(TMEM32((at & TMEM_LOW) | odd));
+            uint32_t efgh = m64p_swap32(TMEM32((at & TMEM_LOW) | !odd));
             uint32_t pix  = width + 1;
 
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + ((abcd >> 15) & 0x1FE)), 8);
             pix = pix << 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + ((abcd >> 23) & 0x1FE)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + (2 *(uint16_t)abcd & 0x1FE)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + ((abcd >> 7) & 0x1FE)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + ((efgh >> 15) & 0x1FE)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + ((efgh >> 23) & 0x1FE)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + (2 *(uint16_t)efgh & 0x1FE)), 8);
             pix <<= 16;
             ALOWORD(pix) = ror16(*(uint16_t *)((uint8_t*)palette + ((efgh >> 7) & 0x1FE)), 8);
-            *dst32++ = pix;
+            dst = put32(dst, pix);
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t *)((uint8_t*)src32 + line);
-        dst32 =(uint32_t *)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
         odd ^= 1;
     }
 }
 
 static INLINE void load8bIA4(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext)
 {
-    uint32_t *src32 =(uint32_t *)src;
-    uint32_t *dst32 =(uint32_t *)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -316,25 +328,24 @@ static INLINE void load8bIA4(uint8_t *src, uint8_t *dst, int wid_64, int height,
 
         while(width--)
         {
-            uint32_t ab = src32[odd];
-            uint32_t cd = src32[!odd];
+            uint32_t ab = TMEM32((at & TMEM_ALL) | odd);
+            uint32_t cd = TMEM32((at & TMEM_ALL) | !odd);
 
-            *dst32++ = (16 * ab & 0xF0F0F0F0) | ((ab >> 4) & 0xF0F0F0F);
-            *dst32++ = (16 * cd & 0xF0F0F0F0) | ((cd >> 4) & 0xF0F0F0F);
+            dst = put32(dst, (16 * ab & 0xF0F0F0F0) | ((ab >> 4) & 0xF0F0F0F));
+            dst = put32(dst, (16 * cd & 0xF0F0F0F0) | ((cd >> 4) & 0xF0F0F0F));
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t *)((uint8_t*)src32 + line);
-        dst32 =(uint32_t *)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
         odd ^= 1;
     }
 }
 
 static INLINE void load8bI(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext)
 {
-    uint32_t *src32 =(uint32_t *)src;
-    uint32_t *dst32 =(uint32_t *)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -343,13 +354,13 @@ static INLINE void load8bI(uint8_t *src, uint8_t *dst, int wid_64, int height, i
 
         while (width--)
         {
-            *dst32++ = src32[odd];
-            *dst32++ = src32[!odd];
-            src32 += 2;
+            dst = put32(dst, TMEM32((at & TMEM_ALL) | odd));
+            dst = put32(dst, TMEM32((at & TMEM_ALL) | !odd));
+            at += 2;
         }
 
-        src32 =(uint32_t *)((uint8_t*)src32 + line);
-        dst32 =(uint32_t *)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
         odd ^= 1;
     }
 }
@@ -357,8 +368,7 @@ static INLINE void load8bI(uint8_t *src, uint8_t *dst, int wid_64, int height, i
 
 static INLINE void load16bRGBA(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext)
 {
-    uint32_t *src32 =(uint32_t*)src;
-    uint32_t *dst32 =(uint32_t*)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -367,8 +377,8 @@ static INLINE void load16bRGBA(uint8_t *src, uint8_t *dst, int wid_64, int heigh
 
         while (width--)
         {
-            uint32_t ab = m64p_swap32(src32[odd]);
-            uint32_t cd = m64p_swap32(src32[!odd]);
+            uint32_t ab = m64p_swap32(TMEM32((at & TMEM_ALL) | odd));
+            uint32_t cd = m64p_swap32(TMEM32((at & TMEM_ALL) | !odd));
 
             ALOWORD(ab) = ror16((uint16_t)ab, 1);
             ALOWORD(cd) = ror16((uint16_t)cd, 1);
@@ -377,14 +387,14 @@ static INLINE void load16bRGBA(uint8_t *src, uint8_t *dst, int wid_64, int heigh
             ALOWORD(ab) = ror16((uint16_t)ab, 1);
             ALOWORD(cd) = ror16((uint16_t)cd, 1);
 
-            *dst32++ = ab;
-            *dst32++ = cd;
+            dst = put32(dst, ab);
+            dst = put32(dst, cd);
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t*)&src[(line +(uintptr_t)src32 -(uintptr_t)src) & 0xFFF];
-        dst32 =(uint32_t*)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
 
         odd ^= 1;
     }
@@ -396,7 +406,7 @@ static INLINE void load16bRGBA(uint8_t *src, uint8_t *dst, int wid_64, int heigh
 static INLINE void load16bTLUT(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext,
       const uint16_t *palette, unsigned rot)
 {
-    uint32_t *src32 =(uint32_t*)src;
+    uint32_t at = tmem_at(src);
     uint16_t *dst16 =(uint16_t*)dst;
     unsigned odd = 0;
 
@@ -406,18 +416,18 @@ static INLINE void load16bTLUT(uint8_t *src, uint8_t *dst, int wid_64, int heigh
 
         while (width--)
         {
-            uint32_t ab = m64p_swap32(src32[odd]);
-            uint32_t cd = m64p_swap32(src32[!odd]);
+            uint32_t ab = m64p_swap32(TMEM32((at & TMEM_LOW) | odd));
+            uint32_t cd = m64p_swap32(TMEM32((at & TMEM_LOW) | !odd));
 
             *dst16++ = ror16(palette[ab >> 24], rot);
             *dst16++ = ror16(palette[(ab >> 8) & 0xff], rot);
             *dst16++ = ror16(palette[cd >> 24], rot);
             *dst16++ = ror16(palette[(cd >> 8) & 0xff], rot);
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t*)&src[(line +(uintptr_t)src32 -(uintptr_t)src) & 0xFFF];
+        at += line / 4;
         dst16 =(uint16_t*)((uint8_t*)dst16 + ext);
 
         odd ^= 1;
@@ -426,8 +436,7 @@ static INLINE void load16bTLUT(uint8_t *src, uint8_t *dst, int wid_64, int heigh
 
 static INLINE void load16bIA(uint8_t *src, uint8_t *dst, int wid_64, int height, int line, int ext)
 {
-    uint32_t *src32 =(uint32_t *)src;
-    uint32_t *dst32 =(uint32_t *)dst;
+    uint32_t at = tmem_at(src);
     unsigned odd = 0;
 
     while (height--)
@@ -436,14 +445,14 @@ static INLINE void load16bIA(uint8_t *src, uint8_t *dst, int wid_64, int height,
 
         while (width--)
         {
-            *dst32++ = src32[odd];
-            *dst32++ = src32[!odd];
+            dst = put32(dst, TMEM32((at & TMEM_ALL) | odd));
+            dst = put32(dst, TMEM32((at & TMEM_ALL) | !odd));
 
-            src32 += 2;
+            at += 2;
         }
 
-        src32 =(uint32_t*)((uint8_t*)src32 + line);
-        dst32 =(uint32_t*)((uint8_t*)dst32 + ext);
+        at += line / 4;
+        dst += ext;
 
         odd ^= 1;
     }
@@ -481,7 +490,7 @@ static uint32_t Load4bCI(uintptr_t dst, uintptr_t src, int wid_64, int height, i
         //in tlut DISABLE mode load CI texture as plain intensity texture instead of palette dereference.
         //Thanks to angrylion for the advice
         //The palette's number is the upper half of each texel
-        const uint32_t upper = (g_gdp.tile[tile].palette & 0xF) * 0x10101010;
+        const uint32_t upper = (g_gdp.tile[tile].palette & 0xF) * 0x10101010u;
         uint32_t *tex        = (uint32_t*)dst;
         uint32_t left        = (uint32_t)MAX(real_width, 0) * height >> 2;
         load4bI ((uint8_t *)src,(uint8_t *)dst, wid_64, height, line, ext);
@@ -770,7 +779,7 @@ static uint32_t Load32bRGBA(uintptr_t dst, uintptr_t src, int wid_64, int height
           uint32_t taddr = ((tline + s) ^ xorval) & 0x3ff;
           uint16_t rg    = tmem16[taddr];
           uint16_t ba    = tmem16[taddr|0x400];
-          uint32_t c     = ((ba&0xFF)<<24) | (rg << 8) | (ba>>8);
+          uint32_t c     = ((uint32_t)(ba&0xFF)<<24) | (rg << 8) | (ba>>8);
           *tex++ = c;
        }
        tex += ext;

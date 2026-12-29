@@ -474,10 +474,12 @@ void glide64gSPVertex(uint32_t v, uint32_t n, uint32_t v0)
    unsigned int i;
    float x, y, z;
    uint32_t iter = 16;
-   void   *vertex  = (void*)(gfx_info.RDRAM + v);
+   void   *vertex;
 
+   v &= ~7u; /* as the RSP's DMA has it */
    if (!vertices_fit(v, n, v0, 16))
       return;
+   vertex = (void*)(gfx_info.RDRAM + v);
    pre_update();
    flat        = rsp_matrix_is_flat(rdp.combined);
    half_width  = gSP.viewport.vscale[0] / rdp.scale_x;
@@ -621,7 +623,7 @@ void glide64gSPPopMatrix(uint32_t param)
 
 void glide64gSPDlistCount(uint32_t count, uint32_t v)
 {
-   uint32_t address = RSP_SegmentToPhysical(v);
+   uint32_t address = RSP_SegmentToPhysical(v) & ~7u;
 
    if (__RSP.PCi >= 9 || address == 0)
       return;
@@ -1233,7 +1235,7 @@ void glide64gSPDMATriangles(uint32_t tris, uint32_t n)
 
 void glide64gSPDisplayList(uint32_t dl)
 {
-   uint32_t addr = RSP_SegmentToPhysical(dl);
+   uint32_t addr = RSP_SegmentToPhysical(dl) & ~7u;
 
    if (__RSP.PCi >= 9)
       return;                  /* DL stack overflow */
@@ -1243,7 +1245,7 @@ void glide64gSPDisplayList(uint32_t dl)
 
 void glide64gSPBranchList(uint32_t dl)
 {
-   uint32_t addr = RSP_SegmentToPhysical(dl);
+   uint32_t addr = RSP_SegmentToPhysical(dl) & ~7u;
    __RSP.PC[__RSP.PCi] = addr; /* jump to the address */
 }
 

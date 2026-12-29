@@ -1239,7 +1239,7 @@ bool IsTmemFlagValid(uint32_t tmemAddr)
 {
     uint32_t index = tmemAddr>>5;
     uint32_t bitIndex = (tmemAddr&0x1F);
-    return ((g_TmemFlag[index] & (1<<bitIndex))!=0);
+    return ((g_TmemFlag[index] & (1u<<bitIndex))!=0);
 }
 
 uint32_t GetValidTmemInfoIndex(uint32_t tmemAddr)
@@ -1248,7 +1248,7 @@ uint32_t GetValidTmemInfoIndex(uint32_t tmemAddr)
    uint32_t index = tmemAddr>>5;
    uint32_t bitIndex = (tmemAddr&0x1F);
 
-   if ((g_TmemFlag[index] & (1<<bitIndex))!=0 )    /* This address is valid */
+   if ((g_TmemFlag[index] & (1u<<bitIndex))!=0 )    /* This address is valid */
       return tmemAddr;
 
    for( x=index+1; x != 0; x-- )
@@ -1260,7 +1260,7 @@ uint32_t GetValidTmemInfoIndex(uint32_t tmemAddr)
          for( y=0x20; y != 0; y-- )
          {
             uint32_t j = y - 1;
-            if( (g_TmemFlag[i] & (1<<j)) != 0 )
+            if( (g_TmemFlag[i] & (1u<<j)) != 0 )
             {
                return ((i<<5)+j);
             }

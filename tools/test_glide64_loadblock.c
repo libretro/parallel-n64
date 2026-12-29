@@ -10,6 +10,9 @@
  * swapped exactly when the top bit of (index * dxt) mod 2^32 is set.
  *
  * LoadTile copies whole lines and swaps the halves on every other one.
+ *
+ * Neither needs its texels to begin at a word of RDRAM: LoadBlock went on
+ * by a word for each byte up to the next one, and past TMEM with that.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,8 +97,44 @@ static void tile(void)
    }
 }
 
+/* from any byte of RDRAM, which has the four of a word the other way round */
+static void from_byte(uint32_t off, int by_tile)
+{
+   uint32_t src[24];
+   uint32_t dst[18];
+   int i;
+
+   for (i = 0; i < 24; i++)
+      src[i] = 0x01020304u * (uint32_t)(i + 1) + (uint32_t)i;
+   for (i = 0; i < 18; i++)
+      dst[i] = 0xdeadbeefu;
+   if (by_tile)
+      loadTile(src, dst, 8, 1, 64, (int)off, dst + 16);
+   else
+      loadBlock(src, dst, off, 0, 8);
+   for (i = 0; i < 64; i++)
+   {
+      const uint32_t at = off + (uint32_t)i;
+      const unsigned want = src[at >> 2] >> (24 - 8 * (at & 3)) & 0xff;
+      const unsigned got = swap32(dst[i >> 2]) >> (24 - 8 * (i & 3)) & 0xff;
+      if (got != want)
+      {
+         fprintf(stderr, "%s from byte %u: byte %d is %02x, not %02x\n", by_tile ? "loadTile" : "loadBlock",
+               (unsigned)off, i, got, want);
+         failures++;
+         return;
+      }
+   }
+   if (dst[16] != 0xdeadbeefu || dst[17] != 0xdeadbeefu)
+   {
+      fprintf(stderr, "%s from byte %u: wrote past its words\n", by_tile ? "loadTile" : "loadBlock", (unsigned)off);
+      failures++;
+   }
+}
+
 int main(void)
 {
+   uint32_t off;
    /* the step the sanitized build stopped on: its eighth sum is 2^31 */
    block(0x10000000, 32);
    /* a line every 4 words, every 2, every word */
@@ -111,6 +150,11 @@ int main(void)
    block(0x10000000, 1);
    block(0x10000000, 0);
    tile();
+   for (off = 0; off < 12; off++)
+   {
+      from_byte(off, 0);
+      from_byte(off, 1);
+   }
 
    if (failures)
    {

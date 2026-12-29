@@ -27,80 +27,32 @@
 
 #include "TexLoadBlock.h"
 
-static INLINE uint32_t rotl8(uint32_t value)
+/* @width 64-bit words from @offset bytes into @src, which need not be a
+ * word's start */
+static INLINE void load_block_line(const uint32_t *src, uint32_t *dst,
+      unsigned offset, unsigned width)
 {
-   return (value << 8) | (value >> 24);
-}
+   const uint32_t *src32 = src + (offset >> 2);
+   const unsigned shift  = (offset & 3) * 8;
+   unsigned length       = width * 2;
 
-static INLINE void load_block_line(uint32_t *src, uint32_t *dst,
-      unsigned offset, unsigned width, bool is_load_block)
-{
-   unsigned length = width;
-   uint32_t *src32 = (uint32_t*)((uint8_t*)src + (offset & 0xFFFFFFFC));
-   uint32_t *dst32 = dst;
-
-   if (!length)
-      return;
-
-   if (offset & 3)
+   if (!shift)
    {
-      uint32_t numrot = offset & 3;
-      uint32_t nwords = 4 - numrot;
-      uint32_t word   = *src32++;
-
-      while (numrot--)
-         word = rotl8(word);
-
-      if (is_load_block)
+      while (length--)
       {
-         while (nwords--)
-         {
-            word = rotl8(word);
-            *dst32++ = word;
-         }
+         const uint32_t word = *src32++;
+         *dst++ = SWAP32(word);
       }
-      else
-      {
-         while (nwords--)
-         {
-            word = rotl8(word);
-            *(uint8_t*)dst32 = word;
-            dst32 = (uint32_t*)((uint8_t*)dst32 + 1);
-         }
-      }
-
-      *dst32++ = SWAP32(*src32++);
-
-      --length;
    }
-
-   while (length--)
+   else if (length)
    {
-      *dst32++ = SWAP32(*src32++);
-      *dst32++ = SWAP32(*src32++);
-   }
-
-   if (offset & 3)
-   {
-      uint32_t nwords = offset & 3;
-      uint32_t word   = *(uint32_t*)((uint8_t*)src + ((8 * width + offset) & 0xFFFFFFFC));
-
-      if (is_load_block)
+      uint32_t word = *src32++;
+      while (length--)
       {
-         while (nwords--)
-         {
-            word = rotl8(word);
-            *dst32++ = word;
-         }
-      }
-      else
-      {
-         while (nwords--)
-         {
-            word = rotl8(word);
-            *(uint8_t*)dst32 = word;
-            dst32 = (uint32_t*)((uint8_t*)dst32 + 1);
-         }
+         const uint32_t next = *src32++;
+         const uint32_t both = word << shift | next >> (32 - shift);
+         *dst++ = SWAP32(both);
+         word   = next;
       }
    }
 }
@@ -123,7 +75,7 @@ void loadTile(uint32_t *src, uint32_t *dst,
 
    while (height-- && end >= dst)
    {
-      load_block_line(src, dst, off, width, false);
+      load_block_line(src, dst, off, width);
 
       if (odd)
          dxt_swap(dst, width);
@@ -142,7 +94,7 @@ void loadBlock(uint32_t *src, uint32_t *dst, uint32_t off, int dxt, int cnt)
    uint32_t v16 = 0;
    int32_t length = cnt;
 
-   load_block_line(src, dst, off, cnt, true);
+   load_block_line(src, dst, off, cnt);
 
    while (length-- > 0)
    {

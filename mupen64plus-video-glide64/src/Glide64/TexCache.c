@@ -245,12 +245,23 @@ static void widen_texels(void *data, uint32_t count, uint32_t format)
 }
 
 /* what a tile's texels are read as: copied, any 16 bits but YUV's are the
- * frame buffer's, of RGBA */
+ * frame buffer's, of RGBA; 5 to 7 are intensity too */
 static int texel_format(int tile)
 {
-   const int format = g_gdp.tile[tile].format;
+   const int format = MIN(g_gdp.tile[tile].format, G_IM_FMT_I);
    return gDP.otherMode.cycleType == G_CYC_COPY && !rdp.tlut_mode &&
       g_gdp.tile[tile].size == G_IM_SIZ_16b && format != G_IM_FMT_YUV ? G_IM_FMT_RGBA : format;
+}
+
+/* no texture is larger: coordinates have ten bits of texels, and a mask of
+ * more than ten is one of ten */
+#define TEXELS_MAX 1024
+#define MASK_BITS(mask) MIN((mask), 10)
+
+static int tile_texels(int from, int to)
+{
+   const int n = to - from + 1;
+   return n < 1 ? 1 : MIN(n, TEXELS_MAX);
 }
 
 static void GetTexInfo (int id, int tile)
@@ -270,11 +281,11 @@ static void GetTexInfo (int id, int tile)
    info = (TEXINFO*)&texinfo[id];
 
    // Get width and height
-   tile_width  = g_gdp.tile[tile].sl - g_gdp.tile[tile].sh + 1;
-   tile_height = g_gdp.tile[tile].tl - g_gdp.tile[tile].th + 1;
+   tile_width  = tile_texels(g_gdp.tile[tile].sh, g_gdp.tile[tile].sl);
+   tile_height = tile_texels(g_gdp.tile[tile].th, g_gdp.tile[tile].tl);
 
-   mask_width = (g_gdp.tile[tile].mask_s==0)?(tile_width):(1 << g_gdp.tile[tile].mask_s);
-   mask_height = (g_gdp.tile[tile].mask_t==0)?(tile_height):(1 << g_gdp.tile[tile].mask_t);
+   mask_width = (g_gdp.tile[tile].mask_s==0)?(tile_width):(1 << MASK_BITS(g_gdp.tile[tile].mask_s));
+   mask_height = (g_gdp.tile[tile].mask_t==0)?(tile_height):(1 << MASK_BITS(g_gdp.tile[tile].mask_t));
 
    if (settings.alt_tex_size)
    {
@@ -368,7 +379,9 @@ static void GetTexInfo (int id, int tile)
       wid_64 = (width + 7) >> 3;
 
    // Texture too big for tmem & needs to wrap? (trees in mm)
-   if (!yuv && g_gdp.tile[tile].tmem + MIN(height, tile_height) * (g_gdp.tile[tile].line << 3) > 4096)
+   // (not one row of it left: the loaders go round TMEM)
+   if (!yuv && g_gdp.tile[tile].tmem + MIN(height, tile_height) * (g_gdp.tile[tile].line << 3) > 4096
+         && g_gdp.tile[tile].tmem + (g_gdp.tile[tile].line << 3) <= 4096)
    {
       int y, shift;
       LRDP("TEXTURE WRAPS TMEM!!! ");
@@ -412,9 +425,9 @@ static void GetTexInfo (int id, int tile)
 
    {
       uint8_t *addr;
-      line = (line - wid_64) << 3;
       if (wid_64 < 1)
          wid_64 = 1;
+      line = (line - wid_64) * 8;
       addr = (uint8_t*)((((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem << 3)));
       if (crc_height > 0) // Check the CRC
       {
@@ -422,16 +435,19 @@ static void GetTexInfo (int id, int tile)
          uint32_t key[2];
          rdp_yuv_key(key, yuv ? rdp_yuv_mode(gDP.otherMode.h, id) : rgb_mode(id), g_gdp.k0, g_gdp.k1, g_gdp.k2, g_gdp.k3);
          crc ^= key[0] * 16777619u ^ key[1];
-         if (yuv)
+         /* round TMEM, or the half of it the texels are in: all of it, and
+          * where in it the texture is */
+         if (g_gdp.tile[tile].tmem + g_gdp.tile[tile].line * (crc_height - 1)
+               + (g_gdp.tile[tile].size == G_IM_SIZ_32b ? (wid_64 + 1) >> 1 : wid_64)
+               > (yuv || rdp.tlut_mode || g_gdp.tile[tile].size == G_IM_SIZ_32b ? 256 : 512))
          {
-            /* TMEM round, all of it */
-            if (g_gdp.tile[tile].tmem + g_gdp.tile[tile].line * (crc_height - 1) + wid_64 > 256)
-               crc = textureCRC(crc, (uint8_t*)g_gdp.tmem, 512, 1, 0);
-            else
-            {
-               crc = textureCRC(crc, addr, wid_64, crc_height, line);
-               crc = textureCRC(crc, addr + 0x800, wid_64, crc_height, line);
-            }
+            crc ^= (uint32_t)(g_gdp.tile[tile].tmem | g_gdp.tile[tile].line << 9) * 2654435761u;
+            crc = textureCRC(crc, (uint8_t*)g_gdp.tmem, 512, 1, 0);
+         }
+         else if (yuv)
+         {
+            crc = textureCRC(crc, addr, wid_64, crc_height, line);
+            crc = textureCRC(crc, addr + 0x800, wid_64, crc_height, line);
          }
          else if (g_gdp.tile[tile].size < 3)
             crc = textureCRC(crc, addr, wid_64, crc_height, line);
@@ -630,9 +646,6 @@ static void LoadTex(int id, int tmu)
    CACHE_LUT *cache;
    int td = (rdp.cur_tile + id) & 7;
 
-   if (texinfo[id].width < 0 || texinfo[id].height < 0)
-      return;
-
    /* an entry for it: a free one, or one given up */
    slot = take_slot();
    if (slot < 0)
@@ -728,6 +741,8 @@ static void LoadTex(int id, int tmu)
    {
       uint32_t size;
       int min_x, min_y;
+      const int mask_s = MASK_BITS(g_gdp.tile[td].mask_s);
+      const int mask_t = MASK_BITS(g_gdp.tile[td].mask_t);
 
       result = load_table[g_gdp.tile[td].size][texel_format(td)]
          ((uintptr_t)(texture), (uintptr_t)(g_gdp.tmem)+(g_gdp.tile[td].tmem<<3),
@@ -743,12 +758,12 @@ static void LoadTex(int id, int tmu)
 
       size = HIWORD(result);
 
-      if (g_gdp.tile[td].mask_s != 0)
-         min_x = MIN((int)real_x, 1 << g_gdp.tile[td].mask_s);
+      if (mask_s != 0)
+         min_x = MIN((int)real_x, 1 << mask_s);
       else
          min_x = real_x;
-      if (g_gdp.tile[td].mask_t != 0)
-         min_y  = MIN((int)real_y, 1 << g_gdp.tile[td].mask_t);
+      if (mask_t != 0)
+         min_y  = MIN((int)real_y, 1 << mask_t);
       else
          min_y = real_y;
 
@@ -758,38 +773,29 @@ static void LoadTex(int id, int tmu)
 
       if (texinfo[id].width < (int)real_x)
       {
-         bool cond_true = g_gdp.tile[td].mask_s != 0
-            && (real_x > (1U << g_gdp.tile[td].mask_s));
+         bool cond_true = mask_s != 0 && real_x > (1U << mask_s);
 
          if (g_gdp.tile[td].ms && cond_true)
          {
-            MirrorTex((texture), g_gdp.tile[td].mask_s,
+            MirrorTex((texture), mask_s,
                   real_x, real_x, texinfo[id].height, size);
          }
          else if (cond_true)
          {
-            // Horizontal Wrap (like mirror) ** UNTESTED **
-            uint8_t *tex        = (uint8_t*)texture;
-            uint32_t max_height = texinfo[id].height;
-            uint8_t shift_a     = (size == 0) ? 2 : (size == 1) ? 1 : 0;
-            uint32_t mask_width = (1 << g_gdp.tile[td].mask_s);
-            uint32_t mask_mask  = (mask_width-1) >> shift_a;
-            int32_t count       = (real_x - mask_width) >> shift_a;
-            int32_t line_full   = real_x << size;
-            int32_t line        = line_full - (count << 2);
-            uint8_t *start      = (uint8_t*)(tex + (mask_width << size));
-            uint32_t *v7        = (uint32_t *)start;
-
-            do
+            /* each row from its start on, twice as much each time */
+            const size_t row = (size_t)real_x << size;
+            uint8_t *to      = texture;
+            int y;
+            for (y = 0; y < texinfo[id].height; y++, to += row)
             {
-               int v9 = 0;
-               do
+               size_t done = (size_t)1 << mask_s << size;
+               while (done < row)
                {
-                  *v7++ = *(uint32_t *)&tex[4 * (mask_mask & v9++)];
-               }while ( v9 != count );
-               v7 = (uint32_t *)((int8_t*)v7 + line);
-               tex += line_full;
-            }while (--max_height);
+                  const size_t n = MIN(done, row - done);
+                  memcpy(to + done, to, n);
+                  done += n;
+               }
+            }
          }
       }
 
@@ -808,49 +814,16 @@ static void LoadTex(int id, int tmu)
          }
       }
 
-      if (texinfo[id].height < (int)real_y)
+      /* the rows below again, or from the last up */
+      if (texinfo[id].height < (int)real_y && mask_t != 0 && real_y > (1U << mask_t))
       {
-         if (g_gdp.tile[td].mt)
+         const size_t row    = (size_t)real_x << size;
+         const uint32_t rows = 1U << mask_t;
+         uint32_t y;
+         for (y = rows; y < real_y; y++)
          {
-            // Vertical Mirror
-            if (g_gdp.tile[td].mask_t != 0 && (real_y > (1U << g_gdp.tile[td].mask_t)))
-            {
-               uint32_t mask_height = (1 << g_gdp.tile[td].mask_t);
-               uint32_t mask_mask   = mask_height-1;
-               int32_t line_full    = real_x << size;
-               uint8_t *dst         = (uint8_t*)(texture + mask_height * line_full);
-               uint32_t y           = mask_height;
-
-               for (; y < real_y; y++)
-               {
-                  if (y & mask_height)   // mirrored
-                     memcpy ((void*)dst, (void*)(texture + (mask_mask - (y & mask_mask)) * line_full), line_full);
-                  else                   // not mirrored
-                     memcpy ((void*)dst, (void*)(texture + (y & mask_mask) * line_full), line_full);
-
-                  dst += line_full;
-               }
-            }
-         }
-         else if (g_gdp.tile[td].mask_t != 0 && real_y > (1U << g_gdp.tile[td].mask_t))
-         {
-            // Vertical Wrap
-            uint32_t wrap_size   = size;
-            uint32_t mask_height = (1 << g_gdp.tile[td].mask_t);
-            uint32_t y           = mask_height;
-            uint32_t mask_mask   = mask_height-1;
-            int32_t line_full    = real_x << wrap_size;
-            uint8_t *dst         = (uint8_t*)(texture + mask_height * line_full);
-
-            if (wrap_size == 1)
-               wrap_size = 0;
-
-            for ( ;y < real_y; y++)
-            {
-               // not mirrored
-               memcpy ((void*)dst, (void*)(texture + (y & mask_mask) * (line_full >> wrap_size)), (line_full >> wrap_size));
-               dst += line_full;
-            }
+            const uint32_t at = y & (rows - 1);
+            memcpy(texture + y * row, texture + (g_gdp.tile[td].mt && (y & rows) ? rows - 1 - at : at) * row, row);
          }
       }
    }

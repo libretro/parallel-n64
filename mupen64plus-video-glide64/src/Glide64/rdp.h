@@ -147,7 +147,7 @@ extern bool glide64_drawing_rdp_lists;
 #define  hack_Tonic       (1<<26)  //tonic trouble
 #define  hack_Yoshi       (1<<27)  //Yoshi Story
 #define  hack_Zelda       (1<<28)  //zeldas hacks
-#define  hack_Winback     (1<<31)  //WinBack - Covert Operations
+#define  hack_Winback     (1u<<31)  //WinBack - Covert Operations
 
 #define FBCRCMODE_NONE  0
 #define FBCRCMODE_FAST  1
