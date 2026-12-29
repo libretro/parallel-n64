@@ -625,13 +625,17 @@ static int writes_reg(const mxw_ins *i, unsigned reg) { return reg >= i->def && 
 /* @m + @e as one instruction where @m is a product nothing else reads and
  * what it was made of is still where it was: the product is then never
  * made. 0 where it cannot be. */
-static int fuse(mxw_ctx *c, uint32_t id, mxw_comp m, mxw_comp e, uint32_t id_m)
+static int fuse(mxw_ctx *c, uint32_t id, mxw_comp m, mxw_comp e)
 {
    mxw_mul *p;
    uint32_t i;
    mxw_comp a, b;
    unsigned d;
-   if (m.kind != MXW_C_REG || m.absolute || e.absolute || c->live[id_m] > c->index || m.reg == MXW_RZ)
+   if (m.kind != MXW_C_REG || m.absolute || e.absolute || m.reg == MXW_RZ)
+      return -1;
+   /* (the register's own time: what is added may be a view of a value that is
+    * read on) */
+   if (c->release[m.reg] > c->index)
       return -1;
    p = &c->muls[m.reg];
    if (!p->at || p->at > c->n_ins || c->n_ins - p->at > MXW_FUSE_REACH || (e.kind == MXW_C_REG && e.reg == m.reg))
@@ -1138,6 +1142,19 @@ static mxw_comp bool_end(mxw_ctx *c, uint32_t id, unsigned p)
 enum { MXW_OP_ADD = 0, MXW_OP_SUB, MXW_OP_MUL, MXW_OP_IADD, MXW_OP_ISUB, MXW_OP_IMUL, MXW_OP_AND, MXW_OP_OR,
    MXW_OP_SHR, MXW_OP_MIN, MXW_OP_MAX };
 
+/* Whether a lane after the @k-th of the @n reads @m's register too: one value
+ * spread over them, which none may fuse away from the rest */
+static int read_again(mxw_ctx *c, uint32_t ia, uint32_t ib, unsigned k, unsigned n, const mxw_comp *m)
+{
+   while (++k < n)
+   {
+      const mxw_comp a = lane(c, ia, k), b = lane(c, ib, k);
+      if ((a.kind == MXW_C_REG && a.reg == m->reg) || (b.kind == MXW_C_REG && b.reg == m->reg))
+         return 1;
+   }
+   return 0;
+}
+
 static void binary(mxw_ctx *c, uint32_t id, unsigned op, uint32_t ia, uint32_t ib)
 {
    unsigned k, n = c->p.ids[id].comps;
@@ -1149,12 +1166,13 @@ static void binary(mxw_ctx *c, uint32_t id, unsigned op, uint32_t ia, uint32_t i
       lanes2(c, ia, ib, k, &a, &b);
       if (op == MXW_OP_ADD || op == MXW_OP_SUB)
       {
-         int f;
+         int f = -1;
          if (op == MXW_OP_SUB)
             b.neg ^= 1;
-         f = fuse(c, id, a, b, ia);
-         if (f < 0)
-            f = fuse(c, id, b, a, ib);
+         if (!read_again(c, ia, ib, k, n, &a))
+            f = fuse(c, id, a, b);
+         if (f < 0 && !read_again(c, ia, ib, k, n, &b))
+            f = fuse(c, id, b, a);
          if (f < 0)
          {
             f = (int)new_regs(c, 1, 1, c->live[id]);

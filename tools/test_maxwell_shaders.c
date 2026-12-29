@@ -176,6 +176,14 @@ static void random_inputs(int pixel)
    for (i = 0; i < 16; i++)
       for (k = 0; k < 4; k++)
          in_[i][k] = rnd(4) ? rnd01() * (pixel ? 1.0f : 4.0f) : (float)rnd(3);
+   if (pixel)
+   {
+      /* w, that the vertex has its shade times: never 0. Its place differs,
+       * and is a coordinate's in GLideN64's */
+      in_[3][0] = in_[3][1] = 0.25f + 0.75f * rnd01();
+      for (k = 0; k < 4; k++)
+         in_[0][k] *= in_[3][0];
+   }
    if (!pixel)
       in_[0][3] = 0.25f + 3.0f * rnd01();
    frag_[0] = (float)rnd(640) + 0.5f;
