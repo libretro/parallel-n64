@@ -13,7 +13,7 @@ renderers have the vertex's.) By F3DEX and by F3DEX2.
 
   hle_triangles.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
-import argparse, os, struct, sys, tempfile
+import argparse, os, struct, sys, tempfile, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gliden64_hle_dl as hle  # noqa: E402
@@ -137,6 +137,99 @@ def placed_scene(ex2):
     return struct.pack(">%dI" % len(out), *out), b"".join(vertices)
 
 
+# two triangles of one command over each other, with no depth: which is over
+# which, for one command and two, and for four corners
+PAIRS = 16
+PAIRED = ("a pair", "two pairs", "a quad")
+# Turbo3D's: squares it is given where they go on the screen, wound either way,
+# over ones it transforms: (w of the one behind, how much farther, wound the other way)
+TURBO = 17
+TURBOS = [(w, d, r) for w in (1.5, 2.0, 3.0) for d in (-50, 50) for r in (0, 1)]
+
+
+def pairs_scene(ex2):
+    vertices, out = [], [0xED000000, 0x005003C0, 0xE7000000, 0, 0xFF10013F, hle.FB, 0xEF300000, 0, 0xF7000000, 0x18C718C7, 0xF64FC3BC, 0, 0xE7000000, 0]
+    out += [0xDC080008, hle.VP, 0xDA380007, hle.MTX, 0xDA380003, hle.MTX + 64, 0xDB0E0000, 0xFFFF, 0xD9000000, 0x200004] if ex2 else \
+        [0x03800010, hle.VP, 0x01030040, hle.MTX, 0x01020040, hle.MTX + 64, 0xBC00000E, 0xFFFF, 0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x204]
+    out += [0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFE793C]
+
+    def pair(first, second):
+        words = [a << 17 | b << 9 | c << 1 for a, b, c in (first, second)]
+        return [(0x06000000 if ex2 else 0xB1000000) | words[0], words[1]]
+    for i, what in enumerate(PAIRED):
+        x, y = branch_place(i)
+        for colour in ((250, 0, 0, 255), (0, 250, 0, 255), (0, 0, 250, 255), (250, 250, 0, 255)):
+            for px, py in ((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30)):
+                vertices.append(struct.pack(">hhhHhhBBBB", 2 * (px - 160), 2 * (120 - py), 256, 0, 0, 0, *colour))
+        out += [0x01010020 if ex2 else 0x04000000 | 16 << 10 | 255, VERTICES + 256 * i]
+        if what == "a quad":
+            # (F3DEX2's is a pair by another name)
+            out += [0x07000000 | pair((0, 1, 2), (4, 5, 6))[0] & 0xFFFFFF, pair((0, 1, 2), (4, 5, 6))[1]] if ex2 else pair((0, 1, 2), (4, 5, 6))
+        else:
+            out += pair((0, 1, 2), (4, 5, 6))
+        if what == "two pairs":
+            out += pair((8, 9, 10), (12, 13, 14))
+    out += [0xE7000000, 0, 0xE9000000, 0, 0xDF000000 if ex2 else 0xB8000000, 0]
+    return struct.pack(">%dI" % len(out), *out), b"".join(vertices)
+
+
+def turbo_scene():
+    """its list, and what the list is of, from LIST + 0x800 on"""
+    things = bytearray()
+
+    def put(data):
+        at = LIST + 0x800 + len(things)
+        things.extend(data.ljust(len(data) + 7 & ~7, b"\0"))
+        return at
+    mode = (0x00000CF0, 0x0F0A4230)
+    start = put(struct.pack(">26I", 0xED000000, 0x005003C0, 0xFF10013F, hle.FB, 0xEF300000, 0, 0xFE000000, DEPTH, 0xFF10013F, DEPTH,
+                            0xF7000000, 0xFFFCFFFC, 0xF64FC3BC, 0, 0xE7000000, 0, 0xFF10013F, hle.FB, 0xF7000000, 0x18C718C7, 0xF64FC3BC, 0, 0xE7000000, 0, 0, 0))
+    combine = put(struct.pack(">6I", 0xE7000000, 0, 0xFCFFFFFF, 0xFFFE793C, 0, 0))
+    end = put(struct.pack(">6I", 0xE7000000, 0, 0xE9000000, 0, 0, 0))
+    # (all that is of its first half word: the other way round in the word)
+    whole = put(struct.pack(">HHI2I16I8hI", 0xFFFF, 0, 0, 0x00300000, 0, *([0] * 16 + [640, 480, 0x1FF, 0, 640, 480, 0x1FF, 0, start])))
+    # flag, triangles, where the vertices go, how many: from the last byte of the word
+    def state(screen, cull, count, commands):
+        return put(struct.pack(">2I4B3I", 0x2000 if cull else 0, 0, 4, 0, count, 2 if screen else 0, commands, *mode) +
+                   hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, 2.5 / 256, 1 / 256.0], [0, 0, -2.4, 1]]))
+    triangles = [put(bytes((a, b, c, 0, d, e, f, 0))) for (a, b, c), (d, e, f) in ((FIRST, SECOND), (FIRST[::-1], SECOND[::-1]))]
+    out = []
+    for i, (w, farther, other) in enumerate(TURBOS):
+        x, y = branch_place(i)
+        corners = ((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30))
+        behind = put(b"".join(struct.pack(">hhhHhhBBBB", int((px - 160) * w), int((120 - py) * w), int((w - 1) * 256), 0, 0, 0, 250, 0, 0, 255) for px, py in corners))
+        placed = put(b"".join(struct.pack(">hhIhhBBBB", 4 * px, 4 * py, depth_at(w) + farther << 16, 0, 0, 0, 250, 0, 255) for px, py in corners))
+        # (the one placed asks for what faces away to be left out: it is not)
+        out += [0 if out else whole, state(0, 0, 2, combine), behind, triangles[0], 0, state(1, 1, 2, combine), placed, triangles[other]]
+    out += [0, state(0, 0, 0, end), 0, 0, 0, 0, 0, 0]
+    return struct.pack(">%dI" % len(out), *out).ljust(0x800, b"\0") + bytes(things)
+
+
+def turbo_text():
+    """what the renderers know Turbo3D's by: the sum of its first 3 KB, and the
+    CRC of its 4 KB, as words the other way round"""
+    text = bytearray(struct.pack("<I", 0x1F120BBB).ljust(0x1000, b"\0"))
+    # four bytes for the CRC: each bit's part of it, solved for
+    want = 0x2BDCFC8A ^ zlib.crc32(bytes(text))
+    rows = []
+    for bit in range(32):
+        text[0xFFC + bit // 8] ^= 1 << bit % 8
+        rows.append((zlib.crc32(bytes(text)), 1 << bit))
+        text[0xFFC + bit // 8] ^= 1 << bit % 8
+    base, basis, bits = zlib.crc32(bytes(text)), {}, 0
+    for value, mask in ((r ^ base, m) for r, m in rows):
+        for top in sorted(basis, reverse=True):
+            if value >> top & 1:
+                value, mask = value ^ basis[top][0], mask ^ basis[top][1]
+        basis[value.bit_length() - 1] = value, mask
+    for top in sorted(basis, reverse=True):
+        if want >> top & 1:
+            want, bits = want ^ basis[top][0], bits ^ basis[top][1]
+    text[0xFFC:] = struct.pack("<I", bits)
+    assert zlib.crc32(bytes(text)) == 0x2BDCFC8A
+    return b"".join(text[k:k + 4][::-1] for k in range(0, len(text), 4))
+
+
 def branches(ground):
     return BRANCHES_W if ground == BRANCH_W else BRANCHES
 
@@ -172,6 +265,10 @@ def scene(ex2, ground):
     """the list and its vertices"""
     if ground == PLACED:
         return placed_scene(ex2)
+    if ground == PAIRS:
+        return pairs_scene(ex2)
+    if ground == TURBO:
+        return turbo_scene(), b""
     if ground in (BRANCH, BRANCH_W):
         return branch_scene(ex2, ground)
     out, vertices = [], []
@@ -321,7 +418,7 @@ def cartridge(path, ex2, ground):
     if ground in (BRANCH, BRANCH_W):
         # (what angrylion's knows them by: the microcode's text reads it so)
         data[0x700:0x708] = struct.pack(">2I", 0x94000380, 0x84000006 if ground == BRANCH_W else 0x8C00001C)
-    if ground >= NEAR:
+    if ground >= NEAR and ground != TURBO:
         data[0x1a8:0x1b0] = struct.pack(">4h", 0, 0, int(ground not in (NON, BRANCH_W)), 1)
         # (and what angrylion's knows such data by: the constants after it, 2.08's)
         data[0x1b0:0x1d0] = struct.pack(">16H", 0xFFFF, 4, 8, 0x7F00, 0, 0, 0, 0, 0, 0, 0x1000, 0x1CC, 0, 0xFFF8, 0, 0x20)
@@ -330,11 +427,11 @@ def cartridge(path, ex2, ground):
     lights = struct.pack(">BBBxBBBxbbbx4x", 200, 120, 250, 200, 120, 250, 110, 50, 20) + struct.pack(">BBBxBBBx8x", 30, 40, 5, 30, 40, 5)
     # x, y as they are; z makes only w: clip w = 1 + z / 256
     hle.cartridge(path, False, "HLE TRIANGLES", control=0x3302, areas={
-        hle.DL: struct.pack(">4I", 0xDE010000 if ex2 else 0x06010000, LIST, 0xDF000000 if ex2 else 0xB8000000, 0),
+        hle.DL: words[:0x800] if ground == TURBO else struct.pack(">4I", 0xDE010000 if ex2 else 0x06010000, LIST, 0xDF000000 if ex2 else 0xB8000000, 0),
         hle.MTX: hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, z[0], 1 / 256.0], [0, 0, z[1], 1]]) +
         hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
         hle.TEX: struct.pack(">8H", *([0xF801] * 4 + [0x003F] * 4)) * 8,
-        hle.UCODE: struct.pack(">I", first).ljust(0x1000, b"\0"),
+        hle.UCODE: turbo_text() if ground == TURBO else struct.pack(">I", first).ljust(0x1000, b"\0"),
         hle.UDATA: bytes(data),
         VERTICES: vertices.ljust(LIGHTS - VERTICES, b"\0") + (lights.ljust(0x80, b"\0") +
                                                               struct.pack(">8h", 480, 360, 0x1FF, 0, 800, 480, 0x1FF, 0)).ljust(LIST - LIGHTS, b"\0") + words})
@@ -346,6 +443,11 @@ def points(ground):
     if ground:
         if ground in (BRANCH, BRANCH_W):
             return [("the vertex at w %.1f, less than %d" % (w, v), branch_place(i)[0] + 16, branch_place(i)[1] + 16) for i, (_, w, v) in enumerate(branches(ground))]
+        if ground == PAIRS:
+            return [(what, branch_place(i)[0] + 22, branch_place(i)[1] + 9) for i, what in enumerate(PAIRED)]
+        if ground == TURBO:
+            return [("the one placed, by one at w %.1f, %d farther%s" % (w, d, ", the other way" if r else ""), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
+                    for i, (w, d, r) in enumerate(TURBOS) for dx, dy in ((22, 9), (9, 22))]
         if ground == PLACED:
             return [("the %s placed, by one at w %.1f, %d farther" % (what, w, d), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
                     for i, (w, d, what) in enumerate(PLACES) for dx, dy in ((22, 9), (9, 22))]
@@ -396,7 +498,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W), (0, PLACED), (1, PLACED)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W), (0, PLACED), (1, PLACED), (0, PAIRS), (1, PAIRS), (0, TURBO)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
@@ -417,11 +519,13 @@ def main():
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
                              for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > ((24, 32, 48, 32, 32)[ground] if ground < FOG else 24)
                              and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
+                             # (Rice has no Turbo3D: that it gets through it is all)
+                             and not (gfx == "rice" and ground == TURBO)
                              # (Mesa's software renderers lose noperspective where they clip)
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
                 print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",
                                                                                                         "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ",
-                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ", "placed, ")[ground],
+                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ", "placed, ", "in pairs, ", "Turbo3D's, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

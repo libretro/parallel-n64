@@ -69,6 +69,24 @@ void Turbo3D_LoadGlobState(uint32_t pgstate)
 	Turbo3D_ProcessRDP(gstate->rdpCmds);
 }
 
+/* Vertices which are where they go on the screen: x and y, and the depth, in
+ * place of what one to transform has there */
+static void Turbo3D_PlaceVertices(uint32_t addr, uint32_t count)
+{
+	uint32_t i;
+	for (i = 0; i < count; ++i)
+	{
+		const uint32_t *w = (const uint32_t*)rdram_at(addr + i * 16, 16);
+		struct SPVertex *vtx = &OGL.triangles.vertices[i];
+		if (!w)
+			break;
+		vtx->w    = 1.0f;
+		vtx->clip = 0;
+		gln64gSPModifyVertex(i, G_MWO_POINT_XYSCREEN, w[0]);
+		gln64gSPModifyVertex(i, G_MWO_POINT_ZSCREEN, w[1]);
+	}
+}
+
 static
 void Turbo3D_LoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
 {
@@ -91,17 +109,20 @@ void Turbo3D_LoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
 	gln64gDPSetOtherMode( _SHIFTR( w0, 0, 24 ),	// mode0
 					 w1 );					// mode1
 
-	gln64gSPSetGeometryMode(ostate->renderState);
-
 	if ((ostate->flag&1) == 0) //load matrix
 		gSPForceMatrix(pstate + sizeof(struct T3DState));
 
-	gln64gSPClearGeometryMode(G_LIGHTING);
-   gln64gSPClearGeometryMode(G_FOG);
-	gln64gSPSetGeometryMode(G_SHADING_SMOOTH);
-  
+	/* the object's alone, and the depth goes by the other mode */
+	gln64gSPClearGeometryMode(~0u);
+	gln64gSPSetGeometryMode(G_SHADING_SMOOTH | G_SHADE | G_ZBUFFER |
+			((ostate->renderState & T3D_CULL_BACK) && !(ostate->flag & T3D_NO_XFM) ? G_CULL_BACK : 0));
+
 	if (pvtx != 0) //load vtx
-		gln64gSPVertex(pvtx, ostate->vtxCount, ostate->vtxV0);
+	{
+		gln64gSPVertex(pvtx, ostate->vtxCount, ostate->flag & T3D_NO_XFM ? 0 : ostate->vtxV0);
+		if (ostate->flag & T3D_NO_XFM)
+			Turbo3D_PlaceVertices(RSP_SegmentToPhysical(pvtx), ostate->vtxCount);
+	}
 
 	Turbo3D_ProcessRDP(ostate->rdpCmds);
 

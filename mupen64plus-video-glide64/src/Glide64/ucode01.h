@@ -82,15 +82,11 @@ static void uc1_line3d(uint32_t w0, uint32_t w1)
       return;
    }
 
-   glide64gSP2Triangles(
+   glide64gSP1Quadrangle(
          (w1 >> 25) & 0x7F,
          (w1 >> 17) & 0x7F,
          (w1 >> 9) & 0x7F,
-         0,
-         (w1 >> 1) & 0x7F,
-         (w1 >> 25) & 0x7F,
-         (w1 >> 9) & 0x7F,
-         0);
+         (w1 >> 1) & 0x7F);
 }
 
 static void uc1_rdphalf_1(uint32_t w0, uint32_t w1)

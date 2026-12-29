@@ -138,6 +138,23 @@ static void t3d_vertex(uint32_t addr, uint32_t v0, uint32_t n)
    }
 }
 
+/* Vertices which are where they go on the screen: x and y, and the depth, in
+ * place of what one to transform has there */
+static void t3d_place_vertices(uint32_t addr, uint32_t count)
+{
+   uint32_t i;
+   for (i = 0; i < count; i++, addr += 16)
+   {
+      const uint32_t *w = (const uint32_t*)&gfx_info.RDRAM[addr & BMASK & ~7u];
+      VERTEX *v         = &rdp.vtx[i];
+      v->w              = 1.0f;
+      v->oow            = 1.0f;
+      v->scr_off        = 0;
+      glide64gSPModifyVertex(i, G_MWO_POINT_XYSCREEN, w[0]);
+      glide64gSPModifyVertex(i, G_MWO_POINT_ZSCREEN, w[1]);
+   }
+}
+
 static void t3dLoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
 {
    int t;
@@ -153,8 +170,10 @@ static void t3dLoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
    __RSP.w1 = ostate->othermode1;
    rdp_setothermode(__RSP.w0, __RSP.w1);
 
-   __RSP.w1 = ostate->renderState;
-   uc0_setgeometrymode(__RSP.w0, __RSP.w1);
+   /* the object's alone, and the depth goes by the other mode */
+   uc0_cleargeometrymode(0, ~0u);
+   uc0_setgeometrymode(0, G_SHADING_SMOOTH | G_SHADE | G_ZBUFFER |
+         ((ostate->renderState & T3D_CULL_BACK) && !(ostate->flag & T3D_NO_XFM) ? G_CULL_BACK : 0));
 
    if (!(ostate->flag&1)) //load matrix
    {
@@ -162,12 +181,15 @@ static void t3dLoadObject(uint32_t pstate, uint32_t pvtx, uint32_t ptri)
       load_matrix(rdp.combined, addr);
    }
 
-   gSP.geometryMode &= ~G_LIGHTING;
-
-   glide64gSPSetGeometryMode(UPDATE_SCISSOR);
+   g_gdp.flags |= UPDATE_SCISSOR;
 
    if (pvtx) /* load vtx */
-      t3d_vertex(RSP_SegmentToPhysical(pvtx), ostate->vtxV0, ostate->vtxCount);
+   {
+      const uint32_t addr = RSP_SegmentToPhysical(pvtx);
+      t3d_vertex(addr, ostate->flag & T3D_NO_XFM ? 0 : ostate->vtxV0, ostate->vtxCount);
+      if (ostate->flag & T3D_NO_XFM)
+         t3d_place_vertices(addr, ostate->vtxCount);
+   }
 
    t3dProcessRDP(RSP_SegmentToPhysical(ostate->rdpCmds) >> 2);
 

@@ -384,7 +384,7 @@ void ZSortBOSS_DrawObject(u8 * _addr, u32 _type)
 		SPVertex * vtx = &pVtx[i];
 		vtx->x = _FIXED2FLOAT(((s16*)_addr)[0x0 ^ 0x1], 2);
 		vtx->y = _FIXED2FLOAT(((s16*)_addr)[0x1 ^ 0x1], 2);
-		vtx->z = 0.0f;
+		vtx->z = gli_rect_depth_clip();
 		vtx->r = _FIXED2FLOATCOLOR(_addr[0x4^0x3], 8 );
 		vtx->g = _FIXED2FLOATCOLOR(_addr[0x5^0x3], 8 );
 		vtx->b = _FIXED2FLOATCOLOR(_addr[0x6^0x3], 8 );

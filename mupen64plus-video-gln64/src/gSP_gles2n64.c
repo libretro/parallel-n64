@@ -112,8 +112,9 @@ void gln64gSP1Triangle( int32_t v0, int32_t v1, int32_t v2, int flags)
 void gln64gSP2Triangles(const int32_t v00, const int32_t v01, const int32_t v02, const int32_t flag0,
                     const int32_t v10, const int32_t v11, const int32_t v12, const int32_t flag1 )
 {
-   gln64gSPTriangle( v00, v01, v02);
+   /* the microcodes draw the second of the two first */
    gln64gSPTriangle( v10, v11, v12);
+   gln64gSPTriangle( v00, v01, v02);
    gln64gSPFlushTriangles();
 }
 

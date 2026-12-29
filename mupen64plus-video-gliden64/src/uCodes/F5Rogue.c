@@ -1044,9 +1044,9 @@ void TriGen02(void)
 	vtx3 = &vertices[v3];
 
 	if (vtx3->z / vtx3->w > vtx2->z / vtx2->w)
-		gli_gSP2Triangles(v1, v2, v4, 0, v1, v4, v3, 0);
+		gli_gSP2Triangles(v1, v4, v3, 0, v1, v2, v4, 0); /* (the second is drawn first) */
 	else
-		gli_gSP2Triangles(v1, v4, v3, 0, v1, v2, v4, 0);
+		gli_gSP2Triangles(v1, v2, v4, 0, v1, v4, v3, 0);
 	gli_drawer_draw_triangles();
 }
 

@@ -767,9 +767,9 @@ void gli_gSP1Triangle( const s32 v0, const s32 v1, const s32 v2)
 void gli_gSP2Triangles(const s32 v00, const s32 v01, const s32 v02, const s32 flag0,
 				   const s32 v10, const s32 v11, const s32 v12, const s32 flag1 )
 {
-
-	gli_gSPTriangle( v00, v01, v02);
+	/* the microcodes draw the second of the two first */
 	gli_gSPTriangle( v10, v11, v12);
+	gli_gSPTriangle( v00, v01, v02);
 	gli_gSPFlushTriangles();
 }
 

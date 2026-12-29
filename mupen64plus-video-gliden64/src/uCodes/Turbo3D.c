@@ -5,12 +5,14 @@
 #include "gSP.h"
 #include "gDP.h"
 #include "gli_drawer.h"
+#include "../../../Graphics/RSP/rsp_viewport.h"
 
 /******************Turbo3D microcode*************************/
 
 #define GT_FLAG_NOMTX		0x01	/* don't load the matrix */
 #define GT_FLAG_NO_XFM		0x02	/* load vtx, use verbatim */
 #define GT_FLAG_XFM_ONLY	0x04	/* xform vtx, write to *TriN */
+#define T3D_CULL_BACK		0x2000	/* of the render state */
 
 typedef struct T3DGlobState T3DGlobState;
 struct T3DGlobState
@@ -129,6 +131,7 @@ void Turbo3D_LoadObject(u32 pstate, u32 pvtx, u32 ptri)
 	u32 addr = RSP_SegmentToPhysical(pstate);
 	T3DState *ostate = (T3DState*)&RDRAM[addr];
 	const u32 tile = (ostate->textureState)&7;
+	const bool noXfm = (ostate->flag & GT_FLAG_NO_XFM) != 0;
 	int t;
 	u32 i;
 
@@ -143,17 +146,20 @@ void Turbo3D_LoadObject(u32 pstate, u32 pvtx, u32 ptri)
 	if (ostate->flag != GT_FLAG_NOMTX)
 		gli_gSPForceMatrix(pstate + sizeof(T3DState));
 
-	gli_gSPClearGeometryMode(G_LIGHTING | G_FOG);
-	gli_gSPSetGeometryMode(ostate->renderState | G_SHADING_SMOOTH | G_SHADE | G_ZBUFFER | G_CULL_BACK);
+	/* The object's alone: of its render state the microcode's triangles take
+	 * just the one bit for this, the depth goes by the other mode */
+	gli_gSPClearGeometryMode(~0U);
+	gli_gSPSetGeometryMode(G_SHADING_SMOOTH | G_SHADE | G_ZBUFFER |
+		((ostate->renderState & T3D_CULL_BACK) != 0 ? G_CULL_BACK : 0));
 
 	if (pvtx != 0)
-		gli_gSPVertex(pvtx, ostate->vtxCount, ostate->vtxV0);
+		gli_gSPVertex(pvtx, ostate->vtxCount, noXfm ? 0 : ostate->vtxV0);
 
 	Turbo3D_ProcessRDP(ostate->rdpCmds);
 
 	if (ptri != 0) {
 		addr = RSP_SegmentToPhysical(ptri);
-		if (ostate->flag != GT_FLAG_NO_XFM) {
+		if (!noXfm) {
 			for (t = 0; t < ostate->triCount; ++t) {
 				T3DTriN * tri = (T3DTriN*)&RDRAM[addr];
 				addr += 4;
@@ -170,7 +176,8 @@ void Turbo3D_LoadObject(u32 pstate, u32 pvtx, u32 ptri)
 				SPVertex * vtx = &vertices[i];
 				vtx->x = _FIXED2FLOAT(pVertices[i].xscrn, 2);
 				vtx->y = _FIXED2FLOAT(pVertices[i].yscrn, 2);
-				vtx->z = _FIXED2FLOAT(pVertices[i].zscrn, 16);
+				vtx->z = gDP.otherMode.depthSource == G_ZS_PRIM ? gli_prim_depth_clip() :
+					rsp_placed_depth(pVertices[i].zscrn, gSP.viewport.vscale[2] * 1024.0f, gSP.viewport.vtrans[2] * 1024.0f);
 				vtx->w = 1.0f;
 			}
 			for (t = 0; t < ostate->triCount; ++t) {

@@ -251,12 +251,13 @@ void glide64gSP2Triangles(const int32_t v00, const int32_t v01, const int32_t v0
    if (rdp.skip_drawing)
       return;
 
-   v[0] = &rdp.vtx[v00];
-   v[1] = &rdp.vtx[v01];
-   v[2] = &rdp.vtx[v02];
-   v[3] = &rdp.vtx[v10];
-   v[4] = &rdp.vtx[v11];
-   v[5] = &rdp.vtx[v12];
+   /* the microcodes draw the second of the two first */
+   v[0] = &rdp.vtx[v10];
+   v[1] = &rdp.vtx[v11];
+   v[2] = &rdp.vtx[v12];
+   v[3] = &rdp.vtx[v00];
+   v[4] = &rdp.vtx[v01];
+   v[5] = &rdp.vtx[v02];
 
    cull_trianglefaces(v, 2, true, true, 0);
 }

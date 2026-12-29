@@ -896,6 +896,10 @@ void DLParser_Process(OSTask * pTask)
             Gfx *pgfx;
             status.gUcodeCount++;
 
+            /* one that runs off the end of RDRAM: no list ends there without
+             * its end (a command may look at the next) */
+            if (__RSP.PC[__RSP.PCi] > g_dwRamSize - 16)
+                break;
             pgfx = (Gfx*)&rdram_u32[(__RSP.PC[__RSP.PCi]>>2)];
             __RSP.PC[__RSP.PCi] += 8;
             currentUcodeMap[pgfx->words.w0 >>24](pgfx);

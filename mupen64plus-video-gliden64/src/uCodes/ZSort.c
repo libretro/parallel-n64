@@ -101,7 +101,7 @@ void ZSort_DrawObject (u8 * _addr, u32 _type)
 		SPVertex * vtx = &pVtx[i];
 		vtx->x = _FIXED2FLOAT(((s16*)_addr)[0x0 ^ 0x1], 2);
 		vtx->y = _FIXED2FLOAT(((s16*)_addr)[0x1 ^ 0x1], 2);
-		vtx->z = 0.0f;
+		vtx->z = gli_rect_depth_clip();
 		vtx->r = _addr[0x4^0x3] * 0.0039215689f;
 		vtx->g = _addr[0x5^0x3] * 0.0039215689f;
 		vtx->b = _addr[0x6^0x3] * 0.0039215689f;
