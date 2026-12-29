@@ -962,7 +962,10 @@ bool gln64gSPCullVertices( uint32_t v0, uint32_t vn )
       vn = v;
    }
 
-   for (i = v0 + 1; i <= vn; i++)
+   if (vn >= VERTBUFF_SIZE)
+      return false;
+
+   for (i = v0; i <= vn; i++)
    {
       clip |= (~OGL.triangles.vertices[i].clip) & CLIP_ALL;
       if (clip == CLIP_ALL)

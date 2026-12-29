@@ -27,16 +27,7 @@ void RSP_GBI1_Vtx(Gfx *gfx)
     uint32_t n   = gfx->gbi1vtx.n;
 
 
-    if (addr > g_dwRamSize)
-        return;
-
-    if ((v0 + n) > 80)
-        return;
-
-    /* addr passing the test above only bounds the first vertex; the read
-     * inside ProcessVertexData spans n*16 bytes, so bound the end too
-     * (GBI0 and GBI2 already check addr + n*16). */
-    if ((addr + n * 16) > g_dwRamSize)
+    if (!RSP_VerticesFit(addr, v0, n, 16))
         return;
 
     ProcessVertexData(addr, v0, n);
@@ -57,9 +48,6 @@ void RSP_GBI1_ModifyVtx(Gfx *gfx)
        uint32_t where    = ((gfx->words.w0) >> 16) & 0xFF;
        uint32_t vtx      = (((gfx->words.w0)      ) & 0xFFFF) / 2;
        uint32_t val      = (gfx->words.w1);
-
-       if( vtx > 80 )
-          return;
 
        /* Data for other commands? */
        switch (where)

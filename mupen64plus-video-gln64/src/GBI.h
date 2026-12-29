@@ -722,6 +722,7 @@ typedef struct MicrocodeInfo
     uint32_t type;
     uint32_t NoN;
     int branchByW;
+    int cullsAsF3D; /* (rsp_clip.h) */
     uint32_t crc;
     uint32_t *text;
 

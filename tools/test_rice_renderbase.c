@@ -340,7 +340,6 @@ static void rnd_stacks(void)
          for (c = 0; c < 4; c++)
             gRSPmodelViewTop.m[r][c] *= 0.01f;
    }
-   memset(g_clipFlag, 0x77, sizeof(g_clipFlag));
    gRSP.bMatrixIsUpdated = rnd() % 4 != 0;
    gRSP.bCombinedMatrixIsUpdated = rnd() % 2;
 }
@@ -378,7 +377,6 @@ static void fold_vertices(void)
    for (i = 0; i < MAX_VERTS; i++)
       fold32(g_dwVtxDifColor[i] & 0x00FFFFFF);
    fold(g_fVtxTxtCoords, sizeof(g_fVtxTxtCoords));
-   fold(g_clipFlag, sizeof(g_clipFlag));
    fold(g_clipFlag2, sizeof(g_clipFlag2));
    fold(&g_normal, sizeof(g_normal));
    fold(&gRSPworldProject, sizeof(gRSPworldProject));
@@ -410,7 +408,6 @@ static uint32_t run_init(void)
    memset(&gSP, 0x33, sizeof(gSP));
    memset(&gDP, 0x44, sizeof(gDP));
    memset(gRSPn64lights, 0x55, sizeof(gRSPn64lights));
-   memset(g_clipFlag, 0x66, sizeof(g_clipFlag));
    memset(&gRSP, 0x5A, sizeof(gRSP));
    InitRenderBase();
    /* (without what a flat triangle's colour is of, which the C++ did not have) */
@@ -426,7 +423,6 @@ static uint32_t run_init(void)
    fold(&gSP, offsetof(struct gSPInfo, bgImage.clampS));
    fold(&gSP.geometryMode, sizeof(gSP) - offsetof(struct gSPInfo, geometryMode));
    fold(&gDP, sizeof(gDP));
-   fold(g_clipFlag, sizeof(g_clipFlag));
    fold(g_vtxNonTransformed, sizeof(g_vtxNonTransformed));
    fold(gRSPn64lights, sizeof(gRSPn64lights));
    CHECK(gRSP.fFogMul == 0.0f && gRSP.fFogOffset == 0.0f && !gRSP.bFogEnabled);
@@ -893,7 +889,7 @@ int main(void)
       run_init, run_vertices, run_special, run_triangles, run_edges, run_setters
    };
    static const uint32_t golden[] = {
-      0x8bdb7537u, 0xfeb6f4ebu, 0x666dc1d3u, 0x85b701cau, 0x8f3e3dcfu,
+      0xc71caa37u, 0xfa6c90b3u, 0x22012917u, 0x85b701cau, 0x2143bacfu,
       0x90cb2887u
    };
    unsigned i;

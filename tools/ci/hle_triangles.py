@@ -283,6 +283,78 @@ def ux_scene():
     return struct.pack(">%dI" % len(out), *out).ljust(0x800, b"\0") + bytes(things)
 
 
+# lists that gSPCullDisplayList ends, or not: by the vertices it has, and the
+# first of them, a square after it in the same list. As F3DEX 0.95 has it too
+CULLED = 19
+CULLED_095 = 20
+(INSIDE, LEFT, RIGHT, ABOVE, BELOW) = ((160, 120), (-60, 120), (380, 120), (160, -60), (160, 300))
+CULLS = [("inside", 0, [INSIDE] * 4), ("to the left", 0, [LEFT] * 4), ("to the right", 0, [RIGHT] * 4), ("above", 0, [ABOVE] * 4),
+         ("below", 0, [BELOW] * 4), ("one, inside", 0, [INSIDE]), ("one, to the right", 0, [RIGHT]), ("the first inside", 0, [INSIDE] + [RIGHT] * 3),
+         ("the last inside", 0, [LEFT] * 3 + [INSIDE]), ("all around", 0, [LEFT, RIGHT, ABOVE, BELOW]), ("two sides", 0, [LEFT, LEFT, RIGHT, RIGHT]),
+         ("later ones, to the right", 20, [RIGHT] * 4), ("later ones, inside", 20, [INSIDE] * 4)]
+# F3DLP.Rej's eighty vertices: squares of the last of them, and of the first
+REJECT = 21
+REJECTS = [0, 16, 32, 48, 60, 64, 68, 72, 76]
+
+
+def list_of_lists(ex2, geometry):
+    """the start of a scene's list, with no depth"""
+    out = [0xED000000, 0x005003C0, 0xE7000000, 0, 0xFF10013F, hle.FB, 0xEF300000, 0, 0xF7000000, 0x18C718C7, 0xF64FC3BC, 0, 0xE7000000, 0]
+    out += [0xDC080008, hle.VP, 0xDA380007, hle.MTX, 0xDA380003, hle.MTX + 64, 0xDB0E0000, 0xFFFF, 0xD9000000, 0x200000 | geometry] if ex2 else \
+        [0x03800010, hle.VP, 0x01030040, hle.MTX, 0x01020040, hle.MTX + 64, 0xBC00000E, 0xFFFF, 0xB4000000, 0xFFFF, 0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x200 | geometry]
+    return out + [0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFE793C]
+
+
+def load(ex2, address, n, first):
+    return [0x01000000 | n << 12 | 2 * (first + n) if ex2 else 0x04000000 | 2 * first << 16 | n << 10 | 16 * n - 1, address]
+
+
+def square(ex2, first):
+    out = []
+    for tri in (FIRST, SECOND):
+        a, b, c = (first + v for v in tri)
+        word = a << 17 | b << 9 | c << 1
+        out += [0x05000000 | word, 0] if ex2 else [0xBF000000, word]
+    return out
+
+
+def corners_of(places, colour):
+    return b"".join(struct.pack(">hhhHhhBBBB", 2 * (px - 160), 2 * (120 - py), 256, 0, 0, 0, *colour) for px, py in places)
+
+
+def culled_scene(ex2, old):
+    vertices, lists = b"", []
+    out = list_of_lists(ex2, 4)
+    for i, (_, first, places) in enumerate(CULLS):
+        x, y = branch_place(i)
+        last = first + len(places) - 1
+        lists.append(load(ex2, VERTICES + len(vertices), len(places), first) +
+                     ([0x03000000 | 2 * first, 2 * last] if ex2 else [0xBE000000 | 40 * first, 40 * (last + 1)] if old else [0xBE000000 | 2 * first, 2 * last]) +
+                     load(ex2, VERTICES + len(vertices) + 16 * len(places), 4, 0) + square(ex2, 0) + [0xDF000000 if ex2 else 0xB8000000, 0])
+        vertices += corners_of(places, (250, 0, 0, 255)) + corners_of(((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30)), (0, 250, 0, 255))
+    at = LIST + 4 * (len(out) + 2 * len(lists) + 6)
+    for one in lists:
+        out += [0xDE000000 if ex2 else 0x06000000, at]
+        at += 4 * len(one)
+    out += [0xE7000000, 0, 0xE9000000, 0, 0xDF000000 if ex2 else 0xB8000000, 0] + sum(lists, [])
+    return struct.pack(">%dI" % len(out), *out), vertices
+
+
+def reject_scene():
+    vertices, out = b"", list_of_lists(0, 4)
+    for first in (0, 20, 40, 60):
+        places = []
+        for k in range(20):
+            x, y = branch_place((first + k) // 4)
+            places.append(((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30))[k % 4])
+        out += load(0, VERTICES + len(vertices), 20, first)
+        vertices += corners_of(places, (250 - 3 * first, 0, 3 * first + 60, 255))
+    for first in REJECTS:
+        out += square(0, first)
+    out += [0xE7000000, 0, 0xE9000000, 0, 0xB8000000, 0]
+    return struct.pack(">%dI" % len(out), *out), vertices
+
+
 def turbo_text():
     """what the renderers know Turbo3D's by: the sum of its first 3 KB, and the
     CRC of its 4 KB, as words the other way round"""
@@ -349,6 +421,10 @@ def scene(ex2, ground):
         return turbo_scene(), b""
     if ground == UX:
         return ux_scene(), b""
+    if ground in (CULLED, CULLED_095):
+        return culled_scene(ex2, ground == CULLED_095)
+    if ground == REJECT:
+        return reject_scene()
     if ground in (BRANCH, BRANCH_W):
         return branch_scene(ex2, ground)
     out, vertices = [], []
@@ -498,9 +574,16 @@ def cartridge(path, ex2, ground):
     if ground in (BRANCH, BRANCH_W):
         # (what angrylion's knows them by: the microcode's text reads it so)
         data[0x700:0x708] = struct.pack(">2I", 0x94000380, 0x84000006 if ground == BRANCH_W else 0x8C00001C)
+    ucode = struct.pack(">I", first).ljust(0x1000, b"\0")
+    if ground == REJECT:
+        data = bytearray((b"\0" * 0x40 + b"RSP Gfx ucode F3DLP.Rej     1.21 Yoshitaka Yasumoto Nintendo.").ljust(0x800, b"\0"))
+    if ground == CULLED_095:
+        # (what angrylion's knows it by: how its text has the command 0xB4)
+        data = bytearray((b"\0" * 0x40 + b"RSP Gfx ucode F3DEX         0.95 Yoshitaka Yasumoto Nintendo.").ljust(0xDC, b"\0") + struct.pack(">I", 0x1180)).ljust(0x800, b"\0")
+        ucode = struct.pack(">2I", first, 0x201D0110).ljust(0x100, b"\0") + struct.pack(">3I", 0x08000000, 0xA7B80002, -(0x201D0110 + 0x08000000 + 0xA7B80002) & 0xFFFFFFFF).ljust(0xF00, b"\0")
     if ground == UX:
         data = bytearray((b"\0" * 0x40 + b"T3DUX-0.85 Y.Yasumoto Nintendo").ljust(0x800, b"\0"))
-    if ground >= NEAR and ground not in (TURBO, UX):
+    if ground >= NEAR and ground not in (TURBO, UX, CULLED_095, REJECT):
         data[0x1a8:0x1b0] = struct.pack(">4h", 0, 0, int(ground not in (NON, BRANCH_W)), 1)
         # (and what angrylion's knows such data by: the constants after it, 2.08's)
         data[0x1b0:0x1d0] = struct.pack(">16H", 0xFFFF, 4, 8, 0x7F00, 0, 0, 0, 0, 0, 0, 0x1000, 0x1CC, 0, 0xFFF8, 0, 0x20)
@@ -513,7 +596,7 @@ def cartridge(path, ex2, ground):
         hle.MTX: hle.matrix([[1 / 160.0, 0, 0, 0], [0, 1 / 120.0, 0, 0], [0, 0, z[0], 1 / 256.0], [0, 0, z[1], 1]]) +
         hle.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
         hle.TEX: struct.pack(">8H", *([0xF801] * 4 + [0x003F] * 4)) * 8,
-        hle.UCODE: turbo_text() if ground == TURBO else struct.pack(">I", first).ljust(0x1000, b"\0"),
+        hle.UCODE: turbo_text() if ground == TURBO else ucode,
         hle.UDATA: bytes(data),
         VERTICES: vertices.ljust(LIGHTS - VERTICES, b"\0") + (lights.ljust(0x80, b"\0") +
                                                               struct.pack(">8h", 480, 360, 0x1FF, 0, 800, 480, 0x1FF, 0)).ljust(LIST - LIGHTS, b"\0") + words})
@@ -527,6 +610,10 @@ def points(ground):
             return [("the vertex at w %.1f, less than %d" % (w, v), branch_place(i)[0] + 16, branch_place(i)[1] + 16) for i, (_, w, v) in enumerate(branches(ground))]
         if ground == PAIRS:
             return [(what, branch_place(i)[0] + 22, branch_place(i)[1] + 9) for i, what in enumerate(PAIRED)]
+        if ground in (CULLED, CULLED_095):
+            return [("the list by vertices %s" % what, branch_place(i)[0] + 15, branch_place(i)[1] + 15) for i, (what, _, _) in enumerate(CULLS)]
+        if ground == REJECT:
+            return [("the square of vertices from %d" % first, branch_place(first // 4)[0] + 15, branch_place(first // 4)[1] + 15) for first in REJECTS]
         if ground == UX:
             return [("the %s at w %.1f, by the other" % ("flat one" if flat else "shaded one", w), branch_place(i)[0] + dx, branch_place(i)[1] + dy)
                     for i, (w, flat) in enumerate(UXS) for dx, dy in ((27, 2), (2, 27), (21, 9))] + \
@@ -587,7 +674,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W), (0, PLACED), (1, PLACED), (0, PAIRS), (1, PAIRS), (0, TURBO), (0, UX)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W), (0, PLACED), (1, PLACED), (0, PAIRS), (1, PAIRS), (0, TURBO), (0, UX), (0, CULLED), (1, CULLED), (0, CULLED_095), (0, REJECT)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
@@ -603,7 +690,7 @@ def main():
                     # coordinates than there is of it here)
                     want = [RGB[2] if what.startswith("the second texture") else RGB[2 if k & 1 else 0] if what.startswith("flat") and ("across" in what or "behind" in what) else c
                             for k, ((what, _, _), c) in enumerate(zip(points(ground), got))]
-                    wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground not in (NEAR, PRIM, FARTHEST)]
+                    wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground not in (NEAR, PRIM, FARTHEST, CULLED, CULLED_095)]
                 else:
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
                              for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > ((24, 32, 48, 32, 32)[ground] if ground < FOG else 40 if ground == UX else 24)
@@ -612,7 +699,7 @@ def main():
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
                 print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",
                                                                                                         "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ",
-                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ", "placed, ", "in pairs, ", "Turbo3D's, ", "T3DUX's, ")[ground],
+                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ", "placed, ", "in pairs, ", "Turbo3D's, ", "T3DUX's, ", "culled, ", "culled by 0.95, ", "of eighty vertices, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

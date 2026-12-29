@@ -63,7 +63,6 @@ float       g_vtxProjected5Clipped[2000][5];
 
 VECTOR2     g_fVtxTxtCoords[MAX_VERTS];
 uint32_t      g_dwVtxDifColor[MAX_VERTS];
-uint32_t      g_clipFlag[MAX_VERTS];
 uint32_t      g_clipFlag2[MAX_VERTS];
 RenderTexture g_textures[MAX_TEXTURES];
 float       g_fVtxFog[MAX_VERTS];
@@ -107,7 +106,6 @@ static INLINE void Vec3TransformNormal(XVECTOR4 *vec, const Matrix *m)
 
 void RSP_Vtx_Clipping(int i)
 {
-    g_clipFlag[i] = 0;
     g_clipFlag2[i] = 0;
     if( g_vecProjected[i].w > 0 )
     {
@@ -116,6 +114,30 @@ void RSP_Vtx_Clipping(int i)
         if( g_vecProjected[i].y > 1 )   g_clipFlag2[i] |= Y_CLIP_MAX;
         if( g_vecProjected[i].y < -1 )  g_clipFlag2[i] |= Y_CLIP_MIN;
     }
+}
+
+bool RSP_VerticesFit(uint32_t addr, uint32_t v0, uint32_t n, uint32_t size)
+{
+    return v0 < MAX_VERTS && n <= MAX_VERTS - v0 && addr <= g_dwRamSize && n * size <= g_dwRamSize - addr;
+}
+
+bool RSP_VerticesOutside(uint32_t first, uint32_t last)
+{
+    uint32_t i;
+    bool left = true, right = true, below = true, above = true, behind = true;
+
+    if (last < first || last >= MAX_VERTS)
+        return false;
+    for (i = first; i <= last && (left || right || below || above || behind); i++)
+    {
+        const XVECTOR4 *v = &g_vtxTransformed[i];
+        left   = left && v->x < -v->w;
+        right  = right && v->x > v->w;
+        below  = below && v->y < -v->w;
+        above  = above && v->y > v->w;
+        behind = behind && v->w <= 0.0f;
+    }
+    return left || right || below || above || behind;
 }
 
 void InitRenderBase(void)
@@ -204,7 +226,7 @@ void InitRenderBase(void)
     gRSP.noNear     = false;
     gRSP.branchByW  = 0;
     gRSP.fViewScaleZ = gRSP.fViewTransZ = 511.0f;
-    gRSP.bRejectVtx = false;
+    gRSP.bCullsAsF3D = false;
 
     gRDP.texturesAreReloaded = false;
     gRDP.textureIsChanged = false;
@@ -217,7 +239,6 @@ void InitRenderBase(void)
 
     for (i=0; i<MAX_VERTS; i++)
     {
-        g_clipFlag[i] = 0;
         g_vtxNonTransformed[i].w = 1;
     }
 
@@ -850,6 +871,10 @@ bool PrepareLine(uint32_t dwV0, uint32_t dwV1, float halfWidth)
  * all three vertices are past the same side of the view */
 bool IsTriangleVisible(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2)
 {
+    /* the list can have any */
+    if (dwV0 >= MAX_VERTS || dwV1 >= MAX_VERTS || dwV2 >= MAX_VERTS)
+        return false;
+
     if ((gRSP.bCullFront || gRSP.bCullBack) && gRDP.otherMode.zmode != 3)
     {
         const XVECTOR4 *v0 = &g_vecProjected[dwV0];

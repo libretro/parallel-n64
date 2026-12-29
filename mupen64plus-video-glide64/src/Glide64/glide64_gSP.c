@@ -460,6 +460,13 @@ static INLINE void pre_update(void)
  * n  - Number of vertices (1 - 32).
  * v0 - Starting index in vertex buffer where vertices are to be loaded into.
  */
+/* whether there are @n vertices of @size bytes at @addr in RDRAM, and room for
+ * them from the @v0th on */
+static bool vertices_fit(uint32_t addr, uint32_t n, uint32_t v0, uint32_t size)
+{
+   return v0 < MAX_VTX && n <= MAX_VTX - v0 && addr <= BMASK && n * size <= BMASK + 1 - addr;
+}
+
 void glide64gSPVertex(uint32_t v, uint32_t n, uint32_t v0)
 {
    int flat;
@@ -469,6 +476,8 @@ void glide64gSPVertex(uint32_t v, uint32_t n, uint32_t v0)
    uint32_t iter = 16;
    void   *vertex  = (void*)(gfx_info.RDRAM + v);
 
+   if (!vertices_fit(v, n, v0, 16))
+      return;
    pre_update();
    flat        = rsp_matrix_is_flat(rdp.combined);
    half_width  = gSP.viewport.vscale[0] / rdp.scale_x;
@@ -716,7 +725,7 @@ bool glide64gSPCullVertices( uint32_t v0, uint32_t vn )
    }
 
    /* Wipeout 64 passes vn = 512, increasing MAX_VTX to 512+ doesn't fix. */
-   if (vn > MAX_VTX)
+   if (vn >= MAX_VTX)
       return false;
 
    for (i = v0; i <= vn; i++)
@@ -755,6 +764,8 @@ void glide64gSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
    vtx_uc7 *vertex = (vtx_uc7*)&gfx_info.RDRAM[addr];
    uint32_t iter   = 1;
 
+   if (!vertices_fit(addr, n, v0, 12) || gSP.vertexColorBase + 0x103 > BMASK + 1)
+      return;
    pre_update();
    flat        = rsp_matrix_is_flat(rdp.combined);
    half_width  = gSP.viewport.vscale[0] / rdp.scale_x;
@@ -847,7 +858,7 @@ void glide64gSPCBFDVertex(uint32_t a, uint32_t n, uint32_t v0)
    void   *membase_ptr  = (void*)(gfx_info.RDRAM + addr);
    uint32_t iter        = 16;
 
-   if (v0 < 0)
+   if (!vertices_fit(addr, n, v0, 16))
       return;
 
    pre_update();
@@ -1097,6 +1108,8 @@ void glide64gSPDMAVertex(uint32_t v, uint32_t n, uint32_t v0)
    
    int prj = gSP.matrix.modelViewi;
 
+   if (!vertices_fit(addr, n, v0, 10))
+      return;
    for (i = v0; i < n + v0; i++)
    {
       VERTEX *v = (VERTEX*)&rdp.vtx[i];

@@ -104,7 +104,6 @@ static void Turbo3D_LoadVertices(uint32_t pvtx, uint32_t v0, uint32_t n, bool pl
         {
             g_vecProjected[v0 + i].w   = 1.0f;
             g_vtxTransformed[v0 + i].w = 1.0f;
-            g_clipFlag[v0 + i]         = 0;
             g_clipFlag2[v0 + i]        = 0;
             ricegSPModifyVertex(v0 + i, G_MWO_POINT_XYSCREEN, w[0]);
             ricegSPModifyVertex(v0 + i, G_MWO_POINT_ZSCREEN, w[1]);

@@ -52,6 +52,11 @@ int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data);
 /* Whether it is T3DUX (Graphics/HLE/Microcode/t3dux.h): "T3DUX-0.85 ..." */
 int rsp_ucode_is_t3dux(const void *rdram, uint32_t size, uint32_t data);
 
+/* Whether it is F3DEX or F3DLX 0.95 (Mario Kart 64): its gSPCullDisplayList has
+ * the vertices as Fast3D has them, by where they are in its memory, 40 bytes
+ * each, and the end is past the last */
+int rsp_ucode_culls_as_f3d(const void *rdram, uint32_t size, uint32_t data);
+
 #ifdef __cplusplus
 }
 #endif

@@ -226,6 +226,7 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
    current->dataSize = uc_dsize;
    current->NoN = rsp_clip_no_near(gfx_info.RDRAM, RDRAMSize, uc_dstart) != 0;
    current->branchByW = rsp_branch_by_w(gfx_info.RDRAM, RDRAMSize, uc_dstart);
+   current->cullsAsF3D = rsp_ucode_culls_as_f3d(gfx_info.RDRAM, RDRAMSize, uc_dstart);
    current->type = NONE;
 
    if (rsp_ucode_is_t3dux(gfx_info.RDRAM, RDRAMSize, uc_dstart))

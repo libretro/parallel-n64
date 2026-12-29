@@ -1611,6 +1611,8 @@ bool gSPCullVertices( u32 v0, u32 vn )
 		v0 = vn;
 		vn = v;
 	}
+	if (vn >= VERTBUFF_SIZE)
+		return false;
 	clip = 0;
 	verts = gli_drawer_vertices();
 	for (i = v0; i <= vn; ++i) {

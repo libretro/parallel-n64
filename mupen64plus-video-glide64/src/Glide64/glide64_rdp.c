@@ -1195,8 +1195,16 @@ static void rdp_setothermode(uint32_t w0, uint32_t w1)
 void load_palette (uint32_t addr, uint16_t start, uint16_t count)
 {
    uint16_t i, p;
-   uint16_t *dpal = (uint16_t*)(rdp.pal_8 + start);
-   uint16_t end   = start+count;
+   uint16_t *dpal;
+   uint16_t end;
+
+   /* (a tile for it below the upper half of TMEM is none of the palettes) */
+   if (start >= 256 || (addr & 1) || addr > BMASK)
+      return;
+   if (count > 256 - start)
+      count = 256 - start;
+   dpal = (uint16_t*)(rdp.pal_8 + start);
+   end  = start+count;
 
    for (i=start; i<end; i++)
    {
@@ -1593,7 +1601,7 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
       // int zi_height = MIN((int)rdp.zi_width*3/4, (int)rdp.vi_height);
       // rdp.zi_words = rdp.zi_width * zi_height;
    }
-   rdp.ci_end = gDP.colorImage.address + ((gDP.colorImage.width * gDP.colorImage.height) << (g_gdp.fb_size-1));
+   rdp.ci_end = gDP.colorImage.address + ((gDP.colorImage.width * gDP.colorImage.height) << g_gdp.fb_size >> 1);
 
    if (g_gdp.fb_format != G_IM_FMT_RGBA) //can't draw into non RGBA buffer
    {

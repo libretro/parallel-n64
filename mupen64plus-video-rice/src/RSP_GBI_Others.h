@@ -220,6 +220,8 @@ void RSP_Vtx_WRUS(Gfx *gfx)
         dwN = 32 - dwV0;
     }
 
+    if (!RSP_VerticesFit(dwAddr, dwV0, dwN, 16))
+        return;
     ProcessVertexData(dwAddr, dwV0, dwN);
 
     status.dwNumVertices += dwN;
@@ -244,6 +246,8 @@ void RSP_Vtx_ShadowOfEmpire(Gfx *gfx)
         dwN = 32 - dwV0;
     }
 
+    if (!RSP_VerticesFit(dwAddr, dwV0, dwN, 16))
+        return;
     ProcessVertexData(dwAddr, dwV0, dwN);
 
     status.dwNumVertices += dwN;
@@ -388,6 +392,9 @@ void RSP_Vtx_PD(Gfx *gfx)
    v0 = ((gfx->words.w0)  >> 16) &0x0F;
    n = (((gfx->words.w0) >> 20) &0x0F)+1;
 
+   /* a vertex's colour is up to 255 bytes on, and four long */
+   if (!RSP_VerticesFit(v, v0, n, 12) || dwPDCIAddr + 0x103 > g_dwRamSize)
+      return;
    ricegSPCIVertex(v, n, v0);
    status.dwNumVertices += n;
 }
@@ -569,6 +576,8 @@ void RSP_Vtx_Conker(Gfx *gfx)
     uint32_t dwV0     = dwVEnd - dwN;
 
 
+    if (!RSP_VerticesFit(dwAddr, dwV0, dwN, 16))
+        return;
     ProcessVertexDataConker(dwAddr, dwV0, dwN);
     status.dwNumVertices += dwN;
     DisplayVertexInfo(dwAddr, dwV0, dwN);

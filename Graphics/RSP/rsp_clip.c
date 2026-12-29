@@ -125,6 +125,20 @@ int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data)
    return k == sizeof(row);
 }
 
+int rsp_ucode_culls_as_f3d(const void *rdram, uint32_t size, uint32_t data)
+{
+   static const char version[] = "0.95";
+   const uint8_t *bytes = (const uint8_t*)rdram;
+   const uint32_t at = ucode_name(bytes, size, data & 0x1fffffff);
+   uint32_t k;
+   if (!at || bytes[at ^ 3] != 'F')
+      return 0;
+   for (k = 0; k < sizeof(version) - 1; k++)
+      if (bytes[(at + 14 + k) ^ 3] != (uint8_t)version[k])
+         return 0;
+   return 1;
+}
+
 int rsp_ucode_is_t3dux(const void *rdram, uint32_t size, uint32_t data)
 {
    static const char name[] = "T3DUX";

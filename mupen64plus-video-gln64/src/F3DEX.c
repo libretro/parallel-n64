@@ -24,7 +24,10 @@ void F3DEX_Tri1( uint32_t w0, uint32_t w1 )
 
 void F3DEX_CullDL( uint32_t w0, uint32_t w1 )
 {
-   gln64gSPCullDisplayList( _SHIFTR( w0, 1, 15 ), _SHIFTR( w1, 1, 15 ) );
+   if (GBI.current && GBI.current->cullsAsF3D)
+      F3D_CullDL( w0, w1 );
+   else
+      gln64gSPCullDisplayList( _SHIFTR( w0, 1, 15 ), _SHIFTR( w1, 1, 15 ) );
 }
 
 void F3DEX_ModifyVtx( uint32_t w0, uint32_t w1 )

@@ -55,7 +55,7 @@ extern "C" {
 #define BLEND_XLU               0x0040
 #define BLEND_MEM_ALPHA_IN      0x4044  //  Mem * AIn + Mem * AMem
 
-#define INDEXMAP_SIZE 64
+#define INDEXMAP_SIZE 80 /* F3DLP.Rej has as many */
 #define VERTBUFF_SIZE 256
 #define ELEMBUFF_SIZE 1024
 /* room after the RSP's vertices for those a triangle is given of its own */

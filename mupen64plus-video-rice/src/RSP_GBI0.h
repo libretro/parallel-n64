@@ -110,26 +110,15 @@ void RSP_GBI1_MoveMem(Gfx *gfx)
 void RSP_GBI0_Vtx(Gfx *gfx)
 {
     uint32_t addr;
-    int v0;
-    int n;
+    uint32_t v0;
+    uint32_t n;
     SP_Timing(RSP_GBI0_Vtx);
 
     n = gfx->gbi0vtx.n + 1;
     v0 = gfx->gbi0vtx.v0;
     addr = RSPSegmentAddr((gfx->gbi0vtx.addr));
 
-    if ((v0 + n) > 80)
-    {
-        TRACE3("Warning, invalid vertex positions, N=%d, v0=%d, Addr=0x%08X", n, v0, addr);
-        n = 32 - v0;
-    }
-
-    /* Check that address is valid... */
-    if ((addr + n*16) > g_dwRamSize)
-    {
-        TRACE1("Vertex Data: Address out of range (0x%08x)", addr);
-    }
-    else
+    if (RSP_VerticesFit(addr, v0, n, 16))
     {
         ProcessVertexData(addr, v0, n);
         status.dwNumVertices += n;
@@ -564,33 +553,28 @@ void RSP_GBI1_PopMtx(Gfx *gfx)
 
 void RSP_GBI1_CullDL(Gfx *gfx)
 {
-    uint32_t i;
-    uint32_t dwVLast;
-    uint32_t dwVFirst;
+    uint32_t first, end;
     SP_Timing(RSP_GBI1_CullDL);
 
     if( g_curRomInfo.bDisableCulling )
         return; /* Disable Culling */
 
-    dwVFirst = ((gfx->words.w0) & 0xFFF) / gRSP.vertexMult;
-    dwVLast = (((gfx->words.w1)) & 0xFFF) / gRSP.vertexMult;
-
-    /* Mask into range */
-    dwVFirst &= 0x1f;
-    dwVLast &= 0x1f;
-
-    if( dwVLast < dwVFirst )
-       return;
-    if( !gRSP.bRejectVtx )
-       return;
-
-    for (i = dwVFirst; i <= dwVLast; i++)
+    /* F3DEX's are doubled, as its triangles'. Fast3D's are where they are in
+     * its memory, of 40 bytes each, and the end is past the last. */
+    first = gfx->words.w0 & 0xFFFF;
+    end   = gfx->words.w1 & 0xFFFF;
+    if (gRSP.vertexMult == 2 && !gRSP.bCullsAsF3D)
     {
-        if (g_clipFlag[i] == 0)
-        {
-            return;
-        }
+        first /= 2;
+        end    = end / 2 + 1;
     }
+    else
+    {
+        first /= 40;
+        end   /= 40;
+    }
+    if (end == 0 || !RSP_VerticesOutside(first, end - 1))
+        return;
 
     status.dwNumDListsCulled++;
 

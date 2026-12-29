@@ -163,7 +163,7 @@ typedef struct {
     int       turbo3d;  /* Turbo3D or T3DUX, whose lists are their own */
     bool      noNear;   /* one without near clipping (rsp_clip.h) */
     int       branchByW; /* and that branches by w (rsp_branch.h) */
-    bool      reject;
+    bool      cullsAsF3D; /* gSPCullDisplayList's vertices are Fast3D's (rsp_clip.h) */
     char    rspstr[200];
 
     uint32_t  ucStart;
@@ -184,7 +184,6 @@ typedef struct
     uint32_t      crc_size;
     uint32_t      crc_800;
     const unsigned char * ucode_name;
-    bool        reject;
 } UcodeData;
 
 typedef struct TileDescriptor

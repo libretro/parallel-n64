@@ -117,7 +117,6 @@ extern TLITVERTEX       g_clippedVtxBuffer[2000];
 extern int              g_clippedVtxCount;
 
 extern uint8_t            g_oglVtxColors[1000][4];
-extern uint32_t           g_clipFlag[MAX_VERTS];
 extern uint32_t           g_clipFlag2[MAX_VERTS];
 extern float            g_fVtxFog[MAX_VERTS];      /* the shade's alpha as the blender has it, 0 to 1 */
 
@@ -199,7 +198,7 @@ typedef struct
     int     ucode;
     int     vertexMult; 
     bool    noNear;             /* the microcode cuts nothing at the near plane */
-    bool    bRejectVtx;
+    bool    bCullsAsF3D;            /* gSPCullDisplayList's vertices are Fast3D's */
 
 
     float   vtxXMul;
@@ -274,6 +273,11 @@ uint32_t LightVert(XVECTOR4 *norm, int vidx);
 void SetVertexFog(uint32_t i, bool shaded);
 void TexGen(float *s, float *t);
 void InitVertexTextureConstants(void);
+/* whether there are @n vertices of @size bytes at @addr in RDRAM, and room for
+ * them from the @v0th on */
+bool RSP_VerticesFit(uint32_t addr, uint32_t v0, uint32_t n, uint32_t size);
+/* gSPCullDisplayList: whether they are all past the same side of the view */
+bool RSP_VerticesOutside(uint32_t first, uint32_t last);
 bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2);
 /* the line @dwV0 to @dwV1, @halfWidth N64 pixels to each side, as two
    triangles (RenderBase.c) */

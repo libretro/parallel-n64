@@ -27,17 +27,7 @@ void RSP_GBI2_Vtx(Gfx *gfx)
     int n       = gfx->gbi2vtx.n;
     int v0      = vend - n;
 
-    if( vend > 64 )
-    {
-        DebuggerAppendMsg("Warning, attempting to load into invalid vertex positions, v0=%d, n=%d", v0, n);
-        return;
-    }
-
-    if ((addr + (n*16)) > g_dwRamSize)
-    {
-        DebuggerAppendMsg("ProcessVertexData: Address out of range (0x%08x)", addr);
-    }
-    else
+    if (RSP_VerticesFit(addr, v0, n, 16))
     {
         ProcessVertexData(addr, v0, n);
         status.dwNumVertices += n;
@@ -54,32 +44,13 @@ void RSP_GBI2_EndDL(Gfx *gfx)
 
 void RSP_GBI2_CullDL(Gfx *gfx)
 {
-    uint32_t i;
-    uint32_t dwVLast;
-    uint32_t dwVFirst;
     SP_Timing(RSP_GBI1_CullDL);
 
     if( g_curRomInfo.bDisableCulling )
         return; /* Disable Culling */
 
-    dwVFirst = (((gfx->words.w0)) & 0xfff) / gRSP.vertexMult;
-    dwVLast = (((gfx->words.w1)) & 0xfff) / gRSP.vertexMult;
-
-    /* Mask into range */
-    dwVFirst &= 0x1f;
-    dwVLast &= 0x1f;
-
-    if( dwVLast < dwVFirst ) return;
-    if( !gRSP.bRejectVtx )   return;
-
-    for (i = dwVFirst; i <= dwVLast; i++)
-    {
-        /* if (g_dwVtxFlags[i] == 0) */
-        if (g_clipFlag[i] == 0)
-        {
-            return;
-        }
-    }
+    if (!RSP_VerticesOutside((gfx->words.w0 & 0xffff) / 2, (gfx->words.w1 & 0xffff) / 2))
+        return;
 
     status.dwNumDListsCulled++;
 
