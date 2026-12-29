@@ -871,6 +871,8 @@ void DLParser_Process(OSTask * pTask)
     }
 
     rsp_s2dex_reset_status(gSP.status);
+    /* in the microcode's data, which a task comes with, there are none */
+    memset(gSP.segment, 0, sizeof(gSP.segment));
     gRSP.clipRatio = RSP_CLIP_DEFAULT_RATIO(gRSP.ucode == 0);
     gSP.objRendermode = 0;
     rsp_othermode_start(&g_ownOtherMode, gfx_info.RDRAM, g_dwRamSize, (uint32_t)pTask->t.ucode_data);

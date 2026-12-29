@@ -445,6 +445,8 @@ void glide64ProcessDList(void)
   rdp.updatescreen                    = 1;
 
   gSP.matrix.modelViewi               = 0; /* 0 matrices so far in stack */
+  /* in the microcode's data, which a task comes with, there are no segments */
+  memset(gSP.segment, 0, sizeof(gSP.segment));
   //stack_size can be less then 32! Important for Silicon Vally. Thanks Orkin!
   gSP.matrix.stackSize                = MIN(32, (*(uint32_t*)(gfx_info.DMEM+0x0FE4))>>6);
   if (gSP.matrix.stackSize == 0)

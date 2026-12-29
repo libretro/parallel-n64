@@ -347,10 +347,12 @@ def reject_scene():
         for k in range(20):
             x, y = branch_place((first + k) // 4)
             places.append(((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30))[k % 4])
-        out += load(0, VERTICES + len(vertices), 20, first)
+        out += load(0, 0x01000000 | VERTICES + len(vertices), 20, first)
         vertices += corners_of(places, (250 - 3 * first, 0, 3 * first + 60, 255))
     for first in REJECTS:
         out += square(0, first)
+    # what the next task, whose vertices go by it, starts without
+    out += [0xBC000406, 0x00100000]
     out += [0xE7000000, 0, 0xE9000000, 0, 0xB8000000, 0]
     return struct.pack(">%dI" % len(out), *out), vertices
 

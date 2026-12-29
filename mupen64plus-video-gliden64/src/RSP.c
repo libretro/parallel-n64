@@ -153,6 +153,8 @@ void _runDisplayList(void)
 		if (gSP.matrix.stackSize == 0)
 			gSP.matrix.stackSize = 32;
 		gSP.matrix.modelViewi = 0;
+		/* in the microcode's data, which a task comes with, there are none */
+		memset(gSP.segment, 0, sizeof(gSP.segment));
 		gSP.status[0] = gSP.status[1] = gSP.status[2] = gSP.status[3] = 0;
 		gSP.geometryMode = 0U;
 		gSP.changed |= CHANGED_MATRIX | CHANGED_LIGHT | CHANGED_LOOKAT | CHANGED_GEOMETRYMODE;

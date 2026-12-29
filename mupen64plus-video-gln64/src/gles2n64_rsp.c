@@ -54,6 +54,8 @@ void RSP_ProcessDList(void)
 
    gSP.matrix.stackSize = MIN( 32, *(uint32_t*)&gfx_info.DMEM[0x0FE4] >> 6 );
    gSP.matrix.modelViewi = 0;
+   /* in the microcode's data, which a task comes with, there are none */
+   memset(gSP.segment, 0, sizeof(gSP.segment));
    gSP.changed &= ~CHANGED_CPU_FB_WRITE;
    gSP.changed |= CHANGED_MATRIX;
    gln64gDPSetTexturePersp(G_TP_PERSP);
