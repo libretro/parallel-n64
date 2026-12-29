@@ -462,6 +462,15 @@ static void test_read_buffer(void)
 	gli_c2r_copy_to_rdram(0x100000, 1);
 	check(boundTarget == GLI_BT_READ_FRAMEBUFFER && boundName == 11 && blits == 0, "at its own scale: read from its frame buffer");
 
+	/* a buffer without all the pixels of the reader's rows */
+	make_buffers();
+	buffers[0].fb.m_width = 300;
+	fbTexture.realWidth = 300;
+	swapCount++;
+	reset_counts();
+	gli_c2r_copy_to_rdram(0x100000, 1);
+	check(blits == 1 && blitRect.srcX0 == 0 && blitRect.srcX1 == 300 && blitRect.dstX1 == 300 && boundName == 80, "at its own scale, narrower than the reader's rows: blitted");
+
 	config.video.multisampling = 4;
 	make_buffers();
 	swapCount++;

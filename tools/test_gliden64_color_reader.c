@@ -403,9 +403,11 @@ void vkr_readback_fbo(vkr_renderer *_r, vkr_readback *_rb, int _x, int _y, unsig
 	fboX = _x; fboY = _y; fboW = _w; fboH = _hgt;
 	fboDepth = _depth;
 }
+static u32 texReads;
 void vkr_readback_tex(vkr_renderer *_r, vkr_readback *_rb, unsigned _t, int _x, int _y, unsigned _w, unsigned _h)
 {
 	(void)_r; (void)_rb; (void)_t; (void)_x; (void)_y; (void)_w; (void)_h;
+	texReads++;
 }
 int vkr_readback_ready(vkr_renderer *_r, vkr_readback *_rb, int _wait) { (void)_r; (void)_rb; readbackWaits += _wait; return _wait || readbackLanded; }
 const void *vkr_readback_data(vkr_readback *_rb) { return rbData[_rb->index]; }
@@ -427,10 +429,17 @@ static void test_vk(void)
 	height = 1;
 	p = gli_cbr_slot_pixels(r, 5, 8, &height, G_IM_SIZ_32b, &stride);
 	check(p == rbData[5] && stride == 8, "a slot's rows in its readback");
+	/* the picture may be the game's own buffer, bound for reading */
+	texReads = 0;
+	fboDepth = -1;
+	r->ops->read_to_slot(r, 5, 0, 3, 7, G_IM_SIZ_16b);
+	check(texReads == 0 && fboDepth == 0 && fboX == 0 && fboY == 3 && fboW == 8 && fboH == 7, "a slot reads the read framebuffer");
+	fboDepth = -1;
 	readbackWaits = 0;
 	height = 1;
 	p = gli_cbr_read_pixels(r, 0, 0, 8, &height, G_IM_SIZ_32b, 1, &stride);
 	check(p == rbData[0] && readbackWaits == 1, "a read waits for readback 0");
+	check(texReads == 0 && fboDepth == 0 && fboW == 8 && fboH == 1, "and reads the read framebuffer too");
 	gli_cbr_delete(r);
 	check(readbacksDeleted == 8, "each readback deleted");
 	config.frameBufferEmulation.copyToRDRAM = 0;

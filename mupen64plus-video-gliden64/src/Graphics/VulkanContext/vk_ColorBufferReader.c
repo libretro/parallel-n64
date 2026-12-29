@@ -1,6 +1,9 @@
 /* Vulkan's color buffer reader (vk_ColorBufferReader.h), and the depth
  * copy's read-back buffer at the end. C89.
  *
+ * What is read is the read framebuffer's picture: the reader's texture, or
+ * the game's own buffer when that has the N64's size already.
+ *
  * Each slot is a readback of the renderer's, whose memory the rows are
  * read in, where they lie; a read that waits is slot 0's. */
 #include <stdlib.h>
@@ -22,7 +25,7 @@ static void read_to_slot(gli_cbr *_reader, u32 _slot, s32 _x0, s32 _y0, u32 _hei
 {
 	vk_cbr *r = (vk_cbr *)_reader;
 	(void)_size;
-	vkr_readback_tex(r->renderer, r->rb[_slot], _reader->texture->name, _x0, _y0, _reader->texture->width, _height);
+	vkr_readback_fbo(r->renderer, r->rb[_slot], _x0, _y0, _reader->texture->width, _height, 0);
 }
 
 static int slot_ready(gli_cbr *_reader, u32 _slot, int _wait)
@@ -42,8 +45,7 @@ static const u8 *map_slot(gli_cbr *_reader, u32 _slot, u32 _height, u32 _bytes, 
 static const u8 *read_wait(gli_cbr *_reader, const gli_cbr_read *_read, u32 *_heightOffset, u32 *_stride)
 {
 	vk_cbr *r = (vk_cbr *)_reader;
-	vkr_readback_tex(r->renderer, r->rb[0], _reader->texture->name, _read->x0, _read->y0,
-		_reader->texture->width, _read->height);
+	vkr_readback_fbo(r->renderer, r->rb[0], _read->x0, _read->y0, _reader->texture->width, _read->height, 0);
 	vkr_readback_ready(r->renderer, r->rb[0], 1);
 	*_heightOffset = 0;
 	*_stride = _reader->texture->width;

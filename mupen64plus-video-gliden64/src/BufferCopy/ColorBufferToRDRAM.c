@@ -162,6 +162,16 @@ static void copy_white(struct FrameBuffer *_pBuffer, gli_fb *fb)
 	fb->m_cleared = 0;
 }
 
+/* Whether the picture in @_buf is read where it is: at the N64's own size,
+ * and with all the pixels of the rows the reader takes. Some APIs read
+ * nothing at all when a part of it is outside. */
+static bool read_as_is(const gli_fb *_buf)
+{
+	return _buf->m_scale == 1.0f &&
+		_buf->m_pTexture->realWidth >= c2r.pTexture->realWidth &&
+		_buf->m_pTexture->realHeight >= c2r.pTexture->realHeight;
+}
+
 static bool prepare_copy(u32 *_startAddress)
 {
 	struct FrameBuffer *pBuffer;
@@ -219,11 +229,13 @@ static bool prepare_copy(u32 *_startAddress)
 		readBuffer = buf->m_FBO;
 	}
 
-	if (buf->m_scale != 1.0f) {
+	if (!read_as_is(buf)) {
 		gli_blit_params blit = GLI_BLIT_PARAMS_DEFAULT;
 		u32 x0 = 0, width;
 		gli_tex *pInputTexture = buf->m_pTexture;
-		if (config.frameBufferEmulation.nativeResFactor == 0) {
+		if (buf->m_scale == 1.0f) {
+			width = buf->m_width;
+		} else if (config.frameBufferEmulation.nativeResFactor == 0) {
 			const u32 screenWidth = gli_window_width();
 			width = screenWidth;
 			if (gli_window_is_adjust_screen()) {

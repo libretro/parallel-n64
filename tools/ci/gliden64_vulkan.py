@@ -15,11 +15,16 @@ in turn (lrhost_vk's LRHOST_VK_FAIL_ALLOC), the run goes on to its end.
 With one of the renderer's own refused the game runs with nothing drawn,
 and is drawn again on the frontend's next device.
 
+The colour copy puts the same picture in RDRAM from both, at the N64's own
+resolution, where the game's buffer is read as it is, and at twice that,
+where it is scaled down first.
+
   gliden64_vulkan.py --core parallel_n64_libretro.so --gl ./lrhost_gl --vk ./lrhost_vk [--roms krom-roms]
 """
 import argparse, os, re, struct, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gliden64_ubershader as cart
+import gliden64_hle_dl as dl
 
 OPTIONS = ["parallel-n64-gfxplugin=gliden64", "parallel-n64-rspplugin=hle",
            "parallel-n64-cpucore=cached_interpreter"]
@@ -401,6 +406,30 @@ def out_of_memory(a, name, rom, frames, options):
     return 1 if bad else 0
 
 
+def copies(a, tmp):
+    """the frame buffer in RDRAM, on GL and on Vulkan"""
+    rom, failures = os.path.join(tmp, "copies.z64"), 0
+    dl.cartridge(rom, False, "COPIES")
+    for size in ("320x240", "640x480"):
+        for copy in ("Sync", "Async"):
+            got = []
+            for api, host in (("opengl", a.gl), ("vulkan", a.vk)):
+                ram = os.path.join(tmp, "copies.ram")
+                run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp, "copies", 8, api, {"LRHOST_RAMDUMP": ram},
+                    ["parallel-n64-gliden64-EnableFBEmulation=True", "parallel-n64-screensize=" + size,
+                     "parallel-n64-gliden64-EnableCopyColorToRDRAM=" + copy])
+                with open(ram, "rb") as f:
+                    f.seek(dl.FB)
+                    got.append(struct.unpack("<%dH" % (dl.WIDTH * 200), f.read(dl.WIDTH * 400)))
+            drawn = sum(1 for p in got[0] if p & 0xfffe)
+            # (an edge may fall a pixel to the side)
+            off = sum(1 for p, q in zip(*got) if any(abs((p >> k & 31) - (q >> k & 31)) > 1 for k in (1, 6, 11)))
+            bad = not drawn or off * 50 > drawn
+            failures += bad
+            print("copies %s %s: %d pixels in RDRAM, %d differ%s" % (size, copy, drawn, off, ": FAILED" if bad else ""))
+    return failures
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
@@ -441,6 +470,8 @@ def main():
             z = ["parallel-n64-gliden64-EnableFBEmulation=" + fb, "parallel-n64-gliden64-EnableN64DepthCompare=True"]
             failures += compare(a, "shadow z", rom, 8, z, (("own", {}),))
             failures += validate(a, "shadow z", rom, 8, z)
+    with tempfile.TemporaryDirectory() as tmp:
+        failures += copies(a, tmp)
     for name in (cart.KROM[:1] if a.quick else cart.KROM):
         failures += compare(a, name, cart.fetch(a.roms, name), 20 if a.quick else 60)
         failures += compare(a, name + " fb", cart.fetch(a.roms, name), 20,
