@@ -461,12 +461,13 @@ void gli_gDPLoadTile(u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt)
 		/* loaded into lower and upper half of TMEM, thus actual bytes doubled. */
 		info->bytes *= 2;
 
-	if (gDP.loadTile->line == 0)
+	/* lines one over the other: as good as none but for one alone */
+	if (gDP.loadTile->line == 0 && height != 1)
 		return;
 
 	if (gDP.loadTile->masks == 0)
 		gDP.loadTile->loadWidth = gdp_max(gDP.loadTile->loadWidth, info->width);
-	if (gDP.loadTile->maskt == 0 && gDP.loadTile->tmem % gDP.loadTile->line == 0) {
+	if (gDP.loadTile->maskt == 0 && gDP.loadTile->line != 0 && gDP.loadTile->tmem % gDP.loadTile->line == 0) {
 		const u16 theight = info->height + gDP.loadTile->tmem / gDP.loadTile->line;
 		gDP.loadTile->loadHeight = gdp_max(gDP.loadTile->loadHeight, theight);
 	}
@@ -506,7 +507,7 @@ void gli_gDPLoadTile(u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt)
 			room = 0x1000 - tmemByte;
 			rowBytes = gdp_min(bpr, room);
 			if (address + bpl > RDRAMSize)
-				gli_UnswapCopyWrap(RDRAM, address, (u8*)TMEM, tmemByte, 0xFFF, gdp_min(RDRAMSize - address, room));
+				gli_UnswapCopyWrap(RDRAM, address, (u8*)TMEM, tmemByte, 0xFFF, gdp_min(RDRAMSize - address, rowBytes));
 			else
 				gli_UnswapCopyWrap(RDRAM, address, (u8*)TMEM, tmemByte, 0xFFF, rowBytes);
 			if (y & 1)

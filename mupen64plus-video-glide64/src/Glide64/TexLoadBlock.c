@@ -69,18 +69,20 @@ static INLINE void dxt_swap(uint32_t *line, int width)
 }
 
 void loadTile(uint32_t *src, uint32_t *dst,
-      int width, int height, int line, int off, uint32_t *end)
+      int width, int step, int height, int line, int off, uint32_t *end)
 {
    unsigned odd = 0;
 
-   while (height-- && end >= dst)
+   while (height-- && end > dst)
    {
-      load_block_line(src, dst, off, width);
+      const int room  = (int)((end - dst) >> 1);
+      const int words = width < room ? width : room;
+      load_block_line(src, dst, off, words);
 
       if (odd)
-         dxt_swap(dst, width);
+         dxt_swap(dst, words);
 
-      dst += width * 2;
+      dst += step * 2;
       off += line;
       odd ^= 1;
    }

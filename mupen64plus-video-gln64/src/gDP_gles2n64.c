@@ -538,7 +538,8 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
 	info->size       = gDP.textureImage.size;
 	info->loadType   = LOADTYPE_TILE;
 
-	if (gDP.loadTile->line == 0)
+	/* lines one over the other: as good as none but for one alone */
+	if (gDP.loadTile->line == 0 && height != 1)
 		return;
 
    address = gDP.textureImage.address + gDP.loadTile->ult * gDP.textureImage.bpl + (gDP.loadTile->uls << gDP.textureImage.size >> 1);
@@ -566,11 +567,16 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
       uint32_t tmemAddr = gDP.loadTile->tmem;
 
       const uint32_t line = gDP.loadTile->line;
+      /* as many 64 bits as the texels are of: what is beside them in the line stays,
+       * and more than a line go on into the next */
+      const uint32_t row  = ((width << gDP.textureImage.size >> 1) + 7) >> 3;
+      if (height && address + (height - 1) * gDP.textureImage.bpl + (row << 3) > RDRAMSize + 1)
+         return;
       for (y = 0; y < height; ++y)
       {
-         UnswapCopyWrap(gfx_info.RDRAM, address, (uint8_t*)TMEM, tmemAddr << 3, 0xFFF, bpl);
+         UnswapCopyWrap(gfx_info.RDRAM, address, (uint8_t*)TMEM, tmemAddr << 3, 0xFFF, row << 3);
          if (y & 1)
-            DWordInterleaveWrap((uint32_t*)TMEM, tmemAddr << 1, 0x3FF, line);
+            DWordInterleaveWrap((uint32_t*)TMEM, tmemAddr << 1, 0x3FF, row);
 
          address += gDP.textureImage.bpl;
          tmemAddr += line;

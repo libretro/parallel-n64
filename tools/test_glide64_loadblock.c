@@ -75,7 +75,7 @@ static void tile(void)
    }
 
    /* 3 lines of 2 words, 24 bytes apart in the source */
-   loadTile(src, dst, 2, 3, 24, 8, dst + 63);
+   loadTile(src, dst, 2, 2, 3, 24, 8, dst + 63);
 
    for (row = 0; row < 3; row++)
       for (i = 0; i < 2; i++)
@@ -109,7 +109,7 @@ static void from_byte(uint32_t off, int by_tile)
    for (i = 0; i < 18; i++)
       dst[i] = 0xdeadbeefu;
    if (by_tile)
-      loadTile(src, dst, 8, 1, 64, (int)off, dst + 16);
+      loadTile(src, dst, 8, 8, 1, 64, (int)off, dst + 16);
    else
       loadBlock(src, dst, off, 0, 8);
    for (i = 0; i < 64; i++)

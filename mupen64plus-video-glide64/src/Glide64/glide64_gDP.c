@@ -344,20 +344,20 @@ static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t
       uint8_t *dst, *end;
       uint32_t wid_64;
 
-      wid_64 = g_gdp.tile[tile].line;
+      /* as many 64 bits as the texels are of: what is beside them in the line
+       * stays, and more than a line go on into the next */
+      wid_64 = ((width << g_gdp.ti_size >> 1) + 7) >> 3;
 
-      /* A line is read as long as it is in TMEM, the last one too, which can
-       * be longer than what is from one to the next in RDRAM */
-      if (offs + (wid_64 << 3) > BMASK)
+      if (offs + (wid_64 << 3) > BMASK + 1)
          return;
-      if (line_n && height > (BMASK - offs - (wid_64 << 3)) / line_n + 1)
-         height = (BMASK - offs - (wid_64 << 3)) / line_n + 1;
+      if (line_n && height > (BMASK + 1 - offs - (wid_64 << 3)) / line_n + 1)
+         height = (BMASK + 1 - offs - (wid_64 << 3)) / line_n + 1;
       if (height == 0)
          return;
 
       dst    = ((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem << 3);
-      end    = ((uint8_t*)g_gdp.tmem) + 4096 - (wid_64<<3);
-      loadTile((uint32_t *)gfx_info.RDRAM, (uint32_t *)dst, wid_64, height, line_n, offs, (uint32_t *)end);
+      end    = ((uint8_t*)g_gdp.tmem) + 4096;
+      loadTile((uint32_t *)gfx_info.RDRAM, (uint32_t *)dst, wid_64, g_gdp.tile[tile].line, height, line_n, offs, (uint32_t *)end);
    }
 }
 

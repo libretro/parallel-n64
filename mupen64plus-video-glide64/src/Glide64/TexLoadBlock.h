@@ -34,9 +34,9 @@ extern "C" {
 void loadBlock(uint32_t *src, uint32_t *dst, uint32_t off, int dxt, int cnt);
 
 /* @height lines of @width 64-bit words, @line bytes apart in @src from
- * @off, into @dst, no further than @end; every other line with the
- * halves of its words swapped */
-void loadTile(uint32_t *src, uint32_t *dst, int width, int height, int line, int off, uint32_t *end);
+ * @off, into @dst, there @step words apart, as far as @end; every other line
+ * with the halves of its words swapped */
+void loadTile(uint32_t *src, uint32_t *dst, int width, int step, int height, int line, int off, uint32_t *end);
 
 #ifdef __cplusplus
 }
