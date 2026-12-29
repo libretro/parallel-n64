@@ -200,9 +200,9 @@ int main(int argc, char **argv)
       bake(w, count, "glitch64 fragment");
       w = gln64_vk_vertex(&s_module, k, &count);
       bake(w, count, "gln64 vertex");
+      w = gln64_vk_fragment(&s_module, k, &count);
+      bake(w, count, "gln64 fragment");
    }
-   w = gln64_vk_fragment(&s_module, &count);
-   bake(w, count, "gln64 fragment");
    w = rice_vk_vertex(&s_module, &count);
    bake(w, count, "rice vertex");
    w = rice_vk_fragment(&s_module, &count);
