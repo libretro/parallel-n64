@@ -314,15 +314,16 @@ static int blender_color(void)
    return 0;
 }
 
-/* Whether the blender goes from the combiner's color to the fog's by the
- * shade's alpha, where the RSP has the fog: (G_RM_FOG_SHADE_A) */
-static bool blender_fogs(void)
+bool Combiner_Fogs(void)
 {
    enum { FROM_COMBINER = 0, FROM_FOG = 3, SHADE_A = 2, ONE_LESS_A = 0 };
    const struct gDPOtherMode *o = &gDP.otherMode;
    const bool two = o->cycleType == G_CYC_2CYCLE;
 
    if (o->cycleType >= G_CYC_COPY)
+      return false;
+   /* (Rare's microcodes leave the blender none without the mode) */
+   if (!(gSP.geometryMode & G_FOG) && (GBI_GetCurrentMicrocodeType() == F3DDKR || GBI_GetCurrentMicrocodeType() == F3DJFG))
       return false;
    if ((two || o->forceBlender) && o->c1_m1a == FROM_FOG && o->c1_m1b == SHADE_A
          && o->c1_m2a == FROM_COMBINER && o->c1_m2b == ONE_LESS_A)
@@ -359,7 +360,7 @@ void Combiner_Set(uint64_t mux, int flags)
       flags = blender_color();
       if (flags)
          ;
-      else if (blender_fogs())
+      else if (Combiner_Fogs())
          flags |= SC_FOGENABLED;
 
       if (gDP.otherMode.cycleType == G_CYC_COPY)

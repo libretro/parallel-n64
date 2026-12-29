@@ -981,7 +981,7 @@ void DLParser_RDPHalf_1_0xb4_GoldenEye(Gfx *gfx)
       uint32_t dwPC;
       uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
       PrepareTextures();
-      RiceRender_SetCombinerAndBlender();
+      RiceRender_SetRectCombinerAndBlender();
 
       dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
 

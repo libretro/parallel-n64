@@ -245,7 +245,7 @@ void RiceRender_DrawSprite2D(Sprite2DInfo *info)
         s1 = info->spritePtr->SubImageHeight/g_textures[0].m_fTexHeight;
     }
 
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
     RiceGLTex_SetUFlag(TEXTURE_UV_FLAG_CLAMP, 0);
     RiceGLTex_SetVFlag(TEXTURE_UV_FLAG_CLAMP, 0);
 
@@ -284,7 +284,7 @@ void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile)
     int i;
 
     RiceRender_SpriteDrawn();
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
 
     depth = -RiceRender_RectDepth();
 
@@ -394,7 +394,7 @@ void RiceRender_ObjBGCopy(uObjBg *info)
 
     /* the draw */
     RiceRender_SpriteDrawn();
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
 
     frameH = info->frameH;
     frameW = info->frameW;
@@ -472,7 +472,7 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
         return;
 
     RiceRender_RenderTextureDrawn();
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
 
     x0 = bg->frameX / 4.0f;
     y0 = bg->frameY / 4.0f;
@@ -501,7 +501,7 @@ void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR)
     GLint iClampS, iClampT;
 
     RiceRender_SpriteDrawn();
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
 
     RiceRender_ObjectAxis(&ax, kind, sprite, 0, false, &u0, &u1);
     RiceRender_ObjectAxis(&ay, kind, sprite, 0, true,  &v0, &v1);

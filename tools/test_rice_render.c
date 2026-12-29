@@ -86,12 +86,12 @@ static void test_fog(void)
 {
    options.fogMethod = 1;
    RiceRender_SetFogEnable(true);
-   CHECK(gRSP.bFogEnabled && rice_combiner.fog);
+   CHECK(gRSP.bFogEnabled);
    RiceRender_SetFogEnable(false);
-   CHECK(!gRSP.bFogEnabled && !rice_combiner.fog);
+   CHECK(!gRSP.bFogEnabled);
    options.fogMethod = 2;
    RiceRender_SetFogEnable(false);
-   CHECK(gRSP.bFogEnabled && rice_combiner.fog);
+   CHECK(gRSP.bFogEnabled);
    options.fogMethod = 0;
 }
 

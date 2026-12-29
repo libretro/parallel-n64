@@ -7,18 +7,24 @@
  *     their texture coordinates or texgen, for each hack the loader
  *     knows; Diddy Kong Racing's, Conker's and Rogue Squadron's too;
  *   * the triangles' vertices readied for drawing: the clipper's screen
- *     positions and fog, the key and coverage alpha, one texture or two,
+ *     positions, the key and coverage alpha, one texture or two,
  *     from the cache or a render texture, the texgen correction, the
  *     texture scale hack and the LOD fraction; and which triangles are
  *     culled;
  *   * vertices on the view's edges, and just inside and outside them;
  *   * the small setters: the primitive colour and depth, a vertex's
  *     position, a light's direction, the ambient light, the main tile,
- *     the fog range, the depth hack and the combined matrix with its
+ *     the depth hack and the combined matrix with its
  *     mirrors.
  *
- * Each part folds what it leaves behind into a hash; the table below is
- * what the C++ gave (built with -DRICE_RB_GOLDEN against the old file,
+ * The fog, which the C++ had by a coordinate of its own and never in the
+ * alpha as the RSP has it, is held to the RSP's: z / w by the multiplier and
+ * the offset the game sets, a vertex behind the eye with none or all of it,
+ * in the alpha of what is loaded with the mode on; and the blender's is that
+ * alpha, but none where the vertex has no shade. The LOD fraction is by w.
+ *
+ * Each part folds what it leaves behind, but for that, into a hash; the table
+ * below is what the C++ gave (built with -DRICE_RB_GOLDEN against the old file,
  * which prints the hashes instead). */
 #include <stddef.h>
 #include <stdio.h>
@@ -316,7 +322,7 @@ static void rnd_modes(void)
    gRDP.fPrimitiveDepth = rndf(1.0f);
    gRDP.primitiveColor = rnd();
    draw(2, 1000.0f);
-   SetFogMinMax(F[0] + 500.0f, F[1] + 600.0f, 0.0f, 0.0f);
+   SetFogFactor((int16_t)(F[0] * 30.0f), (int16_t)(F[1] * 30.0f));
 }
 
 static void rnd_stacks(void)
@@ -339,14 +345,39 @@ static void rnd_stacks(void)
    gRSP.bCombinedMatrixIsUpdated = rnd() % 2;
 }
 
+/* the @n vertices from @v0 on, as the RSP would have their fog */
+static void check_fog(uint32_t v0, uint32_t n, bool shadeless)
+{
+   uint32_t i;
+   for (i = v0; i < v0 + n; i++)
+   {
+      const uint32_t a = g_dwVtxDifColor[i] >> 24;
+      const double w = g_vtxTransformed[i].w, z = g_vtxTransformed[i].z;
+      if (gRSP.bFogEnabled)
+      {
+         double fog = w > 1.0 / 65536 ? z / w * gRSP.fFogMul + gRSP.fFogOffset
+            : z * gRSP.fFogMul > 0.0 ? 255.0 : z * gRSP.fFogMul < 0.0 ? 0.0 : gRSP.fFogOffset;
+         fog = fog < 0.0 ? 0.0 : fog > 255.0 ? 255.0 : fog;
+         CHECK(a + 0.01 > fog - 1.0 && a < fog + 0.01);
+      }
+      CHECK(g_fVtxFog[i] == (gRSP.bFogEnabled || !shadeless ? a / 255.0f : 0.0f));
+   }
+}
+
+static bool shadeless(void)
+{
+   return !(gSP.geometryMode & G_SHADE);
+}
+
 static void fold_vertices(void)
 {
+   int i;
    fold(g_vtxNonTransformed, sizeof(g_vtxNonTransformed));
    fold(g_vtxTransformed, sizeof(g_vtxTransformed));
    fold(g_vecProjected, sizeof(g_vecProjected));
-   fold(g_dwVtxDifColor, sizeof(g_dwVtxDifColor));
+   for (i = 0; i < MAX_VERTS; i++)
+      fold32(g_dwVtxDifColor[i] & 0x00FFFFFF);
    fold(g_fVtxTxtCoords, sizeof(g_fVtxTxtCoords));
-   fold(g_fFogCoord, sizeof(g_fFogCoord));
    fold(g_clipFlag, sizeof(g_clipFlag));
    fold(g_clipFlag2, sizeof(g_clipFlag2));
    fold(&g_normal, sizeof(g_normal));
@@ -380,14 +411,14 @@ static uint32_t run_init(void)
    memset(&gDP, 0x44, sizeof(gDP));
    memset(gRSPn64lights, 0x55, sizeof(gRSPn64lights));
    memset(g_clipFlag, 0x66, sizeof(g_clipFlag));
-   gRSPfFogMin = gRSPfFogMax = 3.0f;
    memset(&gRSP, 0x5A, sizeof(gRSP));
    InitRenderBase();
    /* (without what a flat triangle's colour is of, which the C++ did not have) */
    fold(&gRSP, offsetof(RSP_Options, flatVertex));
    CHECK(gRSP.flatVertex == 0 && !gRSP.bGeometryGBI2 && gRSP.clipRatio == 1);
    /* (without the key's center and scale, which the C++ did not have) */
-   fold(&gRDP, offsetof(RDP_Options, fvKeyCenter));
+   fold(&gRDP, offsetof(RDP_Options, fKeyA) + sizeof(float));
+   fold(&gRDP.fogColor, offsetof(RDP_Options, fvKeyCenter) - offsetof(RDP_Options, fogColor));
    fold(gRDP.fvKeyScale + 4, sizeof(gRDP) - offsetof(RDP_Options, fvKeyScale) - sizeof(gRDP.fvKeyScale));
    fold(&windowSetting, sizeof(windowSetting));
    /* (without what glN64 alone keeps of a background's edges, which the C++
@@ -398,8 +429,7 @@ static uint32_t run_init(void)
    fold(g_clipFlag, sizeof(g_clipFlag));
    fold(g_vtxNonTransformed, sizeof(g_vtxNonTransformed));
    fold(gRSPn64lights, sizeof(gRSPn64lights));
-   fold(&gRSPfFogMin, sizeof(gRSPfFogMin));
-   fold(&gRSPfFogMax, sizeof(gRSPfFogMax));
+   CHECK(gRSP.fFogMul == 0.0f && gRSP.fFogOffset == 0.0f && !gRSP.bFogEnabled);
    CHECK(gRSP.ucode == 1 && gRSP.bCullBack && !gRSP.bCullFront);
    CHECK(gRDP.fillColor == 0xFFFFFFFFu && windowSetting.clipping.width == 640);
    return hash;
@@ -420,6 +450,7 @@ static uint32_t run_vertices(void)
       rnd_lights();
       rnd_stacks();
       ProcessVertexData(addr, v0, n);
+      check_fog(v0, n, shadeless());
       fold_vertices();
    }
    return hash;
@@ -459,6 +490,7 @@ static uint32_t run_special(void)
             /* Conker: the texgen normals elsewhere */
             dwConkerVtxZAddr = (rnd() % 0x100) * 16;
             ProcessVertexDataConker(addr, v0, n);
+            check_fog(v0, n, shadeless());
             break;
          default:
             /* Rogue Squadron: positions and colours apart */
@@ -529,12 +561,21 @@ static void rnd_textures(void)
 
 static void fold_triangles(void)
 {
+   /* the alpha where it is the vertex's */
+   const bool own = !gRDP.otherMode.key_en && (!gRDP.otherMode.aa_en || gRDP.otherMode.clr_on_cvg);
+   int i;
+   for (i = 0; i < 120; i++)
+   {
+      if (own || options.bWinFrameMode)
+         g_vtxBuffer[i].a = g_oglVtxColors[i][3] = 0;
+      g_vtxBuffer[i].dcSpecular = 0;
+      g_vtxProjected5[i][4] = 0.0f;
+   }
    fold(g_vtxBuffer, sizeof(TLITVERTEX) * 120);
    fold(g_vtxProjected5, sizeof(float) * 5 * 120);
    fold(g_oglVtxColors, 4 * 120);
    fold(g_vtxIndex, sizeof(unsigned short) * 120);
    fold32(gRSP.numVertices);
-   fold32(gRDP.LODFrac);
    fold32(status.dwNumTrisRendered);
    fold32(status.dwNumTrisClipped);
    fold32(status.SPCycleCount);
@@ -601,11 +642,10 @@ static uint32_t run_triangles(void)
       if (rnd() % 2)
       {
          /* the LOD fraction worked out: the first triangle of two
-            textures with a mux that takes it, its fog coordinates (what
-            the positions are divided by) not zero */
+            textures with a mux that takes it */
          uint32_t i;
          for (i = 0; i < n; i++)
-            g_fFogCoord[i] = 1.0f + (float)(rnd() % 4);
+            (void)rnd();
          gRDP.otherMode.text_lod = 1;
          g_curRomInfo.bEnableTxtLOD = true;
          rice_combiner.tex1Enabled = true;
@@ -651,6 +691,7 @@ static uint32_t run_edges(void)
       gRSP.bMatrixIsUpdated = false;
       gRSP.bCombinedMatrixIsUpdated = false;
       ProcessVertexData(0, 0, 32);
+      check_fog(0, 32, shadeless());
       fold_vertices();
       gRSP.bCullFront = rnd() % 2;
       gRSP.bCullBack = rnd() % 2;
@@ -707,10 +748,8 @@ static uint32_t run_setters(void)
       fold32(gRSP.curTile);
 
       draw(4, 2000.0f);
-      SetFogMinMax(F[0], F[1], F[2] / 2000.0f, F[3] / 2000.0f);
-      fold(&gRSPfFogMin, sizeof(float));
-      fold(&gRSPfFogMax, sizeof(float));
-      fold(&gRSPfFogDivider, sizeof(float));
+      SetFogFactor((int16_t)F[0], (int16_t)F[1]);
+      CHECK(gRSP.fFogMul == (float)(int16_t)F[0] && gRSP.fFogOffset == (float)(int16_t)F[1]);
 
       g_normal.x = rndf(1.0f);
       g_normal.y = rndf(1.0f);
@@ -854,8 +893,8 @@ int main(void)
       run_init, run_vertices, run_special, run_triangles, run_edges, run_setters
    };
    static const uint32_t golden[] = {
-      0xa4a6f2d6u, 0x4a9387eau, 0x0f46f467u, 0x8626125cu, 0xf816491fu,
-      0x0507f023u
+      0x8bdb7537u, 0xfeb6f4ebu, 0x666dc1d3u, 0x85b701cau, 0x8f3e3dcfu,
+      0x90cb2887u
    };
    unsigned i;
 

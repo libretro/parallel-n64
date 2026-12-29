@@ -49,6 +49,7 @@ void ricegSPModifyVertex(uint32_t vtx, uint32_t where, uint32_t val)
             uint32_t b = (val>>8)&0xFF;
             uint32_t a = val&0xFF;
             g_dwVtxDifColor[vtx] = COLOR_RGBA(r, g, b, a);
+            g_fVtxFog[vtx]       = a / 255.0f;
          }
          break;
       case G_MWO_POINT_ST:
@@ -122,10 +123,6 @@ void ricegSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
       g_vecProjected[i].y = g_vtxTransformed[i].y * g_vecProjected[i].w;
       g_vecProjected[i].z = g_vtxTransformed[i].z * g_vecProjected[i].w;
 
-      g_fFogCoord[i] = g_vecProjected[i].z;
-      if( g_vecProjected[i].w < 0 || g_vecProjected[i].z < 0 || g_fFogCoord[i] < gRSPfFogMin )
-         g_fFogCoord[i] = gRSPfFogMin;
-
       RSP_Vtx_Clipping(i);
 
       addr = rdram_u8 + dwPDCIAddr + (vert->cidx&0xFF);
@@ -154,7 +151,7 @@ void ricegSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
       if( options.bWinFrameMode )
          g_dwVtxDifColor[i] = COLOR_RGBA(r, g, b, a);
 
-      ReplaceAlphaWithFogFactor(i);
+      SetVertexFog(i, (gSP.geometryMode & G_SHADE) != 0);
 
       if (gRSP.bTextureGen && gRSP.bLightingEnable )
          TexGen(&g_fVtxTxtCoords[i].x, &g_fVtxTxtCoords[i].y);

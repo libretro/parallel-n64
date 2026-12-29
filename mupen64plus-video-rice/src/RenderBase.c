@@ -66,7 +66,7 @@ uint32_t      g_dwVtxDifColor[MAX_VERTS];
 uint32_t      g_clipFlag[MAX_VERTS];
 uint32_t      g_clipFlag2[MAX_VERTS];
 RenderTexture g_textures[MAX_TEXTURES];
-float       g_fFogCoord[MAX_VERTS];
+float       g_fVtxFog[MAX_VERTS];
 
 TLITVERTEX          g_vtxBuffer[1000];
 TLITVERTEX          g_clippedVtxBuffer[2000];
@@ -74,10 +74,6 @@ uint8_t               g_oglVtxColors[1000][4];
 int                 g_clippedVtxCount=0;
 TLITVERTEX          g_texRectTVtx[4];
 unsigned short      g_vtxIndex[1000];
-
-float               gRSPfFogMin;
-float               gRSPfFogMax;
-float               gRSPfFogDivider;
 
 Light   gRSPlights[16];
 
@@ -126,7 +122,7 @@ void InitRenderBase(void)
 {
     int i;
 
-    gRSPfFogMin = gRSPfFogMax = 0.0f;
+    SetFogFactor(0, 0);
     windowSetting.fMultX = windowSetting.fMultY = 2.0f;
     windowSetting.vpLeftW = windowSetting.vpTopW = 0;
     windowSetting.vpRightW = windowSetting.vpWidthW = 640;
@@ -151,7 +147,7 @@ void InitRenderBase(void)
     gRSP.maxVertexID = 0;
     gRSP.bCullFront=false;
     gRSP.bCullBack=true;
-    gRSP.bFogEnabled=gRDP.bFogEnableInBlender=false;
+    gRSP.bFogEnabled=false;
     gRSP.bZBufferEnabled=true;
     gRSP.shadeMode=SHADE_SMOOTH;
     gRDP.keyR=gRDP.keyG=gRDP.keyB=gRDP.keyA=gRDP.keyRGB=gRDP.keyRGBA = 0;
@@ -226,19 +222,10 @@ void InitRenderBase(void)
     memset(gRSPn64lights, 0, sizeof(N64Light)*16);
 }
 
-void SetFogMinMax(float fMin, float fMax, float fMul, float fOffset)
+void SetFogFactor(int16_t mul, int16_t offset)
 {
-    if (fMin > fMax)
-    {
-        float temp = fMin;
-        fMin = fMax;
-        fMax = temp;
-    }
-
-    gRSPfFogMin = MAX(0,fMin/500-1);
-    gRSPfFogMax = fMax/500-1;
-
-    gRSPfFogDivider = 255/(gRSPfFogMax-gRSPfFogMin);
+    gRSP.fFogMul    = mul;
+    gRSP.fFogOffset = offset;
 }
 
 void InitVertexTextureConstants(void)
@@ -293,8 +280,8 @@ static void ComputeLOD(void)
 
     float d,dt;
     float s0, t0, s1, t1, lod, frac;
-    float x = g_vtxProjected5[0][0] / g_vtxProjected5[0][4] - g_vtxProjected5[1][0] / g_vtxProjected5[1][4];
-    float y = g_vtxProjected5[0][1] / g_vtxProjected5[0][4] - g_vtxProjected5[1][1] / g_vtxProjected5[1][4];
+    float x = g_vtxProjected5[0][0] / g_vtxProjected5[0][3] - g_vtxProjected5[1][0] / g_vtxProjected5[1][3];
+    float y = g_vtxProjected5[0][1] / g_vtxProjected5[0][3] - g_vtxProjected5[1][1] / g_vtxProjected5[1][3];
 
     x = windowSetting.vpWidthW*x/windowSetting.fMultX/2;
     y = windowSetting.vpHeightW*y/windowSetting.fMultY/2;
@@ -423,12 +410,6 @@ static noinline void InitVertex_notopengl_or_clipper_adjust(TLITVERTEX *v, uint3
     v->y = g_vecProjected[dwV].y*gRSP.vtxYMul+gRSP.vtxYAdd;
     v->z = (g_vecProjected[dwV].z + 1.0f) * 0.5f;    /* DirectX minZ=0, maxZ=1 */
     v->rhw = g_vecProjected[dwV].w;
-
-    if( gRSP.bFogEnabled )
-    {
-        uint32_t  fogFct = 0xFF-(uint8_t)((g_fFogCoord[dwV]-gRSPfFogMin)*gRSPfFogDivider);
-        v->dcSpecular = (fogFct<<24);
-    }
 }
 
 static noinline void InitVertex_texgen_correct(TLITVERTEX *v, uint32_t dwV)
@@ -469,7 +450,7 @@ static void InitVertex(uint32_t dwV, uint32_t vtxIndex, bool bTexture)
     g_vtxProjected5[vtxIndex][2] = gRDP.otherMode.depth_source
         ? (gRDP.fPrimitiveDepth * 2.0f - 1.0f) * g_vtxTransformed[dwV].w : g_vtxTransformed[dwV].z;
     g_vtxProjected5[vtxIndex][3] = g_vtxTransformed[dwV].w;
-    g_vtxProjected5[vtxIndex][4] = g_fFogCoord[dwV];
+    g_vtxProjected5[vtxIndex][4] = g_fVtxFog[dwV];
 
     g_vtxIndex[vtxIndex] = vtxIndex;
 
@@ -609,18 +590,18 @@ uint32_t LightVert(XVECTOR4 *pnorm, int vidx)
     return ((0xff000000)|(((uint32_t)r)<<16)|(((uint32_t)g)<<8)|((uint32_t)b));
 }
 
-void ReplaceAlphaWithFogFactor(int i)
+void SetVertexFog(uint32_t i, bool shaded)
 {
-    if( gSP.geometryMode & G_FOG )
+    if( gRSP.bFogEnabled )
     {
-        /* Use fog factor to replace vertex alpha */
-        if( g_vecProjected[i].z > 1 )
-            *(((uint8_t*)&(g_dwVtxDifColor[i]))+3) = 0xFF;
-        if( g_vecProjected[i].z < 0 )
-            *(((uint8_t*)&(g_dwVtxDifColor[i]))+3) = 0;
-        else
-            *(((uint8_t*)&(g_dwVtxDifColor[i]))+3) = (uint8_t)(g_vecProjected[i].z*255);
+        /* one behind the eye has none or all of it, by the side its z is of */
+        const float w   = g_vtxTransformed[i].w;
+        const float z   = g_vtxTransformed[i].z / (w > 1.0f / 65536.0f ? w : 1.0f / 65536.0f);
+        const float fog = z * gRSP.fFogMul + gRSP.fFogOffset;
+        const uint32_t a = fog > 0.0f ? fog < 255.0f ? (uint32_t)fog : 255 : 0;
+        g_dwVtxDifColor[i] = (g_dwVtxDifColor[i] & 0x00FFFFFF) | (a << 24);
     }
+    g_fVtxFog[i] = shaded || gRSP.bFogEnabled ? (g_dwVtxDifColor[i] >> 24) / 255.0f : 0.0f;
 }
 
 /* the dwNum vertices at dwAddr (already checked) loaded from dwV0 on:
@@ -656,13 +637,6 @@ void ProcessVertexData(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
         g_vecProjected[i].y = g_vtxTransformed[i].y * g_vecProjected[i].w;
         g_vecProjected[i].z = g_vtxTransformed[i].z * g_vecProjected[i].w;
 
-        if( gRSP.bFogEnabled )
-        {
-            g_fFogCoord[i] = g_vecProjected[i].z;
-            if( g_vecProjected[i].w < 0 || g_vecProjected[i].z < 0 || g_fFogCoord[i] < gRSPfFogMin )
-                g_fFogCoord[i] = gRSPfFogMin;
-        }
-
         RSP_Vtx_Clipping(i);
 
         if( gRSP.bLightingEnable )
@@ -695,7 +669,7 @@ void ProcessVertexData(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
         if( options.bWinFrameMode )
             g_dwVtxDifColor[i] = COLOR_RGBA(vert->rgba.r, vert->rgba.g, vert->rgba.b, vert->rgba.a);
 
-        ReplaceAlphaWithFogFactor(i);
+        SetVertexFog(i, (gSP.geometryMode & G_SHADE) != 0);
 
         /* If the vertex is already lit, then there is no normal (and
            hence we can't generate tex coord) */
@@ -997,13 +971,6 @@ void ProcessVertexDataDKR(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
 
         gRSP.DKRVtxCount++;
 
-        if( gRSP.bFogEnabled )
-        {
-            g_fFogCoord[i] = g_vecProjected[i].z;
-            if( g_vecProjected[i].w < 0 || g_vecProjected[i].z < 0 || g_fFogCoord[i] < gRSPfFogMin )
-                g_fFogCoord[i] = gRSPfFogMin;
-        }
-
         RSP_Vtx_Clipping(i);
 
         wA = *(short*)((pVtxBase+nOff + 6) ^ 2);
@@ -1026,7 +993,8 @@ void ProcessVertexDataDKR(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
         else   /* Assign true vert colour after lighting/fogging */
             g_dwVtxDifColor[i] = COLOR_RGBA(r, g, b, a);
 
-        ReplaceAlphaWithFogFactor(i);
+        /* (its microcode leaves the blender no fog without the mode) */
+        SetVertexFog(i, false);
 
         g_fVtxTxtCoords[i].x = g_fVtxTxtCoords[i].y = 1;
 
@@ -1063,10 +1031,6 @@ void ProcessVertexDataConker(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
         g_vecProjected[i].x = g_vtxTransformed[i].x * g_vecProjected[i].w;
         g_vecProjected[i].y = g_vtxTransformed[i].y * g_vecProjected[i].w;
         g_vecProjected[i].z = g_vtxTransformed[i].z * g_vecProjected[i].w;
-
-        g_fFogCoord[i] = g_vecProjected[i].z;
-        if( g_vecProjected[i].w < 0 || g_vecProjected[i].z < 0 || g_fFogCoord[i] < gRSPfFogMin )
-            g_fFogCoord[i] = gRSPfFogMin;
 
         RSP_Vtx_Clipping(i);
 
@@ -1109,7 +1073,7 @@ void ProcessVertexDataConker(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
         if( options.bWinFrameMode )
             g_dwVtxDifColor[i] = COLOR_RGBA(vert->rgba.r, vert->rgba.g, vert->rgba.b, vert->rgba.a);
 
-        ReplaceAlphaWithFogFactor(i);
+        SetVertexFog(i, (gSP.geometryMode & G_SHADE) != 0);
 
         /* If the vert is already lit, then there is no normal (and hence
            we can't generate tex coord) */
@@ -1189,10 +1153,6 @@ void ProcessVertexData_Rogue_Squadron(uint32_t dwXYZAddr, uint32_t dwColorAddr, 
         g_vecProjected[i].y = g_vtxTransformed[i].y * g_vecProjected[i].w;
         g_vecProjected[i].z = g_vtxTransformed[i].z * g_vecProjected[i].w;
 
-        g_fFogCoord[i] = g_vecProjected[i].z;
-        if( g_vecProjected[i].w < 0 || g_vecProjected[i].z < 0 || g_fFogCoord[i] < gRSPfFogMin )
-            g_fFogCoord[i] = gRSPfFogMin;
-
         RSP_Vtx_Clipping(i);
 
         if( gRSP.bLightingEnable )
@@ -1216,7 +1176,7 @@ void ProcessVertexData_Rogue_Squadron(uint32_t dwXYZAddr, uint32_t dwColorAddr, 
         if( options.bWinFrameMode )
             g_dwVtxDifColor[i] = COLOR_RGBA(vertcolors->r, vertcolors->g, vertcolors->b, vertcolors->a);
 
-        ReplaceAlphaWithFogFactor(i);
+        SetVertexFog(i, (gSP.geometryMode & G_SHADE) != 0);
     }
 }
 

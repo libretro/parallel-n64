@@ -53,7 +53,6 @@ typedef struct RiceCombinerProgram
     GLint    KeyScaleLocation;
     GLint    AlphaRefLocation;
     GLint    FogColorLocation;
-    GLint    FogMinMaxLocation;
 
     /* the values last set, so an unchanged one is not set again */
     float    PrimColors[4];
@@ -64,8 +63,6 @@ typedef struct RiceCombinerProgram
     float    KeyScale[4];
     float    AlphaRef;
     float    FogColors[4];
-    float    FogMin;
-    float    FogMax;
 
     /* on Vulkan, in its place: the one program's ops and flags
      * (RiceCombiner_Ops) */

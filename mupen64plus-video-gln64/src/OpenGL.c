@@ -529,7 +529,7 @@ static void OGL_prepareDrawTriangle(bool _dma)
       SC_ForceUniform1f(uRenderState, RS_TRIANGLE);
    }
 
-   updateColorArrays = m_bFlatColors != (!__RSP.bLLE && (gSP.geometryMode & G_SHADING_SMOOTH) == 0);
+   updateColorArrays = m_bFlatColors != (!__RSP.bLLE && (gSP.geometryMode & (G_SHADE | G_SHADING_SMOOTH)) != (G_SHADE | G_SHADING_SMOOTH));
    if (updateColorArrays)
       m_bFlatColors = !m_bFlatColors;
 
@@ -684,14 +684,18 @@ void OGL_AddTriangle(int v0, int v1, int v2)
 
 	if ((gSP.geometryMode & G_SHADE) == 0)
    {
-      /* Prim shading */
+      /* Prim shading, or the vertex's own where it is smooth. No fog but the
+       * mode's: the blender would take the alpha of either for one. */
+      const bool smooth = (gSP.geometryMode & G_SHADING_SMOOTH) != 0;
+      const bool fogged = (gSP.geometryMode & G_FOG) != 0;
+      const bool none   = !fogged && Combiner_Fogs();
       for (i = OGL.triangles.num - 3; i < OGL.triangles.num; ++i)
       {
          vtx = (struct SPVertex*)&OGL.triangles.vertices[OGL.triangles.elements[i]];
-         vtx->flat_r = gDP.primColor.r;
-         vtx->flat_g = gDP.primColor.g;
-         vtx->flat_b = gDP.primColor.b;
-         vtx->flat_a = (gSP.geometryMode & G_FOG) ? vtx->a : gDP.primColor.a;
+         vtx->flat_r = smooth ? vtx->r : gDP.primColor.r;
+         vtx->flat_g = smooth ? vtx->g : gDP.primColor.g;
+         vtx->flat_b = smooth ? vtx->b : gDP.primColor.b;
+         vtx->flat_a = none ? 0.0f : smooth || fogged ? vtx->a : gDP.primColor.a;
       }
    }
    else if ((gSP.geometryMode & G_SHADING_SMOOTH) == 0)

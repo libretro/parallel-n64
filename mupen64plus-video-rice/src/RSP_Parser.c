@@ -1023,8 +1023,6 @@ void DLParser_SetPrimDepth(Gfx *gfx)
 
 void DLParser_RDPSetOtherMode(Gfx *gfx)
 {
-    const RDP_BlenderSetting *bl;
-    uint16_t blender;
     DP_Timing(DLParser_RDPSetOtherMode);
     g_ownOtherMode2.h      = (gfx->words.w0);
     g_ownOtherMode2.l      = (gfx->words.w1);
@@ -1064,12 +1062,6 @@ void DLParser_RDPSetOtherMode(Gfx *gfx)
             rice_combiner.alphaTest = false;
     }
 
-    blender = gRDP.otherMode.blender;
-    bl = (const RDP_BlenderSetting*)(&(blender));
-    if( bl->c1_m1a==3 || bl->c1_m2a == 3 || bl->c2_m1a == 3 || bl->c2_m2a == 3 )
-        gRDP.bFogEnableInBlender = true;
-    else
-        gRDP.bFogEnableInBlender = false;
 }
 
 
@@ -1420,8 +1412,8 @@ static void RDP_ListTriangle(Gfx *gfx)
         g_vtxTransformed[i].y   = g_vecProjected[i].y * w;
         g_vtxTransformed[i].z   = z * w;
         g_vtxTransformed[i].w   = w;
-        g_fFogCoord[i]          = 0;
         g_dwVtxDifColor[i]      = COLOR_RGBA(RDP_TRI_SHADE(p->r), RDP_TRI_SHADE(p->g), RDP_TRI_SHADE(p->b), RDP_TRI_SHADE(p->a));
+        g_fVtxFog[i]            = RDP_TRI_SHADE(p->a) / 255.0f;
         /* in 32nds of a texel, as the RSP's are */
         g_fVtxTxtCoords[i].x    = !texture ? 0 : (float)(persp ? p->s / p->w * 32768.0 : p->s / 65536.0);
         g_fVtxTxtCoords[i].y    = !texture ? 0 : (float)(persp ? p->t / p->w * 32768.0 : p->t / 65536.0);

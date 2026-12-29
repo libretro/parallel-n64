@@ -29,10 +29,9 @@ static INLINE void calculateVertexFog(VERTEX *v)
 {
    if (rdp.flags & FOG_ENABLED)
    {
-      if (v->w < 0.0f)
-         v->f = 0.0f;
-      else
-         v->f = MIN(255.0f, MAX(0.0f, v->z_w * gSP.fog.multiplier + gSP.fog.offset));
+      /* one behind the eye has none or all of it, by the side its z is of */
+      const float z = v->z / MAX(v->w, 1.0f / 65536.0f);
+      v->f = MIN(255.0f, MAX(0.0f, z * gSP.fog.multiplier + gSP.fog.offset));
       v->a = (uint8_t)v->f;
    }
    else

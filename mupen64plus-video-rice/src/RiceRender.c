@@ -245,7 +245,6 @@ static void RiceRender_InitBlendColorCombiner(float *slot, uint32_t mux0, uint32
 {
     RiceCombiner *c = &rice_combiner;
     const uint32_t own0 = c->mux.m_dwMux0, own1 = c->mux.m_dwMux1;
-    const bool fog = c->fog;
     float saved[3];
     int i;
 
@@ -259,16 +258,34 @@ static void RiceRender_InitBlendColorCombiner(float *slot, uint32_t mux0, uint32
     RiceCombiner_Update(mux0, mux1);
     RiceCombiner_InitMode(rice_render.alpha);
     RiceCombiner_Update(own0, own1);
-    c->fog = fog;
     for (i = 0; i < 3; i++)
         slot[i] = saved[i];
 }
 
-void RiceRender_SetCombinerAndBlender(void)
+/* Whether the blender goes from the combiner's color to the fog's by the
+ * shade's alpha, where the RSP has the fog (G_RM_FOG_SHADE_A) */
+static bool RiceRender_BlenderFogs(void)
+{
+    /* FOG * A_SHADE + IN * 1MA, each cycle's fields at every fourth bit */
+    const uint32_t fields = 0xCCCC, fogs = 3 << 14 | 2 << 10;
+    const bool two = gRDP.otherMode.cycle_type == G_CYC_2CYCLE;
+    const uint32_t blender = gRDP.otherMode.blender;
+
+    if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
+        return false;
+    /* (the first of two cycles always blends) */
+    if ((two || gRDP.otherMode.force_bl) && (blender & fields) == fogs)
+        return true;
+    return two && gRDP.otherMode.force_bl && (blender << 2 & fields) == fogs;
+}
+
+static void RiceRender_SetCombinerFor(bool triangles)
 {
     uint32_t mux0 = rice_combiner.mux.m_dwMux0, mux1 = rice_combiner.mux.m_dwMux1;
     float *slot = NULL;
     int kind = BLENDCOLOR_NOT;
+
+    rice_combiner.fog = triangles && (options.fogMethod == 2 || RiceRender_BlenderFogs());
 
     RiceRender_InitLODFraction();
     RiceRender_InitOtherModes();
@@ -295,6 +312,16 @@ void RiceRender_SetCombinerAndBlender(void)
     /* to the textures that has bound: a copy takes the texel as it is */
     RiceGLTex_ApplyFilter(gRDP.otherMode.cycle_type == G_CYC_COPY && options.forceTextureFilter == FORCE_DEFAULT_FILTER
           ? FILTER_POINT : rice_render.filter);
+}
+
+void RiceRender_SetCombinerAndBlender(void)
+{
+    RiceRender_SetCombinerFor(true);
+}
+
+void RiceRender_SetRectCombinerAndBlender(void)
+{
+    RiceRender_SetCombinerFor(false);
 }
 
 void RiceRender_SetTextureFilter(uint32_t dwFilter)
@@ -332,7 +359,6 @@ void RiceRender_SetFogEnable(bool enable)
 {
     /* the ROM's fog, or fog forced on */
     gRSP.bFogEnabled = enable || options.fogMethod == 2;
-    rice_combiner.fog = gRSP.bFogEnabled;
 }
 
 void RiceRender_SetCurrentTexture(int tile, CTexture *handler,

@@ -1272,19 +1272,13 @@ void gsp_vertex(GSPState *s, const unsigned char *rdram, unsigned int addr,
              * triangle carries shade alpha 0 (no fog at any visible depth);
              * passing the vertex alpha (255) through instead makes the
              * G_RM_FOG_SHADE_A blender output pure fog colour, which is what
-             * rendered every lit actor as a black silhouette. ndc_z is the
-             * exact s15.16 z/w; for w <= 0 the vertex is headed for the
-             * clipper and the factor is irrelevant, so 0 is used. */
-            int32_t fa = 0;
-            if (vt->cw > 0)
-            {
-                /* RSP-exact fog: the microcode's vertex chain, so the
-                 * triangle write's alpha lane is bit-identical to the LLE
-                 * RSP. */
-                fa = rsp_vtx_fog(vt->cz, vt->cw,
-                                 (int32_t)(s->persp_norm ? s->persp_norm : 0xffffu),
-                                 s->fog_m, s->fog_o);
-            }
+             * rendered every lit actor as a black silhouette. By the
+             * microcode's vertex chain, so the triangle write's alpha lane is
+             * bit-identical to the LLE RSP; one behind the eye too, for the
+             * corners cut from it have it in proportion. */
+            int32_t fa = rsp_vtx_fog(vt->cz, vt->cw,
+                                     (int32_t)(s->persp_norm ? s->persp_norm : 0xffffu),
+                                     s->fog_m, s->fog_o);
             vt->a = fa << 16;
         }
 

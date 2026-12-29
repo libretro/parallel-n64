@@ -46,8 +46,6 @@ typedef struct
     uint32_t  keyRGBA;
     float   fKeyA;
     
-    bool    bFogEnableInBlender;
-
     uint32_t  fogColor;
     uint32_t  primitiveColor;
     uint32_t  envColor;
@@ -121,7 +119,7 @@ extern int              g_clippedVtxCount;
 extern uint8_t            g_oglVtxColors[1000][4];
 extern uint32_t           g_clipFlag[MAX_VERTS];
 extern uint32_t           g_clipFlag2[MAX_VERTS];
-extern float            g_fFogCoord[MAX_VERTS];
+extern float            g_fVtxFog[MAX_VERTS];      /* the shade's alpha as the blender has it, 0 to 1 */
 
 extern TLITVERTEX       g_texRectTVtx[4];
 
@@ -133,9 +131,6 @@ extern Light              gRSPlights[16];
 extern RICE_ALIGN(16, Matrix   gRSPworldProject);
 extern N64Light           gRSPn64lights[16];
 extern RICE_ALIGN(16, Matrix   gRSPmodelViewTop);
-extern float              gRSPfFogMin;
-extern float              gRSPfFogMax;
-extern float              gRSPfFogDivider;
 
 /************************************************************************/
 /*      Don't move                                                      */
@@ -228,6 +223,8 @@ typedef struct
     uint32_t  flatVertex;       /* the one a flat triangle's colour is of, from 1; 0: they are smooth */
     bool    bGeometryGBI2;      /* the geometry mode's bits are F3DEX2's */
     int     clipRatio;          /* of the guard band (rsp_clip.h) */
+    float   fFogMul;                /* the fog, 0 to 255: z / w by it */
+    float   fFogOffset;             /* and this more */
 } RSP_Options;
 
 
@@ -247,7 +244,7 @@ extern bool bHalfTxtScale;
 extern XMATRIX reverseXY;
 extern XMATRIX reverseY;
 void InitRenderBase(void);
-void SetFogMinMax(float fMin, float fMax, float fMul, float fOffset);
+void SetFogFactor(int16_t mul, int16_t offset);
 bool IsTriangleVisible(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2);
 /* the ucodes' vertices, from RDRAM: the usual ones, Diddy Kong Racing's,
    Conker's and Rogue Squadron's */
@@ -268,7 +265,10 @@ void RiceRender_SetVertexUV2f(TLITVERTEX *v, float s0, float t0, float s1, float
 void UpdateCombinedMatrix(void);
 void RSP_Vtx_Clipping(int i);
 uint32_t LightVert(XVECTOR4 *norm, int vidx);
-void ReplaceAlphaWithFogFactor(int i);
+/* The fog of vertex @i, placed and coloured: in its alpha, as the RSP has it,
+ * where it is loaded with the mode on. What the blender fogs by is the alpha,
+ * whatever it is; one not @shaded has no fog but the mode's. */
+void SetVertexFog(uint32_t i, bool shaded);
 void TexGen(float *s, float *t);
 void InitVertexTextureConstants(void);
 bool PrepareTriangle(uint32_t dwV0, uint32_t dwV1, uint32_t dwV2);
@@ -282,6 +282,8 @@ void SetAmbientLight(uint32_t color);
 void PrepareTextures(void);
 /* Render.c's and RiceRender.c's */
 void RiceRender_SetCombinerAndBlender(void);
+/* for what is no triangle: it has no shade, and so no fog */
+void RiceRender_SetRectCombinerAndBlender(void);
 bool RiceRender_DrawTriangles(void);
 void RiceRender_SetViewport(int nLeft, int nTop, int nRight, int nBottom, int maxZ);
 #ifdef __cplusplus

@@ -284,7 +284,7 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
 
     RiceGL_ZBufferEnable(false);
 
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
         RiceGL_ZBufferEnable(false);
@@ -294,10 +294,8 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
     depth = RiceRender_RectDepth();
 
     RiceGL_ApplyRDPScissor(false);
-    rice_combiner.fog = false;
     RiceGL_DrawFillRect(nX0*windowSetting.fMultX, nY0*windowSetting.fMultY,
           nX1*windowSetting.fMultX, nY1*windowSetting.fMultY, dwColor, depth);
-    rice_combiner.fog = gRSP.bFogEnabled;
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
         RiceGL_ZBufferEnable(gRSP.bZBufferEnabled);
@@ -431,7 +429,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         }
     }
 
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY || !gRDP.otherMode.z_cmp)
         RiceGL_ZBufferEnable(false);
@@ -574,7 +572,6 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         RiceRender_SetVertexUVf(&g_texRectTVtx[3], uv1[0].u, uv1[1].v);
     }
 
-    rice_combiner.fog = false;
     if (options.forceTextureFilter == FORCE_DEFAULT_FILTER && !__RSP.bLLE
           && rice_render.filter == FILTER_LINEAR && onTexels && !clamped)
     {
@@ -592,7 +589,6 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         RiceGL_ApplyRDPScissor(false);
         RiceGL_DrawTexRect();
     }
-    rice_combiner.fog = gRSP.bFogEnabled;
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY || !gRDP.otherMode.z_cmp)
         RiceGL_ZBufferEnable(gRSP.bZBufferEnabled);
@@ -642,7 +638,7 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
     if (gRDP.otherMode.depth_source == 0)
         RiceGL_ZBufferEnable(false);
 
-    RiceRender_SetCombinerAndBlender();
+    RiceRender_SetRectCombinerAndBlender();
 
     RiceRender_TexRectFlipCoordinates(gRSP.curTile, nX1 - nX0, nY1 - nY0, fS0, fT0, fScaleS, fScaleT, uv1);
 
@@ -667,10 +663,8 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
         RiceRender_SetVertexUVf(&g_texRectTVtx[3], uv1[1].u, uv1[0].v);
     }
 
-    rice_combiner.fog = false;
     RiceGL_ApplyRDPScissor(false);
     RiceGL_DrawTexRect();
-    rice_combiner.fog = gRSP.bFogEnabled;
 
     RiceGL_ZBufferEnable(savedZBuffer);
 
@@ -743,7 +737,6 @@ static void RiceRender_HalveTexCoords(int t, float offX, float offY)
 bool RiceRender_DrawTriangles(void)
 {
     static bool skipNext = false;
-    bool fogOff;
 
     if (!status.bCIBufferIsRendered)
         RiceFB_ActiveTextureBuffer();
@@ -804,11 +797,6 @@ bool RiceRender_DrawTriangles(void)
         }
     }
 
-    /* fog off for the draw when the blender does not take it */
-    fogOff = !gRDP.bFogEnableInBlender && gRSP.bFogEnabled;
-    if (fogOff)
-        rice_combiner.fog = false;
-
     /* the hacks' textures at half scale; texture 0 only when it is
        drawn with, to keep the thin black lines away */
     if ((gDP.tiles[gRSP.curTile].size == G_IM_SIZ_32b &&
@@ -846,9 +834,6 @@ bool RiceRender_DrawTriangles(void)
 
     gRSP.numVertices = 0;
     gRSP.maxVertexID = 0;
-
-    if (fogOff)
-        rice_combiner.fog = true;
 
     return true;
 }

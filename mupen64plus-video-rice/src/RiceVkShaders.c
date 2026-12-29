@@ -23,7 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "CombinerDefs.h"
 
 /* the uniform block's members, in rice_vk_values' order */
-enum { U_PRIM = 0, U_ENV, U_ENV_FRAC, U_PRIM_FRAC, U_FOG_COLOR, U_FOG, U_FILL, U_KEY_CENTER, U_KEY_SCALE, U_COUNT };
+enum { U_PRIM = 0, U_ENV, U_ENV_FRAC, U_PRIM_FRAC, U_FOG_COLOR, U_TEST, U_FILL, U_KEY_CENTER, U_KEY_SCALE, U_COUNT };
 /* the push block's, as vk_shaders.h has it */
 enum { PC_OPS = 0, PC_FLAGS, PC_COUNT };
 
@@ -101,8 +101,6 @@ const uint32_t *rice_vk_vertex(spv_module *m, unsigned *count)
     {
         spv_v p   = load_in(m, a_pos);
         spv_v w   = spv_x(m, p, 3);
-        spv_v fog = value(m, ubo, U_FOG);
-        spv_v lo  = spv_x(m, fog, 0), hi = spv_x(m, fog, 1);
         /* GL's clip space: its depth's -w..w as Vulkan's 0..w */
         spv_store(m, pos, spv_vec4(m, spv_x(m, p, 0), spv_x(m, p, 1),
                  spv_mul(m, spv_add(m, spv_x(m, p, 2), w), spv_f(m, 0.5f)), w));
@@ -111,8 +109,7 @@ const uint32_t *rice_vk_vertex(spv_module *m, unsigned *count)
         spv_store(m, v_shade, spv_mul(m, load_in(m, a_col), spv_spread(m, w, 4)));
         spv_store(m, v_tc0, load_in(m, a_tc0));
         spv_store(m, v_tc1, load_in(m, a_tc1));
-        spv_store(m, v_fog, spv_vec2(m, spv_mul(m, spv_clamp(m, spv_div(m, spv_sub(m, hi, load_in(m, a_fog)),
-                          spv_sub(m, hi, lo)), 0.f, 1.f), w), w));
+        spv_store(m, v_fog, spv_vec2(m, spv_mul(m, load_in(m, a_fog), w), w));
     }
     spv_end_main(m);
     return spv_finish(m, count);
@@ -167,8 +164,7 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
     spv_begin_main(m);
     {
         spv_v flags = spv_load_member(m, pc, SPV_PUSH_CONSTANT, PC_FLAGS, T_I1);
-        spv_v fog   = value(m, ubo, U_FOG);
-        spv_v ref   = spv_x(m, fog, 2);
+        spv_v ref   = spv_x(m, value(m, ubo, U_TEST), 0);
         spv_var out = spv_local(m, T_F4);
         spv_if_t fill, copy, k;
         spv_v t0 = spv_zero(m, T_F4);
@@ -273,7 +269,7 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
                 {
                     spv_v cc = spv_load(m, comb);
                     spv_v fc = value(m, ubo, U_FOG_COLOR);
-                    spv_store(m, out, spv_vec3_1(m, spv_mix(m, spv_xyz(m, fc), spv_xyz(m, cc),
+                    spv_store(m, out, spv_vec3_1(m, spv_mix(m, spv_xyz(m, cc), spv_xyz(m, fc),
                                     spv_spread(m, spv_div(m, spv_x(m, fog_w, 0), spv_x(m, fog_w, 1)), 3)), spv_x(m, cc, 3)));
                 }
                 spv_endif(m, &k);

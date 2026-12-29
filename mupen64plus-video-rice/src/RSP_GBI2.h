@@ -128,28 +128,7 @@ void RSP_GBI2_MoveWord(Gfx *gfx)
         }
         break;
     case G_MW_FOG:
-        {
-            uint16_t wMult = (uint16_t)((gfx->gbi2moveword.value >> 16) & 0xFFFF);
-            uint16_t wOff  = (uint16_t)((gfx->gbi2moveword.value      ) & 0xFFFF);
-
-            float fMult    = (float)(short)wMult;
-            float fOff     = (float)(short)wOff;
-
-            float rng      = 128000.0f / fMult;
-            float fMin     = 500.0f - (fOff*rng/256.0f);
-            float fMax     = rng + fMin;
-
-            if( fMult <= 0 || fMax < 0 )
-            {
-                /* Hack */
-                fMin = 996;
-                fMax = 1000;
-                fMult = 0;
-                fOff = 1;
-            }
-
-            SetFogMinMax(fMin, fMax, fMult, fOff);
-        }
+        SetFogFactor((int16_t)(gfx->gbi2moveword.value >> 16), (int16_t)gfx->gbi2moveword.value);
         break;
     case G_MW_LIGHTCOL:
         {

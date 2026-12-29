@@ -71,7 +71,7 @@ static const char *fragmentHeader =
 static const char *fragmentFooter =
 "                                                           \n"
 "#ifdef FOG                                                 \n"
-"   gl_FragColor.rgb = mix(FogColor.rgb, comb.rgb, vFog);             \n"
+"   gl_FragColor.rgb = mix(comb.rgb, FogColor.rgb, vFog);             \n"
 "   gl_FragColor.a = comb.a;                                                \n"
 "#else                                                                      \n"
 "   gl_FragColor = comb;                                                    \n"
@@ -325,7 +325,7 @@ SHARED_STAGE(2, "rgb", "uUsed.z", "uSat.z")
 SHARED_STAGE(3, "a", "uUsed.w", "uSat.w")
 "    if (uTest.x > 0.5)                                     \n"
 "    {                                                      \n"
-"        gl_FragColor.rgb = mix(FogColor.rgb, comb.rgb, vFog); \n"
+"        gl_FragColor.rgb = mix(comb.rgb, FogColor.rgb, vFog); \n"
 "        gl_FragColor.a = comb.a;                           \n"
 "    }                                                      \n"
 "    else                                                   \n"

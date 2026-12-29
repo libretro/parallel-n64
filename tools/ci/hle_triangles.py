@@ -74,8 +74,10 @@ NEAR, NON = 3, 4
 # fog that goes from none to near whole over that ground, cut at the near plane:
 # a corner made there has it of the triangle's vertices, not of its own depth;
 # the fog's mode set as the vertices are loaded and no more as they are drawn;
-# and with the alpha tested, which the fog is not in
-FOG, LOADED, TESTED = 5, 6, 7
+# with the alpha tested, which the fog is not in; by a blender that does not fog, the shade's
+# alpha a color; and fog that begins before the middle of the depth, or goes the
+# other way
+FOG, LOADED, TESTED, UNBLENDED, EARLY, REVERSE = range(5, 11)
 
 
 def scene(ex2, ground):
@@ -139,14 +141,18 @@ def scene(ex2, ground):
             cmd(0xEF000CF0, 0x0F0A4230)
             geometry(SMOOTH | 1)
         elif ground > 1:
-            cmd(0xEF100CF0, 0xCB024000 | (ground == TESTED))
+            cmd(0xEF100CF0, (0x0F0A4000 if ground == UNBLENDED else 0xCB024000) | (ground == TESTED))
+            if ground == UNBLENDED:
+                cmd(0xFC000000 | 5 << 20 | 11 << 15 | 7 << 12 | 7 << 9 | 5 << 5 | 11,
+                    15 << 28 | 15 << 24 | 7 << 21 | 7 << 18 | 7 << 15 | 7 << 12 | 4 << 9 | 7 << 6 | 7 << 3 | 4)
+                cmd(0xFB000000, 0xFFFFFFFF)                                  # ENVIRONMENT by the shade's alpha
             if ground == TESTED:
                 # PRIMITIVE's alpha, just over the threshold; the fog colour's is none
                 cmd(0xFCFFFFFF, 0xFFFE763B)
                 cmd(0xFA000000, 0x00000090)
                 cmd(0xF9000000, 0x00000080)
             cmd(0xF8000000, 0xFFFFFF00 if ground == TESTED else 0xFFFFFFFF)
-            cmd(0xDB080000 if ex2 else 0xBC000008, 256 << 16 if ground >= FOG else 1024 << 16 | 80)
+            cmd(0xDB080000 if ex2 else 0xBC000008, {EARLY: 100 << 16 | 120, REVERSE: 0xFF00 << 16 | 0x100}.get(ground, 256 << 16) if ground >= FOG else 1024 << 16 | 80)
             geometry(SMOOTH | 0x10000)
         cmd(0x01004008 if ex2 else 0x04000000 | 4 << 10 | 63, VERTICES)
         if ground == LOADED:
@@ -283,13 +289,10 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
-                # (Rice's fog is by the mode it is drawn in)
-                if gfx == "rice" and ground == LOADED:
-                    continue
                 try:
                     got = colours(hle.run(os.path.abspath(host), os.path.abspath(a.core), rom, tmp,
                                           "vulkan" if api == "vk" else "opengl", gfx, options=options), api != "vk", ground)
@@ -305,12 +308,13 @@ def main():
                     wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground != NEAR]
                 else:
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
-                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > (24, 32, 48, 32, 32, 24, 24, 24)[ground]
+                             for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > ((24, 32, 48, 32, 32)[ground] if ground < FOG else 24)
                              and what != "flat, to behind the eye: triangle 1"     # (the other is over it)
                              # (Mesa's software renderers lose noperspective where they clip)
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
                 print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",
-                                                                                                        "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ")[ground],
+                                                                                                        "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ",
+                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

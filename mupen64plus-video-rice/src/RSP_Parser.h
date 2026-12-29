@@ -259,18 +259,6 @@ typedef struct{
 
 typedef struct
 {
-    unsigned int    c2_m2b:2;
-    unsigned int    c1_m2b:2;
-    unsigned int    c2_m2a:2;
-    unsigned int    c1_m2a:2;
-    unsigned int    c2_m1b:2;
-    unsigned int    c1_m1b:2;
-    unsigned int    c2_m1a:2;
-    unsigned int    c1_m1a:2;
-} RDP_BlenderSetting;
-
-typedef struct
-{
     union
     {
         struct

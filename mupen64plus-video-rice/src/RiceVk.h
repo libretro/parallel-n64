@@ -117,11 +117,8 @@ void rice_vk_texture_delete(GLuint tex);
 
 /* the combiner's cycle (RiceCombiner_InitMode), its values taken now */
 void rice_vk_cycle_fill(void);
-/* @fog_off: the COPY cycle's, which turns GL's fog array off */
-void rice_vk_cycle_copy(float alpha_ref, int fog_off);
+void rice_vk_cycle_copy(float alpha_ref);
 void rice_vk_cycle_combine(const int ops[16], int flags, int fog, int alpha_test, float alpha_ref);
-/* set_vertex_arrays turned the fog's array on; a triangle draw, off */
-void rice_vk_fog_array(int on);
 
 /* RiceGLDraw.h's draws */
 void rice_vk_draw_tris(void);

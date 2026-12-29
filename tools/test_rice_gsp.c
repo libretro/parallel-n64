@@ -5,7 +5,7 @@
  *   * ModifyVertex: a vertex's colour, texture coordinates (by the texture
  *     scale), screen x and y (Tarzan's with hacks and a VI x scale) and z;
  *   * CIVertex (Perfect Dark): vertices through the world-projection
- *     matrix, projected, their fog, clipped; their colour from the colour
+ *     matrix, projected, clipped; their colour from the colour
  *     index table, lit by the normal through the model view (normalized),
  *     the vertex's alpha kept, or the primitive's with shading off, or the
  *     table's; the fog factor; texture coordinates the vertex's or
@@ -45,12 +45,11 @@ RICE_ALIGN(16, XVECTOR4 g_vtxTransformed[MAX_VERTS]);
 RICE_ALIGN(16, XVECTOR4 g_vecProjected[MAX_VERTS]);
 VECTOR2 g_fVtxTxtCoords[MAX_VERTS];
 uint32_t g_dwVtxDifColor[MAX_VERTS];
-float g_fFogCoord[MAX_VERTS];
+float g_fVtxFog[MAX_VERTS];
 Light gRSPlights[16];
 N64Light gRSPn64lights[16];
 RICE_ALIGN(16, Matrix gRSPworldProject);
 RICE_ALIGN(16, Matrix gRSPmodelViewTop);
-float gRSPfFogMin;
 RICE_ALIGN(16, XVECTOR4 g_normal);
 RICE_ALIGN(16, XVECTOR4 g_vtxNonTransformed[MAX_VERTS]);
 FiddledVtx *g_pVtxBase;
@@ -66,7 +65,7 @@ static XVECTOR4 litNormal;
 void UpdateCombinedMatrix(void) { combined++; }
 void RSP_Vtx_Clipping(int i) { clipped[i]++; }
 uint32_t LightVert(XVECTOR4 *norm, int vidx) { (void)vidx; litNormal = *norm; return lit; }
-void ReplaceAlphaWithFogFactor(int i) { fogged[i]++; }
+void SetVertexFog(uint32_t i, bool shaded) { fogged[i] += shaded ? 1 : 16; }
 void TexGen(float *s, float *t) { *s = g_normal.x + 100.0f; *t = g_normal.y + 200.0f; }
 void InitVertexTextureConstants(void) { constants++; }
 bool PrepareTriangle(uint32_t v0, uint32_t v1, uint32_t v2)
@@ -90,7 +89,7 @@ static void modify_vertex(void)
    g_fVtxTxtCoords[3].x = g_fVtxTxtCoords[3].y = 9.0f;
    xyz[0] = -1.0f;
    ricegSPModifyVertex(3, G_MWO_POINT_RGBA, 0x11223344);
-   CHECK(g_dwVtxDifColor[3] == COLOR_RGBA(0x11, 0x22, 0x33, 0x44));
+   CHECK(g_dwVtxDifColor[3] == COLOR_RGBA(0x11, 0x22, 0x33, 0x44) && g_fVtxFog[3] == 0x44 / 255.0f);
    CHECK(g_fVtxTxtCoords[3].x == 9.0f && g_fVtxTxtCoords[3].y == 9.0f);
    gRSP.fTexScaleX = 2.0f;
    gRSP.fTexScaleY = 0.5f;
@@ -151,7 +150,6 @@ static void ci_vertex(void)
    gRSPmodelViewTop._11 = 2.0f; gRSPmodelViewTop._12 = 1.0f; gRSPmodelViewTop._13 = 3.0f;
    gRSPmodelViewTop._21 = 5.0f; gRSPmodelViewTop._22 = 2.0f; gRSPmodelViewTop._23 = 7.0f;
    gRSPmodelViewTop._31 = 11.0f; gRSPmodelViewTop._32 = 13.0f; gRSPmodelViewTop._33 = 2.0f;
-   gRSPfFogMin = 0.125f;
    dwPDCIAddr = 0x3000;
    ram[0x3000 + 0x10 + 0] = 0x80;          /* a */
    ram[0x3000 + 0x10 + 1] = 0x30;          /* b */
@@ -177,11 +175,10 @@ static void ci_vertex(void)
    /* (2, 3, 4, 1): x 2 + 1, y 6 - 2, z 16 + 3, w 1 + 1 */
    CHECK(g_vtxTransformed[10].x == 3.0f && g_vtxTransformed[10].y == 4.0f && g_vtxTransformed[10].z == 19.0f && g_vtxTransformed[10].w == 2.0f);
    CHECK(g_vecProjected[10].w == 0.5f && g_vecProjected[10].x == 1.5f && g_vecProjected[10].y == 2.0f && g_vecProjected[10].z == 9.5f);
-   CHECK(g_fFogCoord[10] == 9.5f);
    /* (2, 0, -8, 1): z -32 + 3, w 2: z below 0 alone */
-   CHECK(g_vecProjected[11].w > 0 && g_vecProjected[11].z < 0 && g_fFogCoord[11] == 0.125f);
+   CHECK(g_vecProjected[11].w > 0 && g_vecProjected[11].z < 0);
    CHECK(clipped[10] == 1 && clipped[11] == 1 && clipped[9] == 0 && clipped[12] == 0);
-   CHECK(fogged[10] == 1 && fogged[11] == 1);
+   CHECK(fogged[10] == 16 && fogged[11] == 16);
    /* unlit, shaded: the table's */
    CHECK(g_dwVtxDifColor[10] == COLOR_RGBA(0x40, 0xF0, 0x30, 0x80));
    CHECK(g_dwVtxDifColor[11] == COLOR_RGBA(0x44, 0x33, 0x22, 0x11));
@@ -189,32 +186,21 @@ static void ci_vertex(void)
    CHECK(g_fVtxTxtCoords[11].x == -5.0f && g_fVtxTxtCoords[11].y == 7.0f);
    /* shade off before ucode 5: the primitive's */
    gRSP.ucode = 4;
+   fogged[10] = 0;
    ricegSPCIVertex(0x1000, 1, 10);
-   CHECK(g_dwVtxDifColor[10] == 0xDEADBEEF);
+   CHECK(g_dwVtxDifColor[10] == 0xDEADBEEF && fogged[10] == 16);
    gSP.geometryMode = G_SHADE;
+   fogged[10] = 0;
    ricegSPCIVertex(0x1000, 1, 10);
+   CHECK(fogged[10] == 1);
    CHECK(g_dwVtxDifColor[10] == COLOR_RGBA(0x40, 0xF0, 0x30, 0x80));
    gSP.geometryMode = 0;
    gRSP.ucode = 5;
-   /* a fog coordinate below the least, and a w below 0 */
-   gRSPfFogMin = 20.0f;
-   ricegSPCIVertex(0x1000, 1, 10);
-   CHECK(g_fFogCoord[10] == 20.0f);
-   gRSPfFogMin = 0.125f;
-   gRSPworldProject._44 = -3.0f;            /* w -2, z -14: w below 0 alone */
+   /* a w below 0 */
+   gRSPworldProject._44 = -3.0f;            /* w -2, z -14 */
    gRSPworldProject._43 = -30.0f;
    ricegSPCIVertex(0x1000, 1, 10);
-   CHECK(g_vecProjected[10].w < 0 && g_vecProjected[10].z > 0 && g_fFogCoord[10] == 0.125f);
-   /* a z between 0 and 1 kept; the least below it */
-   set_matrix(&gRSPworldProject, 1.0f);
-   gRSPworldProject._43 = -15.0f;           /* z 1, w 2 */
-   gRSPfFogMin = -1.0f;
-   ricegSPCIVertex(0x1000, 1, 10);
-   CHECK(g_vecProjected[10].z == 0.5f && g_fFogCoord[10] == 0.5f);
-   gRSPworldProject._43 = -16.0f;           /* z 0 */
-   ricegSPCIVertex(0x1000, 1, 10);
-   CHECK(g_vecProjected[10].z == 0.0f && g_fFogCoord[10] == 0.0f);
-   gRSPfFogMin = 0.125f;
+   CHECK(g_vecProjected[10].w < 0 && g_vecProjected[10].z > 0);
    set_matrix(&gRSPworldProject, 1.0f);
 
    /* lit: the normal (r, g, b as signed) through the model view, normalized */

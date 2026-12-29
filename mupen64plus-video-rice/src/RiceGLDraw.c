@@ -227,7 +227,6 @@ void RiceGL_DrawSimple2DTexture(void)
     glVertexAttribPointer(VS_COLOR, 4, GL_FLOAT, GL_FALSE, 0, colour);
     glEnableVertexAttribArray(VS_POSITION);
     glVertexAttribPointer(VS_POSITION, 4, GL_FLOAT, GL_FALSE, 0, vertices);
-    glDisableVertexAttribArray(VS_FOG);
     glEnableVertexAttribArray(VS_TEXCOORD0);
     glVertexAttribPointer(VS_TEXCOORD0, 2, GL_FLOAT, GL_FALSE, 0, tex);
     glEnableVertexAttribArray(VS_TEXCOORD1);

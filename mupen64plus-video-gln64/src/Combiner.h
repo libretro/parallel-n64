@@ -1,6 +1,7 @@
 #ifndef _COMBINER_H
 #define _COMBINER_H
 
+#include <boolean.h>
 #include <stdint.h>
 
 #include "../../Graphics/RDP/gDP_state.h"
@@ -196,6 +197,9 @@ void Combiner_Destroy(void);
 void Combiner_Set(uint64_t mux, int flags);
 /* the color one of SC_BLENDERS draws now, NULL if the blender passes the pixel */
 const float *Combiner_BlendColor(void);
+/* Whether the blender goes from the combiner's color to the fog's by the
+ * shade's alpha, where the RSP has the fog (G_RM_FOG_SHADE_A) */
+bool Combiner_Fogs(void);
 
 void ShaderCombiner_Init(void);
 void ShaderCombiner_Destroy(void);

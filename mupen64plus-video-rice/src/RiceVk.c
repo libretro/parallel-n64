@@ -153,7 +153,6 @@ static struct
     int ops[16];
     int flags;
     rice_vk_values values;
-    int fog_array;
 } vk;
 
 /* ---- GL's state ---- */
@@ -472,8 +471,6 @@ static void take_values(void)
         = gRDP.primLODFrac / 255.0f;
     memcpy(vk.values.key_center, gRDP.fvKeyCenter, sizeof(vk.values.key_center));
     memcpy(vk.values.key_scale, gRDP.fvKeyScale, sizeof(vk.values.key_scale));
-    vk.values.fog[0] = gRSPfFogMin;
-    vk.values.fog[1] = gRSPfFogMax;
 }
 
 /* The program of @key: its own, written and built by the renderer's
@@ -528,14 +525,12 @@ void rice_vk_cycle_fill(void)
     vk.values.fill[3] = ((gRDP.fillColor>>24)&0xFF)/255.0f;
 }
 
-void rice_vk_cycle_copy(float alpha_ref, int fog_off)
+void rice_vk_cycle_copy(float alpha_ref)
 {
     vk.cur = NULL;
     memset(vk.ops, 0, sizeof(vk.ops));
     vk.flags = RICE_VK_COPY;
-    vk.values.fog[2] = alpha_ref;
-    if (fog_off)
-        vk.fog_array = 0;
+    vk.values.test[0] = alpha_ref;
 }
 
 void rice_vk_cycle_combine(const int ops[16], int flags, int fog, int alpha_test, float alpha_ref)
@@ -547,12 +542,7 @@ void rice_vk_cycle_combine(const int ops[16], int flags, int fog, int alpha_test
     key[16] = vk.flags;
     vk.cur = vk.r ? own_find(key) : NULL;
     take_values();
-    vk.values.fog[2] = alpha_ref;
-}
-
-void rice_vk_fog_array(int on)
-{
-    vk.fog_array = on;
+    vk.values.test[0] = alpha_ref;
 }
 
 /* ---- drawing ---- */
@@ -591,19 +581,8 @@ static void draw(const vk_vertex *v, unsigned n)
     vkr_draw_tris(vk.r, VKR_TOPO_TRIANGLES, n, 0);
 }
 
-/* The fog of a 2D draw's vertices, GL's vertex @gl[i] each: its fog's
- * array, where it is on, still points at the triangles' */
-static void rect_fog(vk_vertex *v, const unsigned *gl, unsigned n)
-{
-    unsigned i;
-    for (i = 0; i < n; i++)
-        v[i].fog = vk.fog_array ? g_vtxProjected5[gl[i]][4] : 0.f;
-}
-
 /* GL's fan of four: its vertices 0 1 2 and 0 2 3 */
 static const unsigned vk_fan[6] = { 0, 1, 2, 0, 2, 3 };
-/* GL's six */
-static const unsigned vk_six[6] = { 0, 1, 2, 3, 4, 5 };
 
 void rice_vk_draw_tris(void)
 {
@@ -635,8 +614,6 @@ void rice_vk_draw_tris(void)
         o->tc1[0] = g_vtxBuffer[k].tcord[1].u; o->tc1[1] = g_vtxBuffer[k].tcord[1].v;
     }
     vkr_draw_tris(vk.r, VKR_TOPO_TRIANGLES, n, 0);
-    /* RiceGL_DrawTris turns the fog's array off after */
-    vk.fog_array = 0;
 }
 
 /* the 2D draws: in the whole window, culling off for them */
@@ -660,6 +637,7 @@ static void window_xy(vk_vertex *o, float x, float y)
     o->pos[0] = -1.0f + x / w;
     o->pos[1] = 1.0f - y / h;
     o->pos[3] = 1.0f;
+    o->fog = 0.0f;
 }
 
 static void rect_tc(vk_vertex *o, const TLITVERTEX *s)
@@ -688,7 +666,6 @@ void rice_vk_draw_tex_rect(void)
         window_xy(o, s->x, s->y);
         o->pos[2] = depth;
     }
-    rect_fog(q, vk_fan, 6);
     draw(q, 6);
     end_2d();
 }
@@ -718,7 +695,6 @@ void rice_vk_draw_fill_rect(float x0, float y0, float x1, float y1, uint32_t col
         window_xy(o, xs[vk_fan[i]], ys[vk_fan[i]]);
         o->pos[2] = depth;
     }
-    rect_fog(q, vk_fan, 6);
     draw(q, 6);
     end_2d();
 }
@@ -741,7 +717,6 @@ static void draw_quad_2d(const float rgba[4])
         window_xy(o, s->x, s->y);
         o->pos[2] = -s->z;
     }
-    rect_fog(q, vk_six, 6);
     draw(q, 6);
     end_2d();
 }
@@ -754,8 +729,6 @@ void rice_vk_draw_simple_2d_texture(void)
     rgba[1] = ((c>>8)&0xFF)/255.0f;
     rgba[2] = (c&0xFF)/255.0f;
     rgba[3] = (c>>24)/255.0f;
-    /* RiceGL_DrawSimple2DTexture turns the fog's array off first */
-    vk.fog_array = 0;
     draw_quad_2d(rgba);
 }
 
@@ -972,7 +945,6 @@ static void reset_state(void)
     }
     memset(vk.ops, 0, sizeof(vk.ops));
     vk.flags = 0;
-    vk.fog_array = 0;
     memset(&vk.values, 0, sizeof(vk.values));
 }
 
@@ -1133,12 +1105,11 @@ void rice_vk_texture_upload(GLuint tex, unsigned w, unsigned h, const void *texe
 }
 void rice_vk_texture_delete(GLuint tex) { (void)tex; }
 void rice_vk_cycle_fill(void) { }
-void rice_vk_cycle_copy(float alpha_ref, int fog_off) { (void)alpha_ref; (void)fog_off; }
+void rice_vk_cycle_copy(float alpha_ref) { (void)alpha_ref; }
 void rice_vk_cycle_combine(const int ops[16], int flags, int fog, int alpha_test, float alpha_ref)
 {
     (void)ops; (void)flags; (void)fog; (void)alpha_test; (void)alpha_ref;
 }
-void rice_vk_fog_array(int on) { (void)on; }
 void rice_vk_draw_tris(void) { }
 void rice_vk_draw_tex_rect(void) { }
 void rice_vk_draw_fill_rect(float x0, float y0, float x1, float y1, uint32_t color, float depth)

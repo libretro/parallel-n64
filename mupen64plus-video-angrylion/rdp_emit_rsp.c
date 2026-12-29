@@ -2204,9 +2204,6 @@ int32_t rsp_vtx_fog(int32_t cz, int32_t cw, int32_t pn,
     RspAcc acc;
     int32_t lane;
 
-    if (cw <= 0)
-        return 0;
-
     if (s_fogz_ok && s_fogz_cz == cz && s_fogz_cw == cw && s_fogz_pn == pn)
     {
         p2 = s_fogz_p2;
@@ -2227,6 +2224,11 @@ int32_t rsp_vtx_fog(int32_t cz, int32_t cw, int32_t pn,
     acc += p_udh(t.i, -4);
     u.i = acc_clamp_mid(acc);
     iw = mac32(u, r, 0);
+    /* behind the eye the reciprocal is made a large one, for a place far off
+     * the screen: the fog is none or all, by the side the z is of. What the
+     * clipper cuts from the vertex has it in proportion. */
+    if (S16(iw.i) < 0)
+        iw.i = 0x7fff;
 
     zp = mk32(cz);
     acc = p_udl(zp.f, iw.f);
