@@ -125,7 +125,8 @@ static void fb_setscissor(uint32_t w0, uint32_t w1)
 
 static void fb_uc2_movemem(uint32_t w0, uint32_t w1)
 {
-   if ((w0 & 0xFF) == 8)
+   /* (a viewport may come before the first image) */
+   if ((w0 & 0xFF) == 8 && rdp.ci_count > 0)
    {
       uint32_t a           = RSP_SegmentToPhysical(w1) >> 1;
       int16_t scale_x      = ((int16_t*)gfx_info.RDRAM)[(a+0)^1] >> 2;
@@ -148,7 +149,7 @@ static void fb_rect(uint32_t w0, uint32_t w1)
 {
    int ul_x, lr_x, width, diff;
 
-   if (rdp.frame_buffers[rdp.ci_count-1].width == 32)
+   if (rdp.ci_count == 0 || rdp.frame_buffers[rdp.ci_count-1].width == 32)
       return;
 
    ul_x    = ((w1 & 0x00FFF000) >> 14);
