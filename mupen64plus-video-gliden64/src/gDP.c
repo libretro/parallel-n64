@@ -702,7 +702,7 @@ void gli_gDPLoadTLUT( u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt )
 				i = count;
 				break;
 			}
-			dest[(destIdx | 0x0400) & 0x07FF] = swapword(*(u16*)(RDRAM + (address ^ 2)));
+			dest[(destIdx | 0x0400) & 0x07FF] = swapword(*(u16*)(RDRAM + ((address ^ 2) & ~1U)));
 			address += 2;
 			destIdx += 4;
 		}
@@ -836,10 +836,10 @@ void gli_gDPSetConvert( s32 k0, s32 k1, s32 k2, s32 k3, s32 k4, s32 k5 )
 /* angrylion's macro */
 #define SIGN(x, numb)	(((x) & ((1 << numb) - 1)) | -((x) & (1 << (numb - 1))))
 
-	gDP.convert.k0 = (SIGN(k0, 9) << 1) + 1;
-	gDP.convert.k1 = (SIGN(k1, 9) << 1) + 1;
-	gDP.convert.k2 = (SIGN(k2, 9) << 1) + 1;
-	gDP.convert.k3 = (SIGN(k3, 9) << 1) + 1;
+	gDP.convert.k0 = SIGN(k0, 9) * 2 + 1;
+	gDP.convert.k1 = SIGN(k1, 9) * 2 + 1;
+	gDP.convert.k2 = SIGN(k2, 9) * 2 + 1;
+	gDP.convert.k3 = SIGN(k3, 9) * 2 + 1;
 	gDP.convert.k4 = k4;
 	gDP.convert.k5 = k5;
 

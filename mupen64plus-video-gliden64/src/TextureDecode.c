@@ -222,7 +222,7 @@ static const gli_tex_format l_formats[3][4][5] = {
 
 const gli_tex_format *gli_tex_format_get(u32 tlut, u32 size, u32 format)
 {
-	return &l_formats[tlut > 1 ? (tlut & 3) - 1 : 0][size & 3][format < 5 ? format : 0];
+	return &l_formats[tlut > 1 ? (tlut & 3) - 1 : 0][size & 3][format < 5 ? format : G_IM_FMT_I];
 }
 
 void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f,
@@ -264,7 +264,7 @@ void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f,
 		wid_64 &= 0xFFFFFFF0;
 		wid_64 >>= 3;
 		line32 = line << 1;
-		line32 = (line32 - wid_64) << 3;
+		line32 = (line32 - wid_64) * 8;
 		if (wid_64 < 1)
 			wid_64 = 1;
 		width = wid_64 << 1;

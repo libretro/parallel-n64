@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Random display lists through each microcode glN64 knows by its checksum.
+"""Random display lists through each GPU renderer, for each microcode they know by
+its checksum.
 
 What a list says of a texture's format, a load's size, the number of lights or
 a sprite's image went into tables and buffers unchecked. Nothing is compared:
@@ -9,8 +10,8 @@ the core must only come to the end of each list. Under a sanitized core
 A list may branch in circles, as the RSP would: such a one is let go after a
 while and counted apart.
 
-    gln64_random_lists.py --core X_libretro.so [--gl ./lrhost_gl] [--vk ./lrhost_vk]
-                          [--lists 4] [--from 0] [--only DKR,PD]
+    hle_random_lists.py --core X_libretro.so [--gl ./lrhost_gl] [--vk ./lrhost_vk]
+                        [--lists 4] [--from 0] [--only DKR,PD] [--plugin gln64,rice]
 """
 import argparse
 import os
@@ -26,6 +27,7 @@ import gliden64_hle_dl as hle
 
 MICROCODES = {"DKR": 0x8D91244F, "JFG": 0xBDE9D1FB, "PD": 0x1C4F7869, "CBFD": 0x1B4ACE88,
               "WRUS": 0xD17906E2, "SWSE": 0x94C4C833, "T3D": 0x2BDCFC8A}
+PLUGINS = ["gln64", "glide64", "rice", "gliden64"]
 AT = hle.UDATA + 0x800
 JUNK = 0x4000
 
@@ -80,7 +82,9 @@ def main():
     ap.add_argument("--lists", type=int, default=4)
     ap.add_argument("--from", type=int, default=0, dest="first")
     ap.add_argument("--only")
+    ap.add_argument("--plugin")
     a = ap.parse_args()
+    plugins = a.plugin.split(",") if a.plugin else PLUGINS
     ran = failed = circles = 0
     for name in a.only.split(",") if a.only else MICROCODES:
         for seed in range(a.first, a.first + a.lists):
@@ -90,16 +94,18 @@ def main():
                 with tempfile.TemporaryDirectory() as tmp:
                     path = os.path.join(tmp, "random.z64")
                     rom(path, name, seed)
-                    ran += 1
-                    try:
-                        hle.run(host, os.path.abspath(a.core), path, tmp, api, "gln64")
-                    except subprocess.TimeoutExpired:
-                        circles += 1
-                    except RuntimeError as e:
-                        if "presented nothing" not in str(e):
-                            failed += 1
-                            print("FAIL %s list %d %s: %s" % (name, seed, api, e))
-    print("gln64_random_lists: %d run, %d in circles, %d failed" % (ran, circles, failed))
+                    for plugin in plugins:
+                        ran += 1
+                        try:
+                            hle.run(host, os.path.abspath(a.core), path, tmp, api, plugin, api)
+                        except subprocess.TimeoutExpired:
+                            circles += 1
+                            print("timeout %s %s list %d %s" % (plugin, name, seed, api))
+                        except RuntimeError as e:
+                            if "presented nothing" not in str(e):
+                                failed += 1
+                                print("FAIL %s %s list %d %s: %s" % (plugin, name, seed, api, e))
+    print("hle_random_lists: %d run, %d in circles, %d failed" % (ran, circles, failed))
     return 1 if failed or not ran else 0
 
 

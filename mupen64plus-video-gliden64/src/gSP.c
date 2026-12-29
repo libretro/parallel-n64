@@ -825,7 +825,7 @@ void gli_gSPMatrix( u32 matrix, u8 param )
 {
 
 	f32 mtx[4][4];
-	u32 address = RSP_SegmentToPhysical( matrix );
+	u32 address = RSP_DMAAddress( matrix );
 
 	if (address + 64 > RDRAMSize) {
 		return;
@@ -860,7 +860,7 @@ void gli_gSPMatrix( u32 matrix, u8 param )
 void gli_gSPDMAMatrix( u32 matrix, u8 index, u8 multiply )
 {
 	f32 mtx[4][4];
-	u32 address = gSP.DMAOffsets.mtx + RSP_SegmentToPhysical( matrix );
+	u32 address = (gSP.DMAOffsets.mtx + RSP_SegmentToPhysical( matrix )) & ~7U;
 
 	if (address + 64 > RDRAMSize) {
 		return;
@@ -887,7 +887,7 @@ void gli_gSPDMAMatrix( u32 matrix, u8 index, u8 multiply )
 
 void gli_gSPViewport( u32 v )
 {
-	u32 address = RSP_SegmentToPhysical( v );
+	u32 address = RSP_DMAAddress( v );
 
 	if ((address + 16) > RDRAMSize) {
 		return;
@@ -918,7 +918,7 @@ void gli_gSPViewport( u32 v )
 
 void gli_gSPForceMatrix( u32 mptr )
 {
-	u32 address = RSP_SegmentToPhysical( mptr );
+	u32 address = RSP_DMAAddress( mptr );
 
 	if (address + 64 > RDRAMSize) {
 		return;
@@ -1428,7 +1428,7 @@ void gli_gSPT3DUXVertex(u32 a, u32 n, u32 ci)
 
 void gli_gSPDisplayList( u32 dl )
 {
-	u32 address = RSP_SegmentToPhysical( dl );
+	u32 address = RSP_DMAAddress( dl );
 
 	if ((address + 8) > RDRAMSize) {
 		return;
@@ -1445,7 +1445,7 @@ void gli_gSPDisplayList( u32 dl )
 
 void gli_gSPBranchList( u32 dl )
 {
-	u32 address = RSP_SegmentToPhysical( dl );
+	u32 address = RSP_DMAAddress( dl );
 
 	if ((address + 8) > RDRAMSize) {
 		return;
@@ -1466,7 +1466,7 @@ void gli_gSPBranchList( u32 dl )
 void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 {
 	const SPVertex * v;
-	const u32 address = RSP_SegmentToPhysical( branchdl );
+	const u32 address = RSP_DMAAddress( branchdl );
 
 	if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE) {
 		return;
@@ -1482,7 +1482,7 @@ void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 void gli_gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval )
 {
 	SPVertex * v;
-	const u32 address = RSP_SegmentToPhysical( branchdl );
+	const u32 address = RSP_DMAAddress( branchdl );
 
 	if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE) {
 		return;
@@ -1496,7 +1496,7 @@ void gli_gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval )
 
 void gli_gSPDlistCount(u32 count, u32 v)
 {
-	u32 address = RSP_SegmentToPhysical( v );
+	u32 address = RSP_DMAAddress( v );
 	if (address == 0 || (address + 8) > RDRAMSize) {
 		return;
 	}
@@ -1970,8 +1970,8 @@ void _loadSpriteImage(const uSprite *_pSprite)
 
 	gSP.bgImage.width = _pSprite->stride;
 	gSP.bgImage.height = _pSprite->imageY + _pSprite->imageH;
-	gSP.bgImage.format = _pSprite->imageFmt;
-	gSP.bgImage.size = _pSprite->imageSiz;
+	gSP.bgImage.format = _pSprite->imageFmt & 7;
+	gSP.bgImage.size = _pSprite->imageSiz & 3;
 	gSP.bgImage.palette = 0;
 	gDP.tiles[0].textureMode = TEXTUREMODE_BGIMAGE;
 	gSP.bgImage.hashed = 0;
@@ -2006,8 +2006,14 @@ void gli_gSPSprite2DBase(u32 _base)
 	u32 flipX;
 	u32 flipY;
 	assert(RSP.nextCmd == 0xBE);
-	address = RSP_SegmentToPhysical( _base );
+	address = RSP_DMAAddress( _base );
+	if (address + sizeof(uSprite) > RDRAMSize + 1U)
+		return;
 	pSprite = (uSprite*)&RDRAM[address];
+	/* an image of nothing, or of more than RDRAM holds */
+	if (pSprite->stride <= 0 || pSprite->imageY + pSprite->imageH <= 0 ||
+			((u64)pSprite->stride * (u32)(pSprite->imageY + pSprite->imageH) << (pSprite->imageSiz & 3) >> 1) > RDRAMSize)
+		return;
 
 	if (pSprite->tlutPtr != 0) {
 		gli_gDPSetTextureImage( G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, pSprite->tlutPtr );

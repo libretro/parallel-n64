@@ -93,7 +93,7 @@ void T3DUX_ProcessRDP(u32 _cmds)
 static
 void T3DUX_LoadGlobState(u32 pgstate)
 {
-	const u32 addr = RSP_SegmentToPhysical(pgstate);
+	const u32 addr = RSP_DMAAddress(pgstate);
 	T3DUXGlobState *gstate = (T3DUXGlobState*)&RDRAM[addr];
 	const u32 w0 = gstate->othermode0;
 	const u32 w1 = gstate->othermode1;
@@ -112,7 +112,7 @@ void T3DUX_LoadGlobState(u32 pgstate)
 static
 void T3DUX_LoadObject(u32 pstate, u32 pvtx, u32 ptri, u32 pcol)
 {
-	T3DUXState *ostate = (T3DUXState*)&RDRAM[RSP_SegmentToPhysical(pstate)];
+	T3DUXState *ostate = (T3DUXState*)&RDRAM[RSP_DMAAddress(pstate)];
 	/* TODO: fix me */
 	const u32 tile = 0;
 	u32 coladdr;

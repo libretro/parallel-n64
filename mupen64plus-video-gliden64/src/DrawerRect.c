@@ -92,7 +92,7 @@ static f32 shifted(s16 _c, u32 _shift, f32 *_shiftScale)
 	*_shiftScale = 1.0f;
 	if (_shift > 10) {
 		const u32 sh = 16 - _shift;
-		_c = (s16)(_c << sh);
+		_c = (s16)(_c * (1 << sh));
 		*_shiftScale = (f32)(1 << sh);
 	} else if (_shift > 0) {
 		_c = (s16)(_c >> _shift);

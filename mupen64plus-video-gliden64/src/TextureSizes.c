@@ -161,6 +161,19 @@ typedef struct gli_tex_key_params
 	u32 flags;
 } gli_tex_key_params;
 
+/* @bytes of TMEM from the 64 bits at @at on, from @end round to @start: each
+ * of them once */
+static u64 tmem_crc(u64 crc, u32 at, u32 start, u32 end, u32 bytes)
+{
+	const u32 left = (end - at) << 3;
+	const u32 before = (at - start) << 3;
+	if (bytes <= left)
+		return CRC_Calculate(crc, &TMEM[at], bytes);
+	crc = CRC_Calculate(crc, &TMEM[at], left);
+	bytes -= left;
+	return CRC_Calculate(crc, &TMEM[start], bytes < before ? bytes : before);
+}
+
 u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 {
 	const gDPTile *pTile = gSP.textureTile[_t];
@@ -191,10 +204,10 @@ u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 	if (halves)
 		bytes >>= 1;
 	tMemMask = (GDP_TEXTURE_LUT == G_TT_NONE && !halves) ? 0x1FF : 0xFF;
-	crc = CRC_Calculate(crc, &TMEM[pTile->tmem & tMemMask], bytes);
+	crc = tmem_crc(crc, pTile->tmem & tMemMask, 0, halves ? 256 : 512, bytes);
 
 	if (halves)
-		crc = CRC_Calculate(crc, &TMEM[pTile->tmem + 256], bytes);
+		crc = tmem_crc(crc, (pTile->tmem & 0xFF) | 256, 256, 512, bytes);
 
 	if (GDP_TEXTURE_LUT != G_TT_NONE || pTile->format == G_IM_FMT_CI) {
 		if (pTile->size == G_IM_SIZ_4b)

@@ -109,7 +109,7 @@ void Turbo3D_ProcessRDP(u32 _cmds)
 static
 void Turbo3D_LoadGlobState(u32 pgstate)
 {
-	const u32 addr = RSP_SegmentToPhysical(pgstate);
+	const u32 addr = RSP_DMAAddress(pgstate);
 	T3DGlobState *gstate = (T3DGlobState*)&RDRAM[addr];
 	const u32 w0 = gstate->othermode0;
 	const u32 w1 = gstate->othermode1;
@@ -128,7 +128,7 @@ void Turbo3D_LoadGlobState(u32 pgstate)
 static
 void Turbo3D_LoadObject(u32 pstate, u32 pvtx, u32 ptri)
 {
-	u32 addr = RSP_SegmentToPhysical(pstate);
+	u32 addr = RSP_DMAAddress(pstate);
 	T3DState *ostate = (T3DState*)&RDRAM[addr];
 	const u32 tile = (ostate->textureState)&7;
 	const bool noXfm = (ostate->flag & GT_FLAG_NO_XFM) != 0;

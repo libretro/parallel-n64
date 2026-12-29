@@ -46,6 +46,8 @@ extern u32 rectDepthBufferCopyFrame;
 	} while (0)
 
 #define RSP_SegmentToPhysical( segaddr ) ((gSP.segment[(segaddr >> 24) & 0x0F] + (segaddr & RDRAMSize)) & RDRAMSize)
+/* where the RSP's DMA reads from for an address */
+#define RSP_DMAAddress( segaddr ) (RSP_SegmentToPhysical(segaddr) & ~7U)
 
 void gli_RSP_Init(void);
 void gli_RSP_ProcessDList(void);
