@@ -143,6 +143,10 @@
 #define UPSCALER_VIEW_ROUNDS  3
 #define UPSCALER_VIEW_BEST    4
 #define UPSCALER_VIEW_JUDGES  128
+/* of how many triangles lit as but one is, and of how much of those, the
+ * movement is taken for the view's before that of all there are */
+#define UPSCALER_VIEW_LIT     16
+#define UPSCALER_VIEW_LIT_ALL 0.35
 #define UPSCALER_VIEW_TELL    256
 /* the parts of the screen the triangles of the frame before are looked up by:
  * one over more than so many is looked at for each */
@@ -408,6 +412,9 @@ struct rdp_upscaler
    /* signature -> how many of it went with the view, and from 1 << 16 on how
     * many did not */
    upscaler_table_t view_votes;
+   /* material and light -> the one of the frame before that has them, from 1,
+    * and whether one of this frame does (UPSCALER_LIT_NOW) or more do */
+   upscaler_table_t lit;
    /* the frame before's triangles by where they are, the last for the large;
     * made in a frame that asks for them */
    uint32_t cell_first[UPSCALER_CELLS_WIDE * UPSCALER_CELLS_HIGH + 1];
@@ -737,6 +744,7 @@ void rdp_upscaler_free(rdp_upscaler_t *u)
    upscaler_table_free(&u->prev_exact);
    upscaler_table_free(&u->prev_texels);
    upscaler_table_free(&u->view_votes);
+   upscaler_table_free(&u->lit);
    free(u->vertices);
    free(u->draws);
    free(u->strays);
@@ -763,6 +771,7 @@ bool rdp_upscaler_reserve(rdp_upscaler_t *u, unsigned triangles)
    ok = upscaler_table_reserve(&u->prev_exact, triangles) && ok;
    ok = upscaler_table_reserve(&u->prev_texels, triangles) && ok;
    ok = upscaler_table_reserve(&u->view_votes, triangles) && ok;
+   ok = upscaler_table_reserve(&u->lit, triangles * 2) && ok;
    ok = upscaler_grow((void**)&u->cells, &u->cap_cells, triangles * 2, sizeof(*u->cells)) && ok;
    ok = upscaler_grow((void**)&u->strays, &u->cap_strays, triangles, sizeof(*u->strays)) && ok;
    ok = upscaler_grow((void**)&u->vertices, &u->cap_vertices, triangles * UPSCALER_FAN, sizeof(*u->vertices)) && ok;
@@ -3699,6 +3708,7 @@ static const upscaler_prim_t *upscaler_match_view(const rdp_upscaler_t *u, unsig
       const upscaler_prim_t *p, double rx, double ry, double x, double y, double near_by,
       const double (*stretch)[2], double apart, bool unlike, unsigned *pick, bool *alike)
 {
+   static const unsigned texels[3] = { 2, 3, 6 };
    const upscaler_prim_t *best = NULL;
    double least                = UPSCALER_VIEW_NEAR * near_by;
    const upscaler_prim_t *q;
@@ -3713,8 +3723,16 @@ static const upscaler_prim_t *upscaler_match_view(const rdp_upscaler_t *u, unsig
       off = fabs(upscaler_nearness(q, x, y) - near_by);
       if (off >= UPSCALER_VIEW_NEAR * near_by)
          continue;
-      shows = upscaler_pick_planes(p, q, rx, ry, planes, d) && planes[0] == 4
-         && fabs(rx + d[0] - x) < apart && fabs(ry + d[1] - y) < apart;
+      /* (the texels of one given by its vertices, not how much of each of
+       * those it is there: it may be cut another way) */
+      if (p->picture == 2 && q->picture == 2)
+      {
+         memcpy(planes, texels, sizeof(planes));
+         shows = upscaler_plane_motion(p, q, planes, rx, ry, d);
+      }
+      else
+         shows = upscaler_pick_planes(p, q, rx, ry, planes, d) && planes[0] == 4;
+      shows = shows && fabs(rx + d[0] - x) < apart && fabs(ry + d[1] - y) < apart;
       for (k = 0; k < 2 && shows; k++)
       {
          double to[2];
@@ -3924,6 +3942,59 @@ static double upscaler_view_gather(rdp_upscaler_t *u, const upscaler_record_t *r
    return all > 0.0 ? some / all : 0.0;
 }
 
+#define UPSCALER_LIT_NOW  0x80000000u
+#define UPSCALER_LIT_MANY 0x40000000u
+
+/* What @p is drawn with and how its vertices are lit, by which one of a
+ * landscape is told from the next of its tile; 0 where that is not known. (Not
+ * the shade's alpha: that is how much fog there is, or it may be.) */
+static uint64_t upscaler_lit(const upscaler_prim_t *p)
+{
+   const uint32_t taken = p->shade_taken & 0xffffff00u;
+   uint64_t h           = p->signature;
+   unsigned i;
+   if (!(p->flags & UPSCALER_VERTICES) || !(p->flags & RDP_UPSCALER_DEPTH_WRITE) || !taken || !h)
+      return 0;
+   for (i = 0; i < 3; i++)
+      h = rdp_upscaler_hash(h, p->shade[i] & taken);
+   return h ? h : 1;
+}
+
+/* The samples of those of the triangles in the part @which of the screen that
+ * are lit as but one was in the frame before, and no other is now: that is
+ * where they were. How many. */
+static unsigned upscaler_view_tell_lit(rdp_upscaler_t *u, const upscaler_record_t *rec,
+      const rdp_upscaler_framebuffer_t *fb, float ox, float oy, uint32_t which)
+{
+   static const unsigned own[3] = { 0, 1, 2 };
+   unsigned i, round;
+   u->view_seen = 0;
+   upscaler_table_clear(&u->lit);
+   for (i = 0; i < u->prev_count; i++)
+   {
+      const upscaler_prim_t *q = &u->prev[i];
+      const uint64_t h         = q->part == which ? upscaler_lit(q) : 0;
+      uint32_t *slot           = h ? upscaler_table_get(&u->lit, h) : NULL;
+      if (slot)
+         *slot = *slot ? UPSCALER_LIT_MANY : i + 1;
+   }
+   for (round = 0; round < 2; round++)
+      for (i = 0; i < u->num_strays; i++)
+      {
+         const upscaler_prim_t *p = &rec->prims[u->strays[i].prim];
+         const uint64_t h         = p->part == which ? upscaler_lit(p) : 0;
+         uint32_t *slot;
+         if (!h || !(slot = upscaler_table_get(&u->lit, h)) || !*slot || (*slot & UPSCALER_LIT_MANY))
+            continue;
+         if (!round)
+            *slot = *slot & UPSCALER_LIT_NOW ? UPSCALER_LIT_MANY : *slot | UPSCALER_LIT_NOW;
+         else
+            upscaler_view_known(u, p, &u->prev[(*slot & ~UPSCALER_LIT_NOW) - 1], own, own,
+                  0.0, 0.0, ox, oy, fb);
+      }
+   return u->view_seen < UPSCALER_VIEW_SAMPLES ? u->view_seen : UPSCALER_VIEW_SAMPLES;
+}
+
 /* How the view moved, of what the frame's triangles say: the ways most of them
  * went are made out first, and the one before it, which it may go on with, and
  * hold where those are. That is right which finds the most. What went as that
@@ -3934,9 +4005,9 @@ static bool upscaler_view_find(rdp_upscaler_t *u, const upscaler_record_t *rec,
       const rdp_upscaler_framebuffer_t *fb, float ox, float oy, uint32_t which,
       upscaler_view_moved_t *m, double *went)
 {
-   double views[UPSCALER_VIEW_BEST + 1][15];
+   double views[2 * UPSCALER_VIEW_BEST + 1][15];
    double part = 0.0;
-   unsigned count, i, t, found;
+   unsigned count, i, t, found, lit;
    const bool given = u->view_known[which];
    u->view_known[which] = false;
    u->view_seen         = 0;
@@ -3972,6 +4043,23 @@ static bool upscaler_view_find(rdp_upscaler_t *u, const upscaler_record_t *rec,
       memcpy(m->view, views[0], sizeof(m->view));
       upscaler_view_refine(u->view_samples, count, m->unit, m->view);
       return true;
+   }
+   /* (most of a landscape may have taken the next of its tile for its own, and
+    * all of them alike, as if the view had moved less by one: not those that
+    * are lit as no other is) */
+   lit = upscaler_view_tell_lit(u, rec, fb, ox, oy, which);
+   if (lit >= UPSCALER_VIEW_LIT)
+   {
+      double some;
+      unsigned more;
+      upscaler_view_measure(m, u->view_samples, lit);
+      more = upscaler_view_fit(u->view_samples, lit, m->unit, views + found, &some);
+      if (some >= UPSCALER_VIEW_LIT_ALL)
+      {
+         memmove(views, views + found, more * sizeof(*views));
+         found = 0;
+      }
+      found += more;
    }
    if (given)
    {

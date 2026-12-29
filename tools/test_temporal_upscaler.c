@@ -1834,6 +1834,122 @@ static void test_land(unsigned players)
    rdp_upscaler_free(u);
 }
 
+/* Something of the place (@x, @z) of the land, 0 to 255 */
+static unsigned land_light(double x, double z, unsigned which)
+{
+   const double v = sin(x * 12.9898 + z * 78.233 + which * 37.719) * 43758.5453;
+   return (unsigned)((v - floor(v)) * 255.0);
+}
+
+/* A landscape that is one tile over and over, and how light falls on it, that
+ * goes by under the view by a whole tile in a frame: the next is all but where
+ * the one before was. Each piece is found by how it is lit, and one that is
+ * cut anew by where that has the view. Given by its vertices, as a plugin that
+ * draws has it: its planes say how much of each a pixel is. */
+static void test_lit_land(void)
+{
+   static const double views[2][3] = { { 0.0, 0.0, 0.0 }, { 0.3, -2.9, 0.2 } };
+   static const uint32_t shaded[2] = { 0x00000000u, 0x00000107u }, texel[2] = { 0x00000000u, 0x00000047u };
+   rdp_upscaler_t *u = rdp_upscaler_new();
+   rdp_upscaler_geometry_t g;
+   double middle[200][3];
+   unsigned n, i, k, m, count = 0, wrong = 0, seen = 0;
+   rdp_upscaler_configure(u, true, 8, false);
+   for (n = 0; n < 2; n++)
+   {
+      scanout(u, FB, &g);
+      count = 0;
+      for (i = 0; i < 80; i++)
+         for (k = 0; k < 2; k++)
+         {
+            const unsigned at = n ? 79 - i : i;
+            const double x0   = -15.0 + 3.0 * (at % 10), z0 = -4.0 - 3.0 * (at / 10);
+            const bool half   = n && at == 25 && !k;
+            const double *from = views[n];
+            double of[3][3], on[3][2], planes[9], tri[3][2], det;
+            rdp_upscaler_texture_t texture;
+            uint32_t shade[3];
+            float xyz[9], st[6];
+            tri[0][0] = x0 + (k ? 3.0 : 0.0); tri[0][1] = z0 - (k ? 3.0 : 0.0);
+            tri[1][0] = x0 + 3.0;             tri[1][1] = z0;
+            tri[2][0] = x0;                   tri[2][1] = z0 - 3.0;
+            if (half)
+            {
+               tri[2][0] = x0 + 1.5;
+               tri[2][1] = z0 - 1.5;
+            }
+            for (m = 0; m < 3; m++)
+            {
+               const double y = half && m == 2 ? -2.0 + (land_light(x0 + 3.0, z0, 9) + land_light(x0, z0 - 3.0, 9)) / 2.0 / 400.0
+                  : -2.0 + land_light(tri[m][0], tri[m][1], 9) / 400.0;
+               const double x = tri[m][0] - from[0], z = tri[m][1] - from[1];
+               const double w = -(z * cos(from[2]) + x * sin(from[2]));
+               on[m][0] = 160.0 + 160.0 * (x * cos(from[2]) - z * sin(from[2])) / w;
+               on[m][1] = 60.0 - 160.0 * y / w;
+               xyz[3 * m]     = (float)on[m][0];
+               xyz[3 * m + 1] = (float)on[m][1];
+               xyz[3 * m + 2] = (float)(1.0 - (1.0 / w - 1.0 / 200.0));
+               of[m][0] = m == 1 ? 1.0 / w : 0.0;
+               of[m][1] = m == 2 ? 1.0 / w : 0.0;
+               of[m][2] = 1.0 / w;
+               st[2 * m]     = (float)((tri[m][0] - x0) * 10.0);
+               st[2 * m + 1] = (float)((tri[m][1] - z0) * 10.0);
+               shade[m] = (land_light(tri[m][0], tri[m][1], 0) << 24) | (land_light(tri[m][0], tri[m][1], 1) << 16)
+                  | (land_light(tri[m][0], tri[m][1], 2) << 8) | (unsigned)(w * 4.0);
+               middle[count][m] = 0.0;
+            }
+            for (m = 0; m < 3; m++)
+            {
+               middle[count][0] += tri[m][0] / 3.0;
+               middle[count][2] += tri[m][1] / 3.0;
+               middle[count][1] += (half && m == 2
+                     ? -2.0 + (land_light(x0 + 3.0, z0, 9) + land_light(x0, z0 - 3.0, 9)) / 2.0 / 400.0
+                     : -2.0 + land_light(tri[m][0], tri[m][1], 9) / 400.0) / 3.0;
+            }
+            det = (on[1][0] - on[0][0]) * (on[2][1] - on[0][1]) - (on[2][0] - on[0][0]) * (on[1][1] - on[0][1]);
+            for (m = 0; m < 3; m++)
+            {
+               const double a = of[1][m] - of[0][m], b = of[2][m] - of[0][m];
+               planes[3 * m + 1] = (a * (on[2][1] - on[0][1]) - b * (on[1][1] - on[0][1])) / det;
+               planes[3 * m + 2] = (b * (on[1][0] - on[0][0]) - a * (on[2][0] - on[0][0])) / det;
+               planes[3 * m]     = of[0][m] - planes[3 * m + 1] * on[0][0] - planes[3 * m + 2] * on[0][1];
+            }
+            memset(&texture, 0, sizeof(texture));
+            texture.st = st;
+            rdp_upscaler_set_color_image(u, FB, STRIDE, 1);
+            rdp_upscaler_set_colors(u, shaded, false, 0, 0);
+            rdp_upscaler_set_shade(u, shade);
+            rdp_upscaler_triangle_vertices(u, xyz, planes, sig(700), half ? 9 : 7 + k, RDP_UPSCALER_DEPTH_TEST
+                  | RDP_UPSCALER_DEPTH_WRITE | RDP_UPSCALER_TEXTURED | RDP_UPSCALER_PERSPECTIVE);
+            rdp_upscaler_set_texture(u, &texture);
+            count++;
+         }
+   }
+   scanout(u, FB, &g);
+   CHECK(g.num_vertices == 3 * count, "all of the lit land is there");
+   for (i = 0; i < count && g.num_vertices == 3 * count; i++)
+   {
+      const rdp_upscaler_vertex_t *v = &g.vertices[3 * i];
+      double now[2], was[2], mx = 0.0, my = 0.0;
+      land_at(middle[i], views[1], now);
+      land_at(middle[i], views[0], was);
+      if (     now[0] < 0.0 || now[0] > 320.0 * SCALE || now[1] > 240.0 * SCALE
+            || was[0] < 0.0 || was[0] > 320.0 * SCALE || was[1] > 240.0 * SCALE)
+         continue;
+      /* (the ones far off are thinner than what tells them apart) */
+      if (middle[i][2] < -13.0)
+         continue;
+      seen++;
+      wrong += ((unsigned)v->writer_high & 256u)
+         || !plane_motion_at(v, now[0] + g.jitter_x, now[1] + g.jitter_y, &mx, &my)
+         || !near(mx, was[0] - now[0], 2.0) || !near(my, was[1] - now[1], 2.0);
+   }
+   CHECK(seen > 20 && !wrong, "each of a land of one tile is found by its light");
+   if (getenv("LAND"))
+      printf("lit land: %u of %u wrong\n", wrong, seen);
+   rdp_upscaler_free(u);
+}
+
 /* The view turned down by 70 pixels at once and went to the side. Where the
  * floor's middle is there was only sky, and it is still known where each of
  * its pixels was: not only where its corners were, which is nowhere near
@@ -2929,6 +3045,7 @@ static void test_all(void)
    test_cut_tiles();
    test_land(1);
    test_land(2);
+   test_lit_land();
    test_wall();
    test_slow_cut();
    test_creep(false);
