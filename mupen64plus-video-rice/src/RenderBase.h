@@ -223,6 +223,9 @@ typedef struct
     uint32_t  flatVertex;       /* the one a flat triangle's colour is of, from 1; 0: they are smooth */
     bool    bGeometryGBI2;      /* the geometry mode's bits are F3DEX2's */
     int     clipRatio;          /* of the guard band (rsp_clip.h) */
+    float   fViewScaleZ;            /* the viewport's for z, as the game gives them */
+    float   fViewTransZ;
+    int     branchByW;              /* the microcode branches by w (rsp_branch.h) */
     float   fFogMul;                /* the fog, 0 to 255: z / w by it */
     float   fFogOffset;             /* and this more */
 } RSP_Options;

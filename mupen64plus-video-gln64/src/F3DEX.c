@@ -45,7 +45,7 @@ void F3DEX_Quad( uint32_t w0, uint32_t w1 )
 
 void F3DEX_Branch_Z( uint32_t w0, uint32_t w1 )
 {
-   gln64gSPBranchLessZ( gDP.half_1, _SHIFTR( w0, 1, 11 ), (int32_t)w1 / 65535.0f / 1023.0f );
+   gln64gSPBranchLessZ( gDP.half_1, _SHIFTR( w0, 1, 11 ), w1 );
 }
 
 void F3DEX_Load_uCode( uint32_t w0, uint32_t w1 )

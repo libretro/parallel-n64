@@ -13,6 +13,7 @@
 #include "3DMath.h"
 #include "CRC.h"
 #include "../../Graphics/RSP/rsp_s2dex.h"
+#include "../../Graphics/RSP/rsp_branch.h"
 #include "../../Graphics/RSP/rsp_viewport.h"
 #include "VI.h"
 #include "Config.h"
@@ -1464,8 +1465,8 @@ void gli_gSPBranchList( u32 dl )
 
 void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 {
-	SPVertex * v;
-	u32 zTest;
+	const SPVertex * v;
+	bool less;
 	const u32 address = RSP_SegmentToPhysical( branchdl );
 
 	if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE) {
@@ -1473,10 +1474,12 @@ void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 	}
 
 	v = &gli_drawer_vertices()[vtx];
-	zTest = (u32)((v->z / v->w) * 1023.0f);
-	if (zTest > 0x03FF || zTest <= zval)
+	if ((v->modify & MODIFY_Z) != 0) /* the game's own word, by gli_gSPModifyVertex */
+		less = v->z * 65535.0f * 2048.0f < (f32)(s32)zval;
+	else
+		less = rsp_branch_less(v->z, v->w, gSP.viewport.vscale[2] * 1024.0f, gSP.viewport.vtrans[2] * 1024.0f, zval, 0) != 0;
+	if (less)
 		RSP.PC[RSP.PCi] = address;
-
 }
 
 void gli_gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval )

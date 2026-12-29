@@ -9,6 +9,7 @@
 #include "gles2N64.h"
 #include "Debug.h"
 #include "../../Graphics/RSP/rsp_s2dex.h"
+#include "../../Graphics/RSP/rsp_branch.h"
 #include "../../Graphics/RSP/rsp_viewport.h"
 #include "RSP.h"
 #include "GBI.h"
@@ -845,19 +846,17 @@ void gln64gSPBranchList( uint32_t dl )
    __RSP.nextCmd = _SHIFTR( *(uint32_t*)&gfx_info.RDRAM[address], 24, 8 );
 }
 
-void gln64gSPBranchLessZ( uint32_t branchdl, uint32_t vtx, float zval )
+void gln64gSPBranchLessZ( uint32_t branchdl, uint32_t vtx, uint32_t zval )
 {
-   float zTest;
-   struct SPVertex      *v = NULL;
+   const struct SPVertex *v;
    uint32_t address = RSP_SegmentToPhysical( branchdl );
 
    if ((address + 8) > RDRAMSize || vtx >= VERTBUFF_SIZE)
       return;
 
-   v = (struct SPVertex*)&OGL.triangles.vertices[vtx];
-   zTest = v->z / v->w;
-
-   if (zTest > 1.0f || zTest <= zval)
+   v = &OGL.triangles.vertices[vtx];
+   if (rsp_branch_less(v->z, v->w, gSP.viewport.vscale[2] * 1024.0f, gSP.viewport.vtrans[2] * 1024.0f,
+            zval, OGL.triangles.branchByW))
       __RSP.PC[__RSP.PCi] = address;
 }
 

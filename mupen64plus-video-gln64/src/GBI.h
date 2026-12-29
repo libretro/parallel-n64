@@ -720,6 +720,7 @@ typedef struct MicrocodeInfo
     uint16_t dataSize;
     uint32_t type;
     uint32_t NoN;
+    int branchByW;
     uint32_t crc;
     uint32_t *text;
 

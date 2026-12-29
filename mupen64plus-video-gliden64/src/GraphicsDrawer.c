@@ -67,6 +67,8 @@ static struct
 	texrect_special texrectSpecial;
 	/* triangles clipped as the RSP clips them */
 	SPVertex clipped[ELEMBUFF_SIZE * 3];
+	/* the depths of vertices drawn at another one (give_depth) */
+	f32 kept[ELEMBUFF_SIZE];
 	/* the microcodes fill these directly */
 	SPVertex dmaVertices[DMA_VERTICES];
 } drw;
@@ -334,12 +336,54 @@ static void prepare_draw_triangle(void)
 	gli_tris.modify = 0;
 }
 
+/* Whether what is drawn is all at one depth, @_z over w: the primitive's; or
+ * at none, that the GPU cuts nothing where it can not be told not to. The
+ * vertices keep their own, by which they are cut and branched by: another
+ * triangle can have them. */
+static bool one_depth(f32 *_z)
+{
+	if (!gli_ctx.clipControl && gli_GBI->NoN && gDP.otherMode.depthCompare == 0 && gDP.otherMode.depthUpdate == 0) {
+		*_z = 0.0f;
+		return true;
+	}
+	if (gDP.otherMode.depthSource != G_ZS_PRIM)
+		return false;
+	*_z = gli_prim_depth_clip();
+	return true;
+}
+
+static void set_depth(SPVertex *_v, f32 _z)
+{
+	/* (the vertex shader has one the game placed itself times w) */
+	_v->z = (_v->modify & MODIFY_Z) != 0 ? _z : _z * _v->w;
+}
+
+/* The vertices of @_count elements at @_z for a draw, and with their own again */
+static void give_depth(SPVertex *_vertices, const u16 *_elements, u32 _count, f32 _z)
+{
+	u32 i;
+	/* (each can be there more than once) */
+	for (i = 0; i < _count; ++i)
+		drw.kept[i] = _vertices[_elements[i]].z;
+	for (i = 0; i < _count; ++i)
+		set_depth(&_vertices[_elements[i]], _z);
+}
+
+static void take_depth(SPVertex *_vertices, const u16 *_elements, u32 _count)
+{
+	u32 i;
+	for (i = 0; i < _count; ++i)
+		_vertices[_elements[i]].z = drw.kept[i];
+}
+
 /* Triangles of which a vertex is outside what the RSP clips to, clipped as
  * the RSP clips them, in order, a run at a time */
-static void draw_clipped(const SPVertex *_vertices, const u16 *_elements, u32 _count)
+static void draw_clipped(SPVertex *_vertices, const u16 *_elements, u32 _count)
 {
 	const u32 run = (u32)(sizeof(drw.clipped) / sizeof(drw.clipped[0])) / GLI_TRI_CLIP_MAX / 3 * 3;
-	u32 first;
+	f32 z;
+	const bool one = one_depth(&z);
+	u32 first, i;
 	for (first = 0; first < _count; first += run) {
 		const u32 count = run < _count - first ? run : _count - first;
 		gli_draw_triangles_params triParams = GLI_DRAW_TRIANGLES_PARAMS_DEFAULT;
@@ -349,14 +393,26 @@ static void draw_clipped(const SPVertex *_vertices, const u16 *_elements, u32 _c
 			triParams.verticesCount = gli_tri_clip(_vertices, _elements + first, count, drw.clipped);
 		else
 			triParams.verticesCount = gli_tri_clip(_vertices + first, NULL, count, drw.clipped);
-		if (triParams.verticesCount == 0)
-			continue;
-		triParams.vertices = drw.clipped;
-		triParams.whole = _elements != NULL ? _vertices : _vertices + first;
-		triParams.wholeElements = _elements != NULL ? _elements + first : NULL;
-		triParams.wholeCount = count;
-		triParams.combiner = current_combiner();
-		gli_ctx.ops->drawTriangles(gli_ctx.impl, &triParams);
+		if (one) {
+			for (i = 0; i < triParams.verticesCount; ++i)
+				set_depth(&drw.clipped[i], z);
+			/* (the whole ones too, which without elements are the draw's own) */
+			if (_elements != NULL)
+				give_depth(_vertices, _elements + first, count, z);
+			else
+				for (i = first; i < first + count; ++i)
+					set_depth(&_vertices[i], z);
+		}
+		if (triParams.verticesCount != 0) {
+			triParams.vertices = drw.clipped;
+			triParams.whole = _elements != NULL ? _vertices : _vertices + first;
+			triParams.wholeElements = _elements != NULL ? _elements + first : NULL;
+			triParams.wholeCount = count;
+			triParams.combiner = current_combiner();
+			gli_ctx.ops->drawTriangles(gli_ctx.impl, &triParams);
+		}
+		if (one && _elements != NULL)
+			take_depth(_vertices, _elements + first, count);
 	}
 }
 
@@ -375,6 +431,9 @@ static void rendered(const SPVertex *_vertices, const u16 *_elements, u32 _count
 
 void gli_drawer_draw_triangles(void)
 {
+	f32 z;
+	bool one;
+
 	if (gli_tris.num == 0 || !can_draw()) {
 		gli_tris.num = 0;
 		gli_tris.maxElement = 0;
@@ -383,10 +442,13 @@ void gli_drawer_draw_triangles(void)
 	}
 
 	prepare_draw_triangle();
+	one = one_depth(&z);
 
-	if (gli_tris.clip != 0) {
+	if (gli_tris.clip != 0)
 		draw_clipped(gli_tris.vertices, gli_tris.elements, gli_tris.num);
-	} else {
+	if (one)
+		give_depth(gli_tris.vertices, gli_tris.elements, gli_tris.num, z);
+	if (gli_tris.clip == 0) {
 		gli_draw_triangles_params triParams = GLI_DRAW_TRIANGLES_PARAMS_DEFAULT;
 		triParams.mode = GLI_DM_TRIANGLES;
 		triParams.flatColors = drw.flatColors;
@@ -401,6 +463,8 @@ void gli_drawer_draw_triangles(void)
 
 	if (config.frameBufferEmulation.enable != 0)
 		rendered(gli_tris.vertices, gli_tris.elements, gli_tris.num);
+	if (one)
+		take_depth(gli_tris.vertices, gli_tris.elements, gli_tris.num);
 
 	gli_tris.num = 0;
 	gli_tris.maxElement = 0;
@@ -472,6 +536,7 @@ void gli_drawer_draw_sprite(void)
 void gli_drawer_draw_dma_triangles(u32 _numVtx)
 {
 	bool clip = 0;
+	f32 z;
 	u32 i;
 
 	if (_numVtx == 0 || !can_draw())
@@ -484,6 +549,9 @@ void gli_drawer_draw_dma_triangles(u32 _numVtx)
 		draw_clipped(drw.dmaVertices, NULL, _numVtx);
 	} else {
 		gli_draw_triangles_params triParams = GLI_DRAW_TRIANGLES_PARAMS_DEFAULT;
+		if (one_depth(&z))
+			for (i = 0; i < _numVtx; ++i)
+				set_depth(&drw.dmaVertices[i], z);
 		triParams.mode = GLI_DM_TRIANGLES;
 		triParams.flatColors = drw.flatColors;
 		triParams.verticesCount = _numVtx;
@@ -529,6 +597,7 @@ void gli_drawer_draw_line(u32 _v0, u32 _v1, f32 _width, u32 _flag)
 {
 	f32 lineWidth = _width;
 	SPVertex vertexBuf[2];
+	f32 z;
 
 	gli_texrect_draw();
 
@@ -557,6 +626,10 @@ void gli_drawer_draw_line(u32 _v0, u32 _v1, f32 _width, u32 _flag)
 
 	vertexBuf[0] = gli_tris.vertices[_v0];
 	vertexBuf[1] = gli_tris.vertices[_v1];
+	if (one_depth(&z)) {
+		set_depth(&vertexBuf[0], z);
+		set_depth(&vertexBuf[1], z);
+	}
 	gli_ctx.ops->drawLine(gli_ctx.impl, lineWidth, vertexBuf);
 }
 

@@ -9,7 +9,6 @@
 #include "gli_drawer.h"
 #include "gli_tri_clip.h"
 #include "Config.h"
-#include "Graphics/gli_context.h"
 
 bool gli_drawer_flat_colors(void)
 {
@@ -63,21 +62,6 @@ void gli_drawer_add_triangle(s32 _v0, s32 _v1, s32 _v2)
 			flat_color(&vertices[elements[i]], &vertices[elements[firstIndex + from]]);
 	}
 
-	if (gDP.otherMode.depthSource == G_ZS_PRIM) {
-		const f32 z = gli_prim_depth_clip();
-		for (i = firstIndex; i < num; ++i) {
-			SPVertex *vtx = &vertices[elements[i]];
-			vtx->z = z * vtx->w;
-		}
-	}
-
-	if (!gli_ctx.clipControl) {
-		if (gli_GBI->NoN && gDP.otherMode.depthCompare == 0 && gDP.otherMode.depthUpdate == 0) {
-			for (i = firstIndex; i < num; ++i)
-				vertices[elements[i]].z = 0.0f;
-		}
-	}
-
 	for (i = firstIndex; i < num; ++i)
 		gli_tris.clip |= gli_tri_clip_vertex_outside(&vertices[elements[i]]);
 }
@@ -128,7 +112,8 @@ static void line_end(SPVertex *_out, const SPVertex *_v, f32 _ySign)
 	*_out = *_v;
 	_out->x = _out->x / _out->w * gSP.viewport.vscale[0] + gSP.viewport.vtrans[0];
 	_out->y = _ySign * _out->y / _out->w * gSP.viewport.vscale[1] + gSP.viewport.vtrans[1];
-	_out->z = _out->z / _out->w * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2];
+	_out->z = gDP.otherMode.depthSource == G_ZS_PRIM ? gDP.primDepth.z :
+		_out->z / _out->w * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2];
 }
 
 void gli_drawer_thick_line(SPVertex *_out, u32 _v0, u32 _v1, f32 _halfWidth, u32 _flag)

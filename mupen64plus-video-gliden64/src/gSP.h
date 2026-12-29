@@ -189,7 +189,7 @@ void gli_gSPT3DUXVertex(u32 v, u32 n, u32 ci);
 void gli_gSPF3DAMVertex( u32 v, u32 n, u32 v0 );
 void gli_gSPDisplayList(u32 dl);
 void gli_gSPBranchList( u32 dl );
-void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval);
+void gli_gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval); /* @zval s15.16 */
 void gli_gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval );
 void gli_gSPDlistCount(u32 count, u32 v);
 void gli_gSPSprite2DBase(u32 _base );

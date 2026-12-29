@@ -41,7 +41,7 @@ void gli_F3DEX_Quad( u32 w0, u32 w1 )
 
 void gli_F3DEX_Branch_Z( u32 w0, u32 w1 )
 {
-	gli_gSPBranchLessZ(gDP.half_1, _SHIFTR(w0, 1, 11), _SHIFTR(w1, 16, 16));
+	gli_gSPBranchLessZ(gDP.half_1, _SHIFTR(w0, 1, 11), w1);
 }
 
 void gli_F3DEX_Load_uCode( u32 w0, u32 w1 )

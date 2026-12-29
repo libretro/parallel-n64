@@ -78,10 +78,55 @@ NEAR, NON = 3, 4
 # alpha a color; and fog that begins before the middle of the depth, or goes the
 # other way
 FOG, LOADED, TESTED, UNBLENDED, EARLY, REVERSE = range(5, 11)
+# the ground through the near plane again, a triangle of it at the primitive's
+# depth, before the wall, and the other, of the same vertices, at their own; and
+# all of it at the farthest there is, over nothing
+PRIM, FARTHEST = 11, 12
+# lists that go elsewhere where a vertex is nearer than so much, by the depth it
+# has on the screen or (F3DZEX) by w: green where they do, red where not
+BRANCH, BRANCH_W = 13, 14
+WS = (3.0, 2.0, 1.5, 0.5)
+# (the vertex, its w, the value): the depth of one is 511 + 511 * z / w
+BRANCHES = [(k, w, v) for k, w in enumerate(WS) for v in
+            sorted({max(int(511 + 511 * min(max((2.5 * (w - 1) - 2.4) / w, -1), 1)) + d, 0) for d in (-200, -24, 24, 200, 400)})]
+BRANCHES_W = [(k, w, v) for k, w in enumerate(WS) for v in range(5)]
+
+
+def branches(ground):
+    return BRANCHES_W if ground == BRANCH_W else BRANCHES
+
+
+def branch_place(i):
+    return 20 + i % 7 * 40, 20 + i // 7 * 48
+
+
+def branch_scene(ex2, ground):
+    """a cell for each branch, by the vertices 0 to 3; a triangle of the first
+    three at the primitive's depth before them"""
+    call, end, half, less = (0xDE000000, 0xDF000000, 0xE1000000, 0x04) if ex2 else (0x06000000, 0xB8000000, 0xB4000000, 0xB0)
+    head = [0xED000000, 0x005003C0, 0xE7000000, 0, 0xFF10013F, hle.FB, 0xEF300000, 0, 0xF7000000, 0x18C718C7, 0xF64FC3BC, 0, 0xE7000000, 0]
+    head += [0xDC080008, hle.VP, 0xDA380007, hle.MTX, 0xDA380003, hle.MTX + 64, 0xDB0E0000, 0xFFFF, 0xD9000000, 0x200004] if ex2 else \
+        [0x03800010, hle.VP, 0x01030040, hle.MTX, 0x01020040, hle.MTX + 64, 0xBC00000E, 0xFFFF, 0xB6000000, 0xFFFFFFFF, 0xB7000000, 0x204]
+    head += [0xEF000CF0, 4, 0xEE000000, 0x7FFF0000, 0xFCFFFFFF, 0xFFFE793C, 0x01004008 if ex2 else 0x04000000 | 4 << 10 | 63, VERTICES]
+    head += [0x05000000 | 1 << 9 | 2 << 1, 0] if ex2 else [0xBF000000, 1 << 9 | 2 << 1]
+    head += [0xE7000000, 0, 0xEF300000, 0]
+    lists, at = [], LIST + 4 * (len(head) + 2 * len(branches(ground)) + 6)
+    for i, (vtx, _, value) in enumerate(branches(ground)):
+        x, y = branch_place(i)
+        rect = [0xF6000000 | (x + 31) * 4 << 12 | (y + 31) * 4, x * 4 << 12 | y * 4, 0xE7000000, 0, end, 0]
+        one = [half, 0, less << 24 | vtx * 5 << 12 | vtx * 2, value << (0 if ground == BRANCH_W else 16), 0xF7000000, 0xF801F801] + rect
+        one[1] = at + 4 * (len(lists) + len(one))
+        head += [call, at + 4 * len(lists)]
+        lists += one + [0xF7000000, 0x07C107C1] + rect
+    words = head + [0xE7000000, 0, 0xE9000000, 0, end, 0] + lists
+    vertices = b"".join(struct.pack(">hhhHhhBBBB", 8 * k, 8 * (k & 1), int((w - 1) * 256), 0, 0, 0, 255, 255, 255, 255) for k, w in enumerate(WS))
+    return struct.pack(">%dI" % len(words), *words), vertices
 
 
 def scene(ex2, ground):
     """the list and its vertices"""
+    if ground in (BRANCH, BRANCH_W):
+        return branch_scene(ex2, ground)
     out, vertices = [], []
 
     def cmd(a, b=0):
@@ -91,7 +136,7 @@ def scene(ex2, ground):
     cmd(0xE7000000)
     cmd(0xFF10013F, hle.FB)
     cmd(0xEF300000)
-    if ground in (NEAR, NON):
+    if ground in (NEAR, NON, PRIM, FARTHEST):
         cmd(0xFE000000, DEPTH)
         cmd(0xFF10013F, DEPTH)
         cmd(0xF7000000, 0xFFFCFFFC)
@@ -137,8 +182,9 @@ def scene(ex2, ground):
         cmd(0xFCFFFFFF, 0xFFFE793C)
         texture(0, 0)
         geometry(SMOOTH)
-        if ground in (NEAR, NON):
-            cmd(0xEF000CF0, 0x0F0A4230)
+        if ground in (NEAR, NON, PRIM, FARTHEST):
+            cmd(0xEF000CF0, 0x0F0A4230 | (4 if ground >= PRIM else 0))
+            cmd(0xEE000000, 0x7FFF0000 if ground == FARTHEST else 0x08000000)
             geometry(SMOOTH | 1)
         elif ground > 1:
             cmd(0xEF100CF0, (0x0F0A4000 if ground == UNBLENDED else 0xCB024000) | (ground == TESTED))
@@ -160,7 +206,10 @@ def scene(ex2, ground):
         for a, b, c in (FIRST, SECOND):
             word = a << 17 | b << 9 | c << 1
             cmd(*((0x05000000 | word, 0) if ex2 else (0xBF000000, word)))
-        if ground in (NEAR, NON):
+            if ground == PRIM:
+                cmd(0xE7000000)
+                cmd(0xEF000CF0, 0x0F0A4230)
+        if ground in (NEAR, NON, PRIM):
             for x, y, w in WALL:
                 vertices.append(struct.pack(">hhhHhhBBBB", x, y, int((w - 1) * 256), 0, 0, 0, 200, 40, 220, 255))
             cmd(0x01004008, VERTICES + 64)
@@ -220,8 +269,13 @@ def cartridge(path, ex2, ground):
     data = bytearray((b"\0" * 0x40 + text + b"\0").ljust(0x800, b"\0"))
     if ground == NON:
         data = bytearray(data.replace(b"F3DEX    ", b"F3DEX.NoN"))
+    if ground == BRANCH_W:
+        data = bytearray(data.replace(b"F3DEX       fifo 2.05 ", b"F3DZEX.NoN  fifo 2.06H"))
+    if ground in (BRANCH, BRANCH_W):
+        # (what angrylion's knows them by: the microcode's text reads it so)
+        data[0x700:0x708] = struct.pack(">2I", 0x94000380, 0x84000006 if ground == BRANCH_W else 0x8C00001C)
     if ground >= NEAR:
-        data[0x1a8:0x1b0] = struct.pack(">4h", 0, 0, int(ground != NON), 1)
+        data[0x1a8:0x1b0] = struct.pack(">4h", 0, 0, int(ground not in (NON, BRANCH_W)), 1)
         # (and what angrylion's knows such data by: the constants after it, 2.08's)
         data[0x1b0:0x1d0] = struct.pack(">16H", 0xFFFF, 4, 8, 0x7F00, 0, 0, 0, 0, 0, 0, 0x1000, 0x1CC, 0, 0xFFF8, 0, 0x20)
     # z is as near as the near plane at w 1.4
@@ -242,7 +296,9 @@ def points(ground):
     """(what, x, y), one near the middle of each triangle and on the screen"""
     out = []
     if ground:
-        if ground in (NEAR, NON):
+        if ground in (BRANCH, BRANCH_W):
+            return [("the vertex at w %.1f, less than %d" % (w, v), branch_place(i)[0] + 16, branch_place(i)[1] + 16) for i, (_, w, v) in enumerate(branches(ground))]
+        if ground in (NEAR, NON, PRIM, FARTHEST):
             return [("the ground at %d, %d" % (x, y), x, y) for y in (150, 160, 191, 204, 214, 228) for x in (24, 90, 160, 230, 296)]
         return [("the ground%s at %d, %d" % (", in fog," if ground > 1 else "", x, y), x, y)
                 for y in ((172, 178, 184, 190) if ground >= FOG else (180, 196, 212, 228)) for x in (24, 90, 160, 230, 296)]
@@ -289,7 +345,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         # (angrylion's F3DEX cuts by the microcode's data, more than there is of it here)
-        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE)):
+        for ex2, ground in ((0, 0), (1, 0), (1, 1), (1, 2), (1, NEAR), (1, NON), (1, FOG), (1, LOADED), (1, TESTED), (1, UNBLENDED), (1, EARLY), (1, REVERSE), (1, PRIM), (1, FARTHEST), (0, BRANCH), (1, BRANCH), (1, BRANCH_W)):
             rom, want = os.path.join(tmp, "triangles%d%d.z64" % (ex2, ground)), None
             cartridge(rom, ex2, ground)
             for api, host, gfx, options in runs:
@@ -305,7 +361,7 @@ def main():
                     # coordinates than there is of it here)
                     want = [RGB[2] if what.startswith("the second texture") else RGB[2 if k & 1 else 0] if what.startswith("flat") and ("across" in what or "behind" in what) else c
                             for k, ((what, _, _), c) in enumerate(zip(points(ground), got))]
-                    wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground != NEAR]
+                    wrong = [w for (w, _, _), c in zip(points(ground), got) if max(c) < 30 and ground not in (NEAR, PRIM, FARTHEST)]
                 else:
                     wrong = ["%s is %02x%02x%02x, not %02x%02x%02x" % ((what,) + g + w)
                              for (what, _, _), g, w in zip(points(ground), got, want) if max(abs(p - q) for p, q in zip(g, w)) > ((24, 32, 48, 32, 32)[ground] if ground < FOG else 24)
@@ -314,7 +370,7 @@ def main():
                              and not (gfx == "gliden64" and api == "vk" and ground == NON and what in ("the ground at 296, 214", "the ground at 24, 228", "the ground at 296, 228"))]
                 print("%s %-9s %-6s %s%s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX", ("", "the ground, ", "in fog, ", "to the near plane, ", "through the near plane, ",
                                                                                                         "in fog to the near plane, ", "in fog as it was loaded, ", "in fog, its alpha tested, ",
-                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ")[ground],
+                                                                                                        "the fog as a color, ", "in fog from before the middle, ", "in fog the other way, ", "at the primitive's depth, ", "at the farthest, ", "branches, ", "branches by w, ")[ground],
                                            "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:20])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)

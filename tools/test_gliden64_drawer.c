@@ -67,6 +67,9 @@ static void check(int _ok, const char *_what)
 Config gliden64Config;
 gDPInfo gDP;
 gSPInfo gSP;
+static MicrocodeInfo ucode;
+const MicrocodeInfo *gli_GBI = &ucode;
+f32 gli_prim_depth_clip(void) { return gDP.primDepth.z; }
 RSPInfo RSP;
 VIInfo VI;
 gli_window g_window;
@@ -355,7 +358,17 @@ static void c_tex_params(void *_i, const gli_tex_parameters *_p) { (void)_i; tex
 static gli_draw_triangles_params tris[8];
 static int trisDrawn;
 static void c_reset_builder(void *_i) { (void)_i; }
-static void c_triangles(void *_i, const gli_draw_triangles_params *_p) { (void)_i; tris[trisDrawn++ & 7] = *_p; say("triangles"); }
+/* the depths the first four came with */
+static f32 drawnZ[4];
+static void c_triangles(void *_i, const gli_draw_triangles_params *_p)
+{
+	u32 i;
+	(void)_i;
+	for (i = 0; i < 4 && i < _p->verticesCount; ++i)
+		drawnZ[i] = ((const SPVertex *)_p->vertices)[i].z;
+	tris[trisDrawn++ & 7] = *_p;
+	say("triangles");
+}
 static gli_draw_rects_params rects;
 static int rectsDrawn;
 static void c_rects(void *_i, const gli_draw_rects_params *_p) { (void)_i; rects = *_p; rectsDrawn++; say("rects"); }
@@ -656,6 +669,37 @@ static void test_triangles(void)
 		gli_drawer_draw_triangles();
 		check(clipCalls == 1 && trisDrawn == 0, "nothing left of a run: not drawn");
 		clipOut = 3;
+	}
+
+	/* at the primitive's depth: the draw is, the vertices keep theirs */
+	{
+		static const u32 modify[4] = { 0, 0, MODIFY_Z, 0 };
+		u32 clip, i;
+		for (i = 0; i < 4; ++i) {
+			gli_tris.vertices[i].z = 10.0f + i;
+			gli_tris.vertices[i].w = 2.0f;
+			gli_tris.vertices[i].modify = modify[i];
+		}
+		gDP.otherMode.depthSource = G_ZS_PRIM;
+		gDP.primDepth.z = 0.25f;
+		for (clip = 0; clip < 2; ++clip) {
+			quiet();
+			add_triangles(9, 3);
+			gli_tris.clip = clip;
+			gli_drawer_draw_triangles();
+			check(trisDrawn == 1, "drawn at the primitive's depth");
+			if (!clip)
+				check(drawnZ[0] == 0.5f && drawnZ[1] == 0.5f && drawnZ[2] == 0.25f && drawnZ[3] == 0.5f,
+					"every vertex at it, over w unless the game placed it");
+			for (i = 0; i < 4; ++i)
+				check(gli_tris.vertices[i].z == 10.0f + i, "and at its own again");
+		}
+		gDP.otherMode.depthSource = 0;
+		quiet();
+		add_triangles(6, 3);
+		gli_drawer_draw_triangles();
+		check(drawnZ[0] == 10.0f && drawnZ[3] == 13.0f, "at their own where the primitive's is not asked for");
+		memset(gli_tris.vertices, 0, 4 * sizeof(gli_tris.vertices[0]));
 	}
 }
 

@@ -45,7 +45,7 @@ void gli_drawer_depth_state(gli_depth_state *_out)
 			case ZMODE_OPA:
 			case ZMODE_XLU:
 				/* Max with a far primitive depth, else Infront */
-				_out->compare = gDP.otherMode.depthSource == G_ZS_PRIM && gDP.primDepth.z == 1.0f ?
+				_out->compare = gDP.otherMode.depthSource == G_ZS_PRIM && gli_prim_depth_clip() == 1.0f ?
 					GLI_CMP_LEQUAL : GLI_CMP_LESS;
 				break;
 			case ZMODE_DEC:

@@ -104,11 +104,10 @@ static void uc1_branch_z(uint32_t w0, uint32_t w1)
    uint32_t branchdl    = gDP.half_1;
    uint32_t address     = RSP_SegmentToPhysical(branchdl);
    uint32_t vtx         = (w0 >> 1) & 0x7FF;
-   uint32_t zTest;
 
    if (vtx >= MAX_VTX)
       return;
-   zTest = (uint32_t)((rdp.vtx[vtx].z / rdp.vtx[vtx].w) * 1023.0f);
-   if (zTest > 0x03FF || zTest <= w1)
+   if (rsp_branch_less(rdp.vtx[vtx].z, rdp.vtx[vtx].w, gSP.viewport.vscale[2] / 32.0f, gSP.viewport.vtrans[2] / 32.0f,
+            w1, rdp.branch_by_w))
       __RSP.PC[__RSP.PCi] = address;
 }

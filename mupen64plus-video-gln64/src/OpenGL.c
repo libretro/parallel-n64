@@ -376,7 +376,7 @@ static void _updateStates(void)
                case ZMODE_XLU:
                   // Max || Infront;
                   GLN_Disable(POLYGON_OFFSET_FILL);
-                  if (gDP.otherMode.depthSource == G_ZS_PRIM && gDP.primDepth.z == 1.0f)
+                  if (gDP.otherMode.depthSource == G_ZS_PRIM && gln64_prim_depth() == 1.0f)
                      // Max
                      GLN_DepthFunc(GL_LEQUAL);
                   else
@@ -667,7 +667,6 @@ void OGL_AddTriangle(int v0, int v1, int v2)
    uint32_t i;
    const uint32_t outside = OGL.triangles.vertices[v0].clip | OGL.triangles.vertices[v1].clip | OGL.triangles.vertices[v2].clip;
    struct SPVertex *vtx = NULL;
-   uint32_t first;
 
    /* the last flat triangle's vertices can be this one's too */
    if (!(gSP.geometryMode & G_SHADING_SMOOTH) && OGL.triangles.num)
@@ -676,7 +675,6 @@ void OGL_AddTriangle(int v0, int v1, int v2)
    if (OGL.triangles.num + 3 * (RSP_CLIP_CORNERS - 2) > ELEMBUFF_SIZE ||
          OGL.triangles.corners + RSP_CLIP_CORNERS > CORNERBUFF_SIZE)
       OGL_DrawTriangles();
-   first = OGL.triangles.num;
 
    OGL.triangles.elements[OGL.triangles.num++] = v0;
    OGL.triangles.elements[OGL.triangles.num++] = v1;
@@ -717,15 +715,6 @@ void OGL_AddTriangle(int v0, int v1, int v2)
 
    if (outside & CLIP_OUTSIDE)
       cut_triangle();
-
-	if (gDP.otherMode.depthSource == G_ZS_PRIM)
-   {
-		for (i = first; i < OGL.triangles.num; ++i)
-      {
-			vtx = (struct SPVertex*)&OGL.triangles.vertices[OGL.triangles.elements[i]];
-			vtx->z = gDP.primDepth.z * vtx->w;
-		}
-	}
 }
 
 void OGL_AddTriangleST(const int v[3], const float st[3][2])
@@ -749,6 +738,31 @@ void OGL_AddTriangleST(const int v[3], const float st[3][2])
    OGL_AddTriangle(at, at + 1, at + 2);
 }
 
+/* @n elements drawn, at the primitive's depth where that is the source. The
+ * vertices have their own again after: another triangle can have them, and a
+ * branch goes by it. */
+static void draw_elements(GLenum mode, int n, const GLushort *elements)
+{
+   static float kept[ELEMBUFF_SIZE];
+   struct SPVertex *vertices = OGL.triangles.vertices;
+   const bool prim = gDP.otherMode.depthSource == G_ZS_PRIM;
+   int i;
+
+   if (prim)
+   {
+      const float z = gln64_prim_depth();
+      /* (each can be there more than once) */
+      for (i = 0; i < n; i++)
+         kept[i] = vertices[elements[i]].z;
+      for (i = 0; i < n; i++)
+         vertices[elements[i]].z = z * vertices[elements[i]].w;
+   }
+   GLN_DrawElements(mode, n, GL_UNSIGNED_SHORT, elements);
+   if (prim)
+      for (i = 0; i < n; i++)
+         vertices[elements[i]].z = kept[i];
+}
+
 void OGL_DrawTriangles(void)
 {
    if (OGL.triangles.num == 0)
@@ -756,7 +770,7 @@ void OGL_DrawTriangles(void)
 
    OGL_prepareDrawTriangle(false);
 
-   GLN_DrawElements(GL_TRIANGLES, OGL.triangles.num, GL_UNSIGNED_SHORT, OGL.triangles.elements);
+   draw_elements(GL_TRIANGLES, OGL.triangles.num, OGL.triangles.elements);
    OGL.triangles.num = 0;
    OGL.triangles.corners = 0;
 }
@@ -785,7 +799,7 @@ void OGL_DrawLine(int v0, int v1, float width )
    elem[0] = v0;
    elem[1] = v1;
    GLN_LineWidth( width * OGL.scaleX );
-   GLN_DrawElements(GL_LINES, 2, GL_UNSIGNED_SHORT, elem);
+   draw_elements(GL_LINES, 2, elem);
 }
 
 void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
@@ -1340,6 +1354,7 @@ bool OGL_Start(void)
    OGL.triangles.corners = 0;
    OGL.triangles.clipRatio = 1;
    OGL.triangles.noNear = 0;
+   OGL.triangles.branchByW = 0;
 
    return true;
 }

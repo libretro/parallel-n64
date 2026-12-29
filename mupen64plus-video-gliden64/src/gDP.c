@@ -120,7 +120,11 @@ void gli_gDPSetOtherMode( u32 mode0, u32 mode1 )
 
 void gli_gDPSetPrimDepth( u16 z, u16 dz )
 {
+	const bool farthest = gli_prim_depth_clip() == 1.0f;
 	gDP.primDepth.z = _FIXED2FLOAT(_SHIFTR(z, 0, 15), 15);
+	/* (it is compared otherwise) */
+	if (farthest != (gli_prim_depth_clip() == 1.0f))
+		gDP.changed |= CHANGED_RENDERMODE;
 	gDP.primDepth.deltaZ = _FIXED2FLOAT(_SHIFTR(dz, 0, 15), 15);
 }
 

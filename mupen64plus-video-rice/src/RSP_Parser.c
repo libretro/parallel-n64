@@ -39,6 +39,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RenderTexture.h"
 #include "Video.h"
 #include "ucode.h"
+#include "../../Graphics/RSP/rsp_branch.h"
 #include "../../Graphics/RSP/rsp_clip.h"
 
 
@@ -735,6 +736,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
             lastUcodeInfo.ucSize = ucSize;
             ucodeCheckedLines = UsedUcodes[usedUcodeIndex].lines;
             gRSP.noNear       = UsedUcodes[usedUcodeIndex].noNear;
+            gRSP.branchByW    = UsedUcodes[usedUcodeIndex].branchByW;
             gRSP.bRejectVtx   = UsedUcodes[usedUcodeIndex].reject;
             return UsedUcodes[usedUcodeIndex].ucode;
         }
@@ -807,6 +809,7 @@ uint32_t DLParser_CheckUcode(uint32_t ucStart, uint32_t ucDStart, uint32_t ucSiz
        UsedUcodes[usedUcodeIndex].used = true;
        UsedUcodes[usedUcodeIndex].lines = ucodeCheckedLines;
        UsedUcodes[usedUcodeIndex].noNear = gRSP.noNear = rsp_clip_no_near(gfx_info.RDRAM, g_dwRamSize, ucDStart) != 0;
+       UsedUcodes[usedUcodeIndex].branchByW = gRSP.branchByW = rsp_branch_by_w(gfx_info.RDRAM, g_dwRamSize, ucDStart);
        UsedUcodes[usedUcodeIndex].reject = gRSP.bRejectVtx;
        strcpy( UsedUcodes[usedUcodeIndex].rspstr, (char*)str );
 

@@ -151,7 +151,6 @@ extern XVECTOR4 g_vtxNonTransformed[MAX_VERTS];
 
 void RSP_GBI1_BranchZ(Gfx *gfx)
 {
-   float vtxdepth;
    uint32_t vtx;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     SP_Timing(RSP_GBI1_BranchZ);
@@ -159,9 +158,9 @@ void RSP_GBI1_BranchZ(Gfx *gfx)
     vtx = ((gfx->words.w0)&0xFFF)>>1;
     if (vtx >= MAX_VERTS)
         return;
-    vtxdepth = g_vecProjected[vtx].z/g_vecProjected[vtx].w;
 
-    if( vtxdepth <= (int32_t)(gfx->words.w1) || g_curRomInfo.bForceDepthBuffer )
+    if( rsp_branch_less(g_vtxTransformed[vtx].z, g_vtxTransformed[vtx].w, gRSP.fViewScaleZ, gRSP.fViewTransZ,
+             gfx->words.w1, gRSP.branchByW) || g_curRomInfo.bForceDepthBuffer )
     {
         uint32_t dwPC = __RSP.PC[__RSP.PCi];       /* This points to the next instruction */
         uint32_t dwDL = *(uint32_t *)(rdram_u8 + dwPC-12);

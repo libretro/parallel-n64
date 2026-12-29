@@ -44,7 +44,7 @@ void gln64gSPCBFDVertex( uint32_t v, uint32_t n, uint32_t v0 );
 void gln64gSPDisplayList( uint32_t dl );
 void gln64gSPDMADisplayList( uint32_t dl, uint32_t n );
 void gln64gSPBranchList( uint32_t dl );
-void gln64gSPBranchLessZ( uint32_t branchdl, uint32_t vtx, float zval );
+void gln64gSPBranchLessZ( uint32_t branchdl, uint32_t vtx, uint32_t zval ); /* @zval s15.16 */
 void gln64gSPDlistCount(uint32_t count, uint32_t v);
 void gln64gSPSprite2DBase( uint32_t base );
 void gln64gSPDMATriangles( uint32_t tris, uint32_t n );

@@ -807,9 +807,6 @@ bool F5INDI_AddVertices(const u32 _vert[3], SPVertex * _vertices)
 			vtx->flat_a = (gSP.geometryMode & G_FOG) != 0 ? vtx->a : gDP.primColor.a;
 		}
 
-		if (gDP.otherMode.depthSource == G_ZS_PRIM)
-			vtx->z = gli_prim_depth_clip() * vtx->w;
-
 		dma[i] = *vtx;
 	}
 

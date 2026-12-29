@@ -202,6 +202,8 @@ void InitRenderBase(void)
     gRSP.ucode      = 1;
     gRSP.vertexMult = 10;
     gRSP.noNear     = false;
+    gRSP.branchByW  = 0;
+    gRSP.fViewScaleZ = gRSP.fViewTransZ = 511.0f;
     gRSP.bRejectVtx = false;
 
     gRDP.texturesAreReloaded = false;

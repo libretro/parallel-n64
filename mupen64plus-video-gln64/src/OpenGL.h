@@ -79,6 +79,7 @@ typedef struct triangles_t
    int         corners;    /* of CORNERBUFF_SIZE, taken by those batched */
    int         clipRatio;
    int         noNear;     /* the microcode cuts nothing at the near plane */
+   int         branchByW;  /* and branches by w (rsp_branch.h) */
 } triangles_t;
 
 typedef struct

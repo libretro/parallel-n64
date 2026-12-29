@@ -161,6 +161,7 @@ typedef struct {
     uint32_t  variant;
     bool      lines;    /* a line ucode, L3DEX or L3DEX2 */
     bool      noNear;   /* one without near clipping (rsp_clip.h) */
+    int       branchByW; /* and that branches by w (rsp_branch.h) */
     bool      reject;
     char    rspstr[200];
 

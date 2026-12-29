@@ -324,6 +324,7 @@ struct RDP
    float clip_min_x, clip_max_x, clip_min_y, clip_max_y;
    float clip_ratio;    /* of the guard band (rsp_clip.h) */
    int no_near_clip;    /* the microcode cuts nothing at the near plane */
+   int branch_by_w;     /* and branches by w (rsp_branch.h) */
 
    int updatescreen;
 

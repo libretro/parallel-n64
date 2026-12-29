@@ -27,6 +27,7 @@ Config config;
 gDPInfo gDP;
 gSPInfo gSP;
 const MicrocodeInfo *gli_GBI;
+f32 gli_prim_depth_clip(void) { return gDP.primDepth.z; }
 
 static int failures;
 

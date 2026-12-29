@@ -289,12 +289,15 @@ void ricegSPViewport(uint32_t v)
       return;
 
    /* v is offset into RD_RAM of 8 x 16bits of data: scale x, y, z and
-      translation x, y, z, each padded; the z and the pads not read */
+      translation x, y, z, each padded; the pads not read */
    scale[0] = *(short *)(rdram_u8 + ((v+(0*2))^0x2));
    scale[1] = *(short *)(rdram_u8 + ((v+(1*2))^0x2));
 
    trans[0] = *(short *)(rdram_u8 + ((v+(4*2))^0x2));
    trans[1] = *(short *)(rdram_u8 + ((v+(5*2))^0x2));
+
+   gRSP.fViewScaleZ = *(short *)(rdram_u8 + ((v+(2*2))^0x2));
+   gRSP.fViewTransZ = *(short *)(rdram_u8 + ((v+(6*2))^0x2));
 
    nCenterX = trans[0]/4;
    nCenterY = trans[1]/4;

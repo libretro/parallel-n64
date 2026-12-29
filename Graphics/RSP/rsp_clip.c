@@ -1,6 +1,7 @@
 /* Triangles cut as the RSP cuts them (rsp_clip.h). C89. */
 #include <string.h>
 
+#include "rsp_branch.h"
 #include "rsp_clip.h"
 
 static float plane_distance(const float *v, unsigned plane, float ratio, int no_near)
@@ -81,9 +82,26 @@ unsigned rsp_clip_triangle(const float *const tri[3], unsigned floats, float rat
    return n;
 }
 
-int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data)
+/* Where the name of the microcode whose data is at @data is in it, after "RSP
+ * Gfx ucode "; 0 with none, or with no room for the data */
+static uint32_t ucode_name(const uint8_t *bytes, uint32_t size, uint32_t data)
 {
    static const char before[] = "RSP Gfx ucode ";
+   uint32_t at, k;
+
+   if (size < 0x800 || data > size - 0x800)
+      return 0;
+   for (at = data; at < data + 0x800 - 32; at++)
+   {
+      for (k = 0; k < sizeof(before) - 1 && bytes[(at + k) ^ 3] == (uint8_t)before[k]; k++) ;
+      if (k == sizeof(before) - 1)
+         return at + k;
+   }
+   return 0;
+}
+
+int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data)
+{
    /* x, y, z and w of that near plane */
    static const uint8_t row[8] = { 0, 0, 0, 0, 0, 0, 0, 1 };
    const uint8_t *bytes = (const uint8_t*)rdram;
@@ -92,12 +110,10 @@ int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data)
    data &= 0x1fffffff;
    if (size < 0x800 || data > size - 0x800)
       return 0;
-   for (at = data; at < data + 0x800 - 32; at++)
+   at = ucode_name(bytes, size, data);
+   if (at)
    {
-      for (k = 0; k < sizeof(before) - 1 && bytes[(at + k) ^ 3] == (uint8_t)before[k]; k++) ;
-      if (k < sizeof(before) - 1)
-         continue;
-      for (at += k, k = 0; k < 12 && bytes[(at + k) ^ 3] > ' '; k++)
+      for (k = 0; k < 12 && bytes[(at + k) ^ 3] > ' '; k++)
          if (bytes[(at + k) ^ 3] == '.')
          {
             const uint8_t a = bytes[(at + k + 1) ^ 3], b = bytes[(at + k + 2) ^ 3], c = bytes[(at + k + 3) ^ 3];
@@ -107,4 +123,16 @@ int rsp_clip_no_near(const void *rdram, uint32_t size, uint32_t data)
    }
    for (k = 0; k < sizeof(row) && bytes[(data + 0x98 + k) ^ 3] == row[k]; k++) ;
    return k == sizeof(row);
+}
+
+int rsp_branch_by_w(const void *rdram, uint32_t size, uint32_t data)
+{
+   static const char name[] = "F3DZEX";
+   const uint8_t *bytes = (const uint8_t*)rdram;
+   const uint32_t at = ucode_name(bytes, size, data & 0x1fffffff);
+   uint32_t k;
+   for (k = 0; at && k < sizeof(name) - 1; k++)
+      if (bytes[(at + k) ^ 3] != (uint8_t)name[k])
+         return 0;
+   return at != 0;
 }

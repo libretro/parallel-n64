@@ -237,6 +237,7 @@ uint8_t microcode[4096];
 uint32_t uc_crc;
 
 /* ** UCODE FUNCTIONS ** */
+#include "../../../Graphics/RSP/rsp_branch.h"
 #include "../../../Graphics/RSP/rsp_clip.h"
 #include "ucode.h"
 #include "glide64_gDP.h"

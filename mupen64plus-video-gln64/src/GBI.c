@@ -9,6 +9,7 @@
 
 #include <encodings/crc32.h>
 
+#include "../../Graphics/RSP/rsp_branch.h"
 #include "../../Graphics/RSP/rsp_clip.h"
 #include "gles2N64.h"
 #include "GBI.h"
@@ -224,6 +225,7 @@ MicrocodeInfo *GBI_DetectMicrocode( uint32_t uc_start, uint32_t uc_dstart, uint1
    current->dataAddress = uc_dstart;
    current->dataSize = uc_dsize;
    current->NoN = rsp_clip_no_near(gfx_info.RDRAM, RDRAMSize, uc_dstart) != 0;
+   current->branchByW = rsp_branch_by_w(gfx_info.RDRAM, RDRAMSize, uc_dstart);
    current->type = NONE;
 
    // See if we can identify it by CRC
@@ -336,6 +338,7 @@ void GBI_MakeCurrent( MicrocodeInfo *current )
    int i;
 
    OGL.triangles.noNear = current->NoN;
+   OGL.triangles.branchByW = current->branchByW;
    if (current != GBI.top)
    {
       if (current == GBI.bottom)
