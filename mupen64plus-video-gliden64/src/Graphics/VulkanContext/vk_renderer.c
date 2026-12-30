@@ -431,6 +431,7 @@ struct vkr_renderer
    int force_generic;
    int strict; /* tools/ci: a pipeline prewarm did not build is a failure */
    int wait_client; /* tools: a client's own pipelines waited for */
+   unsigned max_sets; /* of a frame's descriptor pool */
    int strict_own;  /* tools/ci: a client's own pipeline not built ahead is a failure */
    int prewarmed;
    /* the pipeline cache it was lent, to tell whether it changed */
@@ -2954,6 +2955,25 @@ static uint32_t image_key(const vkr_renderer *r, unsigned h)
    return (uint32_t)r->images[h].gen << 16 | h;
 }
 
+/* Room for one more set, before a draw begins its pass: with the pool spent,
+ * as when a frame goes on without being shown, what is recorded runs, the GPU
+ * catches up and it starts over. That ends the pass, and with it what is
+ * bound. */
+static void descriptors_room(vkr_renderer *r)
+{
+   vkr_frame *f = r->f;
+   uint32_t last;
+
+   if (f->n_sets < r->max_sets)
+      return;
+   flush(r);
+   last = f->last_serial;
+   wait_serial(r, last);
+   F(ResetDescriptorPool)(r->device, f->dpool, 0);
+   f->n_sets = 0;
+   f->set_stamp++;
+}
+
 static VkDescriptorSet descriptors(vkr_renderer *r)
 {
    uint32_t key[VKR_BIND_COUNT];
@@ -2984,19 +3004,6 @@ static VkDescriptorSet descriptors(vkr_renderer *r)
       }
       if (memcmp(c->key, key, sizeof(key)) == 0)
          return c->set;
-   }
-
-   if (f->n_sets >= MAX_DESC_SETS)
-   {
-      /* the pool is spent: the GPU catches up and it starts over */
-      uint32_t last;
-      flush(r);
-      last = f->last_serial;
-      wait_serial(r, last);
-      F(ResetDescriptorPool)(r->device, f->dpool, 0);
-      f->n_sets = 0;
-      f->set_stamp++;
-      e = NULL;
    }
 
    memset(&ai, 0, sizeof(ai));
@@ -3091,6 +3098,7 @@ static int draw_begin(vkr_renderer *r, int rect, int lines, int strip)
    if (!lines && r->enable[VKR_CAP_CULL] && r->cull_mode == VKR_CULL_BOTH)
       return 0;
 
+   descriptors_room(r);
    want_depth_ro(r, samples_depth_attachment(r));
    prepare_textures(r);
    if (!begin_pass(r))
@@ -5531,6 +5539,14 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
    /* for tools/ci: every combiner through the generic shader */
    r->force_generic = getenv("GLIDEN64_VULKAN") != NULL && strcmp(getenv("GLIDEN64_VULKAN"), "generic") == 0;
    r->strict = getenv("GLIDEN64_VULKAN_STRICT") != NULL;
+   r->max_sets = MAX_DESC_SETS;
+   if (getenv("GLIDEN64_VULKAN_SETS"))
+   {
+      /* tools/ci: a pool that is soon spent */
+      const int sets = atoi(getenv("GLIDEN64_VULKAN_SETS"));
+      if (sets > 0 && sets < MAX_DESC_SETS)
+         r->max_sets = (unsigned)sets;
+   }
    if (getenv("GLIDEN64_VULKAN_NO_PREWARM"))
       r->listing = atoi(getenv("GLIDEN64_VULKAN_NO_PREWARM")) > 1 ? (unsigned)atoi(getenv("GLIDEN64_VULKAN_NO_PREWARM")) : 1;
    r->wait_client = getenv("PARALLEL_RDP_TEST_WAIT_PIPELINES") != NULL;

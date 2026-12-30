@@ -481,6 +481,14 @@ def main():
                               ["parallel-n64-gliden64-EnableFBEmulation=True",
                                "parallel-n64-gliden64-EnableCopyColorToRDRAM=Async",
                                "parallel-n64-gliden64-EnableCopyDepthToRDRAM=Software"])
+    # a frame that spends the descriptor pool, with every draw that needs a set
+    failures += compare(a, "few sets", cart.fetch(a.roms, "cube32"), 20,
+                        modes=(("sets", {"GLIDEN64_VULKAN_SETS": "1"}),))
+    with tempfile.TemporaryDirectory() as tmp:
+        rom = os.path.join(tmp, "sets.z64")
+        culling_cartridge(rom, shadow=True)
+        failures += compare(a, "few sets sh", rom, 8, ["parallel-n64-gliden64-EnableFBEmulation=True"],
+                            modes=(("sets", {"GLIDEN64_VULKAN_SETS": "1"}),))
     # GPUs without dynamic blending build a pipeline for each state instead,
     # and those without any dynamic state one for each depth test too, some
     # 160 and 520, megabytes each: of those a software driver is asked for
