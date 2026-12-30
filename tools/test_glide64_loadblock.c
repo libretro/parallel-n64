@@ -1,24 +1,19 @@
-/* test_glide64_loadblock -- Glide64's LoadBlock and LoadTile copies
- * (mupen64plus-video-glide64/src/Glide64/TexLoadBlock.c).
+/* test_glide64_loadblock -- LoadBlock (Graphics/RDP/rdp_load.h, of GLideN64,
+ * Glide64, glN64 and Rice) and Glide64's LoadTile (its TexLoadBlock.c).
  *
- * LoadBlock copies 64-bit words out of RDRAM, byte-swapped, and swaps
- * the two halves of the words on every other line of the texture. Where
- * a line ends comes from adding the command's dxt for each word and
- * looking at the top bit of the sum, which is meant to wrap: with a
- * signed sum that was undefined behaviour (and stopped the sanitized
- * build) for any dxt whose sums pass 2^31. Each word must come out
- * swapped exactly when the top bit of (index * dxt) mod 2^32 is set.
+ * LoadBlock puts 64 bits after 64 bits into TMEM, round its end, and by the lines
+ * that the command's dxt counts: those of an odd one with their halves the other
+ * way round, and as much further on as the tile's own line says. LoadTile copies
+ * whole lines and swaps the halves on every other one.
  *
- * LoadTile copies whole lines and swaps the halves on every other one.
- *
- * Neither needs its texels to begin at a word of RDRAM: LoadBlock went on
- * by a word for each byte up to the next one, and past TMEM with that.
+ * Neither needs its texels to begin at a word of RDRAM.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../mupen64plus-video-glide64/src/Glide64/TexLoadBlock.h"
+#include "../Graphics/RDP/rdp_load.h"
 
 static int failures;
 
@@ -29,37 +24,49 @@ static uint32_t swap32(uint32_t x)
    return (x >> 24) | ((x >> 8) & 0xff00) | ((x << 8) & 0xff0000) | (x << 24);
 }
 
-static void block(int dxt, int cnt)
-{
-   uint32_t src[2 * WORDS + 2];
-   uint32_t dst[2 * WORDS + 2];
-   int i;
+static uint32_t rdram[2 * WORDS + 4], tmem[1024];
 
-   for (i = 0; i < 2 * WORDS + 2; i++)
+/* what TMEM has at the 64 bits @at: those from byte @from of RDRAM, their
+ * halves the other way round or not; -1 for what was there before */
+static int is_from(int at, int from, int swapped)
+{
+   int i;
+   for (i = 0; i < 8; i++)
    {
-      src[i] = 0x01020304u * (uint32_t)(i + 1) + (uint32_t)i;
-      dst[i] = 0xdeadbeefu;
+      const int src = from + (swapped ? i ^ 4 : i);
+      const unsigned got = swap32(tmem[at * 2 + (i >> 2)]) >> (24 - 8 * (i & 3)) & 0xff;
+      if (got != (from < 0 ? 0xeeu : rdram[src >> 2] >> (24 - 8 * (src & 3)) & 0xff))
+         return 0;
+   }
+   return 1;
+}
+
+/* a block of 16-bit texels: each 64 bits by their line, and nothing else */
+static void block(uint32_t dxt, int words, int at, int line, uint32_t off)
+{
+   int from[512], swapped[512], i;
+
+   for (i = 0; i < 2 * WORDS + 4; i++)
+      rdram[i] = 0x01020304u * (uint32_t)(i + 1) + (uint32_t)i;
+   memset(tmem, 0xee, sizeof(tmem));
+   for (i = 0; i < 512; i++)
+      from[i] = -1, swapped[i] = 0;
+   for (i = 0; i < words; i++)
+   {
+      const int t = (int)((uint32_t)i * dxt >> 11), to = (at + i + t * line) & 511;
+      from[to]    = (int)off + i * 8;
+      swapped[to] = t & 1;
    }
 
-   loadBlock(src, dst, 0, dxt, cnt);
+   rdp_load((uint8_t*)tmem, (const uint8_t*)rdram, sizeof(rdram) - 1, off, 0, 2, 2, (uint32_t)at, (uint32_t)line, (uint32_t)words * 4, 1, dxt);
 
-   for (i = 0; i < cnt; i++)
-   {
-      const int swapped = i > 0 && (((uint32_t)i * (uint32_t)dxt) & 0x80000000u) != 0;
-      const uint32_t lo = swap32(src[2 * i]), hi = swap32(src[2 * i + 1]);
-      if (dst[2 * i] != (swapped ? hi : lo) || dst[2 * i + 1] != (swapped ? lo : hi))
+   for (i = 0; i < 512; i++)
+      if (!is_from(i, from[i], swapped[i]))
       {
-         fprintf(stderr, "loadBlock dxt %08x: word %d of %d is %08x %08x, wanted %s\n", (unsigned)dxt, i, cnt,
-               (unsigned)dst[2 * i], (unsigned)dst[2 * i + 1], swapped ? "swapped" : "in order");
+         fprintf(stderr, "LoadBlock dxt %u, %d words from byte %u to %d, line %d: wrong at %d\n", (unsigned)dxt, words, (unsigned)off, at, line, i);
          failures++;
          return;
       }
-   }
-   if (dst[2 * cnt] != 0xdeadbeefu || dst[2 * cnt + 1] != 0xdeadbeefu)
-   {
-      fprintf(stderr, "loadBlock dxt %08x: wrote past its %d words\n", (unsigned)dxt, cnt);
-      failures++;
-   }
 }
 
 static void tile(void)
@@ -97,8 +104,20 @@ static void tile(void)
    }
 }
 
+/* no texel past RDRAM's end is read, and no more than there is of TMEM written */
+static void ends(void)
+{
+   memset(tmem, 0xee, sizeof(tmem));
+   rdp_load((uint8_t*)tmem, (const uint8_t*)rdram, sizeof(rdram) - 1, sizeof(rdram) - 16, 0, 2, 2, 0, 0, 4096, 1, 0);
+   if (!is_from(1, (int)sizeof(rdram) - 8, 0) || !is_from(2, -1, 0))
+   {
+      fprintf(stderr, "LoadBlock: past RDRAM's end\n");
+      failures++;
+   }
+}
+
 /* from any byte of RDRAM, which has the four of a word the other way round */
-static void from_byte(uint32_t off, int by_tile)
+static void from_byte(uint32_t off)
 {
    uint32_t src[24];
    uint32_t dst[18];
@@ -108,10 +127,7 @@ static void from_byte(uint32_t off, int by_tile)
       src[i] = 0x01020304u * (uint32_t)(i + 1) + (uint32_t)i;
    for (i = 0; i < 18; i++)
       dst[i] = 0xdeadbeefu;
-   if (by_tile)
-      loadTile(src, dst, 8, 8, 1, 64, (int)off, dst + 16);
-   else
-      loadBlock(src, dst, off, 0, 8);
+   loadTile(src, dst, 8, 8, 1, 64, (int)off, dst + 16);
    for (i = 0; i < 64; i++)
    {
       const uint32_t at = off + (uint32_t)i;
@@ -119,42 +135,39 @@ static void from_byte(uint32_t off, int by_tile)
       const unsigned got = swap32(dst[i >> 2]) >> (24 - 8 * (i & 3)) & 0xff;
       if (got != want)
       {
-         fprintf(stderr, "%s from byte %u: byte %d is %02x, not %02x\n", by_tile ? "loadTile" : "loadBlock",
-               (unsigned)off, i, got, want);
+         fprintf(stderr, "loadTile from byte %u: byte %d is %02x, not %02x\n", (unsigned)off, i, got, want);
          failures++;
          return;
       }
    }
    if (dst[16] != 0xdeadbeefu || dst[17] != 0xdeadbeefu)
    {
-      fprintf(stderr, "%s from byte %u: wrote past its words\n", by_tile ? "loadTile" : "loadBlock", (unsigned)off);
+      fprintf(stderr, "loadTile from byte %u: wrote past its words\n", (unsigned)off);
       failures++;
    }
 }
 
 int main(void)
 {
+   static const uint32_t steps[] = { 0, 1, 100, 410, 512, 683, 1024, 2047, 2048, 4095 };
    uint32_t off;
-   /* the step the sanitized build stopped on: its eighth sum is 2^31 */
-   block(0x10000000, 32);
-   /* a line every 4 words, every 2, every word */
-   block(0x20000000, WORDS);
-   block(0x40000000, WORDS);
-   block((int)0x80000000u, WORDS);
-   /* steps that do not divide 2^32, a negative one, and none */
-   block(0x0aaaaaab, WORDS);
-   block(0x7fffffff, WORDS);
-   block(-0x12345678, WORDS);
-   block(0, WORDS);
-   block(0x800, 16);
-   block(0x10000000, 1);
-   block(0x10000000, 0);
+   unsigned i;
+
+   for (i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
+   {
+      block(steps[i], WORDS, 0, 0, 0);
+      block(steps[i], WORDS, 500, 0, 0);
+      block(steps[i], 17, 32, 0, 0);
+      block(steps[i], 16, 32, 3, 0);
+      block(steps[i], 1, 511, 0, 0);
+      block(steps[i], 0, 0, 0, 0);
+   }
+   for (off = 0; off < 12; off++)
+      block(512, 32, 8, 0, off);
+   ends();
    tile();
    for (off = 0; off < 12; off++)
-   {
-      from_byte(off, 0);
-      from_byte(off, 1);
-   }
+      from_byte(off);
 
    if (failures)
    {

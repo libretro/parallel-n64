@@ -1,0 +1,112 @@
+#ifndef _RDP_LOAD_H_
+#define _RDP_LOAD_H_
+
+/* Texels from RDRAM into TMEM, as the RDP puts them there. C89.
+ *
+ * It takes 64 bits of the image at a time, and puts them where the tile has the
+ * texel they start with: by its own size, which need not be the image's. Each
+ * goes on from TMEM's end to its start. An odd line has the halves of its 64
+ * bits the other way round. YUV has a way of its own (rdp_yuv.h).
+ *
+ * @tmem is TMEM as its 4096 bytes, in its own order. But the texels of a tile of
+ * 32 bits, which are halved, red and green in TMEM's lower half and blue and
+ * alpha in its upper, are 16 bits each in the host's order and by twos the other
+ * way round, as GLideN64, Glide64 and glN64 read them. */
+
+#include <stdint.h>
+#include <string.h>
+
+#include <retro_endianness.h>
+#include <retro_inline.h>
+
+/* how many of an image's texels, of @image bits (0 to 3 for 4 to 32), are 64 bits */
+#define RDP_LOAD_TEXELS(image) (16u >> (image))
+
+/* the 16 bits of TMEM that texel @s of a line is in, for a tile of @size */
+#define RDP_LOAD_SHORT(size, s) ((size) == 0 ? (s) >> 2 : (size) == 1 ? (s) >> 1 : (s))
+
+/* the 64 bits at @address, that are not of a tile's texels in order */
+static INLINE void rdp_load_apart(uint8_t *tmem, const uint8_t *rdram, uint32_t address,
+      uint32_t size, uint32_t from, uint32_t to, uint32_t odd)
+{
+   /* (as angrylion has it, the second bit gone) */
+   const uint32_t first = (from + to) & 0x7fd;
+   const uint32_t upper = first & 0x400;
+   uint32_t at[4], n;
+
+   for (n = 0; n < 4; n++)
+   {
+      const uint32_t i = ((first + n) & 0x7ff) ^ (odd << 1);
+      at[i & 3] = i & 0x3ff;
+   }
+   if (size == 3)
+   {
+      uint16_t *tmem16    = (uint16_t*)tmem;
+      const uint32_t pair = (to & 2) ^ (odd << 1);
+      for (n = 0; n < 4; n++)
+      {
+         const uint32_t i = at[pair + (n >> 1)] | (n & 1) << 10;
+         tmem16[i ^ 1] = (uint16_t)(rdram[(address + 2 * n) ^ 3] << 8 | rdram[(address + 2 * n + 1) ^ 3]);
+      }
+   }
+   else
+      for (n = 0; n < 4; n++)
+      {
+         const uint32_t i = at[n ^ (odd << 1)] | upper;
+         tmem[2 * i]     = rdram[(address + 2 * n) ^ 3];
+         tmem[2 * i + 1] = rdram[(address + 2 * n + 1) ^ 3];
+      }
+}
+
+/* @texels of an image of @image bits from @address on, on each of @rows lines
+ * @bpl bytes apart, for a tile of @size, @line times 64 bits a line, at the 64
+ * bits @at. A block is of one row, and @dxt 2048ths of a line go by with each 64
+ * bits. RDRAM's words are in the host's order, @last its last address: past it
+ * nothing is loaded. */
+static INLINE void rdp_load(uint8_t *tmem, const uint8_t *rdram, uint32_t last,
+      uint32_t address, uint32_t bpl, uint32_t image, uint32_t size, uint32_t at,
+      uint32_t line, uint32_t texels, uint32_t rows, uint32_t dxt)
+{
+   const uint32_t each  = RDP_LOAD_TEXELS(image);
+   const uint32_t words = (texels + each - 1) / each;
+   const int in_order   = size != 3 && RDP_LOAD_SHORT(size, each) == 4;
+   uint32_t y, i;
+
+   if (image == 0) /* which hangs the RDP */
+      return;
+   for (y = 0; y < rows; y++, address += bpl)
+   {
+      uint32_t from = address, t = y << 11;
+      for (i = 0; i < words; i++, from += 8, t += dxt)
+      {
+         const uint32_t odd   = (t >> 11) & 1;
+         const uint32_t start = at + (((t >> 11) * line) & 0x1ff);
+         if (from > last || last - from < 7)
+            break;
+         if (in_order)
+         {
+            uint8_t *to = tmem + (((start + i) & 0x1ff) << 3);
+            uint32_t w[2], half[2];
+            if (from & 3)
+            {
+               const uint32_t shift = (from & 3) << 3;
+               const uint8_t *word  = rdram + (from & ~3u);
+               uint32_t w2          = 0;
+               memcpy(w, word, sizeof(w));
+               memcpy(&w2, word + 8, sizeof(w2));
+               w[0] = w[0] << shift | w[1] >> (32 - shift);
+               w[1] = w[1] << shift | w2 >> (32 - shift);
+            }
+            else
+               memcpy(w, rdram + from, sizeof(w));
+            half[odd]     = SWAP32(w[0]);
+            half[odd ^ 1] = SWAP32(w[1]);
+            memcpy(to, half, sizeof(half));
+         }
+         else
+            rdp_load_apart(tmem, rdram, from, size, start << 2, RDP_LOAD_SHORT(size, i * each) & 0x7ff, odd);
+      }
+   }
+}
+
+#endif

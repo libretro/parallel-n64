@@ -385,9 +385,9 @@ void glide64gSPObjLoadTxtr(uint32_t tx)
 
             glide64gDPLoadBlock(
                   ((w1 >> 24) & 0x07), 
-                  (w0 >> 14) & 0x3FF, /* ul_s */
-                  (w0 >>  2) & 0x3FF, /* ul_t */
-                  (w1 >> 14) & 0x3FF, /* lr_s */
+                  0, /* ul_s */
+                  0, /* ul_t */
+                  ((tsize + 1) << 3) - 1, /* lr_s */
                   (w1 & 0x0FFF) /* dxt */
                   );
          }

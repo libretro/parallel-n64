@@ -1274,13 +1274,12 @@ static void rdp_settilesize(uint32_t w0, uint32_t w1)
 
 static void rdp_loadblock(uint32_t w0, uint32_t w1)
 {
-   /* lr_s specifies number of 64-bit words to copy
-    * 10.2 format. */
+   /* texels of the image, and no fractions of them */
    gDPLoadBlock(
          _SHIFTR(w1, 24, 3),     /* tile */ 
-         (w0 >> 14) & 0x3FF,     /* ul_s */
-         (w0 >>  2) & 0x3FF,     /* ul_t */
-         (w1 >> 14) & 0x3FF,     /* lr_s */
+         _SHIFTR(w0, 12, 12),    /* ul_s */
+         _SHIFTR(w0, 0, 12),     /* ul_t */
+         _SHIFTR(w1, 12, 12),    /* lr_s */
          _SHIFTR(w1, 0, 12)      /* dxt */
          );
 }

@@ -27,12 +27,6 @@
 extern "C" {
 #endif
 
-/* @cnt 64-bit words from @off bytes into @src, byte-swapped, into @dst.
- * @dxt: the LoadBlock command's texture coordinate step, which says
- * where a line ends: the words of every other line have their halves
- * swapped. */
-void loadBlock(uint32_t *src, uint32_t *dst, uint32_t off, int dxt, int cnt);
-
 /* @height lines of @width 64-bit words, @line bytes apart in @src from
  * @off, into @dst, there @step words apart, as far as @end; every other line
  * with the halves of its words swapped */

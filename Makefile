@@ -2843,7 +2843,7 @@ test_rdp_list$(EXE_EXT): tools/test_rdp_list.c $(ROOT_DIR)/Graphics/RDP/RDP_stat
 	$(CC) -std=gnu89 -Werror=declaration-after-statement $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api -I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include tools/test_rdp_list.c $(ROOT_DIR)/Graphics/RDP/RDP_state.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 # Glide64's LoadBlock and LoadTile copies, where dxt wraps
-test_glide64_loadblock$(EXE_EXT): tools/test_glide64_loadblock.c $(VIDEODIR_GLIDE)/Glide64/TexLoadBlock.c $(VIDEODIR_GLIDE)/Glide64/TexLoadBlock.h
+test_glide64_loadblock$(EXE_EXT): tools/test_glide64_loadblock.c $(VIDEODIR_GLIDE)/Glide64/TexLoadBlock.c $(VIDEODIR_GLIDE)/Glide64/TexLoadBlock.h Graphics/RDP/rdp_load.h
 	$(CC) -std=c89 -D_DEFAULT_SOURCE $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(LIBRETRO_COMM_DIR)/include tools/test_glide64_loadblock.c $(VIDEODIR_GLIDE)/Glide64/TexLoadBlock.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
 # GLideN64's fixed point matrix elements, negative ones too (C99: a C89 build

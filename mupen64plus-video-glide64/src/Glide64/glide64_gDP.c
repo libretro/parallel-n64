@@ -7,6 +7,7 @@
 
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
+#include "../../Graphics/RDP/rdp_load.h"
 #include "../../../Graphics/RSP/RSP_state.h"
 #include "../../Graphics/rdp_coverage.h"
 
@@ -242,15 +243,14 @@ void glide64gDPSetScissor( uint32_t mode, float ulx, float uly, float lrx, float
 void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
       uint32_t lr_s, uint32_t dxt )
 {
-   uint32_t _dxt, addr, off, cnt;
-   uint8_t *dst;
+   uint32_t off, texels, cnt;
 
    if (rdp.skip_drawing)
       return;
 
    if (gSP.DMAOffsets.tex_offset)
    {
-      if (gSP.DMAOffsets.tex_shift % ((lr_s+1)<<3))
+      if (gSP.DMAOffsets.tex_shift % (((lr_s >> 2) + 1) << 3))
       {
          g_gdp.ti_address -= gSP.DMAOffsets.tex_shift;
          gSP.DMAOffsets.tex_offset = 0;
@@ -263,60 +263,30 @@ void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
 
    rdp.addr[g_gdp.tile[tile].tmem] = g_gdp.ti_address;
 
-   // ** DXT is used for swapping every other line
-   /* double fdxt = (double)0x8000000F/(double)((uint32_t)(2047/(dxt-1))); // F for error
-      uint32_t _dxt = (uint32_t)fdxt;*/
-
-   // 0x00000800 -> 0x80000000 (so we can check the sign bit instead of the 11th bit)
-   _dxt = dxt << 20;
-   addr = RSP_SegmentToPhysical(g_gdp.ti_address);
-
-   g_gdp.tile[tile].sh = ul_s;
-   g_gdp.tile[tile].th = ul_t;
-   g_gdp.tile[tile].sl = lr_s;
+   g_gdp.tile[tile].sh = ul_s >> 2;
+   g_gdp.tile[tile].th = ul_t >> 2;
+   g_gdp.tile[tile].sl = lr_s >> 2;
 
    rdp.timg.set_by = 0; /* load block */
 
-   /* The RDP loads nothing where the right edge is before the left one.
-    * No more is read than TMEM and RDRAM have. */
-   if (lr_s < ul_s || addr > BMASK)
-      return;
-   if (lr_s - ul_s > 511)
-      lr_s = ul_s + 511;
-
-   if (addr+(lr_s<<3) > BMASK+1)
-      lr_s = (BMASK-addr)>>3;
+   /* The RDP loads nothing where the right edge is before the left one. */
    if (lr_s < ul_s)
       return;
 
-   /* angrylion's advice to use ul_s in texture image offset 
-    * and cnt calculations.
-    *
-    * Helps to fix Vigilante 8 JPEG backgrounds and logos */
-   off = g_gdp.ti_address + (ul_s << g_gdp.tile[tile].size >> 1);
-   dst = ((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem<<3);
-   cnt = lr_s-ul_s+1;
-   if (g_gdp.tile[tile].size == 3)
-      cnt <<= 1;
+   /* texels of the image, each 64 bits of them @dxt on in the line; what goes
+    * past TMEM's end goes on from its start */
+   texels = lr_s - ul_s + 1;
+   cnt    = (texels + RDP_LOAD_TEXELS(g_gdp.ti_size) - 1) / RDP_LOAD_TEXELS(g_gdp.ti_size);
+   off    = (g_gdp.ti_address & BMASK) + (ul_t * g_gdp.ti_width << g_gdp.ti_size >> 1) + (ul_s << g_gdp.ti_size >> 1);
 
-   if (((g_gdp.tile[tile].tmem + cnt) << 3) > sizeof(g_gdp.tmem))
-   {
-      //WriteLog(M64MSG_INFO, "rdp_loadblock wanted to write %u bytes after the end of tmem", ((g_gdp.tile[tile].tmem + cnt) << 3) - sizeof(g_gdp.tmem));
-      cnt = (sizeof(g_gdp.tmem) >> 3) - (g_gdp.tile[tile].tmem);
-   }
-   if (off + (cnt << 3) > BMASK + 1)
-      return;
-
-   if (g_gdp.ti_size == G_IM_SIZ_32b)
-      LoadBlock32b(tile, ul_s, ul_t, lr_s, dxt);
-   else if (g_gdp.tile[tile].format == G_IM_FMT_YUV)
+   if (g_gdp.tile[tile].format == G_IM_FMT_YUV && g_gdp.tile[tile].size != G_IM_SIZ_32b)
       rdp_yuv_load_block(g_gdp.tmem, gfx_info.RDRAM, BMASK, off, cnt,
             g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, dxt);
    else
-      loadBlock((uint32_t *)gfx_info.RDRAM, (uint32_t *)dst, off, _dxt, cnt);
+      rdp_load(g_gdp.tmem, gfx_info.RDRAM, BMASK, off, 0, g_gdp.ti_size, g_gdp.tile[tile].size,
+            g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, texels, 1, dxt);
 
-   g_gdp.ti_address += cnt << 3;
-   g_gdp.tile[tile].tl = ul_t + ((dxt*cnt)>>11);
+   g_gdp.tile[tile].tl = (ul_t >> 2) + ((dxt * cnt) >> 11);
 
    g_gdp.flags |= UPDATE_TEXTURE;
 }
@@ -325,17 +295,17 @@ void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
 static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t width, uint32_t height)
 {
    uint32_t offs;
-   int line_n   = g_gdp.ti_width << g_gdp.tile[tile].size >> 1;
+   int line_n   = g_gdp.ti_width << g_gdp.ti_size >> 1;
    offs   = ul_t * line_n;
-   offs  += ul_s << g_gdp.tile[tile].size >> 1;
+   offs  += ul_s << g_gdp.ti_size >> 1;
    offs  += g_gdp.ti_address;
    if (offs >= BMASK)
       return;
 
-   if (g_gdp.ti_size == G_IM_SIZ_32b)
-   {
-      LoadTile32b(tile, ul_s, ul_t, width, height);
-   }
+   if (g_gdp.tile[tile].size == G_IM_SIZ_32b || (g_gdp.tile[tile].format != G_IM_FMT_YUV &&
+            RDP_LOAD_SHORT(g_gdp.tile[tile].size, RDP_LOAD_TEXELS(g_gdp.ti_size)) != 4))
+      rdp_load(g_gdp.tmem, gfx_info.RDRAM, BMASK, offs, line_n, g_gdp.ti_size, g_gdp.tile[tile].size,
+            g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, width, height, 0);
    else if (g_gdp.tile[tile].format == G_IM_FMT_YUV)
       rdp_yuv_load_tile(g_gdp.tmem, gfx_info.RDRAM, BMASK, offs, line_n,
             g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, width, height);

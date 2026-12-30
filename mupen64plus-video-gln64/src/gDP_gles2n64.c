@@ -21,6 +21,7 @@
 #include "VI.h"
 #include "Config.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
+#include "../../Graphics/RDP/rdp_load.h"
 #include "../../Graphics/rdp_coverage.h"
 #include "ShaderCombiner.h"
 
@@ -482,38 +483,6 @@ static bool CheckForFrameBufferTexture(uint32_t _address, uint32_t _bytes)
 // LoadTile for 32bit RGBA texture
 // Based on sources of angrylion's software plugin.
 //
-void gln64gDPLoadTile32b(uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt)
-{
-   uint32_t i, j;
-	const uint32_t width = (lrs - uls + 1) & 0x3FF;
-	const uint32_t height = (lrt - ult + 1) & 0x3FF;
-	const uint32_t line = gDP.loadTile->line << 2;
-	const uint32_t tbase = gDP.loadTile->tmem << 2;
-	const uint32_t addr = gDP.textureImage.address >> 2;
-	const uint32_t * src = (const uint32_t*)gfx_info.RDRAM;
-	uint16_t * tmem16 = (uint16_t*)TMEM;
-	uint32_t c, ptr, tline, s, xorval;
-
-	/* the image may be of narrower texels than the tile: its rows are longer here */
-	if (height == 0 || addr + (height - 1 + ult) * gDP.textureImage.width + uls + width > RDRAMSize >> 2)
-		return;
-
-	for (j = 0; j < height; ++j)
-   {
-      tline = tbase + line * j;
-      s = ((j + ult) * gDP.textureImage.width) + uls;
-      xorval = (j & 1) ? 3 : 1;
-
-      for (i = 0; i < width; ++i)
-      {
-         c = src[addr + s + i];
-         ptr = ((tline + i) ^ xorval) & 0x3ff;
-         tmem16[ptr] = c >> 16;
-         tmem16[ptr | 0x400] = c & 0xffff;
-      }
-   }
-}
-
 void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt)
 {
     uint32_t width, height, address, bpl, bpl2, height2;
@@ -556,8 +525,10 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
 	if (CheckForFrameBufferTexture(address, bpl2*height2))
 		return;
 
-	if (gDP.loadTile->size == G_IM_SIZ_32b)
-		gln64gDPLoadTile32b(gDP.loadTile->uls, gDP.loadTile->ult, gDP.loadTile->lrs, gDP.loadTile->lrt);
+	if (gDP.loadTile->size == G_IM_SIZ_32b || (gDP.loadTile->format != G_IM_FMT_YUV &&
+			RDP_LOAD_SHORT(gDP.loadTile->size, RDP_LOAD_TEXELS(gDP.textureImage.size)) != 4))
+		rdp_load((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.bpl, gDP.textureImage.size,
+				gDP.loadTile->size, gDP.loadTile->tmem, gDP.loadTile->line, width, height, 0);
 	else if (gDP.loadTile->format == G_IM_FMT_YUV)
 		rdp_yuv_load_tile((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.bpl,
 				gDP.loadTile->tmem, gDP.loadTile->line, width, height);
@@ -580,67 +551,6 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
 
          address += gDP.textureImage.bpl;
          tmemAddr += line;
-      }
-   }
-}
-
-//****************************************************************
-// LoadBlock for 32bit RGBA texture
-// Based on sources of angrylion's software plugin.
-//
-void gln64gDPLoadBlock32(uint32_t uls,uint32_t lrs, uint32_t dxt)
-{
-	const uint32_t * src = (const uint32_t*)gfx_info.RDRAM;
-	const uint32_t tb = gDP.loadTile->tmem << 2;
-	const uint32_t line = gDP.loadTile->line << 2;
-
-	uint16_t *tmem16 = (uint16_t*)TMEM;
-	uint32_t addr = gDP.loadTile->imageAddress >> 2;
-	uint32_t width = (lrs - uls + 1) << 2;
-	if (width == 4) // lr_s == 0, 1x1 texture
-		width = 1;
-	else if (width & 7)
-		width = (width & (~7)) + 8;
-	if (addr >= RDRAMSize >> 2)
-		return;
-
-	if (dxt != 0)
-   {
-      uint32_t i;
-		uint32_t j = 0;
-		uint32_t t = 0;
-		uint32_t oldt = 0;
-		uint32_t ptr;
-
-		uint32_t c = 0;
-		for (i = 0; i < width; i += 2)
-      {
-         oldt = t;
-         t = ((j >> 11) & 1) ? 3 : 1;
-         if (t != oldt)
-            i += line;
-         if (addr + i + 1 >= RDRAMSize >> 2)
-            break;
-         ptr = ((tb + i) ^ t) & 0x3ff;
-         c = src[addr + i];
-         tmem16[ptr] = c >> 16;
-         tmem16[ptr | 0x400] = c & 0xffff;
-         ptr = ((tb + i + 1) ^ t) & 0x3ff;
-         c = src[addr + i + 1];
-         tmem16[ptr] = c >> 16;
-         tmem16[ptr | 0x400] = c & 0xffff;
-         j += dxt;
-      }
-	}
-   else
-   {
-      uint32_t c, ptr, i;
-      for (i = 0; i < width && addr + i < RDRAMSize >> 2; i++)
-      {
-         ptr = ((tb + i) ^ 1) & 0x3ff;
-         c = src[addr + i];
-         tmem16[ptr] = c >> 16;
-         tmem16[ptr | 0x400] = c & 0xffff;
       }
    }
 }
@@ -673,7 +583,9 @@ void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	info->size = gDP.textureImage.size;
 	info->loadType = LOADTYPE_BLOCK;
 
-	bytes = (lrs - uls + 1) << gDP.loadTile->size >> 1;
+	if (lrs < uls)
+		return;
+	bytes = (lrs - uls + 1) << gDP.textureImage.size >> 1;
 
 	if ((bytes & 7) != 0)
 		bytes = (bytes & (~7)) + 8;
@@ -686,33 +598,12 @@ void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	gDP.loadTile->frameBuffer = NULL;
 	CheckForFrameBufferTexture(address, bytes); // Load data to TMEM even if FB texture is found. See comment to texturedRectDepthBufferCopy
 
-	if (gDP.loadTile->size == G_IM_SIZ_32b)
-		gln64gDPLoadBlock32(gDP.loadTile->uls, gDP.loadTile->lrs, dxt);
-	else if (gDP.loadTile->format == G_IM_FMT_YUV)
+	if (gDP.loadTile->format == G_IM_FMT_YUV && gDP.loadTile->size != G_IM_SIZ_32b)
 		rdp_yuv_load_block((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, bytes >> 3,
 				gDP.loadTile->tmem, gDP.loadTile->line, dxt);
-	else {
-      uint32_t tmemAddr = gDP.loadTile->tmem;
-
-		if (dxt > 0)
-      {
-         uint32_t y;
-         uint32_t line = (2047 + dxt) / dxt;
-         uint32_t bpl = line << 3;
-         uint32_t height = bytes / bpl;
-
-         for (y = 0; y < height; ++y)
-         {
-            UnswapCopyWrap(gfx_info.RDRAM, address, (uint8_t*)TMEM, tmemAddr << 3, 0xFFF, bpl);
-            if (y & 1)
-               DWordInterleaveWrap((uint32_t*)TMEM, tmemAddr << 1, 0x3FF, line);
-
-            address += bpl;
-            tmemAddr += line;
-         }
-      } else
-         UnswapCopyWrap(gfx_info.RDRAM, address, (uint8_t*)TMEM, tmemAddr << 3, 0xFFF, bytes);
-	}
+	else
+		rdp_load((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, 0, gDP.textureImage.size, gDP.loadTile->size,
+				gDP.loadTile->tmem, gDP.loadTile->line, lrs - uls + 1, 1, dxt);
 }
 
 void gln64gDPLoadTLUT( uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt )

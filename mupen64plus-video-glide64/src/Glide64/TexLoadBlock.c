@@ -87,31 +87,3 @@ void loadTile(uint32_t *src, uint32_t *dst,
       odd ^= 1;
    }
 }
-
-void loadBlock(uint32_t *src, uint32_t *dst, uint32_t off, int dxt, int cnt)
-{
-   /* The texture coordinate step accumulates modulo 2^32, and a run of
-    * swapped words lasts while its top bit is set: unsigned, so that
-    * the wrap is defined. */
-   uint32_t v16 = 0;
-   int32_t length = cnt;
-
-   load_block_line(src, dst, off, cnt);
-
-   while (length-- > 0)
-   {
-      int32_t v18 = 0;
-
-      dst += 2;
-      v16 += (uint32_t)dxt;
-
-      while ((v16 & 0x80000000u) && length--)
-      {
-         ++v18;
-         v16 += (uint32_t)dxt;
-      }
-
-      dxt_swap(dst, v18);
-      dst += v18 * 2;
-   }
-}

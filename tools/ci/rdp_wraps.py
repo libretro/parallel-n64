@@ -84,7 +84,11 @@ def scene():
     return out + SYNC + [0x29000000, 0]
 
 
-def main():
+def leaves_out(gfx, cell):
+    return gfx == "parallel" and cell[0] > 4 # its own idea of these
+
+
+def main(cells_of=CELLS, scene=scene, name=name, leaves_out=leaves_out):
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
     ap.add_argument("--host", required=True)
@@ -111,7 +115,7 @@ def main():
                 continue
             frame, w, h = got
             cells = []
-            for k in range(len(CELLS)):
+            for k in range(len(cells_of)):
                 pixels = []
                 for t in range(TEXEL):
                     for s in range(TEXEL):
@@ -123,8 +127,8 @@ def main():
             wrong = []
             if want is None:
                 want = cells
-            for k, cell in enumerate(CELLS):
-                if gfx == "parallel" and cell[0] > 4: # its own idea of these
+            for k, cell in enumerate(cells_of):
+                if leaves_out(gfx, cell):
                     continue
                 bad = [n for n in range(TEXEL * TEXEL) if any(abs(p - q) > NEAR for p, q in zip(cells[k][n], want[k][n]))]
                 if bad:

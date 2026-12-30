@@ -50,8 +50,6 @@ extern "C" {
 typedef uint32_t (*texfunc)(uintptr_t, uintptr_t, int, int, int, int, int);
 extern texfunc load_table[4][5];
 
-void LoadBlock32b(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t lr_s, uint32_t dxt);
-void LoadTile32b(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t width, uint32_t height);
 
 #ifdef __cplusplus
 }
