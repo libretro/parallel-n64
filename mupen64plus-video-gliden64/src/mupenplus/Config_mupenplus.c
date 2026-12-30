@@ -144,6 +144,8 @@ static void apply_property(const char *_name, const char *_value)
 		config.texture.maxAnisotropy = atoi(_value);
 	else if (!strcmp(_name, "graphics2D\\enableNativeResTexrects"))
 		config.graphics2D.enableNativeResTexrects = atoi(_value);
+	else if (!strcmp(_name, "graphics2D\\enableTexCoordBounds"))
+		config.graphics2D.enableTexCoordBounds = atoi(_value);
 	/* Inconsistent */
 	else if (!strcmp(_name, "generalEmulation\\correctTexrectCoords") || !strcmp(_name, "graphics2D\\correctTexrectCoords"))
 		config.graphics2D.correctTexrectCoords = atoi(_value);

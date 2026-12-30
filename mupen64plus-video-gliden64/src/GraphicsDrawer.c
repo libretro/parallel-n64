@@ -783,7 +783,7 @@ void gli_drawer_draw_textured_rect(const gli_texrect_params *_params, const stru
 	int immersiveFullScreen = 0;
 	bool immersiveRect, bUseTexrectDrawer;
 	const gli_fb *buf = _pBuffer != NULL ? gli_fb_of((struct FrameBuffer *)_pBuffer) : NULL;
-	f32 scale[2];
+	f32 scale[2], res;
 	const gli_tex *tex[2];
 	u32 clamp, t;
 	gli_draw_rects_params rectParams = GLI_DRAW_RECTS_PARAMS_DEFAULT;
@@ -833,7 +833,8 @@ void gli_drawer_draw_textured_rect(const gli_texrect_params *_params, const stru
 			tex[t] = current[t];
 	}
 
-	clamp = gli_drawer_texrect_vertices(drw.rect, _params, tex, scale, buf != NULL ? buf->m_scale : g_window.scaleX,
+	res = buf != NULL ? buf->m_scale : g_window.scaleX;
+	clamp = gli_drawer_texrect_vertices(drw.rect, _params, tex, scale, res,
 		g_window.adjustScreen, g_window.adjustScale);
 	for (t = 0; t < 2; ++t) {
 		const u32 c = (clamp >> (2 * t)) & 3;
@@ -877,6 +878,15 @@ void gli_drawer_draw_textured_rect(const gli_texrect_params *_params, const stru
 	rectParams.verticesCount = 4;
 	rectParams.vertices = drw.rect;
 	rectParams.combiner = current_combiner();
+	if (config.graphics2D.enableTexCoordBounds != 0 && _params->texrectCmd && !immersiveRect) {
+		static RectVertex parts[GLI_TEXRECT_BOUNDS_VERTICES];
+		const u32 n = gli_drawer_texrect_bounds(parts, drw.rect, _params, tex, res);
+		if (n != 0) {
+			rectParams.mode = GLI_DM_TRIANGLES;
+			rectParams.verticesCount = n;
+			rectParams.vertices = parts;
+		}
+	}
 	gli_ctx.ops->drawRects(gli_ctx.impl, &rectParams);
 
 	gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;

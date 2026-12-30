@@ -135,6 +135,7 @@ int main(void)
 	GLideN64IniBehaviour = 0;
 	load("MARIOKART64");
 	check(config.graphics2D.enableNativeResTexrects == 1, "late: the game's");
+	check(config.graphics2D.enableTexCoordBounds == 1, "and what has no option");
 	GLideN64IniBehaviour = 1;
 	load("MARIOKART64");
 	check(config.graphics2D.enableNativeResTexrects == 2, "early: the option's");

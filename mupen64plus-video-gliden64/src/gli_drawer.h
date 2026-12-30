@@ -118,6 +118,17 @@ void gli_drawer_draw_textured_rect(const gli_texrect_params *_p, const struct Fr
 u32 gli_drawer_texrect_vertices(RectVertex *_v, const gli_texrect_params *_p,
 		const gli_tex *const *_tex, const f32 *_scale, f32 _res, int _adjustScreen, f32 _adjustScale);
 
+/* The most vertices of gli_drawer_texrect_bounds: five by five parts */
+#define GLI_TEXRECT_BOUNDS_VERTICES (5 * 5 * 6)
+
+/* Where a rectangle of more pixels than the RDP's is filtered, its edges have some of
+ * the texels past the first and the last that the RDP reads. This cuts textured rect
+ * @_p, whose four vertices @_v are, where those are read, into triangles @_out whose
+ * coordinates stay there from there on. Returns their vertices, or 0 where it can be
+ * drawn as it is. @_tex and @_res as above. */
+u32 gli_drawer_texrect_bounds(RectVertex *_out, const RectVertex *_v, const gli_texrect_params *_p,
+		const gli_tex *const *_tex, f32 _res);
+
 /* Writes the four screen space vertices of a line from vertex @_v0 to @_v1,
  * @_halfWidth either side, into @_out; colors the ends by the shading mode,
  * flat shading from vertex @_flag */

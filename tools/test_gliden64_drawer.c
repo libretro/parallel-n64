@@ -243,6 +243,15 @@ u32 gli_drawer_texrect_vertices(RectVertex *_v, const gli_texrect_params *_p, co
 	say("texrect-vertices");
 	return clampOut;
 }
+static u32 boundsOut;
+static RectVertex *boundsVertices;
+u32 gli_drawer_texrect_bounds(RectVertex *_out, const RectVertex *_v, const gli_texrect_params *_p, const gli_tex *const *_tex, f32 _res)
+{
+	(void)_v; (void)_p; (void)_tex; (void)_res;
+	boundsVertices = _out;
+	say("texrect-bounds");
+	return boundsOut;
+}
 static int corrected;
 void gli_drawer_texrect_correct(f32 *_rect, f32 *_prev) { (void)_rect; (void)_prev; corrected++; }
 static int immersiveRect, immersiveFull;
@@ -1268,7 +1277,27 @@ static void test_textured_rects(void)
 	quiet();
 	gli_drawer_draw_textured_rect(&p, &buffers[0]);
 	check(!has("immersive-clip"), "not a texrect command: not immersive");
+	config.graphics2D.enableTexCoordBounds = 1;
+	quiet();
+	gli_drawer_draw_textured_rect(&p, &buffers[0]);
+	check(!has("texrect-bounds"), "nor held to its texels");
 	p.texrectCmd = 1;
+	quiet();
+	gli_drawer_draw_textured_rect(&p, &buffers[0]);
+	check(!has("texrect-bounds"), "nor an immersive one");
+	immersiveRect = 0;
+	quiet();
+	gli_drawer_draw_textured_rect(&p, &buffers[0]);
+	check(has("texrect-bounds") && rects.mode == GLI_DM_TRIANGLE_STRIP && rects.verticesCount == 4, "with nothing to hold: as it is");
+	boundsOut = 54;
+	quiet();
+	gli_drawer_draw_textured_rect(&p, &buffers[0]);
+	check(rects.mode == GLI_DM_TRIANGLES && rects.verticesCount == 54 && rects.vertices == boundsVertices, "held to its texels: in parts");
+	boundsOut = 0;
+	config.graphics2D.enableTexCoordBounds = 0;
+	quiet();
+	gli_drawer_draw_textured_rect(&p, &buffers[0]);
+	check(!has("texrect-bounds"), "a game without the setting: not");
 	immersiveRect = 0;
 
 	/* the texrect drawer */

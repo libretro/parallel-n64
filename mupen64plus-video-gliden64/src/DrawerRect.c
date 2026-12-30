@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stddef.h>
 
 #include "Types.h"
@@ -208,6 +209,162 @@ u32 gli_drawer_texrect_vertices(RectVertex *_v, const gli_texrect_params *_p,
 			_v[t].x *= _adjustScale;
 	}
 	return clamp;
+}
+
+/* A tile's coordinate along one side of a rectangle: @start at its start, by @step a
+ * pixel of the RDP's, but none below @low or above @high */
+typedef struct side_st { f32 start, step, low, high; } side_st;
+
+/* Of the rectangle from @_ul to @_lr on the side, @_c the coordinate that the RDP starts
+ * from and @_start the one that the GPU does */
+static void side_bounds(side_st *_s, f32 _c, f32 _start, f32 _step, f32 _ul, f32 _lr, int _filtered)
+{
+	/* what the first and the last of the RDP's pixels read */
+	f32 first = _c + ((f32)ceil(_ul) - _ul) * _step;
+	f32 last = _c + ((f32)ceil(_lr) - _ul - 1.0f) * _step;
+	int from, to;
+
+	_s->start = _start;
+	_s->step = _step;
+	if (_filtered) {
+		/* (a texel's middle is where a GPU has it alone) */
+		first += 0.5f;
+		last += 0.5f;
+		from = to = 1;
+	} else {
+		/* the middle of the texel, where another is read before it or after */
+		first = (f32)floor(first) + 0.5f;
+		last = (f32)floor(last) + 0.5f;
+		from = fabs(_start - first) > 0.5f;
+		to = fabs(_start + (_lr - _ul) * _step - last) > 0.5f;
+	}
+	_s->low = -65536.0f;
+	_s->high = 65536.0f;
+	if (_step > 0.0f) {
+		if (from)
+			_s->low = first;
+		if (to)
+			_s->high = last;
+	} else if (_step < 0.0f) {
+		if (from)
+			_s->high = first;
+		if (to)
+			_s->low = last;
+	}
+}
+
+static f32 side_at(const side_st *_s, f32 _at)
+{
+	const f32 c = _s->start + _at * _s->step;
+	return c < _s->low ? _s->low : c > _s->high ? _s->high : c;
+}
+
+/* Where the side is cut, its ends included, in order: where a coordinate comes to where
+ * it is held. A cut less than 1/64 of a pixel from the one before is none. */
+static u32 side_cuts(f32 *_cuts, const side_st *_s, const int *_has, f32 _length)
+{
+	u32 n = 1, t, i, j;
+
+	_cuts[0] = 0.0f;
+	for (t = 0; t < 2; ++t) {
+		f32 at[2];
+		if (!_has[t] || _s[t].step == 0.0f)
+			continue;
+		at[0] = (_s[t].low - _s[t].start) / _s[t].step;
+		at[1] = (_s[t].high - _s[t].start) / _s[t].step;
+		for (i = 0; i < 2; ++i) {
+			if (at[i] < 1.0f / 64.0f || _length - at[i] < 1.0f / 64.0f)
+				continue;
+			for (j = 0; j < n && fabs(_cuts[j] - at[i]) >= 1.0f / 64.0f; ++j)
+				;
+			if (j < n)
+				continue;
+			for (j = n++; j > 1 && _cuts[j - 1] > at[i]; --j)
+				_cuts[j] = _cuts[j - 1];
+			_cuts[j] = at[i];
+		}
+	}
+	_cuts[n++] = _length;
+	return n;
+}
+
+/* Is it held anywhere on the side? */
+static int side_held(const side_st *_s, f32 _length)
+{
+	const f32 end = _s->start + _length * _s->step;
+	return side_at(_s, 0.0f) != _s->start || side_at(_s, _length) != end;
+}
+
+u32 gli_drawer_texrect_bounds(RectVertex *_out, const RectVertex *_v, const gli_texrect_params *_p,
+		const gli_tex *const *_tex, f32 _res)
+{
+	const f32 width = _p->lrx - _p->ulx, height = _p->lry - _p->uly;
+	const int filtered = gDP.otherMode.textureFilter != G_TF_POINT && gDP.otherMode.cycleType != G_CYC_COPY;
+	side_st across[2], down[2];
+	f32 x[6], y[6];
+	int has[2], any = 0;
+	u32 t, i, j, c, nx, ny, n = 0;
+
+	if (_res <= 1.0f || !(width > 0.0f) || !(height > 0.0f))
+		return 0;
+	for (t = 0; t < 2; ++t) {
+		const gDPTile *tile = gSP.textureTile[t];
+		f32 scaleS, scaleT, s, tt;
+		side_st *sideS, *sideT;
+
+		/* a frame buffer's, or a replaced one, has more between its texels than the RDP */
+		has[t] = _tex[t] != NULL && _tex[t]->frameBufferTexture == GLI_TEX_FB_NONE && !_tex[t]->bHDTexture;
+		if (!has[t])
+			continue;
+		s = shifted(_p->s, tile->shifts, &scaleS) - tile->fuls;
+		tt = shifted(_p->t, tile->shiftt, &scaleT) - tile->fult;
+		sideS = _p->flip ? &down[t] : &across[t];
+		sideT = _p->flip ? &across[t] : &down[t];
+		side_bounds(sideS, s, (t ? _v[0].s1 : _v[0].s0) / _tex[t]->scaleS, _p->dsdx * scaleS,
+			_p->flip ? _p->uly : _p->ulx, _p->flip ? _p->lry : _p->lrx, filtered);
+		side_bounds(sideT, tt, (t ? _v[0].t1 : _v[0].t0) / _tex[t]->scaleT, _p->dtdy * scaleT,
+			_p->flip ? _p->ulx : _p->uly, _p->flip ? _p->lrx : _p->lry, filtered);
+		any |= side_held(&across[t], width) || side_held(&down[t], height);
+	}
+	if (!any)
+		return 0;
+	nx = side_cuts(x, across, has, width);
+	ny = side_cuts(y, down, has, height);
+
+	for (j = 0; j + 1 < ny; ++j) {
+		for (i = 0; i + 1 < nx; ++i) {
+			for (c = 0; c < 6; ++c) {
+				/* the corners 0, 1, 2 and 1, 2, 3 */
+				const u32 corner = c < 3 ? c : c - 2;
+				const f32 px = x[i + (corner & 1)], py = y[j + (corner >> 1)];
+				const f32 fx = px / width, fy = py / height;
+				RectVertex *v = &_out[n++];
+				*v = _v[0];
+				/* (the ends as they were) */
+				v->x = px == width ? _v[3].x : _v[0].x + (_v[3].x - _v[0].x) * fx;
+				v->y = py == height ? _v[3].y : _v[0].y + (_v[3].y - _v[0].y) * fy;
+				for (t = 0; t < 2; ++t) {
+					f32 s, tt;
+					if (has[t]) {
+						s = (_p->flip ? side_at(&down[t], py) : side_at(&across[t], px)) * _tex[t]->scaleS;
+						tt = (_p->flip ? side_at(&across[t], px) : side_at(&down[t], py)) * _tex[t]->scaleT;
+					} else {
+						const f32 fs = _p->flip ? fy : fx, ft = _p->flip ? fx : fy;
+						s = t ? _v[0].s1 + (_v[3].s1 - _v[0].s1) * fs : _v[0].s0 + (_v[3].s0 - _v[0].s0) * fs;
+						tt = t ? _v[0].t1 + (_v[3].t1 - _v[0].t1) * ft : _v[0].t0 + (_v[3].t0 - _v[0].t0) * ft;
+					}
+					if (t) {
+						v->s1 = s;
+						v->t1 = tt;
+					} else {
+						v->s0 = s;
+						v->t0 = tt;
+					}
+				}
+			}
+		}
+	}
+	return n;
 }
 
 void gli_drawer_copy_rect(RectVertex *_v, const gli_copy_rect *_p)

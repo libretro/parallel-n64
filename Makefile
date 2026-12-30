@@ -2023,6 +2023,12 @@ test_gliden64_config$(EXE_EXT): tools/test_gliden64_config.c $(VIDEODIR_GLIDEN64
 		-I$(VIDEODIR_GLIDEN64)/src/inc -Imupen64plus-core/src -Imupen64plus-core/src/api -I$(LIBRETRO_COMM_DIR)/include $^ \
 		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# a texture rectangle kept to the RDP's texels (tools/test_gliden64_texrect_bounds.c)
+test_gliden64_texrect_bounds$(EXE_EXT): tools/test_gliden64_texrect_bounds.c $(VIDEODIR_GLIDEN64)/src/DrawerRect.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+		-I$(VIDEODIR_GLIDEN64)/src/inc -Imupen64plus-core/src -Imupen64plus-core/src/api -I$(LIBRETRO_COMM_DIR)/include $^ \
+		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE) -lm
+
 test_gliden64_texrect_gpu$(EXE_EXT): tools/test_gliden64_texrect_gpu.c $(VIDEODIR_GLIDEN64)/src/TexrectDrawer.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/FramebufferFormats.c
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
@@ -3215,7 +3221,7 @@ CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
 CORE_CHECKS += test_gln64_scale$(EXE_EXT)
 CORE_CHECKS += test_rsp_othermode$(EXE_EXT) test_rsp_s2dex$(EXE_EXT) test_rdp_texrect$(EXE_EXT)
-CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_gliden64_config$(EXE_EXT)
+CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_gliden64_config$(EXE_EXT) test_gliden64_texrect_bounds$(EXE_EXT)
 
 # A test's rule names its sources and few of the headers: one built before the
 # newest of them is built again, not run as it was.
