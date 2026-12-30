@@ -168,7 +168,7 @@ void gli_fb_sub_origin(u32 _bufStart, u32 _address, u32 _width, u32 _size, u32 *
 {
 	const u32 stride = _width << _size >> 1;
 	const u32 addrOffset = _address - _bufStart;
-	*_originX = (addrOffset % stride) >> (_size - 1);
+	*_originX = ((addrOffset % stride) << 1) >> _size;
 	*_originY = addrOffset / stride;
 }
 

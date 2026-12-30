@@ -333,7 +333,8 @@ gli_tex *gli_fb_get_texture(gli_fb *_fb, u32 _t, int _drawnInto)
 			pTexture = getDepthTexture ? gli_depth_copy_texture(_fb->m_pDepthBuffer, _fb) : copy_texture(_fb);
 	}
 
-	shift = (pTile->imageAddress - _fb->m_startAddress) >> (_fb->m_size - 1);
+	/* in pixels, of which a byte may have two */
+	shift = ((pTile->imageAddress - _fb->m_startAddress) << 1) >> _fb->m_size;
 	factor = _fb->m_width;
 	if (_fb->m_loadType == LOADTYPE_TILE) {
 		pTexture->offsetS = (f32)(_fb->m_loadTileOrigin.uls + (shift % factor));

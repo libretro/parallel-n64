@@ -415,14 +415,14 @@ static void copy(u32 _startAddress, u32 _endAddress, bool _sync)
 	const u32 width = cur->m_width;
 	const s32 x0 = 0;
 	const u32 now = gli_core_count();
-	u32 numPixels = (_endAddress - _startAddress) >> (cur->m_size - 1);
+	u32 numPixels = ((_endAddress - _startAddress) << 1) >> cur->m_size;
 	s32 y0;
 	u32 y1, height, slot;
 	color_copy g;
 
 	if (numPixels / cur->m_width > max_height) {
 		_endAddress = _startAddress + (max_height * stride);
-		numPixels = (_endAddress - _startAddress) >> (cur->m_size - 1);
+		numPixels = ((_endAddress - _startAddress) << 1) >> cur->m_size;
 	}
 
 	y0 = (s32)((_startAddress - cur->m_startAddress) / stride);
