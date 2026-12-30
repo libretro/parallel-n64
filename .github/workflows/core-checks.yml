@@ -53,6 +53,9 @@ jobs:
             done
           done
 
+      - name: The reset button with each CPU core and RSP
+        run: python3 tools/ci/soft_reset.py --core ./parallel_n64_libretro.so
+
       - name: angrylion
         run: make platform=unix check-angrylion
 

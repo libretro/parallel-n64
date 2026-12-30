@@ -127,6 +127,9 @@ void init_rsp(struct rsp_core* sp,
 
 void poweron_rsp(struct rsp_core* sp);
 
+/* The reset button: the events that were to end what is under way are gone */
+void nmi_rsp(struct rsp_core* sp);
+
 void read_rsp_mem(void* opaque, uint32_t address, uint32_t* value);
 void write_rsp_mem(void* opaque, uint32_t address, uint32_t value, uint32_t mask);
 

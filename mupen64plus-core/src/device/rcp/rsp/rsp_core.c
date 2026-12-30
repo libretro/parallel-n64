@@ -164,6 +164,16 @@ static void fifo_pop(struct rsp_core* sp)
     }
 }
 
+/* A program that waits for its next turn does not get it */
+static void rsp_leave_task(struct rsp_core* sp)
+{
+    if (!sp->rsp_task_locked)
+        return;
+    sp->rsp_task_locked = 0;
+    sp->mi->r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_RSP;
+    remove_event(&sp->mi->r4300->cp0.q, SP_INT);
+}
+
 static void update_sp_status(struct rsp_core* sp, uint32_t w)
 {
     /* clear / set halt */
@@ -224,6 +234,19 @@ static void update_sp_status(struct rsp_core* sp, uint32_t w)
     if ((w & 0x1800000) == 0x800000) sp->regs[SP_STATUS_REG] &= ~SP_STATUS_SIG7;
     if ((w & 0x1800000) == 0x1000000) sp->regs[SP_STATUS_REG] |= SP_STATUS_SIG7;
 
+    /* Told to go on by one instruction, it stops after it, and what it ran
+     * ends there: that is how the boot code gets rid of a program that a
+     * reset caught halfway. No plugin runs a single instruction, so what this
+     * one does is left out. */
+    if ((sp->regs[SP_STATUS_REG] & (SP_STATUS_SSTEP | SP_STATUS_HALT)) == SP_STATUS_SSTEP)
+    {
+        rsp_leave_task(sp);
+        sp->regs2[SP_PC_REG] = (sp->regs2[SP_PC_REG] & ~UINT32_C(0xfff))
+                             | ((sp->regs2[SP_PC_REG] + 4) & 0xffc);
+        sp->regs[SP_STATUS_REG] |= SP_STATUS_HALT;
+        return;
+    }
+
     /* A task that has run still owns the SP until its SP_INT event
      * delivers the completion (and re-exposes HALT/BROKE).  A CLR_HALT or
      * CLR_BROKE landing before that must not run the same task again. */
@@ -261,6 +284,14 @@ void poweron_rsp(struct rsp_core* sp)
     sp->regs[SP_WR_LEN_REG] = 0xff8;
 }
 
+
+void nmi_rsp(struct rsp_core* sp)
+{
+    rsp_leave_task(sp);
+    sp->regs[SP_DMA_FULL_REG] = 0;
+    sp->regs[SP_DMA_BUSY_REG] = 0;
+    sp->regs[SP_STATUS_REG] &= ~(SP_STATUS_DMA_FULL | SP_STATUS_DMA_BUSY);
+}
 
 void read_rsp_mem(void* opaque, uint32_t address, uint32_t* value)
 {

@@ -391,6 +391,11 @@ void init_dd(struct dd_controller* dd,
     dd->r4300 = r4300;
 }
 
+void nmi_dd(struct dd_controller* dd)
+{
+    dd->regs[DD_ASIC_CMD_STATUS] &= ~DD_STATUS_BUSY_STATE;
+}
+
 void poweron_dd(struct dd_controller* dd)
 {
     memset(dd->regs, 0, DD_ASIC_REGS_COUNT*sizeof(dd->regs[0]));

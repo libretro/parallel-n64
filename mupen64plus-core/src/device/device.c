@@ -327,7 +327,12 @@ void hard_reset_device(struct device* dev)
 
 void soft_reset_device(struct device* dev)
 {
-    /* schedule HW2 interrupt now and an NMI after 1/2 seconds */
+    /* the button does nothing more until the reset it announced is over */
+    if (get_event(&dev->r4300.cp0.q, NMI_INT))
+        return;
+
+    /* schedule HW2 interrupt now and an NMI after 1/2 seconds (Count makes
+     * 46875000 a second) */
     add_interrupt_event(&dev->r4300.cp0, HW2_INT, 0);
-    add_interrupt_event(&dev->r4300.cp0, NMI_INT, 50000000);
+    add_interrupt_event(&dev->r4300.cp0, NMI_INT, 23437500);
 }

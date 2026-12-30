@@ -471,6 +471,16 @@ void nmi_int_handler(void* opaque)
 
     reset_pif(&dev->pif, 1);
 
+    /* The queue is emptied below, and with it the end of every transfer under
+     * way: what waits for one is not to wait for ever. (The PI's reset, in the
+     * boot code, sees to its own.) */
+    nmi_rsp(&dev->sp);
+    dev->dp.do_on_unfreeze = 0;
+    dev->si.dma_dir = SI_NO_DMA;
+    dev->si.regs[SI_STATUS_REG] &= ~(SI_STATUS_DMA_BUSY | SI_STATUS_IO_BUSY);
+    if (dev->dd.rom != NULL)
+        nmi_dd(&dev->dd);
+
     // setup r4300 Status flags: reset TS and SR, set BEV, ERL, and SR
     cp0_regs[CP0_STATUS_REG] = (cp0_regs[CP0_STATUS_REG] & ~(CP0_STATUS_SR | CP0_STATUS_TS | UINT32_C(0x00080000))) | (CP0_STATUS_ERL | CP0_STATUS_BEV | CP0_STATUS_SR);
     cp0_regs[CP0_CAUSE_REG]  = 0x00000000;
