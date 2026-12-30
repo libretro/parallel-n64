@@ -836,7 +836,7 @@ static void mix_voice_samples(struct hle_t* hle, musyx_t *musyx,
 
     {
         unsigned j;
-        e50_step_hi = (int16_t)((v4_env_step[3] << 3) >> 16);
+        e50_step_hi = (int16_t)((int32_t)((uint32_t)v4_env_step[3] << 3) >> 16);
         for (j = 0; j < 8; ++j)
             e50_hi[j] = (int16_t)((v4_env[3] + (int32_t)j * v4_env_step[3]) >> 16);
     }
@@ -1213,7 +1213,7 @@ static void interleave_stage_v1(struct hle_t* hle, musyx_t *musyx, uint32_t outp
         uint16_t l = clamp_s16(*(left++)  + base_left);
         uint16_t r = clamp_s16(*(right++) + base_right);
 
-        *(dst++) = (l << 16) | r;
+        *(dst++) = ((uint32_t)l << 16) | r;
     }
 }
 
@@ -1396,7 +1396,7 @@ static void interleave_stage_v2(struct hle_t* hle, musyx_t *musyx,
     for(i = 0; i < SUBFRAME_SIZE; ++i) {
         uint16_t l = musyx->left[i];
         uint16_t r = musyx->right[i];
-        *(dst++) = (l << 16) | r;
+        *(dst++) = ((uint32_t)l << 16) | r;
     }
 
     /* writeback subframe @ptr_1c */

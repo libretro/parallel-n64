@@ -382,6 +382,18 @@ static void test_any_bytes(void)
           "more was written", "a small buffer", 0);
 }
 
+/* The content is closed, and the next one's renderer has no walkers: the tasks
+ * that go to them by themselves are the fallback's, not the last renderer's */
+static void test_no_renderer(void)
+{
+    rdp_emit_set_backend(NULL);
+    streaming_list();
+    check(angrylion_streaming_dlist(0) == -1, "a list was walked", "streaming, no renderer", 0);
+    rogue_list();
+    check(angrylion_rs_dlist(0) == -1, "a list was walked", "Rogue Squadron, no renderer", 0);
+    rdp_emit_set_backend(&backend);
+}
+
 int main(void)
 {
     size_t size;
@@ -399,6 +411,7 @@ int main(void)
     test_tasks();
     test_scissor();
     test_any_bytes();
+    test_no_renderer();
     if (failures != 0)
         return 1;
     printf("test_hle_state: all checks passed\n");

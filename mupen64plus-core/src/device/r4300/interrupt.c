@@ -44,6 +44,7 @@
 #include "device/rcp/vi/vi_controller.h"
 #include "main/main.h"
 #include "main/savestates.h"
+#include "../../../../mupen64plus-rsp-hle/src/hle_state.h"
 
 
 extern unsigned int r4300_jit_backend;
@@ -475,6 +476,7 @@ void nmi_int_handler(void* opaque)
      * way: what waits for one is not to wait for ever. (The PI's reset, in the
      * boot code, sees to its own.) */
     nmi_rsp(&dev->sp);
+    hleLoadState(NULL, 0);
     dev->dp.do_on_unfreeze = 0;
     dev->si.dma_dir = SI_NO_DMA;
     dev->si.regs[SI_STATUS_REG] &= ~(SI_STATUS_DMA_BUSY | SI_STATUS_IO_BUSY);

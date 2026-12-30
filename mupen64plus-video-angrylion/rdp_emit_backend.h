@@ -46,9 +46,11 @@ typedef struct RdpEmitBackend
 } RdpEmitBackend;
 
 /* Install the active backend.  The pointer must outlive all subsequent
- * rdp_emit_hle_process_dlist() calls (a file-scope static is fine).  Passing
- * NULL is a no-op.  Not thread-safe: set it once at plugin connect time, or
- * before each ProcessDList on a single graphics thread. */
+ * rdp_emit_hle_process_dlist() calls (a file-scope static is fine).  NULL when
+ * the content is closed: the next one's renderer may be one that has none, and
+ * the walkers that RSP-HLE calls by itself are to see that.  Not thread-safe:
+ * set it once at plugin connect time, or before each ProcessDList on a single
+ * graphics thread. */
 void rdp_emit_set_backend(const RdpEmitBackend *be);
 
 #ifdef __cplusplus

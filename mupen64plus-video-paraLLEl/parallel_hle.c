@@ -75,3 +75,8 @@ void parallel_hle_process_dlist(void)
     rdp_emit_set_backend(&par_hle_backend);
     rdp_emit_hle_process_dlist();
 }
+
+void parallel_hle_close(void)
+{
+    rdp_emit_set_backend(NULL);
+}

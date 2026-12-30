@@ -436,6 +436,8 @@ void angrylionProcessRDPList(void)
 
 void angrylionRomClosed (void)
 {
+  rdp_emit_set_backend(NULL);
+  angrylion_init = false;
   n64video_state_unused();
   n64video_close();
 }

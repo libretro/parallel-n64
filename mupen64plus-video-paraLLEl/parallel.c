@@ -1212,6 +1212,7 @@ void parallelProcessRDPList(void)
 
 void parallelRomClosed(void)
 {
+	parallel_hle_close();
 	content_runs = false;
 	parked.there = false;
 	free(parked.packed);

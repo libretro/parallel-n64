@@ -38,8 +38,7 @@ static const RdpEmitBackend *s_backend = 0;
 
 void rdp_emit_set_backend(const RdpEmitBackend *be)
 {
-    if (be != 0)
-        s_backend = be;
+    s_backend = be;
 }
 
 #define TASK_DATA_PTR_DMEM 0xff0u   /* OSTask data ptr, DMEM byte offset */

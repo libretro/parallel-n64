@@ -38,5 +38,6 @@ void parallel_set_hle_cmd_buffer(const uint8_t *buf, uint32_t base_byte_addr, ui
 
 /* The display list RSP-HLE handed over, through the HLE command emitter */
 void parallel_hle_process_dlist(void);
+void parallel_hle_close(void);
 
 #endif

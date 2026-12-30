@@ -88,6 +88,9 @@ static unsigned dlists;
 /* the core's (pi_controller.c): the plugin's check before a cartridge DMA */
 void (*pi_dma_rdram_write_hook)(uint32_t dram_addr, uint32_t length);
 
+void parallel_hle_close(void)
+{
+}
 void parallel_hle_process_dlist(void)
 {
 	dlists++;
