@@ -617,68 +617,29 @@ static void read_filtered(E *e, int tile, spv_var out, int copy_mode)
       read_tex(e, tile, out, 1, copy_mode);
 }
 
-/* yuv_convert, its three sums at once */
-static void yuv_convert_terse(E *e, spv_var out, spv_v format)
+/* The RDP's conversion by K0 to K3 (rdp_yuv.h), the three sums at once: its colors are
+ * of nine bits, the last quarter below 0 */
+static void yuv_convert(E *e, spv_var out, spv_v format)
 {
    spv_module *m = e->m;
+   const spv_v by = spv_f(m, 1.f / 256.f), zero = spv_f(m, 0.f);
    spv_v params  = spv_to_float(m, u(e, U_convertParams));
-   spv_v zero    = spv_f(m, 0.f), c, sum;
-   spv_v p0 = spv_x(m, params, 0), p1 = spv_x(m, params, 1), p2 = spv_x(m, params, 2), p3 = spv_x(m, params, 3);
+   spv_v p0 = spv_mul(m, spv_x(m, params, 0), by), p1 = spv_mul(m, spv_x(m, params, 1), by);
+   spv_v p2 = spv_mul(m, spv_x(m, params, 2), by), p3 = spv_mul(m, spv_x(m, params, 3), by), c, y, sum;
    spv_var ic = spv_local(m, T_F3);
    spv_if_t b;
-   spv_store(m, ic, spv_floor(m, spv_mul(m, spv_xyz(m, spv_load(m, out)), spv_f(m, 255.f))));
+   spv_store(m, ic, spv_floor(m, spv_add(m, spv_mul(m, spv_xyz(m, spv_load(m, out)), spv_f(m, 255.f)), spv_vec(m, T_F3, 0.5f, 0.5f, 0.5f, 0.f))));
    if (spv_if(m, &b, eq_i(e, format, 1)))
       spv_store(m, ic, spv_sub(m, spv_load(m, ic), spv_vec(m, T_F3, 128.f, 128.f, 0.f, 0.f)));
    spv_endif(m, &b);
    c   = spv_load(m, ic);
-   sum = spv_add(m, spv_mul(m, spv_vec3(m, zero, spv_mul(m, p1, spv_f(m, 1.f / 256.f)), spv_mul(m, p3, spv_f(m, 1.f / 256.f))),
-                  spv_x(m, c, 0)), spv_vec(m, T_F3, 0.5f, 0.5f, 0.5f, 0.f));
-   sum = spv_add(m, spv_mul(m, spv_vec3(m, spv_mul(m, p0, spv_f(m, 1.f / 256.f)), spv_mul(m, p2, spv_f(m, 1.f / 256.f)), zero),
-                  spv_x(m, c, 1)), sum);
-   sum = spv_to_float(m, spv_to_int(m, sum));
-   spv_store(m, out, spv_mul(m, spv_add(m, spv_vec3_1(m, sum, zero), spv_x(m, c, 2)), spv_f(m, 1.f / 255.f)));
-}
-
-static void yuv_convert(E *e, spv_var out, spv_v format)
-{
-   spv_module *m = e->m;
-   spv_var icolor = spv_local(m, T_I4);
-   spv_v params   = u(e, U_convertParams);
-   spv_v c, r, g, bl;
-   spv_v p0, p1, p2, p3, half, shift;
-   spv_if_t b;
-
-   if (m->terse)
-   {
-      yuv_convert_terse(e, out, format);
-      return;
-   }
-   spv_store(m, icolor, spv_to_int(m, spv_mul(m, spv_load(m, out), spv_f(m, 255.0f))));
-   if (spv_if(m, &b, eq_i(e, format, 1)))
-   {
-      spv_v i = spv_load(m, icolor);
-      spv_store(m, icolor, spv_vec4(m, spv_sub(m, spv_x(m, i, 0), spv_i(m, 128)),
-               spv_sub(m, spv_x(m, i, 1), spv_i(m, 128)), spv_x(m, i, 2), spv_x(m, i, 3)));
-   }
-   spv_endif(m, &b);
-
-   c = spv_load(m, icolor);
-   r = spv_x(m, c, 0);
-   g = spv_x(m, c, 1);
-   bl = spv_x(m, c, 2);
-   p0 = spv_x(m, params, 0);
-   p1 = spv_x(m, params, 1);
-   p2 = spv_x(m, params, 2);
-   p3 = spv_x(m, params, 3);
-   half = spv_i(m, 128);
-   shift = spv_i(m, 256);
-   {
-      spv_v ir = spv_add(m, bl, spv_div(m, spv_add(m, spv_mul(m, p0, g), half), shift));
-      spv_v ig = spv_add(m, bl, spv_div(m, spv_add(m, spv_add(m, spv_mul(m, p1, r), spv_mul(m, p2, g)), half), shift));
-      spv_v ib = spv_add(m, bl, spv_div(m, spv_add(m, spv_mul(m, p3, r), half), shift));
-      spv_v cv = spv_vec4(m, ir, ig, ib, bl);
-      spv_store(m, out, spv_div(m, spv_to_float(m, cv), spv_f(m, 255.0f)));
-   }
+   y   = spv_x(m, c, 2);
+   sum = spv_add(m, spv_mul(m, spv_vec3(m, zero, p1, p3), spv_x(m, c, 0)), spv_vec(m, T_F3, 0.5f, 0.5f, 0.5f, 0.f));
+   sum = spv_add(m, spv_mul(m, spv_vec3(m, p0, p2, zero), spv_x(m, c, 1)), sum);
+   /* (and by 512, to go round) */
+   sum = spv_mul(m, spv_add(m, spv_floor(m, sum), spv_add(m, y, spv_f(m, 128.f))), spv_f(m, 1.f / 512.f));
+   sum = spv_sub(m, spv_mul(m, spv_fract(m, sum), spv_f(m, 512.f / 255.f)), spv_f(m, 128.f / 255.f));
+   spv_store(m, out, spv_vec3_1(m, sum, spv_mul(m, y, spv_f(m, 1.f / 255.f))));
 }
 
 static void read_tile0(E *e)

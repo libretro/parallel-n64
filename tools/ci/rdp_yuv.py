@@ -93,6 +93,11 @@ CONVERSIONS = [
 ]
 
 
+# These convert a texture as it is loaded, into eight bits. The combiner has nine of
+# the RDP's: what is past 255 or below 0 is still to go on from, by K4 and K5.
+BEFOREHAND = ("glide64", "gln64", "rice")
+
+
 def constants(k):
     k = [v & 511 for v in k]
     return [0x2c000000 | k[0] << 13 | k[1] << 4 | k[2] >> 5, (k[2] & 31) << 27 | k[3] << 18 | k[4] << 9 | k[5]]
@@ -111,9 +116,12 @@ def scene(conversions):
     return out + SYNC + [0x29000000, 0]
 
 
-def texels():
-    """no two alike beside each other, none that the matrix takes out of range"""
+def texels(whole):
+    """no two alike beside each other, none that the matrix takes out of range; or @whole,
+    of any bytes, of which it does"""
     rnd = random.Random(5)
+    if whole:
+        return bytes(rnd.randrange(256) for _ in range(0x2000))
     return bytes(rnd.randrange(108, 149) if k & 1 == 0 else rnd.randrange(70, 180) for k in range(0x2000))
 
 
@@ -145,12 +153,13 @@ def main():
     runs += [(api, host, gfx, options) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
              for gfx, options in (("gliden64", []), ("glide64", []), ("gln64", []),
                                   ("rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]]))]
-    lists = [[cell[0] for cell in CELLS], ["converted by " + cell[0] for cell in CONVERSIONS]]
-    want, failed = [None, None], 0
+    lists = [[cell[0] for cell in CELLS], ["converted by " + cell[0] for cell in CONVERSIONS],
+             ["any bytes by " + cell[0] for cell in CONVERSIONS]]
+    want, failed = [None] * len(lists), 0
     with tempfile.TemporaryDirectory() as tmp:
-        roms = [os.path.join(tmp, "yuv%d.z64" % n) for n in (0, 1)]
-        for n in (0, 1):
-            image(roms[n], b"RDP YUV", scene_of(scene(n)) + [(TEXELS, texels())], [], scene_of([])[0][0])
+        roms = [os.path.join(tmp, "yuv%d.z64" % n) for n in range(len(lists))]
+        for n in range(len(lists)):
+            image(roms[n], b"RDP YUV", scene_of(scene(n)) + [(TEXELS, texels(n == 2))], [], scene_of([])[0][0])
         for api, host, gfx, options in runs:
             wrong = []
             for n, names in enumerate(lists):
@@ -165,8 +174,11 @@ def main():
                     wrong += ["nothing in " + names[k] for k in range(len(names)) if len(set(cells[k])) < 8]
                     continue
                 for k, name in enumerate(names):
+                    if n == 2 and gfx in BEFOREHAND and CONVERSIONS[k][1][4:] != (0, 0) and CONVERSIONS[k][3] not in (TEXEL_0, TEXEL_1):
+                        continue
                     bad = [m for m in range(CELL * CELL) if any(abs(p - q) > NEAR for p, q in zip(cells[k][m], want[n][k][m]))]
-                    if bad:
+                    # (a color just where the combiner goes round may go either way)
+                    if len(bad) > (n == 2):
                         wrong.append("%s (%d of %d%s)" % (name, len(bad), CELL * CELL, "; %s, not %s" % (
                             tuple(cells[k][bad[0]]), tuple(want[n][k][bad[0]])) if a.show else ""))
             print("%s %-9s %s" % (api, gfx, "WRONG: " + ", ".join(wrong) if wrong else "ok"))

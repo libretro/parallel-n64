@@ -632,20 +632,20 @@ static const char *const h_read_tex[] = {
 	NULL
 };
 
+/* The RDP's conversion by K0 to K3 (rdp_yuv.h), whose colors are of nine bits, the
+ * last quarter below 0. A product is more than 16 bits, which is all that mediump has. */
 static const char *const h_yuv[] = {
 	"uniform lowp ivec2 uTextureFormat;									\n"
 	"uniform lowp int uTextureConvert;									\n"
 	"uniform mediump ivec4 uConvertParams;								\n"
 	"#define YUVCONVERT(name, format)									\\\n"
-	"  mediump ivec4 icolor = ivec4(name*255.0);						\\\n"
+	"  highp vec3 yuv = floor(name.rgb*255.0 + 0.5);					\\\n"
+	"  highp vec4 params = vec4(uConvertParams);						\\\n"
 	"  if (format == 1)													\\\n"
-	"    icolor.rg -= 128;												\\\n"
-	"  mediump ivec4 iconvert;											\\\n"
-	"  iconvert.r = icolor.b + (uConvertParams[0]*icolor.g + 128)/256;	\\\n"
-	"  iconvert.g = icolor.b + (uConvertParams[1]*icolor.r + uConvertParams[2]*icolor.g + 128)/256;	\\\n",
-	"  iconvert.b = icolor.b + (uConvertParams[3]*icolor.r + 128)/256;	\\\n"
-	"  iconvert.a = icolor.b;											\\\n"
-	"  name = vec4(iconvert)/255.0;										\n"
+	"    yuv.rg -= 128.0;												\\\n",
+	"  highp vec3 rgb = yuv.b + floor((vec3(params[0]*yuv.g, params[1]*yuv.r + params[2]*yuv.g, params[3]*yuv.r) + 128.0)/256.0);	\\\n"
+	"  rgb -= floor((rgb + 128.0)/512.0)*512.0;							\\\n"
+	"  name = vec4(rgb, yuv.b)/255.0;									\n"
 	"#define YUVCONVERT_TEX0(name, tex, texCoord, format)				\\\n"
 	"  {																\\\n"
 	"  name = texture(tex, texCoord);									\\\n"
@@ -1162,15 +1162,13 @@ static const char *const readtex_gles2_yuv[] = {
 	"  lowp vec4 texColor;												\n"
 	"  if (convert != 0) texColor = prev;								\n"
 	"  else texColor = texture2D(tex, texCoord);						\n"
-	"  mediump ivec4 icolor = ivec4(texColor*255.0);					\n"
+	"  highp vec3 yuv = floor(texColor.rgb*255.0 + 0.5);				\n"
+	"  highp vec4 params = vec4(uConvertParams);						\n"
 	"  if (format == 1)													\n"
-	"    icolor.rg -= 128;												\n"
-	"  mediump ivec4 iconvert;											\n"
-	"  iconvert.r = icolor.b + (uConvertParams[0]*icolor.g + 128)/256;	\n",
-	"  iconvert.g = icolor.b + (uConvertParams[1]*icolor.r + uConvertParams[2]*icolor.g + 128)/256;	\n"
-	"  iconvert.b = icolor.b + (uConvertParams[3]*icolor.r + 128)/256;	\n"
-	"  iconvert.a = icolor.b;											\n"
-	"  return vec4(iconvert)/255.0;										\n"
+	"    yuv.rg -= 128.0;												\n",
+	"  highp vec3 rgb = yuv.b + floor((vec3(params[0]*yuv.g, params[1]*yuv.r + params[2]*yuv.g, params[3]*yuv.r) + 128.0)/256.0);	\n"
+	"  rgb -= floor((rgb + 128.0)/512.0)*512.0;							\n"
+	"  return vec4(rgb, yuv.b)/255.0;									\n"
 	"  }																\n",
 	NULL
 };
