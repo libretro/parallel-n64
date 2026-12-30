@@ -1066,20 +1066,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "Off"
     },
     {
-        CORE_NAME "-gliden64-EnableInaccurateTextureCoordinates",
-        "GLideN64: Enable Inaccurate Texture Coordinates",
-        NULL,
-        "Enables inaccurate texture coordinate calculations. This can improve performance and texture pack compatibity at the cost of accuracy.",
-        NULL,
-        "video",
-        {
-            {"False", "disabled"},
-            {"True", "enabled"},
-            { NULL, NULL },
-        },
-        "False"
-    },
-    {
         CORE_NAME "-gliden64-EnableNativeResTexrects",
         "GLideN64: Native Resolution 2D Texrects",
         NULL,

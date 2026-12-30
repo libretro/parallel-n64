@@ -35,7 +35,6 @@ void gli_config_reset_defaults(Config * _config)
 	_config->generalEmulation.enableShadersStorage = 1;
 	_config->generalEmulation.enableLegacyBlending = 0;
 	_config->generalEmulation.enableHybridFilter = 0;
-	_config->generalEmulation.enableInaccurateTextureCoordinates = 0;
 	_config->generalEmulation.hacks = 0;
 #if defined(OS_ANDROID) || defined(OS_IOS)
 	_config->generalEmulation.enableFragmentDepthWrite = 0;
