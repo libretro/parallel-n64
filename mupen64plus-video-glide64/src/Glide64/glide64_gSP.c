@@ -417,7 +417,9 @@ void glide64gSPObjLoadTxtr(uint32_t tx)
             g_gdp.tile[7].size = 1;
 
             w0 = __RSP.w0 = 0;
-            w1 = __RSP.w1 = 0x07000000 | (twidth << 14) | (theight << 2);
+            /* (its width is of 16 bits, less one, and those of the image are 8;
+             * its height is of quarters) */
+            w1 = __RSP.w1 = 0x07000000 | (((((uint32_t)twidth + 1) << 1) - 1) & 0x03FF) << 14 | (theight & 0x0FFC);
 
             glide64gDPLoadTile(
                   (uint32_t)((w1 >> 24) & 0x07),      /* tile */
