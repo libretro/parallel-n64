@@ -192,6 +192,23 @@ void write_rdram_fb(void* opaque, uint32_t address, uint32_t value, uint32_t mas
 #define W(x) write_ ## x
 #define RW(x) R(x), W(x)
 
+/* What a game sets as an image, and so what a plugin has as one, can be
+ * anywhere and of any height; there is a page and memory only for the RDRAM. */
+static void keep_infos_in_rdram(struct fb* fb)
+{
+    size_t i;
+
+    for (i = 0; i < FB_INFOS_COUNT; ++i) {
+        FrameBufferInfo* info = &fb->infos[i];
+        const size_t line = (size_t)info->width * info->size;
+
+        if (info->addr >= fb->rdram->dram_size)
+            info->addr = 0;
+        else if (line != 0 && info->height > (fb->rdram->dram_size - info->addr) / line)
+            info->height = (unsigned int)((fb->rdram->dram_size - info->addr) / line);
+    }
+}
+
 void protect_framebuffers(struct fb* fb)
 {
     size_t i, j;
@@ -205,6 +222,8 @@ void protect_framebuffers(struct fb* fb)
 
     /* ask fb info to gfx plugin */
     gfx.fBGetFrameBufferInfo(fb->infos);
+
+    keep_infos_in_rdram(fb);
 
     /* return early if not FB info is present */
     if (fb->infos[0].addr == 0) {

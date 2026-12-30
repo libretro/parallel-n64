@@ -91,6 +91,52 @@ static void check_store(struct fb* fb, uint32_t mask, const char* shape)
     }
 }
 
+/* a plugin's images are where and as high as the game says */
+static FrameBufferInfo s_infos[FB_INFOS_COUNT];
+
+static void give_infos(void* infos)
+{
+    memcpy(infos, s_infos, sizeof(s_infos));
+}
+
+static void no_read(unsigned int addr)
+{
+    (void)addr;
+}
+
+static void check_infos(void)
+{
+    static struct { struct fb fb; unsigned char behind[0x10000]; } at;
+    static struct rdram rdram;
+    static struct r4300_core r4300;
+    unsigned k, bad = 0;
+
+    memset(&at, 0, sizeof(at));
+    rdram.dram_size = 0x800000;
+    at.fb.rdram = &rdram;
+    at.fb.r4300 = &r4300;
+    gfx.fBGetFrameBufferInfo = give_infos;
+    gfx.fBRead = no_read;
+    for (k = 0; k < FB_INFOS_COUNT; k++) {
+        s_infos[k].size = 2;
+        s_infos[k].width = 320;
+        s_infos[k].height = 240;
+    }
+    s_infos[0].addr = FB_ADDR;
+    s_infos[1].addr = 0x7ff000;             /* past the end */
+    s_infos[2].addr = 0xc1a000;             /* behind it */
+    s_infos[3].addr = 0x700000;
+    s_infos[3].height = 0x7fffffff;
+    protect_framebuffers(&at.fb);
+    for (k = 0; k < sizeof(at.behind); k++)
+        bad |= at.behind[k];
+    if (bad || at.fb.r4300 != &r4300 || !at.fb.dirty_page[0x100] || !at.fb.dirty_page[0x7ff]
+            || at.fb.infos[2].addr != 0 || at.fb.infos[0].height != 240) {
+        printf("FAIL: images past the end of RDRAM\n");
+        s_failures++;
+    }
+}
+
 int main(void)
 {
     static struct fb fb;
@@ -115,6 +161,8 @@ int main(void)
     check_store(&fb, 0x0000ffffu, "SH at offset 2");
     check_store(&fb, 0xffffffffu, "SW");
     check_store(&fb, 0x00000000u, "empty half of a split SD");
+
+    check_infos();
 
     if (s_failures) {
         printf("test_fb_write: %d failure(s)\n", s_failures);
