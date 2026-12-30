@@ -410,6 +410,7 @@ typedef struct {
     uint32_t batch;     /* the loads between two draws */
     uint8_t  swapped;   /* an odd line: its halves the other way round */
     uint8_t  wide;      /* of 32 bits */
+    uint8_t  color;     /* 16 bits from there four times: a palette's */
 } TMEMSource;
 
 #endif

@@ -349,13 +349,22 @@ void ricegDPSetEnvColor(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 TMEMSource g_tmemSource[0x200];
 uint32_t g_tmemBatch;
 
+/* the number of a load, from 1 on */
+static uint32_t NextLoad(void)
+{
+   static uint32_t loads;
+   if (++loads == 0)
+      loads = 1;
+   return loads;
+}
+
 /* @rows rows of @texels of the image, @pitch apart in RDRAM from @address on, now
  * at the tile's place in TMEM; a block's one goes on by lines as @dxt counts them:
  * rdp_load.h has how. (A tile of 4 bits has some 16 bits from elsewhere.) */
 static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t texels,
       uint32_t rows, uint32_t pitch, uint32_t dxt)
 {
-   static uint32_t loads;
+   uint32_t loads;
    const bool wide      = tile->size == G_IM_SIZ_32b && tile->format == G_IM_FMT_RGBA;
    const bool none      = tile->format == G_IM_FMT_YUV; /* (put apart: rdp_yuv.h) */
    /* (@words of RDRAM, two to one of each half for 32 bits) */
@@ -366,8 +375,7 @@ static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t te
 
    if (g_TI.dwSize == G_IM_SIZ_4b) /* which hangs the RDP */
       return;
-   if (++loads == 0)
-      loads = 1;
+   loads = NextLoad();
    /* what is loaded over again need not be recorded first */
    if (tile->line && rows * tile->line > mask + 1 + words + tile->line)
       y = rows - (mask + 1 + words) / tile->line - 1;
@@ -385,6 +393,7 @@ static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t te
          s->batch   = g_tmemBatch;
          s->swapped = !wide && (line & 1);
          s->wide    = wide;
+         s->color   = 0;
          if (none)
             g_tmemSource[at ^ 0x100] = *s;
       }
@@ -672,17 +681,15 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
    }
 }
 
-/* the N64's halfword i of a palette at addr, within RDRAM */
-static INLINE uint16_t PalEntry(const uint8_t *rdram, uint32_t addr, uint32_t i)
+/* the N64's halfword at addr, within RDRAM */
+static INLINE uint16_t PalEntry(const uint8_t *rdram, uint32_t addr)
 {
-   return *(const uint16_t*)(rdram + (((addr + (i << 1)) & (g_dwRamSize - 1)) ^ 2));
+   return *(const uint16_t*)(rdram + ((addr & (g_dwRamSize - 1)) ^ 2));
 }
 
 void ricegDPLoadTLUT(uint16_t dwCount, uint32_t tileno, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt)
 {
    uint8_t *rdram_u8      = (uint8_t*)gfx_info.RDRAM;
-   /* Starting location in the palettes */
-   uint32_t dwTMEMOffset  = gDP.tiles[tileno].tmem - 256;  
    /* Number to copy */
    uint32_t dwRDRAMOffset = 0;
 
@@ -701,34 +708,41 @@ void ricegDPLoadTLUT(uint16_t dwCount, uint32_t tileno, uint32_t uls, uint32_t u
 
    tileinfo->lastTileCmd = CMD_LOADTLUT;
 
-   dwCount = (lrs - uls)+1;
-   dwRDRAMOffset = (uls + ult*g_TI.dwWidth )*2;
+   dwCount = ((lrs - uls) + 1) & 0xFFF;
+   dwRDRAMOffset = (uls + ult*g_TI.dwWidth) << g_TI.dwSize >> 1;
    dwPalAddress = g_TI.dwAddr + dwRDRAMOffset;
 
-   /* Copy PAL to the PAL memory: entry i the N64's halfword at
-      dwPalAddress + 2i, in RDRAM (its size a power of two); an entry
-      before TMEM's upper half (a tile below 0x100) is not TLUT's */
+   /* each entry is at 64 bits of TMEM, from the tile's place on and round its end:
+    * TLUT has those that are in its upper half (rdp_load.h; RDRAM's size is a power
+    * of two) */
    {
-      const uint32_t n     = dwCount < 0x100 ? dwCount : 0x100;
-      const uint32_t first = tile->tmem < 0x100 ? 0x100 - tile->tmem : 0;
-      const uint32_t start = dwPalAddress & (g_dwRamSize - 1);
+      const uint32_t colors = RDP_LOAD_TLUT_COLORS(g_TI.dwSize, dwCount);
+      const uint32_t load = NextLoad();
 
-      if ((start & 3) == 0 && start + (n << 1) <= g_dwRamSize)
+      for (i = 0; i < colors; i++)
       {
-         /* all in RDRAM from a word's start: its halfwords in pairs */
-         const uint16_t *srcPal = (const uint16_t*)(rdram_u8 + start);
-         for (i = first; i < n; i++)
-            g_wRDPTlut[(i+dwTMEMOffset)^1] = srcPal[i^1];
-      }
-      else
-         for (i = first; i < n; i++)
-            g_wRDPTlut[(i+dwTMEMOffset)^1] = PalEntry(rdram_u8, dwPalAddress, i);
-   }
+         const uint32_t at    = (tile->tmem + RDP_LOAD_TLUT_AT(g_TI.dwSize, tile->size, i)) & 0x1FF;
+         const uint32_t from  = dwPalAddress + i * RDP_LOAD_TLUT_BYTES(g_TI.dwSize);
+         const uint16_t entry = PalEntry(rdram_u8, from);
+         TMEMSource *s        = &g_tmemSource[at];
 
-   if( options.bUseFullTMEM )
-   {
-      for (i = 0; i<dwCount && i+tile->tmem < 0x200; i++)
-         *(uint16_t*)(&g_Tmem.g_Tmem64bit[tile->tmem + i]) = PalEntry(rdram_u8, dwPalAddress, i);
+         s->address = from & (g_dwRamSize - 1);
+         s->load    = load;
+         s->batch   = g_tmemBatch;
+         s->swapped = 0;
+         s->wide    = 0;
+         s->color   = 1;
+         if (at >= 0x100)
+            g_wRDPTlut[(at - 0x100) ^ 1] = entry;
+         if( options.bUseFullTMEM )
+         {
+            uint16_t *to = (uint16_t*)&g_Tmem.g_Tmem64bit[at];
+            if (at >= 0x100)
+               to[0] = entry; /* (as its readers have them) */
+            else
+               to[0] = to[1] = to[2] = to[3] = (uint16_t)(entry << 8 | entry >> 8);
+         }
+      }
    }
 
    g_TxtLoadBy = CMD_LOADTLUT;

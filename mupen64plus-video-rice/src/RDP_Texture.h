@@ -163,8 +163,8 @@ bool conkerSwapHack=false;
  * end, from its start (past that of half of it for 32 bits, which are in both, and
  * for texels of the palette, which is in the other); or some of it is of another
  * load made for the same draw; or its own load has not put it in TMEM in the order
- * that it would be read from RDRAM in. (From TMEM's start one too large is as good loaded
- * no higher and repeated.) */
+ * that it would be read from RDRAM in. (From TMEM's start one too large, of one
+ * load, is as good loaded no higher and repeated.) */
 static bool ReadsTMEM(const struct gDPTile *tile, TxtrInfo *gti)
 {
     const uint32_t from      = gti->Address + gti->TopToLoad * gti->Pitch + (gti->LeftToLoad << gti->Size >> 1);
@@ -177,6 +177,8 @@ static bool ReadsTMEM(const struct gDPTile *tile, TxtrInfo *gti)
     const uint32_t texels = MIN(gti->maskS ? MIN(gti->WidthToCreate, 1u << gti->maskS) : gti->WidthToLoad, line);
     const uint32_t width  = wide ? (texels + 3) >> 2 : ((texels << gti->Size >> 1) + 7) >> 3;
     const TMEMSource *first;
+    /* those before TMEM's end */
+    const uint32_t before = tile->line == 0 || width > words - tile->tmem ? 1 : MIN(lines, (words - tile->tmem - width) / tile->line + 1);
     bool other = false;
 
     if( gti->Format == G_IM_FMT_YUV || tile->tmem >= words || texels == 0 || lines == 0 )
@@ -184,15 +186,17 @@ static bool ReadsTMEM(const struct gDPTile *tile, TxtrInfo *gti)
     first = &g_tmemSource[tile->tmem];
     if( !first->load || first->wide != wide )
         return false;
-    if( tile->tmem + (lines - 1) * tile->line + width > words )
+    if( tile->tmem != 0 && tile->tmem + (lines - 1) * tile->line + width > words )
     {
-        if( tile->tmem == 0 || !g_tmemSource[0].load || g_tmemSource[0].wide != wide )
+        if( !g_tmemSource[0].load || g_tmemSource[0].wide != wide )
             return false;
     }
     else
     {
         uint32_t x, y;
-        for( y = 0; y < lines && !other; y++ )
+        if( width > words - tile->tmem )
+            return false;
+        for( y = 0; y < before && !other; y++ )
         {
             /* (the halves are those of 64 bits of RDRAM where it is read) */
             if( gti->bSwapped && (y & 1) && ((from + y * gti->Pitch) & (wide ? 15 : 7)) && first[y * tile->line].load == first->load )
@@ -209,7 +213,7 @@ static bool ReadsTMEM(const struct gDPTile *tile, TxtrInfo *gti)
                     const uint32_t at     = from + y * gti->Pitch + (wide ? x * 16 + ((half ^ (y & 1) ^ turned) << 3) : x * 8);
                     if( !s->load || s->wide != wide )
                         continue;
-                    if( s->load == first->load ? s->address != at || (!wide && ((s->swapped ^ (y & 1)) != turned)) : s->batch == first->batch )
+                    if( s->load == first->load ? s->color || s->address != at || (!wide && ((s->swapped ^ (y & 1)) != turned)) : s->batch == first->batch )
                         other = true;
                 }
             }
@@ -1360,6 +1364,8 @@ uint8_t RiceTMEM_Byte(const TxtrInfo *tinfo, uint32_t at)
 
    if( !s->load || s->wide != (tinfo->Size == G_IM_SIZ_32b) )
       return 0;
+   if( s->color )
+      at &= 1;
    from = s->address + ((at & 7) ^ (s->swapped ? 4 : 0));
    return from < g_dwRamSize ? ((const uint8_t*)gfx_info.RDRAM)[from ^ 3] : 0;
 }
@@ -1380,7 +1386,9 @@ uint32_t RiceTMEM_CRC(const TxtrInfo *tinfo)
          const uint32_t at   = tile->tmem * unit + y * bpl + x;
          const TMEMSource *s = SourceOf(tinfo, at);
          uint32_t w[2] = { 0, 0 };
-         if( s->load && s->address + 8 <= g_dwRamSize )
+         if( s->load && s->color )
+            w[0] = w[1] = *(const uint16_t*)((const uint8_t*)gfx_info.RDRAM + ((s->address & ~1u) ^ 2));
+         else if( s->load && s->address + 8 <= g_dwRamSize )
             memcpy(w, (const uint8_t*)gfx_info.RDRAM + (s->address & ~3u), sizeof(w));
          crc = crc * 16777619u ^ w[s->swapped] ^ (s->address & 3);
          crc = crc * 16777619u ^ w[!s->swapped];

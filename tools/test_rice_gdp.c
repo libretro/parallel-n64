@@ -839,6 +839,7 @@ static void load_tlut(void)
    gRDP.tilesinfo[7].bForceWrapT = true;
    options.bUseFullTMEM = false;
 
+   gDP.tiles[7].size = G_IM_SIZ_4b;
    /* 16 entries from (2, 1): RDRAM's halfwords 10.., to TLUT's 0x10.. */
    ricegDPLoadTLUT(0, 7, 2, 1, 17, 1);
    CHECK(!gRDP.tilesinfo[7].bForceWrapT && gRDP.tilesinfo[7].bSizeIsValid);
