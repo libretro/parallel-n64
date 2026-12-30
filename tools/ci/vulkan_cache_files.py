@@ -183,15 +183,19 @@ def main():
         # this game's merged in where they are: records without the blend
         # functions it draws with get them back there, each its own, one
         # only the other game had gets this one's bit there, one not there
-        # goes at the end; a game's file of before beside it left alone
+        # goes at the end; those it does not draw with stay as they are; a
+        # game's file of before beside it left alone
         # (only gathered where the one file is not there)
         recs = [bytearray(parts[0][i:i + RECORD]) for i in range(0, len(parts[0]), RECORD)]
         want = [bytes(r) for r in recs]
         blends = [struct.unpack_from("<I", r, 68)[0] for r in recs]
-        if len(recs) >= 4 and len(set(blends)) > 1:
-            b_, c_ = 0, len(recs) - 1
-            for r in recs:
+        mine = [i for i, w in enumerate(games(parts[0])) if w & bit1]
+        if len(mine) >= 3 and len(set(blends)) > 1:
+            b_, c_ = mine[0], mine[-1]
+            for i, r in enumerate(recs):
                 struct.pack_into("<I", r, 68, 0)
+                if i not in mine:
+                    want[i] = bytes(r)
             struct.pack_into("<I", recs[b_], 72, bit2)
             want[b_] = want[b_][:72] + struct.pack("<I", bit2 | bit1)
             moved = want.pop(c_)
