@@ -12,25 +12,14 @@ extern uint32_t gfx_plugin_accuracy;
 extern SETTINGS settings;
 
 extern retro_environment_t environ_cb;
+extern uint32_t screen_width, screen_height;
 
 extern void update_variables(bool startup);
 extern void glide_update_filtering(void);
 
 void ReadSettings(void)
 {
-   struct retro_variable var = { "parallel-n64-screensize", 0 };
-   unsigned screen_width = 640;
-   unsigned screen_height = 480;
-
-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-   {
-      if (sscanf(var.value ? var.value : "640x480", "%dx%d", &screen_width, &screen_height) != 2)
-      {
-         screen_width  = 640;
-         screen_height = 480;
-      }
-   }
-
+   /* (what the core announces: the option may be another by now) */
    settings.scr_res_x = screen_width;
    settings.scr_res_y = screen_height;
    settings.res_x = 320;

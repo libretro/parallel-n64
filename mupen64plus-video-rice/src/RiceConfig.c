@@ -141,16 +141,7 @@ bool InitConfiguration(void)
 
 static void ReadConfiguration(void)
 {
-   struct retro_variable var = { "parallel-n64-screensize", 0 };
-   bool ret = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
-
-   if (!ret || !var.value
-         || sscanf(var.value, "%ux%u", &screen_width, &screen_height) != 2)
-   {
-      screen_width  = 640;
-      screen_height = 480;
-   }
-
+   /* (what the core announces: the option may be another by now) */
    windowSetting.uDisplayWidth = screen_width;
    windowSetting.uDisplayHeight = screen_height;
    windowSetting.bVerticalSync = ConfigGetParamBool(l_ConfigVideoGeneral, "VerticalSync");

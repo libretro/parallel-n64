@@ -1,4 +1,4 @@
-/* The Glitch64 tests run with no shader cache on disk */
+/* The Glitch64 tests run with no shader cache on disk, in a 640x480 window */
 #include <boolean.h>
 #include <encodings/crc32.h>
 #include <file/file_path.h>
@@ -11,6 +11,9 @@
 
 static unsigned char rom_header[0x40];
 GFX_INFO gfx_info = { rom_header };
+
+/* the size the core opens the window at */
+uint32_t screen_width = 640, screen_height = 480;
 
 const char *retro_get_system_directory(void) { return ""; }
 

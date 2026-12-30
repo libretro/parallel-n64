@@ -212,6 +212,18 @@ static uint32_t run_open(void)
    return h;
 }
 
+/* as the core reads the option, at its start: Rice takes what it made of it */
+static void core_reads_screensize(void)
+{
+   struct retro_variable var = { "parallel-n64-screensize", 0 };
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value
+         || sscanf(var.value, "%ux%u", &screen_width, &screen_height) != 2)
+   {
+      screen_width  = 640;
+      screen_height = 480;
+   }
+}
+
 static uint32_t run_screen(void)
 {
    static const char *const sizes[] = { "1280x960", "320x240", "abc", "800", "x600", "0x0", NULL };
@@ -229,27 +241,36 @@ static uint32_t run_screen(void)
          memset(&options, 0x5A, sizeof(options));
          memset(&defaultRomOptions, 0x5A, sizeof(defaultRomOptions));
          screensize = sizes[i];
+         core_reads_screensize();
          CHECK(LoadConfiguration());
          h = fold_options(h);
       }
    }
    screensize = "1280x960";
+   core_reads_screensize();
    LoadConfiguration();
    CHECK(screen_width == 1280 && screen_height == 960);
    CHECK(windowSetting.uDisplayWidth == 1280 && windowSetting.uDisplayHeight == 960);
    screensize = "abc";
+   core_reads_screensize();
    LoadConfiguration();
    CHECK(screen_width == 640 && screen_height == 480);
    screensize = NULL;
+   core_reads_screensize();
    LoadConfiguration();
    CHECK(screen_width == 640 && screen_height == 480);
    /* a value the frontend says it has not */
    screensize = "1280x960";
    env_refuses = 1;
+   core_reads_screensize();
    LoadConfiguration();
    CHECK(screen_width == 640 && screen_height == 480);
    h = fold_options(h);
    env_refuses = 0;
+   /* another one selected since is not Rice's */
+   screensize = "320x240";
+   LoadConfiguration();
+   CHECK(windowSetting.uDisplayWidth == 640 && windowSetting.uDisplayHeight == 480);
    return h;
 }
 

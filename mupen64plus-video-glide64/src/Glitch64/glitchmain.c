@@ -32,7 +32,7 @@
 
 #include <gfx/gl_capabilities.h>
 
-extern retro_environment_t environ_cb;
+extern uint32_t screen_width, screen_height;
 
 int width, height;
 int bgra8888_support;
@@ -66,28 +66,13 @@ static int win_open;
 
 uint32_t grSstWinOpen(void)
 {
-   bool ret;
-   struct retro_variable var = { "parallel-n64-screensize", 0 };
-
    if (win_open)
       grSstWinClose();
    win_open = 1;
 
-   ret = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
-
-   if (ret && var.value)
-   {
-      if (sscanf(var.value ? var.value : "640x480", "%dx%d", &width, &height) != 2)
-      {
-         width = 640;
-         height = 480;
-      }
-   }
-   else
-   {
-      width = 640;
-      height =480;
-   }
+   /* (what the core announces: the option may be another by now) */
+   width  = (int)screen_width;
+   height = (int)screen_height;
 
    if (glitch64_vulkan)
       return vk_grSstWinOpen();

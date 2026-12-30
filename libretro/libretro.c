@@ -3068,9 +3068,17 @@ bool libretro_vr_aim_stick(int port, float *x, float *y) { return false; }
 unsigned libretro_vr_aim_dirs(int port) { return 0; }
 #endif /* HAVE_GLIDEN64 */
 
+/* The renderers whose window is opened at the size the options give */
+static bool renderer_has_window(void)
+{
+   return gfx_plugin == GFX_GLIDEN64 || gfx_plugin == GFX_GLIDE64
+       || gfx_plugin == GFX_RICE     || gfx_plugin == GFX_GLN64;
+}
+
 void update_variables(bool startup)
 {
    struct retro_variable var;
+   const uint32_t opened_width = screen_width, opened_height = screen_height;
 
    /* CPU core selection: pure interpreter (0), cached interpreter (1),
     * or dynamic recompiler (2+). next reads r4300_emumode at init_device;
@@ -4308,6 +4316,18 @@ void update_variables(bool startup)
 #ifdef HAVE_GLIDEN64
    vr_update_variables(startup);
 #endif
+
+   /* That window is as large as it was opened until the content is started
+    * again, whatever was selected since: a frame of any other size is not the
+    * one that is drawn. */
+   if (!startup && renderer_has_window())
+   {
+      screen_width  = opened_width;
+      screen_height = opened_height;
+#ifdef HAVE_GLIDEN64
+      vr_eye_width  = VRMode != VR_MODE_OFF ? opened_width / 2 : opened_width;
+#endif
+   }
 }
 
 static void format_saved_memory(void)
