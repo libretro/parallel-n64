@@ -3588,11 +3588,7 @@ void update_variables(bool startup)
       if (!strcmp(var.value, "automatic"))
          retro_filtering = 0;
       else if (!strcmp(var.value, "N64 3-point"))
-#ifdef DISABLE_3POINT
-         retro_filtering = 3;
-#else
          retro_filtering = 1;
-#endif
       else if (!strcmp(var.value, "nearest"))
          retro_filtering = 2;
       else if (!strcmp(var.value, "bilinear"))

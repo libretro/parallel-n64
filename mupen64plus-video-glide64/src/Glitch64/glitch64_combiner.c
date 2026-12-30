@@ -98,6 +98,13 @@ static shader_program_key *current_shader  = NULL;
  * draws until it has linked; without, the key is kept for the next
  * session to build at load (AGENTS.md). */
 static shader_program_key uber_program;
+/* has it the 3-point filter? Not at first on GLES, where a GPU may run both sides of
+ * every branch, for that it reads each texture four times then */
+#if defined(HAVE_OPENGLES)
+static bool uber_three_point = false;
+#else
+static const bool uber_three_point = true;
+#endif
 static int parallel_compile;
 /* the core option: the shared program built and drawing while combiners'
  * own programs are not ready; off, every combiner's own program is
@@ -161,7 +168,7 @@ SHADER_HEADER
 #endif
 "uniform sampler2D texture0;    \n"
 "uniform sampler2D texture1;    \n"
-"uniform vec4 exactSizes;     \n"  //textureSizes doesn't contain the correct sizes, use this one instead for offset calculations
+"uniform highp vec4 exactSizes; \n"  //textureSizes doesn't contain the correct sizes, use this one instead for offset calculations
 "uniform vec3 fogColor;         \n"
 "uniform float alphaRef;        \n"
 "uniform vec4 n64Prim;          \n"
@@ -187,7 +194,7 @@ SHADER_VARYING
 "\n"
 "void main()\n"
 "{\n"
-"  vec2 offset; \n"
+"  highp vec2 offset; \n"
 "  vec4 c0,c1,c2; \n"
 ;
 
@@ -317,7 +324,10 @@ static const char *uber_body_a =
 "  } \n"
 "  vec4 readtex0; \n"
 "  vec4 readtex1; \n"
-#ifndef DISABLE_3POINT
+;
+
+/* the 3-point filter, where it is on */
+static const char *uber_read0_3point =
 "  if (n64Flags1.z > 0.5) { \n"
 "    offset=fract(vTexCoord[0].xy*exactSizes.xy-vec2(0.5,0.5)); \n"
 "    offset-=step(1.0,offset.x+offset.y); \n"
@@ -326,9 +336,9 @@ static const char *uber_body_a =
 "    c2=TEX0_OFFSET(vec2(offset.x,offset.y-sign(offset.y))); \n"
 "    readtex0 =c0+abs(offset.x)*(c1-c0)+abs(offset.y)*(c2-c0); \n"
 "  } else \n"
-#endif
-"    readtex0 = TEX0; \n"
-#ifndef DISABLE_3POINT
+;
+
+static const char *uber_read1_3point =
 "  if (n64Flags1.w > 0.5) { \n"
 "    offset=fract(vTexCoord[1].xy*exactSizes.zw-vec2(0.5,0.5)); \n"
 "    offset-=step(1.0,offset.x+offset.y); \n"
@@ -337,8 +347,9 @@ static const char *uber_body_a =
 "    c2=TEX1_OFFSET(vec2(offset.x,offset.y-sign(offset.y))); \n"
 "    readtex1 =c0+abs(offset.x)*(c1-c0)+abs(offset.y)*(c2-c0); \n"
 "  } else \n"
-#endif
-"    readtex1 = TEX1; \n"
+;
+
+static const char *uber_body_reads =
 "  vec4 n64T0 = readtex1; \n"
 "  vec4 n64T1 = readtex0; \n"
 "  if (n64Flags2.z > 1.5) \n"
@@ -376,9 +387,9 @@ UBER_CYCLE(1)
 
 static const char *uber_lod =
 "  if (n64Flags0.w > 0.5) { \n"
-"    vec2 n64St = vTexCoord[1].xy * exactSizes.zw; \n"
-"    vec2 n64Dx = abs(dFdx(n64St)), n64Dy = abs(dFdy(n64St)); \n"
-"    float n64Lod = max(max(n64Dx.x, n64Dx.y), max(n64Dy.x, n64Dy.y)); \n"
+"    highp vec2 n64St = vTexCoord[1].xy * exactSizes.zw; \n"
+"    highp vec2 n64Dx = abs(dFdx(n64St)), n64Dy = abs(dFdy(n64St)); \n"
+"    highp float n64Lod = max(max(n64Dx.x, n64Dx.y), max(n64Dy.x, n64Dy.y)); \n"
 "    if (n64Lod < 1.0) \n"
 "      n64LodFrac = n64Level.z > 0.5 ? max(n64Lod, n64Level.x) : (n64Level.y < 0.5 ? 1.0 : 0.0); \n"
 "    else { \n"
@@ -893,24 +904,14 @@ static void combiner_cache_save(void)
 }
 
 /* Built at load; without it (it did not link) a miss compiles as before */
-static void init_uber_program(void)
+/* its text, into fragment_shader: false where the header is not as expected */
+static bool uber_text(void)
 {
    const char *main_at = strstr(fragment_shader_header, "void main()");
-   const char *ext = (const char*)glGetString(GL_EXTENSIONS);
    size_t head;
 
-   memset(&uber_program, 0, sizeof(uber_program));
-   uber_program.index = -1;
-   {
-      const char *mode = getenv("GLITCH64_COMBINER");
-      combiner_mode = !glitch64_shared_shader ? 2 : mode && !strcmp(mode, "uber") ? 1 : 0;
-   }
-   if (combiner_mode == 2)
-      return;
-   parallel_compile = ext && (strstr(ext, "GL_KHR_parallel_shader_compile")
-         || strstr(ext, "GL_ARB_parallel_shader_compile"));
    if (!main_at)
-      return;
+      return false;
    fragment_shader[0] = '\0';
 #if defined(HAVE_OPENGLES)
    if (n64_derivatives)
@@ -929,10 +930,39 @@ static void init_uber_program(void)
    strcat(fragment_shader, uber_inputs);
    strcat(fragment_shader, main_at);
    strcat(fragment_shader, uber_body_a);
+   if (uber_three_point)
+      strcat(fragment_shader, uber_read0_3point);
+   strcat(fragment_shader, "    readtex0 = TEX0; \n");
+   if (uber_three_point)
+      strcat(fragment_shader, uber_read1_3point);
+   strcat(fragment_shader, "    readtex1 = TEX1; \n");
+   strcat(fragment_shader, uber_body_reads);
    if (n64_derivatives)
       strcat(fragment_shader, uber_lod);
    strcat(fragment_shader, uber_body_b);
    strcat(fragment_shader, fragment_shader_close);
+   return true;
+}
+
+static void init_uber_program(void)
+{
+   const char *ext = (const char*)glGetString(GL_EXTENSIONS);
+
+   memset(&uber_program, 0, sizeof(uber_program));
+   uber_program.index = -1;
+#if defined(HAVE_OPENGLES)
+   uber_three_point = false;
+#endif
+   {
+      const char *mode = getenv("GLITCH64_COMBINER");
+      combiner_mode = !glitch64_shared_shader ? 2 : mode && !strcmp(mode, "uber") ? 1 : 0;
+   }
+   if (combiner_mode == 2)
+      return;
+   parallel_compile = ext && (strstr(ext, "GL_KHR_parallel_shader_compile")
+         || strstr(ext, "GL_ARB_parallel_shader_compile"));
+   if (!uber_text())
+      return;
 
    start_shader_program(&uber_program);
    {
@@ -966,6 +996,29 @@ static void init_uber_program(void)
          glEnable(GL_DEPTH_TEST);
    }
 }
+
+#if defined(HAVE_OPENGLES)
+/* the shared program with the 3-point filter, once something is filtered so; as it
+ * was if that does not link */
+static void uber_with_three_point(void)
+{
+   shader_program_key with;
+
+   uber_three_point = true;
+   memset(&with, 0, sizeof(with));
+   with.index = -1;
+   if (!uber_text())
+      return;
+   start_shader_program(&with);
+   if (!complete_shader_program(&with))
+   {
+      glDeleteProgram(with.program_object);
+      return;
+   }
+   glDeleteProgram(uber_program.program_object);
+   uber_program = with;
+}
+#endif
 
 void init_combiner(void)
 {
@@ -1067,6 +1120,10 @@ static void use_uber_program(void)
    GLint ops[16];
    int k[16], i;
 
+#if defined(HAVE_OPENGLES)
+   if (!uber_three_point && (three_point_filter[0] || three_point_filter[1]))
+      uber_with_three_point();
+#endif
    glitch64_n64_from_key(n64_key, &n64);
    glitch64_n64_inputs(&n64, k);
    for (i = 0; i < 16; i++)

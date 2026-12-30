@@ -661,11 +661,7 @@ void vk_grTexFilterClampMode(int32_t tmu, int32_t s_clamp, int32_t t_clamp, int3
    vk.wrap_t[index] = vk_wrap(t_clamp);
    vk.min_f[index] = minf == GR_TEXTUREFILTER_POINT_SAMPLED ? VKR_FILTER_NEAREST : VKR_FILTER_LINEAR;
    vk.mag_f[index] = magf == GR_TEXTUREFILTER_POINT_SAMPLED ? VKR_FILTER_NEAREST : VKR_FILTER_LINEAR;
-#ifdef DISABLE_3POINT
-   vk.three_point[index] = 0;
-#else
    vk.three_point[index] = magf == GR_TEXTUREFILTER_3POINT_LINEAR;
-#endif
    tex_params(index);
 }
 

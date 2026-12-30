@@ -27,6 +27,7 @@ RED, GREEN, BLUE, WHITE, BLACK = 0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0
 SIZE = 24       # of a cell
 CHECKS = []     # (what, x, y, color)
 THREE_POINT = [] # the same, of a renderer that filters from three texels
+FOUR_POINT = [] # and of one that does from four
 
 ONE_CYCLE = 0x2f0008f0
 P_BLEND, FORCE_IN_ALPHA, Z, PRIM_Z = 0x80000000, 0x00404040, 0x30, 4
@@ -114,6 +115,7 @@ def scene():
     out += [0x27000000, 0, 0x3d100007, CHECKER & 0x1fffffff, 0x35100400, 0, 0x34000000, 0x0001c01c, ONE_CYCLE | 0x2000, 0]
     out += box(10, 240, 150, [0x00040004, 0, 0x00010000, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0])
     THREE_POINT.append(("filtered between texels", 252, 162, BLUE))
+    FOUR_POINT.append(("filtered from four", 252, 162, 0x7f007f))
     # an 8-bit white texture, drawn at LOD_FRACTION times its alpha
     out += [0x27000000, 0, 0x3d880007, GREY & 0x1fffffff, 0x35880200, 0, 0x34000000, 0x0001c01c]
     out += [ONE_CYCLE, FORCE_IN_ALPHA] + LOD_ALPHA + box(10, 160, 80, [0] * 16)
@@ -192,7 +194,8 @@ def main():
     # combiner's own shader, and with the shared one
     three = "parallel-n64-gln64-BilinearMode=3point"
     runs += [(api, host, gfx, options, exact) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
-             for gfx, options, exact in (("gliden64", [], 0), ("glide64", [], 1), ("gln64", [], 0), ("gln64", [three], 1),
+             for gfx, options, exact in (("gliden64", [], 0), ("glide64", [], 0), ("glide64", ["parallel-n64-filtering=N64 3-point"], 1),
+                                         ("glide64", ["parallel-n64-filtering=bilinear"], 2), ("gln64", [], 0), ("gln64", [three], 1),
                                          ("gln64", [three, "parallel-n64-gln64-shared-shader=disabled"], 1),
                                          ("rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]], 0))]
     failed = 0
@@ -219,7 +222,7 @@ def main():
                     frame = f.read()
                 with open(os.path.join(tmp, frames[-1] + ".size")) as f:
                     w, h = (int(v) for v in f.read().split())
-                for what, x, y, want in CHECKS + (THREE_POINT if exact else []):
+                for what, x, y, want in CHECKS + ([], THREE_POINT, FOUR_POINT)[exact]:
                     at = 4 * (y * h // 240 * w + x * w // 320)
                     # Vulkan's images have red first
                     got = int.from_bytes(frame[at:at + 3], "big" if api == "vk" else "little")

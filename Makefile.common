@@ -843,14 +843,14 @@ ifeq ($(HAVE_OPENGL),1)
 ifeq ($(GLES3),1)
 	# GLES 3.x path. HAVE_OPENGLES3 makes glsm request a GLES3 context and
 	# enables the GLES3 wrappers in glsm.c; without it they compile to stubs.
-	GLFLAGS += -DHAVE_OPENGLES -DHAVE_OPENGLES3 -DDISABLE_3POINT
+	GLFLAGS += -DHAVE_OPENGLES -DHAVE_OPENGLES3
 	SOURCES_C += $(LIBRETRO_DIR)/glsym/glsym_es3.c
 else ifeq ($(GLES),1)
-	GLFLAGS += -DHAVE_OPENGLES -DHAVE_OPENGLES2 -DDISABLE_3POINT
+	GLFLAGS += -DHAVE_OPENGLES -DHAVE_OPENGLES2
 	SOURCES_C += $(LIBRETRO_DIR)/glsym/glsym_es2.c
 else
 	#Texture sampling enhancements.
-	GLFLAGS += -DENABLE_3POINT -DENABLE_TEXTURE_SAMPLING
+	GLFLAGS += -DENABLE_TEXTURE_SAMPLING
 
 	GLFLAGS += -DHAVE_OPENGL
 	SOURCES_C += $(LIBRETRO_DIR)/glsym/glsym_gl.c

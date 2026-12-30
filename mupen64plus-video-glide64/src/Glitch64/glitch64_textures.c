@@ -345,11 +345,7 @@ void grTexFilterClampMode(
    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min_filter[index]);
    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag_filter[index]);
 
-#ifdef DISABLE_3POINT
-   three_point_filter[index] =false;
-#else
    three_point_filter[index] = (magfilter_mode == GR_TEXTUREFILTER_3POINT_LINEAR);
-#endif
 
    need_to_compile = 1;
 }

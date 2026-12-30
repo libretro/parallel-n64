@@ -493,13 +493,35 @@ void glide64UpdateScreen (void)
 
 uint32_t curframe = 0;
 extern int need_to_compile;
+/* 0 for none, 1 for three texels, 2 for no filter, 3 for four */
+static int option_filtering = 0;	/* the core option's (settings.filtering is the game's own) */
+
+/* The option says how what is filtered is, or that nothing is. What the game wants
+ * unfiltered stays that, but where its own settings have all of it filtered. */
+void glide_update_filtering(void)
+{
+	int filters     = option_filtering == 2 ? 2 : settings.filtering;
+	int four_texels = option_filtering ? option_filtering == 3 : settings.filtering == 3;
+
+	if (filters == 2 && option_filtering != 0 && option_filtering != 2)
+		filters = 0;
+#ifdef HAVE_OPENGLES
+	/* three reads for one is a lot for the GPUs of GLES: only by the option */
+	if (option_filtering == 0)
+		four_texels = 1;
+#endif
+	if (settings.filters != filters || settings.four_texels != four_texels)
+	{
+		need_to_compile      = 1;
+		settings.filters     = filters;
+		settings.four_texels = four_texels;
+	}
+}
+
 void glide_set_filtering(unsigned value)
 {
-	if(settings.filtering != value)
-   {
-		need_to_compile = 1;
-		settings.filtering = value;
-	}
+	option_filtering = (int)value;
+	glide_update_filtering();
 }
 
 void newSwapBuffers(void)

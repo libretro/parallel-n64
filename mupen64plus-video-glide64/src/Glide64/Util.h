@@ -72,8 +72,8 @@ float ScaleZ(float z);
  * without the half texel to its middle, which is what a filter weighs from. */
 static INLINE bool point_sampled(void)
 {
-   if (settings.filtering != 0)
-      return settings.filtering == 2;
+   if (settings.filters != 0)
+      return settings.filters == 2;
    return gDP.otherMode.textureFilter != 2 || gDP.otherMode.cycleType == 2; /* G_TF_BILERP, G_CYC_COPY */
 }
 

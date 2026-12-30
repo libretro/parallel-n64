@@ -171,7 +171,9 @@ typedef struct
 
    int vsync;
 
-   int filtering;
+   int filtering;    /* the game's own: 0 as its modes say, 1 or 3 all is, 2 nothing */
+   int filters;      /* the same with the core option (glide_update_filtering) */
+   int four_texels;  /* a filter is of four, not three */
    int buff_clear;
    int swapmode;
    int lodmode;

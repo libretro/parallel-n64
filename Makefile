@@ -1428,8 +1428,8 @@ GLITCH64_TEST_SRCS := $(VIDEODIR_GLIDE)/Glitch64/glitchmain.c $(VIDEODIR_GLIDE)/
 GLITCH64_TEST_FLAGS := -D__LIBRETRO__ -DINLINE=inline -DHAVE_GLIDE64 \
 	-I$(VIDEODIR_GLIDE)/Glitch64/inc -I$(ROOT_DIR)/include -I$(ROOT_DIR)/libretro -I$(ROOT_DIR)/libretro/glsym -I$(LIBRETRO_COMM_DIR)/include \
 	-I$(CORE_DIR)/src -I$(CORE_DIR)/src/api -I$(CORE_DIR)/custom $(filter -fsanitize=% -O% -g,$(CFLAGS)) -w
-GLITCH64_GL_FLAGS := -DHAVE_OPENGL -DENABLE_3POINT
-GLITCH64_GLES_FLAGS := -DHAVE_OPENGLES -DHAVE_OPENGLES2 -DDISABLE_3POINT
+GLITCH64_GL_FLAGS := -DHAVE_OPENGL
+GLITCH64_GLES_FLAGS := -DHAVE_OPENGLES -DHAVE_OPENGLES2
 test_glitch64_lfb_write$(EXE_EXT): tools/test_glitch64_lfb_write.c $(GLITCH64_TEST_SRCS)
 	$(CC) $(GLITCH64_TEST_FLAGS) $(GLITCH64_GL_FLAGS) $< $(GLITCH64_TEST_SRCS) $(ROOT_DIR)/libretro/glsym/glsym_gl.c \
 		-o $@ $(filter -fsanitize=%,$(LDFLAGS)) -lEGL -lGL -lm

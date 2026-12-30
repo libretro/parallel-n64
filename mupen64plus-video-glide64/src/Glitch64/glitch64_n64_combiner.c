@@ -352,9 +352,9 @@ size_t glitch64_n64_fragment(const glitch64_n64_combiner *c, char *out, size_t c
          ok &= put(out, cap, &len,
                /* the RDP's LOD: the largest step of tile 0's texel
                 * coordinates to the next pixel across or down */
-               "  vec2 n64St = vTexCoord[1].xy * exactSizes.zw; \n"
-               "  vec2 n64Dx = abs(dFdx(n64St)), n64Dy = abs(dFdy(n64St)); \n"
-               "  float n64Lod = max(max(n64Dx.x, n64Dx.y), max(n64Dy.x, n64Dy.y)); \n"
+               "  highp vec2 n64St = vTexCoord[1].xy * exactSizes.zw; \n"
+               "  highp vec2 n64Dx = abs(dFdx(n64St)), n64Dy = abs(dFdy(n64St)); \n"
+               "  highp float n64Lod = max(max(n64Dx.x, n64Dx.y), max(n64Dy.x, n64Dy.y)); \n"
                "  float n64LodFrac; \n"
                "  if (n64Lod < 1.0) \n"
                /* magnified: the fraction itself with detail or sharpen

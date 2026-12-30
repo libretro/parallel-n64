@@ -618,10 +618,8 @@ static void tex_cache(void)
             else if (g_gdp.tile[tile].mt)
                mode_t = GR_TEXTURECLAMP_MIRROR_EXT;
 
-            if (settings.filtering == 0)
-               filter = point_sampled() ? GR_TEXTUREFILTER_POINT_SAMPLED : GR_TEXTUREFILTER_3POINT_LINEAR;
-            else
-               filter = (settings.filtering==1)? GR_TEXTUREFILTER_3POINT_LINEAR : (settings.filtering==2)?GR_TEXTUREFILTER_POINT_SAMPLED:GR_TEXTUREFILTER_BILINEAR;
+            filter = point_sampled() ? GR_TEXTUREFILTER_POINT_SAMPLED
+               : settings.four_texels ? GR_TEXTUREFILTER_BILINEAR : GR_TEXTUREFILTER_3POINT_LINEAR;
             grTexFilterClampMode (tmu, mode_s, mode_t, filter, filter);
          }
       }

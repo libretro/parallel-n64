@@ -14,7 +14,7 @@ extern SETTINGS settings;
 extern retro_environment_t environ_cb;
 
 extern void update_variables(bool startup);
-extern void glide_set_filtering(unsigned value);
+extern void glide_update_filtering(void);
 
 void ReadSettings(void)
 {
@@ -1883,22 +1883,7 @@ void ReadSpecialSettings (const char * name)
    settings.frame_buffer |= fb_motionblur;
 
 
-   var.key = "mupen64-filtering";
-   var.value = NULL;
-
-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-   {
-	  if (strcmp(var.value, "N64 3-point") == 0)
-#ifdef DISABLE_3POINT
-		 glide_set_filtering(3);
-#else
-		 glide_set_filtering(1);
-#endif
-	  else if (strcmp(var.value, "nearest") == 0)
-		 glide_set_filtering(2);
-	  else if (strcmp(var.value, "bilinear") == 0)
-		 glide_set_filtering(3);
-   }
+   glide_update_filtering();
 
    /* this has to be done here. */
    if (strstr(name, "POKEMON STADIUM 2"))
