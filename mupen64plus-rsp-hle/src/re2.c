@@ -150,8 +150,8 @@ static uint32_t YCbCr_to_RGBA(uint8_t Y, uint8_t Cb, uint8_t Cr)
      * per-term truncation loses up to one output LSB per term relative
      * to summing full products, so it must be modeled exactly. */
     int32_t y  = ((int32_t)(Y << 7) * 38155) >> 16;
-    int32_t cr = (int32_t)(uint32_t)((Cr - 128) << 7);
-    int32_t cb = (int32_t)(uint32_t)((Cb - 128) << 7);
+    int32_t cr = (Cr - 128) * 128;
+    int32_t cb = (Cb - 128) * 128;
     int32_t cr_r = (int32_t)((int64_t)(int16_t)cr * 45941 >> 16);
     int32_t cr_g = (int32_t)((int64_t)(int16_t)cr * 23401 >> 16);
     int32_t cb_g = (int32_t)((int64_t)(int16_t)cb * 11277 >> 16);

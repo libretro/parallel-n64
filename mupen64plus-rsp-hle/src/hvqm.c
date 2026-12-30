@@ -169,7 +169,7 @@ static const unsigned short div_ROM[1 << 10] = {
  * (VRCPH(max<<16) + VRCPL): returns ~ (1<<15)/max in 32-bit fixed point. */
 static int32_t hvqm_vrcp32(int32_t max)
 {
-    int32_t data = (int32_t)max << 16; /* VRCPH feeds max into the high half */
+    int32_t data = (int32_t)((uint32_t)max << 16); /* VRCPH feeds max into the high half */
     int32_t addr;
     int shift;
 
@@ -180,7 +180,7 @@ static int32_t hvqm_vrcp32(int32_t max)
         shift = 0;
         addr <<= shift;
     } else {
-        for (shift = 0; addr >= 0; addr <<= 1, shift++)
+        for (shift = 0; addr >= 0; addr = (int32_t)((uint32_t)addr << 1), shift++)
             ;
     }
     addr = (addr >> 22) & 0x1FF;
@@ -395,7 +395,7 @@ void store_rgba5551(struct hle_t* hle, struct RGBA color, uint32_t * addr)
 
 void store_rgba8888(struct hle_t* hle, struct RGBA color, uint32_t * addr)
 {
-    uint32_t pixel = (color.b << 24) | (color.g << 16) | (color.r << 8) | color.a;
+    uint32_t pixel = ((uint32_t)color.b << 24) | (color.g << 16) | (color.r << 8) | color.a;
     dram_store_u32(hle, &pixel, *addr, 1);
     *addr += 4;
 }

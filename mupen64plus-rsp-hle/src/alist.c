@@ -432,7 +432,7 @@ static void ev_vmadh(ev_vr vd, const ev_vr vs, const ev_vr vt, int e)
 {
     unsigned i;
     for (i = 0; i < 8; ++i) {
-        ev_acc[i] = ev_s48(ev_acc[i] + (((int64_t)vs[i] * EV_VT(vt, e, i)) << 16));
+        ev_acc[i] = ev_s48(ev_acc[i] + ((int64_t)vs[i] * EV_VT(vt, e, i) * 65536));
         vd[i] = ev_clamp_am(ev_acc[i]);
     }
 }
@@ -837,10 +837,10 @@ void alist_envmix_exp(
 
     memcpy((uint8_t *)save_buffer, (hle->dram + address), sizeof(save_buffer));
     if (init) {
-        ramps[0].value  = (vol[0] << 16);
-        ramps[1].value  = (vol[1] << 16);
-        ramps[0].target = (target[0] << 16);
-        ramps[1].target = (target[1] << 16);
+        ramps[0].value  = vol[0] * 65536;
+        ramps[1].value  = vol[1] * 65536;
+        ramps[0].target = target[0] * 65536;
+        ramps[1].target = target[1] * 65536;
         exp_rates[0]    = rate[0];
         exp_rates[1]    = rate[1];
         exp_seq[0]      = (vol[0] * rate[0]);
@@ -951,10 +951,10 @@ void alist_envmix_ge(
             save_buffer[h] = (short)*dram_u16(hle, address + 2*h);
     }
     if (init) {
-        ramps[0].value  = (vol[0] << 16);
-        ramps[1].value  = (vol[1] << 16);
-        ramps[0].target = (target[0] << 16);
-        ramps[1].target = (target[1] << 16);
+        ramps[0].value  = vol[0] * 65536;
+        ramps[1].value  = vol[1] * 65536;
+        ramps[0].target = target[0] * 65536;
+        ramps[1].target = target[1] * 65536;
         ramps[0].step   = rate[0] / 8;
         ramps[1].step   = rate[1] / 8;
     } else {
@@ -1075,7 +1075,7 @@ void alist_envmix_ge_lanes(
             int16_t  hi = (int16_t)((uint32_t)rt[c] >> 16);
             uint16_t lo = (uint16_t)rt[c];
             for (j = 0; j < 8; ++j) {
-                int64_t v = ((int64_t)vol[c] << 16)
+                int64_t v = ((int64_t)vol[c] * 65536)
                     + (int64_t)hi * ramp_idx[j]
                     + (int64_t)(((uint32_t)lo * ramp_idx[j]) >> 16);
                 if (v >  2147483647LL) v =  2147483647LL;
@@ -1086,13 +1086,13 @@ void alist_envmix_ge_lanes(
     }
     else {
         for (j = 0; j < 8; ++j) {
-            lane[0][j] = ((int32_t)save_buffer[j]      << 16) | (uint16_t)save_buffer[j +  8];
-            lane[1][j] = ((int32_t)save_buffer[j + 16] << 16) | (uint16_t)save_buffer[j + 24];
+            lane[0][j] = ((int32_t)save_buffer[j] * 65536) | (uint16_t)save_buffer[j +  8];
+            lane[1][j] = ((int32_t)save_buffer[j + 16] * 65536) | (uint16_t)save_buffer[j + 24];
         }
         tgt[0] = save_buffer[32];
-        rt[0]  = ((int32_t)save_buffer[33] << 16) | (uint16_t)save_buffer[34];
+        rt[0]  = ((int32_t)save_buffer[33] * 65536) | (uint16_t)save_buffer[34];
         tgt[1] = save_buffer[35];
-        rt[1]  = ((int32_t)save_buffer[36] << 16) | (uint16_t)save_buffer[37];
+        rt[1]  = ((int32_t)save_buffer[36] * 65536) | (uint16_t)save_buffer[37];
         dry    = save_buffer[38];
         wet    = save_buffer[39];
     }
@@ -1115,7 +1115,7 @@ void alist_envmix_ge_lanes(
                                 + (int32_t)(lo >> 16);
                     if (h >  32767) h =  32767;
                     if (h < -32768) h = -32768;
-                    lane[c][j] = (h << 16) | (lo & 0xffff);
+                    lane[c][j] = (h * 65536) | (lo & 0xffff);
                 }
                 hi = (int16_t)((uint32_t)lane[c][j] >> 16);
                 if (ascend) {
@@ -1123,7 +1123,7 @@ void alist_envmix_ge_lanes(
                 } else {
                     if (hi < tgt[c]) hi = tgt[c];
                 }
-                lane[c][j] = ((int32_t)hi << 16) | ((uint32_t)lane[c][j] & 0xffff);
+                lane[c][j] = ((int32_t)hi * 65536) | ((uint32_t)lane[c][j] & 0xffff);
                 if (c == 0) l_vol[j] = hi; else r_vol[j] = hi;
             }
         }
@@ -1245,7 +1245,7 @@ void alist_envmix_lin(
                 /* The microcode accumulates this in the 48-bit multiply
                  * accumulator and extracts the result with vmadh/vmadn,
                  * which saturate the pair to a signed 32-bit value. */
-                int64_t v = ((int64_t)vol[c] << 16)
+                int64_t v = ((int64_t)vol[c] * 65536)
                     + (int64_t)hi * ramp_idx[j]
                     + (int64_t)(((uint32_t)lo * ramp_idx[j]) >> 16);
                 if (v >  2147483647LL) v =  2147483647LL;
@@ -1260,13 +1260,13 @@ void alist_envmix_lin(
         for (j = 0; j < 40; ++j)
             save_buffer[j] = (int16_t)*dram_u16(hle, address + 2*j);
         for (j = 0; j < 8; ++j) {
-            lane[0][j] = ((int32_t)save_buffer[j]      << 16) | (uint16_t)save_buffer[j +  8];
-            lane[1][j] = ((int32_t)save_buffer[j + 16] << 16) | (uint16_t)save_buffer[j + 24];
+            lane[0][j] = ((int32_t)save_buffer[j] * 65536) | (uint16_t)save_buffer[j +  8];
+            lane[1][j] = ((int32_t)save_buffer[j + 16] * 65536) | (uint16_t)save_buffer[j + 24];
         }
         tgt[0] = save_buffer[32];
-        rt[0]  = ((int32_t)save_buffer[33] << 16) | (uint16_t)save_buffer[34];
+        rt[0]  = ((int32_t)save_buffer[33] * 65536) | (uint16_t)save_buffer[34];
         tgt[1] = save_buffer[35];
-        rt[1]  = ((int32_t)save_buffer[36] << 16) | (uint16_t)save_buffer[37];
+        rt[1]  = ((int32_t)save_buffer[36] * 65536) | (uint16_t)save_buffer[37];
         dry    = save_buffer[38];
         wet    = save_buffer[39];
     }
@@ -1302,7 +1302,7 @@ void alist_envmix_lin(
                                     + (int32_t)(lo >> 16);
                         if (h >  32767) h =  32767;
                         if (h < -32768) h = -32768;
-                        lane[c][j] = (h << 16) | (lo & 0xffff);
+                        lane[c][j] = (h * 65536) | (lo & 0xffff);
                     }
                     hi = (int16_t)((uint32_t)lane[c][j] >> 16);
                     if (ascend) {
@@ -1310,7 +1310,7 @@ void alist_envmix_lin(
                     } else {
                         if (hi < tgt[c]) hi = tgt[c];
                     }
-                    lane[c][j] = ((int32_t)hi << 16) | ((uint32_t)lane[c][j] & 0xffff);
+                    lane[c][j] = ((int32_t)hi * 65536) | ((uint32_t)lane[c][j] & 0xffff);
                     if (c == 0) l_vol[j] = hi; else r_vol[j] = hi;
                 }
             }
@@ -2286,7 +2286,7 @@ void alist_s8dec(struct hle_t* hle, bool init, bool loop, uint16_t dmemi, uint16
         do {
             for (i = 0; i < 0x10; ++i) {
                 int8_t b = (int8_t)*alist_u8(hle, dmemi + (uint16_t)i);
-                *alist_s16(hle, dmemo + (uint16_t)(i << 1)) = (int16_t)((int16_t)b << 8);
+                *alist_s16(hle, dmemo + (uint16_t)(i << 1)) = (int16_t)(b * 256);
             }
             dmemi += 0x10;
             dmemo += 0x20;
@@ -2502,8 +2502,8 @@ void alist_polef(
         l2 = *dram_u16(hle, address + 6);
         /* only the narrowed state survives in DRAM, so a resumed filter
          * starts from it and regains the extra bits as it runs */
-        hq_l1 = (int64_t)l1 << 14;
-        hq_l2 = (int64_t)l2 << 14;
+        hq_l1 = (int64_t)l1 * 16384;
+        hq_l2 = (int64_t)l2 * 16384;
     }
 
     for(i = 0; i < 8; ++i) {

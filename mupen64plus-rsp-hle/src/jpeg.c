@@ -238,7 +238,7 @@ static void MultSubBlocks(int16_t *dst, const int16_t *src1, const int16_t *src2
 
     for (i = 0; i < SUBBLOCK_SIZE; ++i) {
         int32_t v = src1[i] * src2[i];
-        dst[i] = clamp_s16(v) << shift;
+        dst[i] = clamp_s16(v) * (1 << shift);
     }
 }
 
