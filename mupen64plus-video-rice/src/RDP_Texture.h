@@ -1064,7 +1064,6 @@ void DLParser_TexRect(Gfx *gfx)
    /* This command used 128bits, and not 64 bits. This means that we have to look one */
    /* Command ahead in the buffer, and update the PC. */
    /* (one of an RDP list has all of it) */
-   dwPC = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
    if (__RSP.bLLE)
    {
       dwCmd2 = __RDP.w2;
@@ -1073,6 +1072,7 @@ void DLParser_TexRect(Gfx *gfx)
    }
    else
    {
+      dwPC    = __RSP.PC[__RSP.PCi]; /* This points to the next instruction */
       dwCmd2 = *(uint32_t *)(rdram_u8 + dwPC+4);
       dwCmd3 = *(uint32_t *)(rdram_u8 + dwPC+4+8);
       dwHalf1 = *(uint32_t *)(rdram_u8 + dwPC);

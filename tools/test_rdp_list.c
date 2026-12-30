@@ -40,6 +40,10 @@ static void check(int ok, const char *what)
    printf("FAILED: %s\n", what);
 }
 
+/* what is seen ahead of each command: the first word of the next, or 0 */
+static uint32_t ahead[MAX_RUN][2];
+static unsigned looks;
+
 static void command(uint32_t w0, uint32_t w1)
 {
    const unsigned cmd   = (w0 >> 24) & 0x3f;
@@ -56,6 +60,13 @@ static void command(uint32_t w0, uint32_t w1)
    if (ran_words + words <= MAX_RUN)
       memcpy(ran + ran_words, __RDP.cmd, words * 4);
    ran_words += words;
+   if (looks < MAX_RUN)
+   {
+      uint32_t at = 0, next = 0, second = 0;
+      ahead[looks][0] = RDP_PeekCommand(&at, &next, &second) ? next : 0;
+      ahead[looks][1] = ahead[looks][0] && RDP_PeekCommand(&at, &next, &second) ? next : 0;
+      looks++;
+   }
 }
 
 static bool feed(uint32_t from, uint32_t to)
@@ -242,6 +253,27 @@ static void test_half1(void)
    check(!half1(3000), "one far too long");
 }
 
+/* an image, a rectangle of four words, a sync and a fill, handed over whole and
+ * in two pieces */
+static void test_ahead(void)
+{
+   static const uint32_t list[10] = {
+      0x3f10013fu, 0x00100000u, 0x24000000u, 0, 0, 0, 0xe7000000u, 0, 0xf6000000u, 0 };
+   uint32_t at = 0, w0, w1;
+   memcpy(rdram + 0x4000 / 4, list, sizeof(list));
+   regs[2] = 0;
+   looks   = 0;
+   feed(0x4000, 0x4028);
+   check(looks == 4 && ahead[0][0] == 0xe4000000u && ahead[0][1] == 0xe7000000u, "past a rectangle, with a display list's top bits");
+   check(ahead[2][0] == 0xf6000000u && !ahead[2][1] && !ahead[3][0], "and not past the end");
+   looks = 0;
+   feed(0x4000, 0x4010);
+   check(looks == 1 && ahead[0][0] == 0xe4000000u && !ahead[0][1], "nor past a piece");
+   feed(0x4010, 0x4028);
+   check(looks == 4 && ahead[1][0] == 0xe7000000u && ahead[1][1] == 0xf6000000u, "a command of two pieces has the second's behind it");
+   check(!RDP_PeekCommand(&at, &w0, &w1), "nothing without a list");
+}
+
 int main(void)
 {
    rdram = (uint32_t*)calloc(1, RDRAM_BYTES);
@@ -257,6 +289,7 @@ int main(void)
    test_lists();
    test_frames();
    test_half1();
+   test_ahead();
    free(rdram);
    printf("%u failed\n", failed);
    return failed != 0;

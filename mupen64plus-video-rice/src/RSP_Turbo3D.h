@@ -62,10 +62,14 @@ static void Turbo3D_ProcessRDP(uint32_t cmds)
             Turbo3D_SetTile[0] = w[0];
             Turbo3D_SetTile[1] = w[1];
         }
+        /* what an image set here is for is told from the next ten */
+        __RDP.next       = Turbo3D_At(cmds, 80);
+        __RDP.next_words = __RDP.next ? 20 : 0;
         if (cmd >= 0xE4)
             rdpListMap[cmd & 0x3F]((Gfx*)w);
     }
-    __RSP.bLLE = 0;
+    __RSP.bLLE       = 0;
+    __RDP.next_words = 0;
 }
 
 static void Turbo3D_LoadGlobState(uint32_t pgstate)

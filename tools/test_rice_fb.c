@@ -513,8 +513,43 @@ static bool di_is_texture(uint32_t fill)
    return status.bN64IsDrawingTextureBuffer;
 }
 
+/* RDP_state.c's: what is behind a command in the RDP's own list */
+static uint32_t rdp_list[8], rdp_words;
+bool RDP_PeekCommand(uint32_t *at, uint32_t *w0, uint32_t *w1)
+{
+   if (*at + 2 > rdp_words)
+      return false;
+   *w0  = rdp_list[*at];
+   *w1  = rdp_list[*at + 1];
+   *at += 2;
+   return true;
+}
+
+/* the same from such a list, with no display list at all */
+static bool di_is_texture_rdp(uint32_t words)
+{
+   const int pci = __RSP.PCi;
+   bool is;
+   rdp_words  = words;
+   __RSP.bLLE = true;
+   __RSP.PCi  = -1;
+   is = di_is_texture(0);
+   __RSP.PCi  = pci;
+   __RSP.bLLE = false;
+   return is;
+}
+
 static void directed(void)
 {
+   rdp_list[0] = CMD(G_SETFILLCOLOR);
+   rdp_list[1] = 0xFFFCFFFC;
+   rdp_list[2] = FILLRECT_W0(320, 240);
+   rdp_list[3] = FILLRECT_W1(0, 0);
+   rdp_list[4] = CMD(G_SETCIMG);
+   CHECK(!di_is_texture_rdp(6));   /* cleared */
+   CHECK(!di_is_texture_rdp(2));   /* a list that ends there */
+   rdp_list[1] = 0x00010001;
+   CHECK(di_is_texture_rdp(6));    /* drawn into */
    /* the depth image as a texture: from a fill colour, a full fill and
       the next CI, in the first ten commands */
    set_dl(0, 0, 0, 0, 0, 0, 0, 0);

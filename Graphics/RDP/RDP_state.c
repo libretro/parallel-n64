@@ -484,9 +484,11 @@ static void rdp_run_words(const RDPCommand *commands, const uint32_t *list, uint
       if (take < left)
          return;
       __RDP.cmd_ptr = 0;
-      rdp_run(commands, __RDP.cmd_data, need);
       list         += take;
       words        -= take;
+      __RDP.next       = list;
+      __RDP.next_words = words;
+      rdp_run(commands, __RDP.cmd_data, need);
    }
 
    while (words)
@@ -499,10 +501,22 @@ static void rdp_run_words(const RDPCommand *commands, const uint32_t *list, uint
          __RDP.cmd_ptr = words;
          return;
       }
+      __RDP.next       = list + need;
+      __RDP.next_words = words - need;
       rdp_run(commands, list, need);
       list  += need;
       words -= need;
    }
+}
+
+bool RDP_PeekCommand(uint32_t *at, uint32_t *w0, uint32_t *w1)
+{
+   if (__RDP.next_words < 2 || *at > __RDP.next_words - 2)
+      return false;
+   *w0  = __RDP.next[*at] | 0xC0000000u;
+   *w1  = __RDP.next[*at + 1];
+   *at += rdp_command_words[RDP_CMD(*w0)];
+   return true;
 }
 
 void RDP_ResetList(void)
@@ -516,6 +530,7 @@ void RDP_ResetList(void)
    __RDP.frame_begun  = false;
    __RDP.frame_fed    = false;
    __RDP.frame_syncs  = false;
+   __RDP.next_words   = 0;
 }
 
 bool RDP_ProcessList(const RDPCommand *commands)
@@ -547,7 +562,8 @@ bool RDP_ProcessList(const RDPCommand *commands)
       current += bytes;
    }
 
-   __RSP.bLLE = false;
+   __RSP.bLLE       = false;
+   __RDP.next_words = 0;
    *(uint32_t*)gfx_info.DPC_CURRENT_REG = end;
    return true;
 }

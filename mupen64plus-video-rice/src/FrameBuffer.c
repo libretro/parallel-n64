@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "UcodeDefs.h"
 #include "Video.h"
 
+#include "../../Graphics/RDP/RDP_state.h"
 #include "../../Graphics/RSP/RSP_state.h"
 
 /* 0 keeps the most recent CI info
@@ -234,6 +235,22 @@ static int fb_find_recent_ci_info_index(uint32_t addr)
     return -1;
 }
 
+/* The command @next words behind the one being run: in the display list, or in
+   the RDP's own, which has no place in one */
+static bool fb_next_command(uint32_t *next, uint32_t *w0, uint32_t *w1)
+{
+    const uint32_t *list;
+
+    if (__RSP.bLLE)
+        return RDP_PeekCommand(next, w0, w1);
+
+    list   = (const uint32_t *)((uint8_t*)gfx_info.RDRAM + __RSP.PC[__RSP.PCi]);
+    *w0    = list[*next];
+    *w1    = list[*next + 1];
+    *next += 2;
+    return true;
+}
+
 /* whether the depth image the CI was just set to is drawn into as a
    render texture, from the next ten commands */
 static bool fb_is_di_a_render_texture(void)
@@ -242,14 +259,17 @@ static bool fb_is_di_a_render_texture(void)
     bool foundSetFillColor = false;
     bool foundSetCImg = false;
     uint32_t newFillColor = 0;
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];       /* the next instruction */
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
+    uint32_t next = 0;
     int i;
 
     for (i = 0; i < 10; i++)
     {
-        uint32_t w0 = *(uint32_t *)(rdram_u8 + dwPC + i*8);
-        uint32_t w1 = *(uint32_t *)(rdram_u8 + dwPC + 4 + i*8);
+        uint32_t w0, w1;
+
+        /* (a list handed over in pieces may end here: a plain clear of the
+         * depth is what there mostly is) */
+        if (!fb_next_command(&next, &w0, &w1))
+            return false;
 
         if ((w0>>24) == G_SETSCISSOR)
             continue;
@@ -544,14 +564,15 @@ void RiceFB_FrameBufferReadByCPU(uint32_t addr)
 /* The CI's height from the next ten commands, the scissor or a guess */
 static uint32_t fb_compute_cimg_height(const SetImgInfo *info, uint32_t *height)
 {
-    uint32_t dwPC = __RSP.PC[__RSP.PCi];       /* the next instruction */
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
+    uint32_t next = 0;
     int i;
 
     for (i = 0; i < 10; i++)
     {
-        uint32_t w0 = *(uint32_t *)(rdram_u8 + dwPC + i*8);
-        uint32_t w1 = *(uint32_t *)(rdram_u8 + dwPC + 4 + i*8);
+        uint32_t w0, w1;
+
+        if (!fb_next_command(&next, &w0, &w1))
+            break;
 
         if ((w0>>24) == G_SETSCISSOR)
         {

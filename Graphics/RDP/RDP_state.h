@@ -32,8 +32,8 @@ typedef struct
    const uint32_t *cmd;
 
    /* the words of a command the last list ended in the middle of */
+   uint32_t cmd_data[RDP_CMD_WORDS]; /* (where a display list's 8 bytes may be) */
    uint32_t cmd_ptr;
-   uint32_t cmd_data[RDP_CMD_WORDS];
 
    /* what the lists have drawn since the last frame was taken */
    bool frame_synced;   /* up to a sync full */
@@ -41,6 +41,11 @@ typedef struct
    bool frame_begun;    /* and since the last sync full */
    bool frame_fed;      /* a list came since the last VI interrupt */
    bool frame_syncs;    /* there has been a sync full since the reset */
+
+   /* what of the list is behind the command being run, as far as it is there:
+    * a microcode hands one over in pieces */
+   const uint32_t *next;
+   uint32_t next_words;
 } RDPInfo;
 
 extern RDPInfo __RDP;
@@ -392,6 +397,11 @@ void RDP_ResetList(void);
 /* Runs the list from CURRENT to END through @commands, one for each of the
  * 64, and moves CURRENT there. False if there is none. */
 bool RDP_ProcessList(const RDPCommand *commands);
+
+/* The first two words of the command @at words behind the one being run, with
+ * the top bits a display list has them with. @at becomes the next one's; false
+ * past what there is of the list. */
+bool RDP_PeekCommand(uint32_t *at, uint32_t *w0, uint32_t *w1);
 
 /* At a VI interrupt: is there a frame from the lists to show? There is after
  * a sync full, or once lists have stopped coming without one; whatever has
