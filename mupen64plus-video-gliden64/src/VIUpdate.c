@@ -187,7 +187,8 @@ int gli_vi_present_rects(const gli_vi_result *_r, const gli_vi_source_rect *_s,
 	const s32 dstY1 = _s->dstY0 + _r->vi_vres - partHeight;
 	const f32 viScaleX = _FIXED2FLOAT(_SHIFTR(*REG.VI_X_SCALE, 0, 12), 10);
 	const f32 srcScale = _in->bufScale;
-	const f32 dstScaleX = _in->windowWidth / (640 * viScaleX);
+	/* (0 as a game starts or is reset: there is no width to show then) */
+	const f32 dstScaleX = viScaleX > 0.0f ? _in->windowWidth / (640 * viScaleX) : 0.0f;
 	const s32 hx0 = _r->vi_h_start + _r->vi_minhpass;
 	const s32 h0 = _r->vi_ispal ? 128 : 108;
 	const s32 hEnd = _SHIFTR(*REG.VI_H_START, 0, 10);

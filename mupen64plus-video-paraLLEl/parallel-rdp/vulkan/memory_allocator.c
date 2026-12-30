@@ -258,7 +258,8 @@ static bool internal_allocate(granite_device_allocator_t *allocator, uint32_t si
 			freed++;
 			res = allocator->table->vkAllocateMemory(allocator->device, &info, NULL, &device_memory);
 		}
-		memmove(heap->blocks, heap->blocks + freed, (heap->count - freed) * sizeof(*heap->blocks));
+		if (freed)
+			memmove(heap->blocks, heap->blocks + freed, (heap->count - freed) * sizeof(*heap->blocks));
 		heap->count -= freed;
 	}
 	if (res != VK_SUCCESS)
