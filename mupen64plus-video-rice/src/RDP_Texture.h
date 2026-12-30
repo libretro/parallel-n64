@@ -229,6 +229,28 @@ static bool ReadsTMEM(const struct gDPTile *tile, TxtrInfo *gti)
     return true;
 }
 
+/* A texture of more than is behind its tile in TMEM, cut to what is; false if
+ * nothing is, as with no line set. */
+static bool CutToTMEM(struct gDPTile *tile, const TMEMLoadMapInfo *info, TxtrInfo *gti, uint32_t pitch)
+{
+    if( gti->WidthToLoad > gti->HeightToLoad )
+    {
+        const uint32_t width = (pitch << 1) >> tile->size;
+        tile->width = gti->WidthToLoad = gti->WidthToCreate = MIN(width, (gti->WidthToLoad&0xFFFFFFFE));
+        if( gti->WidthToLoad == 0 )
+            return false;
+        tile->height = gti->HeightToCreate = gti->HeightToLoad = ((0x200 - tile->tmem) << (4-tile->size)) / gti->WidthToLoad;
+    }
+    else
+    {
+        const uint32_t bytes = (gti->WidthToLoad << tile->size) >> 1;
+        if( bytes == 0 )
+            return false;
+        tile->height = gti->HeightToCreate = gti->HeightToLoad = info->dwTotalWords / bytes;
+    }
+    return true;
+}
+
 bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gti)
 {
     uint32_t total64BitWordsToLoad;
@@ -389,7 +411,7 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
         /*  info->bSetBy == CMD_LOADBLOCK ) */
     {
         /* uint32_t pitchwidth = dwPitch << 1 >> tile->size; */
-        uint32_t pitchHeight = (info->dwTotalWords<<1)/dwPitch;
+        uint32_t pitchHeight = dwPitch ? (info->dwTotalWords<<1)/dwPitch : 0;
         if( pitchHeight == (unsigned int)dwTileMaskHeight || gti->HeightToLoad == 1 )
         {
             gti->HeightToLoad = pitchHeight;
@@ -414,15 +436,8 @@ bool CalculateTileSizes_method_2(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
     total64BitWordsToLoad = (gti->HeightToLoad*gti->WidthToLoad)>>(4-tile->size);
     if( total64BitWordsToLoad + tile->tmem > 0x200 )
     {
-        /* TRACE0("Warning: texture loading TMEM is over range"); */
-        if( gti->WidthToLoad > gti->HeightToLoad )
-        {
-            uint32_t newheight = (dwPitch << 1 )>> tile->size;
-            tile->width = gti->WidthToLoad = gti->WidthToCreate = MIN(newheight, (gti->WidthToLoad&0xFFFFFFFE));
-            tile->height = gti->HeightToCreate = gti->HeightToLoad = ((0x200 - tile->tmem) << (4-tile->size)) / gti->WidthToLoad;
-        }
-        else
-            tile->height = gti->HeightToCreate = gti->HeightToLoad = info->dwTotalWords / ((gti->WidthToLoad << tile->size) >> 1);
+        if( !CutToTMEM(tile, info, gti, dwPitch) )
+            return false;
     }
 
     /* Check the info */
@@ -661,17 +676,8 @@ bool CalculateTileSizes_method_1(int tileno, TMEMLoadMapInfo *info, TxtrInfo *gt
     total64BitWordsToLoad = (gti->HeightToLoad*gti->WidthToLoad)>>(4-tile->size);
     if( total64BitWordsToLoad + tile->tmem > 0x200 )
     {
-        /* TRACE0("Warning: texture loading tmem is over range"); */
-        if( gti->WidthToLoad > gti->HeightToLoad )
-        {
-            uint32_t newheight = (tileinfo->dwPitch << 1 )>> tile->size;
-            tile->width  = gti->WidthToLoad = gti->WidthToCreate = MIN(newheight, (gti->WidthToLoad&0xFFFFFFFE));
-            tile->height = gti->HeightToCreate = gti->HeightToLoad = ((0x200 - tile->tmem) << (4-tile->size)) / gti->WidthToLoad;
-        }
-        else
-        {
-            tile->height = gti->HeightToCreate = gti->HeightToLoad = info->dwTotalWords / ((gti->WidthToLoad << tile->size) >> 1);
-        }
+        if( !CutToTMEM(tile, info, gti, tileinfo->dwPitch) )
+            return false;
     }
 
     /* Check the info */
@@ -739,7 +745,7 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
     if( tile->size == G_IM_SIZ_4b )
         gti.PalAddress += 16  * 2 * tile->palette; 
 
-    gti.Address = (info->dwLoadAddress+(tile->tmem-infoTmemAddr)*(tile->size == G_IM_SIZ_32b ? 16 : 8)) & (g_dwRamSize-1) ;
+    gti.Address = (info->dwLoadAddress+(tile->tmem-infoTmemAddr)*(tile->size == G_IM_SIZ_32b ? 16 : 8)) & (g_dwRamSize - (tile->size >= G_IM_SIZ_16b ? 2 : 1));
     gti.pPhysicalAddress = ((uint8_t*)rdram_uint32_t) + gti.Address;
     gti.tileNo = tileno;
     gti.Round  = 0;

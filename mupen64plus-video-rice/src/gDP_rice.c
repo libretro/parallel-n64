@@ -725,7 +725,7 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
 /* the N64's halfword at addr, within RDRAM */
 static INLINE uint16_t PalEntry(const uint8_t *rdram, uint32_t addr)
 {
-   return *(const uint16_t*)(rdram + ((addr & (g_dwRamSize - 1)) ^ 2));
+   return *(const uint16_t*)(rdram + ((addr & (g_dwRamSize - 2)) ^ 2));
 }
 
 void ricegDPLoadTLUT(uint16_t dwCount, uint32_t tileno, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt)
