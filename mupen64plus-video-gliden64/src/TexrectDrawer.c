@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include "Config.h"
 #include "GBI.h"
 #include "N64.h"
 #include "RDP.h"
@@ -192,6 +193,9 @@ void gli_texrect_init(void)
 void gli_texrect_destroy(void)
 {
 	gpu_destroy();
+	/* what was not drawn yet goes with it */
+	l_numRects = 0;
+	l_numRectCoords = 0;
 }
 
 static void _setDrawBuffer(void)
@@ -237,6 +241,9 @@ static bool _lookAhead(bool _checkCoordinates)
 {
 	u32 pc;
 
+	/* only then is a rectangle by itself drawn as any other */
+	if (config.graphics2D.enableNativeResTexrects != ntOptimized)
+		return true;
 	if (RSP.LLE)
 		return true;
 	switch (gli_GBI->type) {

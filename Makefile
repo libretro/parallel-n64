@@ -2016,6 +2016,13 @@ test_gliden64_gl_utils$(EXE_EXT): tools/test_gliden64_gl_utils.c $(VIDEODIR_GLID
 		-isystem $(ROOT_DIR)/libretro -isystem $(ROOT_DIR)/libretro/glsym -isystem $(LIBRETRO_COMM_DIR)/include \
 		tools/test_gliden64_gl_utils.c $(VIDEODIR_GLIDEN64)/src/Graphics/OpenGLContext/opengl_Utils.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# GLideN64's settings for a game and the core options (tools/test_gliden64_config.c)
+test_gliden64_config$(EXE_EXT): tools/test_gliden64_config.c $(VIDEODIR_GLIDEN64)/src/mupenplus/Config_mupenplus.c \
+		$(VIDEODIR_GLIDEN64)/src/Config.c $(LIBRETRO_COMM_DIR)/compat/compat_strl.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
+		-I$(VIDEODIR_GLIDEN64)/src/inc -Imupen64plus-core/src -Imupen64plus-core/src/api -I$(LIBRETRO_COMM_DIR)/include $^ \
+		-o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_gliden64_texrect_gpu$(EXE_EXT): tools/test_gliden64_texrect_gpu.c $(VIDEODIR_GLIDEN64)/src/TexrectDrawer.c \
 		$(VIDEODIR_GLIDEN64)/src/Graphics/FramebufferFormats.c
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -D__LIBRETRO__ -I$(VIDEODIR_GLIDEN64)/src -I$(VIDEODIR_GLIDEN64)/src/Graphics \
@@ -3208,7 +3215,7 @@ CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
 CORE_CHECKS += test_gln64_scale$(EXE_EXT)
 CORE_CHECKS += test_rsp_othermode$(EXE_EXT) test_rsp_s2dex$(EXE_EXT) test_rdp_texrect$(EXE_EXT)
-CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT)
+CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_gliden64_config$(EXE_EXT)
 
 # A test's rule names its sources and few of the headers: one built before the
 # newest of them is built again, not run as it was.

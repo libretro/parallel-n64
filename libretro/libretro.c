@@ -4027,7 +4027,7 @@ void update_variables(bool startup)
       }
       else if(!strcmp(var.value, "Unoptimized"))
       {
-         enableNativeResTexrects = 1; // NativeResTexrectsMode::ntUnptimized (Note: upstream typo)
+         enableNativeResTexrects = 2; // NativeResTexrectsMode::ntUnptimized (Note: upstream typo)
       }
    }
 

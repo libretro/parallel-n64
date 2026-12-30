@@ -9,11 +9,15 @@
  * and its draw shader told that texture's size. Destroyed, the frame
  * buffer, the texture and each shader go, once.
  *
+ * A rectangle with none beside it in the list is only drawn into the texture where
+ * all are ("Unoptimized"), or where there is no list to look ahead in.
+ *
  *   ./test_gliden64_texrect_gpu
  */
 #include <stdio.h>
 #include <string.h>
 
+#include "Config.h"
 #include "TexrectDrawer.h"
 #include "gli_combiner.h"
 #include "gli_tex.h"
@@ -39,6 +43,7 @@ static void check(int _ok, const char *_what)
 
 /* ---- what the drawer reads ---- */
 
+Config config;
 RDPInfo RDP;
 RSPInfo RSP;
 VIInfo VI;
@@ -58,6 +63,7 @@ u16 gli_VI_GetMaxBufferHeight(u16 _width) { (void)_width; return 240; }
 void gli_combiner_update(void) {}
 void gli_combiner_update_parameters(void) {}
 RectVertex *gli_drawer_rect(void) { return rect; }
+f32 gli_rect_depth_clip(void) { return 0.0f; }
 void gli_drawer_screen_viewport(const struct FrameBuffer *_p) { (void)_p; }
 void gli_drawer_set_blend_mode(void) {}
 void gli_drawer_texrect_states(void) {}
@@ -118,6 +124,43 @@ static bool fake_fb_error(const void *_i) { (void)_i; return 0; }
 static struct gli_cprog *fake_draw_shader(void *_i) { (void)_i; memset(&drawShader, 0, sizeof(drawShader)); drawShader.face.ops = &drawOps; return &drawShader.face; }
 static struct gli_cprog *fake_clear_shader(void *_i) { (void)_i; memset(&clearShader, 0, sizeof(clearShader)); clearShader.face.ops = &clearOps; return &clearShader.face; }
 
+static u32 rectsDrawn;
+static void fake_depth_write(void *_i, bool _on) { (void)_i; (void)_on; }
+static void fake_enable(void *_i, u32 _p, bool _on) { (void)_i; (void)_p; (void)_on; }
+static void fake_box(void *_i, s32 _x, s32 _y, s32 _w, s32 _h) { (void)_i; (void)_x; (void)_y; (void)_w; (void)_h; }
+static void fake_rects(void *_i, const gli_draw_rects_params *_p) { (void)_i; (void)_p; rectsDrawn++; }
+
+/* a rectangle of 32 by 32 pixels, and in the list after it one @_x across, or none */
+static bool add_rect(u32 _mode, u32 _x, int _lle)
+{
+	static u32 list[4];
+	static MicrocodeInfo ucode;
+	bool added_it;
+
+	ops.enableDepthWrite = fake_depth_write;
+	ops.enable = fake_enable;
+	ops.setViewport = ops.setScissor = fake_box;
+	ops.drawRects = fake_rects;
+	gli_texrect_init();
+	RDRAM = (u8 *)list;
+	RDRAMSize = sizeof(list) - 1;
+	gli_GBI = &ucode;
+	ucode.type = F3D;
+	RSP.LLE = _lle;
+	RSP.PCi = 0;
+	RSP.PC[0] = 0;
+	list[0] = _x ? (u32)G_TEXRECT << 24 | (_x + 32) * 4 << 12 | 32 * 4 : 0;
+	list[1] = _x * 4 << 12;
+	RDP.w0 = (u32)G_TEXRECT << 24 | 32 * 4 << 12 | 32 * 4;
+	RDP.w1 = 0;
+	config.graphics2D.enableNativeResTexrects = _mode;
+	rectsDrawn = 0;
+	added_it = gli_texrect_add_rect();
+	check(rectsDrawn == (added_it ? 1U : 0U), "drawn into the texture if it is taken, and only then");
+	gli_texrect_destroy();
+	return added_it;
+}
+
 static void run(u32 _drawTarget)
 {
 	char what[96];
@@ -167,6 +210,12 @@ int main(void)
 {
 	run(GLI_BT_DRAW_FRAMEBUFFER);
 	run(GLI_BT_FRAMEBUFFER);
+	check(add_rect(ntOptimized, 32, 0), "optimized: one with another beside it is taken");
+	check(!add_rect(ntOptimized, 0, 0), "optimized: one by itself is not");
+	check(!add_rect(ntOptimized, 100, 0), "optimized: nor one with another elsewhere");
+	check(add_rect(ntOptimized, 0, 1), "optimized: with no list, all are");
+	check(add_rect(ntUnptimized, 0, 0), "unoptimized: one by itself is taken");
+	check(add_rect(ntUnptimized, 100, 0), "unoptimized: and one with another elsewhere");
 	if (failures) {
 		printf("%d failed\n", failures);
 		return 1;

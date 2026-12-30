@@ -1,8 +1,10 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 
 #include <compat/strl.h>
+#include <compat/msvc.h>
 #include <streams/file_stream.h>
 
 #include "GLideN64.custom.ini.h"
@@ -64,19 +66,47 @@ extern float VRImmersiveHudScale;
 
 #define INI_LINE 255
 
-/* Section names match with spaces and quotes escaped as %20 and %27 */
-static int section_matches(const char *_name, const char *_escaped)
+static int hex_digit(char _c)
 {
-	for (; *_name != '\0'; ++_name) {
-		const char *rep = *_name == ' ' ? "%20" : (*_name == '\'' ? "%27" : NULL);
-		if (rep != NULL) {
-			if (strncmp(_escaped, rep, 3) != 0)
-				return 0;
-			_escaped += 3;
-		} else if (*_escaped++ != *_name)
+	if (_c >= '0' && _c <= '9')
+		return _c - '0';
+	_c = (char)toupper((unsigned char)_c);
+	return _c >= 'A' && _c <= 'F' ? _c - 'A' + 10 : -1;
+}
+
+/* A section is named as the game, in any case, what is no letter or digit perhaps
+ * as %20 is a space */
+static int section_matches(const char *_section, const char *_rom)
+{
+	for (; *_section != '\0'; ++_section, ++_rom) {
+		char c = *_section;
+		if (c == '%' && hex_digit(_section[1]) >= 0 && hex_digit(_section[2]) >= 0) {
+			c = (char)(hex_digit(_section[1]) << 4 | hex_digit(_section[2]));
+			_section += 2;
+		}
+		if (*_rom == '\0' || toupper((unsigned char)c) != toupper((unsigned char)*_rom))
 			return 0;
 	}
-	return *_escaped == '\0';
+	return *_rom == '\0';
+}
+
+/* The game's name for the sections: its own, or where that is not all ASCII (Japanese)
+ * the Adler-32 of it, begun at 0xFFFFFFFF, in hex */
+static void section_name(char *_out, size_t _size, const char *_rom)
+{
+	u32 s1 = 0xFFFF, s2 = 0xFFFF;
+	int ascii = 1;
+	const u8 *at = (const u8*)_rom;
+
+	for (; *at != 0; ++at) {
+		ascii &= *at < 0x80;
+		s1 += *at;
+		s2 += s1;
+	}
+	if (ascii)
+		strlcpy(_out, _rom, _size);
+	else
+		snprintf(_out, _size, "%X", (unsigned)((s2 % 65521) << 16 | (s1 % 65521)));
 }
 
 static void apply_property(const char *_name, const char *_value)
@@ -97,6 +127,8 @@ static void apply_property(const char *_name, const char *_value)
 		config.frameBufferEmulation.copyAuxToRDRAM = atoi(_value);
 	else if (!strcmp(_name, "frameBufferEmulation\\fbInfoDisabled"))
 		config.frameBufferEmulation.fbInfoDisabled = atoi(_value);
+	else if (!strcmp(_name, "frameBufferEmulation\\forceDepthBufferClear"))
+		config.frameBufferEmulation.forceDepthBufferClear = atoi(_value);
 	else if (!strcmp(_name, "frameBufferEmulation\\N64DepthCompare")) {
 		/* Only when the user has N64 depth compare on */
 		if (EnableN64DepthCompare)
@@ -106,6 +138,8 @@ static void apply_property(const char *_name, const char *_value)
 		config.frameBufferEmulation.bufferSwapMode = atoi(_value);
 	else if (!strcmp(_name, "texture\\bilinearMode"))
 		config.texture.bilinearMode = atoi(_value);
+	else if (!strcmp(_name, "texture\\enableHalosRemoval"))
+		config.texture.enableHalosRemoval = atoi(_value);
 	else if (!strcmp(_name, "texture\\maxAnisotropy"))
 		config.texture.maxAnisotropy = atoi(_value);
 	else if (!strcmp(_name, "graphics2D\\enableNativeResTexrects"))
@@ -121,22 +155,13 @@ static void apply_property(const char *_name, const char *_value)
 
 static void LoadCustomSettings(int _internal)
 {
-	char rom[sizeof(RSP.romname) * 3];
+	char rom[sizeof(RSP.romname)];
 	char buffer[INI_LINE];
 	size_t next = 0;
 	RFILE *file = NULL;
 	int found = 0;
-	size_t i, n = 0;
 
-	for (i = 0; i < sizeof(RSP.romname) && RSP.romname[i] != '\0'; ++i) {
-		const char c = RSP.romname[i];
-		if (c == ' ' || c == '\'') {
-			memcpy(rom + n, c == ' ' ? "%20" : "%27", 3);
-			n += 3;
-		} else
-			rom[n++] = (char)toupper((unsigned char)c);
-	}
-	rom[n] = '\0';
+	section_name(rom, sizeof(rom), RSP.romname);
 
 	if (!_internal) {
 		const char *pathname = ConfigGetSharedDataFilepath("GLideN64.custom.ini");

@@ -1478,21 +1478,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "False"
     },
     {
-        CORE_NAME "-gliden64-IniBehaviour",
-        "GLideN64: INI Behaviour",
-        NULL,
-        "Specifies INI Settings behaviour. This should really only contain essential options. Changing this can and will break ROM's, if the correct options aren't set manually. Some options may only be set via INI (fbInfoDisabled).",
-        NULL,
-        "video",
-        {
-            { "disabled", "Disable INI" },
-            { "late", "Prioritize INI over Core Options" },
-            { "early", "Prioritize Core Options over INI" },
-            { NULL, NULL },
-        },
-        "late"
-    },
-    {
         CORE_NAME "-gliden64-LegacySm64ToolsHacks",
         "GLideN64: Patch SM64 Hacks Made With SM64 Editor",
         NULL,
