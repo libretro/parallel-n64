@@ -130,6 +130,11 @@ int main(void)
 	check(config.frameBufferEmulation.copyToRDRAM == 77, "more than one: not");
 	EnableCopyColorToRDRAM = 0;
 
+	load("POKEMON SNAP");
+	check(config.generalEmulation.rdramImageDitheringMode == bdmBayer, "Pokemon Snap: pictures dithered in RDRAM");
+	load("TEST");
+	check(config.generalEmulation.rdramImageDitheringMode == bdmDisable, "Mario Artist: not");
+
 	/* before the options, after them, not at all */
 	enableNativeResTexrects = 2;
 	GLideN64IniBehaviour = 0;

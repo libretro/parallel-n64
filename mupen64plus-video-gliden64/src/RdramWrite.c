@@ -12,9 +12,7 @@
 /* One loop per format with its conversion inlined, so a pixel costs no
  * call. A copy starting mid-row writes the rest of that row first; an
  * odd start backs up a pixel to keep the swapped pairs whole */
-#define DEFINE_WRITE(name, TSrc, TDst, XOR, TEST, CONV) \
-void name(const TSrc *_src, const gli_rdram_write *_w) \
-{ \
+#define WRITE_BODY(TSrc, TDst, XOR, TEST, CONV) \
 	TDst *dst = (TDst *)(RDRAM + _w->startAddress); \
 	u32 numPixels = _w->numPixels; \
 	u32 chunkStart = ((_w->startAddress - _w->bufferAddress) >> (_w->size - 1)) % _w->width; \
@@ -43,7 +41,12 @@ void name(const TSrc *_src, const gli_rdram_write *_w) \
 			++numStored; \
 		} \
 		++dsty; \
-	} \
+	}
+
+#define DEFINE_WRITE(name, TSrc, TDst, XOR, TEST, CONV) \
+void name(const TSrc *_src, const gli_rdram_write *_w) \
+{ \
+	WRITE_BODY(TSrc, TDst, XOR, TEST, CONV) \
 }
 
 typedef union
@@ -71,6 +74,34 @@ static INLINE u16 to_rgba16(u32 _c)
 
 #define TO_R8(c) (c)
 
+/* the RDP's (its dither.c in angrylion): by the pixel's row, then its column */
+static const u8 dither_patterns[2][16] = {
+	{ 0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2 },
+	{ 0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0 }
+};
+
+/* a color of 8 bits in 5, by each of the pattern's eight */
+static u8 dithered[8][256];
+
+static void make_dithered(void)
+{
+	u32 d, c;
+	if (dithered[0][255] != 0)
+		return;
+	/* c * 31 / 255, up from what the pattern has: never within 24 of 255 of one, as a
+	 * color that came from 5 bits (v << 3 | v >> 2) is that far off v at most */
+	for (d = 0; d < 8; ++d)
+		for (c = 0; c < 256; ++c)
+			dithered[d][c] = (u8)((c * 31 + 24 + (7 - d) * 29) / 255);
+}
+
+static INLINE u16 to_rgba16_by(u32 _c, const u8 *_to5)
+{
+	rgba_px p;
+	p.raw = _c;
+	return (u16)((_to5[p.c.r] << 11) | (_to5[p.c.g] << 6) | (_to5[p.c.b] << 1) | (p.c.a == 0 ? 0 : 1));
+}
+
 u16 gli_depth_to_n64(f32 _z)
 {
 	static const u16 *zLUT = NULL;
@@ -90,6 +121,19 @@ u16 gli_depth_to_n64(f32 _z)
 
 DEFINE_WRITE(gli_rdram_write_rgba32, u32, u32, 0, 0, to_rgba32)
 DEFINE_WRITE(gli_rdram_write_rgba16, u32, u16, 1, 0, to_rgba16)
+void gli_rdram_write_rgba16_dithered(const u32 *_src, const gli_rdram_write *_w, int _magicSquare)
+{
+	const u8 *pattern = dither_patterns[_magicSquare != 0];
+	/* the picture's row, not the copy's: its parts are one pattern */
+	const u32 row = ((_w->startAddress - _w->bufferAddress) >> (_w->size - 1)) / _w->width;
+	make_dithered();
+#define TO_DITHERED(c) to_rgba16_by(c, dithered[pattern[((row + y) & 3) << 2 | (x & 3)]])
+	{
+		WRITE_BODY(u32, u16, 1, 0, TO_DITHERED)
+	}
+#undef TO_DITHERED
+}
+
 DEFINE_WRITE(gli_rdram_write_r8, u8, u8, 3, 0, TO_R8)
 DEFINE_WRITE(gli_rdram_write_depth, f32, u16, 1, 2.0f, gli_depth_to_n64)
 

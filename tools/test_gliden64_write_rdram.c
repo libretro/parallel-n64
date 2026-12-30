@@ -121,6 +121,55 @@ static int run(const char *name, int kind, u32 size, int cases)
 	return fails;
 }
 
+/* @first rows of a picture written, then the rest, dithered: one pattern, a color of 5
+ * bits as it is, and of others the two next to it, as many of each as it is near */
+static int dithered(int magic)
+{
+	enum { W = 64, H = 32 };
+	static u32 src[W * H];
+	static u16 whole[W * H + 4], parts[W * H + 4];
+	gli_rdram_write w;
+	int fails = 0;
+	u32 v, i;
+
+	for (v = 0; v < 256; ++v) {
+		const u32 low = v * 31 / 255, five = v >> 3;
+		const int exact = (five << 3 | five >> 2) == v;
+		u32 up = 0, first = 1 + v % (H - 1);
+		px p;
+		p.c.r = (u8)v; p.c.g = (u8)(255 - v); p.c.b = (u8)v; p.c.a = 255;
+		for (i = 0; i < W * H; ++i)
+			src[i] = p.raw;
+		w.srcStride = w.width = W; w.height = H; w.numPixels = W * H;
+		w.startAddress = w.bufferAddress = 0; w.size = 2;
+		RDRAMSize = sizeof(whole) - 1;
+		RDRAM = (u8 *)whole;
+		gli_rdram_write_rgba16_dithered(src, &w, magic);
+		RDRAM = (u8 *)parts;
+		w.height = first; w.numPixels = W * first;
+		gli_rdram_write_rgba16_dithered(src, &w, magic);
+		w.startAddress = W * first * 2; w.height = H - first; w.numPixels = W * (H - first);
+		gli_rdram_write_rgba16_dithered(src + W * first, &w, magic);
+		if (memcmp(whole, parts, W * H * 2)) {
+			printf("FAIL dithered: %u: in parts it is another pattern\n", v);
+			fails++;
+		}
+		for (i = 0; i < W * H; ++i) {
+			const u32 r = whole[i] >> 11, g = whole[i] >> 6 & 31, b = whole[i] >> 1 & 31;
+			if (r != b || !(whole[i] & 1) || (exact ? r != five || g != 31 - five : r != low && r != low + 1))
+				break;
+			up += r;
+		}
+		/* (eight steps, and none for what is near one of 5 bits) */
+		if (i < W * H || fabs((double)up / (W * H) - v * 31.0 / 255.0) > 0.14) {
+			printf("FAIL dithered: %u is %g of 31, not %g\n", v, (double)up / (W * H), v * 31.0 / 255.0);
+			fails++;
+		}
+	}
+	printf("test_gliden64_write_rdram: dithered: %d differ\n", fails);
+	return fails;
+}
+
 int main(void)
 {
 	int fails = 0;
@@ -131,5 +180,7 @@ int main(void)
 	fails += run("RGBA16", 1, 2, 4000);
 	fails += run("R8", 2, 1, 4000);
 	fails += run("depth", 3, 2, 4000);
+	fails += dithered(0);
+	fails += dithered(1);
 	return fails ? 1 : 0;
 }

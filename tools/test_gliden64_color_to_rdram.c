@@ -150,6 +150,7 @@ static void wrote(const char *_kind, const void *_src, const gli_rdram_write *_w
 }
 void gli_rdram_write_rgba32(const u32 *_src, const gli_rdram_write *_w) { wrote("32", _src, _w); }
 void gli_rdram_write_rgba16(const u32 *_src, const gli_rdram_write *_w) { wrote("16", _src, _w); }
+void gli_rdram_write_rgba16_dithered(const u32 *_src, const gli_rdram_write *_w, int _magic) { wrote(_magic ? "16m" : "16b", _src, _w); }
 void gli_rdram_write_r8(const u8 *_src, const gli_rdram_write *_w) { wrote("8", _src, _w); }
 void gli_rdram_write_white(u32 _address, u32 _size) { whiteAddress = _address; whiteSize = _size; whites++; say("white"); }
 
@@ -575,6 +576,19 @@ static void test_direct(void)
 		&& lastWrite.startAddress == 0x100000 && lastWrite.bufferAddress == 0x100000 && lastWrite.size == G_IM_SIZ_16b,
 		"written as read, at the reader's stride");
 	check(cleanUps == 1 && (gDP.changed & CHANGED_SCISSOR), "cleaned up, the scissor to set");
+	{
+		static const char *const kinds[3] = { "16", "16b", "16m" };
+		u32 mode;
+		for (mode = bdmDisable; mode <= bdmMagicSquare; ++mode) {
+			config.generalEmulation.rdramImageDitheringMode = mode;
+			restart(0);
+			make_buffers();
+			reset_counts();
+			gli_c2r_copy_to_rdram(0x100000, 0);
+			check(writes == 1 && !strcmp(lastKind, kinds[mode]), "dithered as the setting says");
+		}
+		config.generalEmulation.rdramImageDitheringMode = bdmDisable;
+	}
 	check(strstr(log_, "read draw-buffer write") != NULL, "the draw buffer back before the write");
 	check(buffers[0].fb.m_copiedToRdram && rdramCopied == 1 && !buffers[0].fb.m_cleared, "the buffer marked copied");
 

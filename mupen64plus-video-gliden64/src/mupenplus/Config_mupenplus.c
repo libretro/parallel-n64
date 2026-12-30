@@ -151,6 +151,8 @@ static void apply_property(const char *_name, const char *_value)
 		config.graphics2D.correctTexrectCoords = atoi(_value);
 	else if (!strcmp(_name, "generalEmulation\\enableLegacyBlending"))
 		config.generalEmulation.enableLegacyBlending = atoi(_value);
+	else if (!strcmp(_name, "generalEmulation\\rdramImageDitheringMode"))
+		config.generalEmulation.rdramImageDitheringMode = atoi(_value);
 	else if (!strcmp(_name, "generalEmulation\\enableFragmentDepthWrite"))
 		config.generalEmulation.enableFragmentDepthWrite = atoi(_value);
 }

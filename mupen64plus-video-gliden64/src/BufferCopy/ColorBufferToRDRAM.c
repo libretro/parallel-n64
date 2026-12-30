@@ -314,7 +314,11 @@ static void write_rdram(const u8 *_pixels, u32 _stride, const color_copy *_g)
 	} else if (_g->size == G_IM_SIZ_16b) {
 		if (clear)
 			memset(RDRAM + _g->startAddress, 0, _g->numPixels * 2);
-		gli_rdram_write_rgba16((const u32 *)_pixels, &w);
+		if (config.generalEmulation.rdramImageDitheringMode != bdmDisable)
+			gli_rdram_write_rgba16_dithered((const u32 *)_pixels, &w,
+				config.generalEmulation.rdramImageDitheringMode == bdmMagicSquare);
+		else
+			gli_rdram_write_rgba16((const u32 *)_pixels, &w);
 	} else if (_g->size == G_IM_SIZ_8b) {
 		if (clear)
 			memset(RDRAM + _g->startAddress, 0, _g->numPixels);

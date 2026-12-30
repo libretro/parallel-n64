@@ -24,6 +24,9 @@ typedef struct gli_rdram_write
  * no alpha are left as they are in RDRAM */
 void gli_rdram_write_rgba32(const u32 *_src, const gli_rdram_write *_w);
 void gli_rdram_write_rgba16(const u32 *_src, const gli_rdram_write *_w);
+/* The same to RGBA5551, but dithered by one of the RDP's two patterns, its magic square
+ * or, without @_magicSquare, its Bayer one. A color that 5 bits hold is that everywhere. */
+void gli_rdram_write_rgba16_dithered(const u32 *_src, const gli_rdram_write *_w, int _magicSquare);
 void gli_rdram_write_r8(const u8 *_src, const gli_rdram_write *_w);
 /* Depth floats to N64 depth words; 2.0 marks a pixel left as it is */
 void gli_rdram_write_depth(const f32 *_src, const gli_rdram_write *_w);
