@@ -1321,8 +1321,9 @@ granite_image_t *rdp_vi_upscaler_scanout(rdp_vi_t *vi, unsigned scaling_factor,
 	if (scaling_factor > 1)
 		update_upscaled_domain(vi, async_cb, size_log2);
 
+	/* (the frontend may copy from what it is handed) */
 	target_info(&info, fb->width * scaling_factor, fb->height * scaling_factor, VK_FORMAT_R8G8B8A8_UNORM,
-			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 	info.misc = GRANITE_IMAGE_MISC_CONCURRENT_QUEUE_GRAPHICS_BIT |
 		GRANITE_IMAGE_MISC_CONCURRENT_QUEUE_ASYNC_COMPUTE_BIT;
 	image = held_image(acquire_image(vi, &info, false));

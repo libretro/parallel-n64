@@ -152,6 +152,7 @@ static void init_renderer(rdp_processor_t *p)
 	rdp_vi_upscaled_source_t source;
 	unsigned factor = 1, plain;
 	VkDeviceSize hidden_size;
+	bool writers;
 
 	p->is_supported = false;
 	if (!p->rdram || !p->hidden_rdram || !p->tmem || !p->timeline.worker)
@@ -176,12 +177,25 @@ static void init_renderer(rdp_processor_t *p)
 	 * read-back's write mask (which sits after the upscaled RDRAM) is what
 	 * does not fit, the read-back goes rather than half the resolution. */
 	hidden_size = p->hidden_rdram->info.size;
-	plain = rdp_renderer_fitting_upscaling_factor(p->device, factor, p->rdram_size, hidden_size, false);
+	plain = rdp_renderer_fitting_upscaling_factor(p->device, factor, p->rdram_size, hidden_size, false,
+			false);
+	/* The writers sit there too. A frontend that has an upscaler which is
+	 * off is no reason for a lower factor. */
+	writers = (p->flags & RDP_PROCESSOR_UPSCALER_WRITERS) != 0 && plain > 1;
+	if (writers)
+	{
+		unsigned with_writers = rdp_renderer_fitting_upscaling_factor(p->device, factor, p->rdram_size, hidden_size,
+				false, true);
+		if (with_writers == plain || ((p->flags & RDP_PROCESSOR_UPSCALER_ON) && with_writers > 1))
+			plain = with_writers;
+		else
+			writers = false;
+	}
 	p->super_sampled_readback = (p->flags & RDP_PROCESSOR_SUPER_SAMPLED_READ_BACK) != 0;
 	if (p->super_sampled_readback)
 	{
 		unsigned with_ssaa = rdp_renderer_fitting_upscaling_factor(p->device, factor, p->rdram_size, hidden_size,
-				true);
+				true, writers);
 		if (with_ssaa < plain || with_ssaa == 1)
 		{
 			LOGW("Super-sampled read-back does not fit this device's storage buffer bindings at %ux: off.\n", plain);
@@ -195,7 +209,7 @@ static void init_renderer(rdp_processor_t *p)
 		LOGI("Enabling upscaling: %ux.\n", factor);
 
 	options.upscaling_factor = factor;
-	options.upscaler_writers = (p->flags & RDP_PROCESSOR_UPSCALER_WRITERS) != 0;
+	options.upscaler_writers = writers;
 	options.super_sampled_readback = p->super_sampled_readback;
 	options.super_sampled_readback_dither = p->super_sampled_readback
 			&& (p->flags & RDP_PROCESSOR_SUPER_SAMPLED_DITHER) != 0;
@@ -369,6 +383,11 @@ unsigned rdp_processor_scaling_factor(const rdp_processor_t *p)
 bool rdp_processor_super_sampled_readback(const rdp_processor_t *p)
 {
 	return p->super_sampled_readback;
+}
+
+bool rdp_processor_upscaler_writers(const rdp_processor_t *p)
+{
+	return p->renderer.caps.upscaler_writers;
 }
 
 /* ---- queuing ---- */

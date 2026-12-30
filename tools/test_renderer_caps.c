@@ -100,17 +100,23 @@ static void test_fitting_factor(void)
 	const VkDeviceSize rdram = 8 * MIB, hidden = 4 * MIB;
 	const VkDeviceSize big = ((VkDeviceSize)1 << 32) - 1;
 
-	CHECK(rdp_caps_fitting_upscaling_factor(big, 8, rdram, hidden, true) == 8, "8x fits 4 GiB bindings");
+	CHECK(rdp_caps_fitting_upscaling_factor(big, 8, rdram, hidden, true, false) == 8, "8x fits 4 GiB bindings");
 	/* at 8x the per-tile colour is 512 MiB; at 4x it and the RDRAM are
 	 * 128 MiB, exactly a 128 MiB binding, and the write mask is more */
-	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB, 8, rdram, hidden, false) == 4, "4x fits 128 MiB");
-	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB, 8, rdram, hidden, true) == 2,
+	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB, 8, rdram, hidden, false, false) == 4, "4x fits 128 MiB");
+	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB, 8, rdram, hidden, true, false) == 2,
 	      "the write mask after the 4x RDRAM does not fit");
-	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB - 1, 4, rdram, hidden, false) == 2, "a byte short of 4x");
-	CHECK(rdp_caps_fitting_upscaling_factor(1, 8, rdram, hidden, true) == 1, "1x always fits");
-	CHECK(rdp_caps_fitting_upscaling_factor(big, 1, rdram, hidden, false) == 1, "1x stays 1x");
+	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB - 1, 4, rdram, hidden, false, false) == 2, "a byte short of 4x");
+	CHECK(rdp_caps_fitting_upscaling_factor(1, 8, rdram, hidden, true, false) == 1, "1x always fits");
+	CHECK(rdp_caps_fitting_upscaling_factor(big, 1, rdram, hidden, false, false) == 1, "1x stays 1x");
+	/* the planes of writers after a 4x RDRAM do not fit 128 MiB either:
+	 * 70 MiB; at 2x they are 17.6 beside 32 */
+	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB, 4, rdram, hidden, false, true) == 2,
+	      "the writers after the 4x RDRAM do not fit");
+	CHECK(rdp_caps_fitting_upscaling_factor(128 * MIB + 640 * 576 * 16 * 4 * 3, 4, rdram, hidden, false, true) == 4,
+	      "with room for them they do");
 	/* the hidden RDRAM alone too big at 2x */
-	CHECK(rdp_caps_fitting_upscaling_factor(64 * MIB, 2, rdram, 17 * MIB, false) == 1, "hidden RDRAM");
+	CHECK(rdp_caps_fitting_upscaling_factor(64 * MIB, 2, rdram, 17 * MIB, false, false) == 1, "hidden RDRAM");
 }
 
 static void test_storage_range(void)

@@ -55,7 +55,8 @@ VkDeviceSize rdp_caps_storage_buffer_range(VkDeviceSize device_range)
 }
 
 unsigned rdp_caps_fitting_upscaling_factor(VkDeviceSize range, unsigned factor,
-		VkDeviceSize rdram_size, VkDeviceSize hidden_rdram_bytes, bool super_sampled_readback)
+		VkDeviceSize rdram_size, VkDeviceSize hidden_rdram_bytes, bool super_sampled_readback,
+		bool upscaler_writers)
 {
 	for (; factor > 1; factor /= 2)
 	{
@@ -66,9 +67,13 @@ unsigned rdp_caps_fitting_upscaling_factor(VkDeviceSize range, unsigned factor,
 		unsigned i;
 		bool fits = true;
 
-		/* multisampled RDRAM, with the super-sampled write mask after it */
+		/* multisampled RDRAM, with the super-sampled write mask after it,
+		 * and the planes of writers after that */
 		sizes[0] = rdram_size * f2 + (super_sampled_readback
 				? 2 * RDP_CAPS_MAX_WIDTH * RDP_CAPS_MAX_HEIGHT / 8 : 0);
+		if (upscaler_writers)
+			sizes[0] = ((sizes[0] + 3) & ~(VkDeviceSize)3) + sizeof(uint32_t) * f2 *
+					RDP_CAPS_WRITER_WIDTH * RDP_CAPS_WRITER_HEIGHT * RDP_CAPS_WRITER_PLANES;
 		sizes[1] = hidden_rdram_bytes * f2;
 		/* per-tile shaded colour and depth */
 		sizes[2] = sizeof(uint32_t) * instances * RDP_CAPS_TILE_WIDTH * RDP_CAPS_TILE_HEIGHT;

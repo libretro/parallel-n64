@@ -458,7 +458,7 @@ static bool create_processor(unsigned factor)
 	/* (with a frontend that has a temporal upscaler, whether or not it is
 	 * on yet: turning it on at this factor makes no new processor) */
 	if (factor > 1 && upscaler_iface)
-		flags |= RDP_PROCESSOR_UPSCALER_WRITERS;
+		flags |= RDP_PROCESSOR_UPSCALER_WRITERS | (upscaler_policy.on ? RDP_PROCESSOR_UPSCALER_ON : 0);
 	if (factor > 1 && super_sampled_read_back && !upscaler_policy.on)
 	{
 		flags |= RDP_PROCESSOR_SUPER_SAMPLED_READ_BACK;
@@ -517,8 +517,15 @@ static bool create_processor(unsigned factor)
 static void upscaler_poll(void)
 {
 	const bool requested = upscaler_iface && upscaler_iface->get_request(upscaler_iface->handle, &upscaler_request);
-	const rdp_upscaler_decision_t d = rdp_upscaler_policy_poll(&upscaler_policy, requested ? &upscaler_request : NULL,
+	const bool was_on = upscaler_policy.on;
+	rdp_upscaler_decision_t d = rdp_upscaler_policy_poll(&upscaler_policy, requested ? &upscaler_request : NULL,
 			upscaling, processor_requested, processor_factor, super_sampled_read_back);
+
+	/* What it needs did not fit beside this factor, or this factor beside
+	 * what it needed */
+	if (upscaler_policy.on != was_on && d.factor > 1 && have_processor
+			&& (upscaler_policy.on ? !rdp_processor_upscaler_writers(&processor) : processor_factor != d.factor))
+		d.remake = true;
 
 	if (d.remake)
 	{

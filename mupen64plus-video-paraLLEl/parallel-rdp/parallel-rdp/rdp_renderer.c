@@ -120,10 +120,11 @@ static VkDeviceSize device_range(const granite_device_t *device)
 }
 
 unsigned rdp_renderer_fitting_upscaling_factor(const granite_device_t *device, unsigned factor,
-		VkDeviceSize rdram_size, VkDeviceSize hidden_rdram_bytes, bool super_sampled_readback)
+		VkDeviceSize rdram_size, VkDeviceSize hidden_rdram_bytes, bool super_sampled_readback,
+		bool upscaler_writers)
 {
 	return rdp_caps_fitting_upscaling_factor(device_range(device), factor, rdram_size, hidden_rdram_bytes,
-			super_sampled_readback);
+			super_sampled_readback, upscaler_writers);
 }
 
 bool rdp_renderer_init_renderer(rdp_renderer_t *r, const rdp_renderer_options_t *options)

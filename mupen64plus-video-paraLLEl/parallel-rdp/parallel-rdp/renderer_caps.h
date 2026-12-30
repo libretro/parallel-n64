@@ -92,11 +92,13 @@ VkDeviceSize rdp_caps_storage_buffer_range(VkDeviceSize device_range);
 
 /* @factor, halved until every buffer it scales fits in a binding of
  * @range bytes: the multisampled RDRAM (with the super-sampled write mask
- * after it when @super_sampled_readback), the hidden RDRAM, the per-tile
+ * after it when @super_sampled_readback, and the planes of writers when
+ * @upscaler_writers and the factor is more than 1), the hidden RDRAM, the per-tile
  * colour and depth, tile binning and one static raster state's slice of
  * the work list. 1 always fits. */
 unsigned rdp_caps_fitting_upscaling_factor(VkDeviceSize range, unsigned factor,
-		VkDeviceSize rdram_size, VkDeviceSize hidden_rdram_bytes, bool super_sampled_readback);
+		VkDeviceSize rdram_size, VkDeviceSize hidden_rdram_bytes, bool super_sampled_readback,
+		bool upscaler_writers);
 
 /* The sizes at @upscaling_factor, and how many static raster states one
  * flush holds in a work list binding of @range bytes. False when not

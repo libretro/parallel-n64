@@ -86,6 +86,9 @@ enum rdp_processor_call
 /* Frames are drawn for a frontend's temporal upscaler: the renderer
  * keeps each upscaled pixel's writer, for the motion vector pass */
 #define RDP_PROCESSOR_UPSCALER_WRITERS (1u << 7)
+/* It is on: where the device's storage buffer bindings do not fit both,
+ * the factor comes down for the writers, and not the writers go for it */
+#define RDP_PROCESSOR_UPSCALER_ON (1u << 8)
 
 /* All that a picture for a temporal upscaler is made of: the framebuffer the
  * VI shows and whether through its gamma, what was drawn of it, and the sum
@@ -168,6 +171,8 @@ void rdp_processor_free(rdp_processor_t *p);
 bool rdp_processor_supported(const rdp_processor_t *p);
 unsigned rdp_processor_scaling_factor(const rdp_processor_t *p);
 bool rdp_processor_super_sampled_readback(const rdp_processor_t *p);
+/* Whether the writers are kept */
+bool rdp_processor_upscaler_writers(const rdp_processor_t *p);
 /* NULL: none (rdp_renderer_set_validation), on the command thread */
 void rdp_processor_set_validation(rdp_processor_t *p, rdp_report_crash_fn report, void *user);
 

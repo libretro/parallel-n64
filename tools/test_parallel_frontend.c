@@ -293,6 +293,7 @@ void rdp_processor_free(rdp_processor_t *p) { (void)p; drop_held(); processors_f
 bool rdp_processor_supported(const rdp_processor_t *p) { (void)p; return !processor_unsupported; }
 unsigned rdp_processor_scaling_factor(const rdp_processor_t *p) { (void)p; return processor_factor_given; }
 bool rdp_processor_super_sampled_readback(const rdp_processor_t *p) { (void)p; return false; }
+bool rdp_processor_upscaler_writers(const rdp_processor_t *p) { (void)p; return true; }
 void rdp_processor_set_quirks(rdp_processor_t *p, uint32_t q) { (void)p; last_quirks = q; }
 void rdp_processor_idle(rdp_processor_t *p) { (void)p; idles++; }
 /* the GPU's TMEM: a word of it, and where hidden RDRAM is not full */
