@@ -26,7 +26,9 @@ static vertexi * right_vtx, *left_vtx;     /* Current right and left vertex */
 
 static int right_height, left_height;
 static int right_x, right_dxdy, left_x, left_dxdy;
-static int left_z, left_dzdy;
+/* (from the nearest to the farthest is more than an int has when a corner is
+ * past either) */
+static s64 left_z, left_dzdy;
 
 static INLINE int imul16(int x, int y)        /* (x * y) >> 16 */
 {
@@ -39,7 +41,7 @@ static INLINE int imul14(int x, int y)        /* (x * y) >> 14 */
 }
 static INLINE int idiv16(int x, int y)        /* (x << 16) / y */
 {
-	x = (((s64)x) << 16) / ((s64)y);
+	x = (((s64)x) * 65536) / ((s64)y);
 	return x;
 }
 
@@ -124,7 +126,7 @@ void LeftSection(void)
 
 		int height = v2->y - v1->y;
 		left_dxdy = idiv16(v2->x - v1->x, height);
-		left_dzdy = idiv16(v2->z - v1->z, height);
+		left_dzdy = (((s64)v2->z - v1->z) * 65536) / height;
 	} else {
 		/* Height is less or equal to one pixel. */
 		/* Calculate slope = width * 1/height */
@@ -132,14 +134,14 @@ void LeftSection(void)
 
 		int inv_height = (0x10000 << 14) / (v2->y - v1->y);
 		left_dxdy = imul14(v2->x - v1->x, inv_height);
-		left_dzdy = imul14(v2->z - v1->z, inv_height);
+		left_dzdy = (((s64)v2->z - v1->z) * inv_height) >> 14;
 	}
 
 	/* Prestep initial values */
 
 	prestep = (iceil(v1->y) << 16) - v1->y;
 	left_x = v1->x + imul16(prestep, left_dxdy);
-	left_z = v1->z + imul16(prestep, left_dzdy);
+	left_z = v1->z + ((prestep * left_dzdy) >> 16);
 }
 
 
@@ -222,7 +224,7 @@ void gli_Rasterize(vertexi * vtx, int vertices, int dzdx, const u16 * zLUT, u32 
 			/* Prestep initial z */
 
 			int prestep = (x1 << 16) - left_x;
-			const int64_t first = (int64_t)left_z + (((int64_t)prestep * dzdx) >> 16);
+			const int64_t first = left_z + (((int64_t)prestep * dzdx) >> 16);
 			const int64_t last = first + (int64_t)dzdx * (width - 1);
 
 			shift = x1 + y1*depthBufferWidth;

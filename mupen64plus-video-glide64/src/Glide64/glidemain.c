@@ -118,6 +118,11 @@ static void _ChangeSize(void)
    if (hend == hstart)
       hend              = (int)(*gfx_info.VI_WIDTH_REG / fscale_x);
 
+   /* a game that is half way through setting them has an end before its start:
+    * what there was stays */
+   if (hend <= hstart || vend <= vstart)
+      return;
+
    rdp.vi_width         = (hend - hstart) * fscale_x;
    rdp.vi_height        = (vend - vstart) * fscale_y * 1.0126582f;
    aspect               = (settings.adjust_aspect && (fscale_y > fscale_x) && (rdp.vi_width > rdp.vi_height)) ? fscale_x/fscale_y : 1.0f;

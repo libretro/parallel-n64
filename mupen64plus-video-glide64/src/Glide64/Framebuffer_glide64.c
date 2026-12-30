@@ -76,7 +76,9 @@ static struct vertexi *right_vtx, *left_vtx;     // Current right and left verte
 
 static int right_height, left_height;
 static int right_x, right_dxdy, left_x, left_dxdy;
-static int left_z, left_dzdy;
+/* (from the nearest to the farthest is more than an int has when a corner is
+ * past either) */
+static int64_t left_z, left_dzdy;
 
 void ZLUT_init(void)
 {
@@ -202,7 +204,7 @@ static void LeftSection(void)
 
       int height = v2->y - v1->y;
       left_dxdy = idiv16(v2->x - v1->x, height);
-      left_dzdy = idiv16(v2->z - v1->z, height);
+      left_dzdy = (((int64_t)v2->z - v1->z) * 65536) / height;
    }
    else
    {
@@ -212,14 +214,14 @@ static void LeftSection(void)
 
       int inv_height = (0x10000 << 14) / (v2->y - v1->y);
       left_dxdy      = IMUL14(v2->x - v1->x, inv_height);
-      left_dzdy      = IMUL14(v2->z - v1->z, inv_height);
+      left_dzdy      = (((int64_t)v2->z - v1->z) * inv_height) >> 14;
    }
 
    // Prestep initial values
 
    prestep = (iceil(v1->y) << 16) - v1->y;
    left_x = v1->x + IMUL16(prestep, left_dxdy);
-   left_z = v1->z + IMUL16(prestep, left_dzdy);
+   left_z = v1->z + ((prestep * left_dzdy) >> 16);
 }
 
 static void DepthBufferRasterize(struct vertexi * vtx, int vertices, int dzdx)
@@ -300,7 +302,7 @@ static void DepthBufferRasterize(struct vertexi * vtx, int vertices, int dzdx)
          unsigned x;
          int       prestep = (x1 << 16) - left_x;
          /* (wider than it is, as it may go past the nearest and the farthest) */
-         int64_t         z = (int64_t)left_z + (((int64_t)prestep * dzdx) >> 16);
+         int64_t         z = left_z + (((int64_t)prestep * dzdx) >> 16);
          uint16_t *ptr_dst = (uint16_t*)(gfx_info.RDRAM + g_gdp.zb_address);
          int         shift = x1 + y1 * rdp.zi_width;
          /* Number of 16-bit depth entries that fit between zb_address and
@@ -1073,6 +1075,19 @@ float ScaleZ(float z)
    return z;
 }
 
+/* @v in 16.16. One that does not fit is the nearest that does, on every CPU:
+ * x86 has the lowest there is for it, and a corner past the farthest was the
+ * nearest. */
+int glide64_fixed16(double v)
+{
+   v *= 65536.0;
+   if (v >= 2147483647.0)
+      return 2147483647;
+   if (v > -2147483647.0)
+      return (int)v;
+   return v <= -2147483647.0 ? -2147483647 : 0;
+}
+
 /* @n corners' depth into RDRAM, unscaled as they have it */
 void DrawDepthBuffer(const grVertex *vtx, unsigned n)
 {
@@ -1095,7 +1110,7 @@ void DrawDepthBuffer(const grVertex *vtx, unsigned n)
       {
          v[i].x = (int)((vtx[index].x - rdp.offset_x) / rdp.scale_x * 65536.0);
          v[i].y = (int)((vtx[index].y - rdp.offset_y) / rdp.scale_y * 65536.0);
-         v[i].z = (int)(vtx[index].z * 65536.0);
+         v[i].z = glide64_fixed16(vtx[index].z);
          index += inc;
       }
       DepthBufferRasterize(v, n, dzdx);

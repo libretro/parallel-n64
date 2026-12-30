@@ -128,7 +128,8 @@ void SetVIScales(void)
         uint32_t width = *gfx_info.VI_WIDTH_REG;
         uint16_t optimizeHeight, optimizeHeight2;
         xscale = (float)val / (1<<10);
-        windowSetting.fViWidth = (end-start)*xscale;
+        /* (an end before its start, half way through setting them, is no size) */
+        windowSetting.fViWidth = (end > start ? end-start : 0)*xscale;
         if( abs((int)(windowSetting.fViWidth - width) ) < 8 ) 
         {
             windowSetting.fViWidth = (float)width;
@@ -143,7 +144,7 @@ void SetVIScales(void)
         yscale = (float)val / (1<<10);
         start = *gfx_info.VI_V_START_REG >> 16;
         end = *gfx_info.VI_V_START_REG&0xFFFF;
-        windowSetting.fViHeight = (end-start)/2*yscale;
+        windowSetting.fViHeight = (end > start ? end-start : 0)/2*yscale;
 
         if( yscale == 0 )
         {

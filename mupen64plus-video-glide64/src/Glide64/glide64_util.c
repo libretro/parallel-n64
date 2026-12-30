@@ -53,6 +53,7 @@
 #include "../../../Graphics/RSP/rsp_clip.h"
 
 extern int dzdx;
+int glide64_fixed16(double v);
 static int deltaZ;
 
 /* The colours of a triangle that is not smooth, into the copies of its vertices
@@ -407,7 +408,7 @@ static void draw_tri_depth(VERTEX **vtx)
          float fdz   = (float)(fabs(fdzdx) + fabs(fdzdy));
          deltaZ      = MAX(8, (int)fdz);
       }
-      dzdx = (int)(fdzdx * 65536.0);
+      dzdx = glide64_fixed16(fdzdx);
    }
 }
 

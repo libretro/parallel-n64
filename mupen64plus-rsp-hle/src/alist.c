@@ -396,7 +396,7 @@ static void ev_vmudl(ev_vr vd, const ev_vr vs, const ev_vr vt, int e)
 {
     unsigned i;
     for (i = 0; i < 8; ++i) {
-        ev_acc[i] = (uint32_t)((uint16_t)vs[i] * (uint16_t)EV_VT(vt, e, i)) >> 16;
+        ev_acc[i] = ((uint32_t)(uint16_t)vs[i] * (uint16_t)EV_VT(vt, e, i)) >> 16;
         vd[i] = (int16_t)(ev_acc[i] & 0xFFFF);
     }
 }

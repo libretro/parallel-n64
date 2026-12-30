@@ -58,6 +58,28 @@ static void square(int _z, int _dzdx, const char *_what)
 	check(!beside, "nothing is drawn beside it");
 }
 
+/* a triangle with its corners as far apart in depth as can be */
+static void corners(void)
+{
+	static const int lines[2] = { 5, 22 };
+	vertexi v[3];
+	int i;
+	memset(memory, 0xff, sizeof(memory));
+	v[0].x = v[1].x = 10 << 16;
+	v[2].x = 210 << 16;
+	v[0].y = v[2].y = 4 << 16;
+	v[1].y = 24 << 16;
+	v[0].z = v[2].z = -2147483647;
+	v[1].z = 2147483647;
+	gli_Rasterize(v, 3, 0, lut, WIDTH);
+	for (i = 0; i < 2; i++) {
+		double z = -2147483647.0 + 4294967294.0 * (lines[i] - 4) / 20.0;
+		const u16 got = ((const u16 *)memory)[(10 + lines[i] * WIDTH) ^ 1];
+		z = z < 0.0 ? 0.0 : z;
+		check(got + 1 >= lut[(unsigned)z >> 13] && got <= lut[(unsigned)z >> 13] + 1, "between corners past both ends");
+	}
+}
+
 int main(void)
 {
 	unsigned i;
@@ -70,6 +92,7 @@ int main(void)
 	square(0x40000000, -(1 << 21), "and going nearer");
 	square(0x70000000, 60042433, "past the farthest: it stays there");
 	square(0x08000000, -60042433, "past the nearest: it stays there");
+	corners();
 	printf("gliden64 depth raster: %s\n", failures ? "FAILED" : "ok");
 	return failures ? 1 : 0;
 }

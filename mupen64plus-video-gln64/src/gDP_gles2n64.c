@@ -871,9 +871,6 @@ void gln64gDPTextureRectangle( float ulx, float uly, float lrx, float lry, int32
       lrt = t + (lry - uly - 1) * dtdy;
    }
 
-   gDP.texRect.width = (unsigned int)(MAX( lrs, s ) + dsdx);
-   gDP.texRect.height = (unsigned int)(MAX( lrt, t ) + dtdy);
-
    params.ulx  = ulx;
    params.uly  = uly;
    params.lrx  = lrx;

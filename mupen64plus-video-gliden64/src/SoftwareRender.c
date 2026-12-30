@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <retro_inline.h>
+#include <retro_miscellaneous.h>
 #include "DepthBufferRender/ClipPolygon.h"
 #include "DepthBufferRender/DepthBufferRender.h"
 #include "gSP.h"
@@ -75,7 +76,15 @@ bool calcScreenCoordinates(const SPVertex * const * _vsrc, vertexclip * _vclip, 
 static INLINE
 int floatToFixed16(double _v)
 {
-	return (int)(_v * 65536.0);
+	/* one that does not fit is the nearest that does, on every CPU: x86 has
+	 * the lowest there is for it, and a corner past the farthest was the
+	 * nearest */
+	_v *= 65536.0;
+	if (_v >= 2147483647.0)
+		return 2147483647;
+	if (_v > -2147483647.0)
+		return (int)_v;
+	return _v <= -2147483647.0 ? -2147483647 : 0;
 }
 
 static
@@ -200,8 +209,9 @@ u32 clipW(const SPVertex ** _vsrc, SPVertex * _vdst, const SPVertex ** _vout)
 static INLINE
 void setDrawVertex(vertexi * _dst, const vertexclip * _src)
 {
-	_dst->x = floatToFixed16(_src->x);
-	_dst->y = floatToFixed16(_src->y);
+	/* (what is between two of these has to fit too) */
+	_dst->x = floatToFixed16(MAX(-16383.0, MIN(16383.0, _src->x)));
+	_dst->y = floatToFixed16(MAX(-16383.0, MIN(16383.0, _src->y)));
 	_dst->z = floatToFixed16(_src->z);
 }
 

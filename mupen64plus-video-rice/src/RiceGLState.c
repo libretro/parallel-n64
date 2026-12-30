@@ -184,10 +184,11 @@ void RiceGL_UpdateScissorWithClipRatio(void)
     gRSP.real_clip_scissor_right  = MIN(gRSP.real_clip_scissor_right,windowSetting.uViWidth-1);
     gRSP.real_clip_scissor_bottom = MIN(gRSP.real_clip_scissor_bottom, windowSetting.uViHeight-1);
 
+    /* (nothing is left of a scissor whose end is before its start) */
     w->clipping.left = (uint32_t)(gRSP.real_clip_scissor_left*windowSetting.fMultX);
     w->clipping.top  = (uint32_t)(gRSP.real_clip_scissor_top*windowSetting.fMultY);
-    w->clipping.bottom = (uint32_t)(gRSP.real_clip_scissor_bottom*windowSetting.fMultY);
-    w->clipping.right = (uint32_t)(gRSP.real_clip_scissor_right*windowSetting.fMultX);
+    w->clipping.bottom = (uint32_t)(MAX(gRSP.real_clip_scissor_bottom, 0)*windowSetting.fMultY);
+    w->clipping.right = (uint32_t)(MAX(gRSP.real_clip_scissor_right, 0)*windowSetting.fMultX);
 
     if( w->clipping.left > 0 || w->clipping.top > 0 || w->clipping.right < (uint32_t)windowSetting.uDisplayWidth-1 ||
         w->clipping.bottom < (uint32_t)windowSetting.uDisplayHeight-1 )
@@ -195,8 +196,8 @@ void RiceGL_UpdateScissorWithClipRatio(void)
     else
         w->clipping.needToClip = false;
 
-    w->clipping.width = (uint32_t)((gRSP.real_clip_scissor_right-gRSP.real_clip_scissor_left+1)*windowSetting.fMultX);
-    w->clipping.height = (uint32_t)((gRSP.real_clip_scissor_bottom-gRSP.real_clip_scissor_top+1)*windowSetting.fMultY);
+    w->clipping.width = (uint32_t)(MAX(gRSP.real_clip_scissor_right-gRSP.real_clip_scissor_left+1, 0)*windowSetting.fMultX);
+    w->clipping.height = (uint32_t)(MAX(gRSP.real_clip_scissor_bottom-gRSP.real_clip_scissor_top+1, 0)*windowSetting.fMultY);
 
     halfx = gRSP.nVPWidthN/2.0f;
     halfy = gRSP.nVPHeightN/2.0f;
