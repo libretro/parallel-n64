@@ -608,35 +608,23 @@ void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 
 void gln64gDPLoadTLUT( uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt )
 {
-   int i;
-   uint32_t address;
-   uint16_t count, pal, *dest, j;
+   uint32_t address, changed, pal;
+   uint16_t count;
 
 	gln64gDPSetTileSize( tile, uls, ult, lrs, lrt );
-	if (gDP.tiles[tile].tmem < 256)
-		return;
 	TMEM_loads++;
 	count = (uint16_t)((gDP.tiles[tile].lrs - gDP.tiles[tile].uls + 1) * (gDP.tiles[tile].lrt - gDP.tiles[tile].ult + 1));
-	count = MIN(count, 512 - gDP.tiles[tile].tmem); /* a color to each of TMEM's 64 bits */
 	address = gDP.textureImage.address + gDP.tiles[tile].ult * gDP.textureImage.bpl + (gDP.tiles[tile].uls << gDP.textureImage.size >> 1);
-	pal = (uint16_t)((gDP.tiles[tile].tmem - 256) >> 4);
-	dest = (uint16_t*)&TMEM[gDP.tiles[tile].tmem];
+	changed = rdp_load_tlut((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.size,
+			gDP.tiles[tile].size, gDP.tiles[tile].tmem, count);
 
-	i = 0;
-	while (i < count)
+	if (changed != 0)
    {
-		for (j = 0; (j < 16) && (i < count); ++j, ++i)
-      {
-			*dest = swapword(*(uint16_t*)(gfx_info.RDRAM + (address ^ 2)));
-			address += 2;
-			dest += 4;
-		}
-
-		gDP.paletteCRC16[pal] = Hash_Calculate(0xFFFFFFFF, &TMEM[256 + (pal << 4)], 16 * sizeof(TMEM[0]));
-		++pal;
+		for (pal = 0; pal < 16; pal++)
+			if (changed & (1u << pal))
+				gDP.paletteCRC16[pal] = Hash_Calculate(0xFFFFFFFF, &TMEM[256 + (pal << 4)], 16 * sizeof(TMEM[0]));
+		gDP.paletteCRC256 = Hash_Calculate(0xFFFFFFFF, gDP.paletteCRC16, 64);
 	}
-
-	gDP.paletteCRC256 = Hash_Calculate(0xFFFFFFFF, gDP.paletteCRC16, 64);
 
 #ifdef TEXTURE_FILTER
 	if (TFH.isInited())

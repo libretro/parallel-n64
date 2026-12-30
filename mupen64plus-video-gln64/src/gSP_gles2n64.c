@@ -1020,7 +1020,7 @@ void gln64gSPSprite2DBase( uint32_t _base )
    if (pSprite->tlutPtr != 0)
    {
       gln64gDPSetTextureImage( 0, 2, 1, pSprite->tlutPtr );
-      gln64gDPSetTile( 0, 2, 0, 256, 7, 0, 0, 0, 0, 0, 0, 0 );
+      gln64gDPSetTile( 0, 0, 0, 256, 7, 0, 0, 0, 0, 0, 0, 0 );
       gln64gDPLoadTLUT( 7, 0, 0, 1020, 0 );
 
       if (pSprite->imageFmt != G_IM_FMT_RGBA)
@@ -1648,7 +1648,7 @@ void gln64gSPObjLoadTxtr( uint32_t tx )
             break;
          case G_OBJLT_TLUT:
             gln64gDPSetTextureImage( 0, 2, 1, objTxtr->tlut.image );
-            gln64gDPSetTile( 0, 2, 0, objTxtr->tlut.phead, 7, 0, 0, 0, 0, 0, 0, 0 );
+            gln64gDPSetTile( 0, 0, 0, objTxtr->tlut.phead, 7, 0, 0, 0, 0, 0, 0, 0 );
             gln64gDPLoadTLUT( 7, 0, 0, objTxtr->tlut.pnum << 2, 0 );
             break;
       }

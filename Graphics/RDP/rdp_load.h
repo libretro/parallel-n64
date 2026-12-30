@@ -109,4 +109,41 @@ static INLINE void rdp_load(uint8_t *tmem, const uint8_t *rdram, uint32_t last,
    }
 }
 
+/* LoadTLUT: a color of 16 bits is put into all four 16 bits of the 64 at @at, and
+ * the next at the next, round TMEM's end: from an image of 16 bits, for a tile of
+ * 4. A tile of 8 bits has them 2 apart, others 4; and an image of 8 bits has only
+ * the first of each four, twice as far apart, one of 32 the first of four too, and
+ * half as far. */
+
+/* how many colors @texels of an image are, how many bytes from each to the next,
+ * and which 64 bits color @i is at */
+#define RDP_LOAD_TLUT_COLORS(image, texels) ((image) == 2 ? (texels) : (image) == 0 ? 0u : ((texels) + RDP_LOAD_TEXELS(image) - 1) >> (4 - (image)))
+#define RDP_LOAD_TLUT_BYTES(image)          ((image) == 2 ? 2u : 8u)
+#define RDP_LOAD_TLUT_AT(image, size, i)    (RDP_LOAD_SHORT(size, (i) * (64u >> (image))) >> 2)
+
+/* @texels from @address on. Palettes are read from TMEM's upper half, but nothing
+ * keeps them to it. Returns those of 16 entries that have changed there, the first
+ * by bit 0. */
+static INLINE uint32_t rdp_load_tlut(uint8_t *tmem, const uint8_t *rdram, uint32_t last,
+      uint32_t address, uint32_t image, uint32_t size, uint32_t at, uint32_t texels)
+{
+   const uint32_t colors = RDP_LOAD_TLUT_COLORS(image, texels);
+   uint32_t changed = 0, i;
+
+   address &= ~1u;
+   for (i = 0; i < colors && address < last; i++, address += RDP_LOAD_TLUT_BYTES(image))
+   {
+      const uint32_t to = (at + RDP_LOAD_TLUT_AT(image, size, i)) & 0x1ff;
+      uint8_t color[2];
+      uint32_t n;
+      color[0] = rdram[address ^ 3];
+      color[1] = rdram[(address + 1) ^ 3];
+      for (n = 0; n < 8; n++)
+         tmem[(to << 3) + n] = color[n & 1];
+      if (to & 0x100)
+         changed |= 1u << ((to >> 4) & 15);
+   }
+   return changed;
+}
+
 #endif

@@ -38,6 +38,7 @@
 
 #include <math.h>
 #include <encodings/crc32.h>
+#include "../../Graphics/RDP/rdp_load.h"
 #include "Gfx_1.3.h"
 #include "3dmath.h"
 #include "Util.h"
@@ -1194,50 +1195,43 @@ static void rdp_setothermode(uint32_t w0, uint32_t w1)
    othermode_h_set(0xFFFFFFFF, w0 & 0x00FFFFFF);
 }
 
+/* @count texels of an image of @image bits from @addr on, colors, into TMEM at
+ * @tmem, for a tile of @size, and those
+ * of the palettes that have changed into their own */
+static void load_tlut(uint32_t addr, uint32_t image, uint32_t size, uint32_t tmem, uint32_t count)
+{
+   const uint32_t changed = rdp_load_tlut(g_gdp.tmem, gfx_info.RDRAM, BMASK, addr, image, size, tmem, count);
+   uint32_t p, i;
+
+   if (!changed)
+      return;
+   for (p = 0; p < 16; p++)
+   {
+      const uint8_t *from = (const uint8_t*)g_gdp.tmem + ((256 + (p << 4)) << 3);
+      if (!(changed & (1u << p)))
+         continue;
+      for (i = 0; i < 16; i++, from += 8)
+         rdp.pal_8[(p << 4) + i] = (uint16_t)(from[0] << 8 | from[1]);
+      rdp.pal_8_crc[p] = encoding_crc32( 0xFFFFFFFF, (const uint8_t*)&rdp.pal_8[(p << 4)], 32 );
+   }
+   gDP.paletteCRC256   = encoding_crc32( 0xFFFFFFFF, (const uint8_t*)rdp.pal_8_crc, 64 );
+   g_gdp.flags        |= UPDATE_TEXTURE;
+}
+
+/* @count colors from @start of the palettes on */
 void load_palette (uint32_t addr, uint16_t start, uint16_t count)
 {
-   uint16_t i, p;
-   uint16_t *dpal;
-   uint16_t end;
-
-   /* (a tile for it below the upper half of TMEM is none of the palettes) */
-   if (start >= 256 || (addr & 1) || addr > BMASK)
-      return;
-   if (count > 256 - start)
-      count = 256 - start;
-   dpal = (uint16_t*)(rdp.pal_8 + start);
-   end  = start+count;
-
-   for (i=start; i<end; i++)
-   {
-      *(dpal++) = *(uint16_t *)(gfx_info.RDRAM + (addr^2));
-      addr += 2;
-   }
-
-   start >>= 4;
-   end = start + (count >> 4);
-   if (end == start) // it can be if count < 16
-      end = start + 1;
-   for (p = start; p < end; p++)
-      rdp.pal_8_crc[p] = encoding_crc32( 0xFFFFFFFF, (const uint8_t*)&rdp.pal_8[(p << 4)], 32 );
-   gDP.paletteCRC256   = encoding_crc32( 0xFFFFFFFF, (const uint8_t*)rdp.pal_8_crc, 64 );
+   load_tlut(addr, G_IM_SIZ_16b, G_IM_SIZ_4b, 256 + (uint32_t)start, count);
 }
 
 static void rdp_loadtlut(uint32_t w0, uint32_t w1)
 {
-   uint32_t tile  =  (w1 >> 24) & 0x07;
-   uint16_t start = g_gdp.tile[tile].tmem - 256; // starting location in the palettes
-   uint16_t count = ((uint16_t)(w1 >> 14) & 0x3FF) + 1;    // number to copy
+   const uint32_t tile  = (w1 >> 24) & 0x07;
+   const uint32_t uls   = _SHIFTR(w0, 14, 10), ult = _SHIFTR(w0, 2, 10);
+   const uint32_t count = (_SHIFTR(w1, 14, 10) - uls + 1) & 0xfff;
 
-   if (g_gdp.ti_address + (count<<1) > BMASK)
-      count = (uint16_t)((BMASK - g_gdp.ti_address) >> 1);
-
-   if (start+count > 256)
-      count = 256-start;
-
-   load_palette (g_gdp.ti_address, start, count);
-
-   g_gdp.ti_address += count << 1;
+   load_tlut((g_gdp.ti_address & BMASK) + ((ult * g_gdp.ti_width + uls) << g_gdp.ti_size >> 1),
+         g_gdp.ti_size, g_gdp.tile[tile].size, g_gdp.tile[tile].tmem, count);
 }
 
 /* the size a tile is given, or that of what is loaded through it */

@@ -552,43 +552,22 @@ void gli_gDPLoadTLUT( u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt )
 {
 	u16 count;
 	u32 address;
-	u16 pal;
-	u16 * dest;
-	u32 destIdx;
-	int i;
+	u32 changed;
+	u32 pal;
 	gli_gDPSetTileSize( tile, uls, ult, lrs, lrt );
-	if (gDP.tiles[tile].tmem < 256) {
-		return;
-	}
 	count = (u16)((gDP.tiles[tile].lrs - gDP.tiles[tile].uls + 1) * (gDP.tiles[tile].lrt - gDP.tiles[tile].ult + 1));
 	address = gDP.textureImage.address + gDP.tiles[tile].ult * gDP.textureImage.bpl + (gDP.tiles[tile].uls << gDP.textureImage.size >> 1);
-	pal = (u16)((gDP.tiles[tile].tmem - 256) >> 4);
-	dest = (u16*)TMEM;
-	destIdx = gDP.tiles[tile].tmem << 2;
+	changed = rdp_load_tlut((u8*)TMEM, RDRAM, RDRAMSize, address, gDP.textureImage.size,
+		gDP.tiles[tile].size, gDP.tiles[tile].tmem, count);
 
-	i = 0;
-	while (i < count) {
-		u16 j;
-		for (j = 0; (j < 16) && (i < count); ++j, ++i) {
-			/* address is guest-derived and advances per entry; stop if
-			 * the 2-byte read would leave RDRAM. The TMEM destination is
-			 * already masked to 0x07FF. */
-			if ((address + 2) > RDRAMSize) {
-				i = count;
-				break;
-			}
-			dest[(destIdx | 0x0400) & 0x07FF] = swapword(*(u16*)(RDRAM + ((address ^ 2) & ~1U)));
-			address += 2;
-			destIdx += 4;
-		}
-
-		gDP.paletteCRC16[pal] = CRC_CalculatePalette((u64)-1, &TMEM[256 + (pal << 4)], 16);
-		pal = (pal + 1) & 0x0F;
+	if (changed != 0) {
+		for (pal = 0; pal < 16; ++pal)
+			if (changed & (1U << pal))
+				gDP.paletteCRC16[pal] = CRC_CalculatePalette((u64)-1, &TMEM[256 + (pal << 4)], 16);
+		gDP.paletteCRC256 = CRC_Calculate((u64)-1, gDP.paletteCRC16, sizeof(u64) * 16);
 	}
 
-	gDP.paletteCRC256 = CRC_Calculate((u64)-1, gDP.paletteCRC16, sizeof(u64) * 16);
-
-	if (gli_TFH_is_inited()) {
+	if (gli_TFH_is_inited() && gDP.tiles[tile].tmem >= 256) {
 		u32 words;
 		const u16 start = gDP.tiles[tile].tmem - 256; /* starting location in the palettes */
 		u16 *spal = (u16*)(RDRAM + gDP.textureImage.address);

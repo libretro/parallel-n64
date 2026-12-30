@@ -2017,7 +2017,7 @@ void gli_gSPSprite2DBase(u32 _base)
 
 	if (pSprite->tlutPtr != 0) {
 		gli_gDPSetTextureImage( G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, pSprite->tlutPtr );
-		gli_gDPSetTile( G_IM_FMT_RGBA, G_IM_SIZ_16b, 0, 256, 7, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, 0, 0, 0, 0 );
+		gli_gDPSetTile( G_IM_FMT_RGBA, G_IM_SIZ_4b, 0, 256, 7, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, 0, 0, 0, 0 );
 		gli_gDPLoadTLUT( 7, 0, 0, 1020, 0 );
 
 		if (pSprite->imageFmt != G_IM_FMT_RGBA)
