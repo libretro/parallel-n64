@@ -88,7 +88,8 @@ def leaves_out(gfx, cell):
     return gfx == "parallel" and cell[0] > 4 # its own idea of these
 
 
-def main(cells_of=CELLS, scene=scene, name=name, leaves_out=leaves_out):
+def main(cells_of=CELLS, scene=scene, name=name, leaves_out=leaves_out, seen=(1, 2)):
+    """@seen: which of a texel's four by four pixels is compared"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
     ap.add_argument("--host", required=True)
@@ -119,7 +120,7 @@ def main(cells_of=CELLS, scene=scene, name=name, leaves_out=leaves_out):
                 pixels = []
                 for t in range(TEXEL):
                     for s in range(TEXEL):
-                        x, y = k % ACROSS * 32 + 12 + s * 4 + 1, k // ACROSS * DOWN + 2 + t * 4 + 2
+                        x, y = k % ACROSS * 32 + 12 + s * 4 + seen[0], k // ACROSS * DOWN + 2 + t * 4 + seen[1]
                         at = 4 * (y * h // 240 * w + x * w // 320)
                         # Vulkan's images have red first
                         pixels.append(tuple(frame[at:at + 3] if api == "vk" else frame[at:at + 3][::-1]))

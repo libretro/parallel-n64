@@ -210,6 +210,7 @@ u64 gli_tex_crc(u32 _t, const gli_tile_sizes *_sizes)
 		crc = tmem_crc(crc, (pTile->tmem & 0xFF) | 256, 256, 512, bytes);
 
 	if (GDP_TEXTURE_LUT != G_TT_NONE || pTile->format == G_IM_FMT_CI) {
+		gli_palettes_hash();
 		if (pTile->size == G_IM_SIZ_4b)
 			crc = CRC_Calculate(crc, &gDP.paletteCRC16[pTile->palette], sizeof(u64));
 		else if (pTile->size != G_IM_SIZ_32b)
@@ -301,6 +302,7 @@ u64 gli_tex_bg_crc(void)
 	crc = CRC_Calculate(UINT64_MAX, &RDRAM[gSP.bgImage.address], numBytes);
 
 	if (GDP_TEXTURE_LUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI) {
+		gli_palettes_hash();
 		if (gSP.bgImage.size == G_IM_SIZ_4b)
 			crc = CRC_Calculate(crc, &gDP.paletteCRC16[gSP.bgImage.palette], sizeof(u64));
 		else if (gSP.bgImage.size == G_IM_SIZ_8b)

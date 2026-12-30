@@ -314,6 +314,9 @@ void gli_gDPSetTile( u32 format, u32 size, u32 line, u32 tmem, u32 tile, u32 pal
 void gli_gDPSetTileSize( u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt );
 void gli_gDPLoadTile( u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt );
 void gli_gDPLoadBlock( u32 tile, u32 uls, u32 ult, u32 lrs, u32 dxt );
+/* gDP.paletteCRC16 and gDP.paletteCRC256 of the palettes as TMEM has them: before
+ * either is used */
+void gli_palettes_hash(void);
 void gli_gDPLoadTLUT( u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt );
 void gli_gDPSetScissor( u32 mode, s16 xh, s16 yh, s16 xl, s16 yl);
 void gli_gDPFillRectangle( s32 ulx, s32 uly, s32 lrx, s32 lry );

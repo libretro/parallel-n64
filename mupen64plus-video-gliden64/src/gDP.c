@@ -367,6 +367,10 @@ void gli_gDPSetTileSize( u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt )
 /* LoadTile for 32bit RGBA texture */
 /* Based on sources of angrylion's software plugin. */
 
+/* the palettes loaded over, by a TLUT's load or any other, since they were hashed:
+ * a bit for each 16 colors, the first by bit 0 */
+static u32 palettes_changed = 0xffff;
+
 void gli_gDPLoadTile(u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt)
 {
 	gDPLoadTileInfo *info;
@@ -447,6 +451,8 @@ void gli_gDPLoadTile(u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt)
 	if (gli_fb_check_texture(address, info->width, bpl2*height2))
 		return;
 
+	palettes_changed |= rdp_load_palettes(gDP.textureImage.size, gDP.loadTile->format, gDP.loadTile->size,
+		gDP.loadTile->tmem, gDP.loadTile->line, width, height, 0);
 	if (gDP.loadTile->size == G_IM_SIZ_32b || (gDP.loadTile->format != G_IM_FMT_YUV &&
 			RDP_LOAD_SHORT(gDP.loadTile->size, RDP_LOAD_TEXELS(gDP.textureImage.size)) != 4))
 		rdp_load((u8*)TMEM, RDRAM, RDRAMSize, address, gDP.textureImage.bpl, gDP.textureImage.size,
@@ -540,6 +546,8 @@ void gli_gDPLoadBlock(u32 tile, u32 uls, u32 ult, u32 lrs, u32 dxt)
 	gDP.loadTile->frameBufferAddress = 0;
 	gli_fb_check_texture(address, info->width, bytes); /* Load data to TMEM even if FB texture is found. See comment to texturedRectDepthBufferCopy */
 
+	palettes_changed |= rdp_load_palettes(gDP.textureImage.size, gDP.loadTile->format, gDP.loadTile->size,
+		gDP.loadTile->tmem, gDP.loadTile->line, width, 1, dxt);
 	if (gDP.loadTile->format == G_IM_FMT_YUV && gDP.loadTile->size != G_IM_SIZ_32b)
 		rdp_yuv_load_block((u8*)TMEM, RDRAM, RDRAMSize, address, bytes >> 3,
 			gDP.loadTile->tmem, gDP.loadTile->line, dxt);
@@ -548,24 +556,27 @@ void gli_gDPLoadBlock(u32 tile, u32 uls, u32 ult, u32 lrs, u32 dxt)
 			gDP.loadTile->tmem, gDP.loadTile->line, width, 1, dxt);
 }
 
+void gli_palettes_hash(void)
+{
+	u32 pal;
+	if (palettes_changed == 0)
+		return;
+	for (pal = 0; pal < 16; ++pal)
+		if (palettes_changed & (1U << pal))
+			gDP.paletteCRC16[pal] = CRC_CalculatePalette((u64)-1, &TMEM[256 + (pal << 4)], 16);
+	gDP.paletteCRC256 = CRC_Calculate((u64)-1, gDP.paletteCRC16, sizeof(u64) * 16);
+	palettes_changed = 0;
+}
+
 void gli_gDPLoadTLUT( u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt )
 {
 	u16 count;
 	u32 address;
-	u32 changed;
-	u32 pal;
 	gli_gDPSetTileSize( tile, uls, ult, lrs, lrt );
 	count = (u16)((gDP.tiles[tile].lrs - gDP.tiles[tile].uls + 1) * (gDP.tiles[tile].lrt - gDP.tiles[tile].ult + 1));
 	address = gDP.textureImage.address + gDP.tiles[tile].ult * gDP.textureImage.bpl + (gDP.tiles[tile].uls << gDP.textureImage.size >> 1);
-	changed = rdp_load_tlut((u8*)TMEM, RDRAM, RDRAMSize, address, gDP.textureImage.size,
+	palettes_changed |= rdp_load_tlut((u8*)TMEM, RDRAM, RDRAMSize, address, gDP.textureImage.size,
 		gDP.tiles[tile].size, gDP.tiles[tile].tmem, count);
-
-	if (changed != 0) {
-		for (pal = 0; pal < 16; ++pal)
-			if (changed & (1U << pal))
-				gDP.paletteCRC16[pal] = CRC_CalculatePalette((u64)-1, &TMEM[256 + (pal << 4)], 16);
-		gDP.paletteCRC256 = CRC_Calculate((u64)-1, gDP.paletteCRC16, sizeof(u64) * 16);
-	}
 
 	if (gli_TFH_is_inited() && gDP.tiles[tile].tmem >= 256) {
 		u32 words;

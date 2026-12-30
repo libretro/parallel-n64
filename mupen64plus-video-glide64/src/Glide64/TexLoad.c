@@ -771,16 +771,14 @@ static uint32_t Load32bRGBA(uintptr_t dst, uintptr_t src, int wid_64, int height
 
     for (t = 0; t <(uint32_t)height; t++)
     {
-       const uint16_t *tmem16 =(uint16_t*)g_gdp.tmem;
+       const uint8_t *tmem    = (const uint8_t*)g_gdp.tmem;
        uint32_t tline         = tbase + line * t;
-       uint32_t xorval        = (t & 1) ? 3 : 1;
+       uint32_t xorval        = (t & 1) << 1;
        for (s = 0; s < width; s++)
        {
-          uint32_t taddr = ((tline + s) ^ xorval) & 0x3ff;
-          uint16_t rg    = tmem16[taddr];
-          uint16_t ba    = tmem16[taddr|0x400];
-          uint32_t c     = ((uint32_t)(ba&0xFF)<<24) | (rg << 8) | (ba>>8);
-          *tex++ = c;
+          const uint32_t taddr = (((tline + s) ^ xorval) & 0x3ff) << 1;
+          *tex++ = (uint32_t)tmem[taddr | 0x801] << 24 | (uint32_t)tmem[taddr] << 16
+             | (uint32_t)tmem[taddr + 1] << 8 | tmem[taddr | 0x800];
        }
        tex += ext;
     }

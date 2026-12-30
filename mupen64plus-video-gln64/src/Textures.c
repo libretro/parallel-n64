@@ -934,8 +934,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
    if (tmptex->size == G_IM_SIZ_32b) {
 	   int line32;
 	   int width;
-	   uint16_t gr, ab;
-      const uint16_t * tmem16 = (uint16_t*)TMEM;
+      const uint8_t *tmem = (const uint8_t*)TMEM;
       const uint32_t tbase = tmptex->tMem << 2;
 
       int wid_64 = (tmptex->clampWidth) << 2;
@@ -956,7 +955,7 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
             ty ^= maskTMask;
 
          tline = tbase + line32 * ty;
-         xorval = (ty & 1) ? 3 : 1;
+         xorval = (ty & 1) << 1;
 
          for (x = 0; x < tmptex->realWidth; ++x) {
 			 uint32_t taddr;
@@ -964,10 +963,9 @@ static INLINE void TextureCache_getTextureDestData(CachedTexture *tmptex, uint32
             if (x & mirrorSBit)
                tx ^= maskSMask;
 
-            taddr = ((tline + tx) ^ xorval) & 0x3ff;
-            gr = swapword(tmem16[taddr]);
-            ab = swapword(tmem16[taddr | 0x400]);
-            pDest[j++] = ((uint32_t)ab << 16) | gr;
+            taddr = (((tline + tx) ^ xorval) & 0x3ff) << 1;
+            pDest[j++] = (uint32_t)tmem[taddr | 0x801] << 24 | (uint32_t)tmem[taddr | 0x800] << 16
+               | (uint32_t)tmem[taddr + 1] << 8 | tmem[taddr];
          }
       }
    } else if (tmptex->format == G_IM_FMT_YUV) {
@@ -1192,6 +1190,7 @@ static uint32_t _calculateCRC(uint32_t t, const struct TextureParams *_params)
    of.params  = *_params;
    if (TEXTURE_LUT != G_TT_NONE || tile->format == G_IM_FMT_CI)
    {
+      gln64PalettesHash();
       of.palette[0] = TEXTURE_LUT;
       of.palette[1] = tile->size == G_IM_SIZ_4b ? gDP.paletteCRC16[tile->palette] : gDP.paletteCRC256;
    }
@@ -1330,6 +1329,7 @@ void _updateBackground(void)
 
       if (TEXTURE_LUT != G_TT_NONE || gSP.bgImage.format == G_IM_FMT_CI)
       {
+         gln64PalettesHash();
          if (gSP.bgImage.size == G_IM_SIZ_4b)
             crc = Hash_Calculate( crc, &gDP.paletteCRC16[gSP.bgImage.palette], 4 );
          else if (gSP.bgImage.size == G_IM_SIZ_8b)

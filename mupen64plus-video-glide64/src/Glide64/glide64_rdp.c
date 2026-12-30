@@ -616,6 +616,7 @@ static void colorimage_palette_modification(void)
    uint16_t prim16     = (uint16_t)((prmr << 11)|(prmg << 6)|(prmb << 1)|1);
    uint16_t *ptr_dst   = (uint16_t*)(gfx_info.RDRAM + gDP.colorImage.address);
 
+   glide64_palettes();
    for (i = 0; i < 16; i++)
       ptr_dst[i^1] = (rdp.pal_8[i]&1) ? prim16 : env16;
 }
@@ -1195,27 +1196,35 @@ static void rdp_setothermode(uint32_t w0, uint32_t w1)
    othermode_h_set(0xFFFFFFFF, w0 & 0x00FFFFFF);
 }
 
-/* @count texels of an image of @image bits from @addr on, colors, into TMEM at
- * @tmem, for a tile of @size, and those
- * of the palettes that have changed into their own */
-static void load_tlut(uint32_t addr, uint32_t image, uint32_t size, uint32_t tmem, uint32_t count)
+void glide64_palettes(void)
 {
-   const uint32_t changed = rdp_load_tlut(g_gdp.tmem, gfx_info.RDRAM, BMASK, addr, image, size, tmem, count);
    uint32_t p, i;
 
-   if (!changed)
+   if (!rdp.pal_8_changed)
       return;
    for (p = 0; p < 16; p++)
    {
       const uint8_t *from = (const uint8_t*)g_gdp.tmem + ((256 + (p << 4)) << 3);
-      if (!(changed & (1u << p)))
+      if (!(rdp.pal_8_changed & (1u << p)))
          continue;
       for (i = 0; i < 16; i++, from += 8)
          rdp.pal_8[(p << 4) + i] = (uint16_t)(from[0] << 8 | from[1]);
       rdp.pal_8_crc[p] = encoding_crc32( 0xFFFFFFFF, (const uint8_t*)&rdp.pal_8[(p << 4)], 32 );
    }
    gDP.paletteCRC256   = encoding_crc32( 0xFFFFFFFF, (const uint8_t*)rdp.pal_8_crc, 64 );
-   g_gdp.flags        |= UPDATE_TEXTURE;
+   rdp.pal_8_changed   = 0;
+}
+
+/* @count texels of an image of @image bits from @addr on, colors, into TMEM at
+ * @tmem, for a tile of @size */
+static void load_tlut(uint32_t addr, uint32_t image, uint32_t size, uint32_t tmem, uint32_t count)
+{
+   const uint32_t changed = rdp_load_tlut(g_gdp.tmem, gfx_info.RDRAM, BMASK, addr, image, size, tmem, count);
+
+   if (!changed)
+      return;
+   rdp.pal_8_changed |= changed;
+   g_gdp.flags       |= UPDATE_TEXTURE;
 }
 
 /* @count colors from @start of the palettes on */

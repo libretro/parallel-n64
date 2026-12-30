@@ -407,6 +407,7 @@ static void GetTexInfo (int id, int tile)
       line <<= 1;
 
    crc = 0;
+   glide64_palettes();
 
    if ((g_gdp.tile[tile].size < 2) && (rdp.tlut_mode || g_gdp.tile[tile].format == G_IM_FMT_CI))
    {

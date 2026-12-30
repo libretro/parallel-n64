@@ -8,10 +8,10 @@
  * goes on from TMEM's end to its start. An odd line has the halves of its 64
  * bits the other way round. YUV has a way of its own (rdp_yuv.h).
  *
- * @tmem is TMEM as its 4096 bytes, in its own order. But the texels of a tile of
- * 32 bits, which are halved, red and green in TMEM's lower half and blue and
- * alpha in its upper, are 16 bits each in the host's order and by twos the other
- * way round, as GLideN64, Glide64 and glN64 read them. */
+ * The texels of a tile of 32 bits are halved: red and green in TMEM's lower half,
+ * blue and alpha at the same place in its upper.
+ *
+ * @tmem is TMEM as its 4096 bytes, in its own order. */
 
 #include <stdint.h>
 #include <string.h>
@@ -41,12 +41,12 @@ static INLINE void rdp_load_apart(uint8_t *tmem, const uint8_t *rdram, uint32_t 
    }
    if (size == 3)
    {
-      uint16_t *tmem16    = (uint16_t*)tmem;
       const uint32_t pair = (to & 2) ^ (odd << 1);
       for (n = 0; n < 4; n++)
       {
          const uint32_t i = at[pair + (n >> 1)] | (n & 1) << 10;
-         tmem16[i ^ 1] = (uint16_t)(rdram[(address + 2 * n) ^ 3] << 8 | rdram[(address + 2 * n + 1) ^ 3]);
+         tmem[2 * i]      = rdram[(address + 2 * n) ^ 3];
+         tmem[2 * i + 1]  = rdram[(address + 2 * n + 1) ^ 3];
       }
    }
    else
@@ -107,6 +107,20 @@ static INLINE void rdp_load(uint8_t *tmem, const uint8_t *rdram, uint32_t last,
             rdp_load_apart(tmem, rdram, from, size, start << 2, RDP_LOAD_SHORT(size, i * each) & 0x7ff, odd);
       }
    }
+}
+
+/* Those of the palettes in TMEM's upper half (as rdp_load_tlut's) that such a load,
+ * rdp_load's or rdp_yuv_load's, for a tile of @format may change: all, or none
+ * where it does not get there. */
+static INLINE uint32_t rdp_load_palettes(uint32_t image, uint32_t format, uint32_t size,
+      uint32_t at, uint32_t line, uint32_t texels, uint32_t rows, uint32_t dxt)
+{
+   const uint32_t words = image ? (texels + RDP_LOAD_TEXELS(image) - 1) / RDP_LOAD_TEXELS(image) : 0;
+   const uint32_t lines = (rows ? rows - 1 : 0) + ((words * dxt) >> 11);
+
+   if (size == 3 || format == 1) /* YUV: as 32 bits, a half in each */
+      return 0xffff;
+   return at + lines * line + (RDP_LOAD_SHORT(size, words * RDP_LOAD_TEXELS(image)) >> 2) + 1 > 0x100 ? 0xffff : 0;
 }
 
 /* LoadTLUT: a color of 16 bits is put into all four 16 bits of the 64 at @at, and

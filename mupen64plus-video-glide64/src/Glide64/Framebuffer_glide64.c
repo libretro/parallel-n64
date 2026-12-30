@@ -1118,6 +1118,7 @@ void DrawDepthBufferFog(void)
    fb_info.lr_y   = g_gdp.__clip.yl;
    fb_info.opaque = 0;
 
+   glide64_palettes();
    DrawDepthBufferToScreen(&fb_info);
 }
 

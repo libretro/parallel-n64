@@ -352,8 +352,9 @@ struct RDP
    int     tex;
 
    // Texture palette
-   uint16_t pal_8[256];
+   uint16_t pal_8[256];   /* and its keys, by glide64_palettes: as TMEM has it */
    uint32_t pal_8_crc[16];
+   uint32_t pal_8_changed; /* a bit for each 16 loaded over since, the first by bit 0 */
    uint8_t tlut_mode;
    int force_wrap;
 
@@ -489,6 +490,8 @@ extern bool dlist_drew_what_is_shown;
 void glide64_set_max_level(unsigned level);
 
 // ** utility functions
+/* the palettes as TMEM has them, before they are used */
+void glide64_palettes(void);
 void load_palette (uint32_t addr, uint16_t start, uint16_t count);
 
 void newSwapBuffers(void);

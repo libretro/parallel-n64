@@ -279,6 +279,8 @@ void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
    cnt    = (texels + RDP_LOAD_TEXELS(g_gdp.ti_size) - 1) / RDP_LOAD_TEXELS(g_gdp.ti_size);
    off    = (g_gdp.ti_address & BMASK) + (ul_t * g_gdp.ti_width << g_gdp.ti_size >> 1) + (ul_s << g_gdp.ti_size >> 1);
 
+   rdp.pal_8_changed |= rdp_load_palettes(g_gdp.ti_size, g_gdp.tile[tile].format, g_gdp.tile[tile].size,
+         g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, texels, 1, dxt);
    if (g_gdp.tile[tile].format == G_IM_FMT_YUV && g_gdp.tile[tile].size != G_IM_SIZ_32b)
       rdp_yuv_load_block(g_gdp.tmem, gfx_info.RDRAM, BMASK, off, cnt,
             g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, dxt);
@@ -302,6 +304,8 @@ static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t
    if (offs >= BMASK)
       return;
 
+   rdp.pal_8_changed |= rdp_load_palettes(g_gdp.ti_size, g_gdp.tile[tile].format, g_gdp.tile[tile].size,
+         g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, width, height, 0);
    if (g_gdp.tile[tile].size == G_IM_SIZ_32b || (g_gdp.tile[tile].format != G_IM_FMT_YUV &&
             RDP_LOAD_SHORT(g_gdp.tile[tile].size, RDP_LOAD_TEXELS(g_gdp.ti_size)) != 4))
       rdp_load(g_gdp.tmem, gfx_info.RDRAM, BMASK, offs, line_n, g_gdp.ti_size, g_gdp.tile[tile].size,

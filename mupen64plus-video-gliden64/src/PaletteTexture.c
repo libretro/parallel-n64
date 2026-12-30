@@ -35,6 +35,7 @@ void gli_palette_update(void)
 	if (!gli_tex_integer_supported())
 		return;
 
+	gli_palettes_hash();
 	if (l_paletteCRC256 == gDP.paletteCRC256)
 		return;
 

@@ -253,7 +253,7 @@ void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f,
 	}
 
 	if (t->size == G_IM_SIZ_32b) {
-		const u16 *tmem16 = (const u16*)TMEM;
+		const u8 *tmem = (const u8*)TMEM;
 		const u32 tbase = t->tMem << 2;
 		u32 *d = (u32*)dst;
 		int wid_64 = t->clampWidth << 2;
@@ -276,14 +276,15 @@ void gli_tex_decode_tmem(const struct gli_tex *t, const gli_tex_format *f,
 			if (y & mirrorTBit)
 				ty ^= maskTMask;
 			tline = tbase + line32 * ty;
-			xorval = (ty & 1) ? 3 : 1;
+			xorval = (ty & 1) << 1;
 			for (x = 0; x < t->realWidth; ++x) {
 				u16 tx = (u16)((x < clampSClamp ? x : clampSClamp) & maskSMask);
 				u32 taddr;
 				if (x & mirrorSBit)
 					tx ^= maskSMask;
-				taddr = ((tline + tx) ^ xorval) & 0x3ff;
-				*d++ = ((u32)swapword(tmem16[taddr | 0x400]) << 16) | swapword(tmem16[taddr]);
+				taddr = (((tline + tx) ^ xorval) & 0x3ff) << 1;
+				*d++ = (u32)tmem[taddr | 0x801] << 24 | (u32)tmem[taddr | 0x800] << 16
+					| (u32)tmem[taddr + 1] << 8 | tmem[taddr];
 			}
 		}
 	} else if (t->format == G_IM_FMT_YUV) {
