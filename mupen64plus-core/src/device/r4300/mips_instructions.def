@@ -161,7 +161,15 @@ DECLARE_INSTRUCTION(RESERVED)
     const uint32_t* opp = fast_mem_access(r4300, PCADDR);
     uint32_t opcode = (opp != NULL) ? *opp : 0;
 
-    DebugMessage(M64MSG_ERROR, "reserved opcode: %" PRIX32 ":%" PRIX32, PCADDR, opcode);
+    /* once, not each time round: a game gone astray may do nothing else, some
+     * hundred thousand times a second */
+    static uint32_t said_at, said_opcode;
+    if (PCADDR != said_at || opcode != said_opcode)
+    {
+        said_at     = PCADDR;
+        said_opcode = opcode;
+        DebugMessage(M64MSG_ERROR, "reserved opcode: %" PRIX32 ":%" PRIX32, PCADDR, opcode);
+    }
 
     /* An encoding under COP1 that the FPU does not implement is handed to
      * the FPU, not rejected by the integer unit: with CU1 clear it is a

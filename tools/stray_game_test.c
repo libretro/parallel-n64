@@ -8,6 +8,8 @@
  *
  *   fault    an instruction that is reserved, and no exception handler there
  *   again    the same, where the handler is an exception itself
+ *   slot     the same, where the handler is a jump back to its own start, with
+ *            an exception in the delay slot
  *   nothing  a jump past the RDRAM, where no memory answers
  *   cart     a jump past the end of the cartridge
  *   slide    a jump into 2 MB of zeros with code behind them, which has to be
@@ -71,6 +73,16 @@ static int make_rom(const char *kind, const char *path)
       op(0x3c0aa000UL);            /* lui t2, 0xa000 */
       op(0x34090034UL);            /* ori t1, zero, TEQ zero, zero */
       op(0xad490180UL);            /* sw  t1, 0x180(t2) */
+      op(0x49000000UL);
+   }
+   else if (!strcmp(kind, "slot"))
+   {
+      op(0x3c0aa000UL);            /* lui t2, 0xa000 */
+      op(0x3c090800UL);            /* lui t1; ori t1: j 0x80000180 */
+      op(0x35290060UL);
+      op(0xad490180UL);            /* sw  t1, 0x180(t2) */
+      op(0x34090034UL);            /* ori t1, zero, TEQ zero, zero */
+      op(0xad490184UL);            /* sw  t1, 0x184(t2) */
       op(0x49000000UL);
    }
    else if (!strcmp(kind, "nothing"))

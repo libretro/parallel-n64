@@ -1713,7 +1713,7 @@ stray_game_test$(EXE_EXT): tools/stray_game_test.c
 
 check-stray-game: $(TARGET) lrhost$(EXE_EXT) stray_game_test$(EXE_EXT)
 	@set -e; rm -rf $(STRAY_GAME_CHECK_DIR); mkdir -p $(STRAY_GAME_CHECK_DIR)/lrhost-system; \
-	for kind in fault again nothing cart slide; do \
+	for kind in fault again slot nothing cart slide; do \
 		./stray_game_test$(EXE_EXT) rom $$kind $(STRAY_GAME_CHECK_DIR)/$$kind.z64; \
 		for core in pure_interpreter cached_interpreter dynamic_recompiler dynamic_recompiler_ari64; do \
 			echo "== $$kind, $$core"; \

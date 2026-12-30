@@ -648,7 +648,11 @@ void gen_interrupt(struct r4300_core* r4300)
 
         r4300->cp0.last_addr = dest;
         generic_jump_to(r4300, dest);
-        return;
+
+        /* What is due does not wait for the next jump: with an exception in
+         * the delay slot of every one there is, it would for ever */
+        if (r4300->cp0.q.first == NULL || *cp0_cycle_count < 0)
+            return;
     }
 
     switch (r4300->cp0.q.first->data.type)
