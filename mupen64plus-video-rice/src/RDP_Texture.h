@@ -162,10 +162,12 @@ bool conkerSwapHack=false;
  * were loaded from, and not from one place in RDRAM: its lines go on past TMEM's
  * end, from its start (past that of half of it for 32 bits, which are in both, and
  * for texels of the palette, which is in the other); or some of it is of another
- * load made for the same draw. (From TMEM's start one too large is as good loaded
+ * load made for the same draw; or its own load has not put it in TMEM in the order
+ * that it would be read from RDRAM in. (From TMEM's start one too large is as good loaded
  * no higher and repeated.) */
 static bool ReadsTMEM(const struct gDPTile *tile, TxtrInfo *gti)
 {
+    const uint32_t from      = gti->Address + gti->TopToLoad * gti->Pitch + (gti->LeftToLoad << gti->Size >> 1);
     const bool wide      = gti->Size == G_IM_SIZ_32b;
     const bool paletted  = !wide && gti->TLutFmt >= TLUT_FMT_RGBA16;
     const uint32_t words = wide || paletted ? 0x100 : 0x200;
@@ -191,13 +193,27 @@ static bool ReadsTMEM(const struct gDPTile *tile, TxtrInfo *gti)
     {
         uint32_t x, y;
         for( y = 0; y < lines && !other; y++ )
+        {
+            /* (the halves are those of 64 bits of RDRAM where it is read) */
+            if( gti->bSwapped && (y & 1) && ((from + y * gti->Pitch) & (wide ? 15 : 7)) && first[y * tile->line].load == first->load )
+                other = true;
             for( x = 0; x < width && !other; x++ )
             {
-                /* (either half) */
-                const TMEMSource *s = &first[y * tile->line + x], *t = wide ? s + 0x100 : s;
-                other = (s->load != first->load && s->load && s->batch == first->batch && s->wide == wide) ||
-                        (t->load != first->load && t->load && t->batch == first->batch && t->wide == wide);
+                /* for 32 bits either half: the first texels are in the lower one, or of
+                 * an odd line in the upper */
+                uint32_t half;
+                for( half = 0; half <= (wide ? 1u : 0u); half++ )
+                {
+                    const TMEMSource *s   = &first[y * tile->line + x + (half << 8)];
+                    const uint32_t turned = gti->bSwapped ? y & 1 : 0;
+                    const uint32_t at     = from + y * gti->Pitch + (wide ? x * 16 + ((half ^ (y & 1) ^ turned) << 3) : x * 8);
+                    if( !s->load || s->wide != wide )
+                        continue;
+                    if( s->load == first->load ? s->address != at || (!wide && ((s->swapped ^ (y & 1)) != turned)) : s->batch == first->batch )
+                        other = true;
+                }
             }
+        }
         if( !other )
             return false;
     }
@@ -736,7 +752,7 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
     }
 
     /* Option for faster loading tiles */
-    if( g_curRomInfo.bFastLoadTile && info->bSetBy == CMD_LOADTILE && ((gti.Pitch<<1)>>gti.Size) <= 0x400
+    if( g_curRomInfo.bFastLoadTile && info->bSetBy == CMD_LOADTILE && ((gti.Pitch<<1)>>gti.Size) <= 0x400 && !gti.Round
         /* && ((gti.Pitch<<1)>>gti.Size) > 128 && status.primitiveType == PRIM_TEXTRECT */
         )
     {

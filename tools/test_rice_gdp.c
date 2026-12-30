@@ -488,42 +488,43 @@ static void load_block(void)
    /* full TMEM: the texels, N64 byte order, from uls of row ult */
    options.bUseFullTMEM = true;
    gDP.tiles[7].tmem = 2;
+   gDP.tiles[7].line = 0;
    memset(&g_Tmem, 0, sizeof(g_Tmem));
-   ricegDPLoadBlock(7, 4, 1, 63, 0);        /* 64 of 16 bits: 128 bytes from 0x4000 + 64 + 8 */
+   ricegDPLoadBlock(7, 4, 1, 63, 0);        /* 60 of 16 bits: 120 bytes from 0x4000 + 64 + 8 */
    {
       const uint8_t *t = (const uint8_t *)&g_Tmem.g_Tmem64bit[2];
       int ok = 1;
-      for (i = 0; i < 128; i++)
+      for (i = 0; i < 120; i++)
          if (t[i] != n64(0x4000 + 64 + 8 + i)) ok = 0;
       CHECK(ok);
-      CHECK(t[128] == 0 && ((const uint8_t *)&g_Tmem.g_Tmem64bit[2])[-1] == 0);
+      CHECK(t[120] == 0 && ((const uint8_t *)&g_Tmem.g_Tmem64bit[2])[-1] == 0);
    }
-   /* unaligned in RDRAM: 3 leading bytes, 1 trailing */
+   /* unaligned in RDRAM, and 64 bits at a time */
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    gDP.tiles[7].size = G_IM_SIZ_8b;
    g_TI.dwSize = G_IM_SIZ_8b;
-   ricegDPLoadBlock(7, 1, 0, 3, 0);          /* 4 bytes from 0x4001: 3 leading, 1 trailing */
+   ricegDPLoadBlock(7, 1, 0, 3, 0);          /* 3 bytes from 0x4001: 8 */
    {
       const uint8_t *t = (const uint8_t *)&g_Tmem.g_Tmem64bit[2];
       int ok = 1;
-      for (i = 0; i < 4; i++)
+      for (i = 0; i < 8; i++)
          if (t[i] != n64(0x4001 + i)) ok = 0;
-      CHECK(ok && t[4] == 0);
+      CHECK(ok && t[8] == 0);
    }
    memset(&g_Tmem, 0, sizeof(g_Tmem));
-   ricegDPLoadBlock(7, 1, 0, 9, 0);          /* 10 bytes from 0x4001: 3, a word, 3 */
+   ricegDPLoadBlock(7, 1, 0, 9, 0);          /* 9 bytes from 0x4001: 16 */
    {
       const uint8_t *t = (const uint8_t *)&g_Tmem.g_Tmem64bit[2];
       int ok = 1;
-      for (i = 0; i < 10; i++)
+      for (i = 0; i < 16; i++)
          if (t[i] != n64(0x4001 + i)) ok = 0;
-      CHECK(ok && t[10] == 0);
+      CHECK(ok && t[16] == 0);
    }
    memset(&g_Tmem, 0, sizeof(g_Tmem));
-   ricegDPLoadBlock(7, 3, 0, 1, 0);          /* 2 bytes from 0x4003: past its leading 1 */
+   ricegDPLoadBlock(7, 3, 0, 1, 0);          /* its end before its start: nothing */
    {
       const uint8_t *t = (const uint8_t *)&g_Tmem.g_Tmem64bit[2];
-      CHECK(t[0] == n64(0x4003) && t[1] == n64(0x4004) && t[2] == 0);
+      CHECK(t[0] == 0 && t[1] == 0 && t[2] == 0);
    }
    g_TI.dwSize = G_IM_SIZ_16b;
    gDP.tiles[7].size = G_IM_SIZ_16b;
@@ -580,10 +581,11 @@ static void load_block(void)
          if (t[i] != (uint8_t)(i * 3 + 1)) ok = 0;
       CHECK(ok);
    }
-   /* a dxt of 1: rows of 2048 words, none whole, nothing copied */
+   /* a dxt of 1: a row of 2048 words, of which these are the first */
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    ricegDPLoadBlock(7, 0, 0, 63, 1);
-   CHECK(g_Tmem.g_Tmem64bit[0] == 0);
+   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[0] == n64(0x4000) &&
+         ((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[127] == n64(0x4000 + 127) && g_Tmem.g_Tmem64bit[16] == 0);
    g_TI.dwSize = G_IM_SIZ_16b;
    gDP.tiles[7].size = G_IM_SIZ_16b;
    /* nothing read past RDRAM, nor written past TMEM */
@@ -599,24 +601,26 @@ static void load_block(void)
    ricegDPLoadBlock(7, 0, 0, 31, 0);         /* 64 bytes at 0x1F8 * 8: to TMEM's end */
    CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1F8])[63] == n64(0x4000 + 63));
    memset(&g_Tmem, 0, sizeof(g_Tmem));
-   ricegDPLoadBlock(7, 0, 0, 32, 0);         /* past it */
-   CHECK(g_Tmem.g_Tmem64bit[0x1F8] == 0);
+   ricegDPLoadBlock(7, 0, 0, 32, 0);         /* past it: on from its start */
+   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1F8])[0] == n64(0x4000) &&
+         ((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[7] == n64(0x4000 + 71) && g_Tmem.g_Tmem64bit[1] == 0);
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    gDP.tiles[7].tmem = 0;
    ricegDPLoadBlock(7, 0, 0, 0, 0);          /* (0 + 1) << 2 >> 1: 2 bytes */
    CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[1] == n64(0x4001));
-   /* 8 bits: a byte, and an odd count to one past TMEM's end */
+   /* 8 bits: a byte, which is 64 bits, and an odd count to one past TMEM's end */
    gDP.tiles[7].size = G_IM_SIZ_8b;
    g_TI.dwSize = G_IM_SIZ_8b;
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    ricegDPLoadBlock(7, 0, 0, 0, 0);
-   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[0] == n64(0x4000) && ((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[1] == 0);
+   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[0] == n64(0x4000) && ((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[7] == n64(0x4007) && g_Tmem.g_Tmem64bit[1] == 0);
    memset(&g_Tmem, 0, sizeof(g_Tmem));
-   ricegDPLoadBlock(7, 1, 0, 0, 0);          /* a byte at 0x4001: fewer than its leading 3 */
-   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[0] == n64(0x4001) && ((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[1] == 0);
+   ricegDPLoadBlock(7, 1, 0, 0, 0);          /* its end before its start */
+   CHECK(g_Tmem.g_Tmem64bit[0] == 0);
    gDP.tiles[7].tmem = 0x1F8;
-   ricegDPLoadBlock(7, 0, 0, 64, 0);         /* 65 bytes: 4097 */
-   CHECK(g_Tmem.g_Tmem64bit[0x1F8] == 0);
+   ricegDPLoadBlock(7, 0, 0, 64, 0);         /* 65 bytes: 72, 8 of them at its start */
+   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1F8])[0] == n64(0x4000) &&
+         ((const uint8_t *)&g_Tmem.g_Tmem64bit[0])[0] == n64(0x4000 + 64) && g_Tmem.g_Tmem64bit[1] == 0);
    gDP.tiles[7].tmem = 0;
    gDP.tiles[7].size = G_IM_SIZ_16b;
    g_TI.dwSize = G_IM_SIZ_16b;

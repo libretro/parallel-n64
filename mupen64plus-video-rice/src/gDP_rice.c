@@ -15,6 +15,7 @@
 #include "../../Graphics/GBI.h"
 #include "../../Graphics/RDP/gDP_funcs_prot.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
+#include "../../Graphics/RDP/rdp_load.h"
 #include "../../Graphics/image_convert.h"
 #include "../../Graphics/rdp_coverage.h"
 
@@ -348,9 +349,10 @@ void ricegDPSetEnvColor(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 TMEMSource g_tmemSource[0x200];
 uint32_t g_tmemBatch;
 
-/* @rows rows of @bytes, @pitch apart in RDRAM from @address on, now at the
- * tile's place in TMEM; a block's one goes on by lines as @dxt counts them */
-static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t bytes,
+/* @rows rows of @texels of the image, @pitch apart in RDRAM from @address on, now
+ * at the tile's place in TMEM; a block's one goes on by lines as @dxt counts them:
+ * rdp_load.h has how. (A tile of 4 bits has some 16 bits from elsewhere.) */
+static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t texels,
       uint32_t rows, uint32_t pitch, uint32_t dxt)
 {
    static uint32_t loads;
@@ -358,9 +360,12 @@ static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t by
    const bool none      = tile->format == G_IM_FMT_YUV; /* (put apart: rdp_yuv.h) */
    /* (@words of RDRAM, two to one of each half for 32 bits) */
    const uint32_t mask  = wide ? 0xFF : 0x1FF;
-   const uint32_t words = MIN((bytes + 7) >> 3, 0x200);
+   const uint32_t each  = RDP_LOAD_TEXELS(g_TI.dwSize);
+   const uint32_t words = (texels + each - 1) / each;
    uint32_t y = 0, i;
 
+   if (g_TI.dwSize == G_IM_SIZ_4b) /* which hangs the RDP */
+      return;
    if (++loads == 0)
       loads = 1;
    /* what is loaded over again need not be recorded first */
@@ -372,8 +377,9 @@ static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t by
       for (i = 0; i < words; i++)
       {
          const uint32_t line = y + ((i * dxt) >> 11);
-         const uint32_t at   = (tile->tmem + line * tile->line + (wide ? i >> 1 : i)) & mask;
-         TMEMSource *s       = &g_tmemSource[wide ? at | ((i ^ line) & 1) << 8 : at];
+         const uint32_t from = RDP_LOAD_SHORT(tile->size, i * each);
+         const uint32_t at   = (tile->tmem + line * tile->line + (from >> 2)) & mask;
+         TMEMSource *s       = &g_tmemSource[wide ? at | (((from >> 1) ^ line) & 1) << 8 : at];
          s->address = address + y * pitch + (i << 3);
          s->load    = none ? 0 : loads;
          s->batch   = g_tmemBatch;
@@ -455,7 +461,7 @@ void ricegDPLoadBlock( uint32_t tileno, uint32_t uls, uint32_t ult,
 
    if (lrs >= uls)
       RecordTMEM(tile, g_TI.dwAddr + ult * g_TI.bpl + (uls << g_TI.dwSize >> 1),
-            (lrs - uls + 1) << g_TI.dwSize >> 1, 1, 0, dxt);
+            lrs - uls + 1, 1, 0, dxt);
 
    g_TxtLoadBy = CMD_LOADBLOCK;
 
@@ -467,7 +473,7 @@ void ricegDPLoadBlock( uint32_t tileno, uint32_t uls, uint32_t ult,
       uint32_t address = g_TI.dwAddr + ult * g_TI.bpl + (uls << g_TI.dwSize >> 1);
       uint64_t *src;
       uint64_t *dest;
-      if ((bytes == 0) || ((address + bytes) > g_dwRamSize) || (((tile->tmem << 3) + bytes) > 4096))
+      if (lrs < uls || (bytes == 0) || ((address + bytes) > g_dwRamSize) || (tile->size == G_IM_SIZ_32b && ((tile->tmem << 3) + bytes) > 4096))
       {
          return;
       }
@@ -477,27 +483,25 @@ void ricegDPLoadBlock( uint32_t tileno, uint32_t uls, uint32_t ult,
       if (tile->format == G_IM_FMT_YUV && tile->size == G_IM_SIZ_16b)
          rdp_yuv_load_block((uint8_t*)&g_Tmem, rdram_u8, g_dwRamSize - 1, address, bytes >> 3,
                tile->tmem, tile->line, dxt);
+      /* (32 bits are together in it, and not in halves) */
+      else if (tile->size != G_IM_SIZ_32b)
+         rdp_load((uint8_t*)&g_Tmem, rdram_u8, g_dwRamSize - 1, address, 0, g_TI.dwSize, tile->size,
+               tile->tmem, tile->line, lrs - uls + 1, 1, dxt);
       else if( dxt > 0)
       {
          uint32_t line;
          uint32_t bpl;
          uint32_t height;
          uint32_t y;
-         void (*Interleave)( void *mem, uint32_t numDWords );
 
          line = (2047 + dxt) / dxt;
          bpl = line << 3;
          height = bytes / bpl;
 
-         if (tile->size == G_IM_SIZ_32b)
-            Interleave = QWordInterleave;
-         else
-            Interleave = DWordInterleave;
-
          for (y = 0; y < height; y++)
          {
             UnswapCopy( src, dest, bpl );
-            if (y & 1) Interleave( dest, line );
+            if (y & 1) QWordInterleave( dest, line );
 
             src += line;
             dest += line;
@@ -640,7 +644,7 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
    info->bSwapped =false;
 
    RecordTMEM(tile, g_TI.dwAddr + ult * g_TI.bpl + (uls << g_TI.dwSize >> 1),
-         (lrs - uls + 1) << g_TI.dwSize >> 1, height, g_TI.bpl, 0);
+         lrs - uls + 1, height, g_TI.bpl, 0);
 
    g_TxtLoadBy = CMD_LOADTILE;
 
