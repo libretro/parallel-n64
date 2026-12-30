@@ -117,11 +117,7 @@ uint32_t ReadTexel(const TxtrInfo *tinfo, uint32_t x, uint32_t y)
 
     if (Paletted(tinfo))
     {
-        uint16_t entry;
-        if (tmem)
-            entry = g_Tmem.g_Tmem16bit[0x400 + (((tinfo->Size == G_IM_SIZ_4b ? tinfo->Palette << 4 : 0) + first) << 2)];
-        else
-            entry = ((const uint16_t*)tinfo->PalAddress)[first ^ 1];
+        const uint16_t entry = ((const uint16_t*)tinfo->PalAddress)[first ^ 1];
         return tinfo->TLutFmt == TLUT_FMT_IA16 ? ConvertIA16ToRGBA(entry) : Convert555ToRGBA(entry);
     }
     /* those that have conversions of their own where they do not go round */
@@ -1299,17 +1295,11 @@ void Convert4b(CTexture *pTexture, const TxtrInfo *tinfo)
             {
                 if( tinfo->TLutFmt == TLUT_FMT_IA16 )
                 {
-                    if( tinfo->tileNo>=0 )
-                        *pDst = ConvertIA16ToRGBA(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(bhi<<2)]);
-                    else
-                        *pDst = ConvertIA16ToRGBA(pPal[bhi^1]);
+                    *pDst = ConvertIA16ToRGBA(pPal[bhi^1]);
                 }
                 else
                 {
-                    if( tinfo->tileNo>=0 )
-                        *pDst = Convert555ToRGBA(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(bhi<<2)]);
-                    else
-                        *pDst = Convert555ToRGBA(pPal[bhi^1]);
+                    *pDst = Convert555ToRGBA(pPal[bhi^1]);
                 }
             }
             else if( tinfo->Format == G_IM_FMT_IA )
@@ -1329,29 +1319,13 @@ void Convert4b(CTexture *pTexture, const TxtrInfo *tinfo)
             {
                 if( tinfo->TLutFmt == TLUT_FMT_IA16 )
                 {
-                    if( tinfo->tileNo>=0 )
-                    {
-                        pDst[0] = ConvertIA16ToRGBA(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(bhi<<2)]);
-                        pDst[1] = ConvertIA16ToRGBA(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(blo<<2)]);
-                    }
-                    else
-                    {
-                        pDst[0] = ConvertIA16ToRGBA(pPal[bhi^1]);
-                        pDst[1] = ConvertIA16ToRGBA(pPal[blo^1]);
-                    }
+                    pDst[0] = ConvertIA16ToRGBA(pPal[bhi^1]);
+                    pDst[1] = ConvertIA16ToRGBA(pPal[blo^1]);
                 }
                 else
                 {
-                    if( tinfo->tileNo>=0 )
-                    {
-                        pDst[0] = Convert555ToRGBA(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(bhi<<2)]);
-                        pDst[1] = Convert555ToRGBA(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(blo<<2)]);
-                    }
-                    else
-                    {
-                        pDst[0] = Convert555ToRGBA(pPal[bhi^1]);
-                        pDst[1] = Convert555ToRGBA(pPal[blo^1]);
-                    }
+                    pDst[0] = Convert555ToRGBA(pPal[bhi^1]);
+                    pDst[1] = Convert555ToRGBA(pPal[blo^1]);
                 }
             }
             else if( tinfo->Format == G_IM_FMT_IA )
@@ -1438,17 +1412,11 @@ void Convert8b(CTexture *pTexture, const TxtrInfo *tinfo)
             {
                 if( tinfo->TLutFmt == TLUT_FMT_IA16 )
                 {
-                    if( tinfo->tileNo>=0 )
-                        *pDst = ConvertIA16ToRGBA(g_Tmem.g_Tmem16bit[0x400+(b<<2)]);
-                    else
-                        *pDst = ConvertIA16ToRGBA(pPal[b^1]);
+                    *pDst = ConvertIA16ToRGBA(pPal[b^1]);
                 }
                 else
                 {
-                    if( tinfo->tileNo>=0 )
-                        *pDst = Convert555ToRGBA(g_Tmem.g_Tmem16bit[0x400+(b<<2)]);
-                    else
-                        *pDst = Convert555ToRGBA(pPal[b^1]);
+                    *pDst = Convert555ToRGBA(pPal[b^1]);
                 }
             }
             else if( tinfo->Format == G_IM_FMT_IA )

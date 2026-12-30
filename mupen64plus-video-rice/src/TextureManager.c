@@ -743,35 +743,25 @@ static bool UsesPalette(const TxtrInfo *ti)
 }
 
 /* a CRC of palette entries 0 to @maxCI where the conversion reads them:
-   from TMEM's upper half, each four times over, the 4-bit tile's palette
-   of 16 on (a conversion from TMEM); or from PalAddress, the caller's
-   (RDP_Texture.h points it at the 4-bit tile's palette already), in
-   RDRAM or Rice's copy of TLUT, each entry's half of its word swapped */
-static uint32_t PaletteCRC(const TxtrInfo *ti, uint32_t maxCI, bool fromTMEM)
+   from PalAddress, the caller's (RDP_Texture.h points it at the 4-bit
+   tile's palette already), in RDRAM or Rice's copy of TLUT, each entry's
+   half of its word swapped */
+static uint32_t PaletteCRC(const TxtrInfo *ti, uint32_t maxCI)
 {
-   uint32_t crc = 0, i, n = (maxCI | 1) + 1;
-   const uint16_t *pal;
-   uint32_t step = 1;
+   uint32_t crc = 0, i;
+   const uint32_t n    = (maxCI | 1) + 1;
+   const uint16_t *pal = (const uint16_t *)ti->PalAddress;
 
-   if (options.bUseFullTMEM && fromTMEM && status.bAllowLoadFromTMEM)
-   {
-      pal  = (const uint16_t *)&g_Tmem.g_Tmem16bit[0x400 + (ti->Size == G_IM_SIZ_4b ? ti->Palette * 0x40 : 0)];
-      step = 4;
-   }
-   else
-   {
-      pal = (const uint16_t *)ti->PalAddress;
-      if (!pal)
-         return 0;
-      /* in RDRAM: no further than it (Rice's copy of TLUT holds all 256) */
-      if ((uintptr_t)pal - (uintptr_t)gfx_info.RDRAM < g_dwRamSize && !InRDRAM(pal, 0, 1, 0, (uint64_t)n * 2))
-         return 0;
-   }
+   if (!pal)
+      return 0;
+   /* in RDRAM: no further than it (Rice's copy of TLUT holds all 256) */
+   if ((uintptr_t)pal - (uintptr_t)gfx_info.RDRAM < g_dwRamSize && !InRDRAM(pal, 0, 1, 0, (uint64_t)n * 2))
+      return 0;
 
    for (i = 0; i < n; i++)
    {
       crc  = (crc << 4) + ((crc >> 28) & 15);
-      crc += pal[i * step] ^ i;
+      crc += pal[i] ^ i;
    }
    return crc;
 }
@@ -854,7 +844,7 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
       else
          maxCI = pEntry->maxCI;
 
-      dwPalCRC = PaletteCRC(pgti, (uint32_t)maxCI, fromTMEM);
+      dwPalCRC = PaletteCRC(pgti, (uint32_t)maxCI);
    }
 
    if (doCRCCheck)

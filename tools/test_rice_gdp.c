@@ -886,14 +886,40 @@ static void load_tlut(void)
    CHECK(g_wRDPTlut[0 ^ 1] == n64h(0x6000 + 4) && g_wRDPTlut[1 ^ 1] == n64h(0x6000 + 6));
    CHECK(g_wRDPTlut[2 ^ 1] == 0);
    gDP.tiles[7].tmem = 0x100;
-   /* full TMEM: each entry the first halfword of a TMEM word, to TMEM's end */
+   /* a block over them, an odd line's halves the other way round: the first halfword of
+    * each 64 bits as TMEM has them */
+   gDP.tiles[7].size = G_IM_SIZ_16b;
+   g_TI.dwSize = G_IM_SIZ_16b;
+   ricegDPLoadBlock(7, 0, 0, 15, 2048);
+   CHECK(g_wRDPTlut[0 ^ 1] == n64h(0x6000) && g_wRDPTlut[1 ^ 1] == n64h(0x6000 + 8 + 4));
+   CHECK(g_wRDPTlut[2 ^ 1] == n64h(0x6000 + 16) && g_wRDPTlut[3 ^ 1] == n64h(0x6000 + 24 + 4));
+   /* one of 32 bits from the lower half on: blue and alpha of the first of four */
+   gDP.tiles[7].tmem = 4;
+   gDP.tiles[7].size = G_IM_SIZ_32b;
+   g_TI.dwSize = G_IM_SIZ_32b;
+   ricegDPLoadBlock(7, 0, 0, 7, 0);
+   CHECK(g_wRDPTlut[4 ^ 1] == n64h(0x6000 + 2) && g_wRDPTlut[5 ^ 1] == n64h(0x6000 + 16 + 2));
+   /* one below them: none */
+   memset(g_wRDPTlut, 0, sizeof(g_wRDPTlut));
+   gDP.tiles[7].tmem = 0xFE;
+   gDP.tiles[7].size = G_IM_SIZ_16b;
+   g_TI.dwSize = G_IM_SIZ_16b;
+   ricegDPLoadBlock(7, 0, 0, 7, 0);
+   CHECK(g_wRDPTlut[0 ^ 1] == 0 && g_wRDPTlut[1 ^ 1] == 0);
+   gDP.tiles[7].size = G_IM_SIZ_4b;
+   /* full TMEM: each entry all four halfwords of a TMEM word, in TMEM's order, to its
+    * end and on from its start */
    options.bUseFullTMEM = true;
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    gDP.tiles[7].tmem = 0x1FC;
    ricegDPLoadTLUT(0, 7, 0, 0, 7, 0);
-   CHECK(*(uint16_t *)&g_Tmem.g_Tmem64bit[0x1FC] == pal[0 ^ 1]);
-   CHECK(*(uint16_t *)&g_Tmem.g_Tmem64bit[0x1FF] == pal[3 ^ 1]);
-   CHECK(((uint16_t *)&g_Tmem.g_Tmem64bit[0x1FC])[1] == 0);
+   for (i = 0; i < 64; i++)
+   {
+      const uint16_t want = pal[(i >> 3) ^ 1];
+      if (g_Tmem.g_Tmem8bit[(0xFE0 + i) & 0xFFF] != (uint8_t)(i & 1 ? want : want >> 8))
+         break;
+   }
+   CHECK(i == 64);
    options.bUseFullTMEM = false;
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    ricegDPLoadTLUT(0, 7, 0, 0, 7, 0);

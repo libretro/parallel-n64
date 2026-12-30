@@ -1010,29 +1010,13 @@ void Convert4b_16(CTexture *pTexture, const TxtrInfo *tinfo)
             {
                 if( tinfo->TLutFmt == TLUT_FMT_IA16 )
                 {
-                    if( tinfo->tileNo>=0 )
-                    {
-                        pDst[0] = ConvertIA16ToR4G4B4A4(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(bhi<<2)]);
-                        pDst[1] = ConvertIA16ToR4G4B4A4(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(blo<<2)]);
-                    }
-                    else
-                    {
-                        pDst[0] = ConvertIA16ToR4G4B4A4(pPal[bhi^1]);
-                        pDst[1] = ConvertIA16ToR4G4B4A4(pPal[blo^1]);
-                    }
+                    pDst[0] = ConvertIA16ToR4G4B4A4(pPal[bhi^1]);
+                    pDst[1] = ConvertIA16ToR4G4B4A4(pPal[blo^1]);
                 }
                 else
                 {
-                    if( tinfo->tileNo>=0 )
-                    {
-                        pDst[0] = Convert555ToR4G4B4A4(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(bhi<<2)]);
-                        pDst[1] = Convert555ToR4G4B4A4(g_Tmem.g_Tmem16bit[0x400+tinfo->Palette*0x40+(blo<<2)]);
-                    }
-                    else
-                    {
-                        pDst[0] = Convert555ToR4G4B4A4(pPal[bhi^1]);
-                        pDst[1] = Convert555ToR4G4B4A4(pPal[blo^1]);
-                    }
+                    pDst[0] = Convert555ToR4G4B4A4(pPal[bhi^1]);
+                    pDst[1] = Convert555ToR4G4B4A4(pPal[blo^1]);
                 }
             }
             else if( tinfo->Format == G_IM_FMT_IA )
@@ -1114,17 +1098,11 @@ void Convert8b_16(CTexture *pTexture, const TxtrInfo *tinfo)
             {
                 if( tinfo->TLutFmt == TLUT_FMT_IA16 )
                 {
-                    if( tinfo->tileNo>=0 )
-                        *pDst = ConvertIA16ToR4G4B4A4(g_Tmem.g_Tmem16bit[0x400+(b<<2)]);
-                    else
-                        *pDst = ConvertIA16ToR4G4B4A4(pPal[b^1]);
+                    *pDst = ConvertIA16ToR4G4B4A4(pPal[b^1]);
                 }
                 else
                 {
-                    if( tinfo->tileNo>=0 )
-                        *pDst = Convert555ToR4G4B4A4(g_Tmem.g_Tmem16bit[0x400+(b<<2)]);
-                    else
-                        *pDst = Convert555ToR4G4B4A4(pPal[b^1]);
+                    *pDst = Convert555ToR4G4B4A4(pPal[b^1]);
                 }
             }
             else if( tinfo->Format == G_IM_FMT_IA )

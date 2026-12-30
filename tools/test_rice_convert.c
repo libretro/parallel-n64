@@ -327,8 +327,7 @@ static void known(void)
    CHECK(px32(0, 0) == 0xFFFF0000);
 
    /* from TMEM: the texels at the tile's, its rows the tile's line apart,
-    * every other row's words swapped; the palette in TMEM's upper half, 16
-    * entries apart each palette, each entry four times over */
+    * every other row's words swapped; the palette is PalAddress's */
    set_full_tmem(true);
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    memset(&gDP, 0, sizeof(gDP));
@@ -344,11 +343,13 @@ static void known(void)
    CHECK(px32(0, 1) == 0x7E7E7E7E);
 
    g_Tmem.g_Tmem8bit[0x20 * 8 + 0] = 0x12;
-   g_Tmem.g_Tmem16bit[0x400 + 2 * 0x40 + (1 << 2)] = 0xF801;
-   g_Tmem.g_Tmem16bit[0x400 + 2 * 0x40 + (2 << 2)] = 0x07C1;
+   memset(pal, 0, sizeof(pal));
+   pal[1 ^ 1] = 0xF801;
+   pal[2 ^ 1] = 0x07C1;
    info(&ti, G_IM_FMT_CI, G_IM_SIZ_4b, 2, 1, 8);
    ti.tileNo = 3;
    ti.Palette = 2;
+   ti.PalAddress = (uint8_t*)pal; /* its 16, as RDP_Texture.h has it */
    ti.TLutFmt = TLUT_FMT_RGBA16;
    set_text_tlut(2);
    texture(2, 1, TEXTURE_FMT_A8R8G8B8);
@@ -444,7 +445,7 @@ static uint32_t all_ways(unsigned c)
 {
    static const uint32_t tluts[4] = { TLUT_FMT_NONE, TLUT_FMT_UNKNOWN, TLUT_FMT_RGBA16, TLUT_FMT_IA16 };
    static const uint32_t formats[4] = { G_IM_FMT_I, G_IM_FMT_IA, G_IM_FMT_CI, G_IM_FMT_RGBA };
-   static uint16_t pal[256];
+   static uint16_t pal[256], tlut[256];
    uint32_t h = 2166136261u;
    unsigned way;
    bool sixteen = strstr(conversions[c].name, "_16") != NULL
@@ -485,6 +486,14 @@ static uint32_t all_ways(unsigned c)
       ti.Palette = (way >> 2) & 15;
       ti.TLutFmt = tluts[(way >> 4) & 3];
       ti.tileNo = tmem && !(odd && (way & 4)) ? (int)(way >> 1) % 8 : -1;
+      /* the C++ had TMEM's own palettes then but for CI's conversions, the 4-bit one the
+       * tile's of 16 */
+      if (ti.tileNo >= 0 && strncmp(conversions[c].name, "ConvertCI", 9))
+      {
+         for (i = 0; i < 256; i++)
+            memcpy(&tlut[i ^ 1], &g_Tmem.g_Tmem64bit[256 + i], sizeof(tlut[0]));
+         ti.PalAddress = (uint8_t *)&tlut[strncmp(conversions[c].name, "Convert4b", 9) ? 0 : ti.Palette << 4];
+      }
 
       texture(ti.WidthToLoad, ti.HeightToLoad, sixteen ? TEXTURE_FMT_A4R4G4B4 : TEXTURE_FMT_A8R8G8B8);
       uploads = 0;

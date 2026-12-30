@@ -374,7 +374,6 @@ typedef struct
 
 typedef union {
     uint8_t   g_Tmem8bit[0x1000];
-    short   g_Tmem16bit[0x800];
     uint32_t  g_Tmem32bit[0x300];
     uint64_t  g_Tmem64bit[0x200];
 } TmemType;

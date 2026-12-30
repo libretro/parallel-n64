@@ -358,6 +358,46 @@ static uint32_t NextLoad(void)
    return loads;
 }
 
+/* The color that a palette has of the 64 bits at @address, now loaded @from (16 bits)
+ * on in the line that starts at the 64 bits @start: the first 16 bits at a place in
+ * TMEM's upper half, if they are loaded there (rdp_load.h and rdp_yuv.h) */
+static void RecordPalette(const struct gDPTile *tile, uint32_t address, uint32_t start,
+      uint32_t from, uint32_t i, uint32_t odd)
+{
+   const uint8_t *rdram = (const uint8_t*)gfx_info.RDRAM;
+   uint32_t at, first, second;
+
+   if (tile->format == G_IM_FMT_YUV && tile->size != G_IM_SIZ_32b)
+   {
+      if ((i & 1) != odd)
+         return;
+      at     = 0x100 | ((start + (i >> 1)) & 0xFF);
+      first  = address + 1;
+      second = address + 3;
+   }
+   else
+   {
+      const uint32_t to  = ((start << 2) + from) & 0x7FD;
+      const uint32_t top = ((to + (((odd << 1) - to) & 3)) & 0x3FF) >> 2;
+      if (tile->size == G_IM_SIZ_32b)
+      {
+         if ((from & 2) != odd << 1)
+            return;
+         at    = 0x100 | top;
+         first = address + 2;
+      }
+      else
+      {
+         at    = ((to >> 2) & 0x100) | top;
+         first = address + (odd << 2);
+      }
+      second = first + 1;
+   }
+   if (at < 0x100 || address >= g_dwRamSize || g_dwRamSize - address < 8)
+      return;
+   g_wRDPTlut[(at & 0xFF) ^ 1] = (uint16_t)(rdram[first ^ 3] << 8 | rdram[second ^ 3]);
+}
+
 /* @rows rows of @texels of the image, @pitch apart in RDRAM from @address on, now
  * at the tile's place in TMEM; a block's one goes on by lines as @dxt counts them:
  * rdp_load.h has how. (A tile of 4 bits has some 16 bits from elsewhere.) */
@@ -386,7 +426,7 @@ static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t te
       {
          const uint32_t line = y + ((i * dxt) >> 11);
          const uint32_t from = RDP_LOAD_SHORT(tile->size, i * each);
-         const uint32_t at   = (tile->tmem + line * tile->line + (from >> 2)) & mask;
+         const uint32_t at   = (tile->tmem + line * tile->line + (none ? i >> 1 : from >> 2)) & mask;
          TMEMSource *s       = &g_tmemSource[wide ? at | (((from >> 1) ^ line) & 1) << 8 : at];
          s->address = address + y * pitch + (i << 3);
          s->load    = none ? 0 : loads;
@@ -396,6 +436,7 @@ static void RecordTMEM(const struct gDPTile *tile, uint32_t address, uint32_t te
          s->color   = 0;
          if (none)
             g_tmemSource[at ^ 0x100] = *s;
+         RecordPalette(tile, s->address, tile->tmem + line * tile->line, from, i, line & 1);
       }
 }
 
@@ -737,10 +778,7 @@ void ricegDPLoadTLUT(uint16_t dwCount, uint32_t tileno, uint32_t uls, uint32_t u
          if( options.bUseFullTMEM )
          {
             uint16_t *to = (uint16_t*)&g_Tmem.g_Tmem64bit[at];
-            if (at >= 0x100)
-               to[0] = entry; /* (as its readers have them) */
-            else
-               to[0] = to[1] = to[2] = to[3] = (uint16_t)(entry << 8 | entry >> 8);
+            to[0] = to[1] = to[2] = to[3] = (uint16_t)(entry << 8 | entry >> 8);
          }
       }
    }

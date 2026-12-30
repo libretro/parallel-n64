@@ -939,7 +939,7 @@ static void more_cache(void)
    ram[sizeof(ram) - 6] ^= 0x55;
    CHECK(TextureManager_GetTexture(&ti, false, true, false) == a && uploads == (int)i);
 
-   /* from TMEM: its palette, each entry four times over, the tile's of 16 */
+   /* from TMEM: PalAddress's palette all the same */
    options.bUseFullTMEM = true;
    status.bAllowLoadFromTMEM = true;
    memset(&g_Tmem, 0, sizeof(g_Tmem));
@@ -948,27 +948,25 @@ static void more_cache(void)
    info(&ti, 0x2000, G_IM_FMT_CI, G_IM_SIZ_4b, 8, 4, 4);
    ti.tileNo = 1;
    ti.Palette = 3;
+   ti.PalAddress = (uint8_t *)pal;
    for (i = 0; i < 16; i++)
       ram[(0x2000 + i) ^ 3] = 0x22;                    /* the CRC's and maxCI's texels */
-   g_Tmem.g_Tmem16bit[0x400 + 3 * 0x40 + (2 << 2)] = 0x1234;
+   pal[2 ^ 1] = 0x1234;
    i = uploads;
    a = TextureManager_GetTexture(&ti, true, true, false);
    CHECK(a && a->maxCI == 2 && uploads == (int)i + 1);
    status.gRDPTime = 15;
-   g_Tmem.g_Tmem16bit[0x400 + 3 * 0x40 + (2 << 2)] = 0x4321;
+   pal[2 ^ 1] = 0x4321;
    CHECK(TextureManager_GetTexture(&ti, true, true, false) == a && uploads == (int)i + 2);
    status.gRDPTime = 16;
-   g_Tmem.g_Tmem16bit[0x400 + 3 * 0x40 + (2 << 2) + 1] = 0x4321;   /* between entries */
-   g_Tmem.g_Tmem16bit[0x400 + 2 * 0x40 + (2 << 2)] = 0x4321;       /* another palette */
-   g_Tmem.g_Tmem16bit[0x400 + 3 * 0x40 + (4 << 2)] = 0x4321;       /* past the highest */
+   pal[4 ^ 1] ^= 0x0F0F;                               /* past the highest */
+   g_Tmem.g_Tmem8bit[0x800 + 3 * 0x80 + 2 * 8] = 0x43; /* where TMEM has it */
    CHECK(TextureManager_GetTexture(&ti, true, true, false) == a && uploads == (int)i + 2);
-   /* not from TMEM, or not allowed: PalAddress's */
-   ti.PalAddress = (uint8_t *)pal;
+   /* not from TMEM, or not allowed: as well */
    status.gRDPTime = 17;
    a = TextureManager_GetTexture(&ti, false, true, false);
    i = uploads;
    status.gRDPTime = 18;
-   g_Tmem.g_Tmem16bit[0x400 + 3 * 0x40 + (2 << 2)] = 0x1111;
    CHECK(TextureManager_GetTexture(&ti, false, true, false) == a && uploads == (int)i);
    status.gRDPTime = 19;
    pal[0x2 ^ 1] ^= 0x0F0F;
@@ -978,20 +976,20 @@ static void more_cache(void)
    a = TextureManager_GetTexture(&ti, true, true, false);
    i = uploads;
    status.gRDPTime = 21;
-   g_Tmem.g_Tmem16bit[0x400 + 3 * 0x40 + (2 << 2)] = 0x2222;
    CHECK(TextureManager_GetTexture(&ti, true, true, false) == a && uploads == (int)i);
    status.bAllowLoadFromTMEM = true;
-   /* 8-bit from TMEM: the first palette, whatever the tile's */
+   /* 8-bit from TMEM */
    info(&ti, 0x2000, G_IM_FMT_CI, G_IM_SIZ_8b, 8, 4, 8);
    ti.tileNo = 1;
    ti.Palette = 3;
+   ti.PalAddress = (uint8_t *)pal;
    for (i = 0; i < 32; i++)
       ram[(0x2000 + i) ^ 3] = 1;
    a = TextureManager_GetTexture(&ti, true, true, false);
    CHECK(a && a->maxCI == 1);
    i = uploads;
    status.gRDPTime = 22;
-   g_Tmem.g_Tmem16bit[0x400 + (1 << 2)] = 0x3333;
+   pal[1 ^ 1] ^= 0x3333;
    CHECK(TextureManager_GetTexture(&ti, true, true, false) == a && uploads == (int)i + 1);
    options.bUseFullTMEM = false;
 

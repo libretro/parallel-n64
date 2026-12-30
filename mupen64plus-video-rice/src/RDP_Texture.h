@@ -736,7 +736,7 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
     if( gRDP.otherMode.cycle_type == G_CYC_COPY && tile->size == G_IM_SIZ_16b && tile->format != G_IM_FMT_YUV && TextureLut() < 2 )
         gti.Format = G_IM_FMT_RGBA;
     gti.PalAddress = (uint8_t *) (&g_wRDPTlut[0]);
-    if( !options.bUseFullTMEM && tile->size == G_IM_SIZ_4b )
+    if( tile->size == G_IM_SIZ_4b )
         gti.PalAddress += 16  * 2 * tile->palette; 
 
     gti.Address = (info->dwLoadAddress+(tile->tmem-infoTmemAddr)*(tile->size == G_IM_SIZ_32b ? 16 : 8)) & (g_dwRamSize-1) ;
