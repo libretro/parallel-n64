@@ -165,6 +165,7 @@ void glide64gSPLookAt(uint32_t l, uint32_t n)
    rdp.lookat[n][1] = (float)(dir_y) / 127.0f;
    rdp.lookat[n][2] = (float)(dir_z) / 127.0f;
    gSP.lookatEnable = (n == 0) || (n == 1 && (dir_x || dir_y));
+   g_gdp.flags |= UPDATE_LIGHTS;
 }
 
 void glide64gSPLight(uint32_t l, int32_t n)
@@ -442,15 +443,8 @@ static INLINE void pre_update(void)
 
    if (g_gdp.flags & UPDATE_LIGHTS)
    {
-      uint32_t l;
       g_gdp.flags ^= UPDATE_LIGHTS;
-
-      /* Calculate light vectors */
-      for (l = 0; l < gSP.numLights; l++)
-      {
-         InverseTransformVector(&rdp.light[l].dir[0], rdp.light_vector[l], rdp.model);
-         NormalizeVector (rdp.light_vector[l]);
-      }
+      light_vectors(rdp.model);
    }
 }
 
@@ -534,10 +528,7 @@ void glide64gSPVertex(uint32_t v, uint32_t n, uint32_t v0)
             glide64gSPPointLightVertex(vtx, tmpvec);
          }
          else
-         {
-            NormalizeVector (vtx->vec);
             glide64gSPLightVertex(vtx);
-         }
 
          if (gSP.geometryMode & G_TEXTURE_GEN)
          {
@@ -834,8 +825,6 @@ void glide64gSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
          else if (gSP.geometryMode & G_TEXTURE_GEN) 
             calc_sphere(vert);
 
-         NormalizeVector (vert->vec);
-
          glide64gSPLightVertex(vert);
       }
       else
@@ -943,7 +932,6 @@ void glide64gSPCBFDVertex(uint32_t a, uint32_t n, uint32_t v0)
 
          if (gSP.geometryMode & G_POINT_LIGHTING)
          {
-            NormalizeVector (vert->vec);
             for (l = 0; l < gSP.numLights-1; l++)
             {
                if (!rdp.light[l].nonblack)

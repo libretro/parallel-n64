@@ -246,9 +246,9 @@ typedef struct
 typedef struct
 {
     char na;
-    char nz;    /* b */
-    char ny;    /* g */
-    char nx;    /* r */
+    int8_t nz;    /* b */
+    int8_t ny;    /* g */
+    int8_t nx;    /* r */
 }NormalStruct;
 
 typedef struct

@@ -232,8 +232,6 @@ static void uc9_fmlight(uint32_t w0, uint32_t w1)
       rdp.light[i].dir[1] = (float)(((int8_t*)gfx_info.DMEM)[(a+9)^3]) / 127.0f;
       rdp.light[i].dir[2] = (float)(((int8_t*)gfx_info.DMEM)[(a+10)^3]) / 127.0f;
       //FRDP ("light: n: %d, r: %.3f, g: %.3f, b: %.3f, x: %.3f, y: %.3f, z: %.3f\n", i, rdp.light[i].r, rdp.light[i].g, rdp.light[i].b, rdp.light[i].dir_x, rdp.light[i].dir_y, rdp.light[i].dir_z);
-      InverseTransformVector(&rdp.light[i].dir[0], rdp.light_vector[i], *m);
-      NormalizeVector (rdp.light_vector[i]);
       //FRDP ("light vector: n: %d, x: %.3f, y: %.3f, z: %.3f\n", i, rdp.light_vector[i][0], rdp.light_vector[i][1], rdp.light_vector[i][2]);
       a += 24;
    }
@@ -246,6 +244,7 @@ static void uc9_fmlight(uint32_t w0, uint32_t w1)
       if (sqrt(dir_x*dir_x + dir_y*dir_y + dir_z*dir_z) < 0.98)
       {
          gSP.lookatEnable = false;
+         light_vectors(*m);
          return;
       }
       rdp.lookat[i][0] = dir_x;
@@ -254,6 +253,7 @@ static void uc9_fmlight(uint32_t w0, uint32_t w1)
       a += 24;
    }
    gSP.lookatEnable = true;
+   light_vectors(*m);
 }
 
 static void uc9_light(uint32_t w0, uint32_t w1)
@@ -276,7 +276,6 @@ static void uc9_light(uint32_t w0, uint32_t w1)
 
       calc_sphere (&v);
 
-      NormalizeVector (v.vec);
       glide64gSPLightVertex(&v);
 
       v.a = 0xFF;

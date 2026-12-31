@@ -48,12 +48,18 @@
 #include "../../Graphics/3dmath.h"
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RSP/gSP_state.h"
+#include "../../Graphics/RSP/rsp_normals.h"
 
-void InverseTransformVector (float *src, float *dst, float mat[4][4])
+void light_vectors (float mat[4][4])
 {
-   dst[0] = mat[0][0]*src[0] + mat[0][1]*src[1] + mat[0][2]*src[2];
-   dst[1] = mat[1][0]*src[0] + mat[1][1]*src[1] + mat[1][2]*src[2];
-   dst[2] = mat[2][0]*src[0] + mat[2][1]*src[1] + mat[2][2]*src[2];
+   /* without a LookAt, S is by the view's x and T by its y */
+   static const float none[2][3] = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } };
+   uint32_t l;
+
+   for (l = 0; l < gSP.numLights; l++)
+      rsp_direction(rdp.light_vector[l], &rdp.light[l].dir[0], (const float (*)[4])mat);
+   for (l = 0; l < 2; l++)
+      rsp_direction(rdp.lookat_vector[l], gSP.lookatEnable ? rdp.lookat[l] : none[l], (const float (*)[4])mat);
 }
 
 void MulMatrices(float m0[4][4], float m1[4][4], float dest[4][4])
@@ -95,7 +101,6 @@ void math_init(void)
 
 void calc_sphere (VERTEX *v)
 {
-   float x, y;
    int s_scale = gSP.texture.org_scales >> 6;
    int t_scale = gSP.texture.org_scalet >> 6;
 
@@ -105,53 +110,24 @@ void calc_sphere (VERTEX *v)
       t_scale = MIN(gSP.texture.org_scalet >> 6, g_gdp.tile[rdp.cur_tile].tl);
    }
 
-   TransformVectorNormalize(v->vec, rdp.model);
-   x = v->vec[0];
-   y = v->vec[1];
-
-   if (gSP.lookatEnable)
-   {
-      x = DotProduct (rdp.lookat[0], v->vec);
-      y = DotProduct (rdp.lookat[1], v->vec);
-   }
-   v->ou        = (x * 0.5f + 0.5f) * s_scale;
-   v->ov        = (y * 0.5f + 0.5f) * t_scale;
+   v->ou        = rsp_texgen(DotProduct(rdp.lookat_vector[0], v->vec), 0) * s_scale;
+   v->ov        = rsp_texgen(DotProduct(rdp.lookat_vector[1], v->vec), 0) * t_scale;
    v->uv_scaled = 1;
 }
 
 void calc_linear (VERTEX *v)
 {
-   float x, y;
-
    if (settings.force_calc_sphere)
    {
       calc_sphere(v);
       return;
    }
 
-   TransformVectorNormalize(v->vec, rdp.model);
-   x = v->vec[0];
-   y = v->vec[1];
-   if (gSP.lookatEnable)
-   {
-      x = DotProduct (rdp.lookat[0], v->vec);
-      y = DotProduct (rdp.lookat[1], v->vec);
-   }
-
-   if (x > 1.0f)
-      x = 1.0f;
-   else if (x < -1.0f)
-      x = -1.0f;
-   if (y > 1.0f)
-      y = 1.0f;
-   else if (y < -1.0f)
-      y = -1.0f;
-
    if (rdp.cur_cache[0])
    {
       // scale >> 6 is size to map to
-      v->ou     = (acosf(-x)/3.141592654f) * (gSP.texture.org_scales >> 6);
-      v->ov     = (acosf(-y)/3.141592654f) * (gSP.texture.org_scalet >> 6);
+      v->ou     = rsp_texgen(DotProduct(rdp.lookat_vector[0], v->vec), 1) * (gSP.texture.org_scales >> 6);
+      v->ov     = rsp_texgen(DotProduct(rdp.lookat_vector[1], v->vec), 1) * (gSP.texture.org_scalet >> 6);
    }
    v->uv_scaled = 1;
 }

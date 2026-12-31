@@ -362,7 +362,8 @@ struct RDP
 
    // Lighting
    LIGHT light[12];
-   float light_vector[12][3];
+   float light_vector[12][3];   /* rsp_normals.h */
+   float lookat_vector[2][3];
    float lookat[2][3];
 
    // Combine modes

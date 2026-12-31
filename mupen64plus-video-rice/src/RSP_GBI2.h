@@ -491,14 +491,11 @@ void RSP_GBI2_MoveMem(Gfx *gfx)
             uint32_t dwOffset2 = ((gfx->words.w0) >> 5) & 0x3FFF;
             switch (dwOffset2)
             {
-               case 0x00:
-                  {
-
-                  }
+               case G_MVO_LOOKATX:
+                  ricegSPLookAt(addr, 0);
                   break;
-               case 0x18:
-                  {
-                  }
+               case G_MVO_LOOKATY:
+                  ricegSPLookAt(addr, 1);
                   break;
                default:        /* 0x30/48/60 */
                   {

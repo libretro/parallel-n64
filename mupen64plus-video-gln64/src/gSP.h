@@ -85,7 +85,13 @@ void gln64gSPSetDMAOffsets( uint32_t mtxoffset, uint32_t vtxoffset );
 void gln64gSPSetVertexColorBase( uint32_t base );
 
 void gln64gSPSetVertexNormaleBase( uint32_t base );
+struct SPVertex;
+
 void gln64gSPProcessVertex(uint32_t v);
+/* before lit vertices are loaded: @after is a matrix the LookAt is past the model view one's, or NULL */
+void gln64gSPLightVectors(const float (*after)[4]);
+/* S and T, by the texture's scale, from a vertex's normal */
+void gln64gSPTextureGen(struct SPVertex *vtx, int linear);
 void gln64gSPCoordMod(uint32_t _w0, uint32_t _w1);
 
 void gln64gSPTriangleUnknown(void);

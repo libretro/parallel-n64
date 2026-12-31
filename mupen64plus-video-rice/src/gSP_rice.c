@@ -15,30 +15,6 @@
 #include "../../Graphics/GBI.h"
 #include "../../Graphics/RSP/rsp_viewport.h"
 
-/* (x, y, z, 0) of vec through m, then normalized */
-static void Vec3TransformNormal(XVECTOR4 *vec, const Matrix *m)
-{
-   VECTOR3 temp;
-   float norm;
-
-   temp.x = (vec->x * m->_11) + (vec->y * m->_21) + (vec->z * m->_31);
-   temp.y = (vec->x * m->_12) + (vec->y * m->_22) + (vec->z * m->_32);
-   temp.z = (vec->x * m->_13) + (vec->y * m->_23) + (vec->z * m->_33);
-   norm = sqrt(temp.x*temp.x+temp.y*temp.y+temp.z*temp.z);
-   if (norm == 0.0)
-   {
-      vec->x = 0.0;
-      vec->y = 0.0;
-      vec->z = 0.0;
-   }
-   else
-   {
-      vec->x = temp.x/norm;
-      vec->y = temp.y/norm;
-      vec->z = temp.z/norm;
-   }
-}
-
 void ricegSPModifyVertex(uint32_t vtx, uint32_t where, uint32_t val)
 {
    if (vtx >= MAX_VERTS)
@@ -115,6 +91,8 @@ void ricegSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
    pVtxBase   = (N64VtxPD*)(rdram_u8 + v);
    g_pVtxBase = (FiddledVtx*)pVtxBase; /* Fix me */
 
+   if (gRSP.bLightingEnable)
+      LightVectors(&gRSPmodelViewTop);
    for (i = v0; i < v0 + n; i++)
    {
       const N64VtxPD *vert = &pVtxBase[i - v0];
@@ -141,11 +119,10 @@ void ricegSPCIVertex(uint32_t v, uint32_t n, uint32_t v0)
 
       if( gRSP.bLightingEnable )
       {
-         g_normal.x = (char)r;
-         g_normal.y = (char)g;
-         g_normal.z = (char)b;
-         Vec3TransformNormal(&g_normal, &gRSPmodelViewTop);
-         g_dwVtxDifColor[i] = LightVert(&g_normal, i);
+         g_normal.x = (int8_t)r;
+         g_normal.y = (int8_t)g;
+         g_normal.z = (int8_t)b;
+         g_dwVtxDifColor[i] = LightVert(i);
          *(((uint8_t*)&(g_dwVtxDifColor[i]))+3) = (uint8_t)a;    /* still use alpha from the vertex */
       }
       else
@@ -234,6 +211,15 @@ void ricegSPDMATriangles( uint32_t tris, uint32_t n )
 
    if (bTrisAdded)
       RiceRender_DrawTriangles();
+}
+
+void ricegSPLookAt(uint32_t dwAddr, uint32_t which)
+{
+   const int8_t *from = (const int8_t*)gfx_info.RDRAM + dwAddr;
+
+   if (dwAddr + 12 > g_dwRamSize)
+      return;
+   SetLookAt(which, from[8 ^ 0x3], from[9 ^ 0x3], from[10 ^ 0x3]);
 }
 
 void ricegSPLight(uint32_t dwAddr, uint32_t dwLight)

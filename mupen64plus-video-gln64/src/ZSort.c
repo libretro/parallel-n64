@@ -222,30 +222,16 @@ void ZSort_Lighting( uint32_t _w0, uint32_t _w1 )
    int use_material = (csrs != 0x0ff0);
    tdest >>= 1;
 
+   gln64gSPLightVectors((const float (*)[4])gSP.matrix.projection);
    for (i = 0; i < num; i++)
    {
-      float x, y;
-      float fLightDir[3];
       struct SPVertex *vtx = (struct SPVertex*)&OGL.triangles.vertices[i];
 
       vtx->nx = ((int8_t*)gfx_info.DMEM)[(nsrs++)^3];
       vtx->ny = ((int8_t*)gfx_info.DMEM)[(nsrs++)^3];
       vtx->nz = ((int8_t*)gfx_info.DMEM)[(nsrs++)^3];
-      TransformVectorNormalize( &vtx->nx, gSP.matrix.modelView[gSP.matrix.modelViewi] );
       gln64gSPLightVertex(vtx);
-      fLightDir[0] = vtx->nx;
-      fLightDir[1] = vtx->ny;
-      fLightDir[2] = vtx->nz;
-      TransformVectorNormalize(fLightDir, gSP.matrix.projection);
-      if (gSP.lookatEnable) {
-         x = DotProduct(&gSP.lookat[0].x, fLightDir);
-         y = DotProduct(&gSP.lookat[1].x, fLightDir);
-      } else {
-         x = fLightDir[0];
-         y = fLightDir[1];
-      }
-      vtx->s = (x + 1.0f) * 512.0f;
-      vtx->t = (y + 1.0f) * 512.0f;
+      gln64gSPTextureGen(vtx, 0);
 
       vtx->a = 1.0f;
       if (use_material)

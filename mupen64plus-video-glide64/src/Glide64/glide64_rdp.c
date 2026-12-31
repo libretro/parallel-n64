@@ -355,7 +355,9 @@ void rdp_reset(void)
    gSP.viewport.vscale[2]    = 32.0f * 511.0f;
    gSP.viewport.vtrans[2]    = 32.0f * 511.0f;
    rdp.clip_ratio       = 1.0f;
-   rdp.lookat[0][0]     = rdp.lookat[1][1] = 1.0f;
+   /* the microcodes' own (rsp_normals.h) */
+   rdp.lookat[0][1]     = rdp.lookat[1][0] = 1.0f;
+   gSP.lookatEnable     = true;
    rdp.allow_combine    = 1;
    g_gdp.flags          = UPDATE_SCISSOR | UPDATE_COMBINE | UPDATE_ZBUF_ENABLED | UPDATE_CULL_MODE;
    rdp.maincimg[0].addr = rdp.maincimg[1].addr = rdp.last_drawn_ci_addr = 0x7FFFFFFF;

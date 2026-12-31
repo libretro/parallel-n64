@@ -20,6 +20,7 @@
 #include "gli_drawer.h"
 #include "gli_framebuffer.h"
 #include <retro_inline.h>
+#include "../../Graphics/RSP/rsp_normals.h"
 
 /* Immersive mode */
 extern int libretro_vr_immersive_pose(float rotation[2][9], float tangents[2][4]);
@@ -38,7 +39,6 @@ static INLINE f32 gsp_maxf(f32 _a, f32 _b)
 #define gsp_fabsf(_x) ((f32)fabs((double)(_x)))
 #define gsp_sqrtf(_x) ((f32)sqrt((double)(_x)))
 #define gsp_floorf(_x) ((f32)floor((double)(_x)))
-#define gsp_acosf(_x) ((f32)acos((double)(_x)))
 #define gsp_powf(_x, _y) ((f32)pow((double)(_x), (double)(_y)))
 #define gsp_log2f(_x) ((f32)(log((double)(_x)) / 0.69314718055994530942))
 

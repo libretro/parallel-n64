@@ -266,12 +266,16 @@ void RiceRender_SetVertexUVf(TLITVERTEX *v, float s0, float t0);
 void RiceRender_SetVertexUV2f(TLITVERTEX *v, float s0, float t0, float s1, float t1);
 void UpdateCombinedMatrix(void);
 void RSP_Vtx_Clipping(int i);
-uint32_t LightVert(XVECTOR4 *norm, int vidx);
+/* the lights' directions, for the vertices loaded next, if they are lit: by @m */
+void LightVectors(const Matrix *m);
+/* the color g_normal gives vertex @vidx */
+uint32_t LightVert(int vidx);
 /* The fog of vertex @i, placed and coloured: in its alpha, as the RSP has it,
  * where it is loaded with the mode on. What the blender fogs by is the alpha,
  * whatever it is; one not @shaded has no fog but the mode's. */
 void SetVertexFog(uint32_t i, bool shaded);
 void TexGen(float *s, float *t);
+void SetLookAt(uint32_t which, float x, float y, float z);
 void InitVertexTextureConstants(void);
 /* whether there are @n vertices of @size bytes at @addr in RDRAM, and room for
  * them from the @v0th on */

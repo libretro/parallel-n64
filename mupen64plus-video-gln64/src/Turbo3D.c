@@ -163,6 +163,8 @@ static void T3DUX_LoadVertices(uint32_t addr, uint32_t colors, uint32_t n)
 
 	if (!place || !color)
 		return;
+	if (gSP.geometryMode & G_LIGHTING)
+		gln64gSPLightVectors(NULL);
 	for (i = 0; i < n; ++i, place += 2)
 	{
 		struct SPVertex *vtx = &OGL.triangles.vertices[i];

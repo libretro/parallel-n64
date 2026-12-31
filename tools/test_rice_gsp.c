@@ -6,7 +6,7 @@
  *     scale), screen x and y (Tarzan's with hacks and a VI x scale) and z;
  *   * CIVertex (Perfect Dark): vertices through the world-projection
  *     matrix, projected, clipped; their colour from the colour
- *     index table, lit by the normal through the model view (normalized),
+ *     index table, lit by the normal as it is and the lights by the model view,
  *     the vertex's alpha kept, or the primitive's with shading off, or the
  *     table's; the fog factor; texture coordinates the vertex's or
  *     generated;
@@ -58,13 +58,16 @@ uint32_t dwPDCIAddr;
 /* ---- a vertex pipeline of its own ---- */
 static int combined, clipped[MAX_VERTS], fogged[MAX_VERTS], prepared, constants, blended, drawn, ambients;
 static uint32_t lit, ambient, tris[16][3];
-static float xyz[4], dir[5];
+static float xyz[4], dir[5], look[4];
 static int viewport[5];
 static XVECTOR4 litNormal;
 
 void UpdateCombinedMatrix(void) { combined++; }
 void RSP_Vtx_Clipping(int i) { clipped[i]++; }
-uint32_t LightVert(XVECTOR4 *norm, int vidx) { (void)vidx; litNormal = *norm; return lit; }
+static const Matrix *lightMatrix;
+static int light_calls;
+void LightVectors(const Matrix *m) { lightMatrix = m; light_calls++; }
+uint32_t LightVert(int vidx) { (void)vidx; litNormal = g_normal; return lit; }
 void SetVertexFog(uint32_t i, bool shaded) { fogged[i] += shaded ? 1 : 16; }
 void TexGen(float *s, float *t) { *s = g_normal.x + 100.0f; *t = g_normal.y + 200.0f; }
 void InitVertexTextureConstants(void) { constants++; }
@@ -73,6 +76,8 @@ bool PrepareTriangle(uint32_t v0, uint32_t v1, uint32_t v2)
 void SetVertexXYZ(uint32_t v, float x, float y, float z) { xyz[0] = (float)v; xyz[1] = x; xyz[2] = y; xyz[3] = z; }
 void SetLightDirection(uint32_t l, float x, float y, float z, float range)
 { dir[0] = (float)l; dir[1] = x; dir[2] = y; dir[3] = z; dir[4] = range; }
+void SetLookAt(uint32_t which, float x, float y, float z)
+{ look[0] = (float)which; look[1] = x; look[2] = y; look[3] = z; }
 void SetAmbientLight(uint32_t color) { ambient = color; ambients++; }
 static int textures;
 void PrepareTextures(void) { textures++; }
@@ -225,31 +230,17 @@ static void ci_vertex(void)
    CHECK(g_vecProjected[10].w < 0 && g_vecProjected[10].z > 0);
    set_matrix(&gRSPworldProject, 1.0f);
 
-   /* lit: the normal (r, g, b as signed) through the model view, normalized */
+   /* lit: the lights by the model view, once, and the normal (r, g, b as
+    * signed) as it is */
    gRSP.bLightingEnable = true;
    lit = 0x00ABCDEF;
+   lightMatrix = NULL;
+   light_calls = 0;
+   ricegSPCIVertex(0x1000, 2, 10);
+   CHECK(light_calls == 1 && lightMatrix == &gRSPmodelViewTop);
    ricegSPCIVertex(0x1000, 1, 10);
-   {
-      float nx = 0x40 * 2.0f + -16 * 5.0f + 0x30 * 11.0f;
-      float ny = 0x40 * 1.0f + -16 * 2.0f + 0x30 * 13.0f;
-      float nz = 0x40 * 3.0f + -16 * 7.0f + 0x30 * 2.0f;
-      float n = (float)sqrt(nx * nx + ny * ny + nz * nz);
-      CHECK(fabs(litNormal.x - nx / n) < 1e-6 && fabs(litNormal.y - ny / n) < 1e-6 && fabs(litNormal.z - nz / n) < 1e-6);
-   }
+   CHECK(litNormal.x == 64.0f && litNormal.y == -16.0f && litNormal.z == 48.0f);
    CHECK(g_dwVtxDifColor[10] == 0x80ABCDEF);   /* the vertex's alpha */
-   /* a normal of 0 stays 0 */
-   ram[0x3000 + 0x10 + 1] = ram[0x3000 + 0x10 + 2] = ram[0x3000 + 0x10 + 3] = 0;
-   ricegSPCIVertex(0x1000, 1, 10);
-   CHECK(litNormal.x == 0.0f && litNormal.y == 0.0f && litNormal.z == 0.0f);
-   ram[0x3000 + 0x10 + 1] = 0x30; ram[0x3000 + 0x10 + 2] = 0xF0; ram[0x3000 + 0x10 + 3] = 0x40;
-   /* a normal the model view takes to 0: 0 */
-   {
-      Matrix keep = gRSPmodelViewTop;
-      memset(&gRSPmodelViewTop, 0, sizeof(gRSPmodelViewTop));
-      ricegSPCIVertex(0x1000, 1, 10);
-      CHECK(litNormal.x == 0.0f && litNormal.y == 0.0f && litNormal.z == 0.0f);
-      gRSPmodelViewTop = keep;
-   }
    /* texture coordinates generated: lit and generating */
    gRSP.bTextureGen = true;
    ricegSPCIVertex(0x1000, 1, 10);
@@ -291,6 +282,11 @@ static void lights(void)
    CHECK(gRSPlights[3].r == 0x11 && gRSPlights[3].g == 0x22 && gRSPlights[3].b == 0x33);
    CHECK(dir[0] == 3.0f && dir[1] == 127.0f && dir[2] == -127.0f && dir[3] == 5.0f && dir[4] == 0.0f);
    CHECK(ambients == 0);
+   /* the LookAt's from the same bytes of its own, within RDRAM */
+   ricegSPLookAt(0x2000, 1);
+   CHECK(look[0] == 1.0f && look[1] == 127.0f && look[2] == -127.0f && look[3] == 5.0f && dir[0] == 3.0f);
+   ricegSPLookAt(RAM - 8, 0);
+   CHECK(look[0] == 1.0f);
    /* the ambient one */
    ricegSPLight(0x2000, 4);
    CHECK(ambients == 1 && ambient == COLOR_RGBA(0x11, 0x22, 0x33, 0xFF) && dir[0] == 3.0f);

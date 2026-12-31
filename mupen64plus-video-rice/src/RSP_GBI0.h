@@ -74,8 +74,10 @@ void RSP_GBI1_MoveMem(Gfx *gfx)
           ricegSPViewport(addr);
           break;
        case G_MV_LOOKATY:
+          ricegSPLookAt(addr, 1);
           break;
        case G_MV_LOOKATX:
+          ricegSPLookAt(addr, 0);
           break;
        case G_MV_L0:
        case G_MV_L1:

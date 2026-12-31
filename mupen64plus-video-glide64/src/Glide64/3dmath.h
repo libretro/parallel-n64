@@ -54,7 +54,8 @@ void math_init(void);
 
 void MulMatrices(float m1[4][4], float m2[4][4], float r[4][4]);
 
-void InverseTransformVector(float *src, float *dst, float mat[4][4]);
+/* the lights' and the LookAt's, for normals @mat turns */
+void light_vectors(float mat[4][4]);
 void  NormalizeVector(float *v);
 
 #ifdef __cplusplus

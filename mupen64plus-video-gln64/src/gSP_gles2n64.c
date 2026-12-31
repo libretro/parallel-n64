@@ -33,6 +33,7 @@
 #include "../../Graphics/RSP/gSP_state.h"
 #include "../../Graphics/image_convert.h"
 #include "../../Graphics/RSP/rsp_clip.h"
+#include "../../Graphics/RSP/rsp_normals.h"
 
 //Note: 0xC0 is used by 1080 alot, its an unknown command.
 
@@ -144,6 +145,39 @@ static void gln64gSPTransformVertex_default(float vtx[4], float mtx[4][4])
    vtx[3] = x * mtx[0][3] + y * mtx[1][3] + z * mtx[2][3] + mtx[3][3];
 }
 
+/* the lights' and the LookAt's directions, for the normals as they are */
+static float light_vector[12][3];
+static float lookat_vector[2][3];
+
+void gln64gSPLightVectors(const float (*after)[4])
+{
+   /* without a LookAt, S is by the view's x and T by its y */
+   static const float none[2][3] = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } };
+   const float (*matrix)[4]      = (const float (*)[4])gSP.matrix.modelView[gSP.matrix.modelViewi];
+   unsigned i;
+
+   for (i = 0; i < gSP.numLights; i++)
+      rsp_direction(light_vector[i], &gSP.lights[i].x, matrix);
+   for (i = 0; i < 2; i++)
+   {
+      const float *from = gSP.lookatEnable ? &gSP.lookat[i].x : none[i];
+      float turned[3];
+
+      if (after)
+      {
+         rsp_direction(turned, from, after);
+         from = turned;
+      }
+      rsp_direction(lookat_vector[i], from, matrix);
+   }
+}
+
+void gln64gSPTextureGen(struct SPVertex *vtx, int linear)
+{
+   vtx->s = rsp_texgen(DotProduct(lookat_vector[0], &vtx->nx), linear) * 1024.0f;
+   vtx->t = rsp_texgen(DotProduct(lookat_vector[1], &vtx->nx), linear) * 1024.0f;
+}
+
 static void gln64gSPLightVertex_default(void *data)
 {
    struct SPVertex * _vtx = (struct SPVertex*)data;
@@ -158,7 +192,7 @@ static void gln64gSPLightVertex_default(void *data)
 
       for (i = 0; i < gSP.numLights; i++)
       {
-         float intensity = DotProduct( &_vtx->nx, &gSP.lights[i].x );
+         float intensity = DotProduct( &_vtx->nx, light_vector[i] );
          if (intensity < 0.0f)
             intensity = 0.0f;
          _vtx->r += gSP.lights[i].r * intensity;
@@ -265,7 +299,7 @@ static void gln64gSPPointLightVertex_CBFD(void *data, float * _vPos)
 	for (l = 0; l + 1 < gSP.numLights; ++l)
    {
 		light = (struct SPLight*)&gSP.lights[l];
-		intensity = DotProduct( &_vtx->nx, &light->x );
+		intensity = DotProduct( &_vtx->nx, light_vector[l] );
 
 		if (intensity < 0.0f)
 			continue;
@@ -288,7 +322,7 @@ static void gln64gSPPointLightVertex_CBFD(void *data, float * _vPos)
 
 	light = gSP.numLights > 0 ? &gSP.lights[gSP.numLights-1] : NULL;
 
-	intensity = light ? DotProduct( &_vtx->nx, &light->x ) : 0.0f;
+	intensity = light ? DotProduct( &_vtx->nx, light_vector[gSP.numLights-1] ) : 0.0f;
 
 	if (intensity > 0.0f)
    {
@@ -375,39 +409,13 @@ void gln64gSPProcessVertex(uint32_t v)
       vPos[1] = (float)vtx->y;
       vPos[2] = (float)vtx->z;
 
-      TransformVectorNormalize( &vtx->nx, gSP.matrix.modelView[gSP.matrix.modelViewi] );
 		if (gSP.geometryMode & G_POINT_LIGHTING)
 			gln64gSPPointLightVertex(vtx, vPos);
       else
 			gln64gSPLightVertex(vtx);
 
       if (/* GBI.isTextureGen() && */ gSP.geometryMode & G_TEXTURE_GEN)
-      {
-			float fLightDir[3] = {vtx->nx, vtx->ny, vtx->nz};
-			float x, y;
-
-			if (gSP.lookatEnable)
-         {
-				x = DotProduct(&gSP.lookat[0].x, fLightDir);
-				y = DotProduct(&gSP.lookat[1].x, fLightDir);
-			}
-         else
-         {
-				x = fLightDir[0];
-				y = fLightDir[1];
-			}
-
-         if (gSP.geometryMode & G_TEXTURE_GEN_LINEAR)
-         {
-            vtx->s = acosf(x) * 325.94931f;
-            vtx->t = acosf(y) * 325.94931f;
-         }
-         else /* G_TEXTURE_GEN */
-         {
-            vtx->s = (x + 1.0f) * 512.0f;
-            vtx->t = (y + 1.0f) * 512.0f;
-         }
-      }
+         gln64gSPTextureGen(vtx, (gSP.geometryMode & G_TEXTURE_GEN_LINEAR) != 0);
    }
    else
 		vtx->HWLight = 0;
@@ -655,6 +663,8 @@ void gln64gSPVertex( uint32_t v, uint32_t n, uint32_t v0 )
 
    if ((n + v0) <= INDEXMAP_SIZE)
    {
+      if (gSP.geometryMode & G_LIGHTING)
+         gln64gSPLightVectors(NULL);
       for (i = v0; i < n + v0; i++)
       {
          uint32_t v = i;
@@ -705,6 +715,8 @@ void gln64gSPCIVertex( uint32_t v, uint32_t n, uint32_t v0 )
 
    if ((n + v0) <= INDEXMAP_SIZE)
    {
+      if (gSP.geometryMode & G_LIGHTING)
+         gln64gSPLightVectors(NULL);
       for(i = v0; i < n + v0; i++)
       {
          uint8_t *color;
@@ -749,6 +761,8 @@ void gln64gSPDMAVertex( uint32_t v, uint32_t n, uint32_t v0 )
 
    if ((n + v0) <= INDEXMAP_SIZE)
    {
+      if (gSP.geometryMode & G_LIGHTING)
+         gln64gSPLightVectors(NULL);
       for (i = v0; i < n + v0; i++)
       {
          uint32_t v = i;
@@ -792,6 +806,8 @@ void gln64gSPCBFDVertex( uint32_t a, uint32_t n, uint32_t v0 )
 	if ((n + v0) <= INDEXMAP_SIZE)
    {
 		unsigned int i = v0;
+		if (gSP.geometryMode & G_LIGHTING)
+			gln64gSPLightVectors(NULL);
 		for (; i < n + v0; ++i)
       {
 			uint32_t v = i;

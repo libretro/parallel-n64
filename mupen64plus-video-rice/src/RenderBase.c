@@ -39,6 +39,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../Graphics/RDP/gDP_state.h"
 #include "../../Graphics/RSP/rsp_othermode.h"
 #include "../../Graphics/RSP/rsp_clip.h"
+#include "../../Graphics/RSP/rsp_normals.h"
 
 #ifdef _MSC_VER
 #define noinline __declspec(noinline)
@@ -92,18 +93,6 @@ uint32_t RiceRDP_TextTlut(void) { return gRDP.otherMode.text_tlut; }
 
 /* vec, its w left alone, times m's upper 3x3, then normalized; the zero
    vector stays zero */
-static INLINE void Vec3TransformNormal(XVECTOR4 *vec, const Matrix *m)
-{
-   VECTOR3 temp;
-   float norm;
-   temp.x = (vec->x * m->_11) + (vec->y * m->_21) + (vec->z * m->_31);
-   temp.y = (vec->x * m->_12) + (vec->y * m->_22) + (vec->z * m->_32);
-   temp.z = (vec->x * m->_13) + (vec->y * m->_23) + (vec->z * m->_33);
-   norm = sqrtf(temp.x*temp.x+temp.y*temp.y+temp.z*temp.z);
-   if (norm == 0.0) { vec->x = 0.0; vec->y = 0.0; vec->z = 0.0; }
-   else { vec->x = temp.x/norm; vec->y = temp.y/norm; vec->z = temp.z/norm; }
-}
-
 void RSP_Vtx_Clipping(int i)
 {
     g_clipFlag2[i] = 0;
@@ -140,10 +129,19 @@ bool RSP_VerticesOutside(uint32_t first, uint32_t last)
     return left || right || below || above || behind;
 }
 
+/* where S and T point, as gSPLookAt() loads them, and they and the lights for
+ * the normals as they are (rsp_normals.h) */
+static float g_lookat[2][3];
+static float g_lookatVectors[2][3];
+static float g_lightVectors[16][3];
+static const Matrix *g_lightMatrix = &gRSPmodelViewTop;
+
 void InitRenderBase(void)
 {
+    static const float lookat[2][3] = { RSP_LOOKAT_S, RSP_LOOKAT_T };
     int i;
 
+    memcpy(g_lookat, lookat, sizeof(g_lookat));
     SetFogFactor(0, 0);
     windowSetting.fMultX = windowSetting.fMultY = 2.0f;
     windowSetting.vpLeftW = windowSetting.vpTopW = 0;
@@ -281,18 +279,35 @@ void InitVertexTextureConstants(void)
     gRSP.texGenYRatio = gRSP.fTexScaleX/gRSP.fTexScaleY*tex0->m_fTexWidth/tex0->m_fTexHeight*tile0->fShiftScaleT;
 }
 
+void SetLookAt(uint32_t which, float x, float y, float z)
+{
+    g_lookat[which][0] = x;
+    g_lookat[which][1] = y;
+    g_lookat[which][2] = z;
+}
+
+void LightVectors(const Matrix *m)
+{
+    unsigned int l;
+
+    g_lightMatrix = m;
+    for (l = 0; l < gSP.numLights && l < 16; l++)
+        rsp_direction(g_lightVectors[l], &gRSPlights[l].x, m->m);
+    for (l = 0; l < 2; l++)
+        rsp_direction(g_lookatVectors[l], g_lookat[l], m->m);
+}
+
+static float along(const float *direction)
+{
+    return g_normal.x*direction[0] + g_normal.y*direction[1] + g_normal.z*direction[2];
+}
+
 void TexGen(float *s, float *t)
 {
-    if (gSP.geometryMode & G_TEXTURE_GEN_LINEAR)
-    {
-        *s = acosf(g_normal.x) / 3.14159f;
-        *t = acosf(g_normal.y) / 3.14159f;
-    }
-    else
-    {
-        *s = 0.5f * ( 1.0f + g_normal.x);
-        *t = 0.5f * ( 1.0f - g_normal.y);
-    }
+    const int linear = (gSP.geometryMode & G_TEXTURE_GEN_LINEAR) != 0;
+
+    *s = rsp_texgen(along(g_lookatVectors[0]), linear);
+    *t = rsp_texgen(along(g_lookatVectors[1]), linear);
 }
 
 static void ComputeLOD(void)
@@ -444,6 +459,8 @@ static noinline void InitVertex_texgen_correct(TLITVERTEX *v, uint32_t dwV)
     v0 = g_fVtxTxtCoords[dwV].y * 32 * 1024 * gRSP.fTexScaleY / tex0->m_fTexHeight;
     u0 *= (gRDP.tilesinfo[gRSP.curTile].fShiftScaleS);
     v0 *= (gRDP.tilesinfo[gRSP.curTile].fShiftScaleT);
+    u0 -= gRSP.tex0OffsetX;
+    v0 -= gRSP.tex0OffsetY;
 
     if( rice_combiner.tex1Enabled )
     {
@@ -452,6 +469,8 @@ static noinline void InitVertex_texgen_correct(TLITVERTEX *v, uint32_t dwV)
         v1 = g_fVtxTxtCoords[dwV].y * 32 * 1024 * gRSP.fTexScaleY / tex1->m_fTexHeight;
         u1 *= gRDP.tilesinfo[(gRSP.curTile+1)&7].fShiftScaleS;
         v1 *= gRDP.tilesinfo[(gRSP.curTile+1)&7].fShiftScaleT;
+        u1 -= gRSP.tex1OffsetX;
+        v1 -= gRSP.tex1OffsetY;
         RiceRender_SetVertexUV2f(v, u0, v0, u1, v1);
     }
     else
@@ -527,9 +546,8 @@ static void InitVertex(uint32_t dwV, uint32_t vtxIndex, bool bTexture)
     }
 }
 
-uint32_t LightVert(XVECTOR4 *pnorm, int vidx)
+uint32_t LightVert(int vidx)
 {
-    const XVECTOR4 *norm = pnorm;
     float fCosT;
     /* Do ambient */
     float r = gRSP.fAmbientLightR;
@@ -541,7 +559,7 @@ uint32_t LightVert(XVECTOR4 *pnorm, int vidx)
         unsigned int l;
         for (l=0; l < gSP.numLights; l++)
         {
-            fCosT = norm->x*gRSPlights[l].x + norm->y*gRSPlights[l].y + norm->z*gRSPlights[l].z;
+            fCosT = along(g_lightVectors[l]);
 
             if (fCosT > 0 )
             {
@@ -562,7 +580,7 @@ uint32_t LightVert(XVECTOR4 *pnorm, int vidx)
             if( gRSPlights[l].range == 0 )
             {
                 /* Regular directional light */
-                fCosT = norm->x*gRSPlights[l].x + norm->y*gRSPlights[l].y + norm->z*gRSPlights[l].z;
+                fCosT = along(g_lightVectors[l]);
 
                 if (fCosT > 0 )
                 {
@@ -575,6 +593,7 @@ uint32_t LightVert(XVECTOR4 *pnorm, int vidx)
             {
                 /* Point light */
                 XVECTOR3 dir;
+                float towards[3];
                 float d2;
 
                 if( !transformed )
@@ -591,7 +610,8 @@ uint32_t LightVert(XVECTOR4 *pnorm, int vidx)
                 dir.y /= d2;
                 dir.z /= d2;
 
-                fCosT = norm->x*dir.x + norm->y*dir.y + norm->z*dir.z;
+                rsp_direction(towards, &dir.x, g_lightMatrix->m);
+                fCosT = along(towards);
 
                 if (fCosT > 0 )
                 {
@@ -643,6 +663,8 @@ void ProcessVertexData(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
     pVtxBase = (FiddledVtx*)(rdram_u8 + dwAddr);
     g_pVtxBase = pVtxBase;
 
+    if (gRSP.bLightingEnable)
+        LightVectors(&gRSPmodelViewTop);
     for (i = dwV0; i < dwV0 + dwNum; i++)
     {
         FiddledVtx *vert = &pVtxBase[i - dwV0];
@@ -668,8 +690,7 @@ void ProcessVertexData(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
             g_normal.y = (float)vert->norma.ny;
             g_normal.z = (float)vert->norma.nz;
 
-            Vec3TransformNormal(&g_normal, &gRSPmodelViewTop);
-            g_dwVtxDifColor[i] = LightVert(&g_normal, i);
+            g_dwVtxDifColor[i] = LightVert(i);
             *(((uint8_t*)&(g_dwVtxDifColor[i]))+3) = vert->rgba.a; /* still use alpha from the vertex */
         }
         else
@@ -965,6 +986,8 @@ void ProcessVertexDataDKR(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
     if( addbase && gRSP.DKRVtxCount == 0 && dwNum > 1 )
         gRSP.DKRVtxCount++;
 
+    if (gRSP.bLightingEnable)
+        LightVectors(matWorldProject);
     for (i = dwV0; i < end; i++)
     {
         short wA, wB;
@@ -1010,12 +1033,11 @@ void ProcessVertexDataDKR(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
 
         if (gRSP.bLightingEnable)
         {
-            g_normal.x = (char)r;
-            g_normal.y = (char)g;
-            g_normal.z = (char)b;
+            g_normal.x = (int8_t)r;
+            g_normal.y = (int8_t)g;
+            g_normal.z = (int8_t)b;
 
-            Vec3TransformNormal(&g_normal, matWorldProject);
-            g_dwVtxDifColor[i] = LightVert(&g_normal, i);
+            g_dwVtxDifColor[i] = LightVert(i);
         }
         else   /* Assign true vert colour after lighting/fogging */
             g_dwVtxDifColor[i] = COLOR_RGBA(r, g, b, a);
@@ -1043,6 +1065,8 @@ void ProcessVertexDataConker(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
     pVtxBase = (FiddledVtx*)(rdram_u8 + dwAddr);
     g_pVtxBase = pVtxBase;
 
+    if (gRSP.bLightingEnable)
+        LightVectors(&gRSPmodelViewTop);
     for (i = dwV0; i < dwV0 + dwNum; i++)
     {
         FiddledVtx *vert = &pVtxBase[i - dwV0];
@@ -1109,7 +1133,6 @@ void ProcessVertexDataConker(uint32_t dwAddr, uint32_t dwV0, uint32_t dwNum)
             g_normal.x = (float)*(int8_t*)(rdram_u8 + (((i<<1)+0)^3)+dwConkerVtxZAddr);
             g_normal.y = (float)*(int8_t*)(rdram_u8 + (((i<<1)+1)^3)+dwConkerVtxZAddr);
             g_normal.z = (float)*(int8_t*)(rdram_u8 + (((i<<1)+2)^3)+dwConkerVtxZAddr);
-            Vec3TransformNormal(&g_normal, &gRSPmodelViewTop);
             TexGen(&g_fVtxTxtCoords[i].x, &g_fVtxTxtCoords[i].y);
         }
         else
@@ -1142,9 +1165,9 @@ typedef union
     struct
     {
         char na;    /* A */
-        char nz;    /* B */
-        char ny;    /* G */
-        char nx;    /* R */
+        int8_t nz;    /* B */
+        int8_t ny;    /* G */
+        int8_t nx;    /* R */
     };
 } RS_Vtx_Color;
 
@@ -1165,6 +1188,8 @@ void ProcessVertexData_Rogue_Squadron(uint32_t dwXYZAddr, uint32_t dwColorAddr, 
     pVtxXYZBase = (RS_Vtx_XYZ*)(rdram_u8 + dwXYZAddr);
     pVtxColorBase = (RS_Vtx_Color*)(rdram_u8 + dwColorAddr);
 
+    if (gRSP.bLightingEnable)
+        LightVectors(&gRSPmodelViewTop);
     for (i = dwV0; i < dwV0 + dwNum; i++)
     {
         const RS_Vtx_XYZ *vertxyz = &pVtxXYZBase[i - dwV0];
@@ -1188,8 +1213,7 @@ void ProcessVertexData_Rogue_Squadron(uint32_t dwXYZAddr, uint32_t dwColorAddr, 
             g_normal.y = (float)vertcolors->ny;
             g_normal.z = (float)vertcolors->nz;
 
-            Vec3TransformNormal(&g_normal, &gRSPmodelViewTop);
-            g_dwVtxDifColor[i] = LightVert(&g_normal, i);
+            g_dwVtxDifColor[i] = LightVert(i);
             *(((uint8_t*)&(g_dwVtxDifColor[i]))+3) = vertcolors->a;    /* still use alpha from the vertex */
         }
         else

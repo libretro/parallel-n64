@@ -23,6 +23,10 @@
  * in the alpha of what is loaded with the mode on; and the blender's is that
  * alpha, but none where the vertex has no shade. The LOD fraction is by w.
  *
+ * What is lit and generated is by the RSP's rules (rsp_normals.h), which the C++
+ * did not have: tools/ci/hle_normals.py holds it to angrylion, and the hashes of
+ * those parts here are the C's own.
+ *
  * Each part folds what it leaves behind, but for that, into a hash; the table
  * below is what the C++ gave (built with -DRICE_RB_GOLDEN against the old file,
  * which prints the hashes instead). */
@@ -889,8 +893,8 @@ int main(void)
       run_init, run_vertices, run_special, run_triangles, run_edges, run_setters
    };
    static const uint32_t golden[] = {
-      0xc71caa37u, 0xfa6c90b3u, 0x22012917u, 0x85b701cau, 0x2143bacfu,
-      0x90cb2887u
+      0xc71caa37u, 0x9fe990a6u, 0x3450d5a5u, 0x147e9de2u, 0x748410c0u,
+      0xdcd75a7bu
    };
    unsigned i;
 

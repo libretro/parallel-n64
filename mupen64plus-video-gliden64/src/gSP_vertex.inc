@@ -505,17 +505,8 @@ static void VN(gSPProcessVertex)(u32 v, SPVertex * spVtx)
 						x = fLightDir[0];
 						y = fLightDir[1];
 					}
-					if (gSP.geometryMode & G_TEXTURE_GEN_LINEAR) {
-						if (x < -1.0f) x = -1.0f;
-						if (x > 1.0f) x = 1.0f;
-						if (y < -1.0f) y = -1.0f;
-						if (y > 1.0f) y = 1.0f;
-						vtx->s = gsp_acosf(-x) * 325.94931f;
-						vtx->t = gsp_acosf(-y) * 325.94931f;
-					} else { /* G_TEXTURE_GEN */
-						vtx->s = (x + 1.0f) * 512.0f;
-						vtx->t = (y + 1.0f) * 512.0f;
-					}
+					vtx->s = rsp_texgen(x, (gSP.geometryMode & G_TEXTURE_GEN_LINEAR) != 0) * 1024.0f;
+					vtx->t = rsp_texgen(y, (gSP.geometryMode & G_TEXTURE_GEN_LINEAR) != 0) * 1024.0f;
 				}
 			} else {
 				int i;
