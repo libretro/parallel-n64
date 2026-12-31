@@ -514,7 +514,7 @@ static bool scanned_already(rdp_processor_t *p)
 			now.valid = true;
 		}
 	}
-	same = now.valid && p->scanned.valid && p->scanout_options.upscaler.shown && !p->scanout_options.upscaler.reset
+	same = now.valid && p->scanned.valid && !p->scanout_options.upscaler.reset
 		&& now.drawn == p->scanned.drawn && now.sum == p->scanned.sum && now.gamma == p->scanned.gamma
 		&& memcmp(&now.fb, &p->scanned.fb, sizeof(now.fb)) == 0;
 	p->scanned = now;

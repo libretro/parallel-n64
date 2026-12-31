@@ -577,13 +577,22 @@ int main(void)
 	parallel_frame_presented();
 	before = images_set;
 	frame();
-	CHECK(last_options.upscaler.shown && images_set == before && blank_submits == 1 && !parallel_frame_is_valid(),
+	CHECK(images_set == before && blank_submits == 1 && !parallel_frame_is_valid(),
 			"the same picture again: none handed over, and no blank one");
 	scanout_none = scanout_again = false;
 	frame();
 	CHECK(images_set == before + 1 && parallel_frame_is_valid(), "the next one is");
+	/* brought up to date twice in a slice, as a frozen RDP lets go and at
+	 * the VI: it is the one handed over, and still a new one */
+	scanout_none = scanout_again = true;
 	frame();
-	CHECK(!last_options.upscaler.shown, "which it has not shown yet");
+	CHECK(images_set == before + 1 && blank_submits == 1 && parallel_frame_is_valid(),
+			"the same picture before it was shown: the one handed over, to be shown");
+	parallel_frame_presented();
+	frame();
+	CHECK(images_set == before + 1 && !parallel_frame_is_valid(), "and once it was, not");
+	scanout_none = scanout_again = false;
+	frame();
 
 	/* the upscaler */
 	upscaler_wants = true;

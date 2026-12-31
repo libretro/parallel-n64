@@ -885,7 +885,6 @@ static void complete_frame(void)
 	opts.upscaler.jitter_phase = rdp_upscaler_policy_jitter_phase(&upscaler_policy, upscaler_request.output_width,
 			processor_factor);
 	opts.upscaler.reset = upscaler_policy.reset_pending;
-	opts.upscaler.shown = frame_shown;
 	opts.upscaler.hidden = frame_hidden_from_view;
 	if (!frame_hidden_from_view)
 		upscaler_policy.reset_pending = false;
@@ -894,7 +893,13 @@ static void complete_frame(void)
 	frame_again = !image && rdp_processor_scanout_again(&processor);
 	if (frame_again)
 	{
-		/* the frontend has it, upscaled, or shows none: nothing to hand over */
+		/* The frontend has it, upscaled, or shows none: nothing to hand over.
+		 * Unless it was handed over in this same slice, and not shown yet: a
+		 * game that freezes the RDP has its screen brought up to date as it
+		 * lets go, and again at the VI interrupt. Then it is as it was given,
+		 * a new one, with how it moved and any reset. */
+		if (!frame_hidden_from_view && !frame_shown)
+			frame_again = false;
 		rdp_processor_set_quirks(&processor, quirks());
 		rdp_processor_begin_frame_context(&processor);
 		if (after_frame)

@@ -97,10 +97,9 @@ typedef struct rdp_vi_scanout_options
 	{
 		bool enable;
 		unsigned jitter_phase;
+		/* (one the same to the pixel as the last is not made again, but
+		 * for this: rdp_processor_scanout_again) */
 		bool reset;
-		/* The last picture scanned out was shown: one the same to the
-		 * pixel is not made again (rdp_processor_scanout_again) */
-		bool shown;
 		/* This one is not to be: it is not made, and the next goes on from
 		 * the last that was */
 		bool hidden;

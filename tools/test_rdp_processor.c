@@ -165,9 +165,9 @@ static void test_scanout_again(rdp_processor_t *p, uint8_t *rdram)
 	options.upscaler.enable = true;
 	options.upscaler.jitter_phase = 8;
 	ntsc_320x240(p, 0x100000);
-	CHECK(!scans_again(p, &options) && !scans_again(p, &options), "made again while the last was not shown");
-	options.upscaler.shown = true;
-	CHECK(scans_again(p, &options) && scans_again(p, &options), "and once it was, not");
+	/* (the upscaler is on from the first) */
+	CHECK(!scans_again(p, &options) && !scans_again(p, &options), "the first with it, and the next");
+	CHECK(scans_again(p, &options) && scans_again(p, &options), "made once");
 	*last ^= 1;
 	CHECK(!scans_again(p, &options) && scans_again(p, &options), "the CPU wrote its last byte");
 	rdram[0x100000 + 320 * 240 * 2] ^= 1;
