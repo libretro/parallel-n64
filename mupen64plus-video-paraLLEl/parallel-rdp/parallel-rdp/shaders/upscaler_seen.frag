@@ -41,6 +41,9 @@ layout(set = 0, binding = 0, std430) readonly buffer Writers
 /* of what writes its pixels whole */
 layout(set = 0, binding = 1) uniform texture2D uBehind;
 
+/* the mask of the frame before */
+layout(set = 0, binding = 3) uniform texture2D uBefore;
+
 #include "upscaler_motion.h"
 #include "upscaler_uncovered.h"
 
@@ -64,19 +67,16 @@ void main()
 		seen = 1.0;
 	/* what fades is another colour than its history, as much as it is seen */
 	float fade = float(uint(vWriter.y) >> 10u) * (UPSCALER_FADE / 255.0) * (own ? 1.0 : seen);
+	bool hidden = false;
 	if (registers.before > 0.5 && mine == (word & 0xffffffu))
 	{
 		vec2 motion = upscaler_motion();
 		vec2 was = gl_FragCoord.xy + motion;
 		if ((upscaler_in_view(gl_FragCoord.xy) && !upscaler_in_view(was)) || upscaler_uncovered(was, motion))
-		{
-			/* (for this one frame: odd) */
-			FragSeen = UPSCALER_NO_HISTORY / 255.0;
-			return;
-		}
+			hidden = true;
 	}
 	/* most are hidden, or whole */
-	if (seen == 0.0 && fade == 0.0)
+	if (seen == 0.0 && fade == 0.0 && !hidden)
 		discard;
 	if (!fresh)
 	{
@@ -87,5 +87,22 @@ void main()
 	seen = max(seen, fade);
 	/* (even, and not 2: upscaler_writer.frag) */
 	uint level = min(uint(seen * 127.0 + 0.5), uint(UPSCALER_NEW * 0.5));
-	FragSeen = level < 2u ? 0.0 : float(level * 2u) / 255.0;
+	level = level < 2u ? 0u : level * 2u;
+	if (registers.before > 0.5 && level >= UPSCALER_MIXED)
+	{
+		vec2 was = gl_FragCoord.xy + (own ? upscaler_motion() : texelFetch(uBehind, pixel, 0).xy);
+		if (all(greaterThanEqual(was, vec2(0.0))) && all(lessThan(was * registers.inv_resolution, vec2(1.0))))
+		{
+			/* (but where it is far more than is mixed here, for that
+			 * alone is what the next frame has of it) */
+			uint less = upscaler_less(uint(texelFetch(uBefore, ivec2(was), 0).x * 255.0 + 0.5));
+			if (less <= level * 2u)
+				level = max(level, less);
+		}
+	}
+	FragSeen = float(level) / 255.0;
+	/* (for this one frame: odd, but for what is mixed with it, which is told
+	 * of in the next) */
+	if (hidden)
+		FragSeen = (level >= UPSCALER_MIXED ? UPSCALER_NEW : UPSCALER_NO_HISTORY) / 255.0;
 }

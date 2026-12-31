@@ -89,6 +89,7 @@ void main()
 	vec2 motion = upscaler_motion();
 	uint novelty = uint(vWriter.y) >> 8u;
 	bool front = (novelty & 2u) != 0u;
+	bool mixed = (word >> 24u) >= UPSCALER_MIXED;
 	/* (what fades is another colour than its history) */
 	float mask = max(front ? 2.0 : 0.0, float(novelty >> 2u) * UPSCALER_FADE);
 	if (registers.before > 1.5)
@@ -118,13 +119,15 @@ void main()
 						mask = UPSCALER_NO_HISTORY;
 				}
 				else if (level != 0u && (level & 1u) == 0u)
-					mask = max(mask, float(level + 1u));
+					mask = max(mask, mixed ? max(float(upscaler_less(level)) - 1.0, 0.0) : float(level + 1u));
 				/* what comes out from behind anything else has none either */
 				if (!front && upscaler_uncovered(was, motion))
 					mask = UPSCALER_NO_HISTORY;
 			}
 		}
 	}
+	if (mixed)
+		mask = min(mask, UPSCALER_NEW);
 	FragMotion = motion;
 	FragTranslucent = mask / 255.0;
 }

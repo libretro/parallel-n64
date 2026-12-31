@@ -11,6 +11,17 @@
  * jitter moves, and what stands still there shimmers. */
 #define UPSCALER_NEW 230.0
 #define UPSCALER_NO_HISTORY 231.0
+/* How much has to be mixed over a pixel, of 255, for the frame before's mask
+ * to be told of as less: by a quarter each time, for its colour is of now. It
+ * is odd, but where what is mixed moves apart (upscaler_seen.frag): that is as
+ * much of its history as well, and one level more would hide it from the next
+ * frame. */
+#define UPSCALER_MIXED 26u
+uint upscaler_less(uint level)
+{
+	uint less = (level & 1u) == 0u ? level * 3u / 8u * 2u : 0u;
+	return less < 4u ? 0u : less;
+}
 /* and what a level of a thing that fades has of it (rdp_upscaler_vertex_t) */
 #define UPSCALER_FADE 14.0
 

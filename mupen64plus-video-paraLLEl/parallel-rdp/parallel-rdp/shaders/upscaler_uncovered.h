@@ -36,9 +36,13 @@ bool upscaler_nearer(vec2 at, bool front)
  * hides no more than the score does) */
 bool upscaler_uncovered(vec2 was, vec2 motion)
 {
-	if (!upscaler_nearer(was, false))
+	bool moved = max(abs(motion.x), abs(motion.y)) >= 0.5;
+	/* (what moves came out from what is in front of the scene as well, if
+	 * it is not there itself: a title that is blended is known by its
+	 * depth alone, its level in the mask is how much is seen through it) */
+	if (!upscaler_nearer(was, moved && gl_FragCoord.z > 0.0))
 		return false;
-	if (max(abs(motion.x), abs(motion.y)) >= 0.5)
+	if (moved)
 		return true;
 	return upscaler_nearer(was + vec2(1.0, 0.0), true) && upscaler_nearer(was - vec2(1.0, 0.0), true)
 		&& upscaler_nearer(was + vec2(0.0, 1.0), true) && upscaler_nearer(was - vec2(0.0, 1.0), true);

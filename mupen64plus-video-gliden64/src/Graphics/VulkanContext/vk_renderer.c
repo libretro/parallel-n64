@@ -4272,8 +4272,8 @@ static int upscaler_pipelines(vkr_renderer *r, VkShaderModule vs, VkShaderModule
  * names a texture to them */
 /* What it reads: who wrote each pixel, then of the frame before the mask (or
  * the motion drawn first) and the depth */
-#define UP_READS 3
-static const uint32_t up_reads[UP_READS] = { VKR_BIND_TEX0, VKR_BIND_TEX1, VKR_BIND_NOISE };
+#define UP_READS 4
+static const uint32_t up_reads[UP_READS] = { VKR_BIND_TEX0, VKR_BIND_TEX1, VKR_BIND_NOISE, VKR_BIND_ZLUT };
 
 static int upscaler_writer_init(vkr_renderer *r)
 {
@@ -4699,7 +4699,7 @@ static int upscaler_names(vkr_renderer *r, const vkr_frame *f, const vkr_up_set 
       ii[i].imageView = i / UP_READS == 2 ? f->up.view[UP_DEPTH]
          : i / UP_READS == 3 && what < 2 ? f->up.view[what ? UP_MV : UP_STEPS]
          : what == 1 && i > UP_READS && !(before && u->still) ? f->up.view[UP_MV]
-         : what && before ? before->view[what == 1 ? UP_MASK : UP_DEPTH] : w->view;
+         : what && before ? before->view[what == 2 ? UP_DEPTH : UP_MASK] : w->view;
       ii[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
       wr[i].dstSet = r->up_set[f - r->frames][i / UP_READS];

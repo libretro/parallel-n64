@@ -84,6 +84,13 @@ static granite_program_t *writer_program(granite_device_t *device, bool seen)
 	frag.sets[0].array_size[1] = 1;
 	/* and its depth */
 	frag.sets[0].array_size[2] = 1;
+	if (seen)
+	{
+		/* and its mask, where the other is what is behind */
+		frag.sets[0].separate_image_mask |= 1u << 3;
+		frag.sets[0].fp_mask |= 1u << 3;
+		frag.sets[0].array_size[3] = 1;
+	}
 	frag.push_constant_size = 64;
 	return granite_program_cache_graphics(&device->program_cache,
 			granite_program_cache_shader(&device->program_cache, upscaler_outline_vert,
@@ -667,6 +674,7 @@ void rdp_upscaler_motion_pass_writers(granite_device_t *device, granite_command_
 			granite_cb_set_storage_buffer(cb, 0, 0, writers->buffer, 0, writers->buffer->info.size);
 			granite_cb_set_texture(cb, 0, 1, push.before > 1.5f ? before->view : motion->view, -1);
 			granite_cb_set_texture(cb, 0, 2, before ? writers->depth_before->view : nothing->view, -1);
+			granite_cb_set_texture(cb, 0, 3, before ? before->view : nothing->view, -1);
 			set_push(cb, &push, true);
 			for (i = 0; i < geometry->num_draws; i++)
 				if (geometry->draws[i].flags & RDP_UPSCALER_BLENDED)
