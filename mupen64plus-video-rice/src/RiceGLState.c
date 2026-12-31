@@ -232,44 +232,22 @@ void RiceGL_UpdateClipRectangle(void)
 {
     int halfx, halfy, centerx, centery;
 
-    if( status.bHandleN64RenderTexture )
-    {
-        windowSetting.vpLeftW = 0;
-        windowSetting.vpTopW = 0;
-        windowSetting.vpRightW = newRenderTextureInfo.bufferWidth;
-        windowSetting.vpBottomW = newRenderTextureInfo.bufferHeight;
-        windowSetting.vpWidthW = newRenderTextureInfo.bufferWidth;
-        windowSetting.vpHeightW = newRenderTextureInfo.bufferHeight;
+    windowSetting.vpLeftW = (int)(gRSP.nVPLeftN * windowSetting.fMultX);
+    windowSetting.vpTopW = (int)(gRSP.nVPTopN  * windowSetting.fMultY);
+    windowSetting.vpRightW = (int)(gRSP.nVPRightN* windowSetting.fMultX);
+    windowSetting.vpBottomW = (int)(gRSP.nVPBottomN* windowSetting.fMultY);
+    windowSetting.vpWidthW = (int)((gRSP.nVPRightN - gRSP.nVPLeftN + 1) * windowSetting.fMultX);
+    windowSetting.vpHeightW = (int)((gRSP.nVPBottomN - gRSP.nVPTopN + 1) * windowSetting.fMultY);
 
-        gRSP.vtxXMul = windowSetting.vpWidthW/2.0f;
-        gRSP.vtxXAdd = gRSP.vtxXMul + windowSetting.vpLeftW;
-        gRSP.vtxYMul = -windowSetting.vpHeightW/2.0f;
-        gRSP.vtxYAdd = windowSetting.vpHeightW/2.0f + windowSetting.vpTopW;
+    gRSP.vtxXMul = windowSetting.vpWidthW/2.0f;
+    gRSP.vtxXAdd = gRSP.vtxXMul + windowSetting.vpLeftW;
+    gRSP.vtxYMul = -windowSetting.vpHeightW/2.0f;
+    gRSP.vtxYAdd = windowSetting.vpHeightW/2.0f + windowSetting.vpTopW;
 
-        halfx = newRenderTextureInfo.bufferWidth/2;
-        halfy = newRenderTextureInfo.bufferHeight/2;
-        centerx = halfx;
-        centery = halfy;
-    }
-    else
-    {
-        windowSetting.vpLeftW = (int)(gRSP.nVPLeftN * windowSetting.fMultX);
-        windowSetting.vpTopW = (int)(gRSP.nVPTopN  * windowSetting.fMultY);
-        windowSetting.vpRightW = (int)(gRSP.nVPRightN* windowSetting.fMultX);
-        windowSetting.vpBottomW = (int)(gRSP.nVPBottomN* windowSetting.fMultY);
-        windowSetting.vpWidthW = (int)((gRSP.nVPRightN - gRSP.nVPLeftN + 1) * windowSetting.fMultX);
-        windowSetting.vpHeightW = (int)((gRSP.nVPBottomN - gRSP.nVPTopN + 1) * windowSetting.fMultY);
-
-        gRSP.vtxXMul = windowSetting.vpWidthW/2.0f;
-        gRSP.vtxXAdd = gRSP.vtxXMul + windowSetting.vpLeftW;
-        gRSP.vtxYMul = -windowSetting.vpHeightW/2.0f;
-        gRSP.vtxYAdd = windowSetting.vpHeightW/2.0f + windowSetting.vpTopW;
-
-        halfx = gRSP.nVPWidthN/2;
-        halfy = gRSP.nVPHeightN/2;
-        centerx = gRSP.nVPLeftN+halfx;
-        centery = gRSP.nVPTopN+halfy;
-    }
+    halfx = gRSP.nVPWidthN/2;
+    halfy = gRSP.nVPHeightN/2;
+    centerx = gRSP.nVPLeftN+halfx;
+    centery = gRSP.nVPTopN+halfy;
 
     /* the clip rectangle, by the scissor */
     gRSP.clip_ratio_left = centerx - halfx * gRSP.clip_ratio_negx;

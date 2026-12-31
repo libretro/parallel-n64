@@ -63,10 +63,31 @@ void rdp_images_destroy(rdp_images *s)
    s->ops = ops;
 }
 
-bool rdp_images_set(rdp_images *s, uint32_t format, uint32_t size, uint32_t width, uint32_t address, uint32_t picture)
+/* A picture is at @address, or a few lines on, as an interlaced one's is */
+static bool is_shown(const rdp_images *s, uint32_t address, uint32_t width)
+{
+   unsigned i;
+
+   for (i = 0; i < sizeof(s->shown) / sizeof(s->shown[0]); i++)
+      if (s->shown[i] && s->shown[i] - address <= 4 * width)
+         return true;
+   return false;
+}
+
+bool rdp_images_set(rdp_images *s, uint32_t format, uint32_t size, uint32_t width, uint32_t address, uint32_t picture,
+      uint32_t origin)
 {
    uint32_t widest = 0;
    unsigned i;
+
+   /* the last one shown to the front */
+   if (s->shown[0] != origin)
+   {
+      for (i = 1; i < sizeof(s->shown) / sizeof(s->shown[0]) - 1 && s->shown[i] != origin; i++)
+         ;
+      memmove(s->shown + 1, s->shown, i * sizeof(s->shown[0]));
+      s->shown[0] = origin;
+   }
 
    rdp_images_leave(s);
    s->widths[0] = MAX(s->widths[0], width);
@@ -76,6 +97,7 @@ bool rdp_images_set(rdp_images *s, uint32_t format, uint32_t size, uint32_t widt
     * set that, as the widest there is. What is not RGBA is no texture on the
     * GPU: it is drawn as it was, where it can be. */
    s->wanted  = width != picture && width < widest && format == G_IM_FMT_RGBA && size >= G_IM_SIZ_16b;
+   s->colorless = size < G_IM_SIZ_16b && !is_shown(s, address, width);
    s->address = address;
    s->width   = width;
    s->size    = size;

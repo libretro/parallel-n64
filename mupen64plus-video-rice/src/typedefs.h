@@ -315,24 +315,12 @@ typedef struct {
 
 typedef struct
 {
-    unsigned int    dwFormat;
-    unsigned int    dwSize;
     unsigned int    dwWidth;
     unsigned int    dwAddr;
-
-    unsigned int    dwLastWidth;
-    unsigned int    dwLastHeight;
-
     unsigned int    dwHeight;
-    unsigned int    dwMemSize;
 
-    bool                bCopied;
-    unsigned int    dwCopiedAtFrame;
-
-    unsigned int    dwCRC;
     unsigned int    lastUsedFrame;
     unsigned int    bUsedByVIAtFrame;
-    unsigned int    lastSetAtUcode;
 } RecentCIInfo;
 
 typedef struct

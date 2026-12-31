@@ -21,8 +21,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define _FRAME_BUFFER_H_
 
 #include "typedefs.h"
-#include "RenderTexture.h"
-#include "TextureManager.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,36 +33,28 @@ void TexRectToFrameBuffer_8b(uint32_t dwXL, uint32_t dwYL, uint32_t dwXH, uint32
 /* an A8R8G8B8 pixel as RGBA 5551 */
 uint16_t ConvertRGBATo555(uint32_t color32);
 
-extern RenderTextureInfo gRenderTextureInfos[];
-extern RenderTextureInfo *g_pRenderTextureInfo;
-extern RenderTextureInfo newRenderTextureInfo;
-extern int numOfTxtBufInfos;
-
 extern RecentCIInfo g_RecentCIInfo[];
 extern RecentViOriginInfo g_RecentVIOriginInfo[];
 extern RecentCIInfo *g_uRecentCIInfoPtrs[5];
 
-/* FrameBuffer.c's: the N64 colour images seen and the textures they are
-   drawn into. Set up for a new context, and their textures deleted */
+/* FrameBuffer.c's: the N64 colour images seen. Set up for a new context */
 void RiceFB_Initialize(void);
-void RiceFB_CloseUp(void);
-/* the colour image set; the render texture drawn into made active, on
-   its first draw */
+/* the colour image set; its first draw */
 void RiceFB_SetCIAddr(const SetImgInfo *newCI);
-void RiceFB_ActiveTextureBuffer(void);
+void RiceFB_Begin(void);
 /* the VI showing addr */
 void RiceFB_SetAddrBeDisplayed(uint32_t addr);
-/* the CPU reading a colour image at addr */
-void RiceFB_FrameBufferReadByCPU(uint32_t addr);
-/* the render textures RDRAM no longer holds dropped */
-void RiceFB_CheckRenderTextureCRCInRDRAM(void);
+/* whether texture rectangles of tile @t are copied into the colour image in
+   RDRAM (TexRectToFrameBuffer_8b), and the rows it has then */
+bool RiceFB_TakesTexels(uint32_t t);
+extern uint32_t g_droppedImageHeight;
+
+/* What is drawn to the colour image is not drawn: it is no picture, by what
+   is known of it here, or it has no colours. (RiceImage.h) */
+#define RICE_CI_IS_DROPPED()    (status.bN64IsDrawingTextureBuffer || RiceImage_Colorless())
 
 #ifdef __cplusplus
 }
-#endif
-
-#ifdef __cplusplus
-extern RenderTextureInfo g_ZI_saves[2];
 #endif
 
 #endif

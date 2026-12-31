@@ -128,10 +128,6 @@ static void modify_vertex(void)
    gRSP.nVPHeightN = 100;
    ricegSPModifyVertex(5, G_MWO_POINT_XYSCREEN, (uint32_t)(481 << 16) | 220);
    CHECK(xyz[1] == 80.25f * 2 / 160.0f - 1.0f && xyz[2] == 0.5f && xyz[3] == 0.25f);
-   status.bHandleN64RenderTexture = true;
-   ricegSPModifyVertex(5, G_MWO_POINT_XYSCREEN, (uint32_t)(400 << 16) | (uint32_t)(-40 & 0xFFFF));
-   CHECK(xyz[1] == -60.0f * 2 / 320.0f);     /* a texture's has none */
-   status.bHandleN64RenderTexture = false;
    /* the depth, s15.16 by the viewport's */
    gRSP.fViewScaleZ = 400.0f;
    gRSP.fViewTransZ = 500.0f;

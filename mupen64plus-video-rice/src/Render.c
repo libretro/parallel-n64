@@ -31,6 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Debugger.h"
 #include "DecodedMux.h"
 #include "FrameBuffer.h"
+#include "RiceImage.h"
 #include "GraphicsContext.h"
 #include "RenderBase.h"
 #include "RiceCombiner.h"
@@ -259,11 +260,8 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
 {
     float depth;
 
-    if (g_CI.dwSize < G_IM_SIZ_16b && frameBufferOptions.bIgnore)
+    if (RiceImage_Colorless())
         return true;
-
-    if (status.bHandleN64RenderTexture && !status.bDirectWriteIntoRDRAM)
-        status.bFrameBufferIsDrawn = true;
 
     if (status.bVIOriginIsUpdated == true && currentRomOptions.screenUpdateSetting == SCREEN_UPDATE_AT_1ST_PRIMITIVE)
     {
@@ -386,28 +384,16 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         }
     }
 
-    if (status.bN64IsDrawingTextureBuffer)
-    {
-        if (frameBufferOptions.bIgnore || (frameBufferOptions.bIgnoreRenderTextureIfHeightUnknown && newRenderTextureInfo.knownHeight == 0))
-            return true;
-    }
+    if (RICE_CI_IS_DROPPED())
+        return true;
 
     PrepareTextures();
-
-    if (status.bHandleN64RenderTexture && g_pRenderTextureInfo->CI_Info.dwSize == G_IM_SIZ_8b)
-        return true;
 
     if (!(rice_combiner.tex0Enabled || rice_combiner.tex1Enabled) && gRDP.otherMode.cycle_type != G_CYC_COPY)
     {
         RiceRender_FillRect(nX0, nY0, nX1, nY1, gRDP.primitiveColor);
         return true;
     }
-
-    if (IsUsedAsDI(g_CI.dwAddr) && !status.bHandleN64RenderTexture)
-        status.bFrameBufferIsDrawn = true;
-
-    if (status.bHandleN64RenderTexture && !status.bDirectWriteIntoRDRAM)
-        status.bFrameBufferIsDrawn = true;
 
     if (options.bEnableHacks && !__RSP.bLLE)
     {
@@ -626,11 +612,8 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
     bool savedZBuffer;
     TexCord uv1[2], uv2[2];
 
-    if (status.bHandleN64RenderTexture && !status.bDirectWriteIntoRDRAM)
-    {
-        status.bFrameBufferIsDrawn = true;
-        status.bFrameBufferDrawnByTriangles = true;
-    }
+    if (RiceImage_Colorless())
+        return true;
 
     PrepareTextures();
 
@@ -696,9 +679,6 @@ void RiceRender_SetViewport(int nLeft, int nTop, int nRight, int nBottom, int ma
 {
     static float MultX = 0, MultY = 0;
 
-    if (status.bHandleN64RenderTexture)
-        return;
-
     if (gRSP.nVPLeftN == nLeft && gRSP.nVPTopN == nTop &&
         gRSP.nVPRightN == nRight && gRSP.nVPBottomN == nBottom &&
         MultX == windowSetting.fMultX && MultY == windowSetting.fMultY)
@@ -739,7 +719,7 @@ bool RiceRender_DrawTriangles(void)
     static bool skipNext = false;
 
     if (!status.bCIBufferIsRendered)
-        RiceFB_ActiveTextureBuffer();
+        RiceFB_Begin();
 
     if (status.bVIOriginIsUpdated == true && currentRomOptions.screenUpdateSetting == SCREEN_UPDATE_AT_1ST_PRIMITIVE)
     {
@@ -767,7 +747,7 @@ bool RiceRender_DrawTriangles(void)
         }
     }
 
-    if (status.bN64IsDrawingTextureBuffer && frameBufferOptions.bIgnore)
+    if (RICE_CI_IS_DROPPED())
     {
         gRSP.numVertices = 0;
         gRSP.maxVertexID = 0;
@@ -781,21 +761,8 @@ bool RiceRender_DrawTriangles(void)
         return true;
     }
 
-    if (IsUsedAsDI(g_CI.dwAddr) && !status.bHandleN64RenderTexture)
-        status.bFrameBufferIsDrawn = true;
-
     if (gRSP.numVertices == 0)
         return true;
-
-    if (status.bHandleN64RenderTexture)
-    {
-        g_pRenderTextureInfo->maxUsedHeight = g_pRenderTextureInfo->N64Height;
-        if (!status.bDirectWriteIntoRDRAM)
-        {
-            status.bFrameBufferIsDrawn = true;
-            status.bFrameBufferDrawnByTriangles = true;
-        }
-    }
 
     /* the hacks' textures at half scale; texture 0 only when it is
        drawn with, to keep the thin black lines away */
@@ -814,9 +781,6 @@ bool RiceRender_DrawTriangles(void)
         if (rice_combiner.tex1Enabled)
             RiceRender_HalveTexCoords(1, gRSP.tex1OffsetX, gRSP.tex1OffsetY);
     }
-
-    if (status.bHandleN64RenderTexture && g_pRenderTextureInfo->CI_Info.dwSize == G_IM_SIZ_8b)
-        RiceGL_ZBufferEnable(false);
 
     RiceGL_ApplyScissorWithClipRatio(false);
 

@@ -46,7 +46,7 @@ void ricegSPModifyVertex(uint32_t vtx, uint32_t where, uint32_t val)
             /* in quarters of a pixel */
             float x = (int16_t)(uint16_t)(val>>16) / 4.0f;
             float y = (int16_t)(uint16_t)(val&0xFFFF) / 4.0f;
-            const bool viewport = !status.bHandleN64RenderTexture && gRSP.nVPWidthN > 0 && gRSP.nVPHeightN > 0;
+            const bool viewport = gRSP.nVPWidthN > 0 && gRSP.nVPHeightN > 0;
 
             if( options.bEnableHacks && ((*gfx_info.VI_X_SCALE_REG)&0xF) != 0 )
             {

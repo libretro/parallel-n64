@@ -44,26 +44,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 /* the sprites and backgrounds: each its texture loaded, then drawn */
 
-/* a draw into the N64's render texture */
-static void RiceRender_RenderTextureDrawn(void)
-{
-    if( status.bHandleN64RenderTexture )
-    {
-        g_pRenderTextureInfo->maxUsedHeight = g_pRenderTextureInfo->N64Height;
-        if( !status.bDirectWriteIntoRDRAM )
-        {
-            status.bFrameBufferIsDrawn = true;
-            status.bFrameBufferDrawnByTriangles = true;
-        }
-    }
-}
-
-/* a sprite drawn into the colour image */
-static void RiceRender_SpriteDrawn(void)
+/* a sprite drawn into the colour image: false where it is not */
+static bool RiceRender_SpriteDrawn(void)
 {
     if( !status.bCIBufferIsRendered )
-        RiceFB_ActiveTextureBuffer();
-    RiceRender_RenderTextureDrawn();
+        RiceFB_Begin();
+    return !RiceImage_Colorless();
 }
 
 /* the texture, with RDRAM from its address on */
@@ -160,7 +146,8 @@ void RiceRender_DrawSprite2D(Sprite2DInfo *info)
     float t0, s0, t1, s1;
     float depth;
 
-    RiceRender_SpriteDrawn();
+    if( !RiceRender_SpriteDrawn() )
+        return;
 
     gti.Format  = info->spritePtr->SourceImageType;
     gti.Size    = info->spritePtr->SourceImageBitSize;
@@ -284,7 +271,8 @@ void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile)
     const float Y = rsp_s2dex_place(gSP.objRendermode, gObjMtxReal.Y);
     int i;
 
-    RiceRender_SpriteDrawn();
+    if( !RiceRender_SpriteDrawn() )
+        return;
     RiceRender_SetRectCombinerAndBlender();
 
     depth = -RiceRender_RectDepth();
@@ -396,7 +384,8 @@ void RiceRender_ObjBGCopy(uObjBg *info)
         RiceRender_SetCurrentTextureEntry(0, RiceRender_LoadRDRAM(&gti));
 
     /* the draw */
-    RiceRender_SpriteDrawn();
+    if( !RiceRender_SpriteDrawn() )
+        return;
     RiceRender_SetRectCombinerAndBlender();
 
     frameH = info->frameH;
@@ -468,13 +457,9 @@ void RiceRender_ObjBG1CYC(uObjScaleBg *bg)
     }
 
     /* the draw */
-    if( !status.bCIBufferIsRendered )
-        RiceFB_ActiveTextureBuffer();
-
-    if( g_curRomInfo.bDisableObjBG )
+    if( !RiceRender_SpriteDrawn() || g_curRomInfo.bDisableObjBG )
         return;
 
-    RiceRender_RenderTextureDrawn();
     RiceRender_SetRectCombinerAndBlender();
 
     x0 = bg->frameX / 4.0f;
@@ -503,7 +488,8 @@ void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR)
     float u0, u1, v0, v1, depth;
     GLint iClampS, iClampT;
 
-    RiceRender_SpriteDrawn();
+    if( !RiceRender_SpriteDrawn() )
+        return;
     RiceRender_SetRectCombinerAndBlender();
 
     RiceRender_ObjectAxis(&ax, kind, sprite, 0, false, &u0, &u1);

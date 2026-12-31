@@ -197,10 +197,16 @@ bool RiceImage_Wanted(void)
     return images.wanted;
 }
 
+bool RiceImage_Colorless(void)
+{
+    return images.colorless;
+}
+
 bool RiceImage_Set(const SetImgInfo *ci)
 {
     return rdp_images_set(&images, ci->dwFormat, ci->dwSize, ci->dwWidth, ci->dwAddr & (g_dwRamSize - 1),
-          images.current ? window.uViWidth : windowSetting.uViWidth);
+          images.current ? window.uViWidth : windowSetting.uViWidth,
+          *gfx_info.VI_ORIGIN_REG & (g_dwRamSize - 1));
 }
 
 void RiceImage_Begin(void)

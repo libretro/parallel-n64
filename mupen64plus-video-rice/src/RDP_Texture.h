@@ -1069,7 +1069,7 @@ void DLParser_TexRect(Gfx *gfx)
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
 
    if( !status.bCIBufferIsRendered )
-      RiceFB_ActiveTextureBuffer();
+      RiceFB_Begin();
 
    status.primitiveType = PRIM_TEXTRECT;
 
@@ -1123,7 +1123,7 @@ void DLParser_TexRect(Gfx *gfx)
       coverage_texrect(gfx->words.w0, gfx->words.w1, dwCmd2, dwCmd3);
 
    /* Hack for Mario Tennis */
-   if( !status.bHandleN64RenderTexture && !RiceImage_Wanted() && g_CI.dwAddr == g_ZI.dwAddr )
+   if( !status.bN64IsDrawingTextureBuffer && !RiceImage_Wanted() && g_CI.dwAddr == g_ZI.dwAddr )
       return;
 
    lr_x = (((gfx->words.w0)>>12)&0x0FFF)/4;
@@ -1193,44 +1193,16 @@ void DLParser_TexRect(Gfx *gfx)
    }
    else
    {
-      if( status.bHandleN64RenderTexture && /* status.bDirectWriteIntoRDRAM && */
-            g_pRenderTextureInfo->CI_Info.dwFormat == gDP.tiles[tileno].format && 
-            g_pRenderTextureInfo->CI_Info.dwSize == gDP.tiles[tileno].size && 
-            gDP.tiles[tileno].format == G_IM_FMT_CI && gDP.tiles[tileno].size == G_IM_SIZ_8b )
+      if( RiceFB_TakesTexels(tileno) )
       {
-         if( options.enableHackForGames == HACK_FOR_YOSHI )
-         {
-            /* Hack for Yoshi background image */
-            PrepareTextures();
-            TexRectToFrameBuffer_8b(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1, tileno);
-         }
-         else
-         {
-            if( frameBufferOptions.bUpdateCIInfo )
-            {
-               PrepareTextures();
-               TexRectToFrameBuffer_8b(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1, tileno);
-            }
-
-            if( !status.bDirectWriteIntoRDRAM )
-            {
-               RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
-
-               status.dwNumTrisRendered += 2;
-            }
-         }
+         /* (Yoshi's Story's backgrounds) */
+         PrepareTextures();
+         TexRectToFrameBuffer_8b(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1, tileno);
       }
-      else
-      {
-         RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
-         status.bFrameBufferDrawnByTriangles = true;
+      RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
 
-         status.dwNumTrisRendered += 2;
-      }
+      status.dwNumTrisRendered += 2;
    }
-
-   if( status.bHandleN64RenderTexture )
-      g_pRenderTextureInfo->maxUsedHeight = MAX(g_pRenderTextureInfo->maxUsedHeight,(int)lr_y);
 
    ForceMainTextureIndex(curTile);
 }
@@ -1257,7 +1229,8 @@ void DLParser_TexRectFlip(Gfx *gfx)
    uint32_t dwCmd2;
    uint32_t dwPC;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    status.bCIBufferIsRendered = true;
+    if( !status.bCIBufferIsRendered )
+        RiceFB_Begin();
     status.primitiveType = PRIM_TEXTRECTFLIP;
 
     /* This command used 128bits, and not 64 bits. This means that we have to look one */
@@ -1312,9 +1285,6 @@ void DLParser_TexRectFlip(Gfx *gfx)
 
     RiceRender_TexRectFlip(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY);
     status.dwNumTrisRendered += 2;
-
-    if( status.bHandleN64RenderTexture )
-       g_pRenderTextureInfo->maxUsedHeight = MAX(g_pRenderTextureInfo->maxUsedHeight,(int)(ul_y + (lr_x - ul_x)));
 
     ForceMainTextureIndex(curTile);
 }

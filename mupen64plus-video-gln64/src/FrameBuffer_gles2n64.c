@@ -99,7 +99,8 @@ const rdp_image *FrameBuffer_GetCurrent(void)
 void FrameBuffer_SetColorImage(uint32_t format, uint32_t size, uint32_t width, uint32_t address)
 {
    OGL_DrawTriangles();
-   rdp_images_set(&images, format, size, width, address, gln64VI.width);
+   rdp_images_set(&images, format, size, width, address, gln64VI.width,
+         *gfx_info.VI_ORIGIN_REG & (RDRAMSize - 1));
 }
 
 void FrameBuffer_Begin(void)

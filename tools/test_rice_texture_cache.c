@@ -12,9 +12,6 @@
  *   * the texels past those loaded clamped, mirrored or wrapped, each way,
  *     as the tile says, and on the GPU once with them;
  *   * a texture made smaller than asked loaded to the size made;
- *   * render textures: given back as they are when of the texture's format
- *     and size, loaded from otherwise (as intensity for I and IA colour
- *     images), and their CRC and frame used;
  *   * textures unused five seconds let go, but not those bound, those used
  *     since, or others in their bucket; all let go on recycling and clean
  *     up (the black texture too), nothing left behind;
@@ -188,50 +185,6 @@ CTexture *COGLTexture_New(uint32_t width, uint32_t height, TextureUsage usage)
    return tex;
 }
 
-/* render textures: one, at @rt_addr, of @rt_fmt and size, drawn at frame
-   @rt_frame with CRC @rt_crc */
-static int rt_idx = -1, rt_loads, rt_after_backbuf;
-static uint32_t rt_addr, rt_fmt, rt_siz, rt_crc, rt_frame, ci_fmt, bb_memsize;
-static TxtrCacheEntry rt_entry;
-/* with @rt_after_backbuf, a render texture only once the back buffers
-   were looked at (one made of a back buffer) */
-int RiceFB_CheckAddrInRenderTextures(uint32_t addr)
-{
-   if (rt_after_backbuf == 1)
-      return -1;
-   return addr == rt_addr ? rt_idx : -1;
-}
-int RiceFB_CheckAddrInBackBuffers(uint32_t addr, uint32_t memsize)
-{
-   bb_memsize = memsize;
-   if (rt_after_backbuf)
-      rt_after_backbuf = 2;
-   return addr == rt_addr ? rt_idx : -1;
-}
-TxtrCacheEntry *RiceFB_RenderTextureEntry(int idx, const TxtrInfo *ti)
-{
-   CHECK(idx == rt_idx);
-   if (ti->Format != rt_fmt || ti->Size != rt_siz)
-      return NULL;
-   rt_entry.ti = *ti;
-   return &rt_entry;
-}
-uint32_t RiceFB_RenderTextureCRC(int idx) { (void)idx; return rt_crc; }
-uint32_t RiceFB_RenderTextureUpdatedAt(int idx) { (void)idx; return rt_frame; }
-uint32_t RiceFB_CIFormat(void) { return ci_fmt; }
-void RiceFB_LoadTextureFromRenderTexture(TxtrCacheEntry *pEntry, int idx)
-{
-   DrawInfo di;
-   uint32_t i;
-   CHECK(idx == rt_idx);
-   CTexture_StartUpdate(pEntry->pTexture, &di);
-   /* A 80, R 30, G 60, B 90, plus the texel's place in each */
-   for (i = 0; i < di.dwCreatedWidth * di.dwCreatedHeight; i++)
-      ((uint32_t *)di.lpSurface)[i] = 0x80306090 + 0x010101 * i;
-   CTexture_EndUpdate(pEntry->pTexture);
-   rt_loads++;
-}
-
 /* ---- textures in RDRAM ---- */
 /* the palette in RDRAM (as a sprite's is) */
 #define pal ((uint16_t *)(ram + 0x8000))
@@ -289,10 +242,8 @@ static void reset(void)
    memset(g_textures, 0, sizeof(g_textures));
    memset(&gDP, 0, sizeof(gDP));
    gDP.otherMode.h = 0x0C00; /* no texel converted */
-   rt_idx = -1;
-   rt_addr = 0xFFFFFFFF;
    made_cap = 1024;
-   uploads = releases = made = rt_loads = 0;
+   uploads = releases = made = 0;
    status.gDlistCount = 1;
    status.gRDPTime = 1;
 }
@@ -558,81 +509,6 @@ static void expanded(void)
       e = TextureManager_GetTexture(&ti, false, true, false);
       CHECK(px(e, 3, 0) == UNTOUCHED);
    }
-}
-
-/* ---- render textures ---- */
-static void render_textures(void)
-{
-   TxtrInfo ti;
-   TxtrCacheEntry *e, *f;
-
-   reset();
-   memset(ram, 0, sizeof(ram));
-   rt_idx = 2;
-   rt_addr = 0x5000;
-   rt_fmt = G_IM_FMT_RGBA;
-   rt_siz = G_IM_SIZ_16b;
-   info(&ti, 0x5000, G_IM_FMT_RGBA, G_IM_SIZ_16b, 8, 4, 16);
-
-   /* checked against neither: from RDRAM */
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e && e != &rt_entry && made == 1 && rt_loads == 0);
-
-   /* render textures checked: the render texture itself, of this format */
-   frameBufferOptions.bCheckRenderTextures = true;
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e == &rt_entry && TxtrInfo_Equal(&rt_entry.ti, &ti) && made == 1);
-   /* unless written back to RDRAM */
-   frameBufferOptions.bWriteBackBufToRDRAM = true;
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e != &rt_entry);
-   frameBufferOptions.bWriteBackBufToRDRAM = false;
-   frameBufferOptions.bCheckRenderTextures = false;
-   /* back buffers checked: the render texture too */
-   frameBufferOptions.bCheckBackBufs = true;
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e == &rt_entry);
-   /* another address: from RDRAM */
-   info(&ti, 0x5800, G_IM_FMT_RGBA, G_IM_SIZ_16b, 8, 4, 16);
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e != &rt_entry && rt_loads == 0);
-
-   /* another format: loaded from the render texture, by its CRC */
-   info(&ti, 0x5000, G_IM_FMT_I, G_IM_SIZ_8b, 8, 4, 16);
-   ci_fmt = G_IM_FMT_RGBA;
-   rt_crc = 0x1234;
-   rt_frame = 1;
-   status.gRDPTime = 10;
-   status.gDlistCount = 10;
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e && e != &rt_entry && rt_loads == 1 && e->dwCRC == 0x1234);
-   CHECK(px(e, 0, 0) == 0x80306090);
-   /* the same CRC, drawn before it was last used: as it is */
-   status.gRDPTime = 11;
-   status.gDlistCount = 11;
-   f = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(f == e && rt_loads == 1);
-   /* drawn since: loaded again */
-   status.gRDPTime = 12;
-   rt_frame = 11;
-   f = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(f == e && rt_loads == 2);
-   /* as intensity, for an I colour image: (30 + 60 + 90) / 3 = 60 */
-   status.gRDPTime = 13;
-   rt_frame = 12;
-   ci_fmt = G_IM_FMT_I;
-   f = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(rt_loads == 3 && px(f, 0, 0) == 0x60606060);
-   /* each texel its own: (30 + i, 60 + i, 90 + i) */
-   CHECK(px(f, 1, 0) == 0x61616161 && px(f, 0, 1) == 0x68686868 && px(f, 7, 3) == 0x7F7F7F7F);
-   /* and IA: the alpha kept */
-   status.gRDPTime = 14;
-   rt_frame = 13;
-   ci_fmt = G_IM_FMT_IA;
-   f = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(rt_loads == 4 && px(f, 0, 0) == 0x80606060);
-   CHECK(px(f, 1, 0) == 0x80616161 && px(f, 7, 3) == 0x807F7F7F);
-   frameBufferOptions.bCheckBackBufs = false;
 }
 
 /* ---- letting go ---- */
@@ -1091,53 +967,6 @@ static void which_conversion(void)
    gDP.tiles[7].format = G_IM_FMT_RGBA;
 }
 
-/* ---- render textures, more ---- */
-static void more_render_textures(void)
-{
-   TxtrInfo ti;
-   TxtrCacheEntry *e;
-
-   reset();
-   memset(ram, 0, sizeof(ram));
-   rt_idx = 0;                                         /* the first */
-   rt_addr = 0x5000;
-   rt_fmt = G_IM_FMT_RGBA;
-   rt_siz = G_IM_SIZ_16b;
-   info(&ti, 0x5000, G_IM_FMT_RGBA, G_IM_SIZ_16b, 8, 4, 16);
-   frameBufferOptions.bCheckRenderTextures = true;
-   CHECK(TextureManager_GetTexture(&ti, false, true, false) == &rt_entry);
-   /* another format: loaded from it */
-   info(&ti, 0x5000, G_IM_FMT_I, G_IM_SIZ_8b, 8, 4, 16);
-   ci_fmt = G_IM_FMT_RGBA;
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e && e != &rt_entry && rt_loads == 1);
-   rt_loads = 0;
-   info(&ti, 0x5000, G_IM_FMT_RGBA, G_IM_SIZ_16b, 8, 4, 16);
-   frameBufferOptions.bCheckRenderTextures = false;
-
-   /* back buffers checked: the render texture too */
-   frameBufferOptions.bCheckBackBufs = true;
-   CHECK(TextureManager_GetTexture(&ti, false, true, false) == &rt_entry);
-   /* written back to RDRAM: neither */
-   frameBufferOptions.bWriteBackBufToRDRAM = true;
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e && e != &rt_entry && rt_loads == 0);
-   frameBufferOptions.bWriteBackBufToRDRAM = false;
-
-   /* a render texture made of a back buffer: found after them, the back
-      buffers looked at for the texture's bytes */
-   rt_after_backbuf = 1;
-   bb_memsize = 0;
-   CHECK(TextureManager_GetTexture(&ti, false, true, false) == &rt_entry && bb_memsize == 4 * 16);
-   rt_after_backbuf = 1;
-   info(&ti, 0x5000, G_IM_FMT_I, G_IM_SIZ_8b, 8, 4, 16);
-   ci_fmt = G_IM_FMT_RGBA;
-   e = TextureManager_GetTexture(&ti, false, true, false);
-   CHECK(e && e != &rt_entry && rt_loads == 1);
-   rt_after_backbuf = 0;
-   frameBufferOptions.bCheckBackBufs = false;
-}
-
 int main(void)
 {
    gfx_info.RDRAM = ram;
@@ -1154,8 +983,6 @@ int main(void)
       TextureManager_CleanUp();
    }
    sixteen = 0;
-   render_textures();
-   more_render_textures();
    TextureManager_CleanUp();
    printf("rice texture cache: %s\n", failures ? "FAILED" : "ok");
    return failures ? 1 : 0;

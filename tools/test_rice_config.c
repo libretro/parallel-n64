@@ -132,12 +132,31 @@ static uint32_t fold(uint32_t h, const void *p, size_t n)
    return h;
 }
 
+#define FOLD(h, v) fold((h), &(v), sizeof(v))
+
+static uint32_t fold_rom(uint32_t h, const RomOptions *o)
+{
+   h = FOLD(h, o->N64FrameBufferEmuType);
+   h = FOLD(h, o->N64RenderToTextureEmuType);
+   h = FOLD(h, o->screenUpdateSetting);
+   h = FOLD(h, o->bNormalCombiner);
+   h = FOLD(h, o->bNormalBlender);
+   h = FOLD(h, o->bFastTexCRC);
+   return FOLD(h, o->bAccurateTextureMapping);
+}
+
+static uint32_t fold_fb(uint32_t h)
+{
+   h = FOLD(h, frameBufferOptions.bUpdateCIInfo);
+   return FOLD(h, frameBufferOptions.bSupportRenderTextures);
+}
+
 static uint32_t fold_options(uint32_t h)
 {
    h = fold(h, &options, sizeof(options));
-   h = fold(h, &defaultRomOptions, sizeof(defaultRomOptions));
-   h = fold(h, &currentRomOptions, sizeof(currentRomOptions));
-   h = fold(h, &frameBufferOptions, sizeof(frameBufferOptions));
+   h = fold_rom(h, &defaultRomOptions);
+   h = fold_rom(h, &currentRomOptions);
+   h = fold_fb(h);
    h = fold(h, &windowSetting.uDisplayWidth, sizeof(windowSetting.uDisplayWidth));
    h = fold(h, &windowSetting.uDisplayHeight, sizeof(windowSetting.uDisplayHeight));
    h = fold(h, &windowSetting.bVerticalSync, sizeof(windowSetting.bVerticalSync));
@@ -311,7 +330,7 @@ static uint32_t run_names(void)
          set_name(buf);
          GenerateCurrentRomOptions();
          h = fold(h, &options.enableHackForGames, sizeof(options.enableHackForGames));
-         h = fold(h, &frameBufferOptions, sizeof(frameBufferOptions));
+         h = fold_fb(h);
       }
 
    /* a few by what they must give */
@@ -330,7 +349,6 @@ static uint32_t run_names(void)
    set_name("MARIOGOLF64");
    GenerateCurrentRomOptions();
    CHECK(options.enableHackForGames == HACK_FOR_MARIO_GOLF);
-   CHECK(frameBufferOptions.bIgnoreRenderTextureIfHeightUnknown);
    return h;
 }
 
@@ -356,7 +374,6 @@ static uint32_t run_rom_options(void)
                   g_curRomInfo.dwFastTextureCRC        = (r >> 4) & 3;
                   g_curRomInfo.dwAccurateTextureMapping = (r >> 6) & 3;
                   defaultRomOptions.N64FrameBufferEmuType          = (r >> 8) % 11;
-                  defaultRomOptions.N64FrameBufferWriteBackControl = (r >> 12) % 8;
                   defaultRomOptions.N64RenderToTextureEmuType      = (r >> 16) % 6;
                   defaultRomOptions.screenUpdateSetting            = (r >> 20) % 8;
                   options.bFullTMEM = (r >> 24) & 1;
@@ -378,8 +395,7 @@ static uint32_t run_rom_options(void)
    GenerateCurrentRomOptions();
    /* any frame-buffer emulation is only ignored */
    CHECK(currentRomOptions.N64FrameBufferEmuType == FRM_BUF_IGNORE);
-   CHECK(frameBufferOptions.bUpdateCIInfo && frameBufferOptions.bIgnore);
-   CHECK(!frameBufferOptions.bProcessCPUWrite && !frameBufferOptions.bCheckBackBufs);
+   CHECK(frameBufferOptions.bUpdateCIInfo && !frameBufferOptions.bSupportRenderTextures);
 
    /* full TMEM: on by the option unless the ROM says, or by the ROM */
    options.bFullTMEM = true;  g_curRomInfo.dwFullTMEM = 0;
@@ -440,8 +456,8 @@ static uint32_t run_tv(void)
 /* what the C++ gave */
 static const uint32_t golden[6] =
 {
-   0x8de63dc9u, 0xd6c18fceu, 0x2380ab14u,
-   0x65fa7da3u, 0x78b4f379u, 0xc4fa4ab4u
+   0x427dae4cu, 0x81256824u, 0xab2810acu,
+   0x5f79c8d9u, 0x78b4f379u, 0xc4fa4ab4u
 };
 
 int main(void)

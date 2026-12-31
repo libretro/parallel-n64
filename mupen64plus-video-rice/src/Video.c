@@ -268,7 +268,6 @@ void riceRomClosed(void)
     RDP_Cleanup();
 
     RiceRender_Stop();
-    RiceFB_CloseUp();
     RiceGC_Release();
     video_started = false;
 
@@ -322,8 +321,6 @@ void riceUpdateScreen(void)
        return;
     }
 
-    if( status.bHandleN64RenderTexture )
-        RiceFB_CloseRenderTexture(true);
     /* a frame of the RDP's own lists has no display list's end */
     RiceImage_EndList();
     RiceImage_StartList();
@@ -470,7 +467,8 @@ void riceProcessDList(void)
 
 void riceFBRead(uint32_t addr)
 {
-    RiceFB_FrameBufferReadByCPU(addr);
+    /* what is drawn is not copied back to RDRAM */
+    (void)addr;
 }
 
 

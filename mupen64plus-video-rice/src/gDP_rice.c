@@ -198,16 +198,6 @@ static void FillRDRAM(uint32_t addr, uint32_t width, uint32_t bytes,
       }
 }
 
-/* a rectangle drawn, into the bounds of what was: the least left and
-   top, the greatest right and bottom (none yet: -1) */
-static void Rendered(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry)
-{
-   status.leftRendered   = status.leftRendered   < 0 ? ulx : MIN(ulx, status.leftRendered);
-   status.topRendered    = status.topRendered    < 0 ? uly : MIN(uly, status.topRendered);
-   status.rightRendered  = status.rightRendered  < 0 ? lrx : MAX(lrx, status.rightRendered);
-   status.bottomRendered = status.bottomRendered < 0 ? lry : MAX(lry, status.bottomRendered);
-}
-
 void ricegDPSetScissor(void *data, 
       uint32_t mode, float ulx, float uly, float lrx, float lry )
 {
@@ -253,10 +243,6 @@ void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
 
    /* TXTRBUF_DETAIL_DUMP(DebuggerAppendMsg("FillRect: X0=%d, Y0=%d, X1=%d, Y1=%d, Color=0x%08X", ulx, uly, lrx, lry, gRDP.originalFillColor);); */
 
-   /* Skip this */
-   if( status.bHandleN64RenderTexture && options.enableHackForGames == HACK_FOR_BANJO_TOOIE )
-      return;
-
    /* (the depth image's place can have another in it, but for a clear's color) */
    if (IsUsedAsDI(g_CI.dwAddr) && (!RiceImage_Wanted() || gRDP.originalFillColor == 0xFFFCFFFC))
    {
@@ -273,74 +259,14 @@ void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
    else if (RiceImage_Wanted())
    {
       if (!status.bCIBufferIsRendered)
-         RiceFB_ActiveTextureBuffer();
+         RiceFB_Begin();
       RiceRender_FillRect(ulx, uly, lrx, lry, gRDP.otherMode.cycle_type == G_CYC_FILL ? gRDP.fillColor : gRDP.primitiveColor);
-   }
-   else if( status.bHandleN64RenderTexture )
-   {
-      if( !status.bCIBufferIsRendered )
-         RiceFB_ActiveTextureBuffer();
-
-      Rendered(ulx, uly, lrx, lry);
-      g_pRenderTextureInfo->maxUsedHeight = MAX(g_pRenderTextureInfo->maxUsedHeight, (int)lry);
-
-      if( status.bDirectWriteIntoRDRAM || ( ulx ==0 && uly == 0 && (lrx == g_pRenderTextureInfo->N64Width || lrx == g_pRenderTextureInfo->N64Width-1 ) ) )
-      {
-         FillRDRAM(g_pRenderTextureInfo->CI_Info.dwAddr, g_pRenderTextureInfo->N64Width,
-               g_pRenderTextureInfo->CI_Info.dwSize == G_IM_SIZ_16b ? 2 : 1, ulx, uly, lrx, lry);
-
-         status.bFrameBufferDrawnByTriangles = false;
-      }
-      else
-      {
-         status.bFrameBufferDrawnByTriangles = true;
-      }
-      status.bFrameBufferDrawnByTriangles = true;
-
-      if( !status.bDirectWriteIntoRDRAM )
-      {
-         status.bFrameBufferIsDrawn = true;
-
-         /* if( ulx ==0 && uly ==0 && (lrx == g_pRenderTextureInfo->N64Width || lrx == g_pRenderTextureInfo->N64Width-1 ) && gRDP.fillColor == 0) */
-         /* { */
-         /* CRender::g_pRender->ClearBuffer(true,false); */
-         /* } */
-         /* else */
-         {
-            if( gRDP.otherMode.cycle_type == G_CYC_FILL )
-            {
-               RiceRender_FillRect(ulx, uly, lrx, lry, gRDP.fillColor);
-            }
-            else
-            {
-               COLOR primColor = gRDP.primitiveColor;
-               RiceRender_FillRect(ulx, uly, lrx, lry, primColor);
-            }
-         }
-      }
    }
    else
    {
-      if( frameBufferOptions.bSupportRenderTextures || frameBufferOptions.bCheckBackBufs )
-      {
-         if( !status.bCIBufferIsRendered ) RiceFB_ActiveTextureBuffer();
-
-         Rendered(ulx, uly, lrx, lry);
-      }
-
-      if( gRDP.otherMode.cycle_type == G_CYC_FILL )
-      {
-         if( !status.bHandleN64RenderTexture || g_pRenderTextureInfo->CI_Info.dwSize == G_IM_SIZ_16b )
-            RiceRender_FillRect(ulx, uly, lrx, lry, gRDP.fillColor);
-      }
-      else
-      {
-         COLOR primColor = gRDP.primitiveColor;
-         /* if( RGBA_GETALPHA(primColor) != 0 ) */
-         {
-            RiceRender_FillRect(ulx, uly, lrx, lry, primColor);
-         }
-      }
+      if( frameBufferOptions.bSupportRenderTextures && !status.bCIBufferIsRendered )
+         RiceFB_Begin();
+      RiceRender_FillRect(ulx, uly, lrx, lry, gRDP.otherMode.cycle_type == G_CYC_FILL ? gRDP.fillColor : gRDP.primitiveColor);
    }
 }
 

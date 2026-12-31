@@ -52,6 +52,9 @@ typedef struct rdp_images
    rdp_image *current;              /* drawn to, NULL: the picture */
    /* the color image set, and if it is one beside the picture */
    bool wanted;
+   /* or if it has no colors, of 8 bits or less, and is not where a picture
+    * is: what is drawn to it is not drawn */
+   bool colorless;
    uint32_t address, width, size;
    uint32_t rows;                   /* of the picture, drawn over since */
    /* what of TMEM is from one of them: from this place on, its first texel */
@@ -59,11 +62,14 @@ typedef struct rdp_images
    unsigned loads;
    uint32_t lists, draws;
    uint32_t widths[4];              /* the widest color image of this list and those before */
+   uint32_t shown[8];               /* where the VI had pictures last */
 } rdp_images;
 
-/* The color image of the commands that follow (@picture: the VI's width). If
- * it is one beside the picture, it is made where something is drawn to it. */
-bool rdp_images_set(rdp_images *s, uint32_t format, uint32_t size, uint32_t width, uint32_t address, uint32_t picture);
+/* The color image of the commands that follow (@picture and @origin: the VI's
+ * width and its origin in RDRAM). If it is one beside the picture, it is made
+ * where something is drawn to it. */
+bool rdp_images_set(rdp_images *s, uint32_t format, uint32_t size, uint32_t width, uint32_t address, uint32_t picture,
+      uint32_t origin);
 /* the picture drawn to again, until rdp_images_begin */
 void rdp_images_leave(rdp_images *s);
 /* before anything is drawn: the one drawn to, NULL for the picture. @bottom:

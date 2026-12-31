@@ -36,7 +36,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "ConvertImage.h"
 #include "GraphicsContext.h"
 #include "Render.h"
-#include "RenderTexture.h"
 #include "Video.h"
 #include "ucode.h"
 #include "../../Graphics/RSP/rsp_branch.h"
@@ -278,7 +277,8 @@ static bool g_otherModeOfRDP;
 SetImgInfo g_TI = { G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, 0 };
 SetImgInfo g_CI = { G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, 0 };
 SetImgInfo g_ZI = { G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, 0 };
-RenderTextureInfo g_ZI_saves[2];
+/* the last two depth images, and when they were set */
+static struct { uint32_t dwAddr, updateAtFrame; } g_ZI_saves[2];
 
 TMEMLoadMapInfo g_tmemLoadAddrMap[0x200];   /* Totally 4KB TMEM */
 TMEMLoadMapInfo g_tmemInfo0;                /* Info for Tmem=0 */
@@ -368,13 +368,10 @@ void DLParser_Init()
     RDP_ResetList();
     status.gRDPTime = 0;
     status.gDlistCount = 0;
-    status.gUcodeCount = 0;
     status.frameReadByCPU = false;
     status.SPCycleCount = 0;
     status.DPCycleCount = 0;
     status.bN64IsDrawingTextureBuffer = false;
-    status.bDirectWriteIntoRDRAM = false;
-    status.bHandleN64RenderTexture = false;
 
     status.bUcodeIsKnown = false;
     status.lastPurgeTimeTime = status.gRDPTime;
@@ -389,7 +386,7 @@ void DLParser_Init()
 
     status.UseLargerTile[0] = false;
     status.LargerTileRealLeft[0] = status.LargerTileRealLeft[1] = 0;
-    memset(&g_ZI_saves, 0, sizeof(RenderTextureInfo)*2);
+    memset(&g_ZI_saves, 0, sizeof(g_ZI_saves));
 
     for( i=0; i<8; i++ )
     {
@@ -412,7 +409,7 @@ void DLParser_Init()
     memset(&g_TmemFlag, 0, sizeof(g_TmemFlag));
     memset(&g_RecentCIInfo, 0, sizeof(RecentCIInfo)*5);
     memset(&g_RecentVIOriginInfo, 0, sizeof(RecentViOriginInfo)*5);
-    memset(&g_ZI_saves, 0, sizeof(RenderTextureInfo)*2);
+    memset(&g_ZI_saves, 0, sizeof(g_ZI_saves));
     memset(&g_ZI, 0, sizeof(SetImgInfo));
     memset(&g_CI, 0, sizeof(SetImgInfo));
     memset(&g_TI, 0, sizeof(SetImgInfo));
@@ -425,8 +422,6 @@ void DLParser_Init()
 
 void RDP_Cleanup()
 {
-    if( status.bHandleN64RenderTexture )
-        RiceFB_CloseRenderTexture(false);
     RiceImage_Destroy();
 }
 
@@ -856,9 +851,6 @@ void DLParser_Process(OSTask * pTask)
 
     status.bScreenIsDrawn = true;
 
-    if( currentRomOptions.N64RenderToTextureEmuType != TXT_BUF_NONE && defaultRomOptions.bSaveVRAM )
-        RiceFB_CheckRenderTextureCRCInRDRAM();
-
     g_pOSTask = pTask;
     
     DebuggerPauseCountN( NEXT_DLIST );
@@ -919,7 +911,6 @@ void DLParser_Process(OSTask * pTask)
         while( __RSP.PCi >= 0 )
         {
             Gfx *pgfx;
-            status.gUcodeCount++;
 
             /* one that runs off the end of RDRAM: no list ends there without
              * its end (a command may look at the next) */
@@ -1165,7 +1156,7 @@ void DLParser_SetScissor(Gfx *gfx)
          gRSP.real_clip_scissor_right != tempScissor.right || gRSP.real_clip_scissor_bottom != tempScissor.bottom)
    {
       memcpy(&(gRDP.scissor), &tempScissor, sizeof(ScissorType) );
-      if( !status.bHandleN64RenderTexture && !RiceImage_Current() )
+      if( !RiceImage_Current() && !(status.bN64IsDrawingTextureBuffer && frameBufferOptions.bSupportRenderTextures) )
          SetVIScales();
       /* a higher one than the image is made anew where it is drawn to */
       if (RiceImage_Current() && gRDP.scissor.bottom > (int)RiceImage_Current()->height)
@@ -1194,7 +1185,7 @@ void DLParser_FillRect(Gfx *gfx)
    DP_Timing(DLParser_FillRect);   /* fix me */
    status.primitiveType = PRIM_FILLRECT;
 
-   if( status.bN64IsDrawingTextureBuffer && frameBufferOptions.bIgnore )
+   if( status.bN64IsDrawingTextureBuffer )
       return;
 
    if( options.enableHackForGames == HACK_FOR_MARIO_TENNIS && !__RSP.bLLE )
@@ -1331,19 +1322,16 @@ void DLParser_SetZImg(Gfx *gfx)
     dwWidth = gfx->setimg.width + 1;
     dwAddr = RSPSegmentAddr((gfx->setimg.addr));
 
-    if( dwAddr != g_ZI_saves[0].CI_Info.dwAddr )
+    if( dwAddr != g_ZI_saves[0].dwAddr )
     {
-        g_ZI_saves[1].CI_Info.dwAddr    = g_ZI.dwAddr;
-        g_ZI_saves[1].CI_Info.dwFormat  = g_ZI.dwFormat;
-        g_ZI_saves[1].CI_Info.dwSize    = g_ZI.dwSize;
-        g_ZI_saves[1].CI_Info.dwWidth   = g_ZI.dwWidth;
-        g_ZI_saves[1].updateAtFrame     = g_ZI_saves[0].updateAtFrame;
+        g_ZI_saves[1].dwAddr        = g_ZI.dwAddr;
+        g_ZI_saves[1].updateAtFrame = g_ZI_saves[0].updateAtFrame;
 
-        g_ZI_saves[0].CI_Info.dwAddr    = g_ZI.dwAddr   = dwAddr;
-        g_ZI_saves[0].CI_Info.dwFormat  = g_ZI.dwFormat = dwFmt;
-        g_ZI_saves[0].CI_Info.dwSize    = g_ZI.dwSize   = dwSiz;
-        g_ZI_saves[0].CI_Info.dwWidth   = g_ZI.dwWidth  = dwWidth;
-        g_ZI_saves[0].updateAtFrame     = status.gDlistCount;
+        g_ZI_saves[0].dwAddr        = g_ZI.dwAddr = dwAddr;
+        g_ZI_saves[0].updateAtFrame = status.gDlistCount;
+        g_ZI.dwFormat = dwFmt;
+        g_ZI.dwSize   = dwSiz;
+        g_ZI.dwWidth  = dwWidth;
     }
     else
     {
@@ -1356,10 +1344,10 @@ void DLParser_SetZImg(Gfx *gfx)
 
 bool IsUsedAsDI(uint32_t addr)
 {
-    if( addr == g_ZI_saves[0].CI_Info.dwAddr )
+    if( addr == g_ZI_saves[0].dwAddr )
         return true;
-    if( addr == g_ZI_saves[1].CI_Info.dwAddr && status.gDlistCount - g_ZI_saves[1].updateAtFrame < 10 
-          && g_ZI_saves[1].CI_Info.dwAddr != 0 )
+    if( addr == g_ZI_saves[1].dwAddr && status.gDlistCount - g_ZI_saves[1].updateAtFrame < 10 
+          && g_ZI_saves[1].dwAddr != 0 )
        return true;
     return false;
 }
@@ -1429,7 +1417,7 @@ static void RDP_ListTriangle(Gfx *gfx)
     unsigned i, n;
     int list;
 
-    if (status.bN64IsDrawingTextureBuffer && frameBufferOptions.bIgnore)
+    if (RICE_CI_IS_DROPPED())
         return;
     n = rdp_tri_points(cmd, persp, points, &list);
     if (n < 3)

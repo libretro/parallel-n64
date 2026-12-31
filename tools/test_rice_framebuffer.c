@@ -6,7 +6,7 @@
  *     the texture read, nothing put on the GPU again;
  *   * 8 bits: the bytes the tile was loaded from, its pitch a row, from the
  *     tile's offset, stepped by the rectangle's texture scale, into the
- *     render texture's colour image, cut to its width and height;
+ *     colour image, cut to its width and height;
  *   * RGBA 5551 of A8R8G8B8: each channel's top five bits, alpha its top. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +14,7 @@
 
 #include "FrameBuffer.h"
 #include "RenderBase.h"
+#include "TextureManager.h"
 #include "Video.h"
 
 static int failures;
@@ -28,8 +29,7 @@ uint32_t g_dwRamSize = sizeof(ram);
 struct gDPInfo gDP;
 SetImgInfo g_CI;
 TMEMLoadMapInfo g_tmemLoadAddrMap[0x200];
-RenderTextureInfo gRenderTextureInfos[20];
-RenderTextureInfo *g_pRenderTextureInfo;
+uint32_t g_droppedImageHeight;
 
 /* ---- a texture of its own, counting its uploads ---- */
 static int uploads;
@@ -91,7 +91,6 @@ static uint8_t at8(uint32_t addr) { return ram[addr ^ 3]; }
 static void eight(void)
 {
    uint32_t i;
-   RenderTextureInfo *rt = &gRenderTextureInfos[3];
 
    memset(ram, 0, sizeof(ram));
    for (i = 0; i < 0x1000; i++)
@@ -101,11 +100,9 @@ static void eight(void)
    gRDP.tilesinfo[1].dwPitch = 32;
    gRDP.tilesinfo[1].hilite_sl = 2;
    gRDP.tilesinfo[1].hilite_tl = 1;
-   rt->N64Width = 20;
-   rt->N64Height = 10;
-   rt->CI_Info.dwAddr = 0x8000;
-   rt->CI_Info.dwWidth = 24;
-   g_pRenderTextureInfo = rt;
+   g_droppedImageHeight = 10;
+   g_CI.dwAddr = 0x8000;
+   g_CI.dwWidth = 24;
 
    /* scale 1: (x, y) from (x + 2, y + 1), 32 a row, to (x + 3, y + 4), 24 */
    TexRectToFrameBuffer_8b(3, 4, 7, 6, 0, 0, 4, 2, 1);
@@ -120,8 +117,8 @@ static void eight(void)
    CHECK(at8(0x8000 + 0 * 24 + 1) == (uint8_t)((1 * 32 + 2 + 2) * 7 + 1));
    CHECK(at8(0x8000 + 1 * 24 + 3) == (uint8_t)((4 * 32 + 2 + 6) * 7 + 1));
 
-   /* cut to the colour image's width and height (its pitch its width) */
-   rt->CI_Info.dwWidth = 20;
+   /* cut to the colour image's width and height */
+   g_CI.dwWidth = 20;
    memset(ram + 0x8000, 0, 0x1000);
    TexRectToFrameBuffer_8b(18, 8, 26, 14, 0, 0, 8, 6, 1);
    CHECK(at8(0x8000 + 8 * 20 + 19) != 0 && at8(0x8000 + 9 * 20 + 18) != 0);
@@ -132,17 +129,7 @@ static void eight(void)
    TexRectToFrameBuffer_8b(0, 10, 4, 12, 0, 0, 4, 2, 1);
    for (i = 0; i < 0x1000; i++)
       CHECK(ram[0x8000 + i] == 0);
-   /* a pitch wider than the width: no further than width times height
-      bytes (200; byte order within words as RDRAM's) */
-   rt->CI_Info.dwWidth = 24;
-   memset(ram + 0x8000, 0, 0x1000);
-   TexRectToFrameBuffer_8b(0, 8, 20, 10, 0, 0, 20, 2, 1);
-   CHECK(at8(0x8000 + 8 * 24 + 7) != 0 && at8(0x8000 + 8 * 24 + 4) != 0);
-   CHECK(at8(0x8000 + 8 * 24 + 8) == 0 && at8(0x8000 + 8 * 24 + 12) == 0);
-   CHECK(at8(0x8000 + 9 * 24 + 0) == 0);
-   CHECK(ram[0x8000 + 200] == 0);              /* (8 * 24 + 11) ^ 3: past it */
-   /* its pitch its width: no row past its height either */
-   rt->CI_Info.dwWidth = 20;
+   /* no row past its height either */
    memset(ram + 0x8000, 0, 0x1000);
    TexRectToFrameBuffer_8b(0, 9, 4, 12, 0, 0, 4, 3, 1);
    CHECK(at8(0x8000 + 9 * 20 + 3) != 0);

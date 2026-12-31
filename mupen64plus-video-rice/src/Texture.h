@@ -50,8 +50,7 @@ typedef enum TextureFmt
 typedef enum TextureUsage
 {
     AS_NORMAL,
-    AS_RENDER_TARGET,
-    AS_BACK_BUFFER_SAVE
+    AS_RENDER_TARGET
 } TextureUsage;
 
 typedef struct CTexture CTexture;

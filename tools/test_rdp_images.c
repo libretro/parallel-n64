@@ -28,7 +28,7 @@ static rdp_images s;
 
 static bool set(uint32_t width, uint32_t address)
 {
-   return rdp_images_set(&s, G_IM_FMT_RGBA, G_IM_SIZ_16b, width, address, 320);
+   return rdp_images_set(&s, G_IM_FMT_RGBA, G_IM_SIZ_16b, width, address, 320, 0);
 }
 
 static rdp_image *draw(float bottom)
@@ -56,8 +56,19 @@ int main(void)
    /* the first color image is no wider one's beside; the picture's never is */
    CHECK(!set(128, at));
    CHECK(!set(320, 0) && !draw(240.0f));
-   CHECK(!rdp_images_set(&s, G_IM_FMT_I, G_IM_SIZ_8b, 64, at, 320));
-   CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_16b, 64, at, 320));
+   CHECK(!s.colorless);
+   CHECK(!rdp_images_set(&s, G_IM_FMT_I, G_IM_SIZ_8b, 64, at, 320, 0) && s.colorless);
+   CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_16b, 64, at, 320, 0) && !s.colorless);
+
+   /* one of 8 bits is where a picture is: shown now, or before the last
+    * ones; an interlaced one a line on. The next one in RDRAM is not. */
+   CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_8b, 640, at, 320, at + 640) && !s.colorless);
+   for (i = 1; i < 8; i++)
+      CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_8b, 640, at, 320, at + 0x10000 * i) && !s.colorless);
+   CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_8b, 640, at - 0x1000, 320, at + 0x10000 * 7) && s.colorless);
+   CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_8b, 640, at + 0x1000, 320, at + 0x10000 * 7) && s.colorless);
+   CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_8b, 640, at, 320, at + 0x10000 * 3) && !s.colorless);
+   CHECK(!rdp_images_set(&s, G_IM_FMT_CI, G_IM_SIZ_8b, 640, at, 320, at + 0x10000 * 9) && s.colorless);
    CHECK(!live && !enters);
 
    /* one is made where it is drawn to, and cleared; nothing is of it yet */

@@ -64,21 +64,7 @@ static void GenerateFrameBufferOptions(void)
    frameBufferOptions.bUpdateCIInfo = frame_buffers || render_textures
          || currentRomOptions.screenUpdateSetting >= SCREEN_UPDATE_AT_CI_CHANGE;
 
-   frameBufferOptions.bCheckBackBufs        = false;
-   frameBufferOptions.bWriteBackBufToRDRAM  = false;
-   frameBufferOptions.bLoadBackBufFromRDRAM = false;
-
-   frameBufferOptions.bIgnore = true;
-
-   frameBufferOptions.bSupportRenderTextures      = render_textures;
-   frameBufferOptions.bCheckRenderTextures        = false;
-   frameBufferOptions.bRenderTextureWriteBack     = false;
-   frameBufferOptions.bLoadRDRAMIntoRenderTexture = false;
-
-   frameBufferOptions.bProcessCPUWrite                    = false;
-   frameBufferOptions.bProcessCPURead                     = false;
-   frameBufferOptions.bAtEachFrameUpdate                  = false;
-   frameBufferOptions.bIgnoreRenderTextureIfHeightUnknown = false;
+   frameBufferOptions.bSupportRenderTextures = render_textures;
 }
 
 bool InitConfiguration(void)
@@ -99,7 +85,6 @@ bool InitConfiguration(void)
     ConfigSetDefaultBool(l_ConfigVideoGeneral, "VerticalSync", 0, "If true, activate the SDL_GL_SWAP_CONTROL attribute");
 
     ConfigSetDefaultInt(l_ConfigVideoRice, "FrameBufferSetting", FRM_BUF_NONE, "Frame Buffer Emulation (0=ROM default, 1=disable)");
-    ConfigSetDefaultInt(l_ConfigVideoRice, "FrameBufferWriteBackControl", FRM_BUF_WRITEBACK_NORMAL, "Frequency to write back the frame buffer (0=every frame, 1=every other frame, etc)");
     ConfigSetDefaultInt(l_ConfigVideoRice, "RenderToTexture", TXT_BUF_NONE, "Render-to-texture emulation (0=none, 1=ignore, 2=normal, 3=write back, 4=write back and reload)");
 #if defined(WIN32)
     ConfigSetDefaultInt(l_ConfigVideoRice, "ScreenUpdateSetting", SCREEN_UPDATE_AT_1ST_CI_CHANGE, "Control when the screen will be updated (0=ROM default, 1=VI origin update, 2=VI origin change, 3=CI change, 4=first CI change, 5=first primitive draw, 6=before screen clear, 7=after screen drawn)");  /* SCREEN_UPDATE_AT_VI_UPDATE_AND_DRAWN */
@@ -109,9 +94,6 @@ bool InitConfiguration(void)
     ConfigSetDefaultBool(l_ConfigVideoRice, "NormalAlphaBlender", false, "Force to use normal alpha blender");
     ConfigSetDefaultBool(l_ConfigVideoRice, "FastTextureLoading", false, "Use a faster algorithm to speed up texture loading and CRC computation");
     ConfigSetDefaultBool(l_ConfigVideoRice, "AccurateTextureMapping", true, "Use different texture coordinate clamping code");
-    ConfigSetDefaultBool(l_ConfigVideoRice, "InN64Resolution", false, "Force emulated frame buffers to be in N64 native resolution");
-    ConfigSetDefaultBool(l_ConfigVideoRice, "SaveVRAM", false, "Try to reduce Video RAM usage (should never be used)");
-    ConfigSetDefaultBool(l_ConfigVideoRice, "DoubleSizeForSmallTxtrBuf", false, "Enable this option to have better render-to-texture quality");
     ConfigSetDefaultBool(l_ConfigVideoRice, "DefaultCombinerDisable", false, "Force to use normal color combiner");
 
     ConfigSetDefaultBool(l_ConfigVideoRice, "EnableHacks", true, "Enable game-specific settings from INI file");
@@ -147,16 +129,12 @@ static void ReadConfiguration(void)
    windowSetting.bVerticalSync = ConfigGetParamBool(l_ConfigVideoGeneral, "VerticalSync");
 
    defaultRomOptions.N64FrameBufferEmuType = ConfigGetParamInt(l_ConfigVideoRice, "FrameBufferSetting");
-   defaultRomOptions.N64FrameBufferWriteBackControl = ConfigGetParamInt(l_ConfigVideoRice, "FrameBufferWriteBackControl");
    defaultRomOptions.N64RenderToTextureEmuType = ConfigGetParamInt(l_ConfigVideoRice, "RenderToTexture");
    defaultRomOptions.screenUpdateSetting = ConfigGetParamInt(l_ConfigVideoRice, "screenUpdateSetting");
 
    defaultRomOptions.bNormalBlender = ConfigGetParamBool(l_ConfigVideoRice, "NormalAlphaBlender");
    defaultRomOptions.bFastTexCRC = ConfigGetParamBool(l_ConfigVideoRice, "FastTextureLoading");
    defaultRomOptions.bAccurateTextureMapping = ConfigGetParamBool(l_ConfigVideoRice, "AccurateTextureMapping");
-   defaultRomOptions.bInN64Resolution = ConfigGetParamBool(l_ConfigVideoRice, "InN64Resolution");
-   defaultRomOptions.bSaveVRAM = ConfigGetParamBool(l_ConfigVideoRice, "SaveVRAM");
-   defaultRomOptions.bDoubleSizeForSmallTxtrBuf = ConfigGetParamBool(l_ConfigVideoRice, "DoubleSizeForSmallTxtrBuf");
    defaultRomOptions.bNormalCombiner = ConfigGetParamBool(l_ConfigVideoRice, "DefaultCombinerDisable");
 
    options.bEnableHacks = ConfigGetParamBool(l_ConfigVideoRice, "EnableHacks");
@@ -199,7 +177,6 @@ bool LoadConfiguration(void)
 void GenerateCurrentRomOptions(void)
 {
     currentRomOptions.N64FrameBufferEmuType     =g_curRomInfo.dwFrameBufferOption;
-    currentRomOptions.N64FrameBufferWriteBackControl        =defaultRomOptions.N64FrameBufferWriteBackControl;
     currentRomOptions.N64RenderToTextureEmuType =g_curRomInfo.dwRenderToTextureOption;
     currentRomOptions.screenUpdateSetting       =g_curRomInfo.dwScreenUpdateSetting;
     currentRomOptions.bNormalCombiner           =g_curRomInfo.dwNormalCombiner;
@@ -361,11 +338,6 @@ void GenerateCurrentRomOptions(void)
     options.bUseFullTMEM = ((options.bFullTMEM && (g_curRomInfo.dwFullTMEM == 0)) || g_curRomInfo.dwFullTMEM == 2);
 
     GenerateFrameBufferOptions();
-
-    if( options.enableHackForGames == HACK_FOR_MARIO_GOLF || options.enableHackForGames == HACK_FOR_MARIO_TENNIS )
-    {
-        frameBufferOptions.bIgnoreRenderTextureIfHeightUnknown = true;
-    }
 }
 
 void ROM_GetRomNameFromHeader(unsigned char * szName, ROMHeader * pHdr)

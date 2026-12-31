@@ -23,6 +23,8 @@ void RiceImage_Begin(void);
 const rdp_image *RiceImage_Current(void);
 /* is the color image one, drawn to yet or not? */
 bool RiceImage_Wanted(void);
+/* or has it no colours, so that what is drawn to it is not drawn? */
+bool RiceImage_Colorless(void);
 
 /* TMEM's @words from @tmem on are loaded over (rdp_images_load) */
 void RiceImage_Load(uint32_t tmem, uint32_t words, uint32_t address, uint32_t pitch, uint32_t size);

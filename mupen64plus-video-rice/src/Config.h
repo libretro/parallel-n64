@@ -79,17 +79,6 @@ enum {
 };
 
 enum {
-    FRM_BUF_WRITEBACK_NORMAL,
-    FRM_BUF_WRITEBACK_1_2,
-    FRM_BUF_WRITEBACK_1_3,
-    FRM_BUF_WRITEBACK_1_4,
-    FRM_BUF_WRITEBACK_1_5,
-    FRM_BUF_WRITEBACK_1_6,
-    FRM_BUF_WRITEBACK_1_7,
-    FRM_BUF_WRITEBACK_1_8
-};
-
-enum {
     TXT_BUF_NONE,
     TXT_BUF_IGNORE,
     TXT_BUF_NORMAL,
@@ -235,40 +224,18 @@ typedef struct {
 } GlobalOptions;
 
 typedef struct {
-    bool    bUpdateCIInfo;
-
-    bool    bCheckBackBufs;         // Check texture again against the recent backbuffer addresses
-    bool    bWriteBackBufToRDRAM;   // If a recent backbuffer is used, write its content back to RDRAM
-    bool    bLoadBackBufFromRDRAM;  // Load content from RDRAM and draw into backbuffer
-    bool    bIgnore;                // Ignore all rendering into texture buffers
-
-    bool    bSupportRenderTextures;     // Support render-to-texture
-    bool    bCheckRenderTextures;           // Check texture again against the the last render_texture addresses
-    bool    bRenderTextureWriteBack;        // Write back render_texture into RDRAM
-    bool    bLoadRDRAMIntoRenderTexture;    // Load RDRAM content and render into render_texture
-
-    bool    bAtEachFrameUpdate;     // Reload and write back at each frame buffer and CI update
-
-    bool    bProcessCPUWrite;
-    bool    bProcessCPURead;
-
-    bool    bFillRectNextTextureBuffer;
-    bool    bIgnoreRenderTextureIfHeightUnknown;
-    //bool  bFillColor;
+    bool    bUpdateCIInfo;              // Color images that are no picture are told from those that are
+    bool    bSupportRenderTextures;     // The game says that it has some
 } FrameBufferOptions;
 
 typedef struct {
     uint32_t  N64FrameBufferEmuType;
-    uint32_t  N64FrameBufferWriteBackControl;
     uint32_t  N64RenderToTextureEmuType;
     uint32_t  screenUpdateSetting;
     bool    bNormalCombiner;
     bool    bNormalBlender;
     bool    bFastTexCRC;
     bool    bAccurateTextureMapping;
-    bool    bInN64Resolution;
-    bool    bDoubleSizeForSmallTxtrBuf;
-    bool    bSaveVRAM;
 } RomOptions;
 
 typedef struct ROMHeader

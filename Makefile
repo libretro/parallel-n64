@@ -1478,7 +1478,7 @@ test_glsm_state_gles$(EXE_EXT): tools/test_glsm_state.c $(GLSM_TEST_SRCS)
 		-o $@ $(filter -fsanitize=%,$(LDFLAGS)) -lEGL -lGLESv2 -lm
 
 # Rice's textures (Texture.c, OGLTexture.c), on GL and GLES 2
-RICE_TEXTURE_SRCS := $(VIDEODIR_RICE)/Texture.c $(VIDEODIR_RICE)/OGLTexture.c $(VIDEODIR_RICE)/RenderTexture.c $(VIDEODIR_RICE)/RiceVk.c
+RICE_TEXTURE_SRCS := $(VIDEODIR_RICE)/Texture.c $(VIDEODIR_RICE)/OGLTexture.c $(VIDEODIR_RICE)/RiceVk.c
 test_rice_texture$(EXE_EXT): tools/test_rice_texture.c $(RICE_TEXTURE_SRCS) $(GLSM_TEST_SRCS)
 	$(CC) $(GLSM_TEST_FLAGS) -DHAVE_OPENGL -I$(VIDEODIR_RICE) $< $(RICE_TEXTURE_SRCS) $(GLSM_TEST_SRCS) \
 		$(ROOT_DIR)/libretro/glsym/glsym_gl.c -o $@ $(filter -fsanitize=%,$(LDFLAGS)) -lEGL -lGL -lm
@@ -2095,7 +2095,7 @@ test_rice_render$(EXE_EXT): tools/test_rice_render.c $(VIDEODIR_RICE)/RiceRender
 		-I$(VIDEODIR_RICE) -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		tools/test_rice_render.c $(VIDEODIR_RICE)/RiceRender.c -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
-# Rice's frame-buffer manager, on a renderer of its own; held to what it
+# Rice's frame-buffer manager; held to what it
 # did as C++
 test_rice_fb$(EXE_EXT): tools/test_rice_fb.c $(VIDEODIR_RICE)/FrameBuffer.c
 	$(CC) -std=gnu89 -Werror=declaration-after-statement -O1 -g -ffunction-sections -fdata-sections \

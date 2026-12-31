@@ -699,33 +699,6 @@ static void ConvertTexture_16(TxtrCacheEntry *pEntry, bool fromTMEM)
       pF(pEntry->pTexture, &pEntry->ti);
 }
 
-/* a render texture's pixels as intensity (and alpha, or the intensity as
-   alpha), for an I or IA colour image */
-static void ConvertTextureRGBAtoI(TxtrCacheEntry *pEntry, bool alpha)
-{
-   DrawInfo srcInfo;
-   if (CTexture_StartUpdate(pEntry->pTexture, &srcInfo))
-   {
-      int nY;
-      for (nY = 0; nY < srcInfo.dwCreatedHeight; nY++)
-      {
-         uint32_t *buf = (uint32_t *)((uint8_t *)srcInfo.lpSurface + nY * srcInfo.lPitch);
-         int nX;
-         for (nX = 0; nX < srcInfo.dwCreatedWidth; nX++)
-         {
-            uint32_t val = buf[nX];
-            uint32_t b   = (val >> 0) & 0xFF;
-            uint32_t g   = (val >> 8) & 0xFF;
-            uint32_t r   = (val >> 16) & 0xFF;
-            uint32_t i   = (r + g + b) / 3;
-            uint32_t a   = alpha ? (val & 0xFF000000) : (i << 24);
-            buf[nX] = (a | (i << 16) | (i << 8) | i);
-         }
-      }
-      CTexture_EndUpdate(pEntry->pTexture);
-   }
-}
-
 /* ---- palettes ---- */
 
 /* the texels are indices into the palette: 4 and 8 bits of CI, of RGBA (as
@@ -772,8 +745,6 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
 {
    TxtrCacheEntry *pEntry;
    uint32_t dwPalCRC = 0;
-   bool loadFromTextureBuffer = false;
-   int txtBufIdxToLoadFrom = -1;
    int maxCI = 0;
 
    if (g_curRomInfo.bDisableTextureCRC)
@@ -784,36 +755,6 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
    dwAsmCRC = 0;
 
    pEntry = GetTxtrCacheEntry(pgti);
-   if ((frameBufferOptions.bCheckRenderTextures && !frameBufferOptions.bWriteBackBufToRDRAM)
-         || (frameBufferOptions.bCheckBackBufs && !frameBufferOptions.bWriteBackBufToRDRAM))
-   {
-      txtBufIdxToLoadFrom = RiceFB_CheckAddrInRenderTextures(pgti->Address);
-      if (txtBufIdxToLoadFrom >= 0)
-      {
-         /* the render texture itself, if of the same format and size */
-         TxtrCacheEntry *pRender = RiceFB_RenderTextureEntry(txtBufIdxToLoadFrom, pgti);
-         loadFromTextureBuffer = true;
-         if (pRender)
-            return pRender;
-      }
-   }
-
-   if (frameBufferOptions.bCheckBackBufs
-         && RiceFB_CheckAddrInBackBuffers(pgti->Address, pgti->HeightToLoad * pgti->Pitch) >= 0)
-   {
-      if (!frameBufferOptions.bWriteBackBufToRDRAM)
-      {
-         /* from a recent back buffer */
-         txtBufIdxToLoadFrom = RiceFB_CheckAddrInRenderTextures(pgti->Address);
-         if (txtBufIdxToLoadFrom >= 0)
-         {
-            TxtrCacheEntry *pRender = RiceFB_RenderTextureEntry(txtBufIdxToLoadFrom, pgti);
-            loadFromTextureBuffer = true;
-            if (pRender)
-               return pRender;
-         }
-      }
-   }
 
    /* already a CRC this frame (but a palette may change); not of one read from
     * TMEM, which other loads can have changed */
@@ -822,13 +763,8 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
    else if (pEntry && pEntry->dwTimeLastUsed == status.gRDPTime && status.gDlistCount != 0 && !status.bN64FrameBufferIsUsed)
       dwAsmCRC = pEntry->dwCRC;
    else if (doCRCCheck)
-   {
-      if (loadFromTextureBuffer)
-         dwAsmCRC = RiceFB_RenderTextureCRC(txtBufIdxToLoadFrom);
-      else
-         CalculateRDRAMCRC(pgti->pPhysicalAddress, pgti->LeftToLoad, pgti->TopToLoad, pgti->WidthToLoad,
-               pgti->HeightToLoad, pgti->Size, pgti->Pitch);
-   }
+      CalculateRDRAMCRC(pgti->pPhysicalAddress, pgti->LeftToLoad, pgti->TopToLoad, pgti->WidthToLoad,
+            pgti->HeightToLoad, pgti->Size, pgti->Pitch);
 
    if (doCRCCheck && UsesPalette(pgti))
    {
@@ -857,8 +793,7 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
 
    if (pEntry && doCRCCheck)
    {
-      if (pEntry->dwCRC == dwAsmCRC && pEntry->dwPalCRC == dwPalCRC &&
-            (!loadFromTextureBuffer || RiceFB_RenderTextureUpdatedAt(txtBufIdxToLoadFrom) < pEntry->FrameLastUsed))
+      if (pEntry->dwCRC == dwAsmCRC && pEntry->dwPalCRC == dwPalCRC)
       {
          /* the same texels: as it is */
          pEntry->dwTimeLastUsed = status.gRDPTime;
@@ -896,24 +831,12 @@ TxtrCacheEntry *TextureManager_GetTexture(TxtrInfo *pgti, bool fromTMEM, bool do
       CTexture_HoldUpload(pEntry->pTexture, true);
       if (dwType != TEXTURE_FMT_UNKNOWN)
       {
-         if (loadFromTextureBuffer)
-         {
-            RiceFB_LoadTextureFromRenderTexture(pEntry, txtBufIdxToLoadFrom);
-
-            if (RiceFB_CIFormat() == G_IM_FMT_I)
-               ConvertTextureRGBAtoI(pEntry, false);
-            else if (RiceFB_CIFormat() == G_IM_FMT_IA)
-               ConvertTextureRGBAtoI(pEntry, true);
-         }
+         if (dwType == TEXTURE_FMT_A8R8G8B8)
+            ConvertTexture(pEntry, fromTMEM);
          else
-         {
-            if (dwType == TEXTURE_FMT_A8R8G8B8)
-               ConvertTexture(pEntry, fromTMEM);
-            else
-               ConvertTexture_16(pEntry, fromTMEM);
-            if (pEntry->ti.Format != G_IM_FMT_YUV)
-               ConvertRGB(pEntry->pTexture, &pEntry->ti, RGBMode(pgti));
-         }
+            ConvertTexture_16(pEntry, fromTMEM);
+         if (pEntry->ti.Format != G_IM_FMT_YUV)
+            ConvertRGB(pEntry->pTexture, &pEntry->ti, RGBMode(pgti));
       }
 
       pEntry->ti.WidthToLoad  = pgti->WidthToLoad;

@@ -63,6 +63,8 @@ GlobalOptions options;
 GameSetting g_curRomInfo;
 RiceCombiner rice_combiner;
 SetImgInfo g_TI;
+/* the C++'s render textures */
+typedef struct { struct { uint32_t dwAddr, dwSize, dwWidth; } CI_Info; float scaleX, scaleY; } RenderTextureInfo;
 RenderTextureInfo gRenderTextureInfos[4];
 FiddledVtx *g_pVtxBase;
 uint32_t lastSetTile;

@@ -1126,7 +1126,7 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
    uint32_t dwPC;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     if( !status.bCIBufferIsRendered )
-        RiceFB_ActiveTextureBuffer();
+        RiceFB_Begin();
 
     status.primitiveType = PRIM_TEXTRECT;
 
@@ -1201,44 +1201,16 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
     }
     else
     {
-        if( status.bHandleN64RenderTexture && /* status.bDirectWriteIntoRDRAM && */
-            g_pRenderTextureInfo->CI_Info.dwFormat == gDP.tiles[tileno].format && 
-            g_pRenderTextureInfo->CI_Info.dwSize == gDP.tiles[tileno].size && 
-            gDP.tiles[tileno].format == G_IM_FMT_CI && gDP.tiles[tileno].size == G_IM_SIZ_8b )
+        if( RiceFB_TakesTexels(tileno) )
         {
-            if( options.enableHackForGames == HACK_FOR_YOSHI )
-            {
-                /* Hack for Yoshi background image */
-                PrepareTextures();
-                TexRectToFrameBuffer_8b(dwXL, dwYL, dwXH, dwYH, t0u0, t0v0, t0u1, t0v1, tileno);
-            }
-            else
-            {
-                if( frameBufferOptions.bUpdateCIInfo )
-                {
-                    PrepareTextures();
-                    TexRectToFrameBuffer_8b(dwXL, dwYL, dwXH, dwYH, t0u0, t0v0, t0u1, t0v1, tileno);
-                }
-
-                if( !status.bDirectWriteIntoRDRAM )
-                {
-                    RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
-
-                    status.dwNumTrisRendered += 2;
-                }
-            }
+            /* (Yoshi's Story's backgrounds) */
+            PrepareTextures();
+            TexRectToFrameBuffer_8b(dwXL, dwYL, dwXH, dwYH, t0u0, t0v0, t0u1, t0v1, tileno);
         }
-        else
-        {
-            RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
-            status.bFrameBufferDrawnByTriangles = true;
+        RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
 
-            status.dwNumTrisRendered += 2;
-        }
+        status.dwNumTrisRendered += 2;
     }
-
-    if( status.bHandleN64RenderTexture ) 
-        g_pRenderTextureInfo->maxUsedHeight = MAX(g_pRenderTextureInfo->maxUsedHeight,(int)dwYH);
 
     ForceMainTextureIndex(curTile);
 }

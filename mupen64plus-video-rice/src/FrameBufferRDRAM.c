@@ -36,8 +36,8 @@ void TexRectToFrameBuffer_8b(uint32_t dwXL, uint32_t dwYL, uint32_t dwXH, uint32
     /* Copy the framebuffer texture into the N64 framebuffer memory */
     /* Used in Yoshi */
 
-    uint32_t maxW = g_pRenderTextureInfo->N64Width;
-    uint32_t maxH = g_pRenderTextureInfo->N64Height;
+    uint32_t maxW = g_CI.dwWidth;
+    uint32_t maxH = g_droppedImageHeight;
 
     uint32_t maxOff = maxW*maxH;
 
@@ -50,10 +50,10 @@ void TexRectToFrameBuffer_8b(uint32_t dwXL, uint32_t dwYL, uint32_t dwXH, uint32
 
     uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
     uint8_t* dwSrc = rdram_u8 + info->dwLoadAddress;
-    uint8_t* dwDst = rdram_u8 + g_pRenderTextureInfo->CI_Info.dwAddr;
+    uint8_t* dwDst = rdram_u8 + g_CI.dwAddr;
 
     uint32_t dwSrcPitch = gRDP.tilesinfo[dwTile].dwPitch;
-    uint32_t dwDstPitch = g_pRenderTextureInfo->CI_Info.dwWidth;
+    uint32_t dwDstPitch = g_CI.dwWidth;
 
     uint32_t dwSrcOffX = gRDP.tilesinfo[dwTile].hilite_sl;
     uint32_t dwSrcOffY = gRDP.tilesinfo[dwTile].hilite_tl;

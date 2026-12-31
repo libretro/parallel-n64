@@ -107,7 +107,8 @@ bool FBImages_Wanted(void)
 
 void FBImages_Set(uint32_t format, uint32_t size, uint32_t width, uint32_t address, bool known, bool beside)
 {
-   rdp_images_set(&images, format, size, width, address & BMASK, *gfx_info.VI_WIDTH_REG & 0xFFF);
+   rdp_images_set(&images, format, size, width, address & BMASK, *gfx_info.VI_WIDTH_REG & 0xFFF,
+         *gfx_info.VI_ORIGIN_REG & BMASK);
    if (known)
       images.wanted = beside;
 }

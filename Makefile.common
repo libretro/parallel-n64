@@ -302,7 +302,6 @@ SOURCES_C += $(VIDEODIR_RICE)/Blender.c \
             $(VIDEODIR_RICE)/Render.c \
             $(VIDEODIR_RICE)/RenderBase.c \
             $(VIDEODIR_RICE)/RenderExt.c \
-            $(VIDEODIR_RICE)/RenderTexture.c \
             $(VIDEODIR_RICE)/RSP_Parser.c \
             $(VIDEODIR_RICE)/RSP_S2DEX.c \
             $(VIDEODIR_RICE)/TextureManager.c \

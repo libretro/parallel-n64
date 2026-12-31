@@ -89,7 +89,6 @@ typedef struct {
 
     uint32_t  gDlistCount;
     uint32_t  gFrameCount;
-    uint32_t  gUcodeCount;
     uint32_t  gRDPTime;
     bool    ToResize;
     uint32_t  gNewResizeWidth, gNewResizeHeight;
@@ -113,7 +112,6 @@ typedef struct {
 
     bool    bVIOriginIsUpdated;
     bool    bCIBufferIsRendered;
-    int     leftRendered,topRendered,rightRendered,bottomRendered;
 
     bool    isMMXEnabled;
 
@@ -123,14 +121,7 @@ typedef struct {
 
     // Frame buffer simulation related status variables
     bool    bN64FrameBufferIsUsed;      // Frame buffer is used in the frame
-    bool    bN64IsDrawingTextureBuffer; // The current N64 game is rendering into render_texture, to create self-rendering texture
-    bool    bHandleN64RenderTexture;    // Do we need to handle of the N64 render_texture stuff?
-    bool    bDirectWriteIntoRDRAM;      // When drawing into render_texture, this value =
-                                        // = true   don't render, but write real N64 graphic value into RDRAM
-                                        // = false  rendering into render_texture of DX or OGL, the render_texture
-                                        //          will be copied into RDRAM at the end
-    bool    bFrameBufferIsDrawn;        // flag to mark if the frame buffer is ever drawn
-    bool    bFrameBufferDrawnByTriangles;   // flag to tell if the buffer is even drawn by Triangle cmds
+    bool    bN64IsDrawingTextureBuffer; // The color image is no picture, nor drawn beside it: what is drawn to it is dropped
 
     bool    bScreenIsDrawn;
 

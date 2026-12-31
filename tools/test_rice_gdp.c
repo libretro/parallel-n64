@@ -6,11 +6,9 @@
  *     two cycles their memory coverage; into a depth image, the depth
  *     cleared, all of it, the colour not (GL clears it whole, GoldenEye's
  *     double depth buffer too), the clear written to RDRAM where the game
- *     asks it emulated; into a render texture, its rendered bounds, the
- *     fill written in RDRAM (8 and 16 bits) when written directly or the
- *     whole width, filled with the fill colour or the primitive's;
- *     otherwise filled, the bounds kept with render textures or back
- *     buffers checked;
+ *     asks it emulated; otherwise filled with the fill colour or the
+ *     primitive's, an image's first draw told of where the game has
+ *     render textures;
  *   * LoadBlock, LoadTile, LoadTLUT: what TMEM was loaded from (its map,
  *     the loads that filled it from 0 and 0x100, the lines a load started
  *     at), the tile's coordinates, and with full TMEM the texels in TMEM
@@ -51,8 +49,6 @@ GlobalOptions options;
 FrameBufferOptions frameBufferOptions;
 GameSetting g_curRomInfo;
 WindowSettingStruct windowSetting;
-RenderTextureInfo gRenderTextureInfos[20];
-RenderTextureInfo *g_pRenderTextureInfo;
 
 /* ---- a renderer of its own ---- */
 static int fogs, clears, fills, actives, coverages, usedAsDI;
@@ -66,7 +62,7 @@ void RiceGL_ClearBuffer(bool cbuffer, bool zbuffer)
 { clears++; clearColour = cbuffer; clearDepth = zbuffer; }
 bool RiceRender_FillRect(int x0, int y0, int x1, int y1, uint32_t c)
 { filled[0] = x0; filled[1] = y0; filled[2] = x1; filled[3] = y1; fillColour = c; fills++; return true; }
-void RiceFB_ActiveTextureBuffer(void) { actives++; }
+void RiceFB_Begin(void) { actives++; }
 /* no image is one beside the picture (tools/test_rdp_images.c) */
 bool RiceImage_Wanted(void) { return false; }
 void RiceImage_Load(uint32_t tmem, uint32_t words, uint32_t address, uint32_t pitch, uint32_t size)
@@ -133,8 +129,6 @@ static void fill_rect(void)
    windowSetting.fMultY = 1.5f;
    gRDP.primitiveColor = 0x55667788;
    gRDP.originalFillColor = 0xABCD;
-   g_pRenderTextureInfo = &gRenderTextureInfos[0];
-   status.leftRendered = status.topRendered = status.rightRendered = status.bottomRendered = -1;
 
    /* otherwise: filled, fill colour in a fill cycle, the primitive's else */
    usedAsDI = 0;
@@ -154,7 +148,6 @@ static void fill_rect(void)
       g_CI.dwSize = size;
       gRDP.originalFillColor = 0xABCD;
    }
-   CHECK(status.leftRendered == -1);        /* bounds kept only with render textures or back buffers */
    fill_mode(G_CYC_COPY);
    reset();
    ricegDPFillRect(3, 4, 30, 40);
@@ -178,34 +171,18 @@ static void fill_rect(void)
    ricegDPFillRect(3, 4, 30, 40);
    CHECK(coverages == 0);                   /* a fill cycle draws none */
 
-   /* bounds with render textures or back buffers, the render texture made active */
+   /* of a game with render textures, the image's first draw */
    fill_mode(G_CYC_FILL);
    frameBufferOptions.bSupportRenderTextures = true;
    status.bCIBufferIsRendered = false;
-   status.leftRendered = status.topRendered = status.rightRendered = status.bottomRendered = -1;
    reset();
    ricegDPFillRect(10, 20, 30, 40);
-   CHECK(actives == 1);
-   CHECK(status.leftRendered == 10 && status.topRendered == 20 && status.rightRendered == 31 && status.bottomRendered == 41);
+   CHECK(actives == 1 && fills == 1);
    status.bCIBufferIsRendered = true;
    reset();
    ricegDPFillRect(5, 25, 20, 50);
-   CHECK(actives == 0);
-   /* the least left and top so far, the greatest right and bottom */
-   CHECK(status.leftRendered == 5 && status.topRendered == 20 && status.rightRendered == 31 && status.bottomRendered == 51);
-   ricegDPFillRect(7, 21, 40, 30);
-   CHECK(status.leftRendered == 5 && status.topRendered == 20 && status.rightRendered == 41 && status.bottomRendered == 51);
-   status.rightRendered = status.bottomRendered = 0;            /* a bound of 0 one too */
-   ricegDPFillRect(-6, -6, -3, -3);
-   CHECK(status.rightRendered == 0 && status.bottomRendered == 0 && status.leftRendered == -6 && status.topRendered == -6);
-   status.leftRendered = 5;
-   status.topRendered = 20;
+   CHECK(actives == 0 && fills == 1);
    frameBufferOptions.bSupportRenderTextures = false;
-   frameBufferOptions.bCheckBackBufs = true;
-   status.leftRendered = -1;
-   ricegDPFillRect(8, 21, 40, 30);
-   CHECK(status.leftRendered == 8);
-   frameBufferOptions.bCheckBackBufs = false;
 
    /* into a depth image: the depth cleared, whole, whatever is filled */
    usedAsDI = 1;
@@ -252,99 +229,6 @@ static void fill_rect(void)
    for (i = 0; i < RAM; i++)
       CHECK(ram[i] == 0);
    usedAsDI = 0;
-
-   /* Banjo-Tooie: nothing into a render texture */
-   status.bHandleN64RenderTexture = true;
-   options.enableHackForGames = HACK_FOR_BANJO_TOOIE;
-   reset();
-   ricegDPFillRect(1, 2, 3, 4);
-   CHECK(fills == 0 && actives == 0 && clears == 0);
-   options.enableHackForGames = NO_HACK_FOR_GAME;
-
-   /* into a render texture */
-   g_pRenderTextureInfo->N64Width = 16;
-   g_pRenderTextureInfo->maxUsedHeight = 100;
-   g_pRenderTextureInfo->CI_Info.dwAddr = 0x2000;
-   g_pRenderTextureInfo->CI_Info.dwSize = G_IM_SIZ_8b;
-   status.leftRendered = status.topRendered = status.rightRendered = status.bottomRendered = -1;
-   status.bCIBufferIsRendered = false;
-   status.bDirectWriteIntoRDRAM = false;
-   status.bFrameBufferIsDrawn = false;
-   status.bFrameBufferDrawnByTriangles = false;
-   memset(ram, 0, sizeof(ram));
-   gRDP.originalFillColor = 0x5A;
-   reset();
-   ricegDPFillRect(2, 1, 5, 3);              /* fill: to 6, 4 */
-   CHECK(actives == 1 && fills == 1 && fillColour == Convert555ToRGBA(0x5A));
-   CHECK(status.leftRendered == 2 && status.topRendered == 1 && status.rightRendered == 6 && status.bottomRendered == 4);
-   CHECK(g_pRenderTextureInfo->maxUsedHeight == 100);   /* the highest row used: not less */
-   CHECK(status.bFrameBufferIsDrawn && status.bFrameBufferDrawnByTriangles);
-   for (i = 0; i < 0x1000; i++)
-      CHECK(ram[0x2000 + i] == 0);           /* not the whole width: nothing in RDRAM */
-   status.bCIBufferIsRendered = true;
-   g_pRenderTextureInfo->maxUsedHeight = 2;
-   reset();
-   ricegDPFillRect(0, 0, 15, 2);             /* the whole width: written, 8 bits */
-   CHECK(actives == 0 && fills == 1);
-   CHECK(n64(0x2000 + 0) == 0x5A && n64(0x2000 + 15) == 0x5A && n64(0x2000 + 2 * 16 + 7) == 0x5A);
-   CHECK(n64(0x2000 + 3 * 16) == 0);
-   CHECK(g_pRenderTextureInfo->maxUsedHeight == 3);
-   CHECK(status.leftRendered == 0 && status.topRendered == 0 && status.rightRendered == 16 && status.bottomRendered == 4);
-   memset(ram, 0, sizeof(ram));
-   ricegDPFillRect(0, 0, 14, 0);             /* the width less one: written too */
-   CHECK(n64(0x2000 + 14) == 0x5A && n64(0x2000 + 15) == 0);
-   memset(ram, 0, sizeof(ram));
-   ricegDPFillRect(0, 0, 13, 0);             /* less two: not */
-   CHECK(n64(0x2000) == 0);
-   ricegDPFillRect(0, 1, 15, 1);             /* not from the top: not */
-   CHECK(n64(0x2000 + 16) == 0);
-   CHECK(status.topRendered == 0);
-   ricegDPFillRect(1, 0, 15, 1);             /* not from the left: not */
-   CHECK(n64(0x2000 + 1) == 0);
-   CHECK(status.leftRendered == 0 && status.topRendered == 0);   /* a bound of 0 one */
-   /* written directly: written wherever, and not filled */
-   status.bDirectWriteIntoRDRAM = true;
-   status.bFrameBufferIsDrawn = false;
-   memset(ram, 0, sizeof(ram));
-   reset();
-   ricegDPFillRect(3, 1, 4, 1);
-   CHECK(n64(0x2000 + 16 + 3) == 0x5A && n64(0x2000 + 16 + 4) == 0x5A && n64(0x2000 + 16 + 5) == 0);
-   CHECK(n64(0x2000 + 16 + 2) == 0 && n64(0x2000 + 2 * 16 + 3) == 0);
-   CHECK(fills == 0 && !status.bFrameBufferIsDrawn && status.bFrameBufferDrawnByTriangles);
-   /* 16 bits: each pixel two bytes */
-   g_pRenderTextureInfo->CI_Info.dwSize = G_IM_SIZ_16b;
-   gRDP.originalFillColor = 0xBEEF;
-   memset(ram, 0, sizeof(ram));
-   ricegDPFillRect(2, 0, 4, 1);              /* to 5, 2 */
-   for (i = 0; i < 16 * 4; i++)
-   {
-      uint32_t x = i % 16, y = i / 16;
-      int in = x >= 2 && x < 5 && y < 2;
-      CHECK(*(uint16_t *)&ram[(0x2000 + 2 * i) ^ 2] == (in ? 0xBEEF : 0));
-   }
-   /* nothing past RDRAM's end: 16 bits to its last halfword, 8 to its last byte */
-   g_pRenderTextureInfo->CI_Info.dwAddr = RAM - 16 * 2 - 4;
-   memset(ram, 0, sizeof(ram));
-   ricegDPFillRect(0, 0, 15, 2);             /* rows 0..2: the second's 2 pixels, no more */
-   CHECK(*(uint16_t *)&ram[(RAM - 2) ^ 2] == 0xBEEF && *(uint16_t *)&ram[(RAM - 36) ^ 2] == 0xBEEF);
-   g_pRenderTextureInfo->CI_Info.dwSize = G_IM_SIZ_8b;
-   g_pRenderTextureInfo->CI_Info.dwAddr = RAM - 16 - 3;
-   memset(ram, 0, sizeof(ram));
-   ricegDPFillRect(0, 0, 15, 2);
-   CHECK(ram[(RAM - 1) ^ 3] == 0xEF && ram[(RAM - 19) ^ 3] == 0xEF && ram[(RAM - 20) ^ 3] == 0);
-   /* a row past it and one back within, the width exceeded */
-   g_pRenderTextureInfo->CI_Info.dwAddr = RAM - 18;
-   memset(ram, 0, sizeof(ram));
-   ricegDPFillRect(0, 0, 19, 0);             /* 20 wide from RAM - 18: 18 of them */
-   CHECK(ram[(RAM - 1) ^ 3] == 0xEF && ram[(RAM - 18) ^ 3] == 0xEF && ram[(RAM - 19) ^ 3] == 0);
-   g_pRenderTextureInfo->CI_Info.dwAddr = 0x2000;
-   status.bDirectWriteIntoRDRAM = false;
-   /* not a fill cycle: the primitive's colour */
-   fill_mode(G_CYC_1CYCLE);
-   reset();
-   ricegDPFillRect(2, 1, 5, 3);
-   CHECK(fills == 1 && fillColour == 0x55667788 && filled[2] == 5);
-   status.bHandleN64RenderTexture = false;
 }
 
 /* the TMEM line flags, bit i of word w line w * 32 + i */
