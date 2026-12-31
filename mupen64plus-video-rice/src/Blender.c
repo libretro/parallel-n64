@@ -55,6 +55,34 @@ static bool reads_image(void)
    return ((modes >> 12) & 3) == 1 || ((modes >> 4) & 3) == 1;
 }
 
+bool Blender_Solve(rdp_blender *solved)
+{
+   const bool two = gRDP.otherMode.cycle_type == G_CYC_2CYCLE;
+   float blend[4];
+   int i;
+
+   if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
+      return false;
+   if (options.enableHackForGames == HACK_FOR_COMMANDCONQUER && gRDP.otherMode.force_bl && !two)
+      return false;
+   if (options.enableHackForGames == HACK_FOR_MARIO_TENNIS && !two && (gRDP.otherMode.blender & 0xcccc) == BLEND_OPA)
+      return false;
+   for (i = 0; i < 4; i++)
+      blend[i] = (gRDP.blendColor >> (24 - 8 * i) & 0xFF) / 255.0f;
+   return rdp_blender_solve(gRDP.otherMode._u32[0], two, blend, gRDP.fvFogColor, solved) != 0;
+}
+
+void Blender_InitSolved(CBlender *b, const rdp_blender *solved)
+{
+   /* by rdp_blender_factor */
+   static const uint32_t factors[4] = { BLEND_ZERO, BLEND_ONE, BLEND_SRCALPHA, BLEND_INVSRCALPHA };
+   b->ops->BlendFunc(b, factors[solved->src], factors[solved->dst]);
+   if (solved->src == RDP_BLENDER_ONE && solved->dst == RDP_BLENDER_ZERO)
+      b->ops->Disable(b);
+   else
+      b->ops->Enable(b);
+}
+
 /* ======================================================================== */
 void Blender_InitBlenderMode(CBlender *b)                    /* Set Alpha Blender mode */
 {

@@ -11,7 +11,9 @@
  *     Command & Conquer with force_bl, source alpha; otherwise by the
  *     first cycle's mode (Mario Tennis's own for the opaque one), the rest
  *     source alpha with the alpha test on;
- *   * normal: source alpha; disabled: the source as it is. */
+ *   * normal: source alpha; disabled: the source as it is;
+ *   * and what the blender asks as the RDP has it (rdp_blender.h), but for
+ *     the two games': the blend, off where it is the source as it is. */
 #include <stdio.h>
 #include <string.h>
 
@@ -235,12 +237,54 @@ static void normal_disabled(void)
    CHECK(ASK2(AS_IS, 1) && alphatest == -1);
 }
 
+static void solved(void)
+{
+   rdp_blender s;
+
+   /* opaque, blended by nothing: P, whatever the alpha */
+   mode(G_CYC_1CYCLE, 0x0040, 0, 1, 1, 0);
+   CHECK(Blender_Solve(&s) && !s.goes);
+   reset();
+   Blender_InitSolved(&blender, &s);
+   CHECK(ASK2(AS_IS, 0) && alphatest == -1);
+   /* blended: by the alpha, but where the coverage is in its place */
+   mode(G_CYC_1CYCLE, 0x0040, 1, 1, 0, 0);
+   CHECK(Blender_Solve(&s));
+   reset();
+   Blender_InitSolved(&blender, &s);
+   CHECK(ASK2(SRCA, 1));
+   mode(G_CYC_1CYCLE, 0x0040, 1, 1, 1, 0);
+   CHECK(Blender_Solve(&s) && s.src == RDP_BLENDER_ONE && s.dst == RDP_BLENDER_ZERO);
+   /* the fog and the blend color: by the fog's alpha, and all of it */
+   gRDP.blendColor = 0x336699CC;
+   gRDP.fvFogColor[0] = 1.0f;
+   gRDP.fvFogColor[1] = gRDP.fvFogColor[2] = 0.0f;
+   gRDP.fvFogColor[3] = 0.25f;
+   mode(G_CYC_2CYCLE, 0xc400 + 0x0011, 0, 1, 1, 0);
+   CHECK(Blender_Solve(&s) && s.goes && s.toward[3] == 0.25f && s.toward[0] == 1.0f && s.toward[1] == 0.0f);
+   mode(G_CYC_1CYCLE, 0x8000, 0, 1, 1, 0);
+   CHECK(Blender_Solve(&s) && s.goes && s.toward[3] == 1.0f && s.toward[0] == 0x33 / 255.0f && s.toward[2] == 0x99 / 255.0f);
+   /* the games' own, and no cycle that blends */
+   options.enableHackForGames = HACK_FOR_COMMANDCONQUER;
+   mode(G_CYC_1CYCLE, 0x0c08, 1, 0, 0, 0);
+   CHECK(!Blender_Solve(&s));
+   mode(G_CYC_1CYCLE, 0x0c08, 0, 0, 0, 0);
+   CHECK(Blender_Solve(&s));
+   options.enableHackForGames = HACK_FOR_MARIO_TENNIS;
+   mode(G_CYC_1CYCLE, 0x0044, 0, 0, 0, 0);
+   CHECK(!Blender_Solve(&s));
+   options.enableHackForGames = NO_HACK_FOR_GAME;
+   mode(G_CYC_COPY, 0x0040, 1, 1, 0, 0);
+   CHECK(!Blender_Solve(&s));
+}
+
 int main(void)
 {
    fill_copy();
    two_cycles();
    one_cycle();
    normal_disabled();
+   solved();
    printf("rice blender: %s\n", failures ? "FAILED" : "ok");
    return failures ? 1 : 0;
 }

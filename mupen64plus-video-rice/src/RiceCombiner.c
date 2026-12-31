@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RenderBase.h"
 #include "RiceCombiner.h"
 #include "RiceCombinerText.h"
+#include "RiceRender.h"
 #include "RiceGLTex.h"
 #include "RiceVk.h"
 #include "RSP_Parser.h"
@@ -744,7 +745,7 @@ static void set_constants(int index)
 
     if (prog->FogColorLocation != -1)
     {
-        pf = &gRDP.fvFogColor[0];
+        pf = rice_render.goes ? &rice_render.toward[0] : &gRDP.fvFogColor[0];
         if (memcmp(pf, prog->FogColors, sizeof(prog->FogColors)))
         {
             memcpy(prog->FogColors, pf, sizeof(prog->FogColors));

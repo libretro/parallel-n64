@@ -36,6 +36,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RiceGLTex.h"
 #include "RiceImage.h"
 #include "RiceRender.h"
+#include "RiceVk.h"
 #include "RSP_Parser.h"
 #include "Video.h"
 
@@ -44,7 +45,8 @@ RiceRenderState rice_render;
 void RiceRender_Reset(void)
 {
     rice_render.zBias = 0;
-    rice_render.alpha = 0xFF;
+    rice_render.alpha = rice_render.alphaCut = 0xFF;
+    rice_render.goes = false;
     rice_render.mux = 0;
     rice_render.blender = OGLBlender_Get();
     rice_render.filter = FILTER_POINT;
@@ -75,37 +77,15 @@ void RiceRender_SetAlphaTestEnable(int enable)
 
 void RiceRender_InitOtherModes(void)
 {
-    /* I can't think why the hand in Mario's menu screen is rendered with an
-     * opaque rendermode, and no alpha threshold. We set the alpha reference
-     * to 1 to ensure that the transparent pixels don't get rendered. */
-    if ( gRDP.otherMode.alpha_compare == 0 )
-    {
-        if ( gRDP.otherMode.cvg_x_alpha && (gRDP.otherMode.alpha_cvg_sel || gRDP.otherMode.aa_en ) )
-        {
-            rice_render.alpha = 128;
-            rice_combiner.alphaTest = true;
-        }
-        else
-            rice_combiner.alphaTest = false;
-    }
-    else if ( gRDP.otherMode.alpha_compare == 3 )
-    {
-        /* RDP_ALPHA_COMPARE_DITHER */
-        rice_combiner.alphaTest = false;
-    }
-    else
-    {
-        /* Use CVG for pixel alpha */
-        if( (gRDP.otherMode.alpha_cvg_sel ) && !gRDP.otherMode.cvg_x_alpha )
-            rice_combiner.alphaTest = false;
-        else
-        {
-            /* RDP_ALPHA_COMPARE_THRESHOLD || RDP_ALPHA_COMPARE_DITHER */
-            if( rice_render.alpha==0 )
-                rice_render.alpha = 1;
-            rice_combiner.alphaTest = true;
-        }
-    }
+    /* What the alpha has to be. The compare's, where the alpha is not the
+     * coverage, which is whole: the blend color's, or a chance, that none is
+     * not given. (0 is none here too.) And the coverage times the alpha's. */
+    rice_render.alphaCut = 0;
+    if ( (gRDP.otherMode.alpha_compare & 1) && (!gRDP.otherMode.alpha_cvg_sel || gRDP.otherMode.cvg_x_alpha) )
+        rice_render.alphaCut = gRDP.otherMode.alpha_compare == 1 && rice_render.alpha ? rice_render.alpha : 1;
+    if ( GDP_CVG_ALPHA_CUTS(gDP.otherMode) && rice_render.alphaCut < (uint32_t)GDP_CVG_ALPHA_LEAST(gDP.otherMode) )
+        rice_render.alphaCut = GDP_CVG_ALPHA_LEAST(gDP.otherMode);
+    rice_combiner.alphaTest = rice_render.alphaCut != 0;
 
     if( options.enableHackForGames == HACK_FOR_SOUTH_PARK_RALLY && rice_render.mux == UINT64_C(0x00121824ff33ffff) &&
         gRSP.bCullFront && gRDP.otherMode.aa_en && gRDP.otherMode.z_cmp && gRDP.otherMode.z_upd )
@@ -257,7 +237,7 @@ static void RiceRender_InitBlendColorCombiner(float *slot, uint32_t mux0, uint32
     /* the fog is the blender's too, in the same cycle */
     c->fog = false;
     RiceCombiner_Update(mux0, mux1);
-    RiceCombiner_InitMode(rice_render.alpha);
+    RiceCombiner_InitMode(rice_render.alphaCut);
     RiceCombiner_Update(own0, own1);
     for (i = 0; i < 3; i++)
         slot[i] = saved[i];
@@ -285,13 +265,24 @@ static void RiceRender_SetCombinerFor(bool triangles)
     uint32_t mux0 = rice_combiner.mux.m_dwMux0, mux1 = rice_combiner.mux.m_dwMux1;
     float *slot = NULL;
     int kind = BLENDCOLOR_NOT;
+    rdp_blender solved;
+    const bool rdp = !g_curRomInfo.bDisableBlender && !currentRomOptions.bNormalBlender && Blender_Solve(&solved);
 
     rice_combiner.fog = triangles && (options.fogMethod == 2 || RiceRender_BlenderFogs());
+    rice_render.goes  = rdp && solved.goes;
+    if( rice_render.goes )
+    {
+        /* as the fog is drawn: every vertex of it has the one amount */
+        memcpy(rice_render.toward, solved.toward, sizeof(rice_render.toward));
+        rice_combiner.fog = true;
+        if( !RICE_ON_VK )
+            glVertexAttrib4f(VS_FOG, solved.toward[3], 0.0f, 0.0f, 1.0f);
+    }
 
     RiceRender_InitLODFraction();
     RiceRender_InitOtherModes();
 
-    if( !g_curRomInfo.bDisableBlender && !currentRomOptions.bNormalBlender && !currentRomOptions.bNormalCombiner )
+    if( !rice_render.goes && !g_curRomInfo.bDisableBlender && !currentRomOptions.bNormalBlender && !currentRomOptions.bNormalCombiner )
     {
         kind = RiceRender_BlendColor();
         if( kind != BLENDCOLOR_NOT )
@@ -303,13 +294,15 @@ static void RiceRender_SetCombinerFor(bool triangles)
         Blender_DisableAlphaBlender(rice_render.blender);
     else if( currentRomOptions.bNormalBlender || (slot && kind == BLENDCOLOR_OVER) )
         Blender_NormalAlphaBlender(rice_render.blender);
+    else if( rdp )
+        Blender_InitSolved(rice_render.blender, &solved);
     else
         Blender_InitBlenderMode(rice_render.blender);
 
     if( slot )
         RiceRender_InitBlendColorCombiner(slot, mux0, mux1);
     else
-        RiceCombiner_InitMode(rice_render.alpha);
+        RiceCombiner_InitMode(rice_render.alphaCut);
     /* to the textures that has bound: a copy takes the texel as it is */
     RiceGLTex_ApplyFilter(gRDP.otherMode.cycle_type == G_CYC_COPY && options.forceTextureFilter == FORCE_DEFAULT_FILTER
           ? FILTER_POINT : rice_render.filter);

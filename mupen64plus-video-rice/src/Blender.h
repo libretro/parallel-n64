@@ -20,6 +20,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define _BLENDER_H_
 
 #include <stdint.h>
+#include <boolean.h>
+
+#include "../../Graphics/RDP/rdp_blender.h"
 
 /* Rice's blender: what the RDP's blender asks, as the renderer's blend
  * functions (Blender.c); each renderer's three of them its ops. */
@@ -62,7 +65,13 @@ typedef enum _BLEND
 extern "C" {
 #endif
 
-/* the blend of the RDP's other modes (gRDP.otherMode, gDP.otherMode) */
+/* what the RDP's blender makes of the pixel (gRDP), false where a GPU cannot
+ * or a game has its own: Blender_InitBlenderMode's then */
+bool Blender_Solve(rdp_blender *solved);
+/* the blend of that */
+void Blender_InitSolved(CBlender *b, const rdp_blender *solved);
+/* the blend of the RDP's other modes (gRDP.otherMode, gDP.otherMode), as games
+ * were found to look best */
 void Blender_InitBlenderMode(CBlender *b);
 /* source alpha over the colour image */
 void Blender_NormalAlphaBlender(CBlender *b);

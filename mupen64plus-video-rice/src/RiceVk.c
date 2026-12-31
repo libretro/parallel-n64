@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <string.h>
 #include "../../libretro/system_folder.h"
 
+#include "RiceRender.h"
 #include "RiceVk.h"
 #include "../../Graphics/image_target.h"
 
@@ -192,7 +193,7 @@ static int vk_blend(GLenum f)
 
 /* The blend functions Rice sets (Blender.c, through OGLBlender.c, and
  * GraphicsContext.c's), the first blending off */
-#define VK_BLENDS 7
+#define VK_BLENDS 13
 static const GLenum vk_blends[VK_BLENDS][2] = {
     { GL_ONE, GL_ZERO },
     { GL_ONE, GL_ZERO },
@@ -200,7 +201,13 @@ static const GLenum vk_blends[VK_BLENDS][2] = {
     { GL_SRC_ALPHA, GL_ZERO },
     { GL_ONE_MINUS_SRC_ALPHA, GL_ZERO },
     { GL_ZERO, GL_DST_ALPHA },
-    { GL_ZERO, GL_ONE }
+    { GL_ZERO, GL_ONE },
+    { GL_ONE, GL_ONE },
+    { GL_SRC_ALPHA, GL_ONE },
+    { GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA },
+    { GL_ONE, GL_SRC_ALPHA },
+    { GL_ZERO, GL_SRC_ALPHA },
+    { GL_ZERO, GL_ZERO }
 };
 
 static void blend_changed(void)
@@ -492,7 +499,7 @@ static void take_values(void)
 {
     memcpy(vk.values.prim, gRDP.fvPrimitiveColor, sizeof(vk.values.prim));
     memcpy(vk.values.env, gRDP.fvEnvColor, sizeof(vk.values.env));
-    memcpy(vk.values.fog_color, gRDP.fvFogColor, sizeof(vk.values.fog_color));
+    memcpy(vk.values.fog_color, rice_render.goes ? rice_render.toward : gRDP.fvFogColor, sizeof(vk.values.fog_color));
     vk.values.env_frac[0] = vk.values.env_frac[1] = vk.values.env_frac[2] = vk.values.env_frac[3]
         = gRDP.LODFrac / 255.0f;
     vk.values.prim_frac[0] = vk.values.prim_frac[1] = vk.values.prim_frac[2] = vk.values.prim_frac[3]
@@ -665,7 +672,7 @@ static void window_xy(vk_vertex *o, float x, float y)
     o->pos[0] = -1.0f + x / w;
     o->pos[1] = 1.0f - y / h;
     o->pos[3] = 1.0f;
-    o->fog = 0.0f;
+    o->fog = rice_render.goes ? rice_render.toward[3] : 0.0f;
 }
 
 static void rect_tc(vk_vertex *o, const TLITVERTEX *s)

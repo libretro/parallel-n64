@@ -463,7 +463,7 @@ static void InitVertex(uint32_t dwV, uint32_t vtxIndex, bool bTexture)
     g_vtxProjected5[vtxIndex][2] = gRDP.otherMode.depth_source
         ? (gRDP.fPrimitiveDepth * 2.0f - 1.0f) * g_vtxTransformed[dwV].w : g_vtxTransformed[dwV].z;
     g_vtxProjected5[vtxIndex][3] = g_vtxTransformed[dwV].w;
-    g_vtxProjected5[vtxIndex][4] = g_fVtxFog[dwV];
+    g_vtxProjected5[vtxIndex][4] = rice_render.goes ? rice_render.toward[3] : g_fVtxFog[dwV];
 
     g_vtxIndex[vtxIndex] = vtxIndex;
 

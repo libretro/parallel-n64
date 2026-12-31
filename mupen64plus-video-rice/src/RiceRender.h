@@ -37,6 +37,9 @@ typedef struct RiceRenderState
 {
     uint32_t zBias;    /* the depth bias the triangles are drawn with */
     uint32_t alpha;    /* the alpha reference, from the RDP's blend colour */
+    uint32_t alphaCut; /* the least alpha that is drawn, with the alpha test */
+    bool     goes;     /* the blender's fog or blend color by an amount of the draw's: */
+    float    toward[4];/* it, and the amount */
     uint64_t mux;      /* the combiner mux drawn with, for the hacks */
     CBlender *blender; /* the GL blender */
     TextureFilter filter; /* the textures' filter, min and mag alike */

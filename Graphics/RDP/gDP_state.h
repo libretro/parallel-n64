@@ -177,6 +177,13 @@ struct gDPOtherMode
          || (((m).cycleType == 1 ? (m).c2_m2a : (m).c1_m2a) == 1 \
             && ((m).clearOnCvg || ((m).alphaCvgSel && (m).forceBlender)))))
 
+/* The least alpha that is drawn then. One of a pixel's eight samples left is
+ * enough for the RDP: so where the pixel is blended by that alpha. Where it is
+ * not, the VI softens what is short of all eight; here, where nothing does, an
+ * edge is where half of it is. */
+#define GDP_CVG_ALPHA_LEAST(m) ((m).forceBlender \
+         && ((m).cycleType == 1 ? (m).c2_m2a == 1 && (m).c2_m1b == 0 : (m).c1_m2a == 1 && (m).c1_m1b == 0) ? 32 : 128)
+
 struct gDPInfo
 {
    struct gDPOtherMode otherMode;
