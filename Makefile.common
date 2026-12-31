@@ -690,6 +690,7 @@ SOURCES_C += $(VIDEODIR_GLIDE)/Glide64/glide64_3dmath.c \
             $(VIDEODIR_GLIDE)/Glide64/glide64_gSP.c \
             $(VIDEODIR_GLIDE)/Glide64/glide64_gDP.c \
             $(VIDEODIR_GLIDE)/Glide64/Combine.c \
+            $(VIDEODIR_GLIDE)/Glide64/FBImages.c \
             $(VIDEODIR_GLIDE)/Glide64/TexCache.c \
 				$(VIDEODIR_GLIDE)/Glide64/MiClWr.c \
             $(VIDEODIR_GLIDE)/Glide64/TexLoad.c \

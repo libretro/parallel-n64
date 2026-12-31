@@ -91,6 +91,11 @@ void set_copy_shader(void);
 #define TEXCOORD_1_ATTR 3
 
 extern int width, height;
+extern int glitch64_drawing_image;
+/* what is drawn from here on is drawn to @image, or the window: its size */
+void glitch64_draws_to(unsigned image, uint32_t w, uint32_t h);
+/* the blend functions set last, set for what is drawn to now */
+void grAlphaBlendAgain(void);
 extern int tex_width[2], tex_height[2];
 extern int tex_exactWidth[2], tex_exactHeight[2];
 extern int culling_mode;

@@ -32,9 +32,13 @@
 
 #include <gfx/gl_capabilities.h>
 
+#include "../../../Graphics/image_target.h"
+
 extern uint32_t screen_width, screen_height;
 
 int width, height;
+/* what is drawn is drawn to an image, whose alpha is drawn with */
+int glitch64_drawing_image;
 int bgra8888_support;
 static int npot_support;
 // ZIGGY
@@ -445,14 +449,15 @@ void grBufferSwap(void)
    retro_return(true);
 }
 
+static uint32_t clip_last[4] = { ~0u, ~0u, ~0u, ~0u };
+
 void grClipWindow(uint32_t minx, uint32_t miny, uint32_t maxx, uint32_t maxy)
 {
    GLITCH64_VK(vk_grClipWindow(minx, miny, maxx, maxy));
-   static uint32_t last[4] = { ~0u, ~0u, ~0u, ~0u };
-   if (minx == last[0] && miny == last[1] && maxx == last[2] && maxy == last[3]
+   if (minx == clip_last[0] && miny == clip_last[1] && maxx == clip_last[2] && maxy == clip_last[3]
          && glIsEnabled(GL_SCISSOR_TEST))
       return;
-   last[0] = minx; last[1] = miny; last[2] = maxx; last[3] = maxy;
+   clip_last[0] = minx; clip_last[1] = miny; clip_last[2] = maxx; clip_last[3] = maxy;
    glitch64_flush();
    glScissor(minx, height - maxy, maxx - minx, maxy - miny);
    glEnable(GL_SCISSOR_TEST);
@@ -475,4 +480,58 @@ void grColorMask(bool rgb, bool a)
    GLITCH64_VK(vk_grColorMask(rgb, a));
    glitch64_flush();
    glColorMask(rgb, rgb, rgb, a);
+}
+
+unsigned grImageNew(uint32_t w, uint32_t h)
+{
+   GLuint image = 0;
+
+   GLITCH64_VK_RETURN(vk_grImageNew(w, h));
+   glitch64_flush();
+   glGenTextures(1, &image);
+   glActiveTexture(GL_TEXTURE0);
+   glBindTexture(GL_TEXTURE_2D, image);
+   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)w, (GLsizei)h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+   glBindTexture(GL_TEXTURE_2D, 0);
+   return image;
+}
+
+void grImageDelete(unsigned image, unsigned made[2])
+{
+   GLuint name = image;
+
+   GLITCH64_VK(vk_grImageDelete(image, made));
+   glitch64_flush();
+   image_target_gl_delete(made);
+   glDeleteTextures(1, &name);
+}
+
+void glitch64_draws_to(unsigned image, uint32_t w, uint32_t h)
+{
+   /* (drawn while the window is still as it was for it) */
+   glitch64_flush();
+   width  = (int)(image ? w : screen_width);
+   height = (int)(image ? h : screen_height);
+   glitch64_drawing_image = image != 0;
+}
+
+void grImageTarget(unsigned image, uint32_t w, uint32_t h, unsigned made[2])
+{
+   GLITCH64_VK(vk_grImageTarget(image, w, h, made));
+   glitch64_draws_to(image, w, h);
+   if (image)
+   {
+      /* what is drawn to is not drawn with */
+      glActiveTexture(GL_TEXTURE1);
+      glBindTexture(GL_TEXTURE_2D, 0);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, 0);
+   }
+   image_target_gl(image, (GLsizei)w, (GLsizei)h, made);
+   glViewport(0, 0, width, height);
+   clip_last[0] = ~0u;
+   grAlphaBlendAgain();
+   /* the window's size is a uniform */
+   need_to_compile = 1;
 }

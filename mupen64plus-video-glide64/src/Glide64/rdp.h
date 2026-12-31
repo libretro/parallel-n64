@@ -266,9 +266,12 @@ typedef struct {
 
   int splitheight;
 
-  float c_off;          // ul center texel offset (both x and y)
+  float c_off;          // ul center texel offset (x)
+  float c_off_t;        // and y
   float c_scl_x;        // scale to lower-right center-texel x
   float c_scl_y;        // scale to lower-right center-texel y
+  float start_s;        // its first texel in an image it is a part of (FBImages.h), 0 in its own
+  float start_t;
 
 } CACHE_LUT;
 
@@ -288,12 +291,13 @@ typedef enum
    CI_ZIMG,      //1, depth image
    CI_UNKNOWN,   //2, status is unknown
    CI_USELESS,   //3, status is unclear
-   CI_OLD_COPY,  //4, auxiliary color image, copy of last color image from previous frame
-   CI_COPY,      //5, auxiliary color image, copy of previous color image
-   CI_COPY_SELF, //6, main color image, it's content will be used to draw into itself
-   CI_ZCOPY,     //7, auxiliary color image, copy of depth image
-   CI_AUX,       //8, auxiliary color image
-   CI_AUX_COPY   //9, auxiliary color image, partial copy of previous color image
+   CI_IMAGE,     //4, drawn to beside the picture, and drawn with: a texture (FBImages.h)
+   CI_OLD_COPY,  //5, auxiliary color image, copy of last color image from previous frame
+   CI_COPY,      //6, auxiliary color image, copy of previous color image
+   CI_COPY_SELF, //7, main color image, it's content will be used to draw into itself
+   CI_ZCOPY,     //8, auxiliary color image, copy of depth image
+   CI_AUX,       //9, auxiliary color image
+   CI_AUX_COPY   //10, auxiliary color image, partial copy of previous color image
 } CI_STATUS;
 
 // Frame buffers
@@ -306,6 +310,7 @@ typedef struct
    uint16_t height;
    CI_STATUS status;
    int   changed;
+   uint8_t used;    //what the list loads from it: 1 texels as they are drawn, 2 others too
 } COLOR_IMAGE;
 
 #define NUMTEXBUF 92

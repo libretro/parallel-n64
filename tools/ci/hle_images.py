@@ -10,8 +10,7 @@ drawn to nothing's alpha, a part by triangles, one drawn by the frame before,
 and a texture of the cartridge's loaded where one of them was in TMEM.
 
 By F3DEX and by F3DEX2. angrylion is the reference, by the middle of each
-quarter of each. (Glide64 is not one of them: it draws such an image in the
-picture's corner and reads it back.)
+quarter of each.
 
   hle_images.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
@@ -172,7 +171,7 @@ def main():
     a = ap.parse_args()
     runs = [("sw", a.host, "angrylion", [])]
     runs += [(api, host, gfx, options) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
-             for gfx, options in (("gliden64", ["parallel-n64-gliden64-EnableFBEmulation=True"]), ("gln64", []),
+             for gfx, options in (("gliden64", ["parallel-n64-gliden64-EnableFBEmulation=True"]), ("glide64", []), ("gln64", []),
                                   ("rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]]))]
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:

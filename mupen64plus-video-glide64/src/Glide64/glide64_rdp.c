@@ -44,6 +44,7 @@
 #include "Util.h"
 #include "Combine.h"
 #include "TexCache.h"
+#include "FBImages.h"
 #include "Framebuffer_glide64.h"
 #include "Glide64_UCode.h"
 #include "GlideExtensions.h"
@@ -225,7 +226,7 @@ const char *str_tlut[]   = { "TT_NONE", "TT_UNKNOWN", "TT_RGBA_16", "TT_IA_16" }
 const char *str_dither[] = { "Pattern", "~Pattern", "Noise", "None" };
 
 const char *CIStatus[]   = { "ci_main", "ci_zimg", "ci_unknown",  "ci_useless",
-                            "ci_old_copy", "ci_copy", "ci_copy_self",
+                            "ci_image", "ci_old_copy", "ci_copy", "ci_copy_self",
                             "ci_zcopy", "ci_aux", "ci_aux_copy" };
 
 //static variables
@@ -483,6 +484,7 @@ void glide64ProcessDList(void)
   part_framebuf.d_lr_y                              = 0;
   depth_buffer_fog                    = true;
 
+  FBImages_StartList();
   //analyze possible frame buffer usage
   if (fb_emulation_enabled && fb_table_of(settings.ucode) >= 0)
     DetectFrameBufferUsage();
@@ -562,6 +564,7 @@ void glide64ProcessDList(void)
      } while (!__RSP.halt);
   }
 
+  FBImages_EndList();
   if (fb_emulation_enabled)
   {
     rdp.scale_x = rdp.scale_x_bak;
@@ -760,7 +763,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    }
 
    /* (the game whose steps are not read has none) */
-   if (rdp.skip_drawing || (!fb_images_known && (gDP.colorImage.address == g_gdp.zb_address))
+   if (rdp.skip_drawing || (!fb_images_known && !FBImages_Wanted() && (gDP.colorImage.address == g_gdp.zb_address))
          || ((settings.hacks & hack_Winback) && __RDP.w3 == 0))
    {
       if ((settings.hacks&hack_PMario) && rdp.ci_status == CI_USELESS)
@@ -965,11 +968,11 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
 
          /* one texel wide or high, scaled by 0: its middle */
          c_off         = rdp.cur_cache[i]->c_scl_x == 0.0f ? rdp.cur_cache[i]->c_off : 0.0f;
-         texUV[i].ul_u = c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].ul_u;
-         texUV[i].lr_u = c_off + rdp.cur_cache[i]->c_scl_x * texUV[i].lr_u;
-         c_off         = rdp.cur_cache[i]->c_scl_y == 0.0f ? rdp.cur_cache[i]->c_off : 0.0f;
-         texUV[i].ul_v = c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].ul_v;
-         texUV[i].lr_v = c_off + rdp.cur_cache[i]->c_scl_y * texUV[i].lr_v;
+         texUV[i].ul_u = c_off + rdp.cur_cache[i]->c_scl_x * (texUV[i].ul_u + rdp.cur_cache[i]->start_s);
+         texUV[i].lr_u = c_off + rdp.cur_cache[i]->c_scl_x * (texUV[i].lr_u + rdp.cur_cache[i]->start_s);
+         c_off         = rdp.cur_cache[i]->c_scl_y == 0.0f ? rdp.cur_cache[i]->c_off_t : 0.0f;
+         texUV[i].ul_v = c_off + rdp.cur_cache[i]->c_scl_y * (texUV[i].ul_v + rdp.cur_cache[i]->start_t);
+         texUV[i].lr_v = c_off + rdp.cur_cache[i]->c_scl_y * (texUV[i].lr_v + rdp.cur_cache[i]->start_t);
       }
    }
    rdp.cur_tile = prev_tile;
@@ -1223,7 +1226,10 @@ void glide64_palettes(void)
  * @tmem, for a tile of @size */
 static void load_tlut(uint32_t addr, uint32_t image, uint32_t size, uint32_t tmem, uint32_t count)
 {
-   const uint32_t changed = rdp_load_tlut(g_gdp.tmem, gfx_info.RDRAM, BMASK, addr, image, size, tmem, count);
+   uint32_t changed;
+
+   FBImages_Load(tmem, count, 0, 0, 0);
+   changed = rdp_load_tlut(g_gdp.tmem, gfx_info.RDRAM, BMASK, addr, image, size, tmem, count);
 
    if (!changed)
       return;
@@ -1412,9 +1418,13 @@ static void RestoreScale(void)
 
 static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
 {
-   gdp_set_color_image(w0, w1);
+   const bool known = fb_images_known && rdp.num_of_ci < NUMTEXBUF;
 
-   if (fb_images_known && (rdp.num_of_ci < NUMTEXBUF))
+   gdp_set_color_image(w0, w1);
+   /* what is read back below is of the window */
+   FBImages_Leave();
+
+   if (known)
    {
       COLOR_IMAGE *cur_fb  = (COLOR_IMAGE*)&rdp.frame_buffers[rdp.ci_count];
       COLOR_IMAGE *prev_fb = (COLOR_IMAGE*)&rdp.frame_buffers[rdp.ci_count?rdp.ci_count-1:0];
@@ -1449,6 +1459,9 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
             //else if (rdp.ci_status == CI_AUX && !rdp.copy_ci_index)
             // CloseTextureBuffer();
 
+            rdp.skip_drawing = false;
+            break;
+         case CI_IMAGE:
             rdp.skip_drawing = false;
             break;
          case CI_COPY:
@@ -1574,7 +1587,7 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
 
          for (i = rdp.ci_count + 1; i < rdp.num_of_ci; i++)
          {
-            if ((rdp.frame_buffers[i].status != CI_MAIN) && (rdp.frame_buffers[i].status != CI_ZIMG) && (rdp.frame_buffers[i].status != CI_ZCOPY))
+            if ((rdp.frame_buffers[i].status != CI_MAIN) && (rdp.frame_buffers[i].status != CI_IMAGE) && (rdp.frame_buffers[i].status != CI_ZIMG) && (rdp.frame_buffers[i].status != CI_ZCOPY))
             {
                to_org_res = false;
                break;
@@ -1609,6 +1622,8 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
       // int zi_height = MIN((int)rdp.zi_width*3/4, (int)rdp.vi_height);
       // rdp.zi_words = rdp.zi_width * zi_height;
    }
+   FBImages_Set(g_gdp.fb_format, g_gdp.fb_size, gDP.colorImage.width, gDP.colorImage.address,
+         known, known && rdp.ci_status == CI_IMAGE);
    rdp.ci_end = gDP.colorImage.address + ((gDP.colorImage.width * gDP.colorImage.height) << g_gdp.fb_size >> 1);
 
    if (g_gdp.fb_format != G_IM_FMT_RGBA) //can't draw into non RGBA buffer
@@ -1861,6 +1876,7 @@ void DetectFrameBufferUsage(void)
    rdp.main_ci_end      = 0;
    rdp.main_ci_bg       = 0;
    rdp.ci_count         = 0;
+   fb_n_loads           = 0;
    rdp.main_ci_index    = 0;
    rdp.copy_ci_index    = 0;
    rdp.copy_zi_index    = 0;
@@ -1964,6 +1980,19 @@ void DetectFrameBufferUsage(void)
       FRDP("rdp.frame_buffers[%d].status = %s, addr: %08lx, height: %d\n", i, CIStatus[rdp.frame_buffers[i].status], rdp.frame_buffers[i].addr, rdp.frame_buffers[i].height);
    }
 #endif
+
+   /* Those narrower than the picture that the list draws with as it draws
+    * them are textures of their own, neither drawn in the picture's corner
+    * nor read back */
+   for (i = 0; i < rdp.ci_count; i++)
+   {
+      COLOR_IMAGE *fb = &rdp.frame_buffers[i];
+      if ((fb->status == CI_AUX || fb->status == CI_ZIMG || fb->status == CI_USELESS || fb->status == CI_UNKNOWN)
+            && fb->height && fb->format == G_IM_FMT_RGBA && fb->size >= G_IM_SIZ_16b
+            && fb->width < rdp.frame_buffers[rdp.main_ci_index].width && !(settings.hacks & hack_PPL)
+            && fb_is_texture(fb))
+         fb->status = CI_IMAGE;
+   }
 
    gDP.colorImage.address = ci;
    g_gdp.zb_address       = zi;

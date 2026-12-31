@@ -2062,7 +2062,7 @@ static void context_reset_renderer(void)
 #ifdef HAVE_GLIDE64
             /* its RDP buffers stay: only the window is closed */
             if (gfx_plugin == GFX_GLIDE64)
-               grSstWinClose();
+               glide64CloseWindow();
 #endif
             glsm_abandon_objects(false);
          }
@@ -2098,7 +2098,7 @@ static void context_destroy(void)
 #ifdef HAVE_GLIDE64
    /* Glide64's RDP buffers survive a context reset. Only close its window. */
    if (gfx_plugin == GFX_GLIDE64)
-      grSstWinClose();
+      glide64CloseWindow();
 #endif
 
    if (!gliden64_on_vulkan && !glide64_on_vulkan && !rice_on_vulkan && !gln64_on_vulkan)

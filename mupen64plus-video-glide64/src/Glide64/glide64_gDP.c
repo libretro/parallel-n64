@@ -3,6 +3,7 @@
 #include "glide64_gDP.h"
 #include "../../../Graphics/RDP/rdp_triangle.h"
 #include "Combine.h"
+#include "FBImages.h"
 #include "Util.h"
 
 #include "../../Graphics/RDP/gDP_state.h"
@@ -65,7 +66,7 @@ float set_sprite_combine_mode(void)
  * drawn by (as draw_tri_uv_calculation_update_shift) */
 typedef struct lle_texture
 {
-   float shift[2], start[2], scale[2], offset;
+   float shift[2], start[2], scale[2], offset[2];
 } lle_texture;
 
 static float lle_texture_shift(uint32_t shift)
@@ -77,11 +78,12 @@ static void lle_texture_get(lle_texture *t, unsigned tile, unsigned index)
 {
    t->shift[0] = lle_texture_shift(g_gdp.tile[tile].shift_s);
    t->shift[1] = lle_texture_shift(g_gdp.tile[tile].shift_t);
-   t->start[0] = gDP.tiles[tile].fuls;
-   t->start[1] = gDP.tiles[tile].fult;
+   t->start[0] = gDP.tiles[tile].fuls - rdp.cur_cache[index]->start_s;
+   t->start[1] = gDP.tiles[tile].fult - rdp.cur_cache[index]->start_t;
    t->scale[0] = rdp.cur_cache[index]->c_scl_x;
    t->scale[1] = rdp.cur_cache[index]->c_scl_y;
-   t->offset   = point_sampled() ? 0.0f : rdp.cur_cache[index]->c_off;
+   t->offset[0] = point_sampled() ? 0.0f : rdp.cur_cache[index]->c_off;
+   t->offset[1] = point_sampled() ? 0.0f : rdp.cur_cache[index]->c_off_t;
 }
 
 /* The triangle command @cmd, with the coefficients its opcode says it has */
@@ -172,8 +174,8 @@ void glide64gDPLLETriangle(const uint32_t *cmd)
       {
          const lle_texture *x = &tex[i];
          const bool on   = (textures >> i & 1) != 0;
-         v->coord[2 * i]     = on ? ((s * x->shift[0] - x->start[0]) * x->scale[0] + x->offset) * v->q : s;
-         v->coord[2 * i + 1] = on ? ((t * x->shift[1] - x->start[1]) * x->scale[1] + x->offset) * v->q : t;
+         v->coord[2 * i]     = on ? ((s * x->shift[0] - x->start[0]) * x->scale[0] + x->offset[0]) * v->q : s;
+         v->coord[2 * i + 1] = on ? ((t * x->shift[1] - x->start[1]) * x->scale[1] + x->offset[1]) * v->q : t;
       }
    }
    grCullMode(GR_CULL_DISABLE);
@@ -279,6 +281,7 @@ void glide64gDPLoadBlock( uint32_t tile, uint32_t ul_s, uint32_t ul_t,
    cnt    = (texels + RDP_LOAD_TEXELS(g_gdp.ti_size) - 1) / RDP_LOAD_TEXELS(g_gdp.ti_size);
    off    = (g_gdp.ti_address & BMASK) + (ul_t * g_gdp.ti_width << g_gdp.ti_size >> 1) + (ul_s << g_gdp.ti_size >> 1);
 
+   FBImages_Load(g_gdp.tile[tile].tmem, cnt, off, RDP_IMAGE_BLOCK, g_gdp.ti_size);
    rdp.pal_8_changed |= rdp_load_palettes(g_gdp.ti_size, g_gdp.tile[tile].format, g_gdp.tile[tile].size,
          g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, texels, 1, dxt);
    if (g_gdp.tile[tile].format == G_IM_FMT_YUV && g_gdp.tile[tile].size != G_IM_SIZ_32b)
@@ -301,6 +304,7 @@ static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t
    offs   = ul_t * line_n;
    offs  += ul_s << g_gdp.ti_size >> 1;
    offs  += g_gdp.ti_address;
+   FBImages_Load(g_gdp.tile[tile].tmem, g_gdp.tile[tile].line * height, offs, line_n, g_gdp.ti_size);
    if (offs >= BMASK)
       return;
 
@@ -407,8 +411,9 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
       && (((gDP.otherMode.h & RDP_CYCLE_TYPE) >> 20) == 3)
       && (g_gdp.fill_color.total == 0xFFFCFFFC);
 
+   /* (the depth image's place can have another in it, but for a clear's color) */
    if (
-         (gDP.colorImage.address == g_gdp.zb_address) || 
+         (gDP.colorImage.address == g_gdp.zb_address && (!FBImages_Wanted() || g_gdp.fill_color.total == 0xFFFCFFFC)) || 
          (fb_emulation_enabled && rdp.ci_count > 0 && rdp.frame_buffers[rdp.ci_count-1].status == CI_ZIMG) ||
          pd_multiplayer
       )
@@ -452,6 +457,8 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
    /* Fillrect skipped */
    if (rdp.skip_drawing)
       return;
+
+   FBImages_Begin();
 
    /* Update scissor */
    update_scissor(false);

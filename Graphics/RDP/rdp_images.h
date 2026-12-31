@@ -64,6 +64,8 @@ typedef struct rdp_images
 /* The color image of the commands that follow (@picture: the VI's width). If
  * it is one beside the picture, it is made where something is drawn to it. */
 bool rdp_images_set(rdp_images *s, uint32_t format, uint32_t size, uint32_t width, uint32_t address, uint32_t picture);
+/* the picture drawn to again, until rdp_images_begin */
+void rdp_images_leave(rdp_images *s);
 /* before anything is drawn: the one drawn to, NULL for the picture. @bottom:
  * the scissor's, @scale_x and @scale_y the picture's. */
 rdp_image *rdp_images_begin(rdp_images *s, float bottom, float scale_x, float scale_y, uint32_t rdram_size);

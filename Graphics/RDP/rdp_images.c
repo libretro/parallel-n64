@@ -6,7 +6,7 @@
 #include "../GBI.h"
 #include "rdp_images.h"
 
-static void leave(rdp_images *s)
+void rdp_images_leave(rdp_images *s)
 {
    if (!s->current)
       return;
@@ -56,7 +56,7 @@ void rdp_images_destroy(rdp_images *s)
    const rdp_images_ops *ops = s->ops;
    unsigned i;
 
-   leave(s);
+   rdp_images_leave(s);
    for (i = 0; i < RDP_IMAGES; i++)
       drop(s, &s->image[i]);
    memset(s, 0, sizeof(*s));
@@ -68,7 +68,7 @@ bool rdp_images_set(rdp_images *s, uint32_t format, uint32_t size, uint32_t widt
    uint32_t widest = 0;
    unsigned i;
 
-   leave(s);
+   rdp_images_leave(s);
    s->widths[0] = MAX(s->widths[0], width);
    for (i = 0; i < 4; i++)
       widest = MAX(widest, s->widths[i]);
@@ -132,7 +132,7 @@ rdp_image *rdp_images_begin(rdp_images *s, float bottom, float scale_x, float sc
    }
    if (end > rdram_size)
       return s->current;
-   leave(s);
+   rdp_images_leave(s);
    image = image_for(s, height, scale_x, scale_y);
    if (!image)
       return NULL;
@@ -235,7 +235,7 @@ void rdp_images_end_list(rdp_images *s, const uint8_t *rdram)
    unsigned i;
 
    /* (what is still set is drawn to again where the next list draws) */
-   leave(s);
+   rdp_images_leave(s);
    for (i = 0; i < RDP_IMAGES; i++)
       if (s->image[i].valid && s->image[i].list == s->lists)
          s->image[i].hash = hash_of(&s->image[i], rdram);

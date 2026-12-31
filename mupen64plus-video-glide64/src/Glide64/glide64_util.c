@@ -44,6 +44,7 @@
 #include "Combine.h"
 #include "3dmath.h"
 #include "TexCache.h"
+#include "FBImages.h"
 #include "Framebuffer_glide64.h"
 #include "../../../Graphics/GBI.h"
 #include "../../Graphics/RDP/gDP_state.h"
@@ -213,6 +214,8 @@ static void glide64_z_compare(void)
 void update(void)
 {
    bool set_scissor = false;
+
+   FBImages_Begin();
 
    // Check for rendermode changes
    // Z buffer

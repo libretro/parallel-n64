@@ -53,6 +53,62 @@ static void fb_uc2_moveword(uint32_t w0, uint32_t w1)
       glide64gSPSegment(((w0 & 0xFFFF) >> 2)&0xF, w1);
 }
 
+/* what a list loads from where it has drawn nothing yet: it can be what the
+ * list before drew there */
+#define FB_LOADS 256
+static struct { uint32_t addr; uint8_t format, size; uint16_t width; } fb_loads[FB_LOADS];
+static unsigned fb_n_loads;
+
+static bool fb_has(const COLOR_IMAGE *fb, uint32_t addr)
+{
+   return addr >= fb->addr && addr < fb->addr + (fb->width * fb->height << fb->size >> 1);
+}
+
+static bool fb_same(const COLOR_IMAGE *fb, uint32_t format, uint32_t size, uint32_t width)
+{
+   return format == fb->format && size == fb->size && (width == fb->width || width == 1);
+}
+
+/* The color image @addr is in, the last there drawn to, is loaded from: as it
+ * is drawn, of @size and lines of @width (1: one block), or otherwise */
+static void fb_used(uint32_t addr, uint32_t format, uint32_t size, uint32_t width)
+{
+   int i;
+
+   for (i = rdp.ci_count - 1; i >= 0; i--)
+   {
+      COLOR_IMAGE *fb = &rdp.frame_buffers[i];
+      if (!fb_has(fb, addr))
+         continue;
+      if (i == rdp.ci_count - 1 || !fb_same(fb, format, size, width))
+         fb->used = 2;
+      else if (!fb->used)
+         fb->used = 1;
+      return;
+   }
+   if (fb_n_loads < FB_LOADS)
+   {
+      fb_loads[fb_n_loads].addr   = addr;
+      fb_loads[fb_n_loads].format = (uint8_t)format;
+      fb_loads[fb_n_loads].size   = (uint8_t)size;
+      fb_loads[fb_n_loads].width  = (uint16_t)width;
+      fb_n_loads++;
+   }
+}
+
+/* Is @fb drawn with as it was drawn, in this list or, by what this one loaded
+ * before, in the next? */
+static bool fb_is_texture(const COLOR_IMAGE *fb)
+{
+   int used = fb->used;
+   unsigned i;
+
+   for (i = 0; i < fb_n_loads && used < 2; i++)
+      if (fb_has(fb, fb_loads[i].addr))
+         used = fb_same(fb, fb_loads[i].format, fb_loads[i].size, fb_loads[i].width) ? 1 : 2;
+   return used == 1;
+}
+
 static void fb_bg_copy(uint32_t w0, uint32_t w1)
 {
    CI_STATUS status;
@@ -65,6 +121,8 @@ static void fb_bg_copy(uint32_t w0, uint32_t w1)
 
    addr     = RSP_SegmentToPhysical(w1) >> 1;
    imagePtr	= RSP_SegmentToPhysical(((uint32_t*)gfx_info.RDRAM)[(addr+8)>>1]);
+   /* (a background's texels are read from RDRAM) */
+   fb_used(imagePtr, ~0u, 0, 0);
 
    if (status == CI_MAIN)
    {
@@ -175,6 +233,7 @@ static void fb_rdphalf_1(uint32_t w0, uint32_t w1)
 
 static void fb_settextureimage(uint32_t w0, uint32_t w1)
 {
+   fb_used(RSP_SegmentToPhysical(w1), (w0 >> 21) & 7, (w0 >> 19) & 3, (w0 & 0xFFF) + 1);
    COLOR_IMAGE *cur_fb;
    if (rdp.main_ci == 0)
       return;
@@ -367,6 +426,7 @@ static void fb_setcolorimage(uint32_t w0, uint32_t w1)
    cur_fb->size           = (w0 & 0x00180000) >> (51 - 32);
    cur_fb->addr           = gDP.colorImage.address;
    cur_fb->changed        = 1;
+   cur_fb->used           = 0;
 
    /*
       if (rdp.ci_count > 0)

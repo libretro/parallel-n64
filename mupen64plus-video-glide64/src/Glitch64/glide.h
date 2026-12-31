@@ -128,6 +128,8 @@ void grBufferSwap(void);
 uint32_t grSstWinOpen(void);
 
 void grSstWinClose(void);
+/* Glide64's: the window closed, and its images let go (glidemain.c) */
+void glide64CloseWindow(void);
 
 /*
 ** Glide configuration and special effect maintenance functions
@@ -186,6 +188,17 @@ void grTexSource( int32_t tmu,
              uint32_t      slot,
              GrTexInfo  *info,
              int do_download);
+
+/* The images a list draws to beside the picture (Graphics/RDP/rdp_images.h).
+ * A texture of @w by @h for one, its name, 0 where there is none */
+unsigned grImageNew(uint32_t w, uint32_t h);
+void grImageDelete(unsigned image, unsigned made[2]);
+/* What follows is drawn to @image as to a window of its size; @made is what
+ * that takes, made the first time. @image 0: the window. The clip window, and
+ * the textures, are to be set again. */
+void grImageTarget(unsigned image, uint32_t w, uint32_t h, unsigned made[2]);
+/* binds @image to @tmu: its coordinates run to 256 each way */
+void grImageSource(int32_t tmu, unsigned image, uint32_t w, uint32_t h);
 
 void grTexFilterClampMode(
                int32_t tmu,

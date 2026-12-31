@@ -37,6 +37,7 @@
 #include "glide.h"
 #include "glitchmain.h"
 #include "glitch64_vk.h"
+#include "../../../Graphics/image_target.h"
 #include "../../libretro/libretro_private.h"
 
 #include "../../Graphics/RDP/RDP_state.h"
@@ -1482,15 +1483,25 @@ void grStippleMode( int32_t mode )
    need_to_compile = 1;
 }
 
+static GLenum blend_last[4];
+
+void grAlphaBlendAgain(void)
+{
+   GLenum alpha_sf = blend_last[2], alpha_df = blend_last[3];
+
+   if (glitch64_drawing_image)
+      image_target_alpha(blend_last[0], blend_last[1], &alpha_sf, &alpha_df);
+   glBlendFuncSeparate(blend_last[0], blend_last[1], alpha_sf, alpha_df);
+}
+
 void grAlphaBlendFunction(uint32_t rgb_sf, uint32_t rgb_df, uint32_t alpha_sf, uint32_t alpha_df)
 {
    GLITCH64_VK(vk_grAlphaBlendFunction(rgb_sf, rgb_df, alpha_sf, alpha_df));
-   static GLenum last[4];
-   if (last[0] == rgb_sf && last[1] == rgb_df && last[2] == alpha_sf && last[3] == alpha_df
+   if (blend_last[0] == rgb_sf && blend_last[1] == rgb_df && blend_last[2] == alpha_sf && blend_last[3] == alpha_df
          && glIsEnabled(GL_BLEND))
       return;
-   last[0] = rgb_sf; last[1] = rgb_df; last[2] = alpha_sf; last[3] = alpha_df;
+   blend_last[0] = rgb_sf; blend_last[1] = rgb_df; blend_last[2] = alpha_sf; blend_last[3] = alpha_df;
    glitch64_flush();
    glEnable(GL_BLEND);
-   glBlendFuncSeparate(rgb_sf, rgb_df, alpha_sf, alpha_df);
+   grAlphaBlendAgain();
 }

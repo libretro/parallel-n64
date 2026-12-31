@@ -39,6 +39,7 @@
 
 #include "Gfx_1.3.h"
 #include "TexCache.h"
+#include "FBImages.h"
 #include "TexLoad.h"
 #include "Combine.h"
 #include "Util.h"
@@ -515,11 +516,18 @@ int SwapTextureBuffer(void); //forward decl
 static void tex_cache(void)
 {
    int i, tmu_0, tmu_1;
+   /* those that are images drawn beside the picture */
+   bool image[2] = { false, false };
 
-   if (rdp.tex & 1)
-      GetTexInfo (0, rdp.cur_tile);
-   if (rdp.tex & 2)
-      GetTexInfo (1, (rdp.cur_tile + 1) & 7);
+   for (i = 0; i < 2; i++)
+   {
+      const int tile = (rdp.cur_tile + i) & 7;
+      if (!(rdp.tex & (1 << i)))
+         continue;
+      image[i] = FBImages_Source(i, tile);
+      if (!image[i])
+         GetTexInfo (i, tile);
+   }
 
    /* tile 0 in TMU 0, tile 1 in TMU 1: the shader runs the N64's
     * combiner itself (Combine.c), and reads both */
@@ -535,7 +543,7 @@ static void tex_cache(void)
          return;
    }
 
-   if ((rdp.tex & 1) && tmu_0 < NUM_TMU)
+   if ((rdp.tex & 1) && !image[0] && tmu_0 < NUM_TMU)
    {
       if (tex_found[0][tmu_0] != -1)
       {
@@ -553,7 +561,7 @@ static void tex_cache(void)
       else
          LoadTex (0, tmu_0);
    }
-   if ((rdp.tex & 2) && tmu_1 < NUM_TMU)
+   if ((rdp.tex & 2) && !image[1] && tmu_1 < NUM_TMU)
    {
       if (tex_found[1][tmu_1] != -1)
       {
@@ -651,7 +659,7 @@ static void LoadTex(int id, int tmu)
    {
       LRDP("Cache count reached, clearing...\n");
       ClearCache ();
-      if (id == 1 && rdp.tex == 3)
+      if (id == 1 && rdp.tex == 3 && !FBImages_Source(0, rdp.cur_tile))
          LoadTex (0, rdp.t0);
       slot = take_slot();
    }
@@ -727,7 +735,8 @@ static void LoadTex(int id, int tmu)
    wid = cache->width;
    hei = cache->height;
 
-   cache->c_off = cache->scale * 0.5f;
+   cache->c_off = cache->c_off_t = cache->scale * 0.5f;
+   cache->start_s = cache->start_t = 0.0f;
    if (wid != 1) cache->c_scl_x = cache->scale;
    else cache->c_scl_x = 0.0f;
    if (hei != 1) cache->c_scl_y = cache->scale;
@@ -853,7 +862,7 @@ static void LoadTex(int id, int tmu)
          LRDP("Cache size reached, clearing...\n");
          ClearCache ();
 
-         if (id == 1 && rdp.tex == 3)
+         if (id == 1 && rdp.tex == 3 && !FBImages_Source(0, rdp.cur_tile))
             LoadTex (0, rdp.t0);
 
          LoadTex (id, tmu);

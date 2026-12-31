@@ -44,6 +44,7 @@
 #include "Gfx_1.3.h"
 #include "Util.h"
 #include "Combine.h"
+#include "FBImages.h"
 
 #include "../../../Graphics/GBI.h"
 #include "../../../Graphics/RDP/gDP_state.h"
@@ -241,7 +242,14 @@ static void n64_blender(glitch64_n64_combiner *c)
       return;
    }
 
-   if (p != GLITCH64_BL_MEM && mm != GLITCH64_BL_MEM)
+   if (p != GLITCH64_BL_MEM && mm != GLITCH64_BL_MEM && a == GLITCH64_BL_A_ZERO && b != GLITCH64_BL_B_ZERO
+         && FBImages_Current())
+   {
+      /* M alone: given as P, for its own alpha, which the image is drawn with */
+      c->blend[1] = GLITCH64_BL(mm, GLITCH64_BL_A_IN, 0, 0);
+      A_BLEND (GR_BLEND_ONE, GR_BLEND_ZERO);
+   }
+   else if (p != GLITCH64_BL_MEM && mm != GLITCH64_BL_MEM)
    {
       c->flags |= GLITCH64_N64_BLEND1;
       c->blend[1] = (uint8_t)last;

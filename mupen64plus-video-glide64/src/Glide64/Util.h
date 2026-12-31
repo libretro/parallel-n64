@@ -79,7 +79,8 @@ static INLINE bool point_sampled(void)
 
 static INLINE void draw_tri_uv_calculation_update_shift(unsigned cur_tile, unsigned index, VERTEX *v)
 {
-   float c_off;
+   const CACHE_LUT *cache = rdp.cur_cache[index];
+   const bool point = point_sampled();
 
    if (g_gdp.tile[cur_tile].shift_s)
    {
@@ -97,11 +98,10 @@ static INLINE void draw_tri_uv_calculation_update_shift(unsigned cur_tile, unsig
          v->v[index] /= (float)(1 << g_gdp.tile[cur_tile].shift_t);
    }
 
-   v->u[index]   -= gDP.tiles[cur_tile].fuls;
-   v->v[index]   -= gDP.tiles[cur_tile].fult;
-   c_off          = point_sampled() ? 0.0f : rdp.cur_cache[index]->c_off;
-   v->u[index]    = c_off + rdp.cur_cache[index]->c_scl_x * v->u[index];
-   v->v[index]    = c_off + rdp.cur_cache[index]->c_scl_y * v->v[index];
+   v->u[index]   -= gDP.tiles[cur_tile].fuls - cache->start_s;
+   v->v[index]   -= gDP.tiles[cur_tile].fult - cache->start_t;
+   v->u[index]    = (point ? 0.0f : cache->c_off)   + cache->c_scl_x * v->u[index];
+   v->v[index]    = (point ? 0.0f : cache->c_off_t) + cache->c_scl_y * v->v[index];
    v->u_w[index]  = v->u[index] / v->w;
    v->v_w[index]  = v->v[index] / v->w;
 }

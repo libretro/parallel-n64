@@ -42,6 +42,7 @@
 #include "3dmath.h"
 #include "Combine.h"
 #include "TexCache.h"
+#include "FBImages.h"
 #include "Framebuffer_glide64.h"
 #include "Glide64_Ini.h"
 #include "GlideExtensions.h"
@@ -220,6 +221,8 @@ int glide64InitGfx(void)
 {
    rdp_reset ();
 
+   /* (which closes one that is open) */
+   FBImages_Destroy();
    if (!grSstWinOpen())
    {
       ERRLOG("Error setting display mode");
@@ -246,11 +249,18 @@ int glide64InitGfx(void)
    return true;
 }
 
+/* the images are the window's too */
+void glide64CloseWindow(void)
+{
+   FBImages_Destroy();
+   grSstWinClose();
+}
+
 void ReleaseGfx(void)
 {
    VLOG("ReleaseGfx ()\n");
 
-   grSstWinClose();
+   glide64CloseWindow();
 
    rdp_free();
 }

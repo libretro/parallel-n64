@@ -314,6 +314,21 @@ grtexsource:
 }
 
 
+void grImageSource(int32_t tmu, unsigned image, uint32_t w, uint32_t h)
+{
+   const unsigned index = tmu == GR_TMU1 ? 0 : 1;
+
+   GLITCH64_VK(vk_grImageSource(tmu, image, w, h));
+   glitch64_flush();
+   glActiveTexture(index ? GL_TEXTURE1 : GL_TEXTURE0);
+   glBindTexture(GL_TEXTURE_2D, image);
+   tex_width[index]       = tex_height[index] = 256;
+   tex_exactWidth[index]  = (int)w;
+   tex_exactHeight[index] = (int)h;
+   /* (its filters and clamps are set after it is bound) */
+   need_to_compile = 1;
+}
+
 void grTexFilterClampMode(
       int32_t tmu,
       int32_t s_clampmode,

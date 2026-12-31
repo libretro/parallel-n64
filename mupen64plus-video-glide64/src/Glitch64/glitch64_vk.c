@@ -13,6 +13,7 @@ int glitch64_vulkan = 0;
 
 #include "vk_device.h"
 #include "vk_renderer.h"
+#include "../../../Graphics/image_target.h"
 #include "glitch64_vk_shaders.h"
 #include "glitch64_vk_cache.h"
 #include "../../../Graphics/RDP/RDP_state.h"
@@ -71,8 +72,10 @@ typedef struct vk_own
 /* Every blend function Glide64 sets, as the renderer has them: the colour's
  * and the alpha's. They are those the blender of Combine.c gives and the blend
  * functions of glide64_gDP.c, TexCache.c and Framebuffer_glide64.c; the
- * first is blending off. */
-#define VK_BLENDS 12
+ * first is blending off. Those after VK_BLENDS_PICTURE are for the images
+ * beside the picture, whose alpha counts (image_target_alpha). */
+#define VK_BLENDS_PICTURE 12
+#define VK_BLENDS 20
 static const unsigned char vk_blends[VK_BLENDS][4] = {
    { 0, 0, 0, 0 },
    { VKR_BLEND_ONE, VKR_BLEND_ZERO, VKR_BLEND_ZERO, VKR_BLEND_ZERO },
@@ -85,7 +88,15 @@ static const unsigned char vk_blends[VK_BLENDS][4] = {
    { VKR_BLEND_ZERO, VKR_BLEND_SRC_ALPHA, VKR_BLEND_ZERO, VKR_BLEND_ZERO },
    { VKR_BLEND_ONE, VKR_BLEND_ZERO, VKR_BLEND_ONE, VKR_BLEND_ZERO },
    { VKR_BLEND_SRC_ALPHA, VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_ONE, VKR_BLEND_ZERO },
-   { VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA, VKR_BLEND_ZERO, VKR_BLEND_ZERO }
+   { VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA, VKR_BLEND_ZERO, VKR_BLEND_ZERO },
+   { VKR_BLEND_ONE, VKR_BLEND_ONE, VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA },
+   { VKR_BLEND_ZERO, VKR_BLEND_ONE, VKR_BLEND_ZERO, VKR_BLEND_ONE },
+   { VKR_BLEND_ZERO, VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_ZERO, VKR_BLEND_INV_SRC_ALPHA },
+   { VKR_BLEND_SRC_ALPHA, VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA },
+   { VKR_BLEND_SRC_ALPHA, VKR_BLEND_ONE, VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA },
+   { VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_SRC_ALPHA, VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA },
+   { VKR_BLEND_ZERO, VKR_BLEND_SRC_ALPHA, VKR_BLEND_ZERO, VKR_BLEND_SRC_ALPHA },
+   { VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA, VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA }
 };
 
 /* the combiners a game met, kept for its next session: each with the blend
@@ -433,22 +444,36 @@ static int vk_blend(unsigned f)
    return VKR_BLEND_ONE;
 }
 
+/* the blend functions set, for what is drawn to now */
+static void blend_again(void)
+{
+   GLenum alpha_sf = vk.blend[2], alpha_df = vk.blend[3];
+   int f[4];
+   unsigned b;
+
+   if (vk.blend[0] == ~0u)
+      return;
+   if (glitch64_drawing_image)
+      image_target_alpha(vk.blend[0], vk.blend[1], &alpha_sf, &alpha_df);
+   f[0] = vk_blend(vk.blend[0]);
+   f[1] = vk_blend(vk.blend[1]);
+   f[2] = vk_blend(alpha_sf);
+   f[3] = vk_blend(alpha_df);
+   vkr_enable(vk.r, VKR_CAP_BLEND, 1);
+   vkr_blend(vk.r, f[0], f[1], f[2], f[3]);
+   vk.blend_index = -1;
+   for (b = 1; b < VK_BLENDS; b++)
+      if (vk_blends[b][0] == f[0] && vk_blends[b][1] == f[1] && vk_blends[b][2] == f[2] && vk_blends[b][3] == f[3])
+         vk.blend_index = (int)b;
+}
+
 void vk_grAlphaBlendFunction(unsigned rgb_sf, unsigned rgb_df, unsigned alpha_sf, unsigned alpha_df)
 {
    if (vk.blend[0] == rgb_sf && vk.blend[1] == rgb_df && vk.blend[2] == alpha_sf && vk.blend[3] == alpha_df)
       return;
    vk_flush();
    vk.blend[0] = rgb_sf; vk.blend[1] = rgb_df; vk.blend[2] = alpha_sf; vk.blend[3] = alpha_df;
-   vkr_enable(vk.r, VKR_CAP_BLEND, 1);
-   vkr_blend(vk.r, vk_blend(rgb_sf), vk_blend(rgb_df), vk_blend(alpha_sf), vk_blend(alpha_df));
-   {
-      unsigned b;
-      vk.blend_index = -1;
-      for (b = 1; b < VK_BLENDS; b++)
-         if (vk_blends[b][0] == vk_blend(rgb_sf) && vk_blends[b][1] == vk_blend(rgb_df)
-               && vk_blends[b][2] == vk_blend(alpha_sf) && vk_blends[b][3] == vk_blend(alpha_df))
-            vk.blend_index = (int)b;
-   }
+   blend_again();
 }
 
 void vk_grAlphaTestReferenceValue(uint8_t value)
@@ -907,7 +932,7 @@ static void prewarm(void)
    unsigned b, d, c;
 
    vkr_color_mask(vk.r, 1, 1);
-   for (b = 0; b < VK_BLENDS; b++)
+   for (b = 0; b < VK_BLENDS_PICTURE; b++)
    {
       vkr_enable(vk.r, VKR_CAP_BLEND, b != 0);
       vkr_blend(vk.r, vk_blends[b][0], vk_blends[b][1], vk_blends[b][2], vk_blends[b][3]);
@@ -1102,6 +1127,65 @@ void glitch64_vk_present(void)
     * its vertices are in this frame's ring */
    vk_flush();
    vkr_present(vk.r);
+}
+
+/* ---- the images beside the picture ---- */
+
+unsigned vk_grImageNew(uint32_t w, uint32_t h)
+{
+   const unsigned image = vkr_texture_new(vk.r);
+
+   vk_flush();
+   if (image)
+      vkr_texture_init(vk.r, image, VKR_FMT_RGBA8, 1, w, h, 0, 1, NULL, 0);
+   return image;
+}
+
+/* @image on neither unit */
+static void image_unbind(unsigned image)
+{
+   unsigned i;
+
+   for (i = 0; i < 2; i++)
+      if (vk.bound[i] == image)
+      {
+         vk.bound[i] = 0;
+         vkr_bind(vk.r, i ? VKR_BIND_TEX1 : VKR_BIND_TEX0, 0);
+      }
+}
+
+void vk_grImageDelete(unsigned image, unsigned made[2])
+{
+   vk_flush();
+   image_unbind(image);
+   image_target_vk_delete(vk.r, made);
+   vkr_texture_delete(vk.r, image);
+}
+
+void vk_grImageTarget(unsigned image, uint32_t w, uint32_t h, unsigned made[2])
+{
+   glitch64_draws_to(image, w, h);
+   if (image)
+      image_unbind(image);
+   image_target_vk(vk.r, image, vk.fbo, w, h, made);
+   vkr_viewport(vk.r, 0, 0, width, height);
+   vk.values.window[0] = (float)width / 2.f;
+   vk.values.window[1] = (float)height / 2.f;
+   vk.clip[0] = ~0u;
+   blend_again();
+}
+
+void vk_grImageSource(int32_t tmu, unsigned image, uint32_t w, uint32_t h)
+{
+   const unsigned index = tmu == GR_TMU1 ? 1 : 0;
+
+   vk_flush();
+   vk.bound[index] = image;
+   vkr_bind(vk.r, index ? VKR_BIND_TEX1 : VKR_BIND_TEX0, image);
+   tex_params(index);
+   vk.values.tex_sizes[2 * index]       = vk.values.tex_sizes[2 * index + 1] = 256.f;
+   vk.values.exact_sizes[2 * index]     = (float)w;
+   vk.values.exact_sizes[2 * index + 1] = (float)h;
 }
 
 /* ---- the frame read back ---- */

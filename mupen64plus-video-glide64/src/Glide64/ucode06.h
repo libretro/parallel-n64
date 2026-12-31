@@ -347,10 +347,10 @@ static void DrawImage (DRAWIMAGE *d)
                );
          TexCache ();
 
-         ful_u = (u      - wrap_u - base_u) * rdp.cur_cache[0]->c_scl_x;
-         flr_u = (next_u - wrap_u - base_u) * rdp.cur_cache[0]->c_scl_x;
-         ful_v = (v      - wrap_v - base_v) * rdp.cur_cache[0]->c_scl_y;
-         flr_v = (next_v - wrap_v - base_v) * rdp.cur_cache[0]->c_scl_y;
+         ful_u = (u      - wrap_u - base_u + rdp.cur_cache[0]->start_s) * rdp.cur_cache[0]->c_scl_x;
+         flr_u = (next_u - wrap_u - base_u + rdp.cur_cache[0]->start_s) * rdp.cur_cache[0]->c_scl_x;
+         ful_v = (v      - wrap_v - base_v + rdp.cur_cache[0]->start_t) * rdp.cur_cache[0]->c_scl_y;
+         flr_v = (next_v - wrap_v - base_v + rdp.cur_cache[0]->start_t) * rdp.cur_cache[0]->c_scl_y;
 
          /* Make the vertices */
          {
@@ -526,7 +526,8 @@ static void uc6_axis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_object kind, co
    const CACHE_LUT *cache = rdp.cur_cache[0];
    const float scale      = t ? rdp.scale_y : rdp.scale_x;
    const float c_scl      = t ? cache->c_scl_y : cache->c_scl_x;
-   const float c_off      = c_scl == 0.0f ? cache->c_off : 0.0f;
+   const float c_off      = c_scl == 0.0f ? (t ? cache->c_off_t : cache->c_off) : 0.0f;
+   const float first      = t ? cache->start_t : cache->start_s;
    float start;
 
    if (t)
@@ -537,6 +538,7 @@ static void uc6_axis(struct rsp_s2dex_axis *axis, enum rsp_s2dex_object kind, co
             gSP.objMatrix.X, gSP.objMatrix.baseScaleX);
    start = point_sampled() ? rdp_texrect_start(axis->first, axis->step, scale)
       : rdp_texrect_start_filtered(axis->first, axis->step, scale);
+   start += first;
    *ul   = c_off + c_scl * start;
    *lr   = c_off + c_scl * (start + (axis->to - axis->from) * axis->step);
 }
