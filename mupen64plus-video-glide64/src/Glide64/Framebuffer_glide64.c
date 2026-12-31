@@ -117,7 +117,7 @@ static INLINE int idiv16(int x, int y)
 {
    const int64_t m = (int64_t)(x);
    const int64_t n = (int64_t)(y);
-   int64_t result = (m << 16) / n;
+   int64_t result = (m * 65536) / n;
 
    return (int)(result);
 }
@@ -170,7 +170,7 @@ static void RightSection(void)
 
    // Prestep initial values
 
-   prestep = (iceil(v1->y) << 16) - v1->y;
+   prestep = iceil(v1->y) * 65536 - v1->y;
    right_x = v1->x + IMUL16(prestep, right_dxdy);
 }
 
@@ -219,7 +219,7 @@ static void LeftSection(void)
 
    // Prestep initial values
 
-   prestep = (iceil(v1->y) << 16) - v1->y;
+   prestep = iceil(v1->y) * 65536 - v1->y;
    left_x = v1->x + IMUL16(prestep, left_dxdy);
    left_z = v1->z + ((prestep * left_dzdy) >> 16);
 }
@@ -300,7 +300,7 @@ static void DepthBufferRasterize(struct vertexi * vtx, int vertices, int dzdx)
          /* Prestep initial z */
 
          unsigned x;
-         int       prestep = (x1 << 16) - left_x;
+         int       prestep = x1 * 65536 - left_x;
          /* (wider than it is, as it may go past the nearest and the farthest) */
          int64_t         z = left_z + (((int64_t)prestep * dzdx) >> 16);
          uint16_t *ptr_dst = (uint16_t*)(gfx_info.RDRAM + g_gdp.zb_address);
