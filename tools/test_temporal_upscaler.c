@@ -213,7 +213,7 @@ static void test_inactive_and_offscreen(void)
    rdp_upscaler_triangle(u, &t, sig(1), 0, 0, SCALE);
    CHECK(memcmp(&t, &before, sizeof(t)) != 0, "the shown framebuffer is jittered");
    scanout(u, FB, &g);
-   CHECK(!g.reset, "the next frame follows");
+   CHECK(g.reset, "a frame after one nothing was drawn in does not follow it");
    CHECK(g.num_vertices == 12, "the triangle is drawn as its outline's fan");
    rdp_upscaler_free(u);
 }

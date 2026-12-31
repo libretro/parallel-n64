@@ -638,8 +638,8 @@ static void test_scanout(void)
 	make_setup(&setup, &attr, 0);
 	rdp_upscaler_view_triangle(u, &v, 0x0c, &s, &d, SCALE, &setup, &attr);
 	image = view_scanout(u, false, &targets, &frame);
-	CHECK(frame == RDP_UPSCALER_FRAME_NEW && pass_geometry.num_outlines >= 1 && !pass_geometry.reset,
-			"the frame's triangles are resolved into its pass");
+	CHECK(frame == RDP_UPSCALER_FRAME_NEW && pass_geometry.num_outlines >= 1 && pass_geometry.reset,
+			"the frame's triangles are resolved into its pass, and do not follow a frame of none");
 	CHECK(pass_writers && writers_asked == FB, "which goes by the writers of its image");
 	CHECK(pass_geometry.jitter_x != 0.0f || pass_geometry.jitter_y != 0.0f, "with its jitter");
 

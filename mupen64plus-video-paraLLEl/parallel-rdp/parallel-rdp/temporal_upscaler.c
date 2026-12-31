@@ -4424,9 +4424,9 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             known++;
             continue;
          }
+         double move[4];
          q = still || !p->signature ? NULL
             : upscaler_match(u, p, fb, ox, oy, UPSCALER_ORDINAL_WINDOW, &trail, perm);
-         double move[4];
          memset(move, 0, sizeof(move));
          /* (of the same size, by its signature: it only slides) */
          if (q && perm[0] == 0 && perm[1] == 1)
@@ -4443,16 +4443,20 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          {
             const bool glyph = p->x[1] - p->x[0] <= UPSCALER_GLYPH_WIDE
                && p->y[1] - p->y[0] <= UPSCALER_GLYPH_HIGH;
+            /* (a film's, whole or in strips, or what is behind all of it) */
+            const bool film = p->x[1] - p->x[0] >= (float)fb->width - UPSCALER_EDGE
+               || (p->x[1] - p->x[0]) * (p->y[1] - p->y[0]) * 4.0f >= (float)fb->width * (float)fb->height;
             /* (a digit may be one that is elsewhere too) */
             if (glyph || !upscaler_table_find(&u->prev_texels, upscaler_texels_key(0, p->texels)))
             {
                /* Another picture where that of its kind was: a sprite in
                 * its next pose is much as it was before, and the most of
-                * its history holds. A digit that changed has none. */
+                * its history holds. A digit that changed has none, nor has
+                * the next picture of a film. */
                if (p->kind && upscaler_match_rect_kin(u, rec, p, &image_trail, move))
                {
                   known++;
-                  fresh = glyph;
+                  fresh = glyph || film;
                }
                else
                   fresh = true;
@@ -5270,6 +5274,10 @@ void rdp_upscaler_resolve_into(rdp_upscaler_t *u,
    }
 
    u->drawing       = NULL;
-   out->reset       = u->reset_pending || out->reset;
-   u->reset_pending = false;
+   /* A picture the RDP drew nothing of, a film the CPU puts there: nothing says
+    * how it moves, and it is not jittered, so there is no more to be had of the
+    * frames before than of this one, only what they had. And it is not what the
+    * next that is drawn has moved from. */
+   out->reset       = u->reset_pending || out->reset || !rec;
+   u->reset_pending = !rec;
 }
