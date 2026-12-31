@@ -209,10 +209,16 @@ static void fill_rect(void)
    CHECK(DEPTH_CLEARED);
    options.enableHackForGames = NO_HACK_FOR_GAME;
 #undef DEPTH_CLEARED
-   /* emulated: the fill colour written, rows from uly to lry, from ulx */
-   g_curRomInfo.bEmulateClear = true;
+   /* the fill colour written in RDRAM, its upper half every other pixel's,
+      rows from uly to lry, from ulx, within the scissor */
    g_CI.dwAddr = 0x1000;
    g_CI.dwWidth = 16;
+   g_CI.dwSize = G_IM_SIZ_16b;
+   gRDP.scissor.left = 2;
+   gRDP.scissor.top = 0;
+   gRDP.scissor.right = 320;
+   gRDP.scissor.bottom = 4;
+   gRDP.originalFillColor = 0x1234ABCD;
    memset(ram, 0, sizeof(ram));
    gfx_info.RDRAM = ram;
    reset();
@@ -220,14 +226,24 @@ static void fill_rect(void)
    for (i = 0; i < 16 * 8; i++)              /* pixel i of the image: the N64's halfword at 0x1000 + 2i */
    {
       uint32_t x = i % 16, y = i / 16;
-      int in = x >= 1 && x < 4 && y >= 2 && y < 5;
-      CHECK(*(uint16_t *)&ram[(0x1000 + 2 * i) ^ 2] == (in ? 0xABCD : 0));
+      int in = x >= 2 && x < 4 && y >= 2 && y < 4;
+      CHECK(*(uint16_t *)&ram[(0x1000 + 2 * i) ^ 2] == (in ? (x & 1 ? 0xABCD : 0x1234) : 0));
    }
-   g_curRomInfo.bEmulateClear = false;
+   /* none past the image's width, nor RDRAM's end */
    memset(ram, 0, sizeof(ram));
+   ricegDPFillRect(14, 0, 20, 0);
+   CHECK(*(uint16_t *)&ram[(0x1000 + 2 * 15) ^ 2] == 0xABCD && *(uint16_t *)&ram[(0x1000 + 2 * 16) ^ 2] == 0);
+   g_CI.dwAddr = g_dwRamSize - 8;
+   ricegDPFillRect(2, 0, 9, 3);
+   CHECK(*(uint16_t *)&ram[(g_dwRamSize - 2) ^ 2] == 0xABCD);
+   /* not by a rectangle of one cycle, whose colour is another */
+   memset(ram, 0, sizeof(ram));
+   g_CI.dwAddr = 0x1000;
+   fill_mode(G_CYC_1CYCLE);
    ricegDPFillRect(1, 2, 3, 4);
    for (i = 0; i < RAM; i++)
       CHECK(ram[i] == 0);
+   fill_mode(G_CYC_FILL);
    usedAsDI = 0;
 }
 

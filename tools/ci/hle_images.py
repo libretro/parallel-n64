@@ -8,7 +8,8 @@ to it, loads it as a texture in strips, and draws those to the picture. By
 triangles and by texture rectangles, by tiles and by one block, a part of it
 drawn to nothing's alpha, a part by triangles, one drawn by the frame before,
 and a texture of the cartridge's loaded where one of them was in TMEM. And
-what is drawn to an image of 8 bits, which no picture is, is not in this one.
+what is drawn to an image of 8 bits, which no picture is, is not in this one;
+but the texels copied to it are in RDRAM, for a texture. So is a cleared depth.
 
 By F3DEX and by F3DEX2. angrylion is the reference, by the middle of each
 quarter of each.
@@ -27,6 +28,9 @@ IMAGE = 0x300000                    # the depth image too
 SMALL = 0x340000
 BEFORE = 0x348000
 BYTES = 0x350000
+COPIED = 0x370000
+GREYS = hle.TEX + 0x800
+DEPTH = 0x380000
 NEAR = 14                           # of 255
 SYNC = [0xE7000000, 0]
 ROWS = 12                           # of a strip
@@ -72,6 +76,17 @@ class Scene:
         if not see_through:
             self.fill(w, h, width, height, rgba16(*colours[3]))
 
+    def rectangle(self, x0, y0, x1, y1, steps):
+        halves = (0xE1000000, 0xF1000000) if self.ex2 else (0xB4000000, 0xB3000000)
+        self.out(0xE4000000 | 4 * x1 << 12 | 4 * y1, 4 * x0 << 12 | 4 * y0, halves[0], 0, halves[1], steps)
+
+    def bytes_texture(self, address, width, height):
+        """8 bits, loaded as 16"""
+        line = width >> 3
+        self.out(*SYNC + [0xFD880000 | width - 1, address, 0xF5880000 | line << 9, 0x07000000, 0xE6000000, 0,
+                          0xF4000000, 0x07000000 | 4 * (width - 1) << 12 | 4 * (height - 1)])
+        self.out(*SYNC + [0xF5880000 | line << 9, 2 << 18 | 2 << 8, 0xF2000000, 4 * (width - 1) << 12 | 4 * (height - 1)])
+
     def picture(self):
         self.color_image(hle.FB, 320, 240)
 
@@ -108,7 +123,8 @@ PINK, CYAN, OLIVE, GREY = (240, 120, 200), (60, 220, 220), (120, 120, 30), (100,
 THINGS = [("in strips", 10, 10, 128, 48), ("another in its place", 160, 10, 120, 48), ("by rectangles", 10, 70, 120, 48),
           ("with nothing in a quarter", 160, 70, 128, 48), ("by a block", 10, 130, 32, 32), ("a texture after it", 60, 130, 32, 32),
           ("the frame before's", 160, 130, 96, 48), ("triangles of 8 bits", 100, 130, 48, 24), ("a rectangle of 8 bits", 10, 186, 48, 24),
-          ("a flipped one of 8 bits", 70, 186, 48, 24), ("a fill of 8 bits", 130, 186, 48, 24)]
+          ("a flipped one of 8 bits", 70, 186, 48, 24), ("a fill of 8 bits", 130, 186, 48, 24),
+          ("texels copied", 190, 186, 32, 32), ("texels drawn", 230, 186, 32, 32), ("half of 16 bits", 270, 146, 32, 32), ("a cleared depth", 270, 186, 32, 32)]
 
 
 def scene(ex2):
@@ -151,6 +167,38 @@ def scene(ex2):
         s.corners(x, y, x + width, y + height, (0, 0, 0, 0), RED + (255,))
         x, y, width, height = names["a fill of 8 bits"]
         s.fill(x, y, x + width, y + height, 0xC0C0C0C0)
+    # the first 32 lines of 32 bytes of the texture, copied to one or drawn
+    # to it as they are, and that as intensity
+    for name, address, modes in (("texels copied", COPIED, (0xEF200CF0, 0)), ("texels drawn", COPIED + 0x1000, (0xEF000CF0, 0x0F0A4000))):
+        x, y, width, height = names[name]
+        s.out(*SYNC + [0xFF480000 | width - 1, address, 0xED000000, 4 * width << 12 | 4 * height, *modes, 0xFCFFFFFF, 0xFFFCF279])
+        s.bytes_texture(GREYS, width, height)
+        copy = name == "texels copied"
+        s.rectangle(0, 0, width - copy, height - copy, 0x20000400 if copy else 0x04000400)
+        s.picture()
+        s.out(*SYNC + [0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFCF279])
+        s.bytes_texture(address, width, height)
+        s.rectangle(x, y, x + width, y + height, 0x04000400)
+    # and 16 bits of intensity and alpha, of which the intensity goes there
+    x, y, width, height = names["half of 16 bits"]
+    s.out(*SYNC + [0xFF480000 | width - 1, COPIED + 0x2000, 0xED000000, 4 * width << 12 | 4 * height, 0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFCF279,
+                   0xFD700000 | width - 1, hle.TEX, 0xF5700000 | 8 << 9, 0x07000000, 0xE6000000, 0, 0xF4000000, 0x07000000 | 4 * (width - 1) << 12 | 4 * (height - 1)])
+    s.out(*SYNC + [0xF5700000 | 8 << 9, 2 << 18 | 2 << 8, 0xF2000000, 4 * (width - 1) << 12 | 4 * (height - 1)])
+    s.rectangle(0, 0, width, height, 0x04000400)
+    s.picture()
+    s.out(*SYNC + [0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFCF279])
+    s.bytes_texture(COPIED + 0x2000, width, height)
+    s.rectangle(x, y, x + width, y + height, 0x04000400)
+    # a depth image of its own, as large as the picture
+    x, y, width, height = names["a cleared depth"]
+    s.out(*SYNC + [0xFE000000, DEPTH])
+    s.color_image(DEPTH, 320, 240)
+    s.fill(0, 0, 320, 240, 0xFFFCFFFC)
+    s.picture()
+    s.out(*SYNC + [0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFCF279, 0xFE000000, IMAGE, 0xFD100000 | 319, DEPTH, 0xF5100000 | 8 << 9, 0x07000000,
+                   0xE6000000, 0, 0xF4000000, 0x07000000 | 4 * (width - 1) << 12 | 4 * (height - 1)])
+    s.tile(8, width, height)
+    s.rectangle(x, y, x + width, y + height, 0x04000400)
     s.image(BEFORE, 96, 48, (BLUE, WHITE, PINK, GREEN))
     s.picture()
     s.out(*SYNC + [0xE9000000, 0, 0xDF000000 if ex2 else 0xB8000000, 0])
@@ -172,7 +220,8 @@ def cartridge(path, ex2):
         hle.DL: struct.pack(">4I", 0xDE010000 if ex2 else 0x06010000, LIST, 0xDF000000 if ex2 else 0xB8000000, 0),
         hle.UCODE: struct.pack(">I", first).ljust(0x1000, b"\0"),
         hle.UDATA: (b"\0" * 0x40 + name + b"\0").ljust(0x800, b"\0"),
-        hle.TEX: b"".join(struct.pack(">H", rgba16(*texels[s // 16, t // 16]) & 0xFFFF) for t in range(32) for s in range(32)),
+        hle.TEX: b"".join(struct.pack(">H", rgba16(*texels[s // 16, t // 16]) & 0xFFFF) for t in range(32) for s in range(32)) +
+            bytes((40, 100, 160, 230)[s // 16 + t // 16 * 2] for t in range(32) for s in range(32)),
         VERTICES: s.vertices.ljust(LIST - VERTICES, b"\0") + struct.pack(">%dI" % len(s.words), *s.words)})
 
 
@@ -209,8 +258,9 @@ def main():
                         want = got
                         if len(set(want)) < 9:
                             wrong.append("angrylion draws too little")
+                    # GLideN64 has a cleared depth on the GPU, and takes a texture from there
                     wrong += ["%s is %02x%02x%02x, not %02x%02x%02x" % ((name,) + g + w) for (name, _, _), g, w in zip(places(), got, want)
-                              if max(abs(p - q) for p, q in zip(g, w)) > NEAR]
+                              if max(abs(p - q) for p, q in zip(g, w)) > NEAR and not (gfx == "gliden64" and name.startswith("a cleared depth"))]
                 except RuntimeError as e:
                     wrong.append(str(e))
                 print("%s %-9s %-6s %s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX",

@@ -277,7 +277,6 @@ typedef struct
 
     // With FALSE as its default values
     bool    bForceScreenClear;
-    bool    bEmulateClear;
     bool    bForceDepthBuffer;
     bool    bDisableBlender;
 

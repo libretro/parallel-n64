@@ -176,26 +176,26 @@ static void SetTmemFlag(uint32_t tmemAddr, uint32_t size)
     }
 }
 
-/* the fill colour written into an image of RDRAM at addr, width pixels
-   a row of bytes 2 (16 bits) or 1 (8 bits), from (ulx, uly) up to but not
-   through (lrx, lry); nothing past RDRAM's end */
-static void FillRDRAM(uint32_t addr, uint32_t width, uint32_t bytes,
-      uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry)
+/* the fill colour written into a 16-bit image of RDRAM at addr, width pixels
+   a row, from (ulx, uly) up to but not through (lrx, lry), within the
+   scissor; nothing past RDRAM's end. Its upper half is every other pixel's. */
+static void FillRDRAM(uint32_t addr, uint32_t width, int32_t ulx, int32_t uly, int32_t lrx, int32_t lry)
 {
    uint8_t *rdram = (uint8_t*)gfx_info.RDRAM;
-   uint32_t i, j;
+   const uint32_t colour = gRDP.originalFillColor;
+   int32_t x, y;
 
-   for (i = uly; i < lry; i++)
-      for (j = ulx; j < lrx; j++)
-      {
-         uint32_t a = addr + (i * width + j) * bytes;
-         if (a >= g_dwRamSize || g_dwRamSize - a < bytes)
-            break;                          /* the rest of the row past it too */
-         if (bytes == 2)
-            *(uint16_t*)(rdram + (a ^ 2)) = (uint16_t)gRDP.originalFillColor;
-         else
-            rdram[a ^ 3] = (uint8_t)gRDP.originalFillColor;
-      }
+   ulx = MAX(ulx, gRDP.scissor.left);
+   uly = MAX(uly, gRDP.scissor.top);
+   lrx = MIN(MIN(lrx, gRDP.scissor.right), (int32_t)width);
+   lry = MIN(lry, gRDP.scissor.bottom);
+   for (y = uly; y < lry; y++)
+   {
+      uint32_t a = addr + ((uint32_t)y * width + (uint32_t)ulx) * 2;
+
+      for (x = ulx; x < lrx && a + 1 < g_dwRamSize; x++, a += 2)
+         *(uint16_t*)(rdram + (a ^ 2)) = (uint16_t)(a & 2 ? colour : colour >> 16);
+   }
 }
 
 void ricegDPSetScissor(void *data, 
@@ -250,11 +250,9 @@ void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
          GoldenEye's double depth buffer included */
       RiceGL_ClearBuffer(false, true);
 
-      if( g_curRomInfo.bEmulateClear )
-      {
-         /* Emulating Clear, by write the memory in RDRAM */
-         FillRDRAM(g_CI.dwAddr, g_CI.dwWidth, 2, ulx, uly, lrx, lry);
-      }
+      /* and what of it is, in RDRAM: a game can read it, or draw with it */
+      if (gRDP.otherMode.cycle_type == G_CYC_FILL && g_CI.dwSize == G_IM_SIZ_16b)
+         FillRDRAM(g_CI.dwAddr, g_CI.dwWidth, ulx, uly, lrx, lry);
    }
    else if (RiceImage_Wanted())
    {
