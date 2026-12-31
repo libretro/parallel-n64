@@ -763,7 +763,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
    }
 
    /* (the game whose steps are not read has none) */
-   if (rdp.skip_drawing || (!fb_images_known && !FBImages_Wanted() && (gDP.colorImage.address == g_gdp.zb_address))
+   if (rdp.skip_drawing || FBImages_Colorless() || (!fb_images_known && !FBImages_Wanted() && (gDP.colorImage.address == g_gdp.zb_address))
          || ((settings.hacks & hack_Winback) && __RDP.w3 == 0))
    {
       if ((settings.hacks&hack_PMario) && rdp.ci_status == CI_USELESS)

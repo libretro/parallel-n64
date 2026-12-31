@@ -674,6 +674,8 @@ void cull_trianglefaces(VERTEX **v, unsigned iterations, bool do_update, bool do
    uint32_t i;
    int32_t vcount = 0;
 
+   if (FBImages_Colorless())
+      return;
    if (do_update)
       update();
 

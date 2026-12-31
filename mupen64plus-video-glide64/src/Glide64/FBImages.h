@@ -14,6 +14,8 @@ void FBImages_Set(uint32_t format, uint32_t size, uint32_t width, uint32_t addre
 /* Before anything is drawn. One beside the picture is drawn to as to a window
  * of its own size. */
 void FBImages_Begin(void);
+/* what is drawn to the color image is not drawn: it has no colors */
+bool FBImages_Colorless(void);
 /* the window drawn to again, until something is drawn */
 void FBImages_Leave(void);
 /* is the color image one, drawn to yet or not? */

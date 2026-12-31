@@ -106,6 +106,8 @@ void glide64gDPLLETriangle(const uint32_t *cmd)
    rdp.cur_tile = (cmd[0] >> 16) & 0x7;
    glide64_set_max_level((cmd[0] >> 19) & 0x7);
 
+   if (FBImages_Colorless())
+      return;
    vn = rdp_tri_points(cmd, persp, points, &list);
    if (vn < 3)
       return;
@@ -455,7 +457,7 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
    }
 
    /* Fillrect skipped */
-   if (rdp.skip_drawing)
+   if (rdp.skip_drawing || FBImages_Colorless())
       return;
 
    FBImages_Begin();

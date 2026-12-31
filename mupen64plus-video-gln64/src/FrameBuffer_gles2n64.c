@@ -96,6 +96,11 @@ const rdp_image *FrameBuffer_GetCurrent(void)
    return images.current;
 }
 
+bool FrameBuffer_Colorless(void)
+{
+   return images.colorless;
+}
+
 void FrameBuffer_SetColorImage(uint32_t format, uint32_t size, uint32_t width, uint32_t address)
 {
    OGL_DrawTriangles();

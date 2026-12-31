@@ -15,6 +15,8 @@ void FrameBuffer_SetColorImage(uint32_t format, uint32_t size, uint32_t width, u
 void FrameBuffer_Begin(void);
 /* the one drawn to, NULL for the picture */
 const rdp_image *FrameBuffer_GetCurrent(void);
+/* what is drawn to the color image is not drawn: it has no colors */
+bool FrameBuffer_Colorless(void);
 
 /* TMEM's @words from @tmem on are loaded over (rdp_images_load) */
 void FrameBuffer_Load(uint32_t tmem, uint32_t words, uint32_t address, uint32_t pitch, uint32_t size);

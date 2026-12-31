@@ -113,6 +113,11 @@ void FBImages_Set(uint32_t format, uint32_t size, uint32_t width, uint32_t addre
       images.wanted = beside;
 }
 
+bool FBImages_Colorless(void)
+{
+   return images.colorless;
+}
+
 void FBImages_Begin(void)
 {
    rdp_images_begin(&images, (float)g_gdp.__clip.yl, rdp.scale_x, rdp.scale_y, BMASK + 1);

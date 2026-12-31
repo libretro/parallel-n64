@@ -220,6 +220,9 @@ void glide64gSP1Triangle( int32_t v0, int32_t v1, int32_t v2, int32_t flag )
 {
    VERTEX *v[3];
 
+   if (rdp.skip_drawing)
+      return;
+
    v[0] = &rdp.vtx[v0];
    v[1] = &rdp.vtx[v1];
    v[2] = &rdp.vtx[v2];

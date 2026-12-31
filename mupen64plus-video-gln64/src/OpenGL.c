@@ -563,7 +563,7 @@ void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list)
    const rdp_image *pCurrentBuffer;
    float scaleX, scaleY;
    uint32_t i;
-	if (_numVtx == 0)
+	if (_numVtx == 0 || FrameBuffer_Colorless())
 		return;
 
 	gSP.changed &= ~CHANGED_GEOMETRYMODE; // Don't update cull mode
@@ -772,9 +772,11 @@ void OGL_DrawTriangles(void)
    if (OGL.triangles.num == 0)
       return;
 
-   OGL_prepareDrawTriangle(false);
-
-   draw_elements(GL_TRIANGLES, OGL.triangles.num, OGL.triangles.elements);
+   if (!FrameBuffer_Colorless())
+   {
+      OGL_prepareDrawTriangle(false);
+      draw_elements(GL_TRIANGLES, OGL.triangles.num, OGL.triangles.elements);
+   }
    OGL.triangles.num = 0;
    OGL.triangles.corners = 0;
 }
@@ -783,6 +785,8 @@ void OGL_DrawLine(int v0, int v1, float width )
 {
    unsigned short elem[2];
 
+   if (FrameBuffer_Colorless())
+      return;
    FrameBuffer_Begin();
    if (gSP.changed || gDP.changed)
       _updateStates();
@@ -813,6 +817,8 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
    float scaleX, scaleY, Z, W;
    bool updateArrays;
 
+   if (FrameBuffer_Colorless())
+      return;
    gSP.changed &= ~CHANGED_GEOMETRYMODE; // Don't update cull mode
    FrameBuffer_Begin();
    if (gSP.changed || gDP.changed)
@@ -1006,6 +1012,8 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
       gSP.changed |= CHANGED_GEOMETRYMODE;
       return;
    }
+   if (FrameBuffer_Colorless())
+      return;
 
    FrameBuffer_Begin();
    if (gSP.changed || gDP.changed)
@@ -1197,6 +1205,8 @@ void OGL_ClearDepthBuffer(bool _fullsize)
 
 void OGL_ClearColorBuffer(float *color)
 {
+   if (FrameBuffer_Colorless())
+      return;
    FrameBuffer_Begin();
 	GLN_Disable(SCISSOR_TEST);
 

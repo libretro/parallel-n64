@@ -428,7 +428,7 @@ static void uc6_bg(bool first_cycle)
    uint32_t piece[10], k;
    const uint32_t addr = RSP_SegmentToPhysical(__RSP.w1) & BMASK & ~7;
 
-   if (rdp.skip_drawing || addr + sizeof(piece) > BMASK + 1)
+   if (rdp.skip_drawing || FBImages_Colorless() || addr + sizeof(piece) > BMASK + 1)
       return;
 
    for (k = 0; rsp_s2dex_bg_piece(piece, (const uint32_t*)(gfx_info.RDRAM + addr), k, first_cycle); k++)
@@ -550,6 +550,8 @@ static void uc6_draw_object(const DRAWOBJECT *d, enum rsp_s2dex_object kind)
    float Z, ul_u, lr_u, ul_v, lr_v;
    int i;
 
+   if (FBImages_Colorless())
+      return;
    uc6_init_tile(d);
    Z = set_sprite_combine_mode();
    if (!rdp.cur_cache[0])

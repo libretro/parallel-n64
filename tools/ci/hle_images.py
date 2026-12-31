@@ -7,7 +7,8 @@ of them one after another in one place, which is the depth image's too), draws
 to it, loads it as a texture in strips, and draws those to the picture. By
 triangles and by texture rectangles, by tiles and by one block, a part of it
 drawn to nothing's alpha, a part by triangles, one drawn by the frame before,
-and a texture of the cartridge's loaded where one of them was in TMEM.
+and a texture of the cartridge's loaded where one of them was in TMEM. And
+what is drawn to an image of 8 bits, which no picture is, is not in this one.
 
 By F3DEX and by F3DEX2. angrylion is the reference, by the middle of each
 quarter of each.
@@ -25,6 +26,7 @@ LIST = VERTICES + 0x1000
 IMAGE = 0x300000                    # the depth image too
 SMALL = 0x340000
 BEFORE = 0x348000
+BYTES = 0x350000
 NEAR = 14                           # of 255
 SYNC = [0xE7000000, 0]
 ROWS = 12                           # of a strip
@@ -105,7 +107,8 @@ PINK, CYAN, OLIVE, GREY = (240, 120, 200), (60, 220, 220), (120, 120, 30), (100,
 # (what, x, y, width, height)
 THINGS = [("in strips", 10, 10, 128, 48), ("another in its place", 160, 10, 120, 48), ("by rectangles", 10, 70, 120, 48),
           ("with nothing in a quarter", 160, 70, 128, 48), ("by a block", 10, 130, 32, 32), ("a texture after it", 60, 130, 32, 32),
-          ("the frame before's", 160, 130, 96, 48)]
+          ("the frame before's", 160, 130, 96, 48), ("triangles of 8 bits", 100, 130, 48, 24), ("a rectangle of 8 bits", 10, 186, 48, 24),
+          ("a flipped one of 8 bits", 70, 186, 48, 24), ("a fill of 8 bits", 130, 186, 48, 24)]
 
 
 def scene(ex2):
@@ -136,6 +139,18 @@ def scene(ex2):
     one("by a block", SMALL, (WHITE, OLIVE, CYAN, RED), "block")
     x, y, width, height = names["a texture after it"]
     s.draw(hle.TEX, width, height, x, y, "block")
+    # two of 8 bits, intensity and a palette's, as large as the picture
+    for kind in (0xFF880000, 0xFF480000):
+        s.out(*SYNC + [kind | 319, BYTES, 0xED000000, 1280 << 12 | 960, 0xEF000CF0, 0x00504241, 0xFCFFFFFF, 0xFFFCF279])
+        for name, op in (("a rectangle of 8 bits", 0xE4000000), ("a flipped one of 8 bits", 0xE5000000)):
+            x, y, width, height = names[name]
+            halves = (0xE1000000, 0xF1000000) if ex2 else (0xB4000000, 0xB3000000)
+            s.out(op | 4 * (x + width) << 12 | 4 * (y + height), 4 * x << 12 | 4 * y, halves[0], 0, halves[1], 0x02000200)
+        x, y, width, height = names["triangles of 8 bits"]
+        s.out(*SYNC + [0xEF080CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFE793C])
+        s.corners(x, y, x + width, y + height, (0, 0, 0, 0), RED + (255,))
+        x, y, width, height = names["a fill of 8 bits"]
+        s.fill(x, y, x + width, y + height, 0xC0C0C0C0)
     s.image(BEFORE, 96, 48, (BLUE, WHITE, PINK, GREEN))
     s.picture()
     s.out(*SYNC + [0xE9000000, 0, 0xDF000000 if ex2 else 0xB8000000, 0])
