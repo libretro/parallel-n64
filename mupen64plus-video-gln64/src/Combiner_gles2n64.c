@@ -286,7 +286,7 @@ void Combiner_Destroy(void)
  * The RDP writes P*A + M*B only where a pixel is blended; without FORCE_BL
  * that is an edge, and any other pixel is P alone. The first cycle of two
  * always blends. Where M is the memory, the blend function is left that part. */
-static int blender_color(void)
+static int blender_color(float *goes)
 {
    enum { FROM_COMBINER, FROM_MEMORY, FROM_BLEND, FROM_FOG };
    const struct gDPOtherMode *o = &gDP.otherMode;
@@ -297,9 +297,15 @@ static int blender_color(void)
    const unsigned b = two ? o->c2_m2b : o->c1_m2b;
    /* the coverage in the alpha's place: a whole pixel's is 1 */
    const bool one = o->alphaCvgSel && !o->cvgXAlpha;
+   rdp_blender solved;
 
    if (o->cycleType >= G_CYC_COPY)
       return 0;
+   if (Combiner_Blender(&solved) && solved.goes)
+   {
+      memcpy(goes, solved.toward, sizeof(solved.toward));
+      return SC_BLENDGOES;
+   }
    if (!o->forceBlender && (p == FROM_BLEND || p == FROM_FOG))
       return SC_BLENDCOLOR;
    if (o->forceBlender && p == FROM_BLEND && a == 0 && b == 0 && (m == FROM_MEMORY || one))
@@ -312,6 +318,27 @@ static int blender_color(void)
          return SC_BLENDTO;
    }
    return 0;
+}
+
+int Combiner_Blender(rdp_blender *solved)
+{
+   return gDP.otherMode.cycleType < G_CYC_COPY
+      && rdp_blender_solve(gDP.otherMode.l, gDP.otherMode.cycleType == G_CYC_2CYCLE, &gDP.blendColor.r, &gDP.fogColor.r, solved);
+}
+
+float Combiner_AlphaCut(void)
+{
+   const struct gDPOtherMode *o = &gDP.otherMode;
+   float cut = -1.0f;
+
+   /* the compare, where the alpha is not the coverage, which is whole: with
+    * the blend color's, or with a chance, that none is not given */
+   if ((o->alphaCompare & G_AC_THRESHOLD) && (!o->alphaCvgSel || o->cvgXAlpha))
+      cut = o->alphaCompare == G_AC_THRESHOLD ? gDP.blendColor.a : 1.0f / 255.0f;
+   /* the coverage times the alpha, where it is looked at */
+   if (GDP_CVG_ALPHA_CUTS(*o) && cut < GDP_CVG_ALPHA_LEAST(*o) / 255.0f)
+      cut = GDP_CVG_ALPHA_LEAST(*o) / 255.0f;
+   return cut;
 }
 
 bool Combiner_Fogs(void)
@@ -335,9 +362,12 @@ bool Combiner_Fogs(void)
 const float *Combiner_BlendColor(void)
 {
    const unsigned p = gDP.otherMode.cycleType == G_CYC_2CYCLE ? gDP.otherMode.c2_m1a : gDP.otherMode.c1_m1a;
-   const int kind = blender_color();
+   static float goes[4];
+   const int kind = blender_color(goes);
    if (!kind)
       return NULL;
+   if (kind == SC_BLENDGOES)
+      return goes;
    return kind == SC_BLENDCOLOR && p == 3 ? &gDP.fogColor.r : &gDP.blendColor.r;
 }
 
@@ -360,7 +390,8 @@ void Combiner_Set(uint64_t mux, int flags)
       flags = 0;
    else if (flags == -1)
    {
-      flags = blender_color();
+      float goes[4];
+      flags = blender_color(goes);
       if (flags)
          ;
       else if (Combiner_Fogs())
@@ -372,16 +403,11 @@ void Combiner_Set(uint64_t mux, int flags)
          if (gDP.otherMode.alphaCompare & G_AC_THRESHOLD)
             flags |= SC_ALPHAENABLED | SC_ALPHAGREATER;
       }
-      else if ((gDP.otherMode.alphaCompare == G_AC_THRESHOLD) && !(gDP.otherMode.alphaCvgSel))
+      else if (Combiner_AlphaCut() >= 0.0f)
       {
          flags |= SC_ALPHAENABLED;
-         if (gDP.blendColor.a > 0.0f)
+         if (Combiner_AlphaCut() > 0.0f)
             flags |= SC_ALPHAGREATER;
-      }
-      else if (GDP_CVG_ALPHA_CUTS(gDP.otherMode))
-      {
-         flags |= SC_ALPHAENABLED;
-         flags |= SC_ALPHAGREATER;
       }
 
       if (gDP.otherMode.cycleType == G_CYC_2CYCLE)

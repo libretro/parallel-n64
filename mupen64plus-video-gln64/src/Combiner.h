@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "../../Graphics/RDP/gDP_state.h"
+#include "../../Graphics/RDP/rdp_blender.h"
 #include "gDP.h"
 
 #ifdef __cplusplus
@@ -162,7 +163,9 @@ extern "C" {
  * the combiner's alpha */
 #define SC_BLENDFROM            0x40
 #define SC_BLENDTO              0x80
-#define SC_BLENDERS             (SC_BLENDCOLOR | SC_BLENDFROM | SC_BLENDTO)
+/* or to one of its own by that one's alpha (rdp_blender.h) */
+#define SC_BLENDGOES            0x200
+#define SC_BLENDERS             (SC_BLENDCOLOR | SC_BLENDFROM | SC_BLENDTO | SC_BLENDGOES)
 /* LOD_FRACTION is 1: LOD is off and there is one level */
 #define SC_LODONE               0x20
 /* TEXEL1 is TEXEL0, converted (rdp_yuv.h) */
@@ -195,6 +198,10 @@ extern int ACEncodeD[];
 void Combiner_Init(void);
 void Combiner_Destroy(void);
 void Combiner_Set(uint64_t mux, int flags);
+/* the least alpha that is drawn, below 0 for all; of 0 the more than it are */
+float Combiner_AlphaCut(void);
+/* what the RDP's blender makes of the pixel, 0 where a GPU cannot */
+int Combiner_Blender(rdp_blender *solved);
 /* the color one of SC_BLENDERS draws now, NULL if the blender passes the pixel */
 const float *Combiner_BlendColor(void);
 /* Whether the blender goes from the combiner's color to the fog's by the

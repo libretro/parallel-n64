@@ -214,6 +214,23 @@ static void _updateScissor(const rdp_image *_pBuffer)
 static void _setBlendMode(void)
 {
 	const uint32_t blendmode = gDP.otherMode.l >> 16;
+	/* a game's own, below, of what nothing makes blend */
+	const bool own = !gDP.otherMode.forceBlender
+		&& (((config.generalEmulation.hacks & hack_pilotWings) != 0 && gDP.otherMode.clearOnCvg)
+			|| ((config.generalEmulation.hacks & hack_blastCorps) != 0 && gSP.texture.on == 0));
+	rdp_blender solved;
+
+	if (!own && Combiner_Blender(&solved)) {
+		/* by rdp_blender_factor */
+		static const GLenum factors[4] = { GL_ZERO, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA };
+		if (solved.src == RDP_BLENDER_ONE && solved.dst == RDP_BLENDER_ZERO) {
+			GLN_Disable(BLEND);
+		} else {
+			GLN_Enable(BLEND);
+			GLN_BlendFunc(factors[solved.src], factors[solved.dst]);
+		}
+		return;
+	}
 	// 0x7000 = CVG_X_ALPHA|ALPHA_CVG_SEL|FORCE_BL
 	if (gDP.otherMode.alphaCvgSel != 0 && (gDP.otherMode.l & 0x7000) != 0x7000) {
 		switch (blendmode) {

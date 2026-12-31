@@ -270,7 +270,8 @@ void gln64gDPSetFogColor( uint32_t r, uint32_t g, uint32_t b, uint32_t a )
 
    ShaderCombiner_UpdateFogColor();
 
-	gDP.changed |= CHANGED_FOGCOLOR;
+	/* (its alpha is a factor of the blender's) */
+	gDP.changed |= CHANGED_FOGCOLOR | CHANGED_RENDERMODE;
 }
 
 void gln64gDPSetFillColor( uint32_t c )

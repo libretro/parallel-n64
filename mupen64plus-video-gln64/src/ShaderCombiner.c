@@ -145,7 +145,9 @@ static const char *_uber_body =
 "if (uUsed.z > 0.5) lFragColor.rgb = " UBER_STAGE(2, "rgb")
 "if (uUsed.w > 0.5) lFragColor.a = " UBER_STAGE(3, "a")
 "gl_FragColor = lFragColor;                                 \n"
-"if (uTest.x > 3.5)                                         \n"
+"if (uTest.x > 4.5)                                         \n"
+"   gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, uFogColor.a); \n"
+"else if (uTest.x > 3.5)                                    \n"
 "   gl_FragColor.rgb = mix(uFogColor.rgb, gl_FragColor.rgb, gl_FragColor.a); \n"
 "else if (uTest.x > 2.5)                                    \n"
 "   gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, gl_FragColor.a); \n"
@@ -388,6 +390,8 @@ static void vk_combiner(ShaderProgram *prog, const DecodedMux *dmux, int flags)
       prog->vk_flags |= GLN64_VK_BLENDFROM;
    if (flags & SC_BLENDTO)
       prog->vk_flags |= GLN64_VK_BLENDTO;
+   if (flags & SC_BLENDGOES)
+      prog->vk_flags |= GLN64_VK_BLENDGOES;
    if (flags & SC_ALPHAENABLED)
    {
       prog->vk_flags |= GLN64_VK_ALPHA;
@@ -519,7 +523,7 @@ static void uber_upload(const ShaderProgram *prog)
          (prog->vk_flags & (GLN64_VK_USED0 << 2)) ? 1.0f : 0.0f,
          (prog->vk_flags & (GLN64_VK_USED0 << 3)) ? 1.0f : 0.0f);
    glUniform4f(uber_test_loc,
-         (prog->vk_flags & GLN64_VK_BLENDTO) ? 4.0f : (prog->vk_flags & GLN64_VK_BLENDFROM) ? 3.0f :
+         (prog->vk_flags & GLN64_VK_BLENDGOES) ? 5.0f : (prog->vk_flags & GLN64_VK_BLENDTO) ? 4.0f : (prog->vk_flags & GLN64_VK_BLENDFROM) ? 3.0f :
          (prog->vk_flags & GLN64_VK_BLENDCOLOR) ? 2.0f : (prog->vk_flags & GLN64_VK_FOG) ? 1.0f : 0.0f,
          (prog->vk_flags & GLN64_VK_ALPHA) ? 1.0f : 0.0f,
          (prog->vk_flags & GLN64_VK_GREATER) ? 1.0f : 0.0f,
@@ -665,6 +669,8 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
       buffer += sprintf(buffer, "gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, gl_FragColor.a); \n");
    if (flags&SC_BLENDTO)
       buffer += sprintf(buffer, "gl_FragColor.rgb = mix(uFogColor.rgb, gl_FragColor.rgb, gl_FragColor.a); \n");
+   if (flags&SC_BLENDGOES)
+      buffer += sprintf(buffer, "gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, uFogColor.a); \n");
 
    //alpha function
    if (flags&SC_ALPHAENABLED)
@@ -728,7 +734,7 @@ float ShaderCombiner_AlphaRef(void)
 {
    if (gDP.otherMode.cycleType == G_CYC_COPY)
       return gDP.colorImage.size == G_IM_SIZ_8b ? gDP.blendColor.a : 0.5f;
-   return GDP_CVG_ALPHA_CUTS(gDP.otherMode) ? 0.5f : gDP.blendColor.a;
+   return Combiner_AlphaCut();
 }
 
 void ShaderCombiner_UpdateFogColor(void)

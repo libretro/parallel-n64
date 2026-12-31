@@ -217,7 +217,7 @@ static int vk_cmp(GLenum func)
 
 /* The blend functions glN64 sets (OpenGL.c's _setBlendMode), the first
  * blending off */
-#define VK_BLENDS 8
+#define VK_BLENDS 12
 static const GLenum vk_blends[VK_BLENDS][2] = {
    { GL_ONE, GL_ZERO },
    { GL_ONE, GL_ZERO },
@@ -226,7 +226,11 @@ static const GLenum vk_blends[VK_BLENDS][2] = {
    { GL_ZERO, GL_ONE_MINUS_SRC_ALPHA },
    { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA },
    { GL_SRC_ALPHA, GL_ONE },
-   { GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA }
+   { GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA },
+   { GL_SRC_ALPHA, GL_ZERO },
+   { GL_ONE, GL_SRC_ALPHA },
+   { GL_ZERO, GL_SRC_ALPHA },
+   { GL_ZERO, GL_ZERO }
 };
 
 static void blend_changed(void)

@@ -39,6 +39,7 @@ enum
    GLN64_VK_BLENDCOLOR = 1 << 8, /* the color is uFogColor's, which holds the blender's P */
    GLN64_VK_BLENDFROM = 1 << 10, /* the color goes to uFogColor's by its alpha */
    GLN64_VK_BLENDTO = 1 << 11,  /* and from uFogColor's to its own */
+   GLN64_VK_BLENDGOES = 1 << 12, /* the color goes to uFogColor's by the alpha of that */
    GLN64_VK_3POINT  = 1 << 9    /* it can filter as the RDP does, where uThreePoint says so */
 };
 
