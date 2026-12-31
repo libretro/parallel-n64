@@ -1166,8 +1166,6 @@ void DLParser_TexRect(Gfx *gfx)
       lr_y++;
    }
 
-   if( fDSDX == 0 )    fDSDX = 1;
-   if( fDTDY == 0 )    fDTDY = 1;
 
 
    t0u0 = (fS0-gRDP.tilesinfo[tileno].hilite_sl) * gRDP.tilesinfo[tileno].fShiftScaleS;

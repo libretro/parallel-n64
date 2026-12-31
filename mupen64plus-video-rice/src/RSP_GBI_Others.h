@@ -1186,8 +1186,6 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
         dwYH++;
     }
 
-    if( fDSDX == 0 )  fDSDX = 1;
-    if( fDTDY == 0 )  fDTDY = 1;
 
 
 

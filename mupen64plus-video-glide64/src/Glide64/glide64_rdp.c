@@ -757,7 +757,9 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
       return;
    }
 
-   if (rdp.skip_drawing || (!fb_images_known && (gDP.colorImage.address == g_gdp.zb_address)) || __RDP.w3 == 0)
+   /* (the game whose steps are not read has none) */
+   if (rdp.skip_drawing || (!fb_images_known && (gDP.colorImage.address == g_gdp.zb_address))
+         || ((settings.hacks & hack_Winback) && __RDP.w3 == 0))
    {
       if ((settings.hacks&hack_PMario) && rdp.ci_status == CI_USELESS)
          colorimage_palette_modification();
@@ -867,7 +869,7 @@ static void rdp_texrect(uint32_t w0, uint32_t w1)
 
    rdp.texrecting = 0;
 
-   if (!rdp.cur_cache[0])
+   if ((rdp.tex & 1) && !rdp.cur_cache[0])
    {
       rdp.cur_tile = prev_tile;
       return;
