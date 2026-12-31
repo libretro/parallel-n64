@@ -1293,6 +1293,7 @@ static void test_textured_rects(void)
 	quiet();
 	gli_drawer_draw_textured_rect(&p, &buffers[0]);
 	check(rects.mode == GLI_DM_TRIANGLES && rects.verticesCount == 54 && rects.vertices == boundsVertices, "held to its texels: in parts");
+	check(rects.corners != NULL, "and whole for the upscaler");
 	boundsOut = 0;
 	config.graphics2D.enableTexCoordBounds = 0;
 	quiet();

@@ -139,13 +139,14 @@ static void gpu_begin(u32 _width, u32 _height, s32 _sx, s32 _sy, s32 _sw, s32 _s
 	gli_ctx.ops->bindFramebuffer(gli_ctx.impl, gli_ctx.drawFramebuffer, l_FBO);
 }
 
-static void gpu_draw(RectVertex * _rect, const gli_cprog * _program)
+static void gpu_draw(RectVertex * _rect, const gli_cprog * _program, u32 _together)
 {
 	gli_draw_rects_params rectParams = GLI_DRAW_RECTS_PARAMS_DEFAULT;
 	rectParams.mode = GLI_DM_TRIANGLE_STRIP;
 	rectParams.verticesCount = 4;
 	rectParams.vertices = _rect;
 	rectParams.combiner = _program;
+	rectParams.together = _together;
 	gli_ctx.ops->drawRects(gli_ctx.impl, &rectParams);
 }
 
@@ -169,7 +170,7 @@ static void gpu_begin_composite(const struct FrameBuffer * _pBuffer, int _alphaT
 
 static void gpu_composite(RectVertex * _rect)
 {
-	gpu_draw(_rect, l_programTex);
+	gpu_draw(_rect, l_programTex, GLI_RECTS_WHOLE);
 
 	gli_ctx.ops->bindFramebuffer(gli_ctx.impl, gli_ctx.drawFramebuffer, l_FBO);
 	l_programClear->ops->activate(l_programClear);
@@ -181,7 +182,7 @@ static void gpu_clear(RectVertex * _rect, u32 _width, u32 _height)
 
 	gli_ctx.ops->enable(gli_ctx.impl, GLI_EN_BLEND, 0);
 	gli_ctx.ops->enable(gli_ctx.impl, GLI_EN_SCISSOR_TEST, 0);
-	gpu_draw(_rect, l_programClear);
+	gpu_draw(_rect, l_programClear, GLI_RECTS_ALONE);
 	gli_ctx.ops->enable(gli_ctx.impl, GLI_EN_SCISSOR_TEST, 1);
 }
 
@@ -373,7 +374,7 @@ bool gli_texrect_add_rect(void)
 	l_rectCoords[l_numRectCoords].y = l_curRect.lry;
 	++l_numRectCoords;
 
-	gpu_draw(pRect, gli_cmb.current);
+	gpu_draw(pRect, gli_cmb.current, GLI_RECTS_PART);
 
 	if (l_numRects > 1 && !_lookAhead(false))
 		gli_texrect_draw();
@@ -397,7 +398,7 @@ void gli_texrect_add_background_rect(void)
 	l_max_lrx = trd_maxf(l_max_lrx, l_lrx);
 	l_max_lry = trd_maxf(l_max_lry, l_lry);
 
-	gpu_draw(pRect, gli_cmb.current);
+	gpu_draw(pRect, gli_cmb.current, GLI_RECTS_PART);
 }
 
 bool gli_texrect_draw(void)

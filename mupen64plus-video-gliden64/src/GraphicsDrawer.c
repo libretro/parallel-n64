@@ -885,6 +885,7 @@ void gli_drawer_draw_textured_rect(const gli_texrect_params *_params, const stru
 			rectParams.mode = GLI_DM_TRIANGLES;
 			rectParams.verticesCount = n;
 			rectParams.vertices = parts;
+			rectParams.corners = drw.rect;
 		}
 	}
 	gli_ctx.ops->drawRects(gli_ctx.impl, &rectParams);

@@ -160,8 +160,16 @@ typedef struct gli_draw_rects_params
 	u32 verticesCount;
 	struct RectVertex *vertices;
 	const struct gli_cprog *combiner;
+	/* the four of the whole rectangle, where the vertices are of its parts */
+	const struct RectVertex *corners;
+	/* one of those that are put together beside the picture, or, in it, all of
+	 * them since the last such; else GLI_RECTS_ALONE */
+	u32 together;
 } gli_draw_rects_params;
-#define GLI_DRAW_RECTS_PARAMS_DEFAULT { GLI_PARAM_INVALID, 1, 0, NULL, NULL }
+#define GLI_RECTS_ALONE 0U
+#define GLI_RECTS_PART  1U
+#define GLI_RECTS_WHOLE 2U
+#define GLI_DRAW_RECTS_PARAMS_DEFAULT { GLI_PARAM_INVALID, 1, 0, NULL, NULL, NULL, GLI_RECTS_ALONE }
 
 /* The formats of the textures a frame buffer is made of, by what each is
  * for: internal format, format, data type (gli_params.h numbers) and bytes

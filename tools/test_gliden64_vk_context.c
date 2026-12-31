@@ -279,7 +279,7 @@ void vkr_special_params(vkr_renderer *_r, vkr_program *_p, float _a, float _b, f
 }
 
 static vkr_tri_vertex triRing[16];
-static vkr_rect_vertex rectRing[8];
+static vkr_rect_vertex rectRing[16];
 static uint16_t indexRing[16];
 vkr_tri_vertex *vkr_tri_reserve(vkr_renderer *_r, unsigned _n) { (void)_r; say("trireserve:%u", _n); memset(triRing, 0xee, sizeof(triRing)); return triRing; }
 vkr_rect_vertex *vkr_rect_reserve(vkr_renderer *_r, unsigned _n) { (void)_r; say("rectreserve:%u", _n); return rectRing; }
@@ -325,13 +325,18 @@ void gliden64_upscaler_triangles(const struct SPVertex *_v, unsigned _n, const u
 }
 static const vkr_rect_vertex *upRect;
 static bool upRectJittered;
-void gliden64_upscaler_rect(vkr_rect_vertex *_v, unsigned _n, const gliden64_upscaler_view *_view,
-	uint64_t _sig, bool _textured, bool _jittered)
+static vkr_rect_vertex upCorners[4];
+static bool upCornered;
+void gliden64_upscaler_rect(vkr_rect_vertex *_v, unsigned _n, const vkr_rect_vertex *_corners,
+	const gliden64_upscaler_view *_view, uint64_t _sig, bool _textured, bool _jittered)
 {
 	(void)_textured;
 	(void)_sig;
 	upRectJittered = _jittered;
 	upRect = _v;
+	upCornered = _corners != NULL;
+	if (_corners != NULL)
+		memcpy(upCorners, _corners, sizeof(upCorners));
 	lastView = *_view;
 	say("uprect:%u", _n);
 }
@@ -341,6 +346,13 @@ static float shownScale;
 static unsigned shownTexture;
 static bool namedCutOut;
 void gliden64_upscaler_rect_blended(bool flat) { (void)flat; }
+static const vkr_rect_vertex *upJittered;
+void gliden64_upscaler_rect_jitter(vkr_rect_vertex *_v, unsigned _n, const gliden64_upscaler_view *_view)
+{
+	(void)_view;
+	upJittered = _v;
+	say("upjitter:%u", _n);
+}
 unsigned gliden64_upscaler_name(bool _cutOut) { namedCutOut = _cutOut; return 77; }
 void gliden64_upscaler_shown(uint32_t _a, uint32_t _s, int _l, unsigned _w, unsigned _h, float _scale, const float *_map,
 	unsigned _texture)
@@ -2205,6 +2217,59 @@ static void test_draw(void)
 	check(has("colorimage") && has("uprect:4") && upRect != rectRing && strstr(log_, "uprect:4 drawrects") != NULL,
 		"the upscaler told, before it is drawn");
 	check(upRectJittered, "and moved with the frame");
+	check(!upCornered, "by its own corners");
+	{
+		static RectVertex cut[12];
+		unsigned c;
+		for (c = 0; c < 12; ++c)
+			cut[c] = rv[c & 3];
+		rp.verticesCount = 12;
+		rp.vertices = cut;
+		rp.corners = rv;
+		clear_log();
+		ops->drawRects(ctx, &rp);
+		check(has("uprect:12") && upCornered && upCorners[3].x == rv[3].x && upCorners[1].y == rv[1].y,
+			"one in parts, by those of the whole");
+		check(upRect != rectRing, "and nothing read back from the ring");
+		rp.verticesCount = 4;
+		rp.vertices = rv;
+		rp.corners = NULL;
+	}
+	{
+		/* two put together beside the picture, and then shown in it */
+		unsigned c;
+		clear_log();
+		rp.together = GLI_RECTS_PART;
+		ops->drawRects(ctx, &rp);
+		ops->drawRects(ctx, &rp);
+		check(has("drawrects") && !has("uprect"), "one put beside the picture is drawn, and not told of yet");
+		clear_log();
+		rp.together = GLI_RECTS_WHOLE;
+		ops->drawRects(ctx, &rp);
+		check(strstr(log_, "uprect:4 uprect:4 upjitter:4") != NULL && !has("uprect:4 uprect:4 uprect:4"),
+			"with the one that shows them, each of them is, and that one is moved with the frame");
+		check(!upRectJittered && upRect != upJittered, "they are not moved again");
+		clear_log();
+		ops->drawRects(ctx, &rp);
+		check(has("uprect:4") && !has("uprect:4 uprect") && !has("upjitter") && upRectJittered,
+			"after it there are none: told of as it is");
+		rp.together = GLI_RECTS_PART;
+		for (c = 0; c < 600; ++c)
+			ops->drawRects(ctx, &rp);
+		clear_log();
+		rp.together = GLI_RECTS_WHOLE;
+		ops->drawRects(ctx, &rp);
+		check(has("uprect:4") && !has("uprect:4 uprect"), "more than there is room for: as one");
+		upscalerActive = 0;
+		rp.together = GLI_RECTS_PART;
+		ops->drawRects(ctx, &rp);
+		upscalerActive = 1;
+		clear_log();
+		rp.together = GLI_RECTS_WHOLE;
+		ops->drawRects(ctx, &rp);
+		check(!has("upjitter"), "with no upscaler nothing is kept");
+		rp.together = GLI_RECTS_ALONE;
+	}
 	writersKept = 1;
 	drawState = 4;
 	clear_log();

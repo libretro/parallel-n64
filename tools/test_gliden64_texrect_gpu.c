@@ -128,7 +128,8 @@ static u32 rectsDrawn;
 static void fake_depth_write(void *_i, bool _on) { (void)_i; (void)_on; }
 static void fake_enable(void *_i, u32 _p, bool _on) { (void)_i; (void)_p; (void)_on; }
 static void fake_box(void *_i, s32 _x, s32 _y, s32 _w, s32 _h) { (void)_i; (void)_x; (void)_y; (void)_w; (void)_h; }
-static void fake_rects(void *_i, const gli_draw_rects_params *_p) { (void)_i; (void)_p; rectsDrawn++; }
+static u32 rectTogether;
+static void fake_rects(void *_i, const gli_draw_rects_params *_p) { (void)_i; rectTogether = _p->together; rectsDrawn++; }
 
 /* a rectangle of 32 by 32 pixels, and in the list after it one @_x across, or none */
 static bool add_rect(u32 _mode, u32 _x, int _lle)
@@ -157,6 +158,7 @@ static bool add_rect(u32 _mode, u32 _x, int _lle)
 	rectsDrawn = 0;
 	added_it = gli_texrect_add_rect();
 	check(rectsDrawn == (added_it ? 1U : 0U), "drawn into the texture if it is taken, and only then");
+	check(!added_it || rectTogether == GLI_RECTS_PART, "and said to be one of those put together");
 	gli_texrect_destroy();
 	return added_it;
 }

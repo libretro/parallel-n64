@@ -69,9 +69,14 @@ void gliden64_upscaler_triangles(const struct SPVertex *vertices, unsigned num_v
 /* A rectangle about to be drawn, by its vertices in clip space, moved here
  * by the frame's jitter when @jittered. @signature: of what it is drawn
  * with; what it shows of its textures, and its size, are added to it.
- * @textured: a texture is part of that. */
+ * @textured: a texture is part of that. @corners: the rectangle's four, where
+ * the vertices are of parts it was cut into, or NULL. */
 void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
+      const vkr_rect_vertex *corners,
       const gliden64_upscaler_view *view, uint64_t signature, bool textured, bool jittered);
+/* Moves the vertices of a rectangle by the frame's jitter */
+void gliden64_upscaler_rect_jitter(vkr_rect_vertex *vertices, unsigned num_vertices,
+      const gliden64_upscaler_view *view);
 
 /* The rectangle just given is blended over what is behind it; @flat: it has
  * no picture (rdp_upscaler_set_blended). */

@@ -23,6 +23,7 @@
 #include <gli_combiner.h>
 #include <gli_textures.h>
 #include <gli_tex.h>
+#include <gli_drawer.h>
 #include <Graphics/gli_context.h>
 #include <Graphics/gli_params.h>
 #include <Graphics/CombinerValues.h>
@@ -1296,6 +1297,16 @@ static uint64_t upscaler_kind(void)
 
 static void reset_shader_program(void *_p) { (void)_p; vkr_use(g_r, NULL); }
 
+/* The combiner's words, for gliden64_upscaler_colors */
+static void upscaler_combine(u32 *_combine)
+{
+	_combine[0] = _combine[1] = 0;
+	if (gDP.otherMode.cycleType <= G_CYC_2CYCLE) {
+		_combine[0] = (u32)(gDP.combine.mux >> 32);
+		_combine[1] = (u32)gDP.combine.mux;
+	}
+}
+
 /* For a temporal upscaler: where what is drawn now goes, when that is
  * the N64's color image */
 static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
@@ -1324,11 +1335,7 @@ static bool upscaler_view(gliden64_upscaler_view *_view, unsigned *_state)
 	_view->scissor[1] = gDP.scissor.uly;
 	_view->scissor[2] = gDP.scissor.lrx;
 	_view->scissor[3] = gDP.scissor.lry;
-	combine[0] = combine[1] = 0;
-	if (gDP.otherMode.cycleType <= G_CYC_2CYCLE) {
-		combine[0] = (u32)(gDP.combine.mux >> 32);
-		combine[1] = (u32)gDP.combine.mux;
-	}
+	upscaler_combine(combine);
 	gliden64_upscaler_colors(combine, gDP.otherMode.cycleType == G_CYC_2CYCLE, &gDP.primColor.r, &gDP.envColor.r);
 	*_state = vkr_draw_state(g_r, &_view->cull);
 	return 1;
@@ -1477,12 +1484,61 @@ static void draw_triangles(void *_p, const gli_draw_triangles_params *_params)
 	vkr_writer(g_r, 0);
 }
 
+/* The rectangles put together beside the picture (TexrectDrawer.c). What is
+ * drawn into it is one that shows them all, of a texture that is another each
+ * time and has them where they are on the screen: by itself, a picture that
+ * never moves. So the upscaler is told of each, as if it was drawn there. */
+#define UPSCALER_PARTS 512
+static struct
+{
+	vkr_rect_vertex corners[4];
+	uint64_t kind, signature;
+	float prim[4], env[4];
+	u32 combine[2];
+	bool twoCycles, textured;
+} s_upParts[UPSCALER_PARTS];
+static u32 s_numUpParts;    /* one more than there is room for: not all are here */
+
+static void upscaler_part(const gli_draw_rects_params *_params)
+{
+	const u32 n = s_numUpParts;
+	if (!gliden64_upscaler_active() || n > UPSCALER_PARTS)
+		return;
+	s_numUpParts = n + 1;
+	if (n == UPSCALER_PARTS)
+		return;
+	memcpy(s_upParts[n].corners, _params->vertices, sizeof(s_upParts[n].corners));
+	s_upParts[n].textured = upscaler_textured();
+	s_upParts[n].kind = s_upParts[n].textured ? upscaler_kind() : 0;
+	s_upParts[n].signature = upscaler_signature();
+	memcpy(s_upParts[n].prim, &gDP.primColor.r, sizeof(s_upParts[n].prim));
+	memcpy(s_upParts[n].env, &gDP.envColor.r, sizeof(s_upParts[n].env));
+	upscaler_combine(s_upParts[n].combine);
+	s_upParts[n].twoCycles = gDP.otherMode.cycleType == G_CYC_2CYCLE;
+}
+
+/* Tells of them all. Not when there were too many. */
+static bool upscaler_parts(gliden64_upscaler_view *_view, unsigned _state)
+{
+	u32 i;
+	if (s_numUpParts == 0 || s_numUpParts > UPSCALER_PARTS)
+		return false;
+	for (i = 0; i < s_numUpParts; ++i) {
+		_view->kind = s_upParts[i].kind;
+		gliden64_upscaler_colors(s_upParts[i].combine, s_upParts[i].twoCycles, s_upParts[i].prim, s_upParts[i].env);
+		gliden64_upscaler_rect(s_upParts[i].corners, 4, NULL, _view, s_upParts[i].signature, s_upParts[i].textured, false);
+		if (_state & 4)
+			gliden64_upscaler_rect_blended(!s_upParts[i].textured);
+	}
+	return true;
+}
+
 static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 {
 	/* made here and written once: what the GPU reads is slow to read back */
-	vkr_rect_vertex made[4];
+	vkr_rect_vertex made[GLI_TEXRECT_BOUNDS_VERTICES], whole[4];
 	vkr_rect_vertex *ring = vkr_rect_reserve(g_r, _params->verticesCount);
-	vkr_rect_vertex *dst = _params->verticesCount <= 4 ? made : ring;
+	vkr_rect_vertex *dst = _params->verticesCount <= GLI_TEXRECT_BOUNDS_VERTICES ? made : ring;
 	gliden64_upscaler_view view;
 	unsigned state = 0;
 	(void)_p;
@@ -1493,17 +1549,29 @@ static void draw_rects(void *_p, const gli_draw_rects_params *_params)
 		for (i = 0; i < _params->verticesCount; ++i)
 			dst[i].s0 = dst[i].t0 = dst[i].s1 = dst[i].t1 = 0.f;
 	}
-	if (upscaler_view(&view, &state)) {
-		gliden64_upscaler_rect(dst, _params->verticesCount, &view, upscaler_signature(), upscaler_textured(),
-			!_params->texrect || !upscaler_shows_buffer());
-		/* (a logo's glow, a score's soft edge: what is behind is seen through) */
-		if (state & 4)
-			gliden64_upscaler_rect_blended(!upscaler_textured());
+	if (_params->together == GLI_RECTS_PART)
+		upscaler_part(_params);
+	else if (upscaler_view(&view, &state)) {
+		if (_params->together == GLI_RECTS_WHOLE && upscaler_parts(&view, state))
+			gliden64_upscaler_rect_jitter(dst, _params->verticesCount, &view);
+		else {
+			/* (what was put together has no jitter of its own) */
+			const bool jittered = !_params->texrect || _params->together == GLI_RECTS_WHOLE || !upscaler_shows_buffer();
+			if (_params->corners != NULL)
+				memcpy(whole, _params->corners, sizeof(whole));
+			gliden64_upscaler_rect(dst, _params->verticesCount, _params->corners != NULL ? whole : NULL,
+				&view, upscaler_signature(), upscaler_textured() && _params->together == GLI_RECTS_ALONE, jittered);
+			/* (a logo's glow, a score's soft edge: what is behind is seen through) */
+			if (state & 4)
+				gliden64_upscaler_rect_blended(!upscaler_textured());
+		}
 		upscaler_writer(state, (state & 4) != 0);
 	}
 	if (dst != ring)
 		memcpy(ring, dst, _params->verticesCount * sizeof(*ring));
 	target_written(s_drawn);
+	if (_params->together == GLI_RECTS_WHOLE)
+		s_numUpParts = 0;
 	vkr_draw_rects(g_r, to_topology(_params->mode), _params->verticesCount);
 	vkr_writer(g_r, 0);
 }

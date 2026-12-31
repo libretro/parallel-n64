@@ -672,23 +672,41 @@ static uint32_t upscaler_part(float v, float parts)
    return v > -2147483000.0f && v < 2147483000.0f ? (uint32_t)(int32_t)floor(v) : 0;
 }
 
-void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
-      const gliden64_upscaler_view *view, uint64_t signature, bool textured, bool jittered)
+void gliden64_upscaler_rect_jitter(vkr_rect_vertex *vertices, unsigned num_vertices,
+      const gliden64_upscaler_view *view)
 {
    unsigned i;
    float jitter_x, jitter_y;
+   if (     !up_on || view->viewport[2] <= 0.0f || view->viewport[3] <= 0.0f
+         || !rdp_upscaler_draw_jitter(up_geometry, &jitter_x, &jitter_y))
+      return;
+   for (i = 0; i < num_vertices; i++)
+   {
+      float w = vertices[i].w != 0.0f ? vertices[i].w : 1.0f;
+      vertices[i].x += 2.0f * jitter_x / view->viewport[2] * w;
+      vertices[i].y += 2.0f * jitter_y / view->viewport[3] * w;
+   }
+}
+
+void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
+      const vkr_rect_vertex *corners,
+      const gliden64_upscaler_view *view, uint64_t signature, bool textured, bool jittered)
+{
+   const vkr_rect_vertex *whole = corners ? corners : vertices;
+   const unsigned num_whole     = corners ? 4 : num_vertices;
+   unsigned i;
    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
    float window[4];
    uint64_t image = signature;
 
    if (!up_on || !up_color.valid || view->scale <= 0.0f || !num_vertices)
       return;
-   for (i = 0; i < num_vertices; i++)
+   for (i = 0; i < num_whole; i++)
    {
-      float w = vertices[i].w != 0.0f ? vertices[i].w : 1.0f;
+      float w = whole[i].w != 0.0f ? whole[i].w : 1.0f;
       /* (the rectangle's shader does not turn y over) */
-      float x = (view->viewport[0] + (vertices[i].x / w + 1.0f) * 0.5f * view->viewport[2]) / view->scale;
-      float y = (view->viewport[1] + (vertices[i].y / w + 1.0f) * 0.5f * view->viewport[3]) / view->scale;
+      float x = (view->viewport[0] + (whole[i].x / w + 1.0f) * 0.5f * view->viewport[2]) / view->scale;
+      float y = (view->viewport[1] + (whole[i].y / w + 1.0f) * 0.5f * view->viewport[3]) / view->scale;
       if (i == 0 || x < x0) x0 = x;
       if (i == 0 || x > x1) x1 = x;
       if (i == 0 || y < y0) y0 = y;
@@ -696,22 +714,22 @@ void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
    }
    signature = rdp_upscaler_hash(signature, upscaler_part(x1 - x0, 8.0f));
    signature = rdp_upscaler_hash(signature, upscaler_part(y1 - y0, 8.0f));
-   for (i = 0; i < num_vertices; i += num_vertices > 1 ? num_vertices - 1 : 1)
+   for (i = 0; i < num_whole; i += num_whole > 1 ? num_whole - 1 : 1)
    {
-      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].s0, 4096.0f));
-      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].t0, 4096.0f));
-      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].s1, 4096.0f));
-      signature = rdp_upscaler_hash(signature, upscaler_part(vertices[i].t1, 4096.0f));
+      signature = rdp_upscaler_hash(signature, upscaler_part(whole[i].s0, 4096.0f));
+      signature = rdp_upscaler_hash(signature, upscaler_part(whole[i].t0, 4096.0f));
+      signature = rdp_upscaler_hash(signature, upscaler_part(whole[i].s1, 4096.0f));
+      signature = rdp_upscaler_hash(signature, upscaler_part(whole[i].t1, 4096.0f));
    }
-   if (textured && num_vertices == 4)
+   if (textured && num_whole == 4)
    {
       /* the corners come left to right, then the next line; flipped, t is
        * along the lines */
-      const vkr_rect_vertex *a = &vertices[0];
-      const vkr_rect_vertex *b = &vertices[3];
-      const bool flip          = vertices[1].s0 == a->s0 && vertices[1].t0 != a->t0;
-      const bool left          = vertices[1].x >= a->x;
-      const bool top           = vertices[2].y >= a->y;
+      const vkr_rect_vertex *a = &whole[0];
+      const vkr_rect_vertex *b = &whole[3];
+      const bool flip          = whole[1].s0 == a->s0 && whole[1].t0 != a->t0;
+      const bool left          = whole[1].x >= a->x;
+      const bool top           = whole[2].y >= a->y;
       image     = rdp_upscaler_hash(image, flip);
       window[left ? 0 : 2] = flip ? a->t0 : a->s0;
       window[left ? 2 : 0] = flip ? b->t0 : b->s0;
@@ -724,15 +742,8 @@ void gliden64_upscaler_rect(vkr_rect_vertex *vertices, unsigned num_vertices,
    rdp_upscaler_rectangle_image(up_geometry, x0, y0, x1, y1, signature ? signature : 1,
          textured ? image : 0, textured ? window : NULL);
 
-   if (     !jittered || view->viewport[2] <= 0.0f || view->viewport[3] <= 0.0f
-         || !rdp_upscaler_draw_jitter(up_geometry, &jitter_x, &jitter_y))
-      return;
-   for (i = 0; i < num_vertices; i++)
-   {
-      float w = vertices[i].w != 0.0f ? vertices[i].w : 1.0f;
-      vertices[i].x += 2.0f * jitter_x / view->viewport[2] * w;
-      vertices[i].y += 2.0f * jitter_y / view->viewport[3] * w;
-   }
+   if (jittered)
+      gliden64_upscaler_rect_jitter(vertices, num_vertices, view);
 }
 
 void gliden64_upscaler_colors(const uint32_t *combine, bool two_cycles, const float *prim, const float *env)
