@@ -22,20 +22,40 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../libretro/system_folder.h"
 
 #include "RiceVk.h"
+#include "../../Graphics/image_target.h"
 
 int rice_vulkan = 0;
+
+static void gl_target(GLuint tex, unsigned w, unsigned h, unsigned made[2])
+{
+    image_target_gl(tex, (GLsizei)w, (GLsizei)h, made);
+}
+
+static void gl_target_delete(unsigned made[2])
+{
+    image_target_gl_delete(made);
+}
+
+static void gl_blend_func(GLenum src, GLenum dst)
+{
+    GLenum src_alpha, dst_alpha;
+    image_target_alpha(src, dst, &src_alpha, &dst_alpha);
+    glBlendFuncSeparate(src, dst, src_alpha, dst_alpha);
+}
 
 /* glsm's, until Rice opens on Vulkan */
 RICE_HIDDEN rice_gl_calls rice_gl = {
     rglEnable, rglDisable, rglIsEnabled, rglDepthMask, rglDepthFunc, rglPolygonOffset,
-    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, rglBlendFunc, rglViewport,
-    rglActiveTexture, rglBindTexture, rglTexParameteri, rglGetTexParameteriv
+    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, gl_blend_func, rglViewport,
+    rglActiveTexture, rglBindTexture, rglTexParameteri, rglGetTexParameteriv,
+    gl_target, gl_target_delete
 };
 
 #ifdef HAVE_GLIDEN64
 
 #include "vk_device.h"
 #include "vk_renderer.h"
+#include "../../Graphics/image_target.h"
 #include "CombinerDefs.h"
 #include "RiceVkShaders.h"
 #include "../../mupen64plus-video-glide64/src/Glitch64/glitch64_vk_cache.h"
@@ -59,8 +79,9 @@ const char *retro_get_system_directory(void);
 /* glsm's, given back as Rice closes on Vulkan */
 static const rice_gl_calls gl_calls = {
     rglEnable, rglDisable, rglIsEnabled, rglDepthMask, rglDepthFunc, rglPolygonOffset,
-    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, rglBlendFunc, rglViewport,
-    rglActiveTexture, rglBindTexture, rglTexParameteri, rglGetTexParameteriv
+    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, gl_blend_func, rglViewport,
+    rglActiveTexture, rglBindTexture, rglTexParameteri, rglGetTexParameteriv,
+    gl_target, gl_target_delete
 };
 
 #include "m64p_plugin.h"
@@ -305,13 +326,20 @@ static void vk_scissor(GLint x, GLint y, GLsizei w, GLsizei h)
         vkr_scissor(vk.r, x, y, w, h);
 }
 
+static void set_blend(GLenum src, GLenum dst)
+{
+    GLenum src_alpha, dst_alpha;
+    image_target_alpha(src, dst, &src_alpha, &dst_alpha);
+    vkr_blend(vk.r, vk_blend(src), vk_blend(dst), vk_blend(src_alpha), vk_blend(dst_alpha));
+}
+
 static void vk_blend_func(GLenum src, GLenum dst)
 {
     vk.blend_src = src;
     vk.blend_dst = dst;
     blend_changed();
     if (vk.r)
-        vkr_blend(vk.r, vk_blend(src), vk_blend(dst), vk_blend(src), vk_blend(dst));
+        set_blend(src, dst);
 }
 
 static void vk_viewport(GLint x, GLint y, GLsizei w, GLsizei h)
@@ -794,8 +822,7 @@ static void prewarm(void)
     for (b = 0; b < VK_BLENDS; b++)
     {
         vkr_enable(vk.r, VKR_CAP_BLEND, b != 0);
-        vkr_blend(vk.r, vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]),
-              vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]));
+        set_blend(vk_blends[b][0], vk_blends[b][1]);
         for (d = 0; d < 4; d++)
         {
             vkr_depth_write(vk.r, (int)(d & 1));
@@ -862,8 +889,7 @@ static void records_load(void)
             if (bits & 1)
             {
                 vkr_enable(vk.r, VKR_CAP_BLEND, b != 0);
-                vkr_blend(vk.r, vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]),
-                      vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]));
+                set_blend(vk_blends[b][0], vk_blends[b][1]);
                 ahead = vkr_client_prewarm_ahead(vk.r, o->p);
             }
     }
@@ -948,6 +974,22 @@ static void reset_state(void)
     memset(&vk.values, 0, sizeof(vk.values));
 }
 
+static void vk_target(GLuint tex, unsigned w, unsigned h, unsigned made[2])
+{
+    if (!vk.r)
+        return;
+    /* (of the frame's own channel order: the pipelines are the same) */
+    if (tex && !made[0])
+        vkr_texture_init(vk.r, tex, VKR_FMT_RGBA8, 1, w, h, 0, 1, NULL, 0);
+    image_target_vk(vk.r, tex, vk.fbo, w, h, made);
+}
+
+static void vk_target_delete(unsigned made[2])
+{
+    if (vk.r)
+        image_target_vk_delete(vk.r, made);
+}
+
 /* the frame and its depth, of the window's size */
 static int make_frame(unsigned w, unsigned h)
 {
@@ -974,7 +1016,8 @@ static int make_frame(unsigned w, unsigned h)
 static const rice_gl_calls vk_calls = {
     vk_enable, vk_disable, vk_is_enabled, vk_depth_mask, vk_depth_func, vk_polygon_offset,
     vk_clear_color, vk_clear_depth, vk_clear, vk_cull_face, vk_scissor, vk_blend_func, vk_viewport,
-    vk_active_texture, vk_bind_texture, vk_tex_parameteri, vk_get_tex_parameteriv
+    vk_active_texture, vk_bind_texture, vk_tex_parameteri, vk_get_tex_parameteriv,
+    vk_target, vk_target_delete
 };
 
 int rice_vk_open(void)

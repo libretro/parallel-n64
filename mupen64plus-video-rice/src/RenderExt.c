@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "FrameBuffer.h"
 #include "OGLBlender.h"
 #include "RenderBase.h"
+#include "RiceImage.h"
 #include "RiceCombiner.h"
 #include "RiceGLDraw.h"
 #include "RiceGLState.h"
@@ -302,6 +303,8 @@ void RiceRender_DrawSpriteR(const uObjSprite *sprite, uint32_t tile)
         g_texRectTVtx[i].y = (gObjMtxReal.C*x + gObjMtxReal.D*y + Y)*windowSetting.fMultY;
         g_texRectTVtx[i].tcord[0].u = u[right];
         g_texRectTVtx[i].tcord[0].v = v[low];
+        if (RICE_IMAGE_IS(tile))
+            RiceImage_UV(&g_texRectTVtx[i].tcord[0], tile);
     }
 
     for (i = 0; i < 4; i++)

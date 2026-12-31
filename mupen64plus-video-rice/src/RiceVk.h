@@ -80,6 +80,10 @@ typedef struct rice_gl_calls
     void (*bind_texture)(GLenum target, GLuint tex);
     void (*tex_parameteri)(GLenum target, GLenum pname, GLint param);
     void (*get_tex_parameteriv)(GLenum target, GLenum pname, GLint *params);
+    /* what follows is drawn to @tex, of @w by @h, and a depth of its own;
+     * @made is what that takes, made the first time. @tex 0: the frame */
+    void (*target)(GLuint tex, unsigned w, unsigned h, unsigned made[2]);
+    void (*target_delete)(unsigned made[2]);
 } rice_gl_calls;
 
 extern RICE_HIDDEN rice_gl_calls rice_gl;
@@ -101,6 +105,8 @@ extern RICE_HIDDEN rice_gl_calls rice_gl;
 #define RGL_BindTexture(t, tex)    rice_gl.bind_texture((t), (tex))
 #define RGL_TexParameteri(t, p, v) rice_gl.tex_parameteri((t), (p), (v))
 #define RGL_GetTexParameteriv(t, p, v) rice_gl.get_tex_parameteriv((t), (p), (v))
+#define RGL_Target(t, w, h, m)     rice_gl.target((t), (w), (h), (m))
+#define RGL_TargetDelete(m)        rice_gl.target_delete(m)
 
 /* the window opened (RiceGC_Initialize), or closed */
 int  rice_vk_open(void);

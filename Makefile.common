@@ -290,6 +290,7 @@ SOURCES_C += $(VIDEODIR_RICE)/Blender.c \
             $(VIDEODIR_RICE)/GraphicsContext.c \
             $(VIDEODIR_RICE)/OGLBlender.c \
             $(VIDEODIR_RICE)/RiceGLState.c \
+            $(VIDEODIR_RICE)/RiceImage.c \
             $(VIDEODIR_RICE)/RiceGLTex.c \
             $(VIDEODIR_RICE)/RiceGLDraw.c \
             $(VIDEODIR_RICE)/RiceCombiner.c \

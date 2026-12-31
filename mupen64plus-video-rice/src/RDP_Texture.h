@@ -711,10 +711,16 @@ TxtrCacheEntry* LoadTexture(uint32_t tileno)
     uint32_t *rdram_uint32_t = (uint32_t*)gfx_info.RDRAM;
 
     struct gDPTile *tile = &gDP.tiles[tileno];
+    TxtrCacheEntry *image;
+    uint32_t infoTmemAddr;
+    TMEMLoadMapInfo *info;
+
+    if ((image = RiceImage_Texture(tileno)))
+        return image;
 
     /* Retrieve the tile loading info */
-    uint32_t infoTmemAddr = tile->tmem;
-    TMEMLoadMapInfo *info = &g_tmemLoadAddrMap[infoTmemAddr];
+    infoTmemAddr = tile->tmem;
+    info         = &g_tmemLoadAddrMap[infoTmemAddr];
     if( !IsTmemFlagValid(infoTmemAddr) )
     {
         infoTmemAddr =  GetValidTmemInfoIndex(infoTmemAddr);
@@ -1117,7 +1123,7 @@ void DLParser_TexRect(Gfx *gfx)
       coverage_texrect(gfx->words.w0, gfx->words.w1, dwCmd2, dwCmd3);
 
    /* Hack for Mario Tennis */
-   if( !status.bHandleN64RenderTexture && g_CI.dwAddr == g_ZI.dwAddr )
+   if( !status.bHandleN64RenderTexture && !RiceImage_Wanted() && g_CI.dwAddr == g_ZI.dwAddr )
       return;
 
    lr_x = (((gfx->words.w0)>>12)&0x0FFF)/4;

@@ -25,7 +25,8 @@
  *
  * What is lit and generated is by the RSP's rules (rsp_normals.h), which the C++
  * did not have: tools/ci/hle_normals.py holds it to angrylion, and the hashes of
- * those parts here are the C's own.
+ * those parts here are the C's own. So are those of the parts with a tile of an
+ * image beside the picture, which the C++ had for tiles 0 and 1 alone.
  *
  * Each part folds what it leaves behind, but for that, into a hash; the table
  * below is what the C++ gave (built with -DRICE_RB_GOLDEN against the old file,
@@ -184,6 +185,8 @@ void ProcessVertexData_Rogue_Squadron(uint32_t dwXYZAddr, uint32_t dwColorAddr, 
 RiceRenderState rice_render;
 void RiceRender_SetCombinerAndBlender(void) { blender_calls++; }
 bool RiceRender_DrawTriangles(void) { gRSP.numVertices = 0; return true; }
+/* a tile's place in an image beside the picture: somewhere else in each */
+void RiceImage_UV(TexCord *uv, uint32_t t) { uv->u += 0.25f * (float)(t + 1); uv->v = 1.0f - uv->v; }
 /* the triangles whole, as the C++ had them: the cut ones are
  * tools/test_gliden64_tri_clip.c's and tools/ci/hle_triangles.py's */
 int rsp_clip_outside(const float *xyzw, float ratio) { (void)xyzw; (void)ratio; return 0; }
@@ -893,8 +896,8 @@ int main(void)
       run_init, run_vertices, run_special, run_triangles, run_edges, run_setters
    };
    static const uint32_t golden[] = {
-      0xc71caa37u, 0x9fe990a6u, 0x3450d5a5u, 0x147e9de2u, 0x748410c0u,
-      0xdcd75a7bu
+      0xc71caa37u, 0x9fe990a6u, 0x3450d5a5u, 0x923a4d9au, 0x748410c0u,
+      0x95d648feu
    };
    unsigned i;
 

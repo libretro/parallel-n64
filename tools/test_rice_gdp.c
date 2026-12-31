@@ -67,6 +67,12 @@ void RiceGL_ClearBuffer(bool cbuffer, bool zbuffer)
 bool RiceRender_FillRect(int x0, int y0, int x1, int y1, uint32_t c)
 { filled[0] = x0; filled[1] = y0; filled[2] = x1; filled[3] = y1; fillColour = c; fills++; return true; }
 void RiceFB_ActiveTextureBuffer(void) { actives++; }
+/* no image is one beside the picture (tools/test_rdp_images.c) */
+bool RiceImage_Wanted(void) { return false; }
+void RiceImage_Load(uint32_t tmem, uint32_t words, uint32_t address, uint32_t pitch, uint32_t size)
+{
+   (void)tmem; (void)words; (void)address; (void)pitch; (void)size;
+}
 bool IsUsedAsDI(uint32_t addr) { (void)addr; return usedAsDI != 0; }
 static int32_t covered[4];
 void rice_coverage_fill(int32_t a, int32_t b, int32_t c, int32_t d)

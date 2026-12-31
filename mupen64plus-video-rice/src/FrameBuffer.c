@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "GraphicsContext.h"
 #include "RenderBase.h"
 #include "RiceGLState.h"
+#include "RiceImage.h"
 #include "RSP_Parser.h"
 #include "UcodeDefs.h"
 #include "Video.h"
@@ -812,7 +813,10 @@ int RiceFB_CheckAddrInRenderTextures(uint32_t addr)
 /* Activates the render texture for drawing, on the CI's first draw */
 void RiceFB_ActiveTextureBuffer(void)
 {
+    RiceImage_Begin();
     status.bCIBufferIsRendered = true;
+    if (RiceImage_Wanted())
+        return;
 
     if (status.bHandleN64RenderTexture)
     {
@@ -869,7 +873,20 @@ void RiceFB_ActiveTextureBuffer(void)
 /* Sets the CI address, for frame-buffer copies */
 void RiceFB_SetCIAddr(const SetImgInfo *newCI)
 {
-    bool wasDrawingTextureBuffer = status.bN64IsDrawingTextureBuffer;
+    bool wasDrawingTextureBuffer = status.bN64IsDrawingTextureBuffer || RiceImage_Wanted();
+
+    if (RiceImage_Set(newCI))
+    {
+        /* one beside the picture, drawn to a texture of its own */
+        if (status.bHandleN64RenderTexture)
+            RiceFB_CloseRenderTexture(false);
+        g_CI = *newCI;
+        status.bN64IsDrawingTextureBuffer = false;
+        status.bN64FrameBufferIsUsed      = false;
+        status.bCIBufferIsRendered        = false;
+        status.leftRendered = status.topRendered = status.rightRendered = status.bottomRendered = -1;
+        return;
+    }
     status.bN64IsDrawingTextureBuffer = ( newCI->dwSize != G_IM_SIZ_16b || newCI->dwFormat != G_IM_FMT_RGBA || newCI->dwWidth < 200 || ( newCI->dwAddr != g_ZI.dwAddr && newCI->dwWidth != 512 && !fb_has_addr_been_displayed(newCI->dwAddr, newCI->dwWidth)) );
     status.bN64FrameBufferIsUsed = status.bN64IsDrawingTextureBuffer;
 

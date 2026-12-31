@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "ConvertImage.h"
 #include "FrameBuffer.h"
+#include "RiceImage.h"
 #include "RenderBase.h"
 #include "RiceGLState.h"
 #include "Timing.h"
@@ -256,7 +257,8 @@ void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
    if( status.bHandleN64RenderTexture && options.enableHackForGames == HACK_FOR_BANJO_TOOIE )
       return;
 
-   if (IsUsedAsDI(g_CI.dwAddr))
+   /* (the depth image's place can have another in it, but for a clear's color) */
+   if (IsUsedAsDI(g_CI.dwAddr) && (!RiceImage_Wanted() || gRDP.originalFillColor == 0xFFFCFFFC))
    {
       /* the depth buffer cleared, all of it, whatever part is filled:
          GoldenEye's double depth buffer included */
@@ -267,6 +269,12 @@ void ricegDPFillRect(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
          /* Emulating Clear, by write the memory in RDRAM */
          FillRDRAM(g_CI.dwAddr, g_CI.dwWidth, 2, ulx, uly, lrx, lry);
       }
+   }
+   else if (RiceImage_Wanted())
+   {
+      if (!status.bCIBufferIsRendered)
+         RiceFB_ActiveTextureBuffer();
+      RiceRender_FillRect(ulx, uly, lrx, lry, gRDP.otherMode.cycle_type == G_CYC_FILL ? gRDP.fillColor : gRDP.primitiveColor);
    }
    else if( status.bHandleN64RenderTexture )
    {
@@ -456,6 +464,9 @@ void ricegDPLoadBlock( uint32_t tileno, uint32_t uls, uint32_t ult,
    if( tile->size == G_IM_SIZ_32b )
       size<<=1;
 
+   RiceImage_Load(tile->tmem, (((lrs - uls + 1) << tile->size >> 1) + 7) >> 3,
+         g_TI.dwAddr + ult * g_TI.bpl + (uls << g_TI.dwSize >> 1), RDP_IMAGE_BLOCK, g_TI.dwSize);
+
    SetTmemFlag(tile->tmem, size>>2);
 
    info = &g_tmemLoadAddrMap[tile->tmem];
@@ -594,6 +605,9 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
    line = tile->line;
    if (tile->size == G_IM_SIZ_32b)
       line <<= 1;
+
+   RiceImage_Load(tile->tmem, tile->line * height, g_TI.dwAddr + ult * g_TI.bpl + (uls << g_TI.dwSize >> 1),
+         g_TI.bpl, g_TI.dwSize);
 
    if (((tile->tmem << 3) + line * height) > 4096)  /* check destination ending point (TMEM is 4k bytes) */
       return;
@@ -750,6 +764,7 @@ void ricegDPLoadTLUT(uint16_t dwCount, uint32_t tileno, uint32_t uls, uint32_t u
    tileinfo->lastTileCmd = CMD_LOADTLUT;
 
    dwCount = ((lrs - uls) + 1) & 0xFFF;
+   RiceImage_Load(tile->tmem, dwCount, 0, 0, 0);
    dwRDRAMOffset = (uls + ult*g_TI.dwWidth) << g_TI.dwSize >> 1;
    dwPalAddress = g_TI.dwAddr + dwRDRAMOffset;
 

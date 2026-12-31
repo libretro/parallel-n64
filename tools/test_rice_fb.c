@@ -122,6 +122,11 @@ void CRenderTexture_Delete(CRenderTexture *rt)
    rt_deleted++;
 }
 
+/* no image is one beside the picture (tools/test_rdp_images.c) */
+bool RiceImage_Set(const SetImgInfo *ci) { (void)ci; return false; }
+bool RiceImage_Wanted(void) { return false; }
+void RiceImage_Begin(void) { }
+
 void RiceGC_UpdateFrame(void) { fold(0xF4A); }
 void RiceGC_Clear(unsigned flags, uint32_t color, float depth) { fold(0xC1E); fold(flags); fold(color); foldf(depth); }
 void RiceGL_UpdateClipRectangle(void)

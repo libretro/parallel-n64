@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "float.h"
 #include "Config.h"
 #include "FrameBuffer.h"
+#include "RiceImage.h"
 #include "RenderBase.h"
 #include "RiceCombiner.h"
 #include "RiceRender.h"
@@ -345,54 +346,27 @@ static void ComputeLOD(void)
    their divisions into approximate reciprocals, which round otherwise
    than the divisions do */
 
-/* src moved onto the part of the render texture or back buffer that
-   tile's texture was loaded from */
-static noinline void rb_buffer_uv(TexCord *dst, const TexCord *src, int tile,
-      TxtrCacheEntry *pEntry)
-{
-    RenderTexture *txtr = &g_textures[tile];
-    RenderTextureInfo *info = &gRenderTextureInfos[pEntry->txtrBufIdx-1];
-    float s = src->u;
-    float t = src->v;
-
-    uint32_t addrOffset = g_TI.dwAddr-info->CI_Info.dwAddr;
-    uint32_t extraTop = (addrOffset>>(info->CI_Info.dwSize-1)) /info->CI_Info.dwWidth;
-    uint32_t extraLeft = (addrOffset>>(info->CI_Info.dwSize-1))%info->CI_Info.dwWidth;
-
-    s += (extraLeft+pEntry->ti.LeftToLoad)/txtr->m_fTexWidth;
-    t += (extraTop+pEntry->ti.TopToLoad)/txtr->m_fTexHeight;
-
-    s *= info->scaleX;
-    t *= info->scaleY;
-
-    dst->u = s;
-    dst->v = t;
-}
-
 noinline void RiceRender_SetVertexUV(TLITVERTEX *v, const TexCord *fTex0)
 {
-    RenderTexture *txtr = &g_textures[0];
-    if( txtr->pTextureEntry && txtr->pTextureEntry->txtrBufIdx > 0 )
-        rb_buffer_uv(&v->tcord[0], fTex0, 0, txtr->pTextureEntry);
-    else
-        v->tcord[0] = *fTex0;
+    v->tcord[0] = *fTex0;
+    if( RICE_IMAGE_IS(gRSP.curTile) )
+        RiceImage_UV(&v->tcord[0], gRSP.curTile);
 }
 
 noinline void RiceRender_SetVertexUV2(TLITVERTEX *v, const TexCord *fTex0_, const TexCord *fTex1_)
 {
     TexCord fTex0 = *fTex0_;
     TexCord fTex1 = *fTex1_;
-    RenderTexture *txtr0 = &g_textures[0];
-    RenderTexture *txtr1 = &g_textures[1];
+    const uint32_t t0 = gRSP.curTile, t1 = (gRSP.curTile + 1) & 7;
 
     if( (options.enableHackForGames == HACK_FOR_ZELDA||options.enableHackForGames == HACK_FOR_ZELDA_MM) && rice_render.mux == UINT64_C(0x00262a60150c937f) && gRSP.curTile == 0 )
     {
         /* Hack for Zelda Sun */
-        struct gDPTile *t0 = &gDP.tiles[0];
-        struct gDPTile *t1 = &gDP.tiles[1];
-        if( t0->format == G_IM_FMT_I && t0->size == G_IM_SIZ_8b && t0->width == 64 &&
-            t1->format == G_IM_FMT_I && t1->size == G_IM_SIZ_8b && t1->width == 64 &&
-            t0->height == t1->height )
+        struct gDPTile *tile0 = &gDP.tiles[0];
+        struct gDPTile *tile1 = &gDP.tiles[1];
+        if( tile0->format == G_IM_FMT_I && tile0->size == G_IM_SIZ_8b && tile0->width == 64 &&
+            tile1->format == G_IM_FMT_I && tile1->size == G_IM_SIZ_8b && tile1->width == 64 &&
+            tile0->height == tile1->height )
         {
             fTex0.u /= 2;
             fTex0.v /= 2;
@@ -401,15 +375,12 @@ noinline void RiceRender_SetVertexUV2(TLITVERTEX *v, const TexCord *fTex0_, cons
         }
     }
 
-    if( txtr0->pTextureEntry && txtr0->pTextureEntry->txtrBufIdx > 0 )
-        rb_buffer_uv(&v->tcord[0], &fTex0, 0, txtr0->pTextureEntry);
-    else
-        v->tcord[0] = fTex0;
-
-    if( txtr1->pTextureEntry && txtr1->pTextureEntry->txtrBufIdx > 0 )
-        rb_buffer_uv(&v->tcord[1], &fTex1, 1, txtr1->pTextureEntry);
-    else
-        v->tcord[1] = fTex1;
+    v->tcord[0] = fTex0;
+    v->tcord[1] = fTex1;
+    if( RICE_IMAGE_IS(t0) )
+        RiceImage_UV(&v->tcord[0], t0);
+    if( RICE_IMAGE_IS(t1) )
+        RiceImage_UV(&v->tcord[1], t1);
 }
 
 noinline void RiceRender_SetVertexUVf(TLITVERTEX *v, float s0, float t0)

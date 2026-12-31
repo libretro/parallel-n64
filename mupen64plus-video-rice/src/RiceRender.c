@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RiceGLDraw.h"
 #include "RiceGLState.h"
 #include "RiceGLTex.h"
+#include "RiceImage.h"
 #include "RiceRender.h"
 #include "RSP_Parser.h"
 #include "Video.h"
@@ -449,8 +450,6 @@ void RiceRender_DrawSimple2DTexture(float x0, float y0, float x1, float y1,
       float u0, float v0, float u1, float v1, COLOR dif, COLOR spe,
       float z, float rhw)
 {
-    const TxtrCacheEntry *entry = g_textures[0].pTextureEntry;
-
     if (status.bVIOriginIsUpdated == true
           && currentRomOptions.screenUpdateSetting == SCREEN_UPDATE_AT_1ST_PRIMITIVE)
     {
@@ -458,21 +457,17 @@ void RiceRender_DrawSimple2DTexture(float x0, float y0, float x1, float y1,
         RiceGC_UpdateFrame();
     }
 
-    /* a render texture's coordinates go by its scale */
-    if (entry && entry->txtrBufIdx > 0)
-    {
-        const RenderTextureInfo *info = &gRenderTextureInfos[entry->txtrBufIdx - 1];
-        u0 *= info->scaleX;
-        u1 *= info->scaleX;
-        v0 *= info->scaleY;
-        v1 *= info->scaleY;
-    }
-
     /* clockwise from (x0, y0) */
     rr_corner(&g_texRectTVtx[0], x0, y0, u0, v0, dif, spe, z, rhw);
     rr_corner(&g_texRectTVtx[1], x1, y0, u1, v0, dif, spe, z, rhw);
     rr_corner(&g_texRectTVtx[2], x1, y1, u1, v1, dif, spe, z, rhw);
     rr_corner(&g_texRectTVtx[3], x0, y1, u0, v1, dif, spe, z, rhw);
+    if (RICE_IMAGE_IS(0))
+    {
+        int i;
+        for (i = 0; i < 4; i++)
+            RiceImage_UV(&g_texRectTVtx[i].tcord[0], 0);
+    }
 
     RiceGL_DrawSimple2DTexture();
 }

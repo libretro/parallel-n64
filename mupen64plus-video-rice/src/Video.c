@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Config.h"
 #include "Debugger.h"
 #include "FrameBuffer.h"
+#include "RiceImage.h"
 #include "GraphicsContext.h"
 #include "RenderBase.h"
 #include "RiceGLState.h"
@@ -323,7 +324,10 @@ void riceUpdateScreen(void)
 
     if( status.bHandleN64RenderTexture )
         RiceFB_CloseRenderTexture(true);
-    
+    /* a frame of the RDP's own lists has no display list's end */
+    RiceImage_EndList();
+    RiceImage_StartList();
+
     RiceFB_SetAddrBeDisplayed(*gfx_info.VI_ORIGIN_REG);
 
     if( status.gDlistCount == 0 )

@@ -34,7 +34,6 @@ static int failures;
 RICE_ALIGN(16, RSP_Options gRSP);
 RenderTexture g_textures[MAX_TEXTURES];
 TLITVERTEX g_texRectTVtx[4];
-RenderTextureInfo gRenderTextureInfos[20];
 PluginStatus status;
 WindowSettingStruct windowSetting;
 GlobalOptions options;
@@ -46,6 +45,7 @@ static int n_viewport, n_arrays, n_texinit, n_combined, n_clip, n_ratio;
 static int n_frame, n_draw, re2;
 static int last_bias = -1;
 
+void RiceImage_UV(TexCord *uv, uint32_t t) { uv->u += 0.5f * (float)(t + 1); uv->v = 1.0f - uv->v; }
 void RiceGL_ViewportDisplay(void) { n_viewport++; }
 void RiceGL_InitVertexArrays(void) { n_arrays++; }
 void RiceGLTex_Init(void) { n_texinit++; }
@@ -224,22 +224,15 @@ static void test_rect(void)
    CHECK(ok);
    CHECK(n_draw == d0 + 1 && n_frame == f0);
 
-   /* a render texture's coordinates by its scale; slot 0 is not one */
+   /* an image's beside the picture where they are in it; slot 0 is not one */
    e.txtrBufIdx = 3;
-   gRenderTextureInfos[2].scaleX = 2.0f;
-   gRenderTextureInfos[2].scaleY = 4.0f;
    g_textures[0].pTextureEntry = &e;
    RiceRender_DrawSimple2DTexture(10, 20, 30, 60, 0.25f, 0.5f, 0.75f, 1.0f, 0, 0, 0, 1);
    ok = 1;
    for (i = 0; i < 4; i++)
-      if (g_texRectTVtx[i].tcord[0].u != us[i] * 2.0f || g_texRectTVtx[i].tcord[0].v != vs[i] * 4.0f)
+      if (g_texRectTVtx[i].tcord[0].u != us[i] + 0.5f || g_texRectTVtx[i].tcord[0].v != 1.0f - vs[i])
          ok = 0;
    CHECK(ok);
-   e.txtrBufIdx = 1;
-   gRenderTextureInfos[0].scaleX = 0.5f;
-   gRenderTextureInfos[0].scaleY = 0.25f;
-   RiceRender_DrawSimple2DTexture(10, 20, 30, 60, 0.25f, 0.5f, 0.75f, 1.0f, 0, 0, 0, 1);
-   CHECK(g_texRectTVtx[1].tcord[0].u == 0.375f && g_texRectTVtx[2].tcord[0].v == 0.25f);
    e.txtrBufIdx = 0;
    RiceRender_DrawSimple2DTexture(10, 20, 30, 60, 0.25f, 0.5f, 0.75f, 1.0f, 0, 0, 0, 1);
    CHECK(g_texRectTVtx[1].tcord[0].u == 0.75f && g_texRectTVtx[2].tcord[0].v == 1.0f);

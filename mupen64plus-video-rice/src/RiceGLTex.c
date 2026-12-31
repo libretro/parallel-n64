@@ -130,6 +130,19 @@ void RiceGLTex_BindToLoad(GLuint texture)
             rice_gl_tex.curBoundTex[i] = ~(GLuint)0;
 }
 
+void RiceGLTex_UnbindTexture(GLuint texture)
+{
+    int i;
+    for (i = 0; i < 8 && i < rice_gl_tex.maxTexUnits; i++)
+        if (rice_gl_tex.curBoundTex[i] == texture)
+        {
+            RGL_ActiveTexture(GL_TEXTURE0 + i);
+            RGL_BindTexture(GL_TEXTURE_2D, 0);
+            rice_gl_tex.curBoundTex[i] = 0;
+        }
+    RGL_ActiveTexture(GL_TEXTURE0);
+}
+
 void RiceGLTex_Unbind(int unitno)
 {
     if (rice_gl_tex.enableMultiTexture)

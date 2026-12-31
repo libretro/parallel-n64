@@ -61,6 +61,8 @@ void RiceGLTex_Bind(GLuint texture, int unitno);
 /* nothing bound on @unitno (multitexture only) */
 void RiceGLTex_BindToLoad(GLuint texture);
 void RiceGLTex_Unbind(int unitno);
+/* @texture on no unit: it is drawn to, or let go */
+void RiceGLTex_UnbindTexture(GLuint texture);
 void RiceGLTex_EnableUnit(int unitno, bool flag);
 
 /* @tile's horizontal / vertical wrap mode, and on each unit sampling it

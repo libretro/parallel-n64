@@ -347,6 +347,7 @@ static RDPCVG_COLD void coverage_texrect(uint32_t _w0, uint32_t _w1, uint32_t _w
 }
 
 #include "FrameBuffer.h"
+#include "RiceImage.h"
 #include "RSP_GBI0.h"
 #include "RSP_GBI1.h"
 #include "RSP_GBI2.h"
@@ -426,6 +427,7 @@ void RDP_Cleanup()
 {
     if( status.bHandleN64RenderTexture )
         RiceFB_CloseRenderTexture(false);
+    RiceImage_Destroy();
 }
 
 void RDP_SetUcodeMap(int ucode)
@@ -863,6 +865,7 @@ void DLParser_Process(OSTask * pTask)
     status.gRDPTime = (uint32_t) SDL_GetTicks();
 
     status.gDlistCount++;
+    RiceImage_StartList();
 
     if ( lastUcodeInfo.ucStart != (uint32_t)(pTask->t.ucode) )
     {
@@ -931,6 +934,8 @@ void DLParser_Process(OSTask * pTask)
         }
 
     }
+
+    RiceImage_EndList();
 
     if( gRSP.ucode >= 17)
         TriggerDPInterrupt();
@@ -1160,8 +1165,11 @@ void DLParser_SetScissor(Gfx *gfx)
          gRSP.real_clip_scissor_right != tempScissor.right || gRSP.real_clip_scissor_bottom != tempScissor.bottom)
    {
       memcpy(&(gRDP.scissor), &tempScissor, sizeof(ScissorType) );
-      if( !status.bHandleN64RenderTexture )
+      if( !status.bHandleN64RenderTexture && !RiceImage_Current() )
          SetVIScales();
+      /* a higher one than the image is made anew where it is drawn to */
+      if (RiceImage_Current() && gRDP.scissor.bottom > (int)RiceImage_Current()->height)
+         status.bCIBufferIsRendered = false;
 
       if(  options.enableHackForGames == HACK_FOR_SUPER_BOWLING && g_CI.dwAddr%0x100 != 0 )
       {
@@ -1289,8 +1297,15 @@ void DLParser_SetCImg(Gfx *gfx)
     }
 
 
+    newCI.bpl      = dwBpl;
+    newCI.dwAddr   = dwNewAddr;
+    newCI.dwFormat = dwFmt;
+    newCI.dwSize   = dwSiz;
+    newCI.dwWidth  = dwWidth;
+
     if( !frameBufferOptions.bUpdateCIInfo )
     {
+        RiceImage_Set(&newCI);
         STORE_CI;
         status.bCIBufferIsRendered = false;
         status.bN64IsDrawingTextureBuffer = false;
@@ -1299,12 +1314,6 @@ void DLParser_SetCImg(Gfx *gfx)
             g_CI.dwAddr, pszImgFormat[dwFmt], pszImgSize[dwSiz], dwWidth));
         return;
     }
-
-    newCI.bpl      = dwBpl;
-    newCI.dwAddr   = dwNewAddr;
-    newCI.dwFormat = dwFmt;
-    newCI.dwSize   = dwSiz;
-    newCI.dwWidth  = dwWidth;
 
     RiceFB_SetCIAddr(&newCI);
 }
