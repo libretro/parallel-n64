@@ -100,7 +100,7 @@ FLOOR = -50
 SCORE = (140, 100, 180, 130)
 
 
-def display_list(cut_out=False, veil=None, slides=False, bars=False, blender=False):
+def display_list(cut_out=False, veil=None, slides=False, bars=False, blender=False, panel=None):
     c = []
     cmd = lambda w0, w1=0: c.extend([w0 & 0xffffffff, w1 & 0xffffffff])
     cmd(0xFF000000 | (2 << 19) | (hle.WIDTH - 1), hle.FB)                    # SETCIMG RGBA16
@@ -159,8 +159,8 @@ def display_list(cut_out=False, veil=None, slides=False, bars=False, blender=Fal
         cmd(0xBF000000, (0 << 16) | (20 << 8) | 30)
     if bars:
         cmd(0xE7000000)
-        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A0000)                   # a score: no depth
-        cmd(0xFA000000, 0x20E020FF)
+        cmd(0xEF000000 | (1 << 19) | (6 << 9), 0x0F0A0000 if panel is None else 0x00504240)  # a score: no depth
+        cmd(0xFA000000, 0x20E02000 | (0xFF if panel is None else panel))
         cmd(0xF6000000 | (SCORE[2] << 14) | (SCORE[3] << 2), (SCORE[0] << 14) | (SCORE[1] << 2))
     cmd(0xE9000000)                                                          # FULLSYNC
     cmd(0xB8000000)                                                          # ENDDL
@@ -172,8 +172,8 @@ def vertex(x, y, z):
 
 
 def cartridge(path, moving, vi=None, cut_out=False, veil=None, slides=False, bars=False, every=None, blender=False,
-              floor=False):
-    areas = {hle.DL: display_list(cut_out, veil, slides, bars, blender)}
+              floor=False, panel=None):
+    areas = {hle.DL: display_list(cut_out, veil, slides, bars, blender, panel)}
     if moving:
         # x over -z, a right angle wide: the left edge 200 away, the right 400
         near, far = 10.0, 1000.0
@@ -476,6 +476,32 @@ def came_out(dump, count=lambda n: n > 100):
     return None if count(seen) else "%d pixels came out from behind the score" % seen
 
 
+def came_from_panel(dump):
+    """Nor what comes out from behind a panel of one colour that is
+    seen through a little: it is most of what is there."""
+    seen = 0
+    before = colour = None
+    for n in range(FIRST - 1, LAST + 1):
+        w, h, px = frame(dump, n)
+        with open("%s/%04d.mask.raw" % (dump, n), "rb") as f:
+            mask = f.read()
+        with open("%s/%04d.mv.raw" % (dump, n), "rb") as f:
+            moved = struct.unpack("<%de" % (w * h * 2), f.read())
+        x0, y0, x1, y1 = [v * w // hle.WIDTH for v in SCORE]
+        inside = lambda x, y: x0 + 2 <= x < x1 - 2 and y0 + 2 <= y < y1 - 2
+        if before and px != colour:
+            for at in range(w * h):
+                mx, my = moved[2 * at], moved[2 * at + 1]
+                if max(abs(mx), abs(my)) < 0.5 or inside(at % w, at // w):
+                    continue
+                if inside(int(at % w + 0.5 + mx), int(at // w + 0.5 + my)):
+                    seen += 1
+                    if mask[at] < 230:
+                        return "frame %d: a mask of %d at %d, %d, which was behind the panel" % (n, mask[at], at % w, at // w)
+        before, colour = mask, px
+    return None if seen > 100 else "%d pixels came out from behind the panel" % seen
+
+
 def shown_once(dump):
     """A picture is handed over once: for the frames it stays the frontend is
     told to show its last one again, which it has upscaled."""
@@ -613,6 +639,12 @@ def main():
             cartridge(faint, True, bars=True, veil=8)
             failures += report("%s: from behind a score, under a haze" % mode,
                                came_out(run(host, core, faint, tmp, "640,480", fb)[0]))
+            panel = os.path.join(tmp, "panel.z64")
+            cartridge(panel, True, bars=True, panel=0xB0)
+            ENV["LRHOST_SYNC_SLOTS"] = "3,0,1"
+            failures += report("%s: from behind a panel seen through" % mode,
+                               came_from_panel(run(host, core, panel, tmp, "640,480", fb)[0]))
+            del ENV["LRHOST_SYNC_SLOTS"]
             aside = os.path.join(tmp, "aside.z64")
             cartridge(aside, True, bars=ASIDE)
             failures += report("%s: black beside the scene stands still" % mode,

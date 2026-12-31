@@ -4418,8 +4418,13 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          unsigned perm[3];
          const upscaler_prim_t *q;
          /* Nothing on it shows where it is: all there is to see is behind
-          * it, a room gone dim, a menu's panel, and moves as that does */
-         if (p->flags & UPSCALER_FLAT)
+          * it, a room gone dim, a menu's panel, and moves as that does. But
+          * in front of a part of the scene, and most of a pixel, it hides
+          * it: what comes out from behind that has no history. */
+         const bool panel = (p->flags & UPSCALER_FLAT) != 0;
+         if (panel && (i < overlay || !p->writer
+                  || (   p->x[0] < ox + UPSCALER_EDGE && p->x[1] > ox + (float)fb->width - UPSCALER_EDGE
+                      && p->y[0] < oy + UPSCALER_EDGE && p->y[1] > oy + (float)fb->height - UPSCALER_EDGE)))
          {
             known++;
             continue;
@@ -4428,6 +4433,8 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
          q = still || !p->signature ? NULL
             : upscaler_match(u, p, fb, ox, oy, UPSCALER_ORDINAL_WINDOW, &trail, perm);
          memset(move, 0, sizeof(move));
+         if (panel && !q)
+            known++;
          /* (of the same size, by its signature: it only slides) */
          if (q && perm[0] == 0 && perm[1] == 1)
          {
@@ -4493,7 +4500,7 @@ static void upscaler_build(rdp_upscaler_t *u, const upscaler_record_t *rec,
             num_bare++;
          }
          if (p->flags & RDP_UPSCALER_TRANSLUCENT)
-            flags |= RDP_UPSCALER_CUT_OUT | (blended ? RDP_UPSCALER_BLENDED : 0);
+            flags |= RDP_UPSCALER_CUT_OUT | (blended && !panel ? RDP_UPSCALER_BLENDED : 0);
       }
       else
       {
