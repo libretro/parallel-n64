@@ -542,8 +542,8 @@ static void random_inputs(int pixel, unsigned linear, const uint8_t *unit, const
    if (pixel)
    {
       /* w, that the vertex has its shade times: never 0. Its place differs,
-       * and is a coordinate's in GLideN64's */
-      in_[3][0] = in_[3][1] = 0.25f + 0.75f * rnd01();
+       * and is a coordinate's in some */
+      in_[3][0] = in_[3][1] = in_[4][1] = 0.25f + 0.75f * rnd01();
       for (k = 0; k < 4; k++)
          in_[0][k] *= in_[3][0];
    }

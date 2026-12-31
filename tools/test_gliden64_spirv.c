@@ -62,17 +62,23 @@ static uint32_t loaded_input(const uint32_t *words, unsigned count, uint32_t loc
 }
 
 /* Or given times w and divided by it in the pixel, whatever the driver makes
- * of NoPerspective: the input at 0 over the one at 3, spread to its size */
+ * of NoPerspective: the input at 0 over the one at 3, or the second of the
+ * two at 4, spread to its size */
 static int shade_over_w(const uint32_t *words, unsigned count)
 {
-   const uint32_t shade = loaded_input(words, count, 0), w = loaded_input(words, count, 3);
-   uint32_t spread = 0;
+   const uint32_t shade = loaded_input(words, count, 0), alone = loaded_input(words, count, 3), both = loaded_input(words, count, 4);
+   uint32_t second = 0, spread[2] = { 0, 0 };
    unsigned i;
-   for (i = 5; shade && w && i < count; i += words[i] >> 16)
+   for (i = 5; shade && i < count; i += words[i] >> 16)
    {
-      if ((words[i] & 0xffff) == 80 && words[i + 3] == w)
-         spread = words[i + 2]; /* OpCompositeConstruct */
-      if ((words[i] & 0xffff) == 136 && words[i + 3] == shade && spread && words[i + 4] == spread)
+      if ((words[i] & 0xffff) == 81 && both && words[i + 3] == both && words[i + 4] == 1)
+         second = words[i + 2]; /* OpCompositeExtract */
+      if ((words[i] & 0xffff) == 80 && alone && words[i + 3] == alone)
+         spread[0] = words[i + 2]; /* OpCompositeConstruct */
+      if ((words[i] & 0xffff) == 80 && second && words[i + 3] == second)
+         spread[1] = words[i + 2];
+      if ((words[i] & 0xffff) == 136 && words[i + 3] == shade && words[i + 4]
+            && (words[i + 4] == spread[0] || words[i + 4] == spread[1]))
          return 1; /* OpFDiv */
    }
    return 0;

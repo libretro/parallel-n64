@@ -1460,12 +1460,10 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       facing = spv_builtin_in(m, T_BOOL, SPV_BUILTIN_FRONTFACING);
    e->frag_coord = spv_builtin_in(m, T_F4, SPV_BUILTIN_FRAGCOORD);
    e->shade      = spv_input(m, T_F4, 0);
-   /* the RDP interpolates shade in screen space */
-   spv_decorate(m, e->shade.id, SPV_DEC_NOPERSPECTIVE);
    e->tc[0]      = spv_input(m, T_F2, 1);
    e->tc[1]      = spv_input(m, T_F2, 2);
    e->lod_tc     = spv_input(m, T_F2, 3);
-   e->num_lights = spv_input(m, T_F1, 4);
+   e->num_lights = spv_input(m, T_F2, 4);
    e->frag_color = spv_output(m, T_F4, 0);
    if (cfg->writers)
       e->writer_out = spv_output(m, T_F4, 1);
@@ -1495,8 +1493,13 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
       e->tc[1] = spv_load(m, v);
       v.id = e->lod_tc.id; v.t = T_F2;
       e->lod_tc = spv_load(m, v);
-      v.id = e->num_lights.id; v.t = T_F1;
-      e->num_lights = spv_load(m, v);
+      {
+         spv_v over;
+         v.id = e->num_lights.id; v.t = T_F2;
+         over = spv_load(m, v);
+         e->num_lights = spv_x(m, over, 0);
+         e->shade = spv_div(m, e->shade, spv_spread(m, spv_x(m, over, 1), 4));
+      }
    }
 
    if (cfg->folded)
@@ -1870,7 +1873,7 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       spv_var v_tc0   = spv_output(m, T_F2, 1);
       spv_var v_tc1   = spv_output(m, T_F2, 2);
       spv_var v_lod   = spv_output(m, T_F2, 3);
-      spv_var v_nl    = spv_output(m, T_F1, 4);
+      spv_var v_nl    = spv_output(m, T_F2, 4);     /* the lights, and w for the shade */
       spv_var p = spv_local(m, T_F4);
       spv_var shade = spv_local(m, T_F4);
       spv_var numl  = spv_local(m, T_F1);
@@ -1898,7 +1901,7 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
             spv_store(m, v_tc0, spv_xy(m, both));
             spv_store(m, v_tc1, spv_vec2(m, spv_x(m, both, 2), spv_x(m, both, 3)));
             spv_store(m, v_lod, spv_zero(m, T_F2));
-            spv_store(m, v_nl, spv_f(m, 0.f));
+            spv_store(m, v_nl, spv_vec(m, T_F2, 0.f, 1.f, 0, 0));
          }
          spv_else(m, &either);
       }
@@ -1965,8 +1968,15 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
                   spv_add(m, spv_x(m, q, 1), spv_mul(m, spv_x(m, j, 1), w)), spv_x(m, q, 2), w));
       }
 
-      spv_store(m, v_shade, spv_load(m, shade));
-      spv_store(m, v_nl, spv_load(m, numl));
+      /* The RDP steps the shade evenly across the screen: times w, and over
+       * it in the pixel. (NoPerspective is by what is on the screen where a
+       * triangle is clipped, too. Nothing behind the eye is, and one that
+       * reaches there had no colour with a driver that takes that at its word.) */
+      {
+         spv_v w = spv_max(m, spv_x(m, spv_load(m, p), 3), spv_f(m, 1.f / 65536.f));
+         spv_store(m, v_shade, spv_mul(m, spv_load(m, shade), spv_spread(m, w, 4)));
+         spv_store(m, v_nl, spv_vec2(m, spv_load(m, numl), w));
+      }
       if (cfg->folded == 2)
          spv_endif(m, &either);
       {
@@ -1991,7 +2001,7 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       spv_var v_tc0   = spv_output(m, T_F2, 1);
       spv_var v_tc1   = spv_output(m, T_F2, 2);
       spv_var v_lod   = spv_output(m, T_F2, 3);
-      spv_var v_nl    = spv_output(m, T_F1, 4);
+      spv_var v_nl    = spv_output(m, T_F2, 4);     /* the lights, and w for the shade */
       spv_v q, z, w, depth;
 
       clip = declare_clip(e);
@@ -2003,7 +2013,7 @@ const uint32_t *vkr_write_vertex(spv_module *m, const vkr_shader_config *cfg, in
       spv_store(m, v_tc0, load_in(m, a_t0));
       spv_store(m, v_tc1, load_in(m, a_t1));
       spv_store(m, v_lod, spv_zero(m, T_F2));
-      spv_store(m, v_nl, spv_f(m, 0.f));
+      spv_store(m, v_nl, spv_vec(m, T_F2, 0.f, 1.f, 0, 0));
       depth = spv_mul(m, spv_add(m, z, w), spv_f(m, 0.5f));
       store_clips(e, clip, z, w, depth);
       spv_store(m, pos, spv_vec4(m, spv_x(m, q, 0), spv_x(m, q, 1), depth, w));
