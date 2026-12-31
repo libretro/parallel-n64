@@ -10,7 +10,7 @@ extern "C" {
 
 typedef struct
 {
-    uint32_t width, widthPrev, height, real_height;
+    uint32_t width, height, real_height;
     float rwidth, rheight;
     uint32_t lastOrigin;
 

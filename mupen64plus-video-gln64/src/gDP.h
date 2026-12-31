@@ -22,9 +22,6 @@ extern "C" {
 #define TEXTUREMODE_NORMAL          0
 #define TEXTUREMODE_TEXRECT         1
 #define TEXTUREMODE_BGIMAGE         2
-#define TEXTUREMODE_FRAMEBUFFER     3
-/* New GLiden64 define */
-#define TEXTUREMODE_FRAMEBUFFER_BG	4
 
 #define LOADTYPE_BLOCK          0
 #define LOADTYPE_TILE           1

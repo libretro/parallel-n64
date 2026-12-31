@@ -21,7 +21,6 @@
 #include "convert.h"
 #include "S2DEX.h"
 #include "VI.h"
-#include "FrameBuffer.h"
 #include "DepthBuffer.h"
 #include "Config.h"
 #include "Textures.h"
@@ -1005,17 +1004,6 @@ static void _loadSpriteImage(const struct uSprite *_pSprite)
 	gSP.bgImage.imageY = _pSprite->imageY;
 	gSP.bgImage.scaleW = gSP.bgImage.scaleH = 1.0f;
 
-	if (config.frameBufferEmulation.enable != 0)
-	{
-		struct FrameBuffer *pBuffer = FrameBuffer_FindBuffer(gSP.bgImage.address);
-		if (pBuffer != NULL)
-      {
-			gDP.tiles[0].frameBuffer = pBuffer;
-			gDP.tiles[0].textureMode = TEXTUREMODE_FRAMEBUFFER_BG;
-			gDP.tiles[0].loadType = LOADTYPE_TILE;
-			gDP.changed |= CHANGED_TMEM;
-		}
-	}
 }
 
 void gln64gSPSprite2DBase( uint32_t _base )
@@ -1465,18 +1453,6 @@ void _loadBGImage(const struct uObjScaleBg * _bgInfo, bool _loadScale)
 	} else
 		gSP.bgImage.scaleW = gSP.bgImage.scaleH = 1.0f;
 
-	if (config.frameBufferEmulation.enable)
-   {
-		struct FrameBuffer *pBuffer = FrameBuffer_FindBuffer(gSP.bgImage.address);
-      /* TODO/FIXME */
-		if ((pBuffer != NULL) && pBuffer->m_size == gSP.bgImage.size && (/* !pBuffer->m_isDepthBuffer || */ pBuffer->m_changed))
-      {
-			gDP.tiles[0].frameBuffer = pBuffer;
-			gDP.tiles[0].textureMode = TEXTUREMODE_FRAMEBUFFER_BG;
-			gDP.tiles[0].loadType = LOADTYPE_TILE;
-			gDP.changed |= CHANGED_TMEM;
-		}
-	}
 }
 
 struct ObjCoordinates
@@ -1686,7 +1662,6 @@ static void _drawYUVImageToFrameBuffer(const struct ObjCoordinates *_objCoords)
 {
    uint16_t h, w;
    uint32_t width, height, *mb, *dst;
-   struct FrameBuffer *pBuffer;
 	const uint32_t ulx = (uint32_t)_objCoords->ulx;
 	const uint32_t uly = (uint32_t)_objCoords->uly;
 	const uint32_t lrx = (uint32_t)_objCoords->lrx;
@@ -1726,14 +1701,6 @@ static void _drawYUVImageToFrameBuffer(const struct ObjCoordinates *_objCoords)
       }
 		dst += ci_width - 16;
 	}
-
-	pBuffer = FrameBuffer_GetCurrent();
-	if (pBuffer != NULL)
-   {
-#if 0
-		pBuffer->m_isOBScreen = true;
-#endif
-   }
 }
 
 void gln64gSPObjRectangle(uint32_t _sp)

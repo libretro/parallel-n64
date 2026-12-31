@@ -190,19 +190,14 @@ void gln64gDPSetColorImage( uint32_t format, uint32_t size, uint32_t width, uint
 		else
 			height = gDP.scissor.lry;
 
-		if (config.frameBufferEmulation.enable)
-      {
-         FrameBuffer_SaveBuffer(address, (uint16_t)format, (uint16_t)size, (uint16_t)width, height, false);
-         gDP.colorImage.height = 0;
-      }
-      else
-         gDP.colorImage.height = height;
+      gDP.colorImage.height = height;
    }
 
    gDP.colorImage.format  = format;
    gDP.colorImage.size    = size;
    gDP.colorImage.width   = width;
    gDP.colorImage.address = RSP_SegmentToPhysical(addr);
+   FrameBuffer_SetColorImage(format, size, width, gDP.colorImage.address);
 }
 
 void gln64gDPSetTextureImage( uint32_t format, uint32_t size, uint32_t width, uint32_t address )
@@ -326,7 +321,6 @@ void gln64gDPSetTile( uint32_t format, uint32_t size, uint32_t line, uint32_t tm
       {
          gDP.tiles[tile].textureMode = gDP.tiles[nTile].textureMode;
          gDP.tiles[tile].loadType = gDP.tiles[nTile].loadType;
-         gDP.tiles[tile].frameBuffer = gDP.tiles[nTile].frameBuffer;
          gDP.tiles[tile].imageAddress = gDP.tiles[nTile].imageAddress;
       }
    }
@@ -366,117 +360,22 @@ void gln64gDPSetTileSize( uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lr
    gDP.changed |= CHANGED_TILE;
 }
 
-static bool CheckForFrameBufferTexture(uint32_t _address, uint32_t _bytes)
+/* the tiles of what is loaded: a texture, no more an S2DEX background */
+static void tiles_loaded(void)
 {
-   struct FrameBuffer *pBuffer;
    int nTile;
-   bool bRes = false;
 
-	gDP.loadTile->textureMode = TEXTUREMODE_NORMAL;
-	gDP.loadTile->frameBuffer = NULL;
-	gDP.changed |= CHANGED_TMEM;
-	if (!config.frameBufferEmulation.enable)
-		return false;
-
-	pBuffer = (struct FrameBuffer*)FrameBuffer_FindBuffer(_address);
-#if 0
-	FrameBuffer *pBuffer = fbList.findBuffer(_address);
-#endif
-	bRes = pBuffer != NULL;
-	if (bRes)
+   gDP.loadTile->textureMode = TEXTUREMODE_NORMAL;
+   gDP.changed |= CHANGED_TMEM;
+   for (nTile = gSP.texture.tile; nTile < 6; ++nTile)
    {
-      uint32_t texEndAddress;
-      if ((config.generalEmulation.hacks & hack_blurPauseScreen) != 0)
-      {
-#ifdef NEW
-         if (gDP.colorImage.address == gDP.depthImageAddress && pBuffer->m_RdramCrc != 0)
-         {
-            memcpy(RDRAM + gDP.depthImageAddress, RDRAM + pBuffer->m_startAddress, (pBuffer->m_width* pBuffer->m_height) << pBuffer->m_size >> 1);
-            pBuffer->m_RdramCrc = 0;
-            frameBufferList().getCurrent()->m_isPauseScreen = true;
-         }
-         if (pBuffer->m_isPauseScreen)
-            bRes = false;
-#endif
-      }
-
-#ifdef NEW
-      if (pBuffer->m_cfb)
-      {
-         FrameBuffer_RemoveBuffer(pBuffer->m_startAddress);
-         bRes = false;
-      }
-#endif
-
-#if 0
-		if ((config.generalEmulation.hacks & hack_noDepthFrameBuffers) != 0 && pBuffer->m_isDepthBuffer)
-#else
-      if ((config.generalEmulation.hacks & hack_noDepthFrameBuffers) != 0 /* && pBuffer->m_isDepthBuffer */)
-#endif
-      {
-         FrameBuffer_RemoveBuffer(pBuffer->m_startAddress);
-         bRes = false;
-      }
-
-      texEndAddress = _address + _bytes - 1;
-      if (_address > pBuffer->m_startAddress && texEndAddress > (pBuffer->m_endAddress + (pBuffer->m_width << pBuffer->m_size >> 1)))
-         bRes = false;
-
-      if (bRes && gDP.loadTile->loadType == LOADTYPE_TILE && gDP.textureImage.width != pBuffer->m_width && gDP.textureImage.size != pBuffer->m_size)
-         bRes = false;
-
-
-#ifdef NEW
-      if (bRes && pBuffer->m_validityChecked != __RSP.DList)
-      {
-         if (pBuffer->m_cleared)
-         {
-            const uint32_t color = pBuffer->m_fillcolor & 0xFFFEFFFE;
-            uint32_t wrongPixels = 0;
-            for (uint32_t i = pBuffer->m_startAddress + 4; i < pBuffer->m_endAddress; i += 4) {
-               if (((*(uint32_t*)&RDRAM[i]) & 0xFFFEFFFE) != color)
-                  ++wrongPixels;
-            }
-            bRes = wrongPixels < (pBuffer->m_endAddress - pBuffer->m_startAddress)/100; // treshold level 1%
-            if (bRes)
-               pBuffer->m_validityChecked = __RSP.DList;
-            else
-               frameBufferList().removeBuffer(pBuffer->m_startAddress);
-         }
-         else if (pBuffer->m_RdramCrc != 0)
-         {
-            const uint32_t crc = textureCRC(RDRAM + pBuffer->m_startAddress, pBuffer->m_height, pBuffer->m_width << pBuffer->m_size >> 1);
-            bRes = (pBuffer->m_RdramCrc == crc);
-            if (bRes)
-               pBuffer->m_validityChecked = __RSP.DList;
-            else
-               frameBufferList().removeBuffer(pBuffer->m_startAddress);
-         }
-      }
-#endif
-
-      if (bRes)
-      {
-#ifdef NEW
-         pBuffer->m_pLoadTile = gDP.loadTile;
-#endif
-         gDP.loadTile->frameBuffer = pBuffer;
-         gDP.loadTile->textureMode = TEXTUREMODE_FRAMEBUFFER;
-      }
+      struct gDPTile *tile = (struct gDPTile*)&gDP.tiles[nTile];
+      if (tile->tmem != gDP.loadTile->tmem)
+         continue;
+      tile->textureMode  = TEXTUREMODE_NORMAL;
+      tile->loadType     = gDP.loadTile->loadType;
+      tile->imageAddress = gDP.loadTile->imageAddress;
    }
-
-	for (nTile = gSP.texture.tile; nTile < 6; ++nTile)
-   {
-		if (gDP.tiles[nTile].tmem == gDP.loadTile->tmem)
-      {
-			struct gDPTile *curTile = (struct gDPTile*)&gDP.tiles[nTile];
-			curTile->textureMode  = gDP.loadTile->textureMode;
-			curTile->loadType     = gDP.loadTile->loadType;
-			curTile->imageAddress = gDP.loadTile->imageAddress;
-			curTile->frameBuffer  = gDP.loadTile->frameBuffer;
-		}
-	}
-	return bRes;
 }
 
 /* the palettes loaded over, by a TLUT's load or any other, since they were hashed:
@@ -489,7 +388,7 @@ static uint32_t palettes_changed = 0xffff;
 //
 void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt)
 {
-    uint32_t width, height, address, bpl, bpl2, height2;
+    uint32_t width, height, address;
 	struct gDPLoadTileInfo *info;
 
 	TMEM_loads++;
@@ -519,15 +418,8 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
 	if ((address + height * gDP.textureImage.bpl) > RDRAMSize)
 		return;
 
-	bpl = gDP.loadTile->line << 3;
-    bpl2 = bpl;
-	if (gDP.loadTile->lrs > gDP.textureImage.width)
-		bpl2 = (gDP.textureImage.width - gDP.loadTile->uls);
-	height2 = height;
-	if (gDP.loadTile->lrt > gDP.scissor.lry)
-		height2 = gDP.scissor.lry - gDP.loadTile->ult;
-	if (CheckForFrameBufferTexture(address, bpl2*height2))
-		return;
+   tiles_loaded();
+   FrameBuffer_Load(gDP.loadTile->tmem, gDP.loadTile->line * height, address, gDP.textureImage.bpl, gDP.textureImage.size);
 
 	palettes_changed |= rdp_load_palettes(gDP.textureImage.size, gDP.loadTile->format, gDP.loadTile->size,
 			gDP.loadTile->tmem, gDP.loadTile->line, width, height, 0);
@@ -600,9 +492,8 @@ void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	if (bytes == 0 || (address + bytes) > RDRAMSize)
 		return;
 
-	gDP.loadTile->textureMode = TEXTUREMODE_NORMAL;
-	gDP.loadTile->frameBuffer = NULL;
-	CheckForFrameBufferTexture(address, bytes); // Load data to TMEM even if FB texture is found. See comment to texturedRectDepthBufferCopy
+   tiles_loaded();
+   FrameBuffer_Load(gDP.loadTile->tmem, bytes >> 3, address, RDP_IMAGE_BLOCK, gDP.textureImage.size);
 
 	palettes_changed |= rdp_load_palettes(gDP.textureImage.size, gDP.loadTile->format, gDP.loadTile->size,
 			gDP.loadTile->tmem, gDP.loadTile->line, lrs - uls + 1, 1, dxt);
@@ -636,6 +527,7 @@ void gln64gDPLoadTLUT( uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, 
 	TMEM_loads++;
 	count = (uint16_t)((gDP.tiles[tile].lrs - gDP.tiles[tile].uls + 1) * (gDP.tiles[tile].lrt - gDP.tiles[tile].ult + 1));
 	address = gDP.textureImage.address + gDP.tiles[tile].ult * gDP.textureImage.bpl + (gDP.tiles[tile].uls << gDP.textureImage.size >> 1);
+	FrameBuffer_Load(gDP.tiles[tile].tmem, count, 0, 0, 0);
 	palettes_changed |= rdp_load_tlut((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.size,
 			gDP.tiles[tile].size, gDP.tiles[tile].tmem, count);
 
@@ -669,17 +561,7 @@ void gln64gDPSetScissor( uint32_t mode, float ulx, float uly, float lrx, float l
 void gln64gDPFillRDRAM(uint32_t address, int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, uint32_t width, uint32_t size, uint32_t color, bool scissor)
 {
    uint32_t y, x, stride, lowerBound, ci_width_in_dwords, *dst;
-   struct FrameBuffer *pCurrentBuffer;
 
-   pCurrentBuffer = (struct FrameBuffer*)FrameBuffer_GetCurrent();
-   
-   if (pCurrentBuffer != NULL)
-   {
-#ifdef NEW
-      pCurrentBuffer->m_cleared = true;
-      pCurrentBuffer->m_fillcolor = color;
-#endif
-   }
 	if (scissor)
    {
 		ulx = MIN(MAX((float)ulx, gDP.scissor.ulx), gDP.scissor.lrx);
@@ -739,6 +621,7 @@ void gln64gDPFillRectangle( int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
       {
          gln64gDPFillRDRAM(gDP.colorImage.address, ulx, uly, lrx, lry,
                gDP.colorImage.width, gDP.colorImage.size, gDP.fillColor.color, true);
+         FrameBuffer_Begin();
          OGL_ClearDepthBuffer(lrx - ulx >= gDP.scissor.lrx - gDP.scissor.ulx && lry - uly >= gDP.scissor.lry - gDP.scissor.uly);
          return;
       }
@@ -907,23 +790,6 @@ void gln64gDPTextureRectangleFlip( float ulx, float uly, float lrx, float lry, i
 
 void gln64gDPFullSync(void)
 {
-#if 0
-	if (config.frameBufferEmulation.copyAuxToRDRAM != 0) {
-		frameBufferList().copyAux();
-		frameBufferList().removeAux();
-	}
-
-	const bool sync = config.frameBufferEmulation.copyToRDRAM == Config::ctSync;
-	if (config.frameBufferEmulation.copyToRDRAM != Config::ctDisable)
-		FrameBuffer_CopyToRDRAM(gDP.colorImage.address, sync);
-
-	if (__RSP.bLLE)
-   {
-		if (config.frameBufferEmulation.copyDepthToRDRAM != Config::ctDisable)
-			FrameBuffer_CopyDepthBuffer(gDP.colorImage.address);
-	}
-#endif
-
    *gfx_info.MI_INTR_REG |= MI_INTR_DP;
 
    if (gfx_info.CheckInterrupts)

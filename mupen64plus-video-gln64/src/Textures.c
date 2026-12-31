@@ -662,7 +662,8 @@ CachedTexture *TextureCache_AddTop(void)
 
 void TextureCache_MoveToTop( CachedTexture *newtop )
 {
-   if (newtop == cache.top)
+   /* (an image beside the picture is not the cache's) */
+   if (newtop == cache.top || newtop->frameBufferTexture)
       return;
 
    if (newtop == cache.bottom)
@@ -1245,7 +1246,7 @@ bool TextureCache_ThreePoint( const CachedTexture *_pTexture )
  * at its last texel, and have the half texel to be from middle to middle. */
 void TextureCache_Offset( const CachedTexture *_pTexture, float *_s, float *_t )
 {
-   const float half = !OGL.sprite && !_pTexture->frameBufferTexture && TextureCache_PointSampled() ? 0.5f : 0.0f;
+   const float half = !OGL.sprite && TextureCache_PointSampled() ? 0.5f : 0.0f;
    *_s = _pTexture->offsetS - half;
    *_t = _pTexture->offsetT - half;
 }
@@ -1460,18 +1461,13 @@ void TextureCache_Update( uint32_t _t )
    struct TextureParams params;
    struct TileSizes sizes;
 
-   switch (gSP.textureTile[_t]->textureMode)
+   if (gSP.textureTile[_t]->textureMode == TEXTUREMODE_BGIMAGE)
    {
-      case TEXTUREMODE_BGIMAGE:
-         _updateBackground();
-         return;
-      case TEXTUREMODE_FRAMEBUFFER:
-         FrameBuffer_ActivateBufferTexture( _t, gSP.textureTile[_t]->frameBuffer );
-         return;
-      case TEXTUREMODE_FRAMEBUFFER_BG:
-         FrameBuffer_ActivateBufferTextureBG( _t, gSP.textureTile[_t]->frameBuffer );
-         return;
+      _updateBackground();
+      return;
    }
+   if (FrameBuffer_ActivateTexture(_t))
+      return;
 
 	if (gDP.otherMode.textureLOD == G_TL_LOD && gSP.texture.level == gSP.texture.tile && _t == 1 && cache.current[0])
    {

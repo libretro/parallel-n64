@@ -57,17 +57,6 @@ typedef struct
 	} generalEmulation;
 
 
-	struct {
-		uint32_t enable;
-		uint32_t copyToRDRAM;
-		uint32_t copyDepthToRDRAM;
-		uint32_t copyFromRDRAM;
-		uint32_t detectCFB;
-		uint32_t N64DepthCompare;
-		uint32_t aspect; // 0: stretch ; 1: 4/3 ; 2: 16/9; 3: adjust
-		uint32_t validityCheckMethod; // 0: checksum; 1: fill RDRAM
-	} frameBufferEmulation;
-
     int     zHack;
 
     int     enableNoise;

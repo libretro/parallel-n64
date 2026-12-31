@@ -81,6 +81,10 @@ typedef struct gln64_gl_calls
    void (*attrib4fv)(GLuint index, const GLfloat *v);
    void (*draw_arrays)(GLenum mode, GLint first, GLsizei count);
    void (*draw_elements)(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
+   /* what follows is drawn to @tex, of @w by @h, and a depth of its own;
+    * @made is what that takes, made the first time. @tex 0: the picture */
+   void (*target)(GLuint tex, GLsizei w, GLsizei h, unsigned made[2]);
+   void (*target_delete)(unsigned made[2]);
 } gln64_gl_calls;
 
 extern GLN64_HIDDEN gln64_gl_calls gln64_gl;
@@ -116,6 +120,8 @@ extern GLN64_HIDDEN gln64_gl_calls gln64_gl;
 #define GLN_VertexAttrib4fv(i, v)       gln64_gl.attrib4fv((i), (v))
 #define GLN_DrawArrays(m, f, c)         gln64_gl.draw_arrays((m), (f), (c))
 #define GLN_DrawElements(m, c, t, i)    gln64_gl.draw_elements((m), (c), (t), (i))
+#define GLN_Target(t, w, h, m)          gln64_gl.target((t), (w), (h), (m))
+#define GLN_TargetDelete(m)             gln64_gl.target_delete(m)
 
 /* The window opened (OGL_Start): on Vulkan the table is this file's from
  * here on, the renderer made where the frontend's device is there yet */

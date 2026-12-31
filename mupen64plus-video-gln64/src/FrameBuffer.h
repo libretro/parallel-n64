@@ -1,62 +1,29 @@
 #ifndef FRAMEBUFFER_H
 #define FRAMEBUFFER_H
 
+/* The images a list draws to beside the picture (Graphics/RDP/rdp_images.h),
+ * as glN64's textures. C89. */
+
 #include <stdint.h>
+#include <boolean.h>
 
-#include "DepthBuffer.h"
-#include "Textures.h"
+#include "../../Graphics/RDP/rdp_images.h"
 
-struct FrameBuffer
-{
-	struct FrameBuffer *higher, *lower;
+/* The color image of the commands that follow */
+void FrameBuffer_SetColorImage(uint32_t format, uint32_t size, uint32_t width, uint32_t address);
+/* before anything is drawn, and before the scissor and the viewport are set */
+void FrameBuffer_Begin(void);
+/* the one drawn to, NULL for the picture */
+const rdp_image *FrameBuffer_GetCurrent(void);
 
-	CachedTexture *texture;
+/* TMEM's @words from @tmem on are loaded over (rdp_images_load) */
+void FrameBuffer_Load(uint32_t tmem, uint32_t words, uint32_t address, uint32_t pitch, uint32_t size);
+/* Tile @t's texture is one of the images: bound for it. False if not. */
+bool FrameBuffer_ActivateTexture(uint32_t t);
 
-	uint32_t m_startAddress, m_endAddress;
-	uint32_t m_size, m_width, m_height, m_fillcolor, m_validityChecked;
-	float m_scaleX, m_scaleY;
-
-	bool m_copiedToRdram;
-	bool m_cleared;
-	bool m_changed;
-	bool m_cfb;
-	bool m_isDepthBuffer;
-	bool m_isPauseScreen;
-	bool m_isOBScreen;
-	bool m_needHeightCorrection;
-	bool m_postProcessed;
-
-	GLuint m_FBO;
-	struct gDPTile *m_pLoadTile;
-	CachedTexture *m_pTexture;
-	struct DepthBuffer *m_pDepthBuffer;
-	// multisampling
-	CachedTexture *m_pResolveTexture;
-	GLuint m_resolveFBO;
-	bool m_resolved;
-};
-
-struct FrameBufferInfo
-{
-	struct FrameBuffer *top, *bottom, *current;
-	int numBuffers;
-};
-
-extern struct FrameBufferInfo frameBuffer;
-
-void FrameBuffer_Init(void);
+/* a display list's start and its end */
+void FrameBuffer_StartList(void);
+void FrameBuffer_EndList(void);
 void FrameBuffer_Destroy(void);
-void FrameBuffer_CopyToRDRAM( uint32_t _address );
-void FrameBuffer_CopyFromRDRAM( uint32_t _address, bool _bUseAlpha );
-void FrameBuffer_CopyDepthBuffer( uint32_t _address );
-void FrameBuffer_ActivateBufferTexture( int16_t t, struct FrameBuffer *buffer);
-void FrameBuffer_ActivateBufferTextureBG(int16_t t, struct FrameBuffer *buffer);
-
-void FrameBuffer_SaveBuffer( uint32_t address, uint16_t format, uint16_t size, uint16_t width, uint16_t height, bool unknown );
-void FrameBuffer_RenderBuffer( uint32_t address );
-void FrameBuffer_RestoreBuffer( uint32_t address, uint16_t size, uint16_t width );
-void FrameBuffer_RemoveBuffer( uint32_t address );
-struct FrameBuffer *FrameBuffer_FindBuffer( uint32_t address );
-struct FrameBuffer *FrameBuffer_GetCurrent(void);
 
 #endif

@@ -58,6 +58,7 @@ void RSP_ProcessDList(void)
    memset(gSP.segment, 0, sizeof(gSP.segment));
    gSP.changed &= ~CHANGED_CPU_FB_WRITE;
    gSP.changed |= CHANGED_MATRIX;
+   FrameBuffer_StartList();
    gln64gDPSetTexturePersp(G_TP_PERSP);
 
    for (i = 0; i < 4; i++)
@@ -119,10 +120,7 @@ void RSP_ProcessDList(void)
          RSP_CheckDLCounter();
       }
 
-   if (config.frameBufferEmulation.copyToRDRAM)
-	   FrameBuffer_CopyToRDRAM( gDP.colorImage.address );
-   if (config.frameBufferEmulation.copyDepthToRDRAM)
-	   FrameBuffer_CopyDepthBuffer( gDP.colorImage.address );
+   FrameBuffer_EndList();
 
    __RSP.busy = false;
    __RSP.DList++;

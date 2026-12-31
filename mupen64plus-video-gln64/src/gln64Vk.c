@@ -5,17 +5,36 @@
 #include "../../libretro/system_folder.h"
 
 #include "gln64Vk.h"
+#include "../../Graphics/image_target.h"
 
 int gln64_vulkan = 0;
+
+static void gl_target(GLuint tex, GLsizei w, GLsizei h, unsigned made[2])
+{
+   image_target_gl(tex, w, h, made);
+}
+
+static void gl_target_delete(unsigned made[2])
+{
+   image_target_gl_delete(made);
+}
+
+static void gl_blend_func(GLenum src, GLenum dst)
+{
+   GLenum src_alpha, dst_alpha;
+   image_target_alpha(src, dst, &src_alpha, &dst_alpha);
+   glBlendFuncSeparate(src, dst, src_alpha, dst_alpha);
+}
 
 /* glsm's, until glN64 starts on Vulkan */
 #define GLSM_CALLS { \
    rglEnable, rglDisable, rglDepthMask, rglDepthFunc, rglDepthRange, rglPolygonOffset, \
-   rglClearColor, rglClear, rglCullFace, rglScissor, rglBlendFunc, rglViewport, rglLineWidth, \
+   rglClearColor, rglClear, rglCullFace, rglScissor, gl_blend_func, rglViewport, rglLineWidth, \
    rglActiveTexture, rglBindTexture, rglTexParameteri, rglTexImage2D, rglGenTextures, \
    rglDeleteTextures, rglPixelStorei, rglUniform1i, rglUniform1f, rglUniform2f, rglUniform4fv, \
    rglEnableVertexAttribArray, rglDisableVertexAttribArray, rglVertexAttribPointer, \
-   rglVertexAttrib4f, rglVertexAttrib4fv, rglDrawArrays, rglDrawElements }
+   rglVertexAttrib4f, rglVertexAttrib4fv, rglDrawArrays, rglDrawElements, \
+   gl_target, gl_target_delete }
 
 GLN64_HIDDEN gln64_gl_calls gln64_gl = GLSM_CALLS;
 
@@ -23,6 +42,7 @@ GLN64_HIDDEN gln64_gl_calls gln64_gl = GLSM_CALLS;
 
 #include "vk_device.h"
 #include "vk_renderer.h"
+#include "../../Graphics/image_target.h"
 #include "gln64VkShaders.h"
 #include "Config.h"
 #include "ShaderCombiner.h"
@@ -306,13 +326,20 @@ static void vk_scissor(GLint x, GLint y, GLsizei w, GLsizei h)
       vkr_scissor(vk.r, x, y, w, h);
 }
 
+static void set_blend(GLenum src, GLenum dst)
+{
+   GLenum src_alpha, dst_alpha;
+   image_target_alpha(src, dst, &src_alpha, &dst_alpha);
+   vkr_blend(vk.r, vk_blend(src), vk_blend(dst), vk_blend(src_alpha), vk_blend(dst_alpha));
+}
+
 static void vk_blend_func(GLenum src, GLenum dst)
 {
    vk.blend_src = src;
    vk.blend_dst = dst;
    blend_changed();
    if (vk.r)
-      vkr_blend(vk.r, vk_blend(src), vk_blend(dst), vk_blend(src), vk_blend(dst));
+      set_blend(src, dst);
 }
 
 static void vk_viewport(GLint x, GLint y, GLsizei w, GLsizei h)
@@ -1001,8 +1028,7 @@ static void records_load(void)
          if (bits & 1)
          {
             vkr_enable(vk.r, VKR_CAP_BLEND, b != 0);
-            vkr_blend(vk.r, vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]),
-                  vk_blend(vk_blends[b][0]), vk_blend(vk_blends[b][1]));
+            set_blend(vk_blends[b][0], vk_blends[b][1]);
             ahead = vkr_client_prewarm_ahead(vk.r, o->p);
          }
    }
@@ -1114,6 +1140,20 @@ static int make_frame(unsigned w, unsigned h)
    return 1;
 }
 
+static void vk_target(GLuint name, GLsizei w, GLsizei h, unsigned made[2])
+{
+   const vk_tex *t = tex_of(name);
+
+   if (vk.r)
+      image_target_vk(vk.r, t ? t->h : 0, vk.fbo, (unsigned)w, (unsigned)h, made);
+}
+
+static void vk_target_delete(unsigned made[2])
+{
+   if (vk.r)
+      image_target_vk_delete(vk.r, made);
+}
+
 static void names_reset(void)
 {
    unsigned i;
@@ -1133,7 +1173,8 @@ static const gln64_gl_calls vk_calls = {
    vk_active_texture, vk_bind_texture, vk_tex_parameteri, vk_tex_image_2d, vk_gen_textures,
    vk_delete_textures, vk_pixel_storei, vk_uniform1i, vk_uniform1f, vk_uniform2f, vk_uniform4fv,
    vk_enable_attrib_array, vk_disable_attrib_array, vk_attrib_pointer,
-   vk_attrib4f, vk_attrib4fv, vk_draw_arrays, vk_draw_elements
+   vk_attrib4f, vk_attrib4fv, vk_draw_arrays, vk_draw_elements,
+   vk_target, vk_target_delete
 };
 
 void gln64_vk_open(void)

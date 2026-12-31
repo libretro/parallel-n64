@@ -355,7 +355,10 @@ void Combiner_Set(uint64_t mux, int flags)
    DecodedMux dmux;
 
    //determine flags
-   if (flags == -1)
+   if (flags == -1 && gDP.otherMode.cycleType == G_CYC_FILL)
+      /* the fill color, by neither the blender nor a compare */
+      flags = 0;
+   else if (flags == -1)
    {
       flags = blender_color();
       if (flags)

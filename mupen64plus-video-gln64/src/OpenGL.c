@@ -129,6 +129,7 @@ void OGL_Stop(void)
    LOG(LOG_MINIMAL, "Stopping OpenGL\n");
 
    Combiner_Destroy();
+   FrameBuffer_Destroy();
    TextureCache_Destroy();
 }
 
@@ -150,15 +151,16 @@ static void _updateCullFace(void)
 /* TODO/FIXME - not complete yet */
 static void _updateViewport(void)
 {
-   const uint32_t VI_height = gln64VI.height;
+   const rdp_image *image = FrameBuffer_GetCurrent();
+   const uint32_t height = image ? image->height : gln64VI.height;
    const float scaleX = OGL_GetScaleX();
    const float scaleY = OGL_GetScaleY();
    float Xf = gSP.viewport.vscale[0] < 0 ? (gSP.viewport.x + gSP.viewport.vscale[0] * 2.0f) : gSP.viewport.x;
    const GLint X = gln64_pixels(Xf, scaleX);
-   const GLint Y = gSP.viewport.vscale[1] < 0 ? gln64_pixels(gSP.viewport.y + gSP.viewport.vscale[1] * 2.0f, scaleY) : gln64_pixels(VI_height - (gSP.viewport.y + gSP.viewport.height), scaleY);
+   const GLint Y = gSP.viewport.vscale[1] < 0 ? gln64_pixels(gSP.viewport.y + gSP.viewport.vscale[1] * 2.0f, scaleY) : gln64_pixels(height - (gSP.viewport.y + gSP.viewport.height), scaleY);
 
    GLN_Viewport(X,
-         Y + OGL_GetHeightOffset(),
+         Y + (image ? 0 : OGL_GetHeightOffset()),
          MAX(gln64_pixels(gSP.viewport.width, scaleX), 0),
          MAX(gln64_pixels(gSP.viewport.height, scaleY), 0));
 
@@ -173,7 +175,7 @@ static void _updateDepthUpdate(void)
       GLN_DepthMask(GL_FALSE);
 }
 
-static void _updateScissor(struct FrameBuffer *_pBuffer)
+static void _updateScissor(const rdp_image *_pBuffer)
 {
    uint32_t heightOffset, screenHeight;
    float scaleX, scaleY;
@@ -189,10 +191,10 @@ static void _updateScissor(struct FrameBuffer *_pBuffer)
    }
    else
    {
-      scaleX       = _pBuffer->m_scaleX;
-      scaleY       = _pBuffer->m_scaleY;
+      scaleX       = _pBuffer->scale_x;
+      scaleY       = _pBuffer->scale_y;
       heightOffset = 0;
-      screenHeight = (_pBuffer->m_height == 0) ? gln64VI.height : _pBuffer->m_height;
+      screenHeight = _pBuffer->height;
    }
 
 #if 0
@@ -347,7 +349,7 @@ static void _updateStates(void)
    if (gDP.otherMode.cycleType == G_CYC_COPY)
       Combiner_Set(EncodeCombineMode(0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0), -1);
    else if (gDP.otherMode.cycleType == G_CYC_FILL)
-      Combiner_Set(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, 1, 0, 0, 0, SHADE, 0, 0, 0, 1), -1);
+      Combiner_Set(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE), -1);
    else
       Combiner_Set(gDP.combine.mux, -1);
 
@@ -515,6 +517,8 @@ static void OGL_SetTexCoordArrays(void)
 static void OGL_prepareDrawTriangle(bool _dma)
 {
    bool updateColorArrays, updateArrays;
+
+   FrameBuffer_Begin();
    if (gSP.changed || gDP.changed)
       _updateStates();
 
@@ -556,7 +560,7 @@ static void OGL_prepareDrawTriangle(bool _dma)
 /* a strip of @_numVtx, or with @_list so many of triangles */
 void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list)
 {
-   struct FrameBuffer * pCurrentBuffer;
+   const rdp_image *pCurrentBuffer;
    float scaleX, scaleY;
    uint32_t i;
 	if (_numVtx == 0)
@@ -573,11 +577,11 @@ void OGL_DrawLLETriangle(uint32_t _numVtx, bool _list)
       GLN_Viewport( 0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    }
 	else
-		GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->m_width, pCurrentBuffer->m_scaleX),
-				gln64_pixels(pCurrentBuffer->m_height, pCurrentBuffer->m_scaleY));
+		GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->width, pCurrentBuffer->scale_x),
+				gln64_pixels(pCurrentBuffer->height, pCurrentBuffer->scale_y));
 
-	scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width : gln64VI.rwidth;
-	scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
+	scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->width : gln64VI.rwidth;
+	scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->height : gln64VI.rheight;
 
 	for (i = 0; i < _numVtx; ++i)
    {
@@ -779,6 +783,7 @@ void OGL_DrawLine(int v0, int v1, float width )
 {
    unsigned short elem[2];
 
+   FrameBuffer_Begin();
    if (gSP.changed || gDP.changed)
       _updateStates();
 
@@ -804,11 +809,12 @@ void OGL_DrawLine(int v0, int v1, float width )
 
 void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
 {
-   struct FrameBuffer *pCurrentBuffer;
+   const rdp_image *pCurrentBuffer;
    float scaleX, scaleY, Z, W;
    bool updateArrays;
 
    gSP.changed &= ~CHANGED_GEOMETRYMODE; // Don't update cull mode
+   FrameBuffer_Begin();
    if (gSP.changed || gDP.changed)
       _updateStates();
 
@@ -832,13 +838,13 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
    if (pCurrentBuffer == NULL)
       GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    else
-      GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->m_width, pCurrentBuffer->m_scaleX),
-				gln64_pixels(pCurrentBuffer->m_height, pCurrentBuffer->m_scaleY));
+      GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->width, pCurrentBuffer->scale_x),
+				gln64_pixels(pCurrentBuffer->height, pCurrentBuffer->scale_y));
 
    GLN_Disable(CULL_FACE);
 
-   scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
-   scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
+   scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->width  : gln64VI.rwidth;
+   scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->height : gln64VI.rheight;
 	Z      = gln64_rect_depth();
 	W      = 1.0f;
 
@@ -880,72 +886,21 @@ void OGL_DrawRect( int ulx, int uly, int lrx, int lry, float *color)
 	gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
 }
 
-static
-bool texturedRectShadowMap(const struct TexturedRectParams *a)
+/* A line of the depth image, copied to a color image a row high. (glN64 has
+ * no depth in RDRAM to copy, and any other texels there turn the camera.) */
+static bool texturedRectDepthBufferCopy(const struct TexturedRectParams *_params)
 {
-	struct FrameBuffer *pCurrentBuffer = FrameBuffer_GetCurrent();
-	if (pCurrentBuffer != NULL)
-   {
-      if (gDP.textureImage.size == 2 && gDP.textureImage.address >= gDP.depthImageAddress &&  gDP.textureImage.address < (gDP.depthImageAddress + gDP.colorImage.width*gDP.colorImage.width * 6 / 4))
-      {
-#ifdef NEW
-         pCurrentBuffer->m_pDepthBuffer->activateDepthBufferTexture(pCurrentBuffer);
-         SetDepthFogCombiner();
-#endif
-      }
-   }
-	return false;
+   (void)_params;
+   return ((const struct gDPTile*)gSP.textureTile[0])->loadType == LOADTYPE_BLOCK && gDP.textureImage.size == 2
+      && gDP.textureImage.address >= gDP.depthImageAddress
+      && gDP.textureImage.address < (gDP.depthImageAddress + gDP.colorImage.width*gDP.colorImage.width * 6 / 4);
 }
 
-static
-bool texturedRectDepthBufferCopy(const struct TexturedRectParams *_params)
+static bool texturedRectCopyToItself(const struct TexturedRectParams *_params)
 {
-	// Copy one line from depth buffer into auxiliary color buffer with height = 1.
-	// Data from depth buffer loaded into TMEM and then rendered to RDRAM by texrect.
-	// Works only with depth buffer emulation enabled.
-	// Load of arbitrary data to that area causes weird camera rotation in CBFD.
-	const struct gDPTile *pTile = (const struct gDPTile*)gSP.textureTile[0];
-	if (pTile->loadType == LOADTYPE_BLOCK && gDP.textureImage.size == 2
-         && gDP.textureImage.address >= gDP.depthImageAddress
-         &&  gDP.textureImage.address < (gDP.depthImageAddress + gDP.colorImage.width*gDP.colorImage.width * 6 / 4))
-   {
-      uint32_t x;
-	  uint32_t width, ulx;
-	  uint16_t *pSrc, *pDst;
-      struct FrameBuffer *pBuffer = FrameBuffer_GetCurrent();
-      if (config.frameBufferEmulation.enable == 0 || !pBuffer)
-         return true;
-      /* TODO/FIXMES */
-#ifdef NEW
-      pBuffer->m_cleared = true;
-#endif
-      if (config.frameBufferEmulation.copyDepthToRDRAM == 0)
-         return true;
-#ifdef NEW
-      if (FrameBuffer_CopyDepthBuffer(gDP.colorImage.address))
-         RDP_RepeatLastLoadBlock();
-#endif
-
-
-      width = (uint32_t)(_params->lrx - _params->ulx);
-      ulx = (uint32_t)_params->ulx;
-      pSrc = ((uint16_t*)TMEM) + (uint32_t)floorf(_params->uls + 0.5f);
-      pDst = (uint16_t*)(gfx_info.RDRAM + gDP.colorImage.address);
-      for (x = 0; x < width; ++x)
-         pDst[(ulx + x) ^ 1] = swapword(pSrc[x]);
-
+   if (gDP.colorImage.size == G_IM_SIZ_8b && gDP.loadInfo[gSP.textureTile[0]->tmem].texAddress == gDP.colorImage.address)
       return true;
-   }
-	return false;
-}
-
-static
-bool texturedRectCopyToItself(const struct TexturedRectParams * _params)
-{
-   struct FrameBuffer *pCurrent = FrameBuffer_GetCurrent();
-	if (gSP.textureTile[0]->frameBuffer == pCurrent)
-		return true;
-	return texturedRectDepthBufferCopy(_params);
+   return texturedRectDepthBufferCopy(_params);
 }
 
 static bool texturedRectBGCopy(const struct TexturedRectParams *_params)
@@ -974,7 +929,6 @@ static bool texturedRectBGCopy(const struct TexturedRectParams *_params)
 		uint8_t *dst = fbaddr + y * gDP.colorImage.width;
 		memcpy(dst, src, width);
 	}
-	FrameBuffer_RemoveBuffer(gDP.colorImage.address);
 	return true;
 }
 
@@ -1004,15 +958,7 @@ static
 bool texturedRectMonochromeBackground(const struct TexturedRectParams * _params)
 {
 	if (gDP.textureImage.address >= gDP.colorImage.address && gDP.textureImage.address <= (gDP.colorImage.address + gDP.colorImage.width*gDP.colorImage.height * 2)) {
-#ifdef GL_IMAGE_TEXTURES_SUPPORT
-		FrameBuffer * pCurrentBuffer = frameBufferList().getCurrent();
-		if (pCurrentBuffer != NULL) {
-			FrameBuffer_ActivateBufferTexture(0, pCurrentBuffer);
-			SetMonochromeCombiner();
-			return false;
-		} else
-#endif
-			return true;
+		return true;
 	}
 	return false;
 }
@@ -1038,13 +984,30 @@ static bool texrect_within(float first, float last, float size)
    return MIN(first, last) >= 0.0f && MAX(first, last) <= size;
 }
 
+/* what is loaded from an image beside the picture is a part of it, further
+ * on (less the half texel a triangle's have) */
+static void texrect_in_image(const CachedTexture *image, float *s0, float *t0, float *s1, float *t1)
+{
+   *s0 += image->offsetS - 0.5f;
+   *s1 += image->offsetS - 0.5f;
+   *t0 += image->offsetT - 0.5f;
+   *t1 += image->offsetT - 0.5f;
+}
+
 void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 {
-   struct FrameBuffer *pCurrentBuffer;
+   const rdp_image *pCurrentBuffer;
    float scaleX, scaleY, Z, W;
    float resS, resT, lenS, lenT;
    bool updateArrays, point;
 
+   if (__RSP.cmd == 0xE4 && texturedRectSpecial != NULL && texturedRectSpecial(_params))
+   {
+      gSP.changed |= CHANGED_GEOMETRYMODE;
+      return;
+   }
+
+   FrameBuffer_Begin();
    if (gSP.changed || gDP.changed)
       _updateStates();
 
@@ -1065,24 +1028,18 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
       GLN_VertexAttribPointer(SC_TEXCOORD1, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), &OGL.rect[0].s1);
    }
 
-	if (__RSP.cmd == 0xE4 && texturedRectSpecial != NULL && texturedRectSpecial(_params))
-   {
-      gSP.changed |= CHANGED_GEOMETRYMODE;
-      return;
-   }
-
    pCurrentBuffer = FrameBuffer_GetCurrent();
 
    if (pCurrentBuffer == NULL)
       GLN_Viewport(0, OGL_GetHeightOffset(), OGL_GetScreenWidth(), OGL_GetScreenHeight());
    else
-      GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->m_width, pCurrentBuffer->m_scaleX),
-				gln64_pixels(pCurrentBuffer->m_height, pCurrentBuffer->m_scaleY));
+      GLN_Viewport(0, 0, gln64_pixels(pCurrentBuffer->width, pCurrentBuffer->scale_x),
+				gln64_pixels(pCurrentBuffer->height, pCurrentBuffer->scale_y));
 
    GLN_Disable(CULL_FACE);
 
-   scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_width  : gln64VI.rwidth;
-   scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->m_height : gln64VI.rheight;
+   scaleX = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->width  : gln64VI.rwidth;
+   scaleY = pCurrentBuffer != NULL ? 1.0f / pCurrentBuffer->height : gln64VI.rheight;
 	Z = gln64_rect_depth();
 	W = 1.0f;
 
@@ -1107,8 +1064,8 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
    OGL.rect[3].w = W;
 
    /* the GPU's pixels to one of the RDP's, and the RDP's pixels along S and T */
-   resS  = pCurrentBuffer != NULL ? pCurrentBuffer->m_scaleX : OGL_GetScreenWidth() * gln64VI.rwidth;
-   resT  = pCurrentBuffer != NULL ? pCurrentBuffer->m_scaleY : OGL_GetScreenHeight() * gln64VI.rheight;
+   resS  = pCurrentBuffer != NULL ? pCurrentBuffer->scale_x : OGL_GetScreenWidth() * gln64VI.rwidth;
+   resT  = pCurrentBuffer != NULL ? pCurrentBuffer->scale_y : OGL_GetScreenHeight() * gln64VI.rheight;
    lenS  = _params->lrx - _params->ulx;
    lenT  = _params->lry - _params->uly;
    if (_params->flip)
@@ -1139,6 +1096,8 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
       if (texrect_within(OGL.rect[0].t0, OGL.rect[3].t0, cache.current[0]->height))
          TextureCache_SetParam(cache.current[0], TEX_PARAM_WRAP_T, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
+      if (cache.current[0]->frameBufferTexture)
+         texrect_in_image(cache.current[0], &OGL.rect[0].s0, &OGL.rect[0].t0, &OGL.rect[3].s0, &OGL.rect[3].t0);
       OGL.rect[0].s0 *= cache.current[0]->scaleS;
       OGL.rect[0].t0 *= cache.current[0]->scaleT;
       OGL.rect[3].s0 *= cache.current[0]->scaleS;
@@ -1164,6 +1123,8 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
       if (texrect_within(OGL.rect[0].t1, OGL.rect[3].t1, cache.current[1]->height))
          TextureCache_SetParam(cache.current[1], TEX_PARAM_WRAP_T, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
+      if (cache.current[1]->frameBufferTexture)
+         texrect_in_image(cache.current[1], &OGL.rect[0].s1, &OGL.rect[0].t1, &OGL.rect[3].s1, &OGL.rect[3].t1);
       OGL.rect[0].s1 *= cache.current[1]->scaleS;
       OGL.rect[0].t1 *= cache.current[1]->scaleT;
       OGL.rect[3].s1 *= cache.current[1]->scaleS;
@@ -1225,13 +1186,6 @@ void OGL_DrawTexturedRect(const struct TexturedRectParams *_params)
 
 void OGL_ClearDepthBuffer(bool _fullsize)
 {
-	if (config.frameBufferEmulation.enable && FrameBuffer_GetCurrent() == NULL)
-		return;
-
-#ifdef NEW
-	depthBufferList().clearBuffer(_uly, _lry);
-#endif
-
    GLN_Disable(SCISSOR_TEST);
    GLN_DepthMask( GL_TRUE );
    GLN_Clear( GL_DEPTH_BUFFER_BIT );
@@ -1243,6 +1197,7 @@ void OGL_ClearDepthBuffer(bool _fullsize)
 
 void OGL_ClearColorBuffer(float *color)
 {
+   FrameBuffer_Begin();
 	GLN_Disable(SCISSOR_TEST);
 
    GLN_ClearColor( color[0], color[1], color[2], color[3] );
@@ -1273,6 +1228,10 @@ int OGL_CheckError(void)
 void OGL_SwapBuffers(void)
 {
    int retro_return(bool a);
+
+   /* a frame of the RDP's own lists has no display list's end */
+   FrameBuffer_EndList();
+   FrameBuffer_StartList();
    // if emulator defined a render callback function, call it before
    // buffer swap
    if (renderCallback)
@@ -1291,10 +1250,7 @@ void OGL_SwapBuffers(void)
 void _setSpecialTexrect(void)
 {
 	const char * name = __RSP.romname;
-	if (strstr(name, (const char *)"Beetle") || strstr(name, (const char *)"BEETLE") || strstr(name, (const char *)"HSV")
-		|| strstr(name, (const char *)"DUCK DODGERS") || strstr(name, (const char *)"DAFFY DUCK"))
-		texturedRectSpecial = texturedRectShadowMap;
-	else if (strstr(name, (const char *)"Perfect Dark") || strstr(name, (const char *)"PERFECT DARK"))
+	if (strstr(name, (const char *)"Perfect Dark") || strstr(name, (const char *)"PERFECT DARK"))
 		texturedRectSpecial = texturedRectDepthBufferCopy; // See comments to that function!
 	else if (strstr(name, (const char *)"CONKER BFD"))
 		texturedRectSpecial = texturedRectCopyToItself;
@@ -1340,7 +1296,7 @@ bool OGL_Start(void)
    //We must have a shader bound before binding any textures:
    Combiner_Init();
    Combiner_Set(EncodeCombineMode(0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0), -1);
-   Combiner_Set(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, 1, 0, 0, 0, SHADE, 0, 0, 0, 1), -1);
+   Combiner_Set(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE), -1);
 
    TextureCache_Init();
 
