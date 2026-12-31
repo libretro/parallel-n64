@@ -315,6 +315,9 @@ void update(void)
             if (cond_set)
                grAlphaTestReferenceValue ((gDP.otherMode.alphaCompare == 3) ? (uint8_t)g_gdp.blend_color.a : 0x00);
          }
+         else if (gDP.otherMode.alphaCompare == 3 && (!gDP.otherMode.alphaCvgSel || gDP.otherMode.cvgXAlpha))
+            /* with a chance, below: none is not given one */
+            grAlphaTestFunction (GR_CMP_GREATER, 0x00, 1);
          else
          {
             grAlphaTestFunction (GR_CMP_ALWAYS, 0x00, 0);

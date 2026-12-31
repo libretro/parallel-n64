@@ -205,7 +205,8 @@ static void n64_blender(glitch64_n64_combiner *c)
       A_BLEND (GR_BLEND_ONE, GR_BLEND_ZERO);
       return;
    }
-   if (gDP.otherMode.alphaCvgSel)
+   /* the coverage in the alpha's place: a whole pixel's */
+   if (gDP.otherMode.alphaCvgSel && !gDP.otherMode.cvgXAlpha)
       c->flags |= GLITCH64_N64_CVG_ALPHA;
 
    if (two)
