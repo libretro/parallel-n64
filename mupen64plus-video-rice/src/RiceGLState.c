@@ -38,6 +38,15 @@ static GLenum depth_func(void)
     return gRDP.otherMode.zmode == 2 ? GL_LESS : GL_LEQUAL;
 }
 
+/* whether what is drawn writes its depth: a clear puts it back */
+static GLboolean depth_mask = GL_TRUE;
+
+static void set_depth_mask(GLboolean mask)
+{
+    depth_mask = mask;
+    RGL_DepthMask(mask);
+}
+
 void RiceGL_ZBufferEnable(bool zbuffer)
 {
     gRSP.bZBufferEnabled = zbuffer;
@@ -45,12 +54,12 @@ void RiceGL_ZBufferEnable(bool zbuffer)
         zbuffer = true;
     if (zbuffer)
     {
-        RGL_DepthMask(GL_TRUE);
+        set_depth_mask(GL_TRUE);
         RGL_DepthFunc(depth_func());
     }
     else
     {
-        RGL_DepthMask(GL_FALSE);
+        set_depth_mask(GL_FALSE);
         RGL_DepthFunc(GL_ALWAYS);
     }
 }
@@ -68,13 +77,13 @@ void RiceGL_SetZUpdate(bool update)
 {
     if (g_curRomInfo.bForceDepthBuffer)
         update = true;
-    RGL_DepthMask(update ? GL_TRUE : GL_FALSE);
+    set_depth_mask(update ? GL_TRUE : GL_FALSE);
 }
 
 void RiceGL_WithoutZ(void)
 {
     RGL_DepthFunc(GL_ALWAYS);
-    RGL_DepthMask(GL_FALSE);
+    set_depth_mask(GL_FALSE);
 }
 
 void RiceGL_ApplyZBias(int bias)
@@ -105,7 +114,13 @@ void RiceGL_ClearBuffer(bool cbuffer, bool zbuffer)
     if (zbuffer)
        flag |= GL_DEPTH_BUFFER_BIT;
     RGL_ClearDepth(depth);
+    /* what the scissor set last leaves, whether or not depths are written */
+    RiceGL_ApplyRDPScissor(false);
+    if (zbuffer)
+        RGL_DepthMask(GL_TRUE);
     RGL_Clear(flag);
+    if (zbuffer)
+        RGL_DepthMask(depth_mask);
 }
 
 void RiceGL_ClearZBuffer(float depth)

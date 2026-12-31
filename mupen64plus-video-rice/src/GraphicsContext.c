@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Debugger.h"
 #include "FrameBuffer.h"
 #include "GraphicsContext.h"
+#include "RiceGLState.h"
 #include "RiceVk.h"
 #include "Video.h"
 #include "../../libretro/libretro_private.h"
@@ -140,7 +141,7 @@ void RiceGC_UpdateFrame(void)
     rice_vk_swap();
     retro_return(true);
 
-    RGL_DepthMask(GL_TRUE);
+    RiceGL_SetZUpdate(true);
     RGL_ClearDepth(1.0f);
     if (!g_curRomInfo.bForceScreenClear)
         RGL_Clear(GL_DEPTH_BUFFER_BIT);
