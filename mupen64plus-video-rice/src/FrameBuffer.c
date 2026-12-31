@@ -55,8 +55,6 @@ RecentCIInfo *g_uRecentCIInfoPtrs[5] =
 
 RecentViOriginInfo g_RecentVIOriginInfo[5];
 
-uint32_t g_droppedImageHeight;
-
 /* a colour image that is no frame buffer, of a game that says it has some
    (RenderToTexture): kept out of the recent ones */
 static bool fb_is_kept_apart(void)
@@ -66,8 +64,6 @@ static bool fb_is_kept_apart(void)
 
 void RiceFB_Initialize(void)
 {
-    g_droppedImageHeight = 0;
-
     status.bCIBufferIsRendered = false;
     status.bN64IsDrawingTextureBuffer = false;
     status.bN64FrameBufferIsUsed = false;
@@ -275,71 +271,6 @@ static bool fb_is_di_a_render_texture(void)
     return !(foundSetFillColor && newFillColor == 0xFFFCFFFC && foundSetCImg);
 }
 
-/* The CI's height from the next ten commands, the scissor or a guess */
-static uint32_t fb_cimg_height(const SetImgInfo *info)
-{
-    uint32_t height;
-    uint32_t next = 0;
-    int i;
-
-    for (i = 0; i < 10; i++)
-    {
-        uint32_t w0, w1;
-
-        if (!fb_next_command(&next, &w0, &w1))
-            break;
-
-        if ((w0>>24) == G_SETSCISSOR)
-            return ((w1>>0 )&0xFFF)/4;
-
-        if ((w0>>24) == G_FILLRECT)
-        {
-            uint32_t x0   = ((w1>>12)&0xFFF)/4;
-            uint32_t y0   = ((w1>>0 )&0xFFF)/4;
-            uint32_t x1   = ((w0>>12)&0xFFF)/4;
-            uint32_t y1   = ((w0>>0 )&0xFFF)/4;
-
-            if (x0 == 0 && y0 == 0)
-            {
-                if (x1 == info->dwWidth)
-                    return y1;
-
-                if (x1 == (unsigned int)(info->dwWidth-1))
-                    return y1+1;
-            }
-        }
-
-        if ((w0>>24) == G_SETCIMG)
-            goto step2;
-    }
-
-    if (gRDP.scissor.left == 0 && gRDP.scissor.top == 0 && (unsigned int)gRDP.scissor.right == info->dwWidth)
-        return gRDP.scissor.bottom;
-
-step2:
-    height = info->dwWidth*3/4;
-    if (status.dwTvSystem == TV_SYSTEM_PAL)
-        height = info->dwWidth*9/11;
-
-    if (gRDP.scissor.bottom < (int)height && gRDP.scissor.bottom != 0)
-        height = gRDP.scissor.bottom;
-
-    if (info->dwAddr + height*info->dwWidth*info->dwSize >= g_dwRamSize)
-    {
-        height = info->dwWidth*3/4;
-        if (status.dwTvSystem == TV_SYSTEM_PAL)
-            height = info->dwWidth*9/11;
-
-        if (gRDP.scissor.bottom < (int)height && gRDP.scissor.bottom != 0)
-            height = gRDP.scissor.bottom;
-
-        if (info->dwAddr + height*info->dwWidth*info->dwSize >= g_dwRamSize)
-            height = ( g_dwRamSize - info->dwAddr ) / info->dwWidth;
-    }
-
-    return height;
-}
-
 /* The colour image drawn to for the first time */
 void RiceFB_Begin(void)
 {
@@ -387,14 +318,4 @@ void RiceFB_SetCIAddr(const SetImgInfo *newCI)
         if (!status.bN64IsDrawingTextureBuffer)
             fb_update_recent_ci_addr(&g_CI);
     }
-    else if (status.bN64IsDrawingTextureBuffer && g_CI.dwSize == G_IM_SIZ_8b)
-        g_droppedImageHeight = options.enableHackForGames != HACK_FOR_BANJO_TOOIE ? fb_cimg_height(&g_CI) : 0;
-}
-
-/* Whether texture rectangles of tile @t are copied into RDRAM: the colour
-   image's own texels, of a palette */
-bool RiceFB_TakesTexels(uint32_t t)
-{
-    return fb_is_kept_apart() && g_CI.dwFormat == G_IM_FMT_CI && g_CI.dwSize == G_IM_SIZ_8b &&
-        gDP.tiles[t].format == G_IM_FMT_CI && gDP.tiles[t].size == G_IM_SIZ_8b;
 }

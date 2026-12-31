@@ -47,41 +47,38 @@ int rdpcvg_draws_coverage(uint32_t _l);
 void rdpcvg_fill(uint8_t *_rdram, uint32_t _rdramSize, uint32_t _address, uint32_t _width,
 		uint32_t _size, int32_t _ulx, int32_t _uly, int32_t _lrx, int32_t _lry, uint32_t _rgb);
 
-/* A 16-bit texel of a tile from its renderer's TMEM: @_s and @_t from the
- * tile's corner */
-typedef uint16_t (*rdpcvg_texel_fn)(const void *_ctx, uint32_t _s, uint32_t _t);
-
-/* A 16-bit tile read where its texels were loaded from, for a renderer
- * that keeps no TMEM (Rice): its corner texel at @address in RDRAM, rows
- * @bpl bytes apart */
-typedef struct rdpcvg_rdram_tile
+/* A tile: @tmem the 4096 bytes of TMEM, as the RDP has them; its first and
+ * how many it has a line, in 64 bits; its size (1 8-bit, 2 16-bit) and format
+ * (RGBA 0, CI 2, IA 3, I 4); how many texels across and down */
+typedef struct rdpcvg_tile
 {
-	const uint8_t *rdram;
-	uint32_t size, address, bpl;
-} rdpcvg_rdram_tile;
+	const uint8_t *tmem;
+	uint32_t first, line, size, format, width, height;
+} rdpcvg_tile;
 
-/* rdpcvg_texel_fn for an rdpcvg_rdram_tile @_ctx: 0 past RDRAM's end */
-uint16_t rdpcvg_rdram_texel16(const void *_ctx, uint32_t _s, uint32_t _t);
+/* Whether a texture rectangle copies @_tile's texels into a color image of
+ * @_ciSize as rdpcvg_texrect_8 does: 0 if not, else its @_step. Into an 8-bit
+ * image, without a palette (@_tlut), not flipped, @_dsdx and @_dtdy texels a
+ * pixel:
+ *
+ *  - in one cycle, one texel a pixel, not blended with anything
+ *    (set_other_modes' low word @_l), combining TEXEL0 alone (the second cycle's RGB multiplier
+ *    @_mulRgb1 and addend @_addRgb1, as set_combine codes them): 16-bit RGBA
+ *    and IA, 8-bit CI and I;
+ *  - in the copy cycle, 8-bit texels, eight pixels a step of @_dsdx. (Such a
+ *    rectangle is through its last pixels. An alpha compare is not made.) */
+int32_t rdpcvg_texel_copy(uint32_t _cycleType, uint32_t _l, uint32_t _mulRgb1, uint32_t _addRgb1, uint32_t _ciSize,
+		const rdpcvg_tile *_tile, int _tlut, double _dsdx, double _dtdy, int _flip);
 
-/* A texture rectangle, one texel a pixel, of a 16-bit tile whose texels
- * @_fetch gives (IA when @_ia, else RGBA), into an 8-bit color image at
- * @_address, @_width pixels a row: from (@_ulx, @_uly) up to but not through
- * (@_lrx, @_lry), starting at the tile's texel (@_s, @_t), clamped to its
- * @_tileWidth x @_tileHeight. The pixel is the texel's color, as the
- * combiner's TEXEL0 gives it unblended: red at an even address, green at an
- * odd one. */
+/* That rectangle, into the 8-bit color image at @_address, @_width pixels a
+ * row: from (@_ulx, @_uly) up to but not through (@_lrx, @_lry), starting at
+ * the tile's texel (@_s, @_t), clamped to it. Eight pixels are of texels one
+ * after another, and the next eight @_step further on. The pixel is the
+ * texel's color, as the combiner's TEXEL0 gives it unblended: red at an even
+ * address, green at an odd one. */
 void rdpcvg_texrect_8(uint8_t *_rdram, uint32_t _rdramSize, uint32_t _address, uint32_t _width,
 		int32_t _ulx, int32_t _uly, int32_t _lrx, int32_t _lry, int32_t _s, int32_t _t,
-		uint32_t _tileWidth, uint32_t _tileHeight, int _ia, rdpcvg_texel_fn _fetch, const void *_ctx);
-
-/* Whether a texture rectangle is the copy rdpcvg_texrect_8 makes: in one
- * cycle, unblended (set_other_modes low word @_l), combining TEXEL0 alone
- * (the second cycle's RGB multiplier @_mulRgb1 and addend @_addRgb1, as
- * set_combine codes them), into an 8-bit color image (@_ciSize) from a
- * 16-bit tile (@_tileSize) of format @_tileFormat (RGBA 0 or IA 3), one
- * texel a pixel (@_dsdx, @_dtdy in texels a pixel, not flipped) */
-int rdpcvg_is_texel_copy(uint32_t _cycleType, uint32_t _l, uint32_t _mulRgb1, uint32_t _addRgb1, uint32_t _ciSize,
-		uint32_t _tileSize, uint32_t _tileFormat, double _dsdx, double _dtdy, int _flip);
+		int32_t _step, const rdpcvg_tile *_tile);
 
 #ifdef __cplusplus
 }

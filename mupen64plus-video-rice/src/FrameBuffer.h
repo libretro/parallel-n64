@@ -29,7 +29,6 @@ extern "C" {
 /* FrameBufferRDRAM.c's: texels copied into the N64's colour image in
    RDRAM, 8 bits from the tile's load, 16 bits from the tile's texture */
 void TexRectToN64FrameBuffer_16b(uint32_t x0, uint32_t y0, uint32_t width, uint32_t height, uint32_t dwTile);
-void TexRectToFrameBuffer_8b(uint32_t dwXL, uint32_t dwYL, uint32_t dwXH, uint32_t dwYH, float t0u0, float t0v0, float t0u1, float t0v1, uint32_t dwTile);
 /* an A8R8G8B8 pixel as RGBA 5551 */
 uint16_t ConvertRGBATo555(uint32_t color32);
 
@@ -44,11 +43,6 @@ void RiceFB_SetCIAddr(const SetImgInfo *newCI);
 void RiceFB_Begin(void);
 /* the VI showing addr */
 void RiceFB_SetAddrBeDisplayed(uint32_t addr);
-/* whether texture rectangles of tile @t are copied into the colour image in
-   RDRAM (TexRectToFrameBuffer_8b), and the rows it has then */
-bool RiceFB_TakesTexels(uint32_t t);
-extern uint32_t g_droppedImageHeight;
-
 /* What is drawn to the colour image is not drawn: it is no picture, by what
    is known of it here, or it has no colours. (RiceImage.h) */
 #define RICE_CI_IS_DROPPED()    (status.bN64IsDrawingTextureBuffer || RiceImage_Colorless())

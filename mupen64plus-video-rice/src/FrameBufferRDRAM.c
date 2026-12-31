@@ -18,7 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 /* Texels copied into the N64's colour image in RDRAM, where a game draws
-   one into it (Yoshi's Story, Ogre Battle 64's backgrounds). C89. */
+   one into it (Ogre Battle 64's backgrounds). C89. */
 #include <retro_miscellaneous.h>
 
 #include "ConvertImage.h"
@@ -29,58 +29,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 uint16_t ConvertRGBATo555(uint32_t color32)
 {
     return (uint16_t)((((color32>>19)&0x1F)<<RGBA5551_RedShift) | (((color32>>11)&0x1F)<<RGBA5551_GreenShift) | (((color32>>3)&0x1F)<<RGBA5551_BlueShift) | ((color32>>31)));
-}
-
-void TexRectToFrameBuffer_8b(uint32_t dwXL, uint32_t dwYL, uint32_t dwXH, uint32_t dwYH, float t0u0, float t0v0, float t0u1, float t0v1, uint32_t dwTile)
-{
-    /* Copy the framebuffer texture into the N64 framebuffer memory */
-    /* Used in Yoshi */
-
-    uint32_t maxW = g_CI.dwWidth;
-    uint32_t maxH = g_droppedImageHeight;
-
-    uint32_t maxOff = maxW*maxH;
-
-    const TMEMLoadMapInfo *info = &g_tmemLoadAddrMap[gDP.tiles[dwTile].tmem];
-    uint32_t dwWidth = dwXH-dwXL;
-    uint32_t dwHeight = dwYH-dwYL;
-
-    float xScale = (t0u1-t0u0)/dwWidth;
-    float yScale = (t0v1-t0v0)/dwHeight;
-
-    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
-    uint8_t* dwSrc = rdram_u8 + info->dwLoadAddress;
-    uint8_t* dwDst = rdram_u8 + g_CI.dwAddr;
-
-    uint32_t dwSrcPitch = gRDP.tilesinfo[dwTile].dwPitch;
-    uint32_t dwDstPitch = g_CI.dwWidth;
-
-    uint32_t dwSrcOffX = gRDP.tilesinfo[dwTile].hilite_sl;
-    uint32_t dwSrcOffY = gRDP.tilesinfo[dwTile].hilite_tl;
-
-    uint32_t dwLeft = dwXL;
-    uint32_t dwTop = dwYL;
-    uint32_t y;
-
-    dwWidth = MIN(dwWidth, maxW-dwLeft);
-    dwHeight = MIN(dwHeight, maxH-dwTop);
-
-    if (maxH <= dwTop)
-        return;
-
-    for (y = 0; y < dwHeight; y++)
-    {
-        uint32_t dwByteOffset = (uint32_t)(((y*yScale+dwSrcOffY) * dwSrcPitch) + dwSrcOffX);
-        uint32_t x;
-
-        for (x = 0; x < dwWidth; x++)
-        {
-            /* no further than the image (its last byte maxOff - 1) */
-            if ((((y+dwTop)*dwDstPitch+x+dwLeft)^0x3) >= maxOff)
-                continue;
-            dwDst[((y+dwTop)*dwDstPitch+x+dwLeft)^0x3] = dwSrc[(uint32_t)(dwByteOffset+x*xScale) ^ 0x3];
-        }
-    }
 }
 
 void TexRectToN64FrameBuffer_16b(uint32_t x0, uint32_t y0, uint32_t width, uint32_t height, uint32_t dwTile)

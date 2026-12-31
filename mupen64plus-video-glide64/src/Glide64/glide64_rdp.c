@@ -64,18 +64,6 @@
 
 /* ---- coverage the game reads back (Graphics/rdp_coverage.h) ---- */
 
-/* a 16-bit texel of tile @_ctx from TMEM, which holds RDRAM's bytes in
- * order: rows the tile's line of 64-bit words apart, odd rows with their
- * 32-bit words swapped */
-static uint16_t tmem_texel16(const void *_ctx, uint32_t _s, uint32_t _t)
-{
-   const int32_t tile = *(const int32_t*)_ctx;
-   const uint8_t *tmem = (const uint8_t*)g_gdp.tmem;
-   const uint32_t row  = (uint32_t)(g_gdp.tile[tile].tmem + g_gdp.tile[tile].line * (int32_t)_t) << 3;
-   const uint32_t addr = (row + ((_s << 1) ^ ((_t & 1) << 2))) & 0xFFE;
-   return (uint16_t)((tmem[addr] << 8) | tmem[addr + 1]);
-}
-
 static void clip_to_scissor(int32_t *_ulx, int32_t *_uly, int32_t *_lrx, int32_t *_lry)
 {
    if (*_ulx < g_gdp.__clip.xh) *_ulx = g_gdp.__clip.xh;
@@ -97,32 +85,40 @@ static void coverage_fill(int32_t _ulx, int32_t _uly, int32_t _lrx, int32_t _lry
          ((uint32_t)g_gdp.blend_color.r << 16) | ((uint32_t)g_gdp.blend_color.g << 8) | (uint32_t)g_gdp.blend_color.b);
 }
 
-/* A texture rectangle copying a 16-bit tile's texels into an 8-bit image,
- * such as that coverage, writes them in RDRAM too */
+/* A texture rectangle copying a tile's texels into an 8-bit image, such as
+ * that coverage, writes them in RDRAM */
 static RDPCVG_COLD void coverage_texrect(uint32_t _w0, uint32_t _w1, uint32_t _w2, uint32_t _w3)
 {
-   const int32_t tile = (int32_t)((_w1 >> 24) & 7);
-   const double dsdx  = (int16_t)(_w3 >> 16) / 1024.0;
-   const double dtdy  = (int16_t)(_w3 & 0xFFFF) / 1024.0;
-   const int flip     = ((_w0 >> 24) & 0x3F) == 0x25;
+   const int32_t tileno = (int32_t)((_w1 >> 24) & 7);
+   const double dsdx = (int16_t)(_w3 >> 16) / 1024.0;
+   const double dtdy = (int16_t)(_w3 & 0xFFFF) / 1024.0;
+   const int flip    = ((_w0 >> 24) & 0x3F) == 0x25;
    int32_t ulx = (int32_t)((_w1 >> 14) & 0x3FF), uly = (int32_t)((_w1 >> 2) & 0x3FF);
    int32_t lrx = (int32_t)((_w0 >> 14) & 0x3FF), lry = (int32_t)((_w0 >> 2) & 0x3FF);
-   int32_t s, t;
-   if (!rdpcvg_is_texel_copy(gDP.otherMode.cycleType, gDP.otherMode.l, (uint32_t)g_gdp.combine.mul_rgb1,
-            (uint32_t)g_gdp.combine.add_rgb1, (uint32_t)g_gdp.fb_size, (uint32_t)g_gdp.tile[tile].size,
-            (uint32_t)g_gdp.tile[tile].format, dsdx, dtdy, flip))
+   const int32_t ulx0 = ulx, uly0 = uly;
+   int32_t step;
+   rdpcvg_tile tile;
+
+   tile.tmem   = (const uint8_t*)g_gdp.tmem;
+   tile.first  = (uint32_t)g_gdp.tile[tileno].tmem;
+   tile.line   = (uint32_t)g_gdp.tile[tileno].line;
+   tile.size   = (uint32_t)g_gdp.tile[tileno].size;
+   tile.format = (uint32_t)g_gdp.tile[tileno].format;
+   tile.width  = (uint32_t)(g_gdp.tile[tileno].sl - g_gdp.tile[tileno].sh + 1);
+   tile.height = (uint32_t)(g_gdp.tile[tileno].tl - g_gdp.tile[tileno].th + 1);
+   step = rdpcvg_texel_copy(gDP.otherMode.cycleType, gDP.otherMode.l, (uint32_t)g_gdp.combine.mul_rgb1,
+         (uint32_t)g_gdp.combine.add_rgb1, (uint32_t)g_gdp.fb_size, &tile, rdp.tlut_mode != 0, dsdx, dtdy, flip);
+   if (!step)
       return;
-   s = ((int16_t)(_w2 >> 16) >> 5) - g_gdp.tile[tile].sh;
-   t = ((int16_t)(_w2 & 0xFFFF) >> 5) - g_gdp.tile[tile].th;
+   if (gDP.otherMode.cycleType == G_CYC_COPY)
    {
-      const int32_t ulx0 = ulx, uly0 = uly;
-      clip_to_scissor(&ulx, &uly, &lrx, &lry);
-      rdpcvg_texrect_8((uint8_t*)gfx_info.RDRAM, BMASK + 1, g_gdp.fb_address, (uint32_t)g_gdp.fb_width,
-            ulx, uly, lrx, lry, s + (ulx - ulx0), t + (uly - uly0),
-            (uint32_t)(g_gdp.tile[tile].sl - g_gdp.tile[tile].sh + 1),
-            (uint32_t)(g_gdp.tile[tile].tl - g_gdp.tile[tile].th + 1),
-            g_gdp.tile[tile].format == G_IM_FMT_IA, tmem_texel16, &tile);
+      lrx++;
+      lry++;
    }
+   clip_to_scissor(&ulx, &uly, &lrx, &lry);
+   rdpcvg_texrect_8((uint8_t*)gfx_info.RDRAM, BMASK + 1, g_gdp.fb_address, (uint32_t)g_gdp.fb_width,
+         ulx, uly, lrx, lry, ((int16_t)(_w2 >> 16) >> 5) - g_gdp.tile[tileno].sh + (ulx - ulx0),
+         ((int16_t)(_w2 & 0xFFFF) >> 5) - g_gdp.tile[tileno].th + (uly - uly0), step, &tile);
 }
 
 /* angrylion's macro, helps to cut overflowed values. */

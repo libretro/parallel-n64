@@ -22,18 +22,6 @@
 
 /* ---- coverage the game reads back (Graphics/rdp_coverage.h) ---- */
 
-/* a 16-bit texel of tile @_ctx from TMEM: its rows are the tile's line of
- * 64-bit words apart, and odd rows have their 32-bit words swapped */
-static u16 tmem_texel16(const void *_ctx, u32 _s, u32 _t)
-{
-	const gDPTile *tile = (const gDPTile*)_ctx;
-	const u8 *tmem = (const u8*)TMEM;
-	const u32 addr = (((tile->tmem + tile->line * _t) << 3) + ((_s ^ ((_t & 1) << 1)) << 1)) & 0xFFF;
-	u16 v;
-	memcpy(&v, tmem + addr, 2);
-	return v;
-}
-
 static u32 blend_rgb(void)
 {
 	const u32 r = (u32)(gDP.blendColor.r * 255.0f + 0.5f);
@@ -52,28 +40,41 @@ static RDPCVG_COLD void coverage_fill(s32 _ulx, s32 _uly, s32 _lrx, s32 _lry)
 	if (_uly < (s32)gDP.scissor.uly) _uly = (s32)gDP.scissor.uly;
 	if (_lrx > (s32)gDP.scissor.lrx) _lrx = (s32)gDP.scissor.lrx;
 	if (_lry > (s32)gDP.scissor.lry) _lry = (s32)gDP.scissor.lry;
-	rdpcvg_fill(RDRAM, RDRAMSize, gDP.colorImage.address, gDP.colorImage.width, gDP.colorImage.size,
+	rdpcvg_fill(RDRAM, RDRAMSize + 1, gDP.colorImage.address, gDP.colorImage.width, gDP.colorImage.size,
 		_ulx, _uly, _lrx, _lry, blend_rgb());
 }
 
-/* A texture rectangle copying a 16-bit tile's texels into an 8-bit image,
- * such as that coverage, writes them in RDRAM too */
+/* A texture rectangle copying a tile's texels into an 8-bit image, such as
+ * that coverage, writes them in RDRAM */
 static RDPCVG_COLD void coverage_texrect(f32 _ulx, f32 _uly, f32 _lrx, f32 _lry, s32 _tile, s16 _s, s16 _t,
 	f32 _dsdx, f32 _dtdy, bool _flip)
 {
-	const gDPTile *tile = &gDP.tiles[_tile & 7];
-	s32 ulx = (s32)_ulx, uly = (s32)_uly, lrx = (s32)_lrx, lry = (s32)_lry;
-	if (!rdpcvg_is_texel_copy(gDP.otherMode.cycleType, gDP.otherMode.l,
-			(u32)(gDP.combine.mux >> 32) & 0x1f, (u32)(gDP.combine.mux >> 6) & 7,
-			gDP.colorImage.size, tile->size, tile->format, _dsdx, _dtdy, _flip))
+	const gDPTile *from = &gDP.tiles[_tile & 7];
+	s32 ulx = (s32)_ulx, uly = (s32)_uly, lrx = (s32)_lrx, lry = (s32)_lry, step;
+	rdpcvg_tile tile;
+
+	tile.tmem = (const u8*)TMEM;
+	tile.first = from->tmem;
+	tile.line = from->line;
+	tile.size = from->size;
+	tile.format = from->format;
+	tile.width = from->lrs - from->uls + 1;
+	tile.height = from->lrt - from->ult + 1;
+	step = rdpcvg_texel_copy(gDP.otherMode.cycleType, gDP.otherMode.l,
+		(u32)(gDP.combine.mux >> 32) & 0x1f, (u32)(gDP.combine.mux >> 6) & 7,
+		gDP.colorImage.size, &tile, gDP.otherMode.textureLUT > 1, _dsdx, _dtdy, _flip);
+	if (!step)
 		return;
+	if (gDP.otherMode.cycleType == G_CYC_COPY) {
+		lrx++;
+		lry++;
+	}
 	if (ulx < (s32)gDP.scissor.ulx) ulx = (s32)gDP.scissor.ulx;
 	if (uly < (s32)gDP.scissor.uly) uly = (s32)gDP.scissor.uly;
 	if (lrx > (s32)gDP.scissor.lrx) lrx = (s32)gDP.scissor.lrx;
 	if (lry > (s32)gDP.scissor.lry) lry = (s32)gDP.scissor.lry;
-	rdpcvg_texrect_8(RDRAM, RDRAMSize, gDP.colorImage.address, gDP.colorImage.width, ulx, uly, lrx, lry,
-		(s32)(_s >> 5) - (s32)tile->uls + (ulx - (s32)_ulx), (s32)(_t >> 5) - (s32)tile->ult + (uly - (s32)_uly),
-		tile->lrs - tile->uls + 1, tile->lrt - tile->ult + 1, tile->format == G_IM_FMT_IA, tmem_texel16, tile);
+	rdpcvg_texrect_8(RDRAM, RDRAMSize + 1, gDP.colorImage.address, gDP.colorImage.width, ulx, uly, lrx, lry,
+		(s32)(_s >> 5) - (s32)from->uls + (ulx - (s32)_ulx), (s32)(_t >> 5) - (s32)from->ult + (uly - (s32)_uly), step, &tile);
 }
 
 /* b only if it is strictly less/greater, as std::min and std::max choose */
@@ -740,7 +741,8 @@ static void gdp_texture_rectangle(f32 ulx, f32 uly, f32 lrx, f32 lry, s32 tile, 
 	gDPTile *textureTileOrg[2];
 	const u32 cycleType = gDP.otherMode.cycleType;
 	if (cycleType == G_CYC_COPY) {
-		dsdx /= 4.0f;
+		/* 64 bits of texels at a time: as many as the image has pixels in them */
+		dsdx /= gDP.colorImage.size == G_IM_SIZ_8b ? 8.0f : 4.0f;
 		lrx += 1.0f;
 		lry += 1.0f;
 	}

@@ -1138,7 +1138,8 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
 
     __RSP.PC[__RSP.PCi] += 8;
 
-
+    if (g_CI.dwSize == G_IM_SIZ_8b)
+        coverage_texrect(gfx->words.w0, gfx->words.w1, dwCmd2, dwCmd3);
 
     dwXH = (((gfx->words.w0)>>12)&0x0FFF)/4;
     dwYH = (((gfx->words.w0)    )&0x0FFF)/4;
@@ -1201,12 +1202,6 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
     }
     else
     {
-        if( RiceFB_TakesTexels(tileno) )
-        {
-            /* (Yoshi's Story's backgrounds) */
-            PrepareTextures();
-            TexRectToFrameBuffer_8b(dwXL, dwYL, dwXH, dwYH, t0u0, t0v0, t0u1, t0v1, tileno);
-        }
         RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
 
         status.dwNumTrisRendered += 2;

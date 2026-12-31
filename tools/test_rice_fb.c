@@ -5,9 +5,7 @@
  *     them in RDRAM) and drawn to, origins shown, frames and settings
  *     changed: every step's state held to what FrameBuffer.cpp did as C++;
  *   * at their edges: the depth image found drawn into as a texture, a
- *     CI found a frame buffer by the VI's origins, a CI's height;
- *   * whose texels are copied into RDRAM: an 8-bit palette image's, of a
- *     game that says it has such images. */
+ *     CI found a frame buffer by the VI's origins. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,9 +73,6 @@ static void fold_state(void)
    fold(status.bCIBufferIsRendered); fold(status.bN64IsDrawingTextureBuffer); fold(status.bN64FrameBufferIsUsed);
    fold(status.curRenderBuffer); fold(status.curDisplayBuffer);
    fold(g_CI.dwAddr); fold(g_CI.dwFormat); fold(g_CI.dwSize); fold(g_CI.dwWidth); fold(g_CI.bpl);
-   if (status.bN64IsDrawingTextureBuffer && g_CI.dwSize == G_IM_SIZ_8b && options.enableHackForGames != HACK_FOR_BANJO_TOOIE &&
-         currentRomOptions.N64RenderToTextureEmuType != TXT_BUF_NONE)
-      fold(g_droppedImageHeight);
 }
 
 /* ---- the runs ---- */
@@ -388,57 +383,6 @@ static void directed(void)
          CHECK(status.bN64IsDrawingTextureBuffer == (k == 20));
       }
    }
-
-   /* the CI's height: from a full fill, the scissor, or a guess for
-      NTSC and PAL, held to the scissor and to the end of RDRAM */
-   {
-      static const struct { uint32_t addr, w, pal, fill, sl, sb, height; } c[] = {
-         { 0x100000, 64, 0, 64,  0, 240, 64 },
-         { 0x100000, 64, 0, 0,   0, 40,  40 },
-         { 0x100000, 64, 0, 0,   8, 240, 48 },
-         { 0x100000, 64, 1, 0,   8, 240, 52 },
-         { 0x100000, 64, 0, 0,   8, 30,  30 },
-         { 0x100000, 64, 0, 0,   8, 1,   1 },
-         /* past the end: what is left */
-         { RAM_SIZE - 64 * 20, 64, 0, 0, 8, 240, 20 },
-         { RAM_SIZE - 64 * 30, 64, 1, 0, 8, 240, 30 },
-         { RAM_SIZE - 64 * 60, 64, 1, 0, 8, 240, 52 },
-      };
-      unsigned k;
-      for (k = 0; k < sizeof(c) / sizeof(c[0]); k++)
-      {
-         fresh();
-         status.dwTvSystem = c[k].pal ? TV_SYSTEM_PAL : TV_SYSTEM_NTSC;
-         gRDP.scissor.left = c[k].sl;
-         gRDP.scissor.right = 64;
-         gRDP.scissor.bottom = c[k].sb;
-         set_dl(c[k].fill ? FILLRECT_W0(64, c[k].fill) : 0, 0, 0, 0, 0, 0, 0, 0);
-         set_ci_of(c[k].addr, c[k].w, G_IM_FMT_CI, G_IM_SIZ_8b);
-         CHECK(status.bN64IsDrawingTextureBuffer);
-         CHECK(g_droppedImageHeight == c[k].height);
-      }
-   }
-
-#ifndef RICE_FB_GOLDEN
-   /* whose texels are copied into RDRAM */
-   fresh();
-   set_dl(0, 0, 0, 0, 0, 0, 0, 0);
-   gDP.tiles[2].format = G_IM_FMT_CI;
-   gDP.tiles[2].size = G_IM_SIZ_8b;
-   set_ci_of(0x100000, 320, G_IM_FMT_CI, G_IM_SIZ_8b);
-   CHECK(RiceFB_TakesTexels(2) && !RiceFB_TakesTexels(3));
-   currentRomOptions.N64RenderToTextureEmuType = TXT_BUF_NONE;
-   CHECK(!RiceFB_TakesTexels(2));
-   currentRomOptions.N64RenderToTextureEmuType = TXT_BUF_IGNORE;
-   options.enableHackForGames = HACK_FOR_BANJO_TOOIE;
-   set_ci_of(0x100000, 320, G_IM_FMT_CI, G_IM_SIZ_8b);
-   CHECK(g_droppedImageHeight == 0);         /* none of its rows */
-   options.enableHackForGames = NO_HACK_FOR_GAME;
-   set_ci_of(0x100000, 320, G_IM_FMT_I, G_IM_SIZ_8b);
-   CHECK(!RiceFB_TakesTexels(2));
-   set_ci_of(0x100000, 100, G_IM_FMT_RGBA, G_IM_SIZ_16b);
-   CHECK(!RiceFB_TakesTexels(2));
-#endif
 }
 
 #define RUNS 24
@@ -460,10 +404,10 @@ int main(void)
 
 static const uint32_t golden[RUNS] = {
   0xed6172fau,   0xbb0c0b81u,   0xf165aa84u,   0x0d0d471fu,
-  0x779afc90u,   0xfc88a291u,   0x96b323ebu,   0xd18ebfa2u,
-  0x9151c252u,   0xd4aee471u,   0xb23ee7c3u,   0x2e203198u,
-  0xb5d5553au,   0x357e485du,   0x8dd57e02u,   0x71fdb9dcu,
-  0xe74be2e0u,   0x555c540au,   0x4c9b68afu,   0x786e40dau,
+  0xc1924d18u,   0x70476810u,   0x96b323ebu,   0x5f96426bu,
+  0x9151c252u,   0x993234a2u,   0x7c1dd577u,   0xdf7ed386u,
+  0xd462bbbdu,   0x357e485du,   0x356edb03u,   0x71fdb9dcu,
+  0xb85e5533u,   0x555c540au,   0x74cf7523u,   0x786e40dau,
   0x4607b9b1u,   0x46f22735u,   0x5d410262u,   0xaa9c8ce7u
 };
 

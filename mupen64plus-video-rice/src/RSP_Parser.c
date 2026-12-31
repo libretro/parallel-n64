@@ -311,39 +311,55 @@ RDPCVG_COLD void rice_coverage_fill(int32_t _ulx, int32_t _uly, int32_t _lrx, in
          _ulx, _uly, _lrx, _lry, gRDP.blendColor >> 8);
 }
 
-/* A texture rectangle copying a 16-bit tile's texels into an 8-bit image,
- * such as that coverage, writes them in RDRAM too. Rice keeps no TMEM, so
- * the texels are read where the load that filled the tile's TMEM read
- * them, when the tile starts where that load did and has its rows. */
+/* TMEM as the RDP has it, by where its texels are from (Rice keeps those) */
+static void coverage_tmem(uint8_t *_tmem)
+{
+   const uint8_t *rdram = (const uint8_t*)gfx_info.RDRAM;
+   uint32_t at, i;
+   for (at = 0; at < 0x200; at++, _tmem += 8)
+   {
+      const TMEMSource *s = &g_tmemSource[at];
+      if (!s->load || s->wide || s->color || s->address >= g_dwRamSize || g_dwRamSize - s->address < 8)
+         memset(_tmem, 0, 8);
+      else
+         for (i = 0; i < 8; i++)
+            _tmem[i ^ (s->swapped ? 4 : 0)] = rdram[(s->address + i) ^ 3];
+   }
+}
+
+/* A texture rectangle copying a tile's texels into an 8-bit image, such as
+ * that coverage, writes them in RDRAM */
 static RDPCVG_COLD void coverage_texrect(uint32_t _w0, uint32_t _w1, uint32_t _w2, uint32_t _w3)
 {
    const uint32_t tileno = (_w1 >> 24) & 7;
-   const struct gDPTile *tile = &gDP.tiles[tileno];
-   const TileAdditionalInfo *tileinfo = &gRDP.tilesinfo[tileno];
-   const TMEMLoadMapInfo *load = &g_tmemLoadAddrMap[tile->tmem];
+   const TileAdditionalInfo *info = &gRDP.tilesinfo[tileno];
    const double dsdx = (int16_t)(_w3 >> 16) / 1024.0;
    const double dtdy = (int16_t)(_w3 & 0xFFFF) / 1024.0;
    const uint64_t mux = rice_render.mux;
+   const int32_t copy = gRDP.otherMode.cycle_type == G_CYC_COPY;
    int32_t ulx = (int32_t)((_w1 >> 14) & 0x3FF), uly = (int32_t)((_w1 >> 2) & 0x3FF);
-   int32_t lrx = (int32_t)((_w0 >> 14) & 0x3FF), lry = (int32_t)((_w0 >> 2) & 0x3FF);
+   int32_t lrx = (int32_t)((_w0 >> 14) & 0x3FF) + copy, lry = (int32_t)((_w0 >> 2) & 0x3FF) + copy;
    const int32_t ulx0 = ulx, uly0 = uly;
-   rdpcvg_rdram_tile src;
-   if (!rdpcvg_is_texel_copy(gRDP.otherMode.cycle_type, gRDP.otherMode._u32[0], (uint32_t)(mux >> 32) & 0x1f,
-            (uint32_t)(mux >> 6) & 7, g_CI.dwSize, tile->size, tile->format, dsdx, dtdy, 0))
+   int32_t step;
+   uint8_t tmem[0x1000];
+   rdpcvg_tile tile;
+
+   tile.tmem   = tmem;
+   tile.first  = gDP.tiles[tileno].tmem;
+   tile.line   = gDP.tiles[tileno].line;
+   tile.size   = gDP.tiles[tileno].size;
+   tile.format = gDP.tiles[tileno].format;
+   tile.width  = (uint32_t)(info->hilite_sh - info->hilite_sl + 1);
+   tile.height = (uint32_t)(info->hilite_th - info->hilite_tl + 1);
+   step = rdpcvg_texel_copy(gRDP.otherMode.cycle_type, gRDP.otherMode._u32[0], (uint32_t)(mux >> 32) & 0x1f,
+         (uint32_t)(mux >> 6) & 7, g_CI.dwSize, &tile, gRDP.otherMode.text_tlut > 1, dsdx, dtdy, 0);
+   if (!step)
       return;
-   if (load->bSetBy != CMD_LOADTILE || load->dwTmem != tile->tmem || load->dwSize != G_IM_SIZ_16b ||
-         load->dwLine != tile->line)
-      return;
-   src.rdram   = (const uint8_t*)gfx_info.RDRAM;
-   src.size    = g_dwRamSize;
-   src.bpl     = load->dwWidth << 1;
-   src.address = load->dwLoadAddress + (uint32_t)load->tl * src.bpl + ((uint32_t)load->sl << 1);
+   coverage_tmem(tmem);
    coverage_clip(&ulx, &uly, &lrx, &lry);
    rdpcvg_texrect_8((uint8_t*)gfx_info.RDRAM, g_dwRamSize, g_CI.dwAddr, g_CI.dwWidth, ulx, uly, lrx, lry,
-         ((int16_t)(_w2 >> 16) >> 5) - tileinfo->hilite_sl + (ulx - ulx0),
-         ((int16_t)(_w2 & 0xFFFF) >> 5) - tileinfo->hilite_tl + (uly - uly0),
-         (uint32_t)(tileinfo->hilite_sh - tileinfo->hilite_sl + 1), (uint32_t)(tileinfo->hilite_th - tileinfo->hilite_tl + 1),
-         tile->format == G_IM_FMT_IA, rdpcvg_rdram_texel16, &src);
+         ((int16_t)(_w2 >> 16) >> 5) - info->hilite_sl + (ulx - ulx0),
+         ((int16_t)(_w2 & 0xFFFF) >> 5) - info->hilite_tl + (uly - uly0), step, &tile);
 }
 
 #include "FrameBuffer.h"

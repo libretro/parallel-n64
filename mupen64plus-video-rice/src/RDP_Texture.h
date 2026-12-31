@@ -1193,12 +1193,6 @@ void DLParser_TexRect(Gfx *gfx)
    }
    else
    {
-      if( RiceFB_TakesTexels(tileno) )
-      {
-         /* (Yoshi's Story's backgrounds) */
-         PrepareTextures();
-         TexRectToFrameBuffer_8b(ul_x, ul_y, lr_x, lr_y, t0u0, t0v0, t0u1, t0v1, tileno);
-      }
       RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
 
       status.dwNumTrisRendered += 2;
