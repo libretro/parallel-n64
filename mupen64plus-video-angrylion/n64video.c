@@ -125,18 +125,20 @@ static uint32_t prev_img_addr[2];   /* [0]=color image, [1]=depth image */
 static uint32_t prev_img_extent[2];
 static bool prev_img_valid[2];
 
-/* HIGH sync level: a texture load has to wait for buffered drawing only
- * when it reads memory that drawing writes. The parser shadows the state
- * the addresses depend on and the RDRAM ranges the buffered draws can
- * reach (colour and depth image, bounded by the scissor); a load whose
- * source overlaps one of them is preceded by a flush, any other load is
- * buffered like every other command. */
+/* A texture load has to wait for buffered drawing only when it reads
+ * memory that drawing writes. The parser shadows the state the addresses
+ * depend on and the RDRAM ranges the buffered draws can reach (colour and
+ * depth image, bounded by the scissor); a load whose source overlaps one
+ * of them is preceded by a flush, any other load is buffered like every
+ * other command. */
+#define HZ_IMAGES 8
 static struct
 {
     uint32_t fb_address, fb_width, fb_size;
     uint32_t zb_address;
     uint32_t ti_address, ti_width, ti_size;
     uint32_t sc_rows;               /* scissor bottom, whole lines */
+    uint32_t sc_right;              /* its right edge, in quarters */
     uint32_t pend_lo[2], pend_hi[2]; /* [0]=colour, [1]=depth */
     bool pend_valid[2];
     /* RDRAM a buffered texture load reads, so drawing that would write
@@ -145,8 +147,23 @@ static struct
      * drawing into it */
     uint32_t load_lo, load_hi;
     bool load_valid;
+    /* The images the buffered draws go to. A worker has every so many-th
+     * row: those of one image are never two workers', those of two over
+     * the same memory are. */
+    struct
+    {
+        uint32_t base, row;         /* its start, its bytes to a row */
+        uint32_t lo, hi;
+    } image[HZ_IMAGES];
+    uint32_t images;
+    bool target_seen;               /* the image, scissor and modes there are */
+    bool own_overlap;               /* the depth of a draw is in rows of its colour */
 } hz;
 static uint32_t flush_count;
+
+/* The last SetOtherModes the parser took, and its cycle type */
+static uint32_t ns_cycle_type;
+static uint32_t ns_modes[2];
 
 /* Frame capture for the seam bisect. AL_CAPTURE=file, AL_CAPTURE_FRAME=N:
  * accumulate the command words of the first frame at or past VI N into a
@@ -377,7 +394,62 @@ static bool hz_load_overlaps(uint32_t lo, uint32_t hi)
     return hz.load_valid && lo < hz.load_hi && hi > hz.load_lo;
 }
 
-/* returns true when the load must wait for the buffered drawing */
+static void hz_forget(void)
+{
+    hz.pend_valid[0] = hz.pend_valid[1] = false;
+    hz.load_valid = false;
+    hz.images = 0;
+    hz.target_seen = false;
+}
+
+/* Whether another image that is drawn to lies there, with its rows elsewhere */
+static bool hz_image_conflicts(uint32_t base, uint32_t row, uint32_t lo, uint32_t hi)
+{
+    uint32_t i;
+    bool there = false;
+    hz_normalize_range(&lo, &hi);
+    for (i = 0; i < hz.images; i++)
+    {
+        if (hz.image[i].base == base && hz.image[i].row == row)
+            there = true;
+        else if (lo < hz.image[i].hi && hi > hz.image[i].lo)
+            return true;
+    }
+    /* (two to a draw) */
+    return !there && hz.images > HZ_IMAGES - 2;
+}
+
+static void hz_image_add(uint32_t base, uint32_t row, uint32_t lo, uint32_t hi)
+{
+    uint32_t i;
+    hz_normalize_range(&lo, &hi);
+    for (i = 0; i < hz.images; i++)
+        if (hz.image[i].base == base && hz.image[i].row == row)
+        {
+            if (lo < hz.image[i].lo) hz.image[i].lo = lo;
+            if (hi > hz.image[i].hi) hz.image[i].hi = hi;
+            return;
+        }
+    hz.image[i].base = base;
+    hz.image[i].row  = row;
+    hz.image[i].lo   = lo;
+    hz.image[i].hi   = hi;
+    hz.images++;
+}
+
+/* Whether a draw goes past the end of its image's rows: what is there is the
+ * start of the next one, another worker's. FILL and COPY draw the pixel their
+ * right edge is in, too. */
+static bool hz_draw_wraps(uint32_t cmd_id, const uint32_t *cmd)
+{
+    uint32_t right = hz.sc_right;
+    if (cmd_id == CMD_ID_FILL_RECTANGLE || cmd_id == CMD_ID_TEXTURE_RECTANGLE
+            || cmd_id == CMD_ID_TEXTURE_RECTANGLE_FLIP)
+        right = MIN(right, (cmd[0] >> 12) & 0xfff);
+    return (ns_cycle_type < 2 ? (right + 3) >> 2 : (right >> 2) + 1) > hz.fb_width;
+}
+
+/* returns true when the command must wait for the buffered drawing */
 static bool hz_track(uint32_t cmd_id, const uint32_t *cmd)
 {
     uint32_t lo, hi;
@@ -387,9 +459,11 @@ static bool hz_track(uint32_t cmd_id, const uint32_t *cmd)
         hz.fb_size    = (cmd[0] >> 19) & 0x3;
         hz.fb_width   = (cmd[0] & 0x3ff) + 1;
         hz.fb_address = cmd[1] & 0xffffff;
+        hz.target_seen = false;
         return false;
     case CMD_ID_SET_MASK_IMAGE:
         hz.zb_address = cmd[1] & 0xffffff;
+        hz.target_seen = false;
         return false;
     case CMD_ID_SET_TEXTURE_IMAGE:
         hz.ti_size    = (cmd[0] >> 19) & 0x3;
@@ -397,7 +471,13 @@ static bool hz_track(uint32_t cmd_id, const uint32_t *cmd)
         hz.ti_address = cmd[1] & 0xffffff;
         return false;
     case CMD_ID_SET_SCISSOR:
-        hz.sc_rows = ((cmd[1] & 0xfff) >> 2) + 1;
+        hz.sc_rows = ((cmd[1] & 0xfff) + 3) >> 2;
+        hz.sc_right = (cmd[1] >> 12) & 0xfff;
+        hz.target_seen = false;
+        return false;
+    case CMD_ID_SET_OTHER_MODES:
+        /* (whether there is depth) */
+        hz.target_seen = false;
         return false;
     case CMD_ID_FILL_TRIANGLE:
     case CMD_ID_FILL_ZBUFFER_TRIANGLE:
@@ -416,10 +496,29 @@ static bool hz_track(uint32_t cmd_id, const uint32_t *cmd)
                 + PIXELS_TO_BYTES(hz.fb_width * hz.sc_rows, hz.fb_size);
             uint32_t zlo = hz.zb_address;
             uint32_t zhi = hz.zb_address + hz.fb_width * hz.sc_rows * 2;
-            hz_pend_extend(0, clo, chi);
-            hz_pend_extend(1, zlo, zhi);
+            const bool depth = ns_cycle_type < 2 && (ns_modes[1] & 0x30) != 0;
+            bool wait = false;
+            if (!hz.target_seen)
+            {
+                const uint32_t crow = PIXELS_TO_BYTES(hz.fb_width, hz.fb_size);
+                /* writing what another image's rows are in */
+                wait = hz_image_conflicts(clo, crow, clo, chi)
+                    || (depth && hz_image_conflicts(zlo, hz.fb_width * 2, zlo, zhi));
+                hz.own_overlap = depth && (zlo != clo || crow != hz.fb_width * 2)
+                    && zlo < chi && zhi > clo;
+                if (!wait)
+                {
+                    hz_image_add(clo, crow, clo, chi);
+                    if (depth)
+                        hz_image_add(zlo, hz.fb_width * 2, zlo, zhi);
+                    hz.target_seen = true;
+                }
+                hz_pend_extend(0, clo, chi);
+                if (depth)
+                    hz_pend_extend(1, zlo, zhi);
+            }
             /* writing what a buffered load is reading */
-            return hz_load_overlaps(clo, chi) || hz_load_overlaps(zlo, zhi);
+            return wait || hz_load_overlaps(clo, chi) || (depth && hz_load_overlaps(zlo, zhi));
         }
     case CMD_ID_LOAD_BLOCK:
         /* whole-texel coordinates; sh runs linearly past the row */
@@ -447,10 +546,6 @@ static uint32_t rdp_cmd_pos;
 static uint32_t rdp_cmd_id;
 static uint32_t rdp_cmd_len;
 
-// table of commands that require thread synchronization in
-// multithreaded mode
-static bool rdp_cmd_sync[64];
-
 static void cmd_run_buffered(uint32_t worker_id)
 {
     uint32_t pos;
@@ -470,8 +565,7 @@ static void cmd_flush(void)
             memmove(rdp_cmd_buf[0], rdp_cmd_buf[rdp_cmd_buf_pos],
                     rdp_cmd_pos * sizeof(uint32_t));
         rdp_cmd_buf_pos = 0;
-        hz.pend_valid[0] = hz.pend_valid[1] = false;
-        hz.load_valid = false;
+        hz_forget();
         flush_count++;
     }
 }
@@ -567,7 +661,6 @@ void n64video_config_init(struct n64video_config* config)
     // config defaults that aren't false or 0
     config->parallel = true;
     config->vi.vsync = true;
-    config->dp.compat = DP_COMPAT_MEDIUM;
 }
 
 void rdp_init_worker(uint32_t worker_id)
@@ -611,19 +704,6 @@ void n64video_init(struct n64video_config* _config)
     }
     rdp_dump_in_command_list = false;
 #endif
-    // enable sync switches depending on compatibility mode
-    memset(rdp_cmd_sync, 0, sizeof(rdp_cmd_sync));
-    switch (config.dp.compat) {
-        case DP_COMPAT_HIGH:
-            /* texture loads sync on demand, see hz_track() */
-        case DP_COMPAT_MEDIUM:
-            rdp_cmd_sync[CMD_ID_SET_MASK_IMAGE] = true;
-            rdp_cmd_sync[CMD_ID_SET_COLOR_IMAGE] = true;
-        case DP_COMPAT_LOW:
-            rdp_cmd_sync[CMD_ID_SYNC_FULL] = true;
-        case DP_COMPAT_NUM:
-            break;
-    }
     // init internals
     al_key_census = getenv("AL_KEY_CENSUS") != NULL;
     al_scale = config.upscale ? config.upscale : 1;
@@ -767,11 +847,9 @@ static uint32_t ns_queue[NS_QUEUE_WORDS];
 static uint32_t ns_q_pos, ns_q_len;
 /* dispatcher-side copies of the state the split needs; the workers' own
  * state lags behind the dispatcher while commands sit in the buffer */
-static uint32_t ns_cycle_type;
 static uint32_t ns_sc_xh, ns_sc_yh, ns_sc_xl = 0xfff, ns_sc_yl = 0xfff;
 static uint32_t ns_env, ns_fill, ns_fb_size;
 static uint32_t ns_combine[2];
-static uint32_t ns_modes[2];
 
 static void ns_emit(uint32_t w0, uint32_t w1)
 {
@@ -1217,8 +1295,7 @@ void n64video_process_list(void)
                  * be left to reach at their own pace */
                 bool sync_state_barrier = false;
 
-                if (config.dp.compat == DP_COMPAT_HIGH
-                        && hz_track(rdp_cmd_id, cmd_buf)) {
+                if (hz_track(rdp_cmd_id, cmd_buf)) {
                     if (   rdp_cmd_id == CMD_ID_LOAD_BLOCK
                         || rdp_cmd_id == CMD_ID_LOAD_TILE
                         || rdp_cmd_id == CMD_ID_LOAD_TLUT) {
@@ -1254,7 +1331,7 @@ void n64video_process_list(void)
                 // independent paces, so without a barrier the two draw
                 // groups race and produce interleaved-scanline streaks.
                 // Ordinary buffer switches (cfb/zbuf/next frame) do not
-                // overlap and keep the fast path at every sync level.
+                // overlap and keep the fast path.
                 if (rdp_cmd_id == CMD_ID_SET_COLOR_IMAGE ||
                     rdp_cmd_id == CMD_ID_SET_MASK_IMAGE) {
                     // Mid-frame retargeting hazard: when a new color or
@@ -1269,7 +1346,7 @@ void n64video_process_list(void)
                     // interleaved-scanline streaks. A switch with an
                     // identical configuration, or to a region one full
                     // image away (the standard cfb/zbuf layout), keeps the
-                    // fast path at every sync level.
+                    // fast path.
                     uint32_t naddr = cmd_buf[1] & 0xffffff;
                     uint32_t next;
                     bool hazard = false;
@@ -1308,25 +1385,15 @@ void n64video_process_list(void)
                          * batch in order, so a switch that overlaps
                          * nothing is applied at the right point in each
                          * worker's own stream and can simply be
-                         * buffered, whatever the sync level: the barrier
-                         * exists for the memory those draw groups share,
-                         * not for the state change itself. */
-                        sync_state_barrier = rdp_cmd_sync[rdp_cmd_id];
+                         * buffered: the barrier exists for the memory
+                         * those draw groups share, not for the state
+                         * change itself. */
+                        sync_state_barrier = true;
                         cmd_flush();
                         /* and the images drawn are resolved before one of
                          * another layout is drawn over them */
                         if (al_scale > 1)
                             al_resolve_all();
-                        /* the words of this command were parsed into the
-                         * slot at the pre-flush buffer position; the
-                         * flush rewinds the position to 0, so move them
-                         * to the slot that is about to be registered.
-                         * A barrier is broadcast from cmd_buf below and
-                         * needs no slot. */
-                        if (!sync_state_barrier) {
-                            memcpy(rdp_cmd_buf[0], cmd_buf, rdp_cmd_len * sizeof(uint32_t));
-                            cmd_buf = rdp_cmd_buf[0];
-                        }
                     }
                     k = (rdp_cmd_id == CMD_ID_SET_COLOR_IMAGE) ? 0 : 1;
                     prev_img_addr[k]   = naddr;
@@ -1348,7 +1415,9 @@ void n64video_process_list(void)
                             || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE || rdp_cmd_id == CMD_ID_TEXTURE_RECTANGLE_FLIP
                             || rdp_cmd_id == CMD_ID_FILL_RECTANGLE)
                         draws = true;
-                    if (draws && parallel_num_workers() > 1 && cmd_reads_combined())
+                    /* (what goes by the pixel before it, on whichever row) */
+                    if (draws && parallel_num_workers() > 1
+                            && (hz.own_overlap || hz_draw_wraps(rdp_cmd_id, cmd_buf) || cmd_reads_combined()))
                         cmd_draw_in_order(cmd_buf);
                     else
                         // increment buffer position

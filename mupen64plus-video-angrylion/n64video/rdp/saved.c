@@ -143,6 +143,7 @@ void n64video_state_load(const struct rdp_saved_state* in)
     }
     /* none of what was on its way is this machine's */
     rdp_cmd_buf_pos = 0;
+    hz_forget();
     al_target_new = true;
     ns_q_pos = ns_q_len = 0;
     rdp_pipeline_crashed = 0;

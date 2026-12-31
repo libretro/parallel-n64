@@ -682,21 +682,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "enabled"
     },
     {
-        CORE_NAME "-angrylion-sync",
-        "Angrylion: Thread Sync Level",
-        NULL,
-        "Sacrifice accuracy for performance.",
-        NULL,
-        "video",
-        {
-            { "Low", NULL },
-            { "Medium", NULL },
-            { "High", NULL },
-            { NULL, NULL },
-        },
-        "Low"
-    },
-    {
         CORE_NAME "-angrylion-multithread",
         "Angrylion: Multithreading",
         NULL,

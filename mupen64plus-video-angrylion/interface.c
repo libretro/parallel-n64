@@ -326,19 +326,6 @@ void angrylion_set_deinterlace(unsigned value)
    }
 }
 
-void angrylion_set_synclevel(unsigned value)
-{
-   if(config.dp.compat != (enum dp_compat_profile)value)
-   {
-      config.dp.compat= (enum dp_compat_profile)value;
-      if (angrylion_init)
-      {
-         n64video_close();
-         n64video_init(&config); angrylion_share_hidden();
-      }
-   }
-}
-
 void angrylion_set_native_texture_lod(unsigned value)
 {
    n64video_set_native_lod(value != 0);
@@ -358,11 +345,6 @@ void angrylion_set_upscaling(unsigned value)
          n64video_init(&config); angrylion_share_hidden();
       }
    }
-}
-
-unsigned angrylion_get_synclevel()
-{
-    return config.dp.compat;
 }
 
 unsigned angrylion_get_threads(void)

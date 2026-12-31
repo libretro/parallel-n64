@@ -1,7 +1,7 @@
 /* angrylion_hazard_wrap_test -- a texture load wrapping past 16 MiB onto
  * a framebuffer still being drawn waits for that drawing.
  *
- * With parallel workers at the high sync level, a texture load is held
+ * With parallel workers, a texture load is held
  * back only when its source overlaps the RDRAM the buffered batch draws
  * into. The RDP's 24-bit pointer wraps, so a load starting just below
  * 16 MiB reads the bottom of RDRAM; compared as raw ranges it did not
@@ -57,7 +57,7 @@ int main(void)
     cfg.gfx.rdram = rdram; cfg.gfx.rdram_size = RDRAM_SIZE; cfg.gfx.dmem = dmem;
     cfg.gfx.vi_reg = vi_reg; cfg.gfx.dp_reg = dp_reg;
     cfg.gfx.mi_intr_reg = &mi_intr; cfg.gfx.mi_intr_cb = intr_cb;
-    cfg.parallel = true; cfg.num_workers = 2; cfg.dp.compat = DP_COMPAT_HIGH;
+    cfg.parallel = true; cfg.num_workers = 2;
     n64video_init(&cfg);
 
     emit(0x3f000000u | (2u << 19) | (320u - 1u), 0x000000u); /* colour image at 0 */

@@ -139,7 +139,6 @@ int main(int argc, char **argv)
     cfg.gfx.vi_reg = vi_reg; cfg.gfx.dp_reg = dp_reg;
     cfg.gfx.mi_intr_reg = &mi_intr; cfg.gfx.mi_intr_cb = intr_cb;
     cfg.parallel = true; cfg.num_workers = (uint32_t)workers;
-    cfg.dp.compat = DP_COMPAT_HIGH;
     n64video_init(&cfg);
 
     build_frame(tri_w, tri_h, count, flip);

@@ -56,14 +56,6 @@ enum vi_interp
     VI_INTERP_NUM
 };
 
-enum dp_compat_profile
-{
-    DP_COMPAT_LOW,
-    DP_COMPAT_MEDIUM,
-    DP_COMPAT_HIGH,
-    DP_COMPAT_NUM
-};
-
 struct n64video_config
 {
     struct {
@@ -85,9 +77,6 @@ struct n64video_config
         bool vi_blur;               // enable bilateral blur if true
         bool bob_deinterlace;       // line-double the current field instead of weaving
     } vi;
-    struct {
-        enum dp_compat_profile compat;  // multithreading compatibility mode
-    } dp;
     bool parallel;                  // use multithreaded renderer if true
     uint32_t upscale;               // render at this multiple of the console's resolution (1, 2 or 4)
     bool dithering;                 // enable dithering

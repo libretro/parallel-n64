@@ -2615,7 +2615,6 @@ extern void  angrylion_set_vi_dedither(unsigned value);
 extern void  angrylion_set_vi_blur(unsigned value);
 extern void  angrylion_set_deinterlace(unsigned value);
 
-extern void angrylion_set_synclevel(unsigned value);
 extern void angrylion_set_upscaling(unsigned value);
 extern void angrylion_set_native_texture_lod(unsigned value);
 extern void ChangeSize();
@@ -3486,23 +3485,6 @@ void update_variables(bool startup)
       environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
       && !strcmp(var.value, "enabled"));
 #endif
-
-   var.key = "parallel-n64-angrylion-sync";
-   var.value = NULL;
-
-   environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
-
-   if (var.value)
-   {
-      if(!strcmp(var.value, "High"))
-         angrylion_set_synclevel(2);
-      else if(!strcmp(var.value, "Medium"))
-         angrylion_set_synclevel(1);
-      else if(!strcmp(var.value, "Low"))
-         angrylion_set_synclevel(0);
-   }
-   else
-      angrylion_set_synclevel(0);
 
    var.key = "parallel-n64-angrylion-multithread";
    var.value = NULL;

@@ -67,7 +67,7 @@ int main(int argc, char **argv)
     cfg.gfx.dp_reg=dp_reg; cfg.gfx.vi_reg=vi_reg;
     cfg.gfx.mi_intr_reg=&mi_intr; cfg.gfx.mi_intr_cb=dummy_intr;
     /* synchronous: the dump below reads the image as soon as the list returns */
-    cfg.parallel=false; cfg.num_workers=1; cfg.dp.compat=DP_COMPAT_HIGH; cfg.upscale=scale;
+    cfg.parallel=false; cfg.num_workers=1; cfg.upscale=scale;
 
     n64video_init(&cfg);
     n64video_process_list();

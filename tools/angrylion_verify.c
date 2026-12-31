@@ -5,13 +5,13 @@
  * Built by `make tools` from the tree's own angrylion objects (the
  * target is in the top-level Makefile).
  *
- * Usage: angrylion_verify WORKERS TRIANGLES SEEDS MODE [SYNC] [REPS] [SCALE]
+ * Usage: angrylion_verify WORKERS TRIANGLES SEEDS MODE [REPS] [SCALE]
  *   AL_REALISTIC=1 draws shade and depth gradients of the magnitudes a game
  *   uses instead of random 32-bit words, which is what a comparison across
  *   scaling factors needs: the random ones wrap the 32-bit attribute
  *   arithmetic, and a wrapped result does not halve when its input does
  *   MODE 0 shade+Z, 1 2-cycle textured, 2 render-to-texture rounds;
- *   SYNC 0 low, 1 medium, 2 high (default); REPS frames per seed (default 1);
+ *   REPS frames per seed (default 1);
  *   SCALE renders on a grid that many times finer and resolves the shared
  *   sample (default 1)
  */
@@ -272,13 +272,11 @@ int main(int argc, char **argv)
     int workers = argc > 1 ? atoi(argv[1]) : 1;
     int count   = argc > 2 ? atoi(argv[2]) : 3000;
     int seeds   = argc > 3 ? atoi(argv[3]) : 4;
-    int compat;
     int reps, r;
     int scale;
     texmode     = argc > 4 ? atoi(argv[4]) : 0;
-    compat      = argc > 5 ? atoi(argv[5]) : 2;
-    reps        = argc > 6 ? atoi(argv[6]) : 1;
-    scale       = argc > 7 ? atoi(argv[7]) : 1;
+    reps        = argc > 5 ? atoi(argv[5]) : 1;
+    scale       = argc > 6 ? atoi(argv[6]) : 1;
     struct n64video_config cfg;
     int i, sd;
 
@@ -290,7 +288,7 @@ int main(int argc, char **argv)
     cfg.gfx.rdram = rdram; cfg.gfx.rdram_size = RDRAM_SIZE; cfg.gfx.dmem = dmem;
     cfg.gfx.vi_reg = vi_reg; cfg.gfx.dp_reg = dp_reg;
     cfg.gfx.mi_intr_reg = &mi_intr; cfg.gfx.mi_intr_cb = intr_cb;
-    cfg.parallel = true; cfg.num_workers = (uint32_t)workers; cfg.dp.compat = (enum dp_compat_profile)compat;
+    cfg.parallel = true; cfg.num_workers = (uint32_t)workers;
     cfg.upscale = (uint32_t)scale;
     n64video_init(&cfg);
 
