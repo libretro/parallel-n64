@@ -506,7 +506,8 @@ const uint32_t *glitch64_vk_fragment(spv_module *m, int depth, const int *key, u
             spv_store(m, out, spv_clamp(m, spv_load(m, out), 0.f, 1.f));
             comb = spv_load(m, out);
             /* the alpha test, on the combiner's alpha, before the blender: -1 is none */
-            if (spv_if(m, &k, spv_cond(spv_le(m, spv_x(m, comb, 3), spv_x(m, testu, 3)))))
+            if (spv_if(m, &k, spv_cond(spv_le(m, spv_x(m, comb, 3),
+                           spv_edge_least(m, spv_x(m, comb, 3), spv_x(m, testu, 3), testu)))))
                spv_kill(m);
             spv_endif(m, &k);
             in_a = spv_x(m, comb, 3);

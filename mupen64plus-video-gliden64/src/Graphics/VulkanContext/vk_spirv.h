@@ -166,6 +166,10 @@ spv_v spv_dot(spv_module *m, spv_v a, spv_v b);
 spv_v spv_dfdx(spv_module *m, spv_v a);
 spv_v spv_dfdy(spv_module *m, spv_v a);
 spv_v spv_fwidth(spv_module *m, spv_v a);
+/* rdp_edge.h's edgeLeast: @ref, or if that is more a cut-out edge's least
+ * alpha, by how sharp it is at the pixel in the N64's pixels, each @scale's x
+ * and y pixels here; 0 is no edge. Half with SPV_LESS_SLOPES. */
+spv_v spv_edge_least(spv_module *m, spv_v alpha, spv_v ref, spv_v scale);
 spv_v spv_clamp(spv_module *m, spv_v a, float lo, float hi);
 spv_v spv_mix(spv_module *m, spv_v a, spv_v b, spv_v t);
 spv_v spv_step(spv_module *m, spv_v edge, spv_v x);

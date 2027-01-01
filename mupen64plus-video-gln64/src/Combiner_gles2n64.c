@@ -336,8 +336,8 @@ float Combiner_AlphaCut(void)
    if ((o->alphaCompare & G_AC_THRESHOLD) && (!o->alphaCvgSel || o->cvgXAlpha))
       cut = o->alphaCompare == G_AC_THRESHOLD ? gDP.blendColor.a : 1.0f / 255.0f;
    /* the coverage times the alpha, where it is looked at */
-   if (GDP_CVG_ALPHA_CUTS(*o) && cut < GDP_CVG_ALPHA_LEAST(*o) / 255.0f)
-      cut = GDP_CVG_ALPHA_LEAST(*o) / 255.0f;
+   if (GDP_CVG_ALPHA_CUTS(*o) && cut < GDP_CVG_ALPHA_LEAST / 255.0f)
+      cut = GDP_CVG_ALPHA_LEAST / 255.0f;
    return cut;
 }
 

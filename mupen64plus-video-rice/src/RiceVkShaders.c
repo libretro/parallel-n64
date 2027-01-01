@@ -276,7 +276,9 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, unsigned *c
                 if (spv_if(m, &k, flag(m, flags, key, RICE_VK_ALPHA)))
                 {
                     spv_if_t d;
-                    if (spv_if(m, &d, spv_cond(spv_lt(m, spv_x(m, spv_load(m, out), 3), ref))))
+                    spv_v a = spv_x(m, spv_load(m, out), 3), test = value(m, ubo, U_TEST);
+                    spv_v edge = spv_vec2(m, spv_x(m, test, 2), spv_x(m, test, 3));
+                    if (spv_if(m, &d, spv_cond(spv_lt(m, a, spv_edge_least(m, a, ref, edge)))))
                         spv_kill(m);
                     spv_endif(m, &d);
                 }

@@ -20,8 +20,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <string.h>
 
 #include "RiceCombinerText.h"
+#include "../../Graphics/RDP/rdp_edge.h"
 
-#define ALPHA_TEST "    if(gl_FragColor.a < AlphaRef) discard;                        \n"
+#define ALPHA_TEST "    if(gl_FragColor.a < edgeLeast(gl_FragColor.a, AlphaRef, AlphaEdge)) discard; \n"
 
 static const char *fragmentHeader =
 "#define saturate(x) clamp( x, 0.0, 1.0 )                   \n"
@@ -30,8 +31,10 @@ static const char *fragmentHeader =
 "#define mediump                                            \n"
 "#define highp                                              \n"
 #else
+RDP_EDGE_EXTENSION
 "precision lowp float;                                      \n"
 #endif
+RDP_EDGE_GLSL
 "#ifdef NEED_TEX0                                           \n"
 "uniform sampler2D uTex0;                                   \n"
 "#endif                                                     \n"
@@ -46,7 +49,8 @@ static const char *fragmentHeader =
 "uniform vec4 PrimFrac;                                     \n"
 "uniform vec4 KeyCenter;                                    \n"
 "uniform vec4 KeyScale;                                     \n"
-"uniform float AlphaRef;                                    \n"
+"uniform highp float AlphaRef;                              \n"
+"uniform highp vec2 AlphaEdge;                              \n"
 "uniform vec4 FogColor;                                     \n"
 "                                                           \n"
 "varying highp vec4 vShadeColorW;                           \n"

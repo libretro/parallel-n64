@@ -198,7 +198,8 @@ extern int ACEncodeD[];
 void Combiner_Init(void);
 void Combiner_Destroy(void);
 void Combiner_Set(uint64_t mux, int flags);
-/* the least alpha that is drawn, below 0 for all; of 0 the more than it are */
+/* the least alpha that is drawn, below 0 for all; of 0 the more than it are
+ * (and of an edge, by GDP_CVG_ALPHA_EDGE, rdp_edge.h's) */
 float Combiner_AlphaCut(void);
 /* what the RDP's blender makes of the pixel, 0 where a GPU cannot */
 int Combiner_Blender(rdp_blender *solved);

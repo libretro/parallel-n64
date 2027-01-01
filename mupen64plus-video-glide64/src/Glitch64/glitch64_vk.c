@@ -127,6 +127,7 @@ static struct
    uint32_t blend_rgba;
 
    int alpha_test, alpha_ref, alpha_func;
+   float alpha_edge[2];
    int dither;
    int three_point[2];
    int cull, depth_func, depth_mask, depth_on, bias;
@@ -331,6 +332,8 @@ void vk_flush(void)
       flags |= G64VK_3POINT0;
    if (vk.three_point[1])
       flags |= G64VK_3POINT1;
+   vk.values.test[0] = vk.alpha_edge[0];
+   vk.values.test[1] = vk.alpha_edge[1];
    vk.values.test[3] = VK_ALPHA_REF;
    draw_bound(n, flags);
 }
@@ -480,12 +483,22 @@ void vk_grAlphaTestFunction(int32_t function, uint8_t value, int set_alpha_ref)
 {
    const int test = function != GR_CMP_ALWAYS;
    const int ref = set_alpha_ref ? value : vk.alpha_ref;
-   if (vk.alpha_func == function && vk.alpha_test == test && vk.alpha_ref == ref)
+   if (vk.alpha_func == function && vk.alpha_test == test && vk.alpha_ref == ref && vk.alpha_edge[0] == 0.0f)
       return;
    vk_flush();
+   vk.alpha_edge[0] = vk.alpha_edge[1] = 0.0f;
    vk.alpha_func = function;
    vk.alpha_test = test;
    vk.alpha_ref = ref;
+}
+
+void vk_grAlphaTestEdge(float x, float y)
+{
+   if (vk.alpha_edge[0] == x && vk.alpha_edge[1] == y)
+      return;
+   vk_flush();
+   vk.alpha_edge[0] = x;
+   vk.alpha_edge[1] = y;
 }
 
 void vk_grStippleMode(int32_t mode)
@@ -704,6 +717,7 @@ static void reset_state(void)
    }
    memset(vk.key, 0, sizeof(vk.key));
    vk.alpha_test = 0;
+   vk.alpha_edge[0] = vk.alpha_edge[1] = 0.0f;
    vk.alpha_func = GR_CMP_ALWAYS;
    vk.dither = 0;
    for (i = 0; i < 2; i++)

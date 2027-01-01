@@ -372,6 +372,7 @@ static void locate_uniforms(RiceCombinerProgram *res)
     res->KeyCenterLocation = glGetUniformLocation(res->programID, "KeyCenter");
     res->KeyScaleLocation  = glGetUniformLocation(res->programID, "KeyScale");
     res->AlphaRefLocation  = glGetUniformLocation(res->programID, "AlphaRef");
+    res->AlphaEdgeLocation = glGetUniformLocation(res->programID, "AlphaEdge");
     res->FogColorLocation  = glGetUniformLocation(res->programID, "FogColor");
 }
 
@@ -496,7 +497,7 @@ static int build_program(int draw)
     RiceCombiner *c = &rice_combiner;
     RiceCombinerProgram res;
     GLint success;
-    char tmpShader[4096];
+    char tmpShader[RICE_COMBINER_TEXT_SIZE + 64];
     const char *shaderSource = tmpShader;
     int slot;
 
@@ -760,6 +761,12 @@ static void set_constants(int index)
             prog->AlphaRef = rice_combiner.alphaRef;
             glUniform1f(prog->AlphaRefLocation, rice_combiner.alphaRef);
         }
+    }
+
+    if (prog->AlphaEdgeLocation != -1 && memcmp(rice_render.edge, prog->AlphaEdge, sizeof(prog->AlphaEdge)))
+    {
+        memcpy(prog->AlphaEdge, rice_render.edge, sizeof(prog->AlphaEdge));
+        glUniform2f(prog->AlphaEdgeLocation, prog->AlphaEdge[0], prog->AlphaEdge[1]);
     }
 }
 

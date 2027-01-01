@@ -243,7 +243,7 @@ void update(void)
    }
 
    // Alpha compare
-   if (rdp.render_mode_changed & 0x00FF7088) /* what GDP_CVG_ALPHA_CUTS and _LEAST read */
+   if (rdp.render_mode_changed & 0x00FF7088) /* what GDP_CVG_ALPHA_CUTS and _EDGE read */
    {
       FRDP (" |- render_mode_changed alpha compare - on: %s\n",
             str_yn[(gDP.otherMode.l & CULL_FRONT)?1:0]);
@@ -309,7 +309,7 @@ void update(void)
       else
       {
          if (rdp.flags & ALPHA_COMPARE)
-            grAlphaTestFunction (GR_CMP_GEQUAL, GDP_CVG_ALPHA_LEAST(gDP.otherMode), 1);
+            grAlphaTestFunction (GR_CMP_GEQUAL, GDP_CVG_ALPHA_LEAST, 1);
          else if (gDP.otherMode.alphaCompare == 3 && (!gDP.otherMode.alphaCvgSel || gDP.otherMode.cvgXAlpha))
             /* with a chance, below: none is not given one */
             grAlphaTestFunction (GR_CMP_GREATER, 0x00, 1);
@@ -334,6 +334,12 @@ void update(void)
          //LRDP (" |- alpha compare: dither disabled\n");
          grStippleMode(GR_STIPPLE_DISABLE);
       }
+   }
+
+   /* (every time: the scale is that of the image drawn to) */
+   {
+      const bool edge = (rdp.flags & ALPHA_COMPARE) && GDP_CVG_ALPHA_EDGE(gDP.otherMode);
+      grAlphaTestEdge (edge ? rdp.scale_x : 0.0f, edge ? rdp.scale_y : 0.0f);
    }
 
    // Cull mode (leave this in for z-clipped triangles)

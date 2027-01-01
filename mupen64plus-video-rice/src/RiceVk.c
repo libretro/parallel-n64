@@ -578,6 +578,8 @@ void rice_vk_cycle_combine(const int ops[16], int flags, int fog, int alpha_test
     vk.cur = vk.r ? own_find(key) : NULL;
     take_values();
     vk.values.test[0] = alpha_ref;
+    vk.values.test[2] = rice_render.edge[0];
+    vk.values.test[3] = rice_render.edge[1];
 }
 
 /* ---- drawing ---- */

@@ -77,14 +77,19 @@ void RiceRender_SetAlphaTestEnable(int enable)
 
 void RiceRender_InitOtherModes(void)
 {
+    bool edge;
+
     /* What the alpha has to be. The compare's, where the alpha is not the
      * coverage, which is whole: the blend color's, or a chance, that none is
      * not given. (0 is none here too.) And the coverage times the alpha's. */
     rice_render.alphaCut = 0;
     if ( (gRDP.otherMode.alpha_compare & 1) && (!gRDP.otherMode.alpha_cvg_sel || gRDP.otherMode.cvg_x_alpha) )
         rice_render.alphaCut = gRDP.otherMode.alpha_compare == 1 && rice_render.alpha ? rice_render.alpha : 1;
-    if ( GDP_CVG_ALPHA_CUTS(gDP.otherMode) && rice_render.alphaCut < (uint32_t)GDP_CVG_ALPHA_LEAST(gDP.otherMode) )
-        rice_render.alphaCut = GDP_CVG_ALPHA_LEAST(gDP.otherMode);
+    if ( GDP_CVG_ALPHA_CUTS(gDP.otherMode) && rice_render.alphaCut < GDP_CVG_ALPHA_LEAST )
+        rice_render.alphaCut = GDP_CVG_ALPHA_LEAST;
+    edge = GDP_CVG_ALPHA_EDGE(gDP.otherMode);
+    rice_render.edge[0] = edge ? windowSetting.fMultX : 0.0f;
+    rice_render.edge[1] = edge ? windowSetting.fMultY : 0.0f;
     rice_combiner.alphaTest = rice_render.alphaCut != 0;
 
     if( options.enableHackForGames == HACK_FOR_SOUTH_PARK_RALLY && rice_render.mux == UINT64_C(0x00121824ff33ffff) &&

@@ -7,6 +7,7 @@
 #include "Textures.h"
 #include "Config.h"
 #include "gln64VkValues.h"
+#include "../../Graphics/RDP/rdp_edge.h"
 
 ShaderProgram *scProgramRoot = NULL;
 ShaderProgram *scProgramCurrent = NULL;
@@ -49,7 +50,10 @@ const char *_frag_header = "                                \n"
 "#define highp                                              \n"
 "#define lowp                                               \n"
 "#define mediump                                            \n"
+#else
+RDP_EDGE_EXTENSION
 #endif
+RDP_EDGE_GLSL
 "uniform sampler2D uTex0;                                   \n"\
 "uniform sampler2D uTex1;                                   \n"\
 "uniform sampler2D uTexNoise;                               \n"\
@@ -57,6 +61,7 @@ const char *_frag_header = "                                \n"
 "uniform lowp vec4 uPrimColor;                              \n"\
 "uniform lowp vec4 uFogColor;                               \n"\
 "uniform highp float uAlphaRef;                             \n"\
+"uniform highp vec2 uAlphaEdge;                             \n"\
 "uniform lowp float uPrimLODFrac;                           \n"\
 "uniform lowp float uK4;                                    \n"\
 "uniform lowp float uK5;                                    \n"\
@@ -157,7 +162,8 @@ static const char *_uber_body =
 "   gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor.rgb, vShadeColor.a); \n"
 "if (uTest.y > 0.5)                                         \n"
 "{                                                          \n"
-"   bool failed = uTest.z > 0.5 ? gl_FragColor.a < uAlphaRef : gl_FragColor.a <= uAlphaRef; \n"
+"   highp float least = edgeLeast(gl_FragColor.a, uAlphaRef, uAlphaEdge); \n"
+"   bool failed = uTest.z > 0.5 ? gl_FragColor.a < least : gl_FragColor.a <= least; \n"
 "   if (failed)                                             \n"
 "   {                                                       \n"
 "      if (uTest.w > 0.5) gl_FragColor.a = 0.0;             \n"
@@ -346,6 +352,7 @@ static void place_uniforms(ShaderProgram *p)
    p->uniforms.uFogColor.loc        = GLN64_VK_FOG_COLOR;
    p->uniforms.uRenderState.loc     = GLN64_VK_RENDER;
    p->uniforms.uAlphaRef.loc        = GLN64_VK_ALPHA_REF;
+   p->uniforms.uAlphaEdge.loc       = GLN64_VK_ALPHA_EDGE;
    p->uniforms.uTexScale.loc        = GLN64_VK_TEX_SCALE;
    p->uniforms.uThreePoint.loc      = GLN64_VK_THREE_POINT;
    p->uniforms.uTexOffset[0].loc    = GLN64_VK_TEX_OFFSET;
@@ -417,6 +424,7 @@ static void locate_uniforms(ShaderProgram *p)
    LocateUniform(uFogColor);
    LocateUniform(uRenderState);
    LocateUniform(uAlphaRef);
+   LocateUniform(uAlphaEdge);
    LocateUniform(uTexScale);
    LocateUniform(uThreePoint);
    LocateUniform(uTexOffset[0]);
@@ -445,9 +453,17 @@ static const float *fog_color(void)
    return c ? c : &gDP.fogColor.r;
 }
 
+/* rdp_edge.h's edge: an N64 pixel's size, 0 where the alpha test is no edge's */
+static void alpha_edge(float *edge)
+{
+   const bool is = gDP.otherMode.cycleType < G_CYC_COPY && GDP_CVG_ALPHA_EDGE(gDP.otherMode);
+   edge[0] = is ? OGL.scaleX : 0.0f;
+   edge[1] = is ? OGL.scaleY : 0.0f;
+}
+
 static void force_uniforms(void)
 {
-   float offsetS, offsetT;
+   float offsetS, offsetT, edge[2];
 
    SC_ForceUniform1i(uTex0, 0);
    SC_ForceUniform1i(uTex1, 1);
@@ -460,6 +476,8 @@ static void force_uniforms(void)
    SC_ForceUniform4fv(uFogColor, fog_color());
    SC_ForceUniform1f(uRenderState, (float) OGL.renderState);
    SC_ForceUniform1f(uAlphaRef, ShaderCombiner_AlphaRef());
+   alpha_edge(edge);
+   SC_ForceUniform2f(uAlphaEdge, edge[0], edge[1]);
    SC_ForceUniform2f(uTexScale, gSP.texture.scales, gSP.texture.scalet);
 
    if (gSP.textureTile[0])
@@ -676,7 +694,7 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
    if (flags&SC_ALPHAENABLED)
    {
       if (flags&SC_ALPHAGREATER)
-         buffer += sprintf(buffer, "if (gl_FragColor.a < uAlphaRef) %s;\n", config.hackAlpha ? "gl_FragColor.a = 0" : "discard");
+         buffer += sprintf(buffer, "if (gl_FragColor.a < edgeLeast(gl_FragColor.a, uAlphaRef, uAlphaEdge)) %s;\n", config.hackAlpha ? "gl_FragColor.a = 0" : "discard");
       else
          buffer += sprintf(buffer, "if (gl_FragColor.a <= uAlphaRef) %s;\n", config.hackAlpha ? "gl_FragColor.a = 0" : "discard");
    }
@@ -716,6 +734,14 @@ static ShaderProgram *ShaderCombiner_Compile(DecodedMux *dmux, int flags, int dr
 
    locate_uniforms(prog);
    return prog;
+}
+
+void ShaderCombiner_UpdateAlphaTest(void)
+{
+   float edge[2];
+   alpha_edge(edge);
+   SC_SetUniform1f(uAlphaRef, ShaderCombiner_AlphaRef());
+   SC_SetUniform2f(uAlphaEdge, edge[0], edge[1]);
 }
 
 void ShaderCombiner_UpdateBlendColor(void)

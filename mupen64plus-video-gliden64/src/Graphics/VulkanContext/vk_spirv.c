@@ -740,6 +740,28 @@ static spv_v ext3(spv_module *m, uint32_t inst, spv_v a, spv_v b, spv_v c)
 spv_v spv_dfdx(spv_module *m, spv_v a) { return mk(unary(m, OP_DPDX, spv_type(m, a.t), a.id), a.t); }
 spv_v spv_dfdy(spv_module *m, spv_v a) { return mk(unary(m, OP_DPDY, spv_type(m, a.t), a.id), a.t); }
 spv_v spv_fwidth(spv_module *m, spv_v a) { return mk(unary(m, OP_FWIDTH, spv_type(m, a.t), a.id), a.t); }
+
+spv_v spv_edge_least(spv_module *m, spv_v alpha, spv_v ref, spv_v scale)
+{
+   spv_var least;
+   spv_if_t edge;
+   /* short, for who has no derivatives has few instructions too: a scale is
+    * never below a sixteenth */
+   if (m->less & SPV_LESS_SLOPES)
+      return spv_max(m, ref, spv_min(m, spv_mul(m, spv_x(m, scale, 0), spv_f(m, 8.0f)), spv_f(m, 0.5f)));
+   least = spv_local(m, T_F1);
+   spv_store(m, least, ref);
+   if (spv_if(m, &edge, spv_cond(spv_gt(m, spv_x(m, scale, 0), spv_f(m, 0.0f)))))
+   {
+      spv_v dx = spv_mul(m, spv_abs(m, spv_dfdx(m, alpha)), spv_x(m, scale, 0));
+      spv_v dy = spv_mul(m, spv_abs(m, spv_dfdy(m, alpha)), spv_x(m, scale, 1));
+      spv_v slope = spv_add(m, spv_max(m, dx, dy), spv_mul(m, spv_f(m, 0.4f), spv_min(m, dx, dy)));
+      spv_store(m, least, spv_max(m, ref, spv_min(m, spv_add(m, spv_f(m, 0.125f), spv_mul(m, spv_f(m, 1.5f), slope)), spv_f(m, 0.5f))));
+   }
+   spv_endif(m, &edge);
+   return spv_load(m, least);
+}
+
 spv_v spv_clamp(spv_module *m, spv_v a, float lo, float hi) { return ext3(m, GL_FCLAMP, a, spv_f(m, lo), spv_f(m, hi)); }
 spv_v spv_mix(spv_module *m, spv_v a, spv_v b, spv_v t) { return ext3(m, GL_FMIX, a, b, t); }
 spv_v spv_step(spv_module *m, spv_v edge, spv_v x) { return ext2(m, GL_STEP, edge, x); }

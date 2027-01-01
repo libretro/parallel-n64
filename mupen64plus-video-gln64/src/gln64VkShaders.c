@@ -335,7 +335,7 @@ static const uint32_t *write_fragment(spv_module *m, const int *key, int three_p
       spv_endif(m, &f);
       if (spv_if(m, &f, flag(m, flags, key, GLN64_VK_ALPHA)))
       {
-         spv_v a = spv_x(m, spv_load(m, out), 3), ref = spv_x(m, k, 0);
+         spv_v a = spv_x(m, spv_load(m, out), 3), ref = spv_edge_least(m, a, spv_x(m, k, 0), vec4_of(m, ubo, GLN64_VK_ALPHA_EDGE));
          spv_if_t gt, fail, hack;
          spv_var failed = spv_local(m, T_BOOL);
          if (spv_if(m, &gt, flag(m, flags, key, GLN64_VK_GREATER)))

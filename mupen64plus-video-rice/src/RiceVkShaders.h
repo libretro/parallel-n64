@@ -41,7 +41,7 @@ typedef struct rice_vk_values
     float env_frac[4];   /* LODFrac / 255 in each */
     float prim_frac[4];  /* primLODFrac / 255 in each */
     float fog_color[4];
-    float test[4];       /* the alpha test's reference */
+    float test[4];       /* the alpha test's reference; zw: rdp_edge.h's edge */
     float fill[4];       /* the FILL cycle's colour */
     float key_center[4]; /* the key's center, and K4 */
     float key_scale[4];  /* its scale, and K5 */

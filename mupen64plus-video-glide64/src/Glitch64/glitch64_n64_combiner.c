@@ -376,7 +376,7 @@ size_t glitch64_n64_fragment(const glitch64_n64_combiner *c, char *out, size_t c
       ok &= cycle(c, i, c->two_cycle && i == 1, out, cap, &len);
 
    /* the alpha test, on the combiner's alpha, before the blender */
-   ok &= put(out, cap, &len, "  n64C = clamp(n64C, 0.0, 1.0); \n  if (n64C.a <= alphaRef) discard; \n");
+   ok &= put(out, cap, &len, "  n64C = clamp(n64C, 0.0, 1.0); \n  if (n64C.a <= edgeLeast(n64C.a, alphaRef, alphaEdge)) discard; \n");
    if (c->flags & GLITCH64_N64_BLEND0)
       ok &= blend_cycle(c, c->blend[0], 1, out, cap, &len);
    ok &= blend_cycle(c, c->blend[1], (c->flags & GLITCH64_N64_BLEND1) != 0, out, cap, &len);

@@ -32,7 +32,7 @@ extern "C" {
  * texels it samples (either may be NULL); @out holds
  * RICE_COMBINER_TEXT_SIZE. The #version, FOG and ALPHA_TEST lines go
  * before it. */
-#define RICE_COMBINER_TEXT_SIZE 4092
+#define RICE_COMBINER_TEXT_SIZE 6144
 void RiceCombiner_ProgramText(DecodedMux *mux, char *out, bool *needT0, bool *needT1);
 
 /* The same for Vulkan's one program (RiceVkShaders.h): each stage's A, B,

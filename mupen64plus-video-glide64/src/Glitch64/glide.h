@@ -138,6 +138,9 @@ void glide64CloseWindow(void);
 void grAlphaBlendFunction(uint32_t rgb_sf, uint32_t rgb_df, uint32_t alpha_sf, uint32_t alpha_df);
 
 void  grAlphaTestFunction( int32_t function, uint8_t value, int set_alpha_ref);
+/* the alpha test is also a cut-out edge's, an N64 pixel that many pixels wide
+ * and high; 0 for none, as grAlphaTestFunction leaves it */
+void  grAlphaTestEdge( float x, float y );
 
 void grClipWindow(uint32_t minx, uint32_t miny, uint32_t maxx, uint32_t maxy);
 

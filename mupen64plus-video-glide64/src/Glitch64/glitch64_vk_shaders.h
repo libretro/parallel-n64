@@ -28,7 +28,7 @@ typedef struct glitch64_vk_values
    float tex_sizes[4];   /* what the texture coordinates are divided by: tile 0, tile 1 */
    float exact_sizes[4]; /* the textures' sizes in texels: tile 0, tile 1 */
    float window[4];      /* half the window's width and height, y's sign */
-   float test[4];        /* w: the alpha test's reference, -1 none */
+   float test[4];        /* w: the alpha test's reference, -1 none; xy: rdp_edge.h's edge */
    float blend_color[4]; /* the blender's blend colour */
    float convert[4];     /* K0 to K3, 2k + 1 over 256 (GLITCH64_N64_CONVERT1) */
 } glitch64_vk_values;

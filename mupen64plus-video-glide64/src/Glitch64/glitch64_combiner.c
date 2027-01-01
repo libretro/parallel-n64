@@ -41,6 +41,7 @@
 #include "../../libretro/libretro_private.h"
 
 #include "../../Graphics/RDP/RDP_state.h"
+#include "../../../Graphics/RDP/rdp_edge.h"
 
 float glide64_pow(float a, float b);
 
@@ -63,6 +64,7 @@ typedef struct _shader_program_key
    int exactSizes_location;
    int fogColor_location;
    int alphaRef_location;
+   int alphaEdge_location;
 
    int n64Prim_location;
    int n64Env_location;
@@ -86,6 +88,7 @@ typedef struct _shader_program_key
 } shader_program_key;
 
 static int alpha_ref, alpha_func;
+static float alpha_edge[2];
 /* what alpha is to be more than (the shaders' test): of GR_CMP_GEQUAL, half a
  * step less than what it is to have */
 #define ALPHA_REF (alpha_test ? (alpha_ref - (alpha_func == GR_CMP_GEQUAL ? 0.5f : 0.0f)) / 255.0f : -1.0f)
@@ -163,15 +166,18 @@ static void n64_upload(const shader_program_key *prog);
 static const char* fragment_shader_header =
 SHADER_HEADER
 #if defined(HAVE_OPENGLES) // Desktop GL fix
+RDP_EDGE_EXTENSION
 "precision lowp float;          \n"
 #else
 "#define highp                  \n"
 #endif
+RDP_EDGE_GLSL
 "uniform sampler2D texture0;    \n"
 "uniform sampler2D texture1;    \n"
 "uniform highp vec4 exactSizes; \n"  //textureSizes doesn't contain the correct sizes, use this one instead for offset calculations
 "uniform vec3 fogColor;         \n"
-"uniform float alphaRef;        \n"
+"uniform highp float alphaRef;  \n"
+"uniform highp vec2 alphaEdge;  \n"
 "uniform vec4 n64Prim;          \n"
 "uniform vec4 n64Env;           \n"
 "uniform vec4 n64Const;         \n"
@@ -372,7 +378,7 @@ UBER_INPUTS
 UBER_CYCLE(0)
 UBER_CYCLE(1)
 "  n64C = clamp(n64C, 0.0, 1.0); \n"
-"  if (n64C.a <= alphaRef) discard; \n"
+"  if (n64C.a <= edgeLeast(n64C.a, alphaRef, alphaEdge)) discard; \n"
 "  float n64InA = n64Flags2.y > 0.5 ? 1.0 : n64C.a; \n"
 "  if (n64Flags0.y > 0.5) { \n"
 "    float a = n64BlAl(n64Blend0.y, n64InA, sh.a); \n"
@@ -528,6 +534,7 @@ static void shader_find_uniforms(shader_program_key *shader)
    shader->exactSizes_location     = glGetUniformLocation(prog, "exactSizes");
    shader->fogColor_location       = glGetUniformLocation(prog, "fogColor");
    shader->alphaRef_location       = glGetUniformLocation(prog, "alphaRef");
+   shader->alphaEdge_location      = glGetUniformLocation(prog, "alphaEdge");
    shader->n64Prim_location        = glGetUniformLocation(prog, "n64Prim");
    shader->n64Env_location         = glGetUniformLocation(prog, "n64Env");
    shader->n64Const_location       = glGetUniformLocation(prog, "n64Const");
@@ -909,25 +916,11 @@ static void combiner_cache_save(void)
 static bool uber_text(void)
 {
    const char *main_at = strstr(fragment_shader_header, "void main()");
-   size_t head;
 
    if (!main_at)
       return false;
    fragment_shader[0] = '\0';
-#if defined(HAVE_OPENGLES)
-   if (n64_derivatives)
-   {
-      strcpy(fragment_shader, SHADER_HEADER);
-      strcat(fragment_shader, "#extension GL_OES_standard_derivatives : enable\n");
-      head = (size_t)(main_at - fragment_shader_header) - strlen(SHADER_HEADER);
-      strncat(fragment_shader, fragment_shader_header + strlen(SHADER_HEADER), head);
-   }
-   else
-#endif
-   {
-      head = (size_t)(main_at - fragment_shader_header);
-      strncat(fragment_shader, fragment_shader_header, head);
-   }
+   strncat(fragment_shader, fragment_shader_header, (size_t)(main_at - fragment_shader_header));
    strcat(fragment_shader, uber_inputs);
    strcat(fragment_shader, main_at);
    strcat(fragment_shader, uber_body_a);
@@ -1107,6 +1100,7 @@ static void update_uniforms(const shader_program_key *prog)
          (float)tex_exactWidth[0], (float)tex_exactHeight[0],
          (float)tex_exactWidth[1], (float)tex_exactHeight[1]);
    glUniform1f(prog->alphaRef_location, ALPHA_REF);
+   glUniform2f(prog->alphaEdge_location, alpha_edge[0], alpha_edge[1]);
    n64_upload(prog);
 }
 
@@ -1215,17 +1209,7 @@ void compile_shader(void)
    shader.n64_key2              = n64_key[2];
 
    glitch64_n64_from_key(n64_key, &n64);
-#if defined(HAVE_OPENGLES)
-   if (n64.flags & GLITCH64_N64_LOD)
-   {
-      /* the extension goes straight after #version */
-      strcpy(fragment_shader, SHADER_HEADER);
-      strcat(fragment_shader, "#extension GL_OES_standard_derivatives : enable\n");
-      strcat(fragment_shader, fragment_shader_header + strlen(SHADER_HEADER));
-   }
-   else
-#endif
-      strcpy(fragment_shader, fragment_shader_header);
+   strcpy(fragment_shader, fragment_shader_header);
    if (dither_enabled)
       strcat(fragment_shader, fragment_shader_dither);
    strcat(fragment_shader, three_point_filter[0] ? fragment_shader_readtex0color_3point : fragment_shader_readtex0color);
@@ -1452,12 +1436,24 @@ void grAlphaTestFunction( int32_t function, uint8_t value, int set_alpha_ref)
    GLITCH64_VK(vk_grAlphaTestFunction(function, value, set_alpha_ref));
    const bool test = (function == GR_CMP_ALWAYS) ? false : true;
    const int ref = (set_alpha_ref) ? value : alpha_ref;
-   if (alpha_func == function && alpha_test == test && alpha_ref == ref)
+   if (alpha_func == function && alpha_test == test && alpha_ref == ref && alpha_edge[0] == 0.0f)
       return;
    glitch64_flush();
+   alpha_edge[0] = alpha_edge[1] = 0.0f;
    alpha_func = function;
    alpha_test = test;
    alpha_ref = ref;
+   need_to_compile = 1;
+}
+
+void grAlphaTestEdge( float x, float y )
+{
+   GLITCH64_VK(vk_grAlphaTestEdge(x, y));
+   if (alpha_edge[0] == x && alpha_edge[1] == y)
+      return;
+   glitch64_flush();
+   alpha_edge[0] = x;
+   alpha_edge[1] = y;
    need_to_compile = 1;
 }
 

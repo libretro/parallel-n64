@@ -95,6 +95,8 @@ void OGL_UpdateScale(void)
       return;
    OGL.scaleX = gln64_scale(OGL_GetScreenWidth(), gln64VI.width);
    OGL.scaleY = gln64_scale(OGL_GetScreenHeight(), gln64VI.height);
+   /* (an edge's alpha test goes by it) */
+   gDP.changed |= CHANGED_RENDERMODE;
 }
 
 uint32_t OGL_GetScreenWidth(void)
@@ -434,7 +436,7 @@ static void _updateStates(void)
 
    if ((gDP.changed & (CHANGED_RENDERMODE | CHANGED_CYCLETYPE)))
    {
-      SC_SetUniform1f(uAlphaRef, ShaderCombiner_AlphaRef());
+      ShaderCombiner_UpdateAlphaTest();
       ShaderCombiner_UpdateFogColor();
    }
 
