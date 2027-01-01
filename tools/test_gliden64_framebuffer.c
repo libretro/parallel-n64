@@ -368,6 +368,7 @@ void gli_vi_state_init(gli_vi_state *_s) { viState = _s; viStateInits++; say("vi
 int gli_vi_update(gli_vi_state *_s, gli_vi_result *_r) { check(_s == viState, "the VI state carried"); *_r = viResult; say("vi"); return viOk; }
 static u32 srcArgs[6];
 static f32 srcScale;
+static s32 srcFirst;
 static gli_vi_result srcResult;
 void gli_vi_source(const gli_vi_result *_r, u32 _bufStart, u32 _bufWidth, u32 _bufHeight,
 		u32 _bufSize, f32 _bufScale, u32 _texRealHeight, gli_vi_source_rect *_o)
@@ -377,6 +378,7 @@ void gli_vi_source(const gli_vi_result *_r, u32 _bufStart, u32 _bufWidth, u32 _b
 	srcArgs[3] = _bufSize; srcArgs[4] = _texRealHeight;
 	srcScale = _bufScale;
 	memset(_o, 0, sizeof(*_o));
+	_o->srcY0 = srcFirst;
 	_o->srcHeight = 240;
 	_o->srcWidth = 7;
 }
@@ -1754,6 +1756,30 @@ static void test_render(void)
 	render();
 	check(srcResult.vi_vres == 240 && srcResult.vi_minhpass == 0 && srcResult.vi_maxhpass == 0 && srcResult.vi_v_start == 0,
 		"black bars removed");
+	/* the VI a row or more into the buffer: the added lines above, not the
+	 * rows stretched, but no more of them than were added */
+	{
+		const s32 rows = (s32)(p->fb.m_pTexture->realHeight / p->fb.m_scale);
+		p = vi_buffer();
+		viResult.vi_vres = 237;
+		viResult.vi_y_add = 1024;
+		srcFirst = rows - 240 + 1;
+		render();
+		check(presentSrc.srcY0 == rows - 240 && presentSrc.srcHeight == 240, "a row up, where there is none below");
+		p = vi_buffer();
+		viResult.vi_vres = 237;
+		viResult.vi_y_add = 1024;
+		srcFirst = rows - 240 + 10;
+		render();
+		check(presentSrc.srcY0 == rows - 240 + 7, "only the lines added");
+		p = vi_buffer();
+		viResult.vi_vres = 240;
+		viResult.vi_y_add = 1024;
+		srcFirst = rows - 240 + 1;
+		render();
+		check(presentSrc.srcY0 == rows - 240 + 1, "none added");
+		srcFirst = 0;
+	}
 	p = vi_buffer();
 	viResult.vi_vres = 213;
 	render();

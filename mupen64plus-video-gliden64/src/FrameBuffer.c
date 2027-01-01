@@ -601,7 +601,7 @@ static void list_render_buffer(void)
 	const s32 *srcCoord;
 	const s32 *dstCoord;
 	u32 vFullHeight, stride, eyes, eye, lastLine;
-	s32 hOffset, eyeWidth;
+	s32 hOffset, eyeWidth, added = 0;
 	int overscan;
 
 	if (config.frameBufferEmulation.enable == 0) {
@@ -629,6 +629,7 @@ static void list_render_buffer(void)
 		 * those of 213 or a wide one, has its bars: it would be at the top,
 		 * and what is after it in memory below it */
 		if (rdpRes.vi_vres >= 230) {
+			added = 240 - rdpRes.vi_vres;
 			rdpRes.vi_vres = 240;
 			rdpRes.vi_v_start = 0;
 		}
@@ -644,6 +645,19 @@ static void list_render_buffer(void)
 
 	gli_vi_source(&rdpRes, pBuffer->fb.m_startAddress, pBuffer->fb.m_width, pBuffer->fb.m_height,
 		pBuffer->fb.m_size, pBuffer->fb.m_scale, pBuffer->fb.m_pTexture->realHeight, &src);
+	if (added > 0) {
+		/* Of the lines added, those the buffer has no rows for are the ones
+		 * above, where a game starts the VI some rows down: without them the
+		 * rows there are would be stretched */
+		s32 up = src.srcY0 + src.srcHeight - (s32)(pBuffer->fb.m_pTexture->realHeight / pBuffer->fb.m_scale);
+		const s32 rows = (s32)(added * rdpRes.vi_y_add) >> 10;
+		if (up > rows)
+			up = rows;
+		if (up > src.srcY0)
+			up = src.srcY0;
+		if (up > 0)
+			src.srcY0 -= up;
+	}
 
 	stride = pBuffer->fb.m_width << pBuffer->fb.m_size >> 1;
 	lastLine = (u32)src.srcHeight - 1;
