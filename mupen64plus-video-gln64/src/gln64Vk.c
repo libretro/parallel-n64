@@ -29,7 +29,7 @@ static void gl_blend_func(GLenum src, GLenum dst)
 /* glsm's, until glN64 starts on Vulkan */
 #define GLSM_CALLS { \
    rglEnable, rglDisable, rglDepthMask, rglDepthFunc, rglDepthRange, rglPolygonOffset, \
-   rglClearColor, rglClear, rglCullFace, rglScissor, gl_blend_func, rglViewport, rglLineWidth, \
+   rglClearColor, rglClear, rglCullFace, rglScissor, gl_blend_func, rglBlendColor, rglViewport, rglLineWidth, \
    rglActiveTexture, rglBindTexture, rglTexParameteri, rglTexImage2D, rglGenTextures, \
    rglDeleteTextures, rglPixelStorei, rglUniform1i, rglUniform1f, rglUniform2f, rglUniform4fv, \
    rglEnableVertexAttribArray, rglDisableVertexAttribArray, rglVertexAttribPointer, \
@@ -194,6 +194,8 @@ static int vk_blend(GLenum f)
       case GL_SRC_ALPHA:           return VKR_BLEND_SRC_ALPHA;
       case GL_ONE_MINUS_SRC_ALPHA: return VKR_BLEND_INV_SRC_ALPHA;
       case GL_DST_ALPHA:           return VKR_BLEND_DST_ALPHA;
+      case GL_CONSTANT_ALPHA:      return VKR_BLEND_CONST_ALPHA;
+      case GL_ONE_MINUS_CONSTANT_ALPHA: return VKR_BLEND_INV_CONST_ALPHA;
    }
    return VKR_BLEND_ONE;
 }
@@ -217,7 +219,7 @@ static int vk_cmp(GLenum func)
 
 /* The blend functions glN64 sets (OpenGL.c's _setBlendMode), the first
  * blending off */
-#define VK_BLENDS 12
+#define VK_BLENDS 18
 static const GLenum vk_blends[VK_BLENDS][2] = {
    { GL_ONE, GL_ZERO },
    { GL_ONE, GL_ZERO },
@@ -230,7 +232,14 @@ static const GLenum vk_blends[VK_BLENDS][2] = {
    { GL_SRC_ALPHA, GL_ZERO },
    { GL_ONE, GL_SRC_ALPHA },
    { GL_ZERO, GL_SRC_ALPHA },
-   { GL_ZERO, GL_ZERO }
+   { GL_ZERO, GL_ZERO },
+   /* by the fog's alpha */
+   { GL_CONSTANT_ALPHA, GL_ONE },
+   { GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA },
+   { GL_ONE_MINUS_CONSTANT_ALPHA, GL_CONSTANT_ALPHA },
+   { GL_CONSTANT_ALPHA, GL_ZERO },
+   { GL_ZERO, GL_CONSTANT_ALPHA },
+   { GL_ONE, GL_CONSTANT_ALPHA }
 };
 
 static void blend_changed(void)
@@ -344,6 +353,12 @@ static void vk_blend_func(GLenum src, GLenum dst)
    blend_changed();
    if (vk.r)
       set_blend(src, dst);
+}
+
+static void vk_blend_color(GLclampf r, GLclampf g, GLclampf b, GLclampf a)
+{
+   if (vk.r)
+      vkr_blend_color(vk.r, r, g, b, a);
 }
 
 static void vk_viewport(GLint x, GLint y, GLsizei w, GLsizei h)
@@ -1173,7 +1188,7 @@ static void names_reset(void)
 /* the table on Vulkan */
 static const gln64_gl_calls vk_calls = {
    vk_enable, vk_disable, vk_depth_mask, vk_depth_func, vk_depth_range, vk_polygon_offset,
-   vk_clear_color, vk_clear, vk_cull_face, vk_scissor, vk_blend_func, vk_viewport, vk_line_width,
+   vk_clear_color, vk_clear, vk_cull_face, vk_scissor, vk_blend_func, vk_blend_color, vk_viewport, vk_line_width,
    vk_active_texture, vk_bind_texture, vk_tex_parameteri, vk_tex_image_2d, vk_gen_textures,
    vk_delete_textures, vk_pixel_storei, vk_uniform1i, vk_uniform1f, vk_uniform2f, vk_uniform4fv,
    vk_enable_attrib_array, vk_disable_attrib_array, vk_attrib_pointer,

@@ -42,13 +42,21 @@ static const GLenum blend_funcs[] =
     GL_ONE_MINUS_DST_COLOR,     /* BLEND_INVDESTCOLOR       = 10 */
     GL_SRC_ALPHA_SATURATE,      /* BLEND_SRCALPHASAT        = 11 */
     GL_SRC_ALPHA_SATURATE,      /* BLEND_BOTHSRCALPHA       = 12 */
-    GL_SRC_ALPHA_SATURATE       /* BLEND_BOTHINVSRCALPHA    = 13 */
+    GL_SRC_ALPHA_SATURATE,      /* BLEND_BOTHINVSRCALPHA    = 13 */
+    GL_CONSTANT_ALPHA,          /* BLEND_BLENDFACTOR        = 14 */
+    GL_ONE_MINUS_CONSTANT_ALPHA /* BLEND_INVBLENDFACTOR     = 15 */
 };
 
 static void oglblender_func(CBlender *b, uint32_t srcFunc, uint32_t desFunc)
 {
     (void)b;
     RGL_BlendFunc(blend_funcs[srcFunc], blend_funcs[desFunc]);
+}
+
+static void oglblender_factor(CBlender *b, float factor)
+{
+    (void)b;
+    RGL_BlendColor(factor, factor, factor, factor);
 }
 
 static void oglblender_enable(CBlender *b)
@@ -63,7 +71,7 @@ static void oglblender_disable(CBlender *b)
     RGL_Disable(BLEND);
 }
 
-static const CBlenderOps oglblender_ops = { oglblender_func, oglblender_enable, oglblender_disable };
+static const CBlenderOps oglblender_ops = { oglblender_func, oglblender_factor, oglblender_enable, oglblender_disable };
 static CBlender oglblender = { &oglblender_ops };
 
 CBlender *OGLBlender_Get(void)

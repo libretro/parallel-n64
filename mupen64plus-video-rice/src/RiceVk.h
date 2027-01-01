@@ -75,6 +75,7 @@ typedef struct rice_gl_calls
     void (*cull_face)(GLenum mode);
     void (*scissor)(GLint x, GLint y, GLsizei w, GLsizei h);
     void (*blend_func)(GLenum s, GLenum d);
+    void (*blend_color)(GLclampf r, GLclampf g, GLclampf b, GLclampf a);
     void (*viewport)(GLint x, GLint y, GLsizei w, GLsizei h);
     void (*active_texture)(GLenum unit);
     void (*bind_texture)(GLenum target, GLuint tex);
@@ -100,6 +101,7 @@ extern RICE_HIDDEN rice_gl_calls rice_gl;
 #define RGL_CullFace(f)            rice_gl.cull_face(f)
 #define RGL_Scissor(x, y, w, h)    rice_gl.scissor((x), (y), (w), (h))
 #define RGL_BlendFunc(s, d)        rice_gl.blend_func((s), (d))
+#define RGL_BlendColor(r, g, b, a) rice_gl.blend_color((r), (g), (b), (a))
 #define RGL_Viewport(x, y, w, h)   rice_gl.viewport((x), (y), (w), (h))
 #define RGL_ActiveTexture(u)       rice_gl.active_texture(u)
 #define RGL_BindTexture(t, tex)    rice_gl.bind_texture((t), (tex))

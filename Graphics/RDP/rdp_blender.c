@@ -41,6 +41,7 @@ int rdp_blender_solve(uint32_t l, int two, const float *blend, const float *fog,
    pixel.scale = 1.0f;
    pixel.add[0] = pixel.add[1] = pixel.add[2] = 0.0f;
    o->goes = 0;
+   o->constant = fog[3];
 
    for (; cycle < 2; cycle++)
    {
@@ -71,49 +72,31 @@ int rdp_blender_solve(uint32_t l, int two, const float *blend, const float *fog,
          o->dst = RDP_BLENDER_ONE;
          if (b == B_LEFT || b == B_ONE)
             break;
-         if (b != B_ZERO || (a != A_PIXEL && a != A_ZERO))
+         if (b != B_ZERO || a == A_SHADE)
             return 0;
-         o->dst = a == A_ZERO ? RDP_BLENDER_ZERO : one ? RDP_BLENDER_ONE : RDP_BLENDER_ALPHA;
+         o->dst = a == A_ZERO ? RDP_BLENDER_ZERO : a == A_FOG ? RDP_BLENDER_CONSTANT : one ? RDP_BLENDER_ONE : RDP_BLENDER_ALPHA;
          break;
       }
 
       if (p == C_MEMORY || m == C_MEMORY)
       {
-         /* each factor a number, or by the pixel's alpha */
+         /* by the pixel's alpha, or by the draw's fog alpha */
          const unsigned own = p == C_MEMORY ? m : p;
          enum rdp_blender_factor fa = RDP_BLENDER_ALPHA, fb = RDP_BLENDER_INV_ALPHA;
-         float na = 1.0f, nb = 1.0f, n;
 
          if (b == B_MEMORY || a == A_SHADE)
             return 0;
          if (constant)
          {
-            fa = af == 0.0f ? RDP_BLENDER_ZERO : RDP_BLENDER_ONE;
-            fb = af == 1.0f ? RDP_BLENDER_ZERO : RDP_BLENDER_ONE;
-            na = af;
-            nb = 1.0f - af;
+            fa = af == 0.0f ? RDP_BLENDER_ZERO : af == 1.0f ? RDP_BLENDER_ONE : RDP_BLENDER_CONSTANT;
+            fb = af == 0.0f ? RDP_BLENDER_ONE : af == 1.0f ? RDP_BLENDER_ZERO : RDP_BLENDER_INV_CONSTANT;
          }
          if (b != B_LEFT)
-         {
             fb = b == B_ONE ? RDP_BLENDER_ONE : RDP_BLENDER_ZERO;
-            nb = 1.0f;
-         }
          o->src = own == p ? fa : fb;
          o->dst = own == p ? fb : fa;
-         n = own == p ? nb : na;
-         /* what is there has no amount of the draw's */
-         if (o->dst == RDP_BLENDER_ONE && n != 1.0f)
-            return 0;
-         n = own == p ? na : nb;
-         if (o->src == RDP_BLENDER_ZERO)
-            break;
-         if (o->src != RDP_BLENDER_ONE)
-            n = 1.0f;
-         if (n == 1.0f && own == C_PIXEL)
-            break;
-         if (moved && own == C_PIXEL)
-            return 0;
-         pixel = times(&pixel, own, own == p ? pc : mc, n);
+         if (o->src != RDP_BLENDER_ZERO && own != C_PIXEL)
+            pixel = times(&pixel, own, own == p ? pc : mc, 1.0f);
          break;
       }
 

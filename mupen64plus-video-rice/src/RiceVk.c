@@ -47,7 +47,7 @@ static void gl_blend_func(GLenum src, GLenum dst)
 /* glsm's, until Rice opens on Vulkan */
 RICE_HIDDEN rice_gl_calls rice_gl = {
     rglEnable, rglDisable, rglIsEnabled, rglDepthMask, rglDepthFunc, rglPolygonOffset,
-    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, gl_blend_func, rglViewport,
+    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, gl_blend_func, rglBlendColor, rglViewport,
     rglActiveTexture, rglBindTexture, rglTexParameteri, rglGetTexParameteriv,
     gl_target, gl_target_delete
 };
@@ -80,7 +80,7 @@ const char *retro_get_system_directory(void);
 /* glsm's, given back as Rice closes on Vulkan */
 static const rice_gl_calls gl_calls = {
     rglEnable, rglDisable, rglIsEnabled, rglDepthMask, rglDepthFunc, rglPolygonOffset,
-    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, gl_blend_func, rglViewport,
+    rglClearColor, rglClearDepth, rglClear, rglCullFace, rglScissor, gl_blend_func, rglBlendColor, rglViewport,
     rglActiveTexture, rglBindTexture, rglTexParameteri, rglGetTexParameteriv,
     gl_target, gl_target_delete
 };
@@ -187,13 +187,15 @@ static int vk_blend(GLenum f)
         case GL_SRC_ALPHA:           return VKR_BLEND_SRC_ALPHA;
         case GL_ONE_MINUS_SRC_ALPHA: return VKR_BLEND_INV_SRC_ALPHA;
         case GL_DST_ALPHA:           return VKR_BLEND_DST_ALPHA;
+        case GL_CONSTANT_ALPHA:      return VKR_BLEND_CONST_ALPHA;
+        case GL_ONE_MINUS_CONSTANT_ALPHA: return VKR_BLEND_INV_CONST_ALPHA;
     }
     return VKR_BLEND_ONE;
 }
 
 /* The blend functions Rice sets (Blender.c, through OGLBlender.c, and
  * GraphicsContext.c's), the first blending off */
-#define VK_BLENDS 13
+#define VK_BLENDS 19
 static const GLenum vk_blends[VK_BLENDS][2] = {
     { GL_ONE, GL_ZERO },
     { GL_ONE, GL_ZERO },
@@ -207,7 +209,14 @@ static const GLenum vk_blends[VK_BLENDS][2] = {
     { GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA },
     { GL_ONE, GL_SRC_ALPHA },
     { GL_ZERO, GL_SRC_ALPHA },
-    { GL_ZERO, GL_ZERO }
+    { GL_ZERO, GL_ZERO },
+    /* by the fog's alpha */
+    { GL_CONSTANT_ALPHA, GL_ONE },
+    { GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA },
+    { GL_ONE_MINUS_CONSTANT_ALPHA, GL_CONSTANT_ALPHA },
+    { GL_CONSTANT_ALPHA, GL_ZERO },
+    { GL_ZERO, GL_CONSTANT_ALPHA },
+    { GL_ONE, GL_CONSTANT_ALPHA }
 };
 
 static void blend_changed(void)
@@ -347,6 +356,12 @@ static void vk_blend_func(GLenum src, GLenum dst)
     blend_changed();
     if (vk.r)
         set_blend(src, dst);
+}
+
+static void vk_blend_color(GLclampf r, GLclampf g, GLclampf b, GLclampf a)
+{
+    if (vk.r)
+        vkr_blend_color(vk.r, r, g, b, a);
 }
 
 static void vk_viewport(GLint x, GLint y, GLsizei w, GLsizei h)
@@ -1024,7 +1039,7 @@ static int make_frame(unsigned w, unsigned h)
 /* the table on Vulkan */
 static const rice_gl_calls vk_calls = {
     vk_enable, vk_disable, vk_is_enabled, vk_depth_mask, vk_depth_func, vk_polygon_offset,
-    vk_clear_color, vk_clear_depth, vk_clear, vk_cull_face, vk_scissor, vk_blend_func, vk_viewport,
+    vk_clear_color, vk_clear_depth, vk_clear, vk_cull_face, vk_scissor, vk_blend_func, vk_blend_color, vk_viewport,
     vk_active_texture, vk_bind_texture, vk_tex_parameteri, vk_get_tex_parameteriv,
     vk_target, vk_target_delete
 };

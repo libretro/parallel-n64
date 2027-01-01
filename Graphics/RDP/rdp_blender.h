@@ -18,13 +18,17 @@ enum rdp_blender_factor
    RDP_BLENDER_ZERO,
    RDP_BLENDER_ONE,
    RDP_BLENDER_ALPHA,      /* the combiner's */
-   RDP_BLENDER_INV_ALPHA
+   RDP_BLENDER_INV_ALPHA,
+   RDP_BLENDER_CONSTANT,   /* rdp_blender's constant: the GPU's blend constant */
+   RDP_BLENDER_INV_CONSTANT
 };
 
 typedef struct rdp_blender
 {
    /* the pixel's, and that of the color that is there */
    enum rdp_blender_factor src, dst;
+   /* the fog's alpha, where it is a factor */
+   float constant;
    /* first the pixel's color goes to toward[0..2] by toward[3]: the fog and
     * the blend color as far as they go by an amount that is the draw's */
    int   goes;

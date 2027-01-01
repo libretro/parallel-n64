@@ -75,8 +75,11 @@ bool Blender_Solve(rdp_blender *solved)
 void Blender_InitSolved(CBlender *b, const rdp_blender *solved)
 {
    /* by rdp_blender_factor */
-   static const uint32_t factors[4] = { BLEND_ZERO, BLEND_ONE, BLEND_SRCALPHA, BLEND_INVSRCALPHA };
+   static const uint32_t factors[6] = { BLEND_ZERO, BLEND_ONE, BLEND_SRCALPHA, BLEND_INVSRCALPHA,
+      BLEND_BLENDFACTOR, BLEND_INVBLENDFACTOR };
    b->ops->BlendFunc(b, factors[solved->src], factors[solved->dst]);
+   if (solved->src >= RDP_BLENDER_CONSTANT || solved->dst >= RDP_BLENDER_CONSTANT)
+      b->ops->Factor(b, solved->constant);
    if (solved->src == RDP_BLENDER_ONE && solved->dst == RDP_BLENDER_ZERO)
       b->ops->Disable(b);
    else

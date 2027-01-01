@@ -45,14 +45,15 @@ MODES = {
     "ZB_OVL_SURF": (ZC | IR | SAVE | FORCE | DEC, LEFT), "ZB_PCL_SURF": (ZC | ZU | FULL | OPA | DITHER, PASS), "OPA_SURF": (CLAMP | FORCE, PASS),
     "XLU_SURF": (IR | FULL | FORCE, LEFT), "TEX_EDGE": (AA | CLAMP | XA | SEL | FORCE, PASS), "CLD_SURF": (IR | SAVE | FORCE, LEFT),
     "PCL_SURF": (FULL | FORCE | DITHER, PASS), "ADD": (IR | SAVE | FORCE, (0, 1, 1, 2)), "NOOP": (0, (0, 0, 0, 0)),
+    # by the fog's alpha: and what it leaves of what is there, and the other way about
+    "fog's alpha": (IR | SAVE | FORCE, (0, 1, 1, 0)), "left by fog's": (IR | SAVE | FORCE, (1, 1, 0, 0)), "dimmed by fog's": (IR | SAVE | FORCE, (1, 1, 1, 3)),
+    "dimmed by alpha": (IR | SAVE | FORCE, (1, 0, 1, 3)),
     # and games' own: opaque and forced with a depth, and an alpha of all of it not selected
     "forced, depth": (ZC | ZU | FORCE | OPA, PASS), "unforced, left": (ZC | ZU | OPA, LEFT), "unforced": (IR, LEFT), "unforced, memory": (IR, MEM)}
 # and as a rectangle, which has no shade
-RECTANGLES = ("OPA_SURF", "XLU_SURF", "ADD")
+RECTANGLES = ("OPA_SURF", "XLU_SURF", "ADD", "fog's alpha")
 MODES.update({"rectangle " + name: MODES[name] for name in RECTANGLES})
 FIRST = {"one cycle": None, "a pass first": PASS, "fog by shade first": (3, 2, 0, 0), "fog first": (3, 1, 0, 0)}
-# glN64 and Rice move a color once, by the shade's alpha or by the draw's.
-ONCE = ("gln64", "rice")
 ALPHAS = (255, 160, 70, 0)
 WIDE, HIGH, ACROSS = 14, 12, 22
 
@@ -157,8 +158,6 @@ def main():
                         if len(set(want)) < 5:
                             wrong.append("angrylion draws too little")
                     for i, (name, alpha, _, _) in enumerate(cells()):
-                        if gfx in ONCE and first == FIRST["fog by shade first"] and name.endswith("ADD"):
-                            continue
                         if any(max(abs(p - q) for p, q in zip(got[j], want[j])) > NEAR for j in (2 * i, 2 * i + 1)):
                             wrong.append("%s of %d is %02x%02x%02x, not %02x%02x%02x" % ((name, alpha) + got[2 * i] + want[2 * i]))
                 except RuntimeError as e:

@@ -33,9 +33,11 @@ GlobalOptions options;
 static uint32_t src, dst;
 static int funcs, on, alphatest;   /* on: -1 not asked, 0 off, 1 on; alphatest the same */
 static void rec_func(CBlender *b, uint32_t s, uint32_t d) { (void)b; src = s; dst = d; funcs++; }
+static float factor;
+static void rec_factor(CBlender *b, float f) { (void)b; factor = f; }
 static void rec_enable(CBlender *b) { (void)b; on = 1; }
 static void rec_disable(CBlender *b) { (void)b; on = 0; }
-static const CBlenderOps recording = { rec_func, rec_enable, rec_disable };
+static const CBlenderOps recording = { rec_func, rec_factor, rec_enable, rec_disable };
 static CBlender blender = { &recording };
 
 void RiceRender_SetAlphaTestEnable(int enable) { alphatest = enable != 0; }
@@ -264,6 +266,12 @@ static void solved(void)
    CHECK(Blender_Solve(&s) && s.goes && s.toward[3] == 0.25f && s.toward[0] == 1.0f && s.toward[1] == 0.0f);
    mode(G_CYC_1CYCLE, 0x8000, 0, 1, 1, 0);
    CHECK(Blender_Solve(&s) && s.goes && s.toward[3] == 1.0f && s.toward[0] == 0x33 / 255.0f && s.toward[2] == 0x99 / 255.0f);
+   /* added by the fog's alpha, over the fog's by the shade's */
+   mode(G_CYC_2CYCLE, 0xc800 + 0x0112, 1, 0, 0, 0);
+   CHECK(Blender_Solve(&s) && !s.goes);
+   reset();
+   Blender_InitSolved(&blender, &s);
+   CHECK(ASKED(BLEND_BLENDFACTOR, BLEND_ONE, 1) && factor == 0.25f);
    /* the games' own, and no cycle that blends */
    options.enableHackForGames = HACK_FOR_COMMANDCONQUER;
    mode(G_CYC_1CYCLE, 0x0c08, 1, 0, 0, 0);

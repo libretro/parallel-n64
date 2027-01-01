@@ -224,12 +224,15 @@ static void _setBlendMode(void)
 
 	if (!own && Combiner_Blender(&solved)) {
 		/* by rdp_blender_factor */
-		static const GLenum factors[4] = { GL_ZERO, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA };
+		static const GLenum factors[6] = { GL_ZERO, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+			GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA };
 		if (solved.src == RDP_BLENDER_ONE && solved.dst == RDP_BLENDER_ZERO) {
 			GLN_Disable(BLEND);
 		} else {
 			GLN_Enable(BLEND);
 			GLN_BlendFunc(factors[solved.src], factors[solved.dst]);
+			if (solved.src >= RDP_BLENDER_CONSTANT || solved.dst >= RDP_BLENDER_CONSTANT)
+				GLN_BlendColor(solved.constant, solved.constant, solved.constant, solved.constant);
 		}
 		return;
 	}
@@ -248,91 +251,20 @@ static void _setBlendMode(void)
 	}
 
 	if (gDP.otherMode.forceBlender != 0 && gDP.otherMode.cycleType < G_CYC_COPY) {
+		/* what rdp_blender_solve has no answer to */
 		GLN_Enable(BLEND);
 
 		switch (blendmode)
 		{
-			// Mace objects
-			case 0x0382:
 			// Mace special blend mode, see GLSLCombiner.cpp
 			case 0x0091:
-			// 1080 Sky
-			case 0x0C08:
-			// Used LOTS of places
-			case 0x0F0A:
-			//DK64 blue prints
-			case 0x0302:
-			// Bomberman 2 special blend mode, see GLSLCombiner.cpp
-			case 0xA500:
-			//Sin and Punishment
-			case 0xCB02:
-			// Battlezone
-			// clr_in * a + clr_in * (1-a)
-			case 0xC800:
-			// Conker BFD
-			// clr_in * a_fog + clr_fog * (1-a)
-			// clr_in * 0 + clr_in * 1
-			case 0x07C2:
-			case 0x00C0:
-			//ISS64
-			case 0xC302:
-			// Donald Duck
-			case 0xC702:
 				GLN_BlendFunc(GL_ONE, GL_ZERO);
 				break;
-
-			case 0x0F1A:
-				if (gDP.otherMode.cycleType == G_CYC_1CYCLE)
-					GLN_BlendFunc(GL_ONE, GL_ZERO);
-				else
-					GLN_BlendFunc(GL_ZERO, GL_ONE);
-				break;
-
-			//Space Invaders
-			case 0x0448: // Add
-			case 0x055A:
-				GLN_BlendFunc( GL_ONE, GL_ONE );
-				break;
-
-			case 0xc712: // Pokemon Stadium?
-			case 0xAF50: // LOT in Zelda: MM
-			case 0x0F5A: // LOT in Zelda: MM
 			case 0x0FA5: // Seems to be doing just blend color - maybe combiner can be used for this?
 			case 0x5055: // Used in Paper Mario intro, I'm not sure if this is right...
 				//clr_in * 0 + clr_mem * 1
 				GLN_BlendFunc( GL_ZERO, GL_ONE );
 				break;
-
-			case 0x5F50: //clr_mem * 0 + clr_mem * (1-a)
-				GLN_BlendFunc( GL_ZERO, GL_ONE_MINUS_SRC_ALPHA );
-				break;
-
-			case 0xF550: //clr_fog * a_fog + clr_mem * (1-a)
-			case 0x0150: // spiderman
-			case 0x0550: // bomberman 64
-			case 0x0D18: //clr_in * a_fog + clr_mem * (1-a)
-				GLN_BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-				break;
-
-			case 0xC912: //40 winks, clr_in * a_fog + clr_mem * 1
-				GLN_BlendFunc(GL_SRC_ALPHA, GL_ONE);
-				break;
-
-			case 0x0040: // Fzero
-			case 0xC810: // Blends fog
-			case 0xC811: // Blends fog
-			case 0x0C18: // Standard interpolated blend
-			case 0x0C19: // Used for antialiasing
-			case 0x0050: // Standard interpolated blend
-			case 0x0051: // Standard interpolated blend
-			case 0x0055: // Used for antialiasing
-				GLN_BlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-				break;
-
-         case 0x5000: // V8 explosions
-            GLN_BlendFunc(GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA);
-            break;
-
 			default:
 				LOG(LOG_VERBOSE, "Unhandled blend mode=%x", gDP.otherMode.l >> 16);
 				/* neither P nor M the memory's: what is there does not show */

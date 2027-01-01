@@ -47,6 +47,8 @@ static int cycle_of(uint32_t l, int at, const float *now, float *out, float *sum
 
 static float factor(enum rdp_blender_factor f)
 {
+   if (f == RDP_BLENDER_CONSTANT || f == RDP_BLENDER_INV_CONSTANT)
+      return f == RDP_BLENDER_CONSTANT ? fog[3] : 1.0f - fog[3];
    return f == RDP_BLENDER_ZERO ? 0.0f : f == RDP_BLENDER_ONE ? 1.0f : f == RDP_BLENDER_ALPHA ? pixel[3] : 1.0f - pixel[3];
 }
 
@@ -135,12 +137,17 @@ static void known(void)
    CHECK(asks(0xC4112078, 1, RDP_BLENDER_ONE, RDP_BLENDER_ZERO, 1));
    CHECK(asks(0xC41049D8, 1, RDP_BLENDER_ALPHA, RDP_BLENDER_INV_ALPHA, 1));
    /* added */
-   CHECK(asks(0x04484340, 0, RDP_BLENDER_ONE, RDP_BLENDER_ONE, 1));
-   /* the coverage kept, the shade's alpha, and one of the draw's by which
-    * what is there is left */
+   CHECK(asks(0x04484340, 0, RDP_BLENDER_CONSTANT, RDP_BLENDER_ONE, 0));
+   /* and with the fog's by the shade's alpha first */
+   CHECK(asks(0xC9124340, 1, RDP_BLENDER_CONSTANT, RDP_BLENDER_ONE, 0));
+   /* by the fog's alpha, and what it leaves */
+   CHECK(asks(0x04404000, 0, RDP_BLENDER_CONSTANT, RDP_BLENDER_INV_CONSTANT, 0));
+   CHECK(asks(0xC9104000, 1, RDP_BLENDER_CONSTANT, RDP_BLENDER_INV_CONSTANT, 0));
+   CHECK(asks(0x44004000, 0, RDP_BLENDER_INV_CONSTANT, RDP_BLENDER_CONSTANT, 0));
+   CHECK(rdp_blender_solve(0xC9124340, 1, blend, fog, &b) && b.constant == fog[3]);
+   /* the coverage kept and the shade's alpha */
    CHECK(!rdp_blender_solve(0x00444000, 0, blend, fog, &b));
    CHECK(!rdp_blender_solve(0x08404000, 0, blend, fog, &b));
-   CHECK(!rdp_blender_solve(0x04404000, 0, blend, fog, &b));
 }
 
 int main(void)

@@ -32,6 +32,7 @@ typedef struct CBlender CBlender;
 typedef struct CBlenderOps
 {
     void (*BlendFunc)(CBlender *b, uint32_t srcFunc, uint32_t desFunc);   /* BLEND_ each */
+    void (*Factor)(CBlender *b, float factor);                             /* BLEND_BLENDFACTOR's */
     void (*Enable)(CBlender *b);
     void (*Disable)(CBlender *b);
 } CBlenderOps;
