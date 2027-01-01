@@ -20,6 +20,7 @@
 #include <Graphics/OpenGLContext/GLFunctions.h>
 #include <Graphics/OpenGLContext/opengl_GLInfo.h>
 #include <Graphics/OpenGLContext/opengl_CachedFunctions.h>
+#include "../../../../../Graphics/RDP/rdp_edge.h"
 #include "glsl_Utils.h"
 #include "glsl_CombinerProgramImpl.h"
 #include "glsl_Programs.h"
@@ -356,23 +357,11 @@ static const char *const tex_vars[] = {
 	NULL
 };
 
-/* The least alpha that is drawn where the coverage times the alpha cuts out.
- * The RDP needs one of a pixel's eight samples, an eighth: that is all where
- * the pixel is blended by the alpha. Of an edge (2) the VI then softens the
- * outermost N64 pixel by its coverage. Nothing does here, so the edge is as far
- * into that pixel as would still be seen of it: at half of the alpha where the
- * edge is sharper than a pixel, nearer to an eighth the softer it is. */
+/* the least alpha that is drawn where the coverage times the alpha cuts out:
+ * an eighth, and of an edge (2) rdp_edge.h's */
 static const char *const cvg_alpha[] = {
-	"lowp float cvgAlphaLeast(in mediump float alpha) {					\n"
-	"  if (uCvgXAlpha != 2) return 0.125;									\n"
-	"#if defined(GL_ES) && __VERSION__ < 300 && !defined(GL_OES_standard_derivatives)	\n"
-	"  return 0.5;															\n"
-	"#else																	\n"
-	"  mediump vec2 d = abs(vec2(dFdx(alpha), dFdy(alpha))) * uScreenScale;	\n"
-	"  mediump float slope = min(max(d.x, d.y) + 0.4 * min(d.x, d.y), 0.875);	\n"
-	"  return 0.125 + slope * (0.875 - 0.5 * slope);						\n"
-	"#endif																	\n"
-	"}																		\n",
+	RDP_EDGE_GLSL
+	"#define cvgAlphaLeast(alpha) edgeLeast(alpha, 0.125, uCvgXAlpha == 2 ? uScreenScale : vec2(0.0))	\n",
 	NULL
 };
 

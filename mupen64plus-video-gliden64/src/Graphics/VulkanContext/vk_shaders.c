@@ -1189,27 +1189,15 @@ static void sign_extend(E *e, spv_var v, int bit_c, int bit_abd)
 }
 
 /* cvgAlphaLeast of glsl_CombinerProgramBuilder.c: the least alpha whose
- * coverage is drawn, an edge's by how sharp it is in the N64's pixels */
+ * coverage is drawn, an edge's by how sharp it is */
 static spv_v cvg_alpha_least(E *e, spv_v alpha)
 {
    spv_module *m = e->m;
    spv_var least = spv_local(m, T_F1);
    spv_if_t edge;
+   spv_store(m, least, spv_f(m, 0.125f));
    if (spv_if(m, &edge, eq_i(e, u(e, U_cvgXAlpha), 2)))
-   {
-      spv_v half = spv_f(m, 0.5f);
-      if (!(m->less & SPV_LESS_SLOPES))
-      {
-         spv_v scale = u(e, U_screenScale);
-         spv_v dx = spv_mul(m, spv_abs(m, spv_dfdx(m, alpha)), spv_x(m, scale, 0));
-         spv_v dy = spv_mul(m, spv_abs(m, spv_dfdy(m, alpha)), spv_x(m, scale, 1));
-         spv_v slope = spv_min(m, spv_add(m, spv_max(m, dx, dy), spv_mul(m, spv_f(m, 0.4f), spv_min(m, dx, dy))), spv_f(m, 0.875f));
-         half = spv_add(m, spv_f(m, 0.125f), spv_mul(m, slope, spv_sub(m, spv_f(m, 0.875f), spv_mul(m, half, slope))));
-      }
-      spv_store(m, least, half);
-   }
-   if (spv_else(m, &edge))
-      spv_store(m, least, spv_f(m, 0.125f));
+      spv_store(m, least, spv_edge_least(m, alpha, spv_f(m, 0.125f), u(e, U_screenScale)));
    spv_endif(m, &edge);
    return spv_load(m, least);
 }
