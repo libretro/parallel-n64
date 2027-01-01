@@ -453,10 +453,10 @@ static uint32_t run_tv(void)
    return h;
 }
 
-/* what the C++ gave */
+/* what the C++ gave (the third but for Duke Nukem, whose hack is gone) */
 static const uint32_t golden[6] =
 {
-   0x427dae4cu, 0x81256824u, 0xab2810acu,
+   0x427dae4cu, 0x81256824u, 0x2aca043cu,
    0x5f79c8d9u, 0x78b4f379u, 0xc4fa4ab4u
 };
 

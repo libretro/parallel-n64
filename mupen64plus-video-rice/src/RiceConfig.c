@@ -313,10 +313,6 @@ void GenerateCurrentRomOptions(void)
     {
         options.enableHackForGames = HACK_FOR_TOPGEARRALLY;
     }
-    else if (string_starts_with_case_insensitive((const char*)g_curRomInfo.szGameName, "DUKE NUKEM"))
-    {
-        options.enableHackForGames = HACK_FOR_DUKE_NUKEM;
-    }
     else if (string_starts_with_case_insensitive((const char*)g_curRomInfo.szGameName, "MARIOKART64"))
     {
         options.enableHackForGames = HACK_FOR_MARIO_KART;

@@ -287,7 +287,7 @@ bool RiceRender_FillRect(int nX0, int nY0, int nX1, int nY1, uint32_t dwColor)
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY)
         RiceGL_ZBufferEnable(false);
     else
-        dwColor = gRDP.primitiveColor;
+        dwColor = 0; /* the shade: a rectangle has none */
 
     depth = RiceRender_RectDepth();
 
@@ -362,12 +362,6 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
     float t0u0, t0u1, t0v0, t0v1;
     TexCord uv1[2];
 
-    if (options.enableHackForGames == HACK_FOR_DUKE_NUKEM)
-    {
-        colorFlag = true;
-        diffuseColor = 0;
-    }
-
     if (status.bVIOriginIsUpdated == true && currentRomOptions.screenUpdateSetting == SCREEN_UPDATE_AT_1ST_PRIMITIVE)
     {
         status.bVIOriginIsUpdated = false;
@@ -391,7 +385,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
 
     if (!(rice_combiner.tex0Enabled || rice_combiner.tex1Enabled) && gRDP.otherMode.cycle_type != G_CYC_COPY)
     {
-        RiceRender_FillRect(nX0, nY0, nX1, nY1, gRDP.primitiveColor);
+        RiceRender_FillRect(nX0, nY0, nX1, nY1, 0);
         return true;
     }
 
@@ -468,7 +462,7 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
 
     /* (its depth is turned about where it is drawn) */
     RiceRender_TexRectCorners(nX0, nY0, nX1, nY1,
-          colorFlag ? diffuseColor : gRDP.primitiveColor,
+          colorFlag ? diffuseColor : 0, /* (no shade) */
           (1.0f - RiceRender_RectDepth()) * 0.5f);
 
     if (rice_combiner.tex1Enabled)
@@ -605,7 +599,7 @@ bool RiceRender_TexRectFlip(int nX0, int nY0, int nX1, int nY1, float fS0, float
 
     RiceRender_TexRectFlipCoordinates(gRSP.curTile, nX1 - nX0, nY1 - nY0, fS0, fT0, fScaleS, fScaleT, uv1);
 
-    RiceRender_TexRectCorners(nX0, nY0, nX1, nY1, gRDP.primitiveColor,
+    RiceRender_TexRectCorners(nX0, nY0, nX1, nY1, 0,
           (1.0f - RiceRender_RectDepth()) * 0.5f);
 
     /* as TexRect's, with the texture coordinates of corners 1 and 3
