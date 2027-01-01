@@ -476,14 +476,6 @@ void vk_grAlphaBlendFunction(unsigned rgb_sf, unsigned rgb_df, unsigned alpha_sf
    blend_again();
 }
 
-void vk_grAlphaTestReferenceValue(uint8_t value)
-{
-   if (vk.alpha_ref == value)
-      return;
-   vk_flush();
-   vk.alpha_ref = value;
-}
-
 void vk_grAlphaTestFunction(int32_t function, uint8_t value, int set_alpha_ref)
 {
    const int test = function != GR_CMP_ALWAYS;

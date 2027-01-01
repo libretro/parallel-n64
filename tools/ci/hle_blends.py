@@ -51,8 +51,8 @@ MODES = {
 RECTANGLES = ("OPA_SURF", "XLU_SURF", "ADD")
 MODES.update({"rectangle " + name: MODES[name] for name in RECTANGLES})
 FIRST = {"one cycle": None, "a pass first": PASS, "fog by shade first": (3, 2, 0, 0), "fog first": (3, 1, 0, 0)}
-# glN64 and Rice move a color once, by the shade's alpha or by the draw's, and
-# an edge of theirs is at half of the alpha, as the VI does not soften it
+# glN64 and Rice move a color once, by the shade's alpha or by the draw's. (And
+# a GPU's edge is at half of the alpha, as the VI does not soften it.)
 ONCE = ("gln64", "rice")
 ALPHAS = (255, 160, 70, 0)
 WIDE, HIGH, ACROSS = 14, 12, 22
@@ -161,10 +161,13 @@ def main():
                         if gfx in ONCE and first == FIRST["fog by shade first"] and name.endswith("ADD"):
                             continue
                         low, last = MODES[name]
-                        if gfx in ONCE and alpha == 70 and low & XA and not (low & FORCE and last == LEFT):
-                            continue
-                        if any(max(abs(p - q) for p, q in zip(got[j], want[j])) > NEAR for j in (2 * i, 2 * i + 1)):
-                            wrong.append("%s of %d is %02x%02x%02x, not %02x%02x%02x" % ((name, alpha) + got[2 * i] + want[2 * i]))
+                        # less than half of an edge: as the next cell, of none.
+                        # (GLideN64 looks at how sharp it is)
+                        k = i
+                        if gfx not in ("angrylion", "gliden64") and alpha == 70 and low & XA and low & 8 and not (low & FORCE and last == LEFT):
+                            k += 1
+                        if any(max(abs(p - q) for p, q in zip(got[2 * i + j], want[2 * k + j])) > NEAR for j in (0, 1)):
+                            wrong.append("%s of %d is %02x%02x%02x, not %02x%02x%02x" % ((name, alpha) + got[2 * i] + want[2 * k]))
                 except RuntimeError as e:
                     wrong.append(str(e))
                 print("%s %-9s %-18s %s" % (api, gfx, what, "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:None if a.all else 6])) if wrong else "ok"))

@@ -1447,17 +1447,6 @@ void grN64Constants(const float prim[4], const float env[4], const float consts[
 
 /* the alpha test's reference is a uniform: a change sends it up again
  * (need_to_compile finds the program and updates its uniforms) */
-void grAlphaTestReferenceValue(uint8_t value)
-{
-   GLITCH64_VK(vk_grAlphaTestReferenceValue(value));
-   if (alpha_ref != value)
-   {
-      glitch64_flush();
-      alpha_ref = value;
-      need_to_compile = 1;
-   }
-}
-
 void grAlphaTestFunction( int32_t function, uint8_t value, int set_alpha_ref)
 {
    GLITCH64_VK(vk_grAlphaTestFunction(function, value, set_alpha_ref));

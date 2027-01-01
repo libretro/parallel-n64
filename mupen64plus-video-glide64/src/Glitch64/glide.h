@@ -139,8 +139,6 @@ void grAlphaBlendFunction(uint32_t rgb_sf, uint32_t rgb_df, uint32_t alpha_sf, u
 
 void  grAlphaTestFunction( int32_t function, uint8_t value, int set_alpha_ref);
 
-void  grAlphaTestReferenceValue( uint8_t value );
-
 void grClipWindow(uint32_t minx, uint32_t miny, uint32_t maxx, uint32_t maxy);
 
 void grColorMask(bool rgb, bool a);

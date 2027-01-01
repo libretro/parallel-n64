@@ -243,7 +243,7 @@ void update(void)
    }
 
    // Alpha compare
-   if (rdp.render_mode_changed & 0x00F07088) /* what GDP_CVG_ALPHA_CUTS reads */
+   if (rdp.render_mode_changed & 0x00FF7088) /* what GDP_CVG_ALPHA_CUTS and _LEAST read */
    {
       FRDP (" |- render_mode_changed alpha compare - on: %s\n",
             str_yn[(gDP.otherMode.l & CULL_FRONT)?1:0]);
@@ -309,12 +309,7 @@ void update(void)
       else
       {
          if (rdp.flags & ALPHA_COMPARE)
-         {
-            bool cond_set = (gDP.otherMode.l & 0x5000) == 0x5000;
-            grAlphaTestFunction (!cond_set ? GR_CMP_GEQUAL : GR_CMP_GREATER, 0x20, !cond_set ? 1 : 0);
-            if (cond_set)
-               grAlphaTestReferenceValue ((gDP.otherMode.alphaCompare == 3) ? (uint8_t)g_gdp.blend_color.a : 0x00);
-         }
+            grAlphaTestFunction (GR_CMP_GEQUAL, GDP_CVG_ALPHA_LEAST(gDP.otherMode), 1);
          else if (gDP.otherMode.alphaCompare == 3 && (!gDP.otherMode.alphaCvgSel || gDP.otherMode.cvgXAlpha))
             /* with a chance, below: none is not given one */
             grAlphaTestFunction (GR_CMP_GREATER, 0x00, 1);
