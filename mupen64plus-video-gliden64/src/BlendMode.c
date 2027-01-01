@@ -26,6 +26,21 @@ static void first_mux(gli_blend_state *_o)
 		set(_o, GLI_BF_ZERO, GLI_BF_ONE);
 }
 
+/* P and M both what is there: all of it, or as much as A is where B is nothing.
+ * (The shade's alpha is not known here, and nothing of both is not a mode of
+ * any game.) */
+static void both_mem(gli_blend_state *_o, u32 _a, u32 _b)
+{
+	u8 factor = GLI_BF_ONE;
+	if (_b == 3 && _a == 0)
+		factor = GLI_BF_SRC_ALPHA;
+	else if (_b == 3 && _a == 1) {
+		_o->fogColor = 1;
+		factor = GLI_BF_CONSTANT_ALPHA;
+	}
+	set(_o, GLI_BF_ZERO, factor);
+}
+
 static void legacy_blend_mode(int _blastCorpsTexture, gli_blend_state *_o)
 {
 	const u32 blendmode = gDP.otherMode.l >> 16;
@@ -178,7 +193,7 @@ void gli_blend_mode(int _legacy, int _blastCorpsTexture, gli_blend_state *_o)
 			muxB = gDP.otherMode.c2_m2b;
 			if (gDP.otherMode.c2_m1a == 1) {
 				if (gDP.otherMode.c2_m2a == 1) {
-					set(_o, GLI_BF_ZERO, GLI_BF_ONE);
+					both_mem(_o, muxA, muxB);
 					return;
 				}
 				memFactorSource = 0;
@@ -192,7 +207,7 @@ void gli_blend_mode(int _legacy, int _blastCorpsTexture, gli_blend_state *_o)
 			muxB = gDP.otherMode.c1_m2b;
 			if (gDP.otherMode.c1_m1a == 1) {
 				if (gDP.otherMode.c1_m2a == 1) {
-					set(_o, GLI_BF_ZERO, GLI_BF_ONE);
+					both_mem(_o, muxA, muxB);
 					return;
 				}
 				memFactorSource = 0;

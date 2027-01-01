@@ -6,7 +6,7 @@
 
 /* gli_blend_mode()'s, and off, the first. Those that are the legacy blender's
  * are the shadow map's too. */
-#define STATE_BLENDS 16
+#define STATE_BLENDS 18
 static const unsigned char blends[STATE_BLENDS][3] =
 {
    { VKR_BLEND_ZERO, VKR_BLEND_ZERO, 1 },
@@ -24,7 +24,9 @@ static const unsigned char blends[STATE_BLENDS][3] =
    { VKR_BLEND_ZERO, VKR_BLEND_INV_SRC_ALPHA, 1 },
    { VKR_BLEND_SRC_ALPHA, VKR_BLEND_ONE, 1 },
    { VKR_BLEND_SRC_ALPHA, VKR_BLEND_DST_ALPHA, 1 },
-   { VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_SRC_ALPHA, 1 }
+   { VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_SRC_ALPHA, 1 },
+   { VKR_BLEND_ZERO, VKR_BLEND_SRC_ALPHA, 0 },
+   { VKR_BLEND_ZERO, VKR_BLEND_CONST_ALPHA, 0 }
 };
 
 /* gli_drawer_depth_state()'s: test, write, compare, bias. The biased ones are

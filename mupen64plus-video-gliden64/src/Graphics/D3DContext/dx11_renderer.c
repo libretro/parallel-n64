@@ -3014,7 +3014,7 @@ vkr_renderer *vkr_create_d3d11(const struct retro_hw_render_interface_d3d11 *d3d
 
    {
       /* the state objects the plugins' blend modes ask for, made now */
-      static const unsigned char pairs[20][2] = {
+      static const unsigned char pairs[22][2] = {
          { VKR_BLEND_ONE, VKR_BLEND_ZERO }, { VKR_BLEND_ONE, VKR_BLEND_ONE },
          { VKR_BLEND_ONE, VKR_BLEND_SRC_ALPHA }, { VKR_BLEND_ONE, VKR_BLEND_INV_SRC_ALPHA },
          { VKR_BLEND_ONE, VKR_BLEND_DST_ALPHA }, { VKR_BLEND_ONE, VKR_BLEND_CONST_ALPHA },
@@ -3024,11 +3024,12 @@ vkr_renderer *vkr_create_d3d11(const struct retro_hw_render_interface_d3d11 *d3d
          { VKR_BLEND_DST_ALPHA, VKR_BLEND_CONST_ALPHA }, { VKR_BLEND_DST_ALPHA, VKR_BLEND_INV_CONST_ALPHA },
          { VKR_BLEND_ZERO, VKR_BLEND_ONE }, { VKR_BLEND_ZERO, VKR_BLEND_INV_SRC_ALPHA },
          { VKR_BLEND_SRC_ALPHA, VKR_BLEND_INV_SRC_ALPHA }, { VKR_BLEND_SRC_ALPHA, VKR_BLEND_ONE },
-         { VKR_BLEND_SRC_ALPHA, VKR_BLEND_DST_ALPHA }, { VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_SRC_ALPHA }
+         { VKR_BLEND_SRC_ALPHA, VKR_BLEND_DST_ALPHA }, { VKR_BLEND_INV_SRC_ALPHA, VKR_BLEND_SRC_ALPHA },
+         { VKR_BLEND_ZERO, VKR_BLEND_SRC_ALPHA }, { VKR_BLEND_ZERO, VKR_BLEND_CONST_ALPHA }
       };
       int p, t, w, c;
       blend_state(r, 0, 0, 0, 0, 0, 0, 0);
-      for (p = 0; p < 20; p++)
+      for (p = 0; p < 22; p++)
          blend_state(r, 1, pairs[p][0], pairs[p][1], pairs[p][0], pairs[p][1], 0, 0);
       for (t = 0; t < 2; t++)
          for (w = 0; w < 2; w++)
