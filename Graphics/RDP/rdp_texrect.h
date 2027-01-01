@@ -1,7 +1,26 @@
 #ifndef RDP_TEXRECT_H
 #define RDP_TEXRECT_H
 
+#include <stdint.h>
+
 #include <retro_inline.h>
+
+/* Which of the N64's pixels a rectangle has, textured or not: from
+ * rdp_rect_start's on, up to, and without, rdp_rect_end's. @_at is the
+ * coordinate, in quarters of a pixel, @_cycle the cycle type (2 copy, 3 fill).
+ *
+ * In one cycle or two a pixel is drawn if its first corner is in the rectangle.
+ * With AA_EN, @_aa, it is if any of it is, and the VI then shows as much of it:
+ * here, if half of it is. In copy and fill mode the last pixel is in it too. */
+static INLINE uint32_t rdp_rect_start(uint32_t _at, unsigned _cycle, int _aa)
+{
+   return (_at + (_cycle >= 2 ? 0 : _aa ? 1 : 3)) >> 2;
+}
+
+static INLINE uint32_t rdp_rect_end(uint32_t _at, unsigned _cycle, int _aa)
+{
+   return (_at + (_cycle >= 2 ? 4 : _aa ? 2 : 3)) >> 2;
+}
 
 /* Where a point sampled texture rectangle's coordinate starts on a GPU. C89.
  *

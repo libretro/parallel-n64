@@ -395,26 +395,6 @@ bool RiceRender_TexRect(int nX0, int nY0, int nX1, int nY1, float fS0, float fT0
         return true;
     }
 
-    if (options.bEnableHacks && !__RSP.bLLE)
-    {
-        /* GoldenEye */
-        if (nY1 - nY0 < 2)
-            nY1 = nY1+2;
-        /* the text edge */
-        else if (gRDP.otherMode.cycle_type == G_CYC_1CYCLE && fScaleS == 1 && fScaleT == 1 &&
-            (int)g_textures[gRSP.curTile].m_dwTileWidth == nX1-nX0+1 && (int)g_textures[gRSP.curTile].m_dwTileHeight == nY1-nY0+1 &&
-            g_textures[gRSP.curTile].m_dwTileWidth%2 == 0 && g_textures[gRSP.curTile].m_dwTileHeight%2 == 0)
-        {
-            nY1++;
-            nX1++;
-        }
-        else if (g_curRomInfo.bIncTexRectEdge)
-        {
-            nX1++;
-            nY1++;
-        }
-    }
-
     RiceRender_SetRectCombinerAndBlender();
 
     if (gRDP.otherMode.cycle_type >= G_CYC_COPY || !gRDP.otherMode.z_cmp)

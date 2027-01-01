@@ -283,7 +283,6 @@ typedef struct
     // Less useful options
     bool    bDisableObjBG;
     bool    bDisableTextureCRC;
-    bool    bIncTexRectEdge;
     bool    bZHack;
     bool    bTextureScaleHack;
     bool    bFastLoadTile;

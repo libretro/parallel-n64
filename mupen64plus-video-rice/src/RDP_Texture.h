@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <retro_miscellaneous.h>
 
 #include "Render.h"
+#include "../../Graphics/RDP/rdp_texrect.h"
 
 extern uint32_t g_TxtLoadBy;
 
@@ -1036,6 +1037,10 @@ void DLParser_SetTImg(Gfx *gfx)
    g_TI.bpl        = g_TI.dwWidth << g_TI.dwSize >> 1;
 }
 
+/* rdp_texrect.h's, by the other modes now */
+#define RECT_START(at) rdp_rect_start(at, gRDP.otherMode.cycle_type, gRDP.otherMode.aa_en)
+#define RECT_END(at)   rdp_rect_end(at, gRDP.otherMode.cycle_type, gRDP.otherMode.aa_en)
+
 void DLParser_TexRect(Gfx *gfx)
 {
    float t0v1;
@@ -1126,11 +1131,11 @@ void DLParser_TexRect(Gfx *gfx)
    if( !status.bN64IsDrawingTextureBuffer && !RiceImage_Wanted() && g_CI.dwAddr == g_ZI.dwAddr )
       return;
 
-   lr_x = (((gfx->words.w0)>>12)&0x0FFF)/4;
-   lr_y = (((gfx->words.w0)    )&0x0FFF)/4;
+   lr_x = RECT_END((gfx->words.w0 >> 12) & 0x0FFF);
+   lr_y = RECT_END(gfx->words.w0 & 0x0FFF);
    tileno = ((gfx->words.w1)>>24)&0x07;
-   ul_x = (((gfx->words.w1)>>12)&0x0FFF)/4;
-   ul_y = (((gfx->words.w1)    )&0x0FFF)/4;
+   ul_x = RECT_START((gfx->words.w1 >> 12) & 0x0FFF);
+   ul_y = RECT_START(gfx->words.w1 & 0x0FFF);
    uS = (uint16_t)(  dwCmd2>>16)&0xFFFF;
    uT = (uint16_t)(  dwCmd2    )&0xFFFF;
    uDSDX = (uint16_t)((  dwCmd3>>16)&0xFFFF);
@@ -1160,16 +1165,19 @@ void DLParser_TexRect(Gfx *gfx)
 
    cycletype = gRDP.otherMode.cycle_type;
 
+   if (cycletype < G_CYC_COPY)
+   {
+      /* T is that of the line the rectangle starts in, S of the first pixel
+       * that is all in it */
+      if (lr_x <= ul_x || lr_y <= ul_y)
+         return;
+      fS0 += fDSDX * ((int)ul_x - (int)((((gfx->words.w1 >> 12) & 0x0FFF) + 3) >> 2));
+      fT0 += fDTDY * ((int)ul_y - (int)((gfx->words.w1 & 0x0FFF) >> 2));
+   }
+
    if (cycletype == G_CYC_COPY)
    {
       fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
-      lr_x++;
-      lr_y++;
-   }
-   else if (cycletype == G_CYC_FILL)
-   {
-      lr_x++;
-      lr_y++;
    }
 
 
@@ -1244,11 +1252,11 @@ void DLParser_TexRectFlip(Gfx *gfx)
         __RSP.PC[__RSP.PCi] += 16;
     }
 
-    lr_x = (((gfx->words.w0)>>12)&0x0FFF)/4;
-    lr_y = (((gfx->words.w0)    )&0x0FFF)/4;
+    lr_x = RECT_END((gfx->words.w0 >> 12) & 0x0FFF);
+    lr_y = RECT_END(gfx->words.w0 & 0x0FFF);
     tileno = ((gfx->words.w1)>>24)&0x07;
-    ul_x = (((gfx->words.w1)>>12)&0x0FFF)/4;
-    ul_y = (((gfx->words.w1)    )&0x0FFF)/4;
+    ul_x = RECT_START((gfx->words.w1 >> 12) & 0x0FFF);
+    ul_y = RECT_START(gfx->words.w1 & 0x0FFF);
     dwS = (  dwCmd2>>16)&0xFFFF;
     dwT = (  dwCmd2    )&0xFFFF;
     nDSDX = (int)(short)((  dwCmd3>>16)&0xFFFF);
@@ -1265,16 +1273,18 @@ void DLParser_TexRectFlip(Gfx *gfx)
 
     cycletype = gRDP.otherMode.cycle_type;
 
+    if (cycletype < G_CYC_COPY)
+    {
+        /* as DLParser_TexRect, S down the screen and T across */
+        if (lr_x <= ul_x || lr_y <= ul_y)
+            return;
+        fS0 += fDSDX * ((int)ul_y - (int)((gfx->words.w1 & 0x0FFF) >> 2));
+        fT0 += fDTDY * ((int)ul_x - (int)((((gfx->words.w1 >> 12) & 0x0FFF) + 3) >> 2));
+    }
+
     if (cycletype == G_CYC_COPY)
     {
         fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
-        lr_x++;
-        lr_y++;
-    }
-    else if (cycletype == G_CYC_FILL)
-    {
-        lr_x++;
-        lr_y++;
     }
 
     RiceRender_TexRectFlip(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY);

@@ -1197,6 +1197,7 @@ void DLParser_SetScissor(Gfx *gfx)
 
 void DLParser_FillRect(Gfx *gfx)
 { 
+   int last;
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
    DP_Timing(DLParser_FillRect);   /* fix me */
    status.primitiveType = PRIM_FILLRECT;
@@ -1223,11 +1224,13 @@ void DLParser_FillRect(Gfx *gfx)
       }
    }
 
+   /* (ricegDPFillRect adds the last pixel of copy and fill mode) */
+   last = gRDP.otherMode.cycle_type >= G_CYC_COPY;
    ricegDPFillRect(
-         (((gfx->words.w1)>>12)&0xFFF)/4,    /* ulx */
-         (((gfx->words.w1)>>0 )&0xFFF)/4,    /* uly */
-         (((gfx->words.w0)>>12)&0xFFF)/4,    /* lrx */
-         (((gfx->words.w0)>>0 )&0xFFF)/4     /* lry */
+         RECT_START((gfx->words.w1 >> 12) & 0xFFF),
+         RECT_START(gfx->words.w1 & 0xFFF),
+         RECT_END((gfx->words.w0 >> 12) & 0xFFF) - last,
+         RECT_END(gfx->words.w0 & 0xFFF) - last
          );
 }
 

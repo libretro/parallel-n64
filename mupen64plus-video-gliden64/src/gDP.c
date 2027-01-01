@@ -634,8 +634,8 @@ static void gdp_fill_rectangle(s32 ulx, s32 uly, s32 lrx, s32 lry)
 	if (gDP.otherMode.cycleType == G_CYC_FILL) {
 		++lrx;
 		++lry;
-	} else if (lry == uly)
-		++lry;
+	} else if (lry <= uly)
+		return;
 
 	if (gDP.depthImageAddress == gDP.colorImage.address) {
 		/* Game may use depth texture as auxilary color texture. Example: Mario Tennis */
@@ -746,6 +746,10 @@ static void gdp_texture_rectangle(f32 ulx, f32 uly, f32 lrx, f32 lry, s32 tile, 
 		lrx += 1.0f;
 		lry += 1.0f;
 	}
+	/* nothing is in it */
+	if (lry <= uly)
+		return;
+	/* (less than a line is drawn as one, whatever the resolution) */
 	if (lry < uly + 1.0f)
 		lry = uly + 1.0f;
 

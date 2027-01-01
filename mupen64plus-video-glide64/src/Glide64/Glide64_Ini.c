@@ -79,7 +79,6 @@ void ReadSpecialSettings (const char * name)
       settings.force_calc_sphere = 0;
       settings.depth_bias = 20;
       settings.increase_texrect_edge = 0;
-      settings.decrease_fillrect_edge = 0;
       settings.stipple_mode = 2;
       settings.clip_zmin = 0;
       settings.adjust_aspect = 1;
@@ -418,7 +417,6 @@ void ReadSpecialSettings (const char * name)
    else if (strstr(name, (const char *)"Perfect Dark"))
    {
       useless_is_useless = 1;
-      settings.decrease_fillrect_edge = 1;
       settings.filtering = 1;
       //depthmode = 1
       smart_read = 1;
@@ -628,7 +626,6 @@ void ReadSpecialSettings (const char * name)
    else if (strstr(name, (const char*)"\x46\x33\x20\xCC\xB3\xD7\xB2\xC9\xBC\xDA\xDD\x32")) // F3 ﾌｳﾗｲﾉｼﾚﾝ2
    {
       //;Fushigi no Dungeon - Fuurai no Shiren 2 (J)
-      settings.decrease_fillrect_edge = 1;
       //depthmode = 0
    }
    else if (strstr(name, (const char*)"G.A.S.P!!Fighters'NE"))
@@ -883,7 +880,6 @@ void ReadSpecialSettings (const char * name)
          )
    {
       read_back_to_screen = 1;
-      settings.decrease_fillrect_edge = 1;
       //settings.alt_tex_size = 1;
       //depthmode = 1
       settings.swapmode = 2;

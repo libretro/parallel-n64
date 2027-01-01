@@ -494,11 +494,6 @@ void RiceRender_DrawSprite(const uObjSprite *sprite, bool rectR)
 
     RiceRender_ObjectAxis(&ax, kind, sprite, 0, false, &u0, &u1);
     RiceRender_ObjectAxis(&ay, kind, sprite, 0, true,  &v0, &v1);
-    if( g_curRomInfo.bIncTexRectEdge ) /* a texel more */
-    {
-        ax.to += 1.0f / (ax.step < 0.0f ? -ax.step : ax.step);
-        ay.to += 1.0f / (ay.step < 0.0f ? -ay.step : ay.step);
-    }
 
     /* save the current clamp type */
     RGL_GetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &iClampS);

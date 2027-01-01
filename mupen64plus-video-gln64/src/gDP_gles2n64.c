@@ -605,8 +605,8 @@ void gln64gDPFillRectangle( int32_t ulx, int32_t uly, int32_t lrx, int32_t lry )
       /* one cycle or two: only such a rectangle can draw coverage */
       if (RDPCVG_MAY_DRAW_COVERAGE(gDP.otherMode.l))
          RDP_FillRectCoverage(ulx, uly, lrx, lry);
-      if (lry == uly)
-         ++lry;
+      if (lry <= uly)
+         return;
    }
 
    buffer = (DepthBuffer*)DepthBuffer_FindBuffer( gDP.colorImage.address );
@@ -727,6 +727,9 @@ void gln64gDPTextureRectangle( float ulx, float uly, float lrx, float lry, int32
       lrx += 1.0f;
       lry += 1.0f;
    }
+	/* nothing is in it */
+	if (lry <= uly)
+		return;
 	lry = MAX(lry, uly + 1.0f);
 
 	textureTileOrg[0] = gSP.textureTile[0];

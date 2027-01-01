@@ -1313,19 +1313,21 @@ static void rdp_settile(uint32_t w0, uint32_t w1)
 /* a rectangle in a mode that may draw coverage: its coverage, then it */
 static RDPCVG_COLD void rdp_fillrect_coverage(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32_t lr_y)
 {
-   coverage_fill((int32_t)ul_x, (int32_t)ul_y, (int32_t)lr_x - 1, (int32_t)lr_y - 1);
+   coverage_fill((int32_t)ul_x, (int32_t)ul_y, (int32_t)lr_x, (int32_t)lr_y);
    glide64gDPFillRectangle(ul_x, ul_y, lr_x, lr_y);
 }
 
 static void rdp_fillrect(uint32_t w0, uint32_t w1)
 {
-	const uint32_t ul_x = _SHIFTR(w1, 14, 10);
-	const uint32_t ul_y = _SHIFTR(w1, 2, 10);
-	const uint32_t lr_x = _SHIFTR(w0, 14, 10) + 1;
-	const uint32_t lr_y = _SHIFTR(w0, 2, 10)  + 1;
+   const unsigned cycle = gDP.otherMode.cycleType;
+   const int aa = gDP.otherMode.AAEnable;
+   const uint32_t ul_x = rdp_rect_start(_SHIFTR(w1, 12, 12), cycle, aa);
+   const uint32_t ul_y = rdp_rect_start(_SHIFTR(w1, 0, 12), cycle, aa);
+   const uint32_t lr_x = rdp_rect_end(_SHIFTR(w0, 12, 12), cycle, aa);
+   const uint32_t lr_y = rdp_rect_end(_SHIFTR(w0, 0, 12), cycle, aa);
 
-   /* Wrong coordinates. Skipped */
-   if (lr_x < ul_x || lr_y < ul_y)
+   /* nothing is in it */
+   if (lr_x <= ul_x || lr_y <= ul_y)
       return;
 
    if (gDP.otherMode.cycleType == G_CYC_1CYCLE && RDPCVG_MAY_DRAW_COVERAGE(gDP.otherMode.l))

@@ -465,11 +465,6 @@ void glide64gDPFillRectangle(uint32_t ul_x, uint32_t ul_y, uint32_t lr_x, uint32
    /* Update scissor */
    update_scissor(false);
 
-   if (settings.decrease_fillrect_edge && ((gDP.otherMode.h & RDP_CYCLE_TYPE) >> 20) == 0)
-   {
-      lr_x--; lr_y--;
-   }
-
    s_ul_x = (uint32_t)(ul_x * rdp.scale_x + rdp.offset_x);
    s_lr_x = (uint32_t)(lr_x * rdp.scale_x + rdp.offset_x);
    s_ul_y = (uint32_t)(ul_y * rdp.scale_y + rdp.offset_y);
