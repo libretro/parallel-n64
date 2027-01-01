@@ -60,7 +60,7 @@ extern "C" {
 		int textureConvert;
 		int enableAlphaTest;
 		int alphaCvgSel;
-		int cvgXAlpha;
+		int cvgXAlpha; /* 1: of a blended pixel, 2: of an edge */
 		int enableDepth;
 		int enableDepthCompare;
 		int enableDepthUpdate;

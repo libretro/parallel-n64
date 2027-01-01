@@ -182,7 +182,10 @@ static const char *const vs_end_zcoord[] = {
 };
 
 static const char *const fh_gles2_version[] = {
-	"#version 100 \n",
+	"#version 100 \n"
+	"#ifdef GL_OES_standard_derivatives \n"
+	"#extension GL_OES_standard_derivatives : enable \n"
+	"#endif \n",
 	NULL
 };
 
@@ -350,6 +353,26 @@ static const char *const tex_vars[] = {
 	"uniform highp float uPrimDepth;		\n"
 	"uniform mediump vec2 uScreenScale;		\n"
 	"uniform lowp int uFogUsage;			\n",
+	NULL
+};
+
+/* The least alpha that is drawn where the coverage times the alpha cuts out.
+ * The RDP needs one of a pixel's eight samples, an eighth: that is all where
+ * the pixel is blended by the alpha. Of an edge (2) the VI then softens the
+ * outermost N64 pixel by its coverage. Nothing does here, so the edge is as far
+ * into that pixel as would still be seen of it: at half of the alpha where the
+ * edge is sharper than a pixel, nearer to an eighth the softer it is. */
+static const char *const cvg_alpha[] = {
+	"lowp float cvgAlphaLeast(in mediump float alpha) {					\n"
+	"  if (uCvgXAlpha != 2) return 0.125;									\n"
+	"#if defined(GL_ES) && __VERSION__ < 300 && !defined(GL_OES_standard_derivatives)	\n"
+	"  return 0.5;															\n"
+	"#else																	\n"
+	"  mediump vec2 d = abs(vec2(dFdx(alpha), dFdy(alpha))) * uScreenScale;	\n"
+	"  mediump float slope = min(max(d.x, d.y) + 0.4 * min(d.x, d.y), 0.875);	\n"
+	"  return 0.125 + slope * (0.875 - 0.5 * slope);						\n"
+	"#endif																	\n"
+	"}																		\n",
 	NULL
 };
 
@@ -585,7 +608,7 @@ static const char *const h_filter_standard_bleed[] = {
 	"    name = mix( pInterp_q0, pInterp_q1, interpolationFactor.y ); 												\\\n"
 	"    name.rgb /= name.a;																						\\\n"
 	"  }																											\\\n"
-	"  else if(uCvgXAlpha == 1){																					\\\n"
+	"  else if(uCvgXAlpha != 0){																					\\\n"
 	"    if(p0q0.a > p1q0.a) p1q0.rgb = p0q0.rgb;																	\\\n"
 	"    if(p1q0.a > p0q0.a) p0q0.rgb = p1q0.rgb;																	\\\n"
 	"    if(p0q1.a > p1q1.a) p1q1.rgb = p0q1.rgb;																	\\\n"
@@ -1621,6 +1644,7 @@ static void put_call_dither(gli_glsl_text *_t, const gli_gl_info *_info)
 static void put_tex_vars(gli_glsl_text *_t, const gli_gl_info *_info)
 {
 	put_lines(_t, tex_vars);
+	put_lines(_t, cvg_alpha);
 	if (config.generalEmulation.enableLegacyBlending == 0)
 		put_lines(_t, vars_blend_mux);
 	if (!_info->isGLES2) {
@@ -1641,6 +1665,7 @@ static void put_tex_vars(gli_glsl_text *_t, const gli_gl_info *_info)
 static void put_notex_vars(gli_glsl_text *_t, const gli_gl_info *_info)
 {
 	put_lines(_t, notex_vars);
+	put_lines(_t, cvg_alpha);
 	if (config.generalEmulation.enableLegacyBlending != 0)
 		put_lines(_t, notex_vars_fog_usage);
 	else
@@ -2027,7 +2052,7 @@ static u32 compile_combiner(gli_glsl_builder *_b, u64 _key, Combiner *_color, Co
 		} else
 			put(t, "  alpha2 = alpha1;\n");
 
-		put(t, "  if (uCvgXAlpha != 0 && alpha2 < 0.125) discard;\n");
+		put(t, "  if (uCvgXAlpha != 0 && alpha2 < cvgAlphaLeast(alpha2)) discard;\n");
 
 		if (_color->numStages == 2) {
 			put(t, "  color2 = ");
@@ -2039,7 +2064,7 @@ static u32 compile_combiner(gli_glsl_builder *_b, u64 _key, Combiner *_color, Co
 		put(t, "  lowp vec4 cmbRes = vec4(color2, alpha2);\n");
 	} else {
 		if (cycleType < G_CYC_FILL)
-			put(t, "  if (uCvgXAlpha != 0 && alpha1 < 0.125) discard;\n");
+			put(t, "  if (uCvgXAlpha != 0 && alpha1 < cvgAlphaLeast(alpha1)) discard;\n");
 		put(t, "  lowp vec4 cmbRes = vec4(color1, alpha1);\n");
 	}
 
@@ -2361,13 +2386,13 @@ static void uber_combiner(gli_glsl_builder *_b, bool _textured, bool _lod)
 			"  if ((uCmbFlags & 16) != 0) {\n");
 		put_lines(t, uber_alpha2);
 		put(t, "  } else alpha2 = alpha1;\n"
-			"  if (uCvgXAlpha != 0 && alpha2 < 0.125) discard;\n"
+			"  if (uCvgXAlpha != 0 && alpha2 < cvgAlphaLeast(alpha2)) discard;\n"
 			"  if ((uCmbFlags & 16) != 0) {\n");
 		put_lines(t, uber_color2);
 		put(t, "  } else color2 = color1;\n"
 			"  lowp vec4 cmbRes = vec4(color2, alpha2);\n");
 	} else {
-		put(t, "  if (uCvgXAlpha != 0 && alpha1 < 0.125) discard;\n"
+		put(t, "  if (uCvgXAlpha != 0 && alpha1 < cvgAlphaLeast(alpha1)) discard;\n"
 			"  lowp vec4 cmbRes = vec4(color1, alpha1);\n");
 	}
 

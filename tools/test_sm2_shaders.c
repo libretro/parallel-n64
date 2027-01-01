@@ -973,7 +973,7 @@ static void random_combiner(job *j, int usual)
    SET(textureFilterMode, rnd(6) ? 2 : 0);
    SET(enableAlphaTest, rnd(3) == 0);
    SET(alphaCvgSel, rnd(2));
-   SET(cvgXAlpha, rnd(4) == 0);
+   SET(cvgXAlpha, rnd(4) == 0 ? 1 + rnd(2) : 0);
    SET(depthSource, rnd(6) == 0);
    SET(renderTarget, rnd(12) ? 0 : rnd(3));
 }

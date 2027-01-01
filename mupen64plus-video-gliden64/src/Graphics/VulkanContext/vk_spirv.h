@@ -93,7 +93,7 @@ typedef struct spv_module
 /* in the order they are given up */
 enum
 {
-   SPV_LESS_SLOPES = 1 << 0,  /* derivatives: the level of detail as the samplers find it (vkr_level) */
+   SPV_LESS_SLOPES = 1 << 0,  /* derivatives: the level of detail as the samplers find it (vkr_level), an edge at half of the alpha */
    SPV_LESS_DITHER = 1 << 1,  /* noise in the lowest bits of what is written */
    SPV_LESS_HALOS  = 1 << 2,  /* a filter that goes by the texels' alpha: the plain one */
    SPV_LESS_WRAP   = 1 << 3,  /* the combiner's overflow told to the last step */

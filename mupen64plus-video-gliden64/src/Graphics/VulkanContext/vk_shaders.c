@@ -451,7 +451,7 @@ static void tex_filter(E *e, uint32_t s, spv_v tc, spv_var out)
          }
          if (spv_else(m, &t1))
          {
-            if (spv_if(m, &t2, eq_i(e, u(e, U_cvgXAlpha), 1)))
+            if (spv_if(m, &t2, ne0(e, u(e, U_cvgXAlpha))))
             {
                /* bleed the colour of the more opaque neighbour */
                static const unsigned pairs[8][2] = {
@@ -1188,6 +1188,32 @@ static void sign_extend(E *e, spv_var v, int bit_c, int bit_abd)
    spv_endif(m, &a);
 }
 
+/* cvgAlphaLeast of glsl_CombinerProgramBuilder.c: the least alpha whose
+ * coverage is drawn, an edge's by how sharp it is in the N64's pixels */
+static spv_v cvg_alpha_least(E *e, spv_v alpha)
+{
+   spv_module *m = e->m;
+   spv_var least = spv_local(m, T_F1);
+   spv_if_t edge;
+   if (spv_if(m, &edge, eq_i(e, u(e, U_cvgXAlpha), 2)))
+   {
+      spv_v half = spv_f(m, 0.5f);
+      if (!(m->less & SPV_LESS_SLOPES))
+      {
+         spv_v scale = u(e, U_screenScale);
+         spv_v dx = spv_mul(m, spv_abs(m, spv_dfdx(m, alpha)), spv_x(m, scale, 0));
+         spv_v dy = spv_mul(m, spv_abs(m, spv_dfdy(m, alpha)), spv_x(m, scale, 1));
+         spv_v slope = spv_min(m, spv_add(m, spv_max(m, dx, dy), spv_mul(m, spv_f(m, 0.4f), spv_min(m, dx, dy))), spv_f(m, 0.875f));
+         half = spv_add(m, spv_f(m, 0.125f), spv_mul(m, slope, spv_sub(m, spv_f(m, 0.875f), spv_mul(m, half, slope))));
+      }
+      spv_store(m, least, half);
+   }
+   if (spv_else(m, &edge))
+      spv_store(m, least, spv_f(m, 0.125f));
+   spv_endif(m, &edge);
+   return spv_load(m, least);
+}
+
 static void alpha_test(E *e, spv_v alpha1)
 {
    spv_module *m = e->m;
@@ -1678,9 +1704,13 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
          if (spv_else(m, &st))
             spv_store(m, alpha2, a1);
          spv_endif(m, &st);
-         if (spv_if(m, &cv, spv_and(m, ne0(e, u(e, U_cvgXAlpha)),
-                     spv_cond(spv_lt(m, spv_load(m, alpha2), spv_f(m, 0.125f))))))
-            spv_kill(m);
+         if (spv_if(m, &cv, ne0(e, u(e, U_cvgXAlpha))))
+         {
+            spv_if_t a;
+            if (spv_if(m, &a, spv_cond(spv_lt(m, spv_load(m, alpha2), cvg_alpha_least(e, spv_load(m, alpha2))))))
+               spv_kill(m);
+            spv_endif(m, &a);
+         }
          spv_endif(m, &cv);
          if (spv_if(m, &st, fl(e, VKR_CF_TWO_STAGES)))
             spv_store(m, color2, run_stage(e, 3, 0));
@@ -1695,7 +1725,7 @@ const uint32_t *vkr_write_combiner(spv_module *m, const vkr_shader_config *cfg,
          if (spv_if(m, &cv, spv_and(m, cycle_lt(e, CYC_FILL), ne0(e, u(e, U_cvgXAlpha)))))
          {
             spv_if_t a;
-            if (spv_if(m, &a, spv_cond(spv_lt(m, spv_load(m, alpha1), spv_f(m, 0.125f)))))
+            if (spv_if(m, &a, spv_cond(spv_lt(m, spv_load(m, alpha1), cvg_alpha_least(e, spv_load(m, alpha1))))))
                spv_kill(m);
             spv_endif(m, &a);
          }

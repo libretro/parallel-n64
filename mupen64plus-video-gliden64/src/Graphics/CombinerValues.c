@@ -237,7 +237,7 @@ static void updateAlphaTest(CombinerValues * _v)
 	} else {
 		_v->enableAlphaTest = 0;
 	}
-	_v->cvgXAlpha = GLI_CVG_ALPHA_CUTS();
+	_v->cvgXAlpha = GLI_CVG_ALPHA_CUTS() ? GLI_CVG_ALPHA_BLENDS() ? 1 : 2 : 0;
 }
 
 static void updateDepthInfo(CombinerValues * _v, const gli_fb * _fb)
