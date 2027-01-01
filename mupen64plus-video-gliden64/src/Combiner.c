@@ -14,6 +14,7 @@
 #include "GBI.h"
 #include "gDP.h"
 #include "Graphics/gli_context.h"
+#include "../../Graphics/RDP/rdp_blender.h"
 
 gli_combiner_info gli_cmb = { NULL, { NULL, 0, 0 }, NULL, NULL, NULL, 0, 1 };
 
@@ -125,7 +126,10 @@ void gli_combiner_destroy(void)
 void gli_combiner_update(void)
 {
 	/* TODO: find, why gDP.changed & CHANGED_COMBINE not always works (e.g. Mario Tennis). */
-	gli_combiner_set_combine(gli_combiner_mux());
+	u64 mux = gli_combiner_mux();
+	if (gDP.otherMode.cycleType < G_CYC_COPY)
+		mux = rdp_blender_mux(mux, gDP.otherMode.l, gDP.otherMode.cycleType == G_CYC_2CYCLE);
+	gli_combiner_set_combine(mux);
 	gDP.changed &= ~CHANGED_COMBINE;
 }
 

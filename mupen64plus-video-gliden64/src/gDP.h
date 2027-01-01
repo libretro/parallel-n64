@@ -340,7 +340,8 @@ bool gli_isDepthCompareEnabled(void);
  * blended by or where one short of full coverage keeps that color. */
 #define GLI_CVG_ALPHA_CUTS() (gDP.otherMode.cvgXAlpha != 0 && (gDP.otherMode.AAEnable != 0 || \
 	((gDP.otherMode.cycleType == G_CYC_2CYCLE ? gDP.otherMode.c2_m2a : gDP.otherMode.c1_m2a) == 1 && \
-	(gDP.otherMode.colorOnCvg != 0 || (gDP.otherMode.alphaCvgSel != 0 && gDP.otherMode.forceBlender != 0)))))
+	(gDP.otherMode.colorOnCvg != 0 || (gDP.otherMode.alphaCvgSel != 0 && gDP.otherMode.forceBlender != 0 && \
+	(gDP.otherMode.cycleType == G_CYC_2CYCLE ? gDP.otherMode.c2_m1b : gDP.otherMode.c1_m1b) == 0)))))
 /* Is the pixel blended by that alpha? One of its eight samples left is enough
  * for the RDP to draw it. Where it is not blended the VI softens what is short
  * of all eight; here, where nothing does, an edge is where half of it is. */

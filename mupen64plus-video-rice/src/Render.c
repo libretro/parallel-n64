@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <math.h>
 #include <stdint.h>
 
+#include "../../Graphics/RDP/rdp_blender.h"
 #include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
 #include "../../Graphics/RSP/RSP_state.h"
@@ -221,7 +222,10 @@ void RiceRender_UpdateMux(void)
 {
     const uint32_t two = gRDP.otherMode.cycle_type == G_CYC_2CYCLE ? MUX_TWO_CYCLES : 0;
     const uint32_t converted = rdp_yuv_texel1_is_0(gRDP.otherMode._u32[1]) ? MUX_TEXEL1_IS_0 : 0;
-    RiceCombiner_Update((uint32_t)(rice_render.mux >> 32) | two | converted, (uint32_t)rice_render.mux);
+    uint64_t mux = rice_render.mux;
+    if (gRDP.otherMode.cycle_type < G_CYC_COPY && !g_curRomInfo.bDisableBlender && !currentRomOptions.bNormalBlender)
+        mux = rdp_blender_mux(mux, gRDP.otherMode._u32[0], two != 0);
+    RiceCombiner_Update((uint32_t)(mux >> 32) | two | converted, (uint32_t)mux);
 }
 
 /* a rectangle's depth, -1 to 1 as a triangle's: the primitive's, else the nearest */

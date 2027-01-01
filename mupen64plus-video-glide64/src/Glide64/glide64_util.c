@@ -243,7 +243,7 @@ void update(void)
    }
 
    // Alpha compare
-   if (rdp.render_mode_changed & 0x00FF7088) /* what GDP_CVG_ALPHA_CUTS and _EDGE read */
+   if (rdp.render_mode_changed & 0x0FFF7088) /* what GDP_CVG_ALPHA_CUTS and _EDGE read */
    {
       FRDP (" |- render_mode_changed alpha compare - on: %s\n",
             str_yn[(gDP.otherMode.l & CULL_FRONT)?1:0]);

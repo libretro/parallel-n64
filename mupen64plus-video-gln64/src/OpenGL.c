@@ -302,7 +302,7 @@ static void _updateStates(void)
    else if (gDP.otherMode.cycleType == G_CYC_FILL)
       Combiner_Set(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE), -1);
    else
-      Combiner_Set(gDP.combine.mux, -1);
+      Combiner_Set(rdp_blender_mux(gDP.combine.mux, gDP.otherMode.l, gDP.otherMode.cycleType == G_CYC_2CYCLE), -1);
 
    if (gSP.changed & CHANGED_GEOMETRYMODE)
    {

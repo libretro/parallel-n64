@@ -1,5 +1,3 @@
-#include <assert.h>
-
 #include "Types.h"
 #include "GBI.h"
 #include "gDP.h"
@@ -27,12 +25,11 @@ static void first_mux(gli_blend_state *_o)
 }
 
 /* P and M both what is there: all of it, or as much as A is where B is nothing.
- * (The shade's alpha is not known here, and nothing of both is not a mode of
- * any game.) */
+ * (Nothing of both is not a mode of any game.) */
 static void both_mem(gli_blend_state *_o, u32 _a, u32 _b)
 {
 	u8 factor = GLI_BF_ONE;
-	if (_b == 3 && _a == 0)
+	if (_b == 3 && (_a == 0 || _a == 2)) /* (rdp_blender_mux) */
 		factor = GLI_BF_SRC_ALPHA;
 	else if (_b == 3 && _a == 1) {
 		_o->fogColor = 1;
@@ -221,15 +218,12 @@ void gli_blend_mode(int _legacy, int _blastCorpsTexture, gli_blend_state *_o)
 		case 0:
 			switch (muxA) {
 			case 0:
+			case 2: /* the shade's, which the pixel's is then (rdp_blender_mux) */
 				dstFactor = GLI_BF_SRC_ALPHA;
 				break;
 			case 1:
 				_o->fogColor = 1;
 				dstFactor = GLI_BF_CONSTANT_ALPHA;
-				break;
-			case 2:
-				assert(0); /* shade alpha */
-				dstFactor = GLI_BF_SRC_ALPHA;
 				break;
 			case 3:
 				dstFactor = GLI_BF_ZERO;
@@ -241,15 +235,12 @@ void gli_blend_mode(int _legacy, int _blastCorpsTexture, gli_blend_state *_o)
 			case 0: /* 1.0 - muxA */
 				switch (muxA) {
 				case 0:
+				case 2: /* as above */
 					dstFactor = GLI_BF_ONE_MINUS_SRC_ALPHA;
 					break;
 				case 1:
 					_o->fogColor = 1;
 					dstFactor = GLI_BF_ONE_MINUS_CONSTANT_ALPHA;
-					break;
-				case 2:
-					assert(0); /* shade alpha */
-					dstFactor = GLI_BF_ONE_MINUS_SRC_ALPHA;
 					break;
 				case 3:
 					dstFactor = GLI_BF_ONE;

@@ -4,8 +4,8 @@
  *
  *   * what it says is all there is to it is, by the color it moves the
  *     pixel's to and the blend it asks for;
- *   * it says no where the coverage kept or the shade's alpha is a factor of
- *     what is there, and yes to the render modes games draw most with;
+ *   * it says no where the coverage kept is a factor of what is there, or the
+ *     shade's alpha where the pixel's is looked at too, and yes to the render modes games draw most with;
  *   * a cycle that goes between two colors by the pixel's or the shade's
  *     alpha is the caller's, given here as the caller has it. C89. */
 #include <math.h>
@@ -21,6 +21,9 @@ static const float pixel[4] = { 0.31f, 0.12f, 0.25f, 0.4f };
 static const float memory[3] = { 0.2f, 0.37f, 0.11f };
 static const float blend[4] = { 0.05f, 0.3f, 0.22f, 0.8f };
 static const float fog[4] = { 0.28f, 0.02f, 0.17f, 0.3f };
+/* the shade's alpha, which the combiner gives where rdp_blender_by_shade says so */
+#define SHADE 0.15f
+static float alpha;
 
 static const float *color_of(unsigned k, const float *now)
 {
@@ -32,11 +35,11 @@ static int cycle_of(uint32_t l, int at, const float *now, float *out, float *sum
 {
    const unsigned p = l >> (at + 12) & 3, a = l >> (at + 8) & 3, m = l >> (at + 4) & 3, b = l >> at & 3;
    const float *pc = color_of(p, now), *mc = color_of(m, now);
-   const float af = a == 0 ? (l & 0x3000) == 0x2000 ? 1.0f : pixel[3] : a == 1 ? fog[3] : 0.0f;
+   const float af = a == 0 ? (l & 0x3000) == 0x2000 ? 1.0f : pixel[3] : a == 1 ? fog[3] : a == 2 ? SHADE : 0.0f;
    const float bf = b == 0 ? 1.0f - af : b == 2 ? 1.0f : 0.0f;
    float r[3];
    int i;
-   if (a == 2 || b == 1)
+   if (b == 1)
       return 0;
    for (i = 0; i < 3; i++)
       r[i] = pc[i] * af + mc[i] * bf;
@@ -49,7 +52,7 @@ static float factor(enum rdp_blender_factor f)
 {
    if (f == RDP_BLENDER_CONSTANT || f == RDP_BLENDER_INV_CONSTANT)
       return f == RDP_BLENDER_CONSTANT ? fog[3] : 1.0f - fog[3];
-   return f == RDP_BLENDER_ZERO ? 0.0f : f == RDP_BLENDER_ONE ? 1.0f : f == RDP_BLENDER_ALPHA ? pixel[3] : 1.0f - pixel[3];
+   return f == RDP_BLENDER_ZERO ? 0.0f : f == RDP_BLENDER_ONE ? 1.0f : f == RDP_BLENDER_ALPHA ? alpha : 1.0f - alpha;
 }
 
 /* between two colors, neither what is there, by an alpha of the pixel's */
@@ -79,6 +82,7 @@ static void every(void)
                continue;
             if (!rdp_blender_solve(l, two, blend, fog, &b))
                continue;
+            alpha = rdp_blender_by_shade(l, two) ? SHADE : pixel[3];
             memcpy(now, pixel, sizeof(now));
             if (two)
             {
@@ -145,9 +149,21 @@ static void known(void)
    CHECK(asks(0xC9104000, 1, RDP_BLENDER_CONSTANT, RDP_BLENDER_INV_CONSTANT, 0));
    CHECK(asks(0x44004000, 0, RDP_BLENDER_INV_CONSTANT, RDP_BLENDER_CONSTANT, 0));
    CHECK(rdp_blender_solve(0xC9124340, 1, blend, fog, &b) && b.constant == fog[3]);
-   /* the coverage kept and the shade's alpha */
+   /* by the shade's alpha, the pixel's not looked at: the combiner gives it */
+   CHECK(asks(0x08404000, 0, RDP_BLENDER_ALPHA, RDP_BLENDER_INV_ALPHA, 0));
+   CHECK(asks(0x0E1A4000, 1, RDP_BLENDER_ALPHA, RDP_BLENDER_ONE, 0));
+   CHECK(asks(0x48004000, 0, RDP_BLENDER_INV_ALPHA, RDP_BLENDER_ALPHA, 0));
+   CHECK(rdp_blender_mux(0, 0x08404000, 0) == ((uint64_t)0x7E00 << 32 | 0xFC783C));
+   CHECK(rdp_blender_mux(0, 0x0E1A4000, 1) == 0xFC003C);
+   CHECK(rdp_blender_mux(0x123456, 0x00404000, 0) == 0x123456);
+   /* the alpha compare, and coverage by it */
+   CHECK(!rdp_blender_by_shade(0x08404001, 0) && !rdp_blender_by_shade(0x08405008, 0) && !rdp_blender_by_shade(0x08405080, 0));
+   CHECK(rdp_blender_by_shade(0x08407000, 0) && !rdp_blender_by_shade(0x08400000, 0));
+   /* the first cycle by the pixel's, from the blend color */
+   CHECK(!rdp_blender_by_shade(0x82104000, 1));
+   /* the coverage kept, and the shade's alpha with that */
    CHECK(!rdp_blender_solve(0x00444000, 0, blend, fog, &b));
-   CHECK(!rdp_blender_solve(0x08404000, 0, blend, fog, &b));
+   CHECK(!rdp_blender_solve(0x08404001, 0, blend, fog, &b));
 }
 
 int main(void)

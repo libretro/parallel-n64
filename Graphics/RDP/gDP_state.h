@@ -171,11 +171,12 @@ struct gDPOtherMode
 };
 
 /* Does coverage times alpha cut pixels out? Only where the coverage is looked
- * at: antialiasing, or over the memory's color, as the alpha a pixel is
+ * at: antialiasing, or over the memory's color, as the alpha the pixel is
  * blended by or where one short of full coverage keeps that color. */
 #define GDP_CVG_ALPHA_CUTS(m) ((m).cvgXAlpha && ((m).AAEnable \
          || (((m).cycleType == 1 ? (m).c2_m2a : (m).c1_m2a) == 1 \
-            && ((m).clearOnCvg || ((m).alphaCvgSel && (m).forceBlender)))))
+            && ((m).clearOnCvg || ((m).alphaCvgSel && (m).forceBlender \
+               && ((m).cycleType == 1 ? (m).c2_m1b : (m).c1_m1b) == 0)))))
 
 /* the least alpha that is drawn then: one of a pixel's eight samples left */
 #define GDP_CVG_ALPHA_LEAST 32

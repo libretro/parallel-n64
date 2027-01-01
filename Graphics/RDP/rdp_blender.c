@@ -31,6 +31,38 @@ static linear plus(linear x, linear y)
    return x;
 }
 
+int rdp_blender_by_shade(uint32_t l, int two)
+{
+   const unsigned at = two ? 16 : 18;
+   const unsigned p = l >> (at + 12) & 3, m = l >> (at + 4) & 3;
+
+   if ((l >> (at + 8) & 3) != A_SHADE || !(l & 0x4000) || (l >> at & 3) == B_MEMORY || (p != C_MEMORY && m != C_MEMORY))
+      return 0;
+   /* the alpha compare, and coverage times alpha where the coverage is looked at */
+   if ((l & 3) || ((l & 0x1000) && ((l & 8) || (m == C_MEMORY && (l & 0x80)))))
+      return 0;
+   /* the first cycle by it, between two colors */
+   return !two || (l >> 26 & 3) != A_PIXEL || (l >> 30 & 3) == (l >> 22 & 3);
+}
+
+uint64_t rdp_blender_mux(uint64_t mux, uint32_t l, int two)
+{
+   /* A, C, B and D of the last alpha, and of the first: one cycle is either's */
+   const uint32_t last = 7u << 21 | 7u << 18 | 7u << 3 | 7u, first = 7u << 12 | 7u << 9;
+   uint32_t s0 = (uint32_t)(mux >> 32), s1 = (uint32_t)mux;
+
+   if (!rdp_blender_by_shade(l, two))
+      return mux;
+   /* (0 - 0) * 0 + SHADE */
+   s1 = (s1 & ~last) | 7u << 21 | 7u << 18 | 7u << 3 | 4u;
+   if (!two)
+   {
+      s0 |= first;
+      s1 = (s1 & ~first) | 7u << 12 | 4u << 9;
+   }
+   return (uint64_t)s0 << 32 | s1;
+}
+
 int rdp_blender_solve(uint32_t l, int two, const float *blend, const float *fog, rdp_blender *o)
 {
    /* the coverage in the alpha's place: a whole pixel's is 1 */
@@ -72,19 +104,20 @@ int rdp_blender_solve(uint32_t l, int two, const float *blend, const float *fog,
          o->dst = RDP_BLENDER_ONE;
          if (b == B_LEFT || b == B_ONE)
             break;
-         if (b != B_ZERO || a == A_SHADE)
+         if (b != B_ZERO || (a == A_SHADE && !(cycle && rdp_blender_by_shade(l, two))))
             return 0;
-         o->dst = a == A_ZERO ? RDP_BLENDER_ZERO : a == A_FOG ? RDP_BLENDER_CONSTANT : one ? RDP_BLENDER_ONE : RDP_BLENDER_ALPHA;
+         o->dst = a == A_ZERO ? RDP_BLENDER_ZERO : a == A_FOG ? RDP_BLENDER_CONSTANT : one && a == A_PIXEL ? RDP_BLENDER_ONE : RDP_BLENDER_ALPHA;
          break;
       }
 
       if (p == C_MEMORY || m == C_MEMORY)
       {
-         /* by the pixel's alpha, or by the draw's fog alpha */
+         /* by the pixel's alpha, which the shade's is then, or by the draw's
+          * fog alpha */
          const unsigned own = p == C_MEMORY ? m : p;
          enum rdp_blender_factor fa = RDP_BLENDER_ALPHA, fb = RDP_BLENDER_INV_ALPHA;
 
-         if (b == B_MEMORY || a == A_SHADE)
+         if (b == B_MEMORY || (a == A_SHADE && !(cycle && rdp_blender_by_shade(l, two))))
             return 0;
          if (constant)
          {

@@ -17,6 +17,7 @@ import gliden64_hle_dl as hle  # noqa: E402
 from hle_triangles import F3DEX2, load, square  # noqa: E402
 
 VERTICES, LIST, DEPTH = hle.UDATA + 0x800, hle.UDATA + 0x6000, 0x380000
+TEXELS = VERTICES + 0x5700          # all of them 1
 NEAR = 14                           # of 255
 SYNC = [0xE7000000, 0]
 
@@ -48,11 +49,17 @@ MODES = {
     # by the fog's alpha: and what it leaves of what is there, and the other way about
     "fog's alpha": (IR | SAVE | FORCE, (0, 1, 1, 0)), "left by fog's": (IR | SAVE | FORCE, (1, 1, 0, 0)), "dimmed by fog's": (IR | SAVE | FORCE, (1, 1, 1, 3)),
     "dimmed by alpha": (IR | SAVE | FORCE, (1, 0, 1, 3)),
+    # the same by the shade's
+    "shade's alpha": (IR | SAVE | FORCE, (0, 2, 1, 0)), "left by shade's": (IR | SAVE | FORCE, (1, 2, 0, 0)),
+    "added by shade's": (IR | SAVE | FORCE, (0, 2, 1, 2)), "dimmed by shade's": (IR | SAVE | FORCE, (1, 2, 1, 3)),
+    "shade's alpha, no AA": (IR | SAVE | XA | SEL | FORCE, (0, 2, 1, 0)), "fog by shade's": (IR | SAVE | FORCE, (3, 2, 1, 0)),
     # and games' own: opaque and forced with a depth, and an alpha of all of it not selected
     "forced, depth": (ZC | ZU | FORCE | OPA, PASS), "unforced, left": (ZC | ZU | OPA, LEFT), "unforced": (IR, LEFT), "unforced, memory": (IR, MEM)}
 # and as a rectangle, which has no shade
-RECTANGLES = ("OPA_SURF", "XLU_SURF", "ADD", "fog's alpha")
+RECTANGLES = ("OPA_SURF", "XLU_SURF", "ADD", "fog's alpha", "shade's alpha")
 MODES.update({"rectangle " + name: MODES[name] for name in RECTANGLES})
+# the primitive's color less the shade's, which a rectangle has none of
+MODES.update({"rectangle less shade": MODES["OPA_SURF"], "textured rectangle less shade": MODES["OPA_SURF"]})
 FIRST = {"one cycle": None, "a pass first": PASS, "fog by shade first": (3, 2, 0, 0), "fog first": (3, 1, 0, 0)}
 ALPHAS = (255, 160, 70, 0)
 WIDE, HIGH, ACROSS = 14, 12, 22
@@ -98,12 +105,20 @@ def cartridge(path, first):
         # the primitive's color and alpha; of two cycles the second passes it on
         words += [0xFCFFFFFF, 0xFFFDF638 if first else 0xFFFDF6FB, 0xFA000000, 0xE0A03000 | alpha]
         # (the shade's alpha is a quarter of fog)
-        if name.startswith("rectangle"):
+        if name.endswith("less shade"):
+            # (PRIMITIVE - SHADE) * 1, or * TEXEL0_ALPHA
+            by = 8 if name.startswith("textured") else 6
+            words += [0xFC000000 | 3 << 20 | by << 15 | 7 << 12 | 7 << 9 | 3 << 5 | by, 4 << 28 | 4 << 24 | 7 << 21 | 7 << 18 | 7 << 15 | 7 << 12 | 3 << 9 | 7 << 6 | 7 << 3 | 3]
+        if name.startswith("textured"):
+            words += [0xFD100000, TEXELS, 0xF5100000, 7 << 24, 0xF3000000, 7 << 24 | 15 << 12, 0xE7000000, 0, 0xF5100200, 0, 0xF2000000, 3 << 14 | 3 << 2]
+            words += [0xE4000000 | x1 << 14 | y1 << 2, x << 14 | y << 2, 0xE1000000, 0, 0xF1000000, 0]
+        elif name.startswith("rectangle"):
             words += [0xF6000000 | x1 << 14 | y1 << 2, x << 14 | y << 2]
         else:
             corners(x, y, x1, y1, 64)
     words += SYNC + [0xE9000000, 0, 0xDF000000, 0]
-    assert len(vertices) <= LIST - VERTICES
+    assert len(vertices) <= TEXELS - VERTICES
+    vertices = vertices.ljust(TEXELS - VERTICES, b"\0") + b"\xff" * 64
     name, code = F3DEX2
     hle.cartridge(path, False, "HLE BLENDS", control=0x3302, areas={
         hle.DL: struct.pack(">4I", 0xDE010000, LIST, 0xDF000000, 0),
