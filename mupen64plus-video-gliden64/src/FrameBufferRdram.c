@@ -314,6 +314,9 @@ int gli_fb_texture_use(gli_fb *_fb, gli_fb *_current, u32 _address, u32 _width,
 		return 0;
 	}
 
+	if (_fb->m_colorless && _fb != _current)
+		return 0;
+
 	/* the buffer drawn to is textured from even when RDRAM no longer
 	 * matches it; the load still reports it invalid */
 	_fb->m_loadType = gDP.loadTile->loadType;

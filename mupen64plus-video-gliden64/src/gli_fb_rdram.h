@@ -46,6 +46,7 @@ typedef struct gli_fb
 	u8 m_changed;
 	u8 m_cfb;
 	u8 m_isDepthBuffer;
+	u8 m_colorless; /* cleared as a depth since it was drawn to: in RDRAM, not in m_pTexture */
 	u8 m_isPauseScreen;
 	u8 m_isOBScreen;
 	u8 m_isMainBuffer;

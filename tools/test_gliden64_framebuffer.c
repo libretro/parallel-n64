@@ -1121,6 +1121,14 @@ static void test_state_loaded(void)
 	check(loaded(a, 2, -2) && a->fb.m_copiedToRdram, "drawn after it: RDRAM's");
 	gli_fb_set_changed(10.0f);
 	check(!a->fb.m_stale, "drawn since: its own again");
+	gli_fb_set_depth_cleared(10.0f, 0);
+	check(!a->fb.m_colorless, "a part of its depth cleared: what was drawn is there");
+	gli_fb_set_depth_cleared(10.0f, 1);
+	check(a->fb.m_colorless && a->fb.m_changed, "all of its depth cleared: RDRAM has it");
+	gli_fb_set_depth_cleared(10.0f, 0);
+	check(a->fb.m_colorless, "and a part again");
+	gli_fb_set_changed(10.0f);
+	check(!a->fb.m_colorless, "drawn to");
 	check(loaded(a, 2, -100) && loaded(a, 2, 100), "a state of another moment: RDRAM's");
 	gli_fb_set_changed(10.0f);
 	a->fb.m_copiedToRdram = 1;

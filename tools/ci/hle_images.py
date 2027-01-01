@@ -258,9 +258,8 @@ def main():
                         want = got
                         if len(set(want)) < 9:
                             wrong.append("angrylion draws too little")
-                    # GLideN64 has a cleared depth on the GPU, and takes a texture from there
                     wrong += ["%s is %02x%02x%02x, not %02x%02x%02x" % ((name,) + g + w) for (name, _, _), g, w in zip(places(), got, want)
-                              if max(abs(p - q) for p, q in zip(g, w)) > NEAR and not (gfx == "gliden64" and name.startswith("a cleared depth"))]
+                              if max(abs(p - q) for p, q in zip(g, w)) > NEAR]
                 except RuntimeError as e:
                     wrong.append(str(e))
                 print("%s %-9s %-6s %s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX",

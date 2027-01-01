@@ -44,6 +44,7 @@ int gli_s2dex_use_fb_image(u32 _imagePtr, u32 _imageSiz, u32 _imageFmt)
 	fbImage = pBuffer != NULL &&
 		pBuffer->m_size == _imageSiz &&
 		(!pBuffer->m_isDepthBuffer || pBuffer->m_changed) &&
+		!pBuffer->m_colorless &&
 		(_imageFmt != G_IM_FMT_CI || _imageSiz != G_IM_SIZ_8b);
 	if (fbImage && (pBuffer->m_cfb || !gli_fb_is_valid(pBuffer, 0, g_window.buffersSwapCount))) {
 		gli_fb_remove(pBuffer->m_startAddress);

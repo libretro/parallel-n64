@@ -677,7 +677,11 @@ static void gdp_fill_rectangle(s32 ulx, s32 uly, s32 lrx, s32 lry)
 	if (gDP.otherMode.cycleType == G_CYC_FILL)
 		gli_fb_fill_rdram(ulx, uly, lrx, lry);
 
-	gli_fb_set_changed((f32)lry);
+	if (depthBuffer == dbCleared && gDP.otherMode.cycleType == G_CYC_FILL)
+		gli_fb_set_depth_cleared((f32)lry, (f32)ulx <= gDP.scissor.ulx && (f32)uly <= gDP.scissor.uly &&
+			(f32)lrx >= gDP.scissor.lrx && (f32)lry >= gDP.scissor.lry);
+	else
+		gli_fb_set_changed((f32)lry);
 
 	gSP.tri_num += 2;
 }

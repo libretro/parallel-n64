@@ -970,8 +970,17 @@ void gli_fb_set_changed(f32 _maxY)
 		cur->m_changed = 1;
 		cur->m_copiedToRdram = 0;
 		cur->m_stale = 0;
+		cur->m_colorless = 0;
 		cur->m_drawnAt = s_viCount;
 	}
+}
+
+void gli_fb_set_depth_cleared(f32 _maxY, bool _whole)
+{
+	const u8 was = s_pCurrent != NULL ? s_pCurrent->fb.m_colorless : 0;
+	gli_fb_set_changed(_maxY);
+	if (s_pCurrent != NULL)
+		s_pCurrent->fb.m_colorless = _whole ? 1 : was;
 }
 
 void gli_fb_stereo_sync(void)
