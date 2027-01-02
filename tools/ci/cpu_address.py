@@ -17,7 +17,7 @@ rules).
 import argparse, os, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cpu_run_length import CPUS, COUNT, EPC, STATUS, addiu, beq, jr, li, mfc0, mtc0, ori, sw  # noqa: E402
+from cpu_run_length import CPUS, COUNT, EPC, STATUS, addiu, beq, jr, li, mfc0, mtc0, on_arm, ori, sw  # noqa: E402
 from cpu_fpu import CAUSE, ERET, FR, image, words  # noqa: E402
 from gliden64_hle_dl import mips  # noqa: E402
 
@@ -484,7 +484,7 @@ def main():
                 for k, (what, want) in enumerate(s.want):
                     got = left[2 * k] << 32 | left[2 * k + 1]
                     # (compiled code need not have made a value that the instruction which raised was to replace)
-                    if got != want and not (what == KEPT and cpu == "dynamic_recompiler_ari64"):
+                    if got != want and not (what == KEPT and ("ari64" in cpu or cpu == "dynamic_recompiler" and on_arm(a.core))):
                         wrong.append("%s: %x, not %x" % (what, got, want))
             for line in wrong[:16]:
                 print("  " + line)

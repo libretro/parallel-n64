@@ -27,6 +27,13 @@ T0, T1, T2, T3, T4, S0, S1, S2, S3, K0 = 8, 9, 10, 11, 12, 16, 17, 18, 19, 26
 COUNT, STATUS, EPC = 9, 12, 14
 
 
+def on_arm(core):
+    """whether the core at this path is one for ARM: its one recompiler is the Ari64 one"""
+    with open(core, "rb") as f:
+        head = f.read(20)
+    return head[:4] == b"\x7fELF" and head[18] in (40, 183)
+
+
 def lui(rt, imm): return mips(0x0f, 0, rt, imm)
 def ori(rt, rs, imm): return mips(0x0d, rs, rt, imm)
 def addiu(rt, rs, imm): return mips(0x09, rs, rt, imm)

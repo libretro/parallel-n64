@@ -2936,10 +2936,11 @@ static void set_rounding_mode(int s,int temp)
 /* Special assem */
 
 /* Shifts HOST_TEMPREG, all 64 bits of it if @wide, by the register @shift, in
-   the way of the shift group's operation @op. ECX comes back as it was. */
-static void emit_shift_temp(int op,int wide,int shift,struct regstat *i_regs)
+   the way of the shift group's operation @op, by 5 bits of that even then if
+   @five. ECX comes back as it was. */
+static void emit_shift_temp(int op,int wide,int shift,int five,struct regstat *i_regs)
 {
-  int saved=shift!=ECX&&i_regs->regmap[ECX]>=0;
+  int saved=(shift!=ECX||five)&&i_regs->regmap[ECX]>=0;
   if(saved) {
     assem_debug("mov %%rcx,%%r8");
     output_rex(1,0,0,1);
@@ -2947,6 +2948,7 @@ static void emit_shift_temp(int op,int wide,int shift,struct regstat *i_regs)
     output_modrm(3,0,ECX);
   }
   if(shift!=ECX) emit_mov(shift,ECX);
+  if(five) emit_andimm(ECX,31,ECX);
   assem_debug("%s %%%s,%%cl",op==4?"shl":op==5?"shr":"sar",regname[HOST_TEMPREG]);
   output_rex(wide,0,0,1);
   output_byte(0xD3);
@@ -2967,6 +2969,16 @@ static void emit_shift_temp_32(int op)
   output_byte(0xC1);
   output_modrm(3,HOST_TEMPREG&7,op);
   output_byte(32);
+}
+
+/* or of the word in @rs, zero-extended, into HOST_TEMPREG */
+static void emit_or_temp(int rs)
+{
+  emit_mov(rs,R9);
+  assem_debug("or %%r9,%%%s",regname[HOST_TEMPREG]);
+  output_rex(1,1,0,1);
+  output_byte(0x09);
+  output_modrm(3,HOST_TEMPREG&7,R9&7);
 }
 
 /* The sources are read before anything is written, so any of the registers
@@ -2994,7 +3006,14 @@ static void shift_assemble_x64(int i,struct regstat *i_regs)
         {
           assert(sl>=0);
           assert(shift>=0);
-          if(shift==ECX&&tl!=ECX) {
+          if(op==7&&sra_has_upper(i_regs,i)) {
+            emit_mov(get_reg(i_regs->regmap,rs1[i]|64),HOST_TEMPREG);
+            emit_shift_temp_32(4);
+            emit_or_temp(sl);
+            emit_shift_temp(op,1,shift,1,i_regs);
+            emit_mov(HOST_TEMPREG,tl);
+          }
+          else if(shift==ECX&&tl!=ECX) {
             if(sl!=tl) emit_mov(sl,tl);
             if(op==4) emit_shlcl(tl);
             else if(op==5) emit_shrcl(tl);
@@ -3002,7 +3021,7 @@ static void shift_assemble_x64(int i,struct regstat *i_regs)
           }
           else {
             emit_mov(sl,HOST_TEMPREG);
-            emit_shift_temp(op,0,shift,i_regs);
+            emit_shift_temp(op,0,shift,0,i_regs);
             emit_mov(HOST_TEMPREG,tl);
           }
         }
@@ -3029,12 +3048,8 @@ static void shift_assemble_x64(int i,struct regstat *i_regs)
           assert(shift>=0);
           emit_mov(sh,HOST_TEMPREG);
           emit_shift_temp_32(4);
-          emit_mov(sl,R9);
-          assem_debug("or %%r9,%%%s",regname[HOST_TEMPREG]);
-          output_rex(1,1,0,1);
-          output_byte(0x09);
-          output_modrm(3,HOST_TEMPREG&7,R9&7);
-          emit_shift_temp(op,1,shift,i_regs);
+          emit_or_temp(sl);
+          emit_shift_temp(op,1,shift,0,i_regs);
           emit_mov(HOST_TEMPREG,tl);
           if(th>=0) {
             emit_shift_temp_32(5);

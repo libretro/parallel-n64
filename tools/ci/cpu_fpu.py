@@ -4,7 +4,7 @@
 The recompilers compile the FPU without its exceptions, and set no
 cause or flag but of comparisons: they have the results to get right of what is no
 invalid or unimplemented operation. An ARM has one bit to flush both results and
-operands, so there comparisons take subnormal numbers for 0 with FS: --flushed.
+operands, so there comparisons take subnormal numbers for 0 with FS.
 
 A cartridge runs FPU instructions on corner and random operands, in every
 rounding mode, with and without FCR31's FS and enables, and with Status' FR
@@ -12,14 +12,14 @@ bit set and clear, then stores what each left in its destination, FCR31 and
 Cause. The same is worked out here with exact arithmetic (n64-systemtest
 checks the rules on a console).
 
-  cpu_fpu.py --core parallel_n64_libretro.so --host ./lrhost [--seed 1] [--cases 6000] [--cpu name] [--flushed]
+  cpu_fpu.py --core parallel_n64_libretro.so --host ./lrhost [--seed 1] [--cases 6000] [--cpu name]
 """
 import argparse, os, random, struct, subprocess, sys, tempfile
 from fractions import Fraction
 from math import isqrt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cpu_run_length import EPC, STATUS, VI, addiu, bne, jr, li, lui, lw, mfc0, mtc0, ori, sw  # noqa: E402
+from cpu_run_length import EPC, STATUS, VI, addiu, bne, jr, li, lui, lw, mfc0, mtc0, on_arm, ori, sw  # noqa: E402
 from gliden64_hle_dl import mips  # noqa: E402
 
 COMPILED = ("dynamic_recompiler", "dynamic_recompiler_ari64")
@@ -319,9 +319,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--cases", type=int, default=6000)
     ap.add_argument("--cpu", choices=CPUS, action="append")
-    ap.add_argument("--flushed", action="store_true")
     a = ap.parse_args()
-    rng, failed = random.Random(a.seed), 0
+    rng, failed, arm = random.Random(a.seed), 0, on_arm(a.core)
     with tempfile.TemporaryDirectory() as tmp:
         rom, ram = os.path.join(tmp, "fpu.z64"), os.path.join(tmp, "ram")
         for first in range(0, a.cases, 6000):
@@ -350,7 +349,7 @@ def main():
                 for k, (fmt, fn, registers, fcr, full, fs, ft, fd) in enumerate(cases):
                     f6h, f6l, f7h, f7l, status, cause = left[6 * k:6 * k + 6]
                     x, y = registers[(fs if full else fs & ~1) - 2], registers[ft - 2]
-                    if a.flushed and cpu in COMPILED and fn >= 0x30 and fcr & FS:
+                    if arm and cpu in COMPILED and fn >= 0x30 and fcr & FS:
                         x, y = flushed(fmt, x), flushed(fmt, y)
                     result, want_fcr, traps = wanted(fmt, fn, x, y, fcr)
                     want = list(OLD) + [want_fcr, 15 << 2 if traps else 0]

@@ -72,6 +72,7 @@ static inline void jit_write_disable(void) { }
 #include "device/r4300/interrupt.h"
 #include "device/r4300/tlb.h"
 #include "device/r4300/fpu.h"
+#include "device/r4300/vr4300_fpu.h"
 #include "device/rcp/mi/mi_controller.h"
 #include "device/r4300/pure_interp.h"
 #include "device/rcp/rsp/rsp_core.h"
@@ -2659,6 +2660,14 @@ static void SDR_new(int pcaddr, int count)
   UPDATE_COUNT_OUT
 }
 
+/* SRA and SRAV shift all 64 bits of the register and sign-extend the word that
+ * leaves: the upper half comes in from above. Without it where that is known to
+ * be the sign's, which current->is32 (and was32 when assembling) says. */
+static int sra_has_upper(struct regstat *i_regs,int i)
+{
+  return get_reg(i_regs->regmap,rs1[i]|64)>=0&&!((i_regs->was32>>rs1[i])&1);
+}
+
 #if NEW_DYNAREC == NEW_DYNAREC_X86
 #include "x86/assem_x86.c"
 #elif NEW_DYNAREC == NEW_DYNAREC_X64
@@ -3475,7 +3484,8 @@ static void shiftimm_alloc(struct regstat *current,int i)
   if(opcode2[i]<=0x3) // SLL/SRL/SRA
   {
     if(rt1[i]) {
-      if(rs1[i]&&needed_again(rs1[i],i)) alloc_reg(current,i,rs1[i]);
+      if(opcode2[i]==3&&rs1[i]&&imm[i]&&!((current->is32>>rs1[i])&1)) alloc_reg64(current,i,rs1[i]);
+      else if(rs1[i]&&needed_again(rs1[i],i)) alloc_reg(current,i,rs1[i]);
       else lt1[i]=rs1[i];
       alloc_reg(current,i,rt1[i]);
       current->is32|=1LL<<rt1[i];
@@ -3530,7 +3540,8 @@ static void shift_alloc(struct regstat *current,int i)
   if(rt1[i]) {
     if(opcode2[i]<=0x07) // SLLV/SRLV/SRAV
     {
-      if(rs1[i]) alloc_reg(current,i,rs1[i]);
+      if(opcode2[i]==0x07&&rs1[i]&&rs2[i]&&!((current->is32>>rs1[i])&1)) alloc_reg64(current,i,rs1[i]);
+      else if(rs1[i]) alloc_reg(current,i,rs1[i]);
       if(rs2[i]) alloc_reg(current,i,rs2[i]);
       alloc_reg(current,i,rt1[i]);
 #ifndef HOST_TEMPREG
@@ -6682,7 +6693,9 @@ static void shiftimm_assemble(int i,struct regstat *i_regs)
             }
             if(opcode2[i]==3) // SRA
             {
-              emit_sarimm(s<0?t:s,imm[i],t);
+              if(s>=0&&sra_has_upper(i_regs,i))
+                emit_shrdimm(s,get_reg(i_regs->regmap,rs1[i]|64),imm[i],t);
+              else emit_sarimm(s<0?t:s,imm[i],t);
             }
           }else{
             // Shift by zero
@@ -10238,6 +10251,8 @@ int new_recompile_block(int addr)
         rt2[i]=0;
         // DSLLV/DSRLV/DSRAV are 64-bit
         if(op2>=0x14&&op2<=0x17) us1[i]=rs1[i];
+        // and so is the source of SRAV
+        if(op2==0x07&&rs2[i]) us1[i]=rs1[i];
         break;
       case SHIFTIMM:
         rs1[i]=(source[i]>>16)&0x1f;
@@ -10249,6 +10264,8 @@ int new_recompile_block(int addr)
         if(op2>=0x3c) imm[i]|=0x20;
         // DSLL/DSRL/DSRA/DSRA32/DSRL32 but not DSLL32 require 64-bit source
         if(op2>=0x38&&op2!=0x3c) us1[i]=rs1[i];
+        // and so does SRA
+        if(op2==0x03&&imm[i]) us1[i]=rs1[i];
         break;
       case COP0:
         rs1[i]=0;

@@ -2825,6 +2825,10 @@ static void emit_shift64_apart(int op,int sl,int sh,int shift,int tl,int th)
     emit_cmovne_reg(EDX,EAX);
     emit_cmovne(&const_zero,EDX);
   }
+  else if(op==0x07) // SRAV, by 5 bits of the amount and for the lower half alone
+  {
+    emit_shrdcl(EAX,EDX);
+  }
   else // DSRAV
   {
     emit_shrdcl(EAX,EDX);
@@ -2872,6 +2876,11 @@ static void shift_assemble_x86(int i,struct regstat *i_regs)
         {
           signed char temp=get_reg(i_regs->regmap,-1);
           assert(s>=0);
+          if(opcode2[i]==7&&sra_has_upper(i_regs,i)) // SRAV
+          {
+            emit_shift64_apart(opcode2[i],s,get_reg(i_regs->regmap,rs1[i]|64),shift,t,-1);
+            return;
+          }
           if(t==ECX&&s!=ECX) {
             if(shift!=ECX) emit_mov(shift,ECX);
             if(rt1[i]==rs2[i]) {shift=temp;}
