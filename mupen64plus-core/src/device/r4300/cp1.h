@@ -45,7 +45,7 @@ struct cp1
     float* regs_simple[32];
     double* regs_double[32];
 
-    /* MXCSR as FCR31 has it, for the code of the Hacktarux JIT: cp1_mxcsr() */
+    /* MXCSR as FCR31 has it, for the code of the JITs of x86_64: cp1_mxcsr() */
     uint32_t mxcsr;
 
     /* ari64 hot state pointer (NULL/unused for the other cores). */

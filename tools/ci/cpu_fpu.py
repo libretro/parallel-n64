@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The FPU's results, cause and flag bits, condition and traps, on the interpreters.
 
-The Hacktarux recompiler compiles the FPU without its exceptions, and sets no
-cause or flag but of comparisons: it has the results to get right of what is no
-invalid or unimplemented operation.
+The recompilers compile the FPU without its exceptions, and set no
+cause or flag but of comparisons: they have the results to get right of what is no
+invalid or unimplemented operation. An ARM has one bit to flush both results and
+operands, so there comparisons take subnormal numbers for 0 with FS: --flushed.
 
 A cartridge runs FPU instructions on corner and random operands, in every
 rounding mode, with and without FCR31's FS and enables, and with Status' FR
@@ -11,7 +12,7 @@ bit set and clear, then stores what each left in its destination, FCR31 and
 Cause. The same is worked out here with exact arithmetic (n64-systemtest
 checks the rules on a console).
 
-  cpu_fpu.py --core parallel_n64_libretro.so --host ./lrhost [--seed 1] [--cases 6000] [--cpu name]
+  cpu_fpu.py --core parallel_n64_libretro.so --host ./lrhost [--seed 1] [--cases 6000] [--cpu name] [--flushed]
 """
 import argparse, os, random, struct, subprocess, sys, tempfile
 from fractions import Fraction
@@ -21,8 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cpu_run_length import EPC, STATUS, VI, addiu, bne, jr, li, lui, lw, mfc0, mtc0, ori, sw  # noqa: E402
 from gliden64_hle_dl import mips  # noqa: E402
 
-COMPILED = "dynamic_recompiler"
-CPUS = ("pure_interpreter", "cached_interpreter", COMPILED)
+COMPILED = ("dynamic_recompiler", "dynamic_recompiler_ari64")
+CPUS = ("pure_interpreter", "cached_interpreter") + COMPILED
 CODE, DATA, OUT = 0x80010000, 0x80180000, 0x80300000
 IN, TO, K0, K1 = 20, 21, 26, 27
 CAUSE, ERET = 13, 0x42000018
@@ -245,6 +246,11 @@ def compiled_case(rng):
         return fmt, fn, registers, fcr, full, fs, ft, fd
 
 
+def flushed(fmt, v):
+    """zero for a subnormal number"""
+    return v if unpack(fmt, v & (1 << WIDTH[fmt]) - 1)[0] != 1 else v & 1 << WIDTH[fmt] - 1
+
+
 def compiled_expected(fmt, fn, a, b, fcr):
     """as expected's, without the cause and flags but for an invalid operation of the
     comparisons that signal NaNs, any of them; and what is too small is always 0"""
@@ -313,6 +319,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--cases", type=int, default=6000)
     ap.add_argument("--cpu", choices=CPUS, action="append")
+    ap.add_argument("--flushed", action="store_true")
     a = ap.parse_args()
     rng, failed = random.Random(a.seed), 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -321,7 +328,7 @@ def main():
             count = min(6000, a.cases - first)
             interpreted, compiled = ([make(rng) for _ in range(count)] for make in (case, compiled_case))
             for cpu in a.cpu or CPUS:
-                cases, wanted = (compiled, compiled_expected) if cpu == COMPILED else (interpreted, expected)
+                cases, wanted = (compiled, compiled_expected) if cpu in COMPILED else (interpreted, expected)
                 cartridge(rom, cases)
                 if os.path.exists(ram):
                     os.remove(ram)
@@ -343,12 +350,14 @@ def main():
                 for k, (fmt, fn, registers, fcr, full, fs, ft, fd) in enumerate(cases):
                     f6h, f6l, f7h, f7l, status, cause = left[6 * k:6 * k + 6]
                     x, y = registers[(fs if full else fs & ~1) - 2], registers[ft - 2]
+                    if a.flushed and cpu in COMPILED and fn >= 0x30 and fcr & FS:
+                        x, y = flushed(fmt, x), flushed(fmt, y)
                     result, want_fcr, traps = wanted(fmt, fn, x, y, fcr)
                     want = list(OLD) + [want_fcr, 15 << 2 if traps else 0]
                     if result is not None:
                         want[fd - 6] = result
                     got = [f6h << 32 | f6l, f7h << 32 | f7l, status, cause & 0x7c]
-                    if cpu == COMPILED and fn < 0x30:
+                    if cpu in COMPILED and fn < 0x30:
                         # the last of a page is run as the interpreters do, and has them
                         got[2] &= ~0xf03c
                     if got != want:

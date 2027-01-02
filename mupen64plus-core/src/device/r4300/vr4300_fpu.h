@@ -48,6 +48,49 @@
 #define FPU_NAN_S UINT32_C(0x7fbfffff)
 #define FPU_NAN_D UINT64_C(0x7ff7ffffffffffff)
 
+/* The host's control word: the frontend's, and the game's while that runs, which
+ * has the rounding mode of @fcr31 and flushes results too small if it says so.
+ * Compiled code goes by it; the interpreters set what they need below. */
+#if defined(OSAL_SSE)
+#include "cp1.h"
+#define fpu_host_control() _mm_getcsr()
+#define fpu_host_set_control(x) _mm_setcsr(x)
+#define fpu_host_game_control(host, fcr31) cp1_mxcsr(fcr31)
+#elif defined(__GNUC__) && (defined(__aarch64__) || (defined(__arm__) && defined(__VFP_FP__) && !defined(__SOFTFP__)))
+#if defined(__aarch64__)
+#define FPU_GET_CONTROL(x) __asm__ __volatile__("mrs %0, fpcr" : "=r"(x))
+#define FPU_SET_CONTROL(x) __asm__ __volatile__("msr fpcr, %0" : : "r"(x))
+#else
+#define FPU_GET_CONTROL(x) __asm__ __volatile__("vmrs %0, fpscr" : "=r"(x))
+#define FPU_SET_CONTROL(x) __asm__ __volatile__("vmsr fpscr, %0" : : "r"(x))
+#endif
+M64P_FPU_INLINE uint32_t fpu_host_control(void)
+{
+    unsigned long control;
+    FPU_GET_CONTROL(control);
+    return (uint32_t)control;
+}
+M64P_FPU_INLINE void fpu_host_set_control(uint32_t x)
+{
+    unsigned long control = x;
+    FPU_SET_CONTROL(control);
+}
+M64P_FPU_INLINE uint32_t fpu_host_game_control(uint32_t host, uint32_t fcr31)
+{
+    static const uint32_t modes[4] = { 0, UINT32_C(0xc00000), UINT32_C(0x400000), UINT32_C(0x800000) };
+    /* (FS has the place of FZ) */
+    return (host & ~UINT32_C(0x3c00000)) | modes[fcr31 & 3] | (fcr31 & FCR31_FLUSH_BIT);
+}
+#elif !defined(VITA)
+#define fpu_host_control() ((uint32_t)fegetround())
+#define fpu_host_set_control(x) fesetround((int)(x))
+#define fpu_host_game_control(host, fcr31) (host)
+#else
+#define fpu_host_control() 0
+#define fpu_host_set_control(x) ((void)(x))
+#define fpu_host_game_control(host, fcr31) (host)
+#endif
+
 /* The host's rounding mode, before an operation, and its exceptions, around
  * one. The operands and the result are volatile where these are used, which
  * keeps the operation where it is. fpu_host_end() returns cause bits, and is
@@ -72,13 +115,9 @@ M64P_FPU_INLINE uint32_t fpu_host_end(void)
 }
 #elif defined(__GNUC__) && (defined(__aarch64__) || (defined(__arm__) && defined(__VFP_FP__) && !defined(__SOFTFP__)))
 #if defined(__aarch64__)
-#define FPU_GET_CONTROL(x) __asm__ __volatile__("mrs %0, fpcr" : "=r"(x))
-#define FPU_SET_CONTROL(x) __asm__ __volatile__("msr fpcr, %0" : : "r"(x))
 #define FPU_GET_STATUS(x)  __asm__ __volatile__("mrs %0, fpsr" : "=r"(x))
 #define FPU_SET_STATUS(x)  __asm__ __volatile__("msr fpsr, %0" : : "r"(x))
 #else
-#define FPU_GET_CONTROL(x) __asm__ __volatile__("vmrs %0, fpscr" : "=r"(x))
-#define FPU_SET_CONTROL(x) __asm__ __volatile__("vmsr fpscr, %0" : : "r"(x))
 #define FPU_GET_STATUS(x)  FPU_GET_CONTROL(x)
 #endif
 M64P_FPU_INLINE void fpu_host_round(uint32_t fcr31)

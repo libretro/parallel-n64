@@ -50,7 +50,6 @@ void poweron_cp1(struct cp1* cp1)
     *r4300_cp1_fcr31(cp1) = 0;
 
     set_fpr_pointers(cp1, UINT32_C(0x34000000)); /* c0_status value at poweron */
-    cp1->mxcsr = cp1_mxcsr(0);
 }
 
 

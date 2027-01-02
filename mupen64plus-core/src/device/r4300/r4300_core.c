@@ -27,6 +27,7 @@
 #include "new_dynarec/new_dynarec.h"
 #include "pure_interp.h"
 #include "recomp.h"
+#include "vr4300_fpu.h"
 
 #include "api/callbacks.h"
 #include "api/debugger.h"
@@ -269,24 +270,15 @@ static void run_r4300_slice(struct r4300_core* r4300)
 
 void run_r4300(struct r4300_core* r4300)
 {
-#ifdef OSAL_SSE
-    /* The frontend's MXCSR is not the game's, which has its own rounding mode and
-     * flushes results too small. Code of the Hacktarux JIT goes by it; the others
-     * set what they need. */
-    const unsigned int host = _mm_getcsr();
-    unsigned int game = 0x9f80;
-#ifdef HAVE_DYNAREC_HACKTARUX
-    if (r4300->emumode >= 2 && r4300_jit_backend == R4300_JIT_HACKTARUX)
-        game = r4300->cp1.mxcsr;
-#endif
-    _mm_setcsr(game);
-#endif
+    /* (the control word is the game's for that long, not the frontend's) */
+    const uint32_t host = fpu_host_control();
+    const uint32_t fcr31 = *r4300_cp1_fcr31(&r4300->cp1);
+    r4300->cp1.mxcsr = cp1_mxcsr(fcr31);
+    fpu_host_set_control(fpu_host_game_control(host, fcr31));
 
     run_r4300_slice(r4300);
 
-#ifdef OSAL_SSE
-    _mm_setcsr(host);
-#endif
+    fpu_host_set_control(host);
 }
 
 /* ari64 keeps the live CPU registers/hi/lo/stop/pc inside new_dynarec_hot_state

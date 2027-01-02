@@ -1626,34 +1626,6 @@ static void emit_cmovs_reg(int rs,int rt)
   output_byte(0x48);
   output_modrm(3,rs,rt);
 }
-static void emit_cmovnc_reg(int rs,int rt)
-{
-  assem_debug("cmovae %%%s,%%%s",regname[rs],regname[rt]);
-  output_byte(0x0F);
-  output_byte(0x43);
-  output_modrm(3,rs,rt);
-}
-static void emit_cmova_reg(int rs,int rt)
-{
-  assem_debug("cmova %%%s,%%%s",regname[rs],regname[rt]);
-  output_byte(0x0F);
-  output_byte(0x47);
-  output_modrm(3,rs,rt);
-}
-static void emit_cmovp_reg(int rs,int rt)
-{
-  assem_debug("cmovp %%%s,%%%s",regname[rs],regname[rt]);
-  output_byte(0x0F);
-  output_byte(0x4A);
-  output_modrm(3,rs,rt);
-}
-static void emit_cmovnp_reg(int rs,int rt)
-{
-  assem_debug("cmovnp %%%s,%%%s",regname[rs],regname[rt]);
-  output_byte(0x0F);
-  output_byte(0x4B);
-  output_modrm(3,rs,rt);
-}
 static void emit_setl(int rt)
 {
   assem_debug("setl %%%s",regname[rt]);
@@ -2724,188 +2696,6 @@ static void emit_readptr(intptr_t addr, int rt)
   emit_movmem64(addr,rt);
 }
 
-static void emit_flds(int r)
-{
-  assem_debug("flds (%%%s)",regname[r]);
-  output_byte(0xd9);
-  if(r!=EBP) output_modrm(0,r,0);
-  else {output_modrm(1,EBP,0);output_byte(0);}
-}
-static void emit_fldl(int r)
-{
-  assem_debug("fldl (%%%s)",regname[r]);
-  output_byte(0xdd);
-  if(r!=EBP) output_modrm(0,r,0);
-  else {output_modrm(1,EBP,0);output_byte(0);}
-}
-static void emit_fucomip(u_int r)
-{
-  assem_debug("fucomip %d",r);
-  assert(r<8);
-  output_byte(0xdf);
-  output_byte(0xe8+r);
-}
-static void emit_fchs(void)
-{
-  assem_debug("fchs");
-  output_byte(0xd9);
-  output_byte(0xe0);
-}
-static void emit_fabs(void)
-{
-  assem_debug("fabs");
-  output_byte(0xd9);
-  output_byte(0xe1);
-}
-static void emit_fsqrt(void)
-{
-  assem_debug("fsqrt");
-  output_byte(0xd9);
-  output_byte(0xfa);
-}
-static void emit_fadds(int r)
-{
-  assem_debug("fadds (%%%s)",regname[r]);
-  output_byte(0xd8);
-  if(r!=EBP) output_modrm(0,r,0);
-  else {output_modrm(1,EBP,0);output_byte(0);}
-}
-static void emit_faddl(int r)
-{
-  assem_debug("faddl (%%%s)",regname[r]);
-  output_byte(0xdc);
-  if(r!=EBP) output_modrm(0,r,0);
-  else {output_modrm(1,EBP,0);output_byte(0);}
-}
-static void emit_fadd(int r)
-{
-  assem_debug("fadd st%d",r);
-  output_byte(0xd8);
-  output_byte(0xc0+r);
-}
-static void emit_fsubs(int r)
-{
-  assem_debug("fsubs (%%%s)",regname[r]);
-  output_byte(0xd8);
-  if(r!=EBP) output_modrm(0,r,4);
-  else {output_modrm(1,EBP,4);output_byte(0);}
-}
-static void emit_fsubl(int r)
-{
-  assem_debug("fsubl (%%%s)",regname[r]);
-  output_byte(0xdc);
-  if(r!=EBP) output_modrm(0,r,4);
-  else {output_modrm(1,EBP,4);output_byte(0);}
-}
-static void emit_fsub(int r)
-{
-  assem_debug("fsub st%d",r);
-  output_byte(0xd8);
-  output_byte(0xe0+r);
-}
-static void emit_fmuls(int r)
-{
-  assem_debug("fmuls (%%%s)",regname[r]);
-  output_byte(0xd8);
-  if(r!=EBP) output_modrm(0,r,1);
-  else {output_modrm(1,EBP,1);output_byte(0);}
-}
-static void emit_fmull(int r)
-{
-  assem_debug("fmull (%%%s)",regname[r]);
-  output_byte(0xdc);
-  if(r!=EBP) output_modrm(0,r,1);
-  else {output_modrm(1,EBP,1);output_byte(0);}
-}
-static void emit_fmul(int r)
-{
-  assem_debug("fmul st%d",r);
-  output_byte(0xd8);
-  output_byte(0xc8+r);
-}
-static void emit_fdivs(int r)
-{
-  assem_debug("fdivs (%%%s)",regname[r]);
-  output_byte(0xd8);
-  if(r!=EBP) output_modrm(0,r,6);
-  else {output_modrm(1,EBP,6);output_byte(0);}
-}
-static void emit_fdivl(int r)
-{
-  assem_debug("fdivl (%%%s)",regname[r]);
-  output_byte(0xdc);
-  if(r!=EBP) output_modrm(0,r,6);
-  else {output_modrm(1,EBP,6);output_byte(0);}
-}
-static void emit_fdiv(int r)
-{
-  assem_debug("fdiv st%d",r);
-  output_byte(0xd8);
-  output_byte(0xf0+r);
-}
-static void emit_fpop(void)
-{
-  // fstp st(0)
-  assem_debug("fpop");
-  output_byte(0xdd);
-  output_byte(0xd8);
-}
-static void emit_fildl(int r)
-{
-  assem_debug("fildl (%%%s)",regname[r]);
-  output_byte(0xdb);
-  if(r!=EBP) output_modrm(0,r,0);
-  else {output_modrm(1,EBP,0);output_byte(0);}
-}
-static void emit_fildll(int r)
-{
-  assem_debug("fildll (%%%s)",regname[r]);
-  output_byte(0xdf);
-  if(r!=EBP) output_modrm(0,r,5);
-  else {output_modrm(1,EBP,5);output_byte(0);}
-}
-static void emit_fistpl(int r)
-{
-  assem_debug("fistpl (%%%s)",regname[r]);
-  output_byte(0xdb);
-  if(r!=EBP) output_modrm(0,r,3);
-  else {output_modrm(1,EBP,3);output_byte(0);}
-}
-static void emit_fistpll(int r)
-{
-  assem_debug("fistpll (%%%s)",regname[r]);
-  output_byte(0xdf);
-  if(r!=EBP) output_modrm(0,r,7);
-  else {output_modrm(1,EBP,7);output_byte(0);}
-}
-static void emit_fstps(int r)
-{
-  assem_debug("fstps (%%%s)",regname[r]);
-  output_byte(0xd9);
-  if(r!=EBP) output_modrm(0,r,3);
-  else {output_modrm(1,EBP,3);output_byte(0);}
-}
-static void emit_fstpl(int r)
-{
-  assem_debug("fstpl (%%%s)",regname[r]);
-  output_byte(0xdd);
-  if(r!=EBP) output_modrm(0,r,3);
-  else {output_modrm(1,EBP,3);output_byte(0);}
-}
-static void emit_fnstcw_stack(void)
-{
-  assem_debug("fnstcw (%%esp)");
-  output_byte(0xd9);
-  output_modrm(0,4,7);
-  output_sib(0,4,4);
-}
-static void emit_fldcw_stack(void)
-{
-  assem_debug("fldcw (%%esp)");
-  output_byte(0xd9);
-  output_modrm(0,4,5);
-  output_sib(0,4,4);
-}
 static void emit_fldcw_indexed(intptr_t addr,int r)
 {
   assert(0);
@@ -2915,74 +2705,6 @@ static void emit_fldcw_indexed(intptr_t addr,int r)
   output_sib(1,r,5);
   output_w32(addr);
 }
-static void emit_fldcw_indexedx4(int addr, int r)
-{
-  assem_debug("fldcw (%%%s,%%%s,4)",regname[addr],regname[r]);
-  assert(addr==HOST_TEMPREG);
-  output_rex(0,0,0,addr>>3);
-  output_byte(0xd9);
-  output_modrm(0,4,5);
-  output_sib(2,r,addr&7);
-}
-static void emit_fldcw(intptr_t addr)
-{
-  assert((intptr_t)addr-(intptr_t)out>=-2147483648LL&&(intptr_t)addr-(intptr_t)out<2147483647LL);
-  assem_debug("fldcw %llx",addr);
-  output_byte(0xd9);
-  output_modrm(0,5,5);
-  output_w32(addr-(intptr_t)out-4); // Note: rip-relative in 64-bit mode
-}
-static void emit_movss_load(u_int addr,u_int ssereg)
-{
-  assem_debug("movss (%%%s),xmm%d",regname[addr],ssereg);
-  assert(ssereg<8);
-  output_byte(0xf3);
-  output_byte(0x0f);
-  output_byte(0x10);
-  if(addr!=EBP) output_modrm(0,addr,ssereg);
-  else {output_modrm(1,EBP,ssereg);output_byte(0);}
-}
-static void emit_movsd_load(u_int addr,u_int ssereg)
-{
-  assem_debug("movsd (%%%s),xmm%d",regname[addr],ssereg);
-  assert(ssereg<8);
-  output_byte(0xf2);
-  output_byte(0x0f);
-  output_byte(0x10);
-  if(addr!=EBP) output_modrm(0,addr,ssereg);
-  else {output_modrm(1,EBP,ssereg);output_byte(0);}
-}
-static void emit_movd_store(u_int ssereg,u_int addr)
-{
-  assem_debug("movd xmm%d,(%%%s)",ssereg,regname[addr]);
-  assert(ssereg<8);
-  output_byte(0x66);
-  output_byte(0x0f);
-  output_byte(0x7e);
-  if(addr!=EBP) output_modrm(0,addr,ssereg);
-  else {output_modrm(1,EBP,ssereg);output_byte(0);}
-}
-static void emit_cvttps2dq(u_int ssereg1,u_int ssereg2)
-{
-  assem_debug("cvttps2dq xmm%d,xmm%d",ssereg1,ssereg2);
-  assert(ssereg1<8);
-  assert(ssereg2<8);
-  output_byte(0xf3);
-  output_byte(0x0f);
-  output_byte(0x5b);
-  output_modrm(3,ssereg1,ssereg2);
-}
-static void emit_cvttpd2dq(u_int ssereg1,u_int ssereg2)
-{
-  assem_debug("cvttpd2dq xmm%d,xmm%d",ssereg1,ssereg2);
-  assert(ssereg1<8);
-  assert(ssereg2<8);
-  output_byte(0x66);
-  output_byte(0x0f);
-  output_byte(0xe6);
-  output_modrm(3,ssereg1,ssereg2);
-}
-
 static unsigned int count_bits(u_int reglist)
 {
   int count=0;
@@ -3176,13 +2898,39 @@ static void generate_map_const(u_int addr,int reg) {
   // void *mapaddr=g_dev.r4300.new_dynarec_hot_state.memory_map+(addr>>12);
 }
 
+/* CTC1 to FCR31: cp1_mxcsr(), in code, and loaded where it is another one */
 static void set_rounding_mode(int s,int temp)
 {
+  intptr_t mxcsr=(intptr_t)&g_dev.r4300.cp1.mxcsr;
   assert(temp>=0);
-  emit_movimm(3,temp);
-  emit_and(s,temp,temp);
-  emit_lea_rip((intptr_t)g_dev.r4300.new_dynarec_hot_state.rounding_modes, HOST_TEMPREG);
-  emit_fldcw_indexedx4(HOST_TEMPREG, temp);
+  emit_mov(s,HOST_TEMPREG);
+  output_rex(0,0,0,1); // shr $9,%r15d
+  output_byte(0xC1);
+  output_modrm(3,HOST_TEMPREG&7,5);
+  output_byte(24-15);
+  output_rex(0,0,0,1); // and $0x8000,%r15d
+  output_byte(0x81);
+  output_modrm(3,HOST_TEMPREG&7,4);
+  output_w32(0x8000);
+  emit_neg(s,temp);
+  emit_andimm(temp,3,temp);
+  emit_shlimm(temp,13,temp);
+  output_rex(0,1,0,0); // or %r15d,temp
+  output_byte(0x09);
+  output_modrm(3,temp,HOST_TEMPREG&7);
+  emit_orimm(temp,0x1f80,temp);
+  output_byte(0x39); // cmp temp,mxcsr
+  output_modrm(0,5,temp);
+  output_w32(mxcsr-(intptr_t)out-4);
+  output_byte(0x74); // je over the next two
+  output_byte(13);
+  output_byte(0x89); // mov temp,mxcsr
+  output_modrm(0,5,temp);
+  output_w32(mxcsr-(intptr_t)out-4);
+  output_byte(0x0f); // ldmxcsr mxcsr
+  output_byte(0xae);
+  output_modrm(0,5,2);
+  output_w32(mxcsr-(intptr_t)out-4);
 }
 
 /* Special assem */
@@ -3483,592 +3231,199 @@ static void loadlr_assemble_x64(int i,struct regstat *i_regs)
 }
 #define loadlr_assemble loadlr_assemble_x64
 
-static void fconv_assemble_x64(int i,struct regstat *i_regs)
+/* Check cop1 unusable */
+static void cop1_check(int i,struct regstat *i_regs)
 {
-  signed char temp=get_reg(i_regs->regmap,-1);
-  assert(temp>=0);
-  // Check cop1 unusable
   if(!cop1_usable) {
-    signed char rs=get_reg(i_regs->regmap,CSREG);
-    assert(rs>=0);
-    emit_testimm(rs,CP0_STATUS_CU1);
+    signed char cs=get_reg(i_regs->regmap,CSREG);
+    assert(cs>=0);
+    emit_testimm(cs,CP0_STATUS_CU1);
     intptr_t jaddr=(intptr_t)out;
     emit_jeq(0);
-    add_stub(FP_STUB,jaddr,(intptr_t)out,i,rs,(intptr_t)i_regs,is_delayslot,0);
+    add_stub(FP_STUB,jaddr,(intptr_t)out,i,cs,(intptr_t)i_regs,is_delayslot,0);
     cop1_usable=1;
   }
+}
 
-#ifndef INTERPRET_FCONV
-#ifdef __SSE__
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x0d) { // trunc_w_s
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-    emit_movss_load(temp,0);
-    emit_cvttps2dq(0,0); // float->int, truncate
-    if(((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f))
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-    emit_movd_store(0,temp);
-    return;
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x0d) { // trunc_w_d
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-    emit_movsd_load(temp,0);
-    emit_cvttpd2dq(0,0); // double->int, truncate
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-    emit_movd_store(0,temp);
-    return;
-  }
-#endif
+/* As the interpreters do (CP1_FS, CP1_FT and CP1_FD in mips_instructions.def), a
+ * result is all 64 bits of its register, and only the first operand's register
+ * loses the lowest bit of its number without Status' FR bit: that is what the
+ * pointers of cp1_regs_double are for. The address of any other is
+ * known here. */
 
-  if(opcode2[i]==0x14&&(source[i]&0x3f)==0x20) { // cvt_s_w
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-    emit_fildl(temp);
-    if(((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f))
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-    emit_fstps(temp);
-    return;
-  }
-  if(opcode2[i]==0x14&&(source[i]&0x3f)==0x21) { // cvt_d_w
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-    emit_fildl(temp);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>6)&0x1f],temp);
-    emit_fstpl(temp);
-    return;
-  }
-  if(opcode2[i]==0x15&&(source[i]&0x3f)==0x20) { // cvt_s_l
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-    emit_fildll(temp);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-    emit_fstps(temp);
-    return;
-  }
-  if(opcode2[i]==0x15&&(source[i]&0x3f)==0x21) { // cvt_d_l
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-    emit_fildll(temp);
-    if(((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f))
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>6)&0x1f],temp);
-    emit_fstpl(temp);
-    return;
-  }
+/* The first operand, register @n: its address in @temp, which is returned, or -1
+ * where that isn't needed */
+static int emit_fpr_first(int n,int temp)
+{
+  if(!(n&1)) return -1;
+  emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[n],temp);
+  return temp;
+}
 
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x21) { // cvt_d_s
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-    emit_flds(temp);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>6)&0x1f],temp);
-    emit_fstpl(temp);
-    return;
+/* @op of SSE2's, or of others for a @prefix of 0, on register @reg and the FPU
+ * register @n, at the address in @ptr if that isn't -1. An integer is of 64 bits
+ * where @wide. @after is the size of what comes after the address. */
+static void emit_op_fpr(u_char prefix,int wide,int op,int reg,int n,int ptr,int after)
+{
+  if(prefix) output_byte(prefix);
+  if(wide) output_rex(1,0,0,0);
+  if(op&0xff00) output_byte(op>>8);
+  output_byte(op&0xff);
+  if(ptr<0) {
+    output_modrm(0,5,reg);
+    output_w32((intptr_t)&g_dev.r4300.cp1.regs[n]-(intptr_t)out-4-after); // Note: rip-relative in 64-bit mode
   }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x20) { // cvt_s_d
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-    emit_fldl(temp);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-    emit_fstps(temp);
-    return;
-  }
+  else if(ptr!=EBP) output_modrm(0,ptr,reg);
+  else {output_modrm(1,EBP,reg);output_byte(0);}
+}
+static void emit_sse(u_char prefix,int wide,u_char op,int reg,int rm)
+{
+  if(prefix) output_byte(prefix);
+  if(wide||rm>=8) output_rex(wide,0,0,rm>>3);
+  output_byte(0x0f);
+  output_byte(op);
+  output_modrm(3,rm&7,reg);
+}
+// add or sub HOST_TEMPREG
+static void emit_add_temp(int sub,int wide,int rt)
+{
+  output_rex(wide,1,0,0);
+  output_byte(sub?0x29:0x01);
+  output_modrm(3,rt,HOST_TEMPREG&7);
+}
 
-  if(opcode2[i]==0x10) { // cvt_*_s
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-    emit_flds(temp);
-  }
-  if(opcode2[i]==0x11) { // cvt_*_d
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-    emit_fldl(temp);
-  }
-  if((source[i]&0x3f)<0x10) {
-    emit_fnstcw_stack();
-    if((source[i]&3)==0) emit_fldcw((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rounding_modes[0]); //DebugMessage(M64MSG_VERBOSE, "round");
-    if((source[i]&3)==1) emit_fldcw((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rounding_modes[1]); //DebugMessage(M64MSG_VERBOSE, "trunc");
-    if((source[i]&3)==2) emit_fldcw((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rounding_modes[2]); //DebugMessage(M64MSG_VERBOSE, "ceil");
-    if((source[i]&3)==3) emit_fldcw((intptr_t)&g_dev.r4300.new_dynarec_hot_state.rounding_modes[3]); //DebugMessage(M64MSG_VERBOSE, "floor");
-  }
-  if((source[i]&0x3f)==0x24||(source[i]&0x3c)==0x0c) { // cvt_w_*
-    if(opcode2[i]!=0x10||((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f))
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-    emit_fistpl(temp);
-  }
-  if((source[i]&0x3f)==0x25||(source[i]&0x3c)==0x08) { // cvt_l_*
-    if(opcode2[i]!=0x11||((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f))
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>6)&0x1f],temp);
-    emit_fistpll(temp);
-  }
-  if((source[i]&0x3f)<0x10) {
-    emit_fldcw_stack();
-  }
-  return;
-#endif
+#define SSE_SCALAR(d) ((d)?0xf2:0xf3)
 
-  // C emulation code
+static void fconv_assemble_x64(int i,struct regstat *i_regs)
+{
+  int fs=(source[i]>>11)&0x1f;
+  int fd=(source[i]>>6)&0x1f;
+  int fn=source[i]&0x3f;
+  int fmt=opcode2[i];
+  int prefix=SSE_SCALAR(fmt==0x11),ptr;
+  signed char temp=get_reg(i_regs->regmap,-1);
+  assert(temp>=0);
+  cop1_check(i,i_regs);
+  ptr=emit_fpr_first(fs,temp);
 
-  u_int hr,reglist=0;
-  for(hr=0;hr<HOST_REGS;hr++) {
-    if(i_regs->regmap[hr]>=0) reglist|=1<<hr;
+  if(fn==0x20||fn==0x21) { // cvt_s, cvt_d
+    emit_sse(0,0,0x57,0,0); // xorps: the rest of the register is 0
+    if(fmt>=0x14) emit_op_fpr(SSE_SCALAR(fn==0x21),fmt==0x15,0x0f2a,0,fs,ptr,0); // cvtsi2ss
+    else emit_op_fpr(prefix,0,0x0f5a,0,fs,ptr,0); // cvtss2sd, cvtsd2ss
+    emit_op_fpr(0x66,0,0x0fd6,0,fd,-1,0); // movq
   }
-  signed char fs=get_reg(i_regs->regmap,FSREG);
-  save_regs(reglist);
-
-  if(opcode2[i]==0x14&&(source[i]&0x3f)==0x20) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_s_w);
+  else {
+    int wide=fn==0x25||fn<0x0c;
+    int mode=fn&3; // round, trunc, ceil, floor
+    if(fn>=0x24) emit_op_fpr(prefix,wide,0x0f2d,temp,fs,ptr,0); // cvt_w, cvt_l: cvtss2si
+    else if(mode==1) emit_op_fpr(prefix,wide,0x0f2c,temp,fs,ptr,0); // cvttss2si
+    else if(mode==0) {
+      static const uint32_t nearest=0x1f80;
+      emit_op_fpr(prefix,0,0x0f10,0,fs,ptr,0); // movss
+      emit_movimm64((intptr_t)&nearest,HOST_TEMPREG);
+      output_rex(0,0,0,1); // ldmxcsr (%r15)
+      output_byte(0x0f);
+      output_byte(0xae);
+      output_modrm(0,HOST_TEMPREG&7,2);
+      emit_sse(prefix,wide,0x2d,temp,0); // cvtss2si
+      output_byte(0x0f); // ldmxcsr
+      output_byte(0xae);
+      output_modrm(0,5,2);
+      output_w32((intptr_t)&g_dev.r4300.cp1.mxcsr-(intptr_t)out-4);
+    }
+    else {
+      // Cut off, and one more or less where that was the wrong way, which is
+      // quicker to see than to load MXCSR twice. The integer has no more bits
+      // than the operand, so xmm0 has it exactly.
+      int less=mode==3;
+      emit_op_fpr(prefix,0,0x0f10,1,fs,ptr,0); // movss
+      emit_sse(prefix,wide,0x2c,temp,1); // cvttss2si
+      emit_sse(0,0,0x57,0,0); // xorps
+      emit_sse(prefix,wide,0x2a,0,temp); // cvtsi2ss
+      emit_sse(prefix,0,0xc2,less,!less); // cmpltss
+      output_byte(1);
+      emit_sse(0x66,0,0x7e,less,HOST_TEMPREG); // movd: 0 or -1
+      if(wide) { // movslq %r15d,%r15
+        output_rex(1,1,0,1);
+        output_byte(0x63);
+        output_modrm(3,HOST_TEMPREG&7,HOST_TEMPREG&7);
+      }
+      emit_add_temp(!less,wide,temp);
+    }
+    emit_op_fpr(0,1,0x89,temp,fd,-1,0); // mov, all 64 bits
   }
-  if(opcode2[i]==0x14&&(source[i]&0x3f)==0x21) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_d_w);
-  }
-  if(opcode2[i]==0x15&&(source[i]&0x3f)==0x20) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_s_l);
-  }
-  if(opcode2[i]==0x15&&(source[i]&0x3f)==0x21) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_d_l);
-  }
-
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x21) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_d_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x24) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_w_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x25) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_l_s);
-  }
-
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x20) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_s_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x24) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_w_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x25) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG3_REG);
-    emit_call((intptr_t)cvt_l_d);
-  }
-
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x08) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)round_l_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x09) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)trunc_l_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x0a) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)ceil_l_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x0b) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)floor_l_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x0c) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)round_w_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x0d) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)trunc_w_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x0e) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)ceil_w_s);
-  }
-  if(opcode2[i]==0x10&&(source[i]&0x3f)==0x0f) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)floor_w_s);
-  }
-
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x08) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)round_l_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x09) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)trunc_l_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x0a) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)ceil_l_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x0b) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)floor_l_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x0c) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)round_w_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x0d) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)trunc_w_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x0e) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)ceil_w_d);
-  }
-  if(opcode2[i]==0x11&&(source[i]&0x3f)==0x0f) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-    emit_call((intptr_t)floor_w_d);
-  }
-
-  restore_regs(reglist);
-  return;
 }
 #define fconv_assemble fconv_assemble_x64
 
 static void fcomp_assemble(int i,struct regstat *i_regs)
 {
-  signed char fs=get_reg(i_regs->regmap,FSREG);
+  // 1 is for unordered, 2 for equal, 4 for less than, and 8 for one that is an
+  // invalid operation with a NaN
+  static const u_char predicate[4]={0,0,1,2}; // (none), eq, lt, le
+  signed char fcr=get_reg(i_regs->regmap,FSREG);
+  int fs=(source[i]>>11)&0x1f;
+  int ft=(source[i]>>16)&0x1f;
+  int cond=source[i]&0xf;
+  int prefix=SSE_SCALAR(opcode2[i]==0x11),ptr;
   signed char temp=get_reg(i_regs->regmap,-1);
   assert(temp>=0);
-  // Check cop1 unusable
-  if(!cop1_usable) {
-    signed char cs=get_reg(i_regs->regmap,CSREG);
-    assert(cs>=0);
-    emit_testimm(cs,CP0_STATUS_CU1);
-    intptr_t jaddr=(intptr_t)out;
-    emit_jeq(0);
-    add_stub(FP_STUB,jaddr,(intptr_t)out,i,cs,(intptr_t)i_regs,is_delayslot,0);
-    cop1_usable=1;
+  cop1_check(i,i_regs);
+  if(cond) {
+    ptr=emit_fpr_first(fs,temp);
+    emit_op_fpr(prefix,0,0x0f10,0,fs,ptr,0); // movss
   }
-
-#ifndef INTERPRET_FCOMP
-  if((source[i]&0x3f)==0x30) {
-    emit_andimm(fs,~0x800000,fs);
-    return;
+  // Masks of what holds, without a branch: none for a NaN but the second
+  if(cond&9) {
+    emit_sse(0,0,0x28,1,0); // movaps
+    emit_op_fpr(prefix,0,0x0fc2,1,ft,-1,1); // cmpunordss
+    output_byte(3);
   }
-
-  // The signalling compares (sf..ngt) raise Invalid Operation on any NaN;
-  // only the C implementations model that.
-  if(opcode2[i]==0x10&&!(source[i]&8)) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>16)&0x1f],temp);
-    emit_flds(temp);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-    emit_flds(temp);
-    emit_movimm(0x800000,temp);
-    emit_or(fs,temp,fs);
-    emit_xor(temp,fs,temp);
-    emit_fucomip(1);
-    emit_fpop();
-    if((source[i]&0x3f)==0x31) emit_cmovnp_reg(temp,fs); // c_un_s
-    if((source[i]&0x3f)==0x32) {emit_cmovne_reg(temp,fs);emit_cmovp_reg(temp,fs);} // c_eq_s
-    if((source[i]&0x3f)==0x33) emit_cmovne_reg(temp,fs); // c_ueq_s
-    if((source[i]&0x3f)==0x34) {emit_cmovnc_reg(temp,fs);emit_cmovp_reg(temp,fs);} // c_olt_s
-    if((source[i]&0x3f)==0x35) emit_cmovnc_reg(temp,fs); // c_ult_s
-    if((source[i]&0x3f)==0x36) {emit_cmova_reg(temp,fs);emit_cmovp_reg(temp,fs);} // c_ole_s
-    if((source[i]&0x3f)==0x37) emit_cmova_reg(temp,fs); // c_ule_s
-    return;
+  emit_andimm(fcr,~0x800000,fcr);
+  if(cond&6) {
+    emit_op_fpr(prefix,0,0x0fc2,0,ft,-1,1); // cmpss
+    output_byte(predicate[(cond>>1)&3]);
+    emit_sse(0x66,0,0x7e,0,temp); // movd
+    emit_andimm(temp,0x800000,temp);
+    emit_or(fcr,temp,fcr);
   }
-  if(opcode2[i]==0x11&&!(source[i]&8)) {
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>16)&0x1f],temp);
-    emit_fldl(temp);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-    emit_fldl(temp);
-    emit_movimm(0x800000,temp);
-    emit_or(fs,temp,fs);
-    emit_xor(temp,fs,temp);
-    emit_fucomip(1);
-    emit_fpop();
-    if((source[i]&0x3f)==0x31) emit_cmovnp_reg(temp,fs); // c_un_d
-    if((source[i]&0x3f)==0x32) {emit_cmovne_reg(temp,fs);emit_cmovp_reg(temp,fs);} // c_eq_d
-    if((source[i]&0x3f)==0x33) emit_cmovne_reg(temp,fs); // c_ueq_d
-    if((source[i]&0x3f)==0x34) {emit_cmovnc_reg(temp,fs);emit_cmovp_reg(temp,fs);} // c_olt_d
-    if((source[i]&0x3f)==0x35) emit_cmovnc_reg(temp,fs); // c_ult_d
-    if((source[i]&0x3f)==0x36) {emit_cmova_reg(temp,fs);emit_cmovp_reg(temp,fs);} // c_ole_d
-    if((source[i]&0x3f)==0x37) emit_cmova_reg(temp,fs); // c_ule_d
-    return;
+  if(cond&9) {
+    emit_sse(0x66,0,0x7e,1,temp); // movd
+    emit_andimm(temp,(cond&1?0x800000:0)|(cond&8?0x10040:0),temp);
+    emit_or(fcr,temp,fcr);
   }
-#endif
-
-  // C only
-
-  u_int hr,reglist=0;
-  for(hr=0;hr<HOST_REGS;hr++) {
-    if(i_regs->regmap[hr]>=0) reglist|=1<<hr;
-  }
-  reglist&=~(1<<fs);
-  emit_storereg(FSREG, fs);
-  save_regs(reglist);
-  if(opcode2[i]==0x10) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>16)&0x1f],ARG3_REG);
-    if((source[i]&0x3f)==0x30) emit_call((intptr_t)c_f_s);
-    if((source[i]&0x3f)==0x31) emit_call((intptr_t)c_un_s);
-    if((source[i]&0x3f)==0x32) emit_call((intptr_t)c_eq_s);
-    if((source[i]&0x3f)==0x33) emit_call((intptr_t)c_ueq_s);
-    if((source[i]&0x3f)==0x34) emit_call((intptr_t)c_olt_s);
-    if((source[i]&0x3f)==0x35) emit_call((intptr_t)c_ult_s);
-    if((source[i]&0x3f)==0x36) emit_call((intptr_t)c_ole_s);
-    if((source[i]&0x3f)==0x37) emit_call((intptr_t)c_ule_s);
-    if((source[i]&0x3f)==0x38) emit_call((intptr_t)c_sf_s);
-    if((source[i]&0x3f)==0x39) emit_call((intptr_t)c_ngle_s);
-    if((source[i]&0x3f)==0x3a) emit_call((intptr_t)c_seq_s);
-    if((source[i]&0x3f)==0x3b) emit_call((intptr_t)c_ngl_s);
-    if((source[i]&0x3f)==0x3c) emit_call((intptr_t)c_lt_s);
-    if((source[i]&0x3f)==0x3d) emit_call((intptr_t)c_nge_s);
-    if((source[i]&0x3f)==0x3e) emit_call((intptr_t)c_le_s);
-    if((source[i]&0x3f)==0x3f) emit_call((intptr_t)c_ngt_s);
-  }
-  if(opcode2[i]==0x11) {
-    emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-    emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>16)&0x1f],ARG3_REG);
-    if((source[i]&0x3f)==0x30) emit_call((intptr_t)c_f_d);
-    if((source[i]&0x3f)==0x31) emit_call((intptr_t)c_un_d);
-    if((source[i]&0x3f)==0x32) emit_call((intptr_t)c_eq_d);
-    if((source[i]&0x3f)==0x33) emit_call((intptr_t)c_ueq_d);
-    if((source[i]&0x3f)==0x34) emit_call((intptr_t)c_olt_d);
-    if((source[i]&0x3f)==0x35) emit_call((intptr_t)c_ult_d);
-    if((source[i]&0x3f)==0x36) emit_call((intptr_t)c_ole_d);
-    if((source[i]&0x3f)==0x37) emit_call((intptr_t)c_ule_d);
-    if((source[i]&0x3f)==0x38) emit_call((intptr_t)c_sf_d);
-    if((source[i]&0x3f)==0x39) emit_call((intptr_t)c_ngle_d);
-    if((source[i]&0x3f)==0x3a) emit_call((intptr_t)c_seq_d);
-    if((source[i]&0x3f)==0x3b) emit_call((intptr_t)c_ngl_d);
-    if((source[i]&0x3f)==0x3c) emit_call((intptr_t)c_lt_d);
-    if((source[i]&0x3f)==0x3d) emit_call((intptr_t)c_nge_d);
-    if((source[i]&0x3f)==0x3e) emit_call((intptr_t)c_le_d);
-    if((source[i]&0x3f)==0x3f) emit_call((intptr_t)c_ngt_d);
-  }
-  restore_regs(reglist);
-  emit_loadreg(FSREG,fs);
 }
 
 static void float_assemble(int i,struct regstat *i_regs)
 {
+  static const u_char ops[5]={0x58,0x5c,0x59,0x5e,0x51}; // add, sub, mul, div, sqrt
+  int fs=(source[i]>>11)&0x1f;
+  int ft=(source[i]>>16)&0x1f;
+  int fd=(source[i]>>6)&0x1f;
+  int fn=source[i]&0x3f;
+  int wide=opcode2[i]==0x11;
+  int prefix=SSE_SCALAR(wide),ptr;
   signed char temp=get_reg(i_regs->regmap,-1);
   assert(temp>=0);
-  // Check cop1 unusable
-  if(!cop1_usable) {
-    signed char cs=get_reg(i_regs->regmap,CSREG);
-    assert(cs>=0);
-    emit_testimm(cs,CP0_STATUS_CU1);
-    intptr_t jaddr=(intptr_t)out;
-    emit_jeq(0);
-    add_stub(FP_STUB,jaddr,(intptr_t)out,i,cs,(intptr_t)i_regs,is_delayslot,0);
-    cop1_usable=1;
-  }
+  cop1_check(i,i_regs);
+  ptr=emit_fpr_first(fs,temp);
 
-#ifndef INTERPRET_FLOAT
-  if((source[i]&0x3f)==6) // mov
-  {
-    if(((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f)) {
-      if(opcode2[i]==0x10) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-        emit_flds(temp);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-        emit_fstps(temp);
-      }
-      if(opcode2[i]==0x11) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-        emit_fldl(temp);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>6)&0x1f],temp);
-        emit_fstpl(temp);
-      }
+  if(fn>4) {
+    // mov, which has all 64 bits in any format, abs and neg
+    emit_op_fpr(0,wide||fn==6,0x8b,temp,fs,ptr,0);
+    if(fn!=6) { // btr or btc of the sign
+      output_rex(1,0,0,0);
+      output_byte(0x0f);
+      output_byte(0xba);
+      output_modrm(3,temp,fn==5?6:7);
+      output_byte(wide?63:31);
     }
+    emit_op_fpr(0,1,0x89,temp,fd,-1,0);
     return;
   }
-
-  if((source[i]&0x3f)>3)
-  {
-    if(opcode2[i]==0x10) {
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-      emit_flds(temp);
-      if(((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f)) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-      }
-    }
-    if(opcode2[i]==0x11) {
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-      emit_fldl(temp);
-      if(((source[i]>>11)&0x1f)!=((source[i]>>6)&0x1f)) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>6)&0x1f],temp);
-      }
-    }
-    if((source[i]&0x3f)==4) // sqrt
-      emit_fsqrt();
-    if((source[i]&0x3f)==5) // abs
-      emit_fabs();
-    if((source[i]&0x3f)==7) // neg
-      emit_fchs();
-    if(opcode2[i]==0x10) {
-      emit_fstps(temp);
-    }
-    if(opcode2[i]==0x11) {
-      emit_fstpl(temp);
-    }
-    return;
-  }
-  if((source[i]&0x3f)<4)
-  {
-    if(opcode2[i]==0x10) {
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],temp);
-      emit_flds(temp);
-    }
-    if(opcode2[i]==0x11) {
-      emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],temp);
-      emit_fldl(temp);
-    }
-    if(((source[i]>>11)&0x1f)!=((source[i]>>16)&0x1f)) {
-      if(opcode2[i]==0x10) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>16)&0x1f],temp);
-        if((source[i]&0x3f)==0) emit_fadds(temp);
-        if((source[i]&0x3f)==1) emit_fsubs(temp);
-        if((source[i]&0x3f)==2) emit_fmuls(temp);
-        if((source[i]&0x3f)==3) emit_fdivs(temp);
-      }
-      else if(opcode2[i]==0x11) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>16)&0x1f],temp);
-        if((source[i]&0x3f)==0) emit_faddl(temp);
-        if((source[i]&0x3f)==1) emit_fsubl(temp);
-        if((source[i]&0x3f)==2) emit_fmull(temp);
-        if((source[i]&0x3f)==3) emit_fdivl(temp);
-      }
-    }
-    else {
-      if((source[i]&0x3f)==0) emit_fadd(0);
-      if((source[i]&0x3f)==1) emit_fsub(0);
-      if((source[i]&0x3f)==2) emit_fmul(0);
-      if((source[i]&0x3f)==3) emit_fdiv(0);
-    }
-    if(opcode2[i]==0x10) {
-      if(((source[i]>>16)&0x1f)!=((source[i]>>6)&0x1f)) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>6)&0x1f],temp);
-      }
-      emit_fstps(temp);
-    }
-    if(opcode2[i]==0x11) {
-      if(((source[i]>>16)&0x1f)!=((source[i]>>6)&0x1f)) {
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>6)&0x1f],temp);
-      }
-      emit_fstpl(temp);
-    }
-    return;
-  }
-#endif
-
-  u_int hr,reglist=0;
-  for(hr=0;hr<HOST_REGS;hr++) {
-    if(i_regs->regmap[hr]>=0) reglist|=1<<hr;
-  }
-  signed char fs=get_reg(i_regs->regmap,FSREG);
-  if(opcode2[i]==0x10) { // Single precision
-    save_regs(reglist);
-    switch(source[i]&0x3f)
-    {
-      case 0x00: case 0x01: case 0x02: case 0x03:
-        emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>16)&0x1f],ARG3_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG4_REG);
-        break;
-     case 0x04:
-        emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG3_REG);
-        break;
-     case 0x06: /* mov: no fcr31 argument, the helper takes (source, target) */
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG2_REG);
-        break;
-     case 0x05: case 0x07:
-        emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>>11)&0x1f],ARG2_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_simple[(source[i]>> 6)&0x1f],ARG3_REG);
-        break;
-    }
-    switch(source[i]&0x3f)
-    {
-      case 0x00: emit_call((intptr_t)add_s);break;
-      case 0x01: emit_call((intptr_t)sub_s);break;
-      case 0x02: emit_call((intptr_t)mul_s);break;
-      case 0x03: emit_call((intptr_t)div_s);break;
-      case 0x04: emit_call((intptr_t)sqrt_s);break;
-      case 0x05: emit_call((intptr_t)abs_s);break;
-      case 0x06: emit_call((intptr_t)mov_s);break;
-      case 0x07: emit_call((intptr_t)neg_s);break;
-    }
-    restore_regs(reglist);
-  }
-  if(opcode2[i]==0x11) { // Double precision
-    save_regs(reglist);
-
-    switch(source[i]&0x3f)
-    {
-      case 0x00: case 0x01: case 0x02: case 0x03:
-        emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>16)&0x1f],ARG3_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG4_REG);
-        break;
-     case 0x04:
-        emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG3_REG);
-        break;
-     case 0x06: /* mov: no fcr31 argument, the helper takes (source, target) */
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG2_REG);
-        break;
-     case 0x05: case 0x07:
-        emit_lea_rip((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_fcr31,ARG1_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>>11)&0x1f],ARG2_REG);
-        emit_readptr((intptr_t)&g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(source[i]>> 6)&0x1f],ARG3_REG);
-        break;
-    }
-    switch(source[i]&0x3f)
-    {
-      case 0x00: emit_call((intptr_t)add_d);break;
-      case 0x01: emit_call((intptr_t)sub_d);break;
-      case 0x02: emit_call((intptr_t)mul_d);break;
-      case 0x03: emit_call((intptr_t)div_d);break;
-      case 0x04: emit_call((intptr_t)sqrt_d);break;
-      case 0x05: emit_call((intptr_t)abs_d);break;
-      case 0x06: emit_call((intptr_t)mov_d);break;
-      case 0x07: emit_call((intptr_t)neg_d);break;
-    }
-    restore_regs(reglist);
-  }
+  emit_op_fpr(prefix,0,0x0f10,0,fs,ptr,0); // movss: the rest of the register is 0
+  if(fn==4) emit_sse(prefix,0,0x51,0,0);
+  else emit_op_fpr(prefix,0,0x0f00|ops[fn],0,ft,-1,0);
+  emit_op_fpr(0x66,0,0x0fd6,0,fd,-1,0); // movq
 }
 
 static void multdiv_assemble_x64(int i,struct regstat *i_regs)
@@ -4293,10 +3648,6 @@ static void literal_pool_jumpover(int n) {}
 // CPU-architecture-specific initialization
 static void arch_init()
 {
-  g_dev.r4300.new_dynarec_hot_state.rounding_modes[0]=0x33F; // round
-  g_dev.r4300.new_dynarec_hot_state.rounding_modes[1]=0xF3F; // trunc
-  g_dev.r4300.new_dynarec_hot_state.rounding_modes[2]=0xB3F; // ceil
-  g_dev.r4300.new_dynarec_hot_state.rounding_modes[3]=0x73F; // floor
 
   g_dev.r4300.new_dynarec_hot_state.ram_offset=(intptr_t)g_dev.rdram.dram-(intptr_t)0x80000000LL;
 }
