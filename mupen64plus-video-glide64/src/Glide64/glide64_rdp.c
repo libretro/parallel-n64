@@ -332,6 +332,7 @@ void rdp_reset(void)
    reset                = 1;
    rdp_drew_what_is_shown = false;
    dlist_drew_what_is_shown = false;
+   swap_owed = GLIDE64_SWAP_NONE;
    glide64_drawing_rdp_lists = false;
    RDP_ResetList();
 
@@ -382,6 +383,9 @@ int SwapOK = true;
 bool rdp_drew_what_is_shown = false;
 /* a display list did, and swapped nothing itself */
 bool dlist_drew_what_is_shown = false;
+int swap_owed = GLIDE64_SWAP_NONE;
+/* the first color image of the list, 0xffffffff before there is one */
+static uint32_t list_first_image = 0xffffffff;
 
 /* Does the VI show the color image that is drawn to? Its origin is that
  * image's address, or a line further in for one field of two. */
@@ -443,6 +447,7 @@ void glide64ProcessDList(void)
     SwapOK                            = true;
 
   rdp.updatescreen                    = 1;
+  list_first_image                    = 0xffffffff;
 
   gSP.matrix.modelViewi               = 0; /* 0 matrices so far in stack */
   /* in the microcode's data, which a task comes with, there are no segments */
@@ -1646,8 +1651,13 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
          rdp.updatescreen = 1;
 
       viSwapOK = ((settings.swapmode == 2) && (rdp.vi_org_reg == *gfx_info.VI_ORIGIN_REG)) ? false : true;
-      if ((g_gdp.zb_address != gDP.colorImage.address) && (rdp.ocimg != gDP.colorImage.address) && SwapOK && viSwapOK
-            )
+      if (g_gdp.zb_address != gDP.colorImage.address && SwapOK && viSwapOK && list_first_image == gDP.colorImage.address)
+      {
+         if (swap_owed == GLIDE64_SWAP_NONE && rdp.ocimg != gDP.colorImage.address)
+            swap_owed = GLIDE64_SWAP_OWED;
+      }
+      else if (g_gdp.zb_address != gDP.colorImage.address && SwapOK && viSwapOK
+            && (rdp.ocimg != gDP.colorImage.address || (swap_owed == GLIDE64_SWAP_DUE && list_first_image == 0xffffffff)))
       {
          if (fb_images_known)
             rdp.maincimg[0] = rdp.frame_buffers[rdp.main_ci_index];
@@ -1664,6 +1674,8 @@ static void rdp_setcolorimage(uint32_t w0, uint32_t w1)
          rdp.vi_org_reg = *gfx_info.VI_ORIGIN_REG;
          SwapOK = false;
       }
+      if (list_first_image == 0xffffffff && g_gdp.zb_address != gDP.colorImage.address)
+         list_first_image = gDP.colorImage.address;
    }
 }
 
@@ -2102,6 +2114,7 @@ static void glide64ProcessRDPList_restorestate(void)
    if (settings.swapmode > 0)
       SwapOK                      = true;
    rdp.updatescreen               = 1;
+   list_first_image               = 0xffffffff;
 
    gSP.matrix.modelViewi          = 0; /* 0 matrices so far in stack */
 

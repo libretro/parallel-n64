@@ -496,6 +496,11 @@ static INLINE void ConvertCoordsConvert (VERTEX *v, int n)
 extern int SwapOK;
 extern bool rdp_drew_what_is_shown;
 extern bool dlist_drew_what_is_shown;
+/* a list went back to the image it had begun in, which is no new frame's: the
+ * swap is due at a later one's first image, if nothing else did it, and not
+ * before the VI's next */
+enum { GLIDE64_SWAP_NONE, GLIDE64_SWAP_OWED, GLIDE64_SWAP_DUE };
+extern int swap_owed;
 void glide64_set_max_level(unsigned level);
 
 // ** utility functions

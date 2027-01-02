@@ -9,7 +9,8 @@ that make one side longer than another. The normals are not all of one length.
 Then texture rectangles that go no step through a texture: of the primitive's
 color, before any texture is loaded and blended over another, and of one texel.
 Then squares that are farther in each frame than in the one before, the depth
-cleared between them, after something drawn by a smaller scissor.
+cleared between them, after something drawn by a smaller scissor. Then a square
+before the depth is cleared and one after, both in the one picture there is.
 
 By F3DEX and by F3DEX2. angrylion is the reference, by the middle of each.
 
@@ -146,10 +147,27 @@ def depths(ex2):
 STEPS = [(VERTICES + 64 + 16 * k + 4, 20 << 16) for k in range(4 * len(BEHINDS))]
 
 
+CLEARED = ["before the depth is cleared", "after"]
+
+
+def cleared(ex2):
+    out = start(ex2, 5) + [0xFE000000, DEPTH, 0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFE793C]
+    vertices = b""
+    for k, (x, y) in enumerate(BEHINDS[:2]):
+        if k:
+            out += SYNC + [0xFF10013F, DEPTH, 0xEF300000, 0, 0xF7000000, 0xFFFCFFFC, 0xF64FC3BC, 0] + SYNC
+            out += [0xFF10013F, hle.FB, 0xEF000CF0, 0x0F0A4230]
+        out += load(ex2, VERTICES + len(vertices), 4, 0) + square(ex2, 0)
+        for px, py in ((x, y), (x + SIZE, y), (x + SIZE, y + SIZE), (x, y + SIZE)):
+            vertices += struct.pack(">hhhHhhBBBB", px - 160, 120 - py, 0, 0, 0, 0, 40, 250 - 200 * k, 40 + 200 * k, 255)
+    return out + end(ex2), vertices
+
+
 SCENES = [("normals", normals, [place(n) for n in range(len(CELLS))],
            ["%s, %s, normal %d" % (what, PLACES[m][0], n) for what, _, _, m, n, _ in CELLS]),
           ("rectangles", rectangles, [place(n) for n in range(4)], RECTANGLES),
-          ("what is behind", depths, BEHINDS, BEHIND)]
+          ("what is behind", depths, BEHINDS, BEHIND),
+          ("depth cleared", cleared, BEHINDS[:2], CLEARED)]
 
 
 def cartridge(path, ex2, make):

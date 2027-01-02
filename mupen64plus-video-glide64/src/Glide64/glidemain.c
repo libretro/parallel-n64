@@ -497,6 +497,8 @@ void glide64UpdateScreen (void)
    }
 
    dlist_drew_what_is_shown = false;
+   if (swap_owed == GLIDE64_SWAP_OWED)
+      swap_owed = GLIDE64_SWAP_DUE;
    if (frame_due)
       rdp_drew_what_is_shown = false;
 }
@@ -545,6 +547,7 @@ static void swap_buffers(bool clear)
       return;
 
    rdp.updatescreen = 0;
+   swap_owed        = GLIDE64_SWAP_NONE;
 
    g_gdp.flags |= UPDATE_SCISSOR | UPDATE_COMBINE | UPDATE_ZBUF_ENABLED | UPDATE_CULL_MODE;
    grClipWindow (0, 0, settings.scr_res_x, settings.scr_res_y);
