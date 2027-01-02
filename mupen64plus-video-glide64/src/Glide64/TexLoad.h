@@ -41,7 +41,6 @@
 #define TEXLOAD_H
 
 #include <stdint.h>
-#include "TexLoadBlock.h"
 
 #ifdef __cplusplus
 extern "C" {

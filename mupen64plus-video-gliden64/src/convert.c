@@ -142,15 +142,3 @@ void gli_UnswapCopyWrap(const u8 *src, u32 srcIdx, u8 *dest, u32 destIdx, u32 de
 		}
 	}
 }
-
-void gli_DWordInterleaveWrap(u32 *src, u32 srcIdx, u32 srcMask, u32 numQWords)
-{
-	u32 p0, idx0, idx1;
-	while (numQWords--)	{
-		idx0 = srcIdx++ & srcMask;
-		idx1 = srcIdx++ & srcMask;
-		p0 = src[idx0];
-		src[idx0] = src[idx1];
-		src[idx1] = p0;
-	}
-}

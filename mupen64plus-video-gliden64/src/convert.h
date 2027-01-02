@@ -18,8 +18,6 @@ extern const volatile unsigned char One2Eight[2];
 
 void gli_UnswapCopyWrap(const u8 *src, u32 srcIdx, u8 *dest, u32 destIdx, u32 destMask, u32 numBytes);
 
-void gli_DWordInterleaveWrap(u32 *src, u32 srcIdx, u32 srcMask, u32 numQWords);
-
 static INLINE u16 swapword( u16 value )
 {
 #ifdef WIN32_ASM

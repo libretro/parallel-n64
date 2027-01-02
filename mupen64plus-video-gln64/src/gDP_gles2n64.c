@@ -424,34 +424,12 @@ void gln64gDPLoadTile(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, u
 
 	palettes_changed |= rdp_load_palettes(gDP.textureImage.size, gDP.loadTile->format, gDP.loadTile->size,
 			gDP.loadTile->tmem, gDP.loadTile->line, width, height, 0);
-	if (gDP.loadTile->size == G_IM_SIZ_32b || (gDP.loadTile->format != G_IM_FMT_YUV &&
-			RDP_LOAD_SHORT(gDP.loadTile->size, RDP_LOAD_TEXELS(gDP.textureImage.size)) != 4))
-		rdp_load((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.bpl, gDP.textureImage.size,
-				gDP.loadTile->size, gDP.loadTile->tmem, gDP.loadTile->line, width, height, 0);
-	else if (gDP.loadTile->format == G_IM_FMT_YUV)
+	if (gDP.loadTile->format == G_IM_FMT_YUV && gDP.loadTile->size != G_IM_SIZ_32b)
 		rdp_yuv_load_tile((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.bpl,
 				gDP.loadTile->tmem, gDP.loadTile->line, width, height);
 	else
-   {
-      uint32_t y;
-      uint32_t tmemAddr = gDP.loadTile->tmem;
-
-      const uint32_t line = gDP.loadTile->line;
-      /* as many 64 bits as the texels are of: what is beside them in the line stays,
-       * and more than a line go on into the next */
-      const uint32_t row  = ((width << gDP.textureImage.size >> 1) + 7) >> 3;
-      if (height && address + (height - 1) * gDP.textureImage.bpl + (row << 3) > RDRAMSize + 1)
-         return;
-      for (y = 0; y < height; ++y)
-      {
-         UnswapCopyWrap(gfx_info.RDRAM, address, (uint8_t*)TMEM, tmemAddr << 3, 0xFFF, row << 3);
-         if (y & 1)
-            DWordInterleaveWrap((uint32_t*)TMEM, tmemAddr << 1, 0x3FF, row);
-
-         address += gDP.textureImage.bpl;
-         tmemAddr += line;
-      }
-   }
+		rdp_load((uint8_t*)TMEM, gfx_info.RDRAM, RDRAMSize - 1, address, gDP.textureImage.bpl, gDP.textureImage.size,
+				gDP.loadTile->size, gDP.loadTile->tmem, gDP.loadTile->line, width, height, 0);
 }
 
 void gln64gDPLoadBlock(uint32_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t dxt)

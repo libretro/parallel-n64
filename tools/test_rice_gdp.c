@@ -694,12 +694,13 @@ static void load_tile(void)
    CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1FC])[0] == n64(0x4000 + 6 * 128));
    CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1FE])[0] == n64(0x4000 + 6 * 128 + 16));
    gDP.tiles[2].line = 4;
-   /* an odd row narrower than its line: its words swapped to the line's end, so not at TMEM's last 16 bytes */
+   /* an odd row narrower than its line: only its own words swapped, so at TMEM's last 16 bytes too */
    gDP.tiles[2].tmem = 0x1FA;
    memset(&g_Tmem, 0, sizeof(g_Tmem));
    ricegDPLoadTile(2, 0, 0, 7, 1);           /* 2 rows of 16 bytes, rows 32 apart */
    CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1FA])[0] == n64(0x4000));
-   CHECK(g_Tmem.g_Tmem64bit[0x1FE] == 0 && g_Tmem.g_Tmem64bit[0x1FF] == 0);
+   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1FE])[0] == n64(0x4000 + 128 + 4));
+   CHECK(((const uint8_t *)&g_Tmem.g_Tmem64bit[0x1FF])[7] == n64(0x4000 + 128 + 8 + 3));
    /* 8 bits, an odd width: a byte past TMEM's end not written */
    gDP.tiles[2].size = G_IM_SIZ_8b;
    g_TI.dwSize = G_IM_SIZ_8b;

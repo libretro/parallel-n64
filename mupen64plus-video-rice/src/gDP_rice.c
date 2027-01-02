@@ -79,18 +79,6 @@ static INLINE void UnswapCopy( void *src, void *dest, uint32_t numBytes )
    }
 }
 
-static INLINE void DWordInterleave( void *mem, uint32_t numDWords )
-{
-    int tmp;
-    while( numDWords-- )
-    {
-        tmp = *(int *)((uintptr_t)mem + 0);
-        *(int *)((uintptr_t)mem + 0) = *(int *)((uintptr_t)mem + 4);
-        *(int *)((uintptr_t)mem + 4) = tmp;
-        mem = (void *)((uintptr_t)mem + 8);
-    }
-}
-
 static INLINE void QWordInterleave( void *mem, uint32_t numDWords )
 {
    numDWords >>= 1; /* qwords */
@@ -543,7 +531,6 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
       uint8_t *src;
       uint8_t *dest;
       uint32_t y;
-      void (*Interleave)( void *mem, uint32_t numDWords );
 
       if( g_TI.bpl == 0 )
       {
@@ -566,17 +553,6 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
          return;
       }
 
-      /* Line given for 32-bit is half what it seems it should since they split the */
-      /* high and low words. I'm cheating by putting them together. */
-      if (tile->size == G_IM_SIZ_32b)
-      {
-         Interleave = QWordInterleave;
-      }
-      else
-      {
-         Interleave = DWordInterleave;
-      }
-
       if( tile->line == 0 )
       {
          /* tile->line = 1; */
@@ -586,15 +562,28 @@ void ricegDPLoadTile(uint32_t tileno, uint32_t uls, uint32_t ult,
       if (tile->format == G_IM_FMT_YUV && tile->size == G_IM_SIZ_16b)
          rdp_yuv_load_tile((uint8_t*)&g_Tmem, rdram_u8, g_dwRamSize - 1, address, g_TI.bpl,
                tile->tmem, line, lrs - uls + 1, height);
+      else if (tile->size != G_IM_SIZ_32b && RDP_LOAD_SHORT(tile->size, RDP_LOAD_TEXELS(g_TI.dwSize)) != 4)
+         rdp_load((uint8_t*)&g_Tmem, rdram_u8, g_dwRamSize - 1, address, g_TI.bpl, g_TI.dwSize, tile->size,
+               tile->tmem, line, lrs - uls + 1, height, 0);
       /* a row a pitch apart in RDRAM, a line of 64-bit words in TMEM;
-         none past TMEM's end */
+         none past the end of either */
+      else if (tile->size != G_IM_SIZ_32b)
+      {
+         const uint32_t words = (bpl + 7) >> 3;
+         uint32_t to = tile->tmem;
+         for (y = 0; y < height && to + words <= 512 && address + (words << 3) <= g_dwRamSize;
+               y++, to += line, address += g_TI.bpl)
+            rdp_load_words((uint8_t*)&g_Tmem + (to << 3), rdram_u8, address, words, y & 1);
+      }
+      /* Line given for 32-bit is half what it seems it should since they split the
+       * high and low words. I'm cheating by putting them together. */
       else for (y = 0; y < height; y++)
       {
          uint32_t at = (tile->tmem + y * line) << 3;
          if (at + bpl > 4096 || ((y & 1) && at + (line << 3) > 4096))
             break;
          UnswapCopy( src, dest, bpl );
-         if (y & 1) Interleave( dest, line );
+         if (y & 1) QWordInterleave( dest, line );
 
          src += g_TI.bpl;
          dest += line << 3;

@@ -151,18 +151,6 @@ static INLINE void UnswapCopyWrap(const uint8_t *src, uint32_t srcIdx, uint8_t *
 	}
 }
 
-static INLINE void DWordInterleaveWrap(uint32_t *src, uint32_t srcIdx, uint32_t srcMask, uint32_t numQWords)
-{
-	uint32_t tmp;
-	while (numQWords--)	{
-		tmp = src[srcIdx & srcMask];
-		src[srcIdx & srcMask] = src[(srcIdx + 1) & srcMask];
-		++srcIdx;
-		src[srcIdx & srcMask] = tmp;
-		++srcIdx;
-	}
-}
-
 static INLINE void swapdword(uint32_t *a, uint32_t *b)
 {
    uint32_t temp = *a;

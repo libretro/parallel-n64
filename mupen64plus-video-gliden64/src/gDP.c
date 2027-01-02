@@ -479,12 +479,7 @@ void gli_gDPLoadTile(u32 tile, u32 uls, u32 ult, u32 lrs, u32 lrt)
 				break;
 			room = 0x1000 - tmemByte;
 			rowBytes = gdp_min(bpr, room);
-			if (address + bpl > RDRAMSize)
-				gli_UnswapCopyWrap(RDRAM, address, (u8*)TMEM, tmemByte, 0xFFF, gdp_min(RDRAMSize - address, rowBytes));
-			else
-				gli_UnswapCopyWrap(RDRAM, address, (u8*)TMEM, tmemByte, 0xFFF, rowBytes);
-			if (y & 1)
-				gli_DWordInterleaveWrap((u32*)TMEM, tmemAddr << 1, 0x3FF, rowBytes >> 3);
+			rdp_load_words((u8*)TMEM + tmemByte, RDRAM, address, gdp_min(RDRAMSize - address + 1, rowBytes) >> 3, y & 1);
 
 			address += gDP.textureImage.bpl;
 			if (address >= RDRAMSize)

@@ -321,8 +321,7 @@ static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t
             g_gdp.tile[tile].tmem, g_gdp.tile[tile].line, width, height);
    else
    {
-      uint8_t *dst, *end;
-      uint32_t wid_64;
+      uint32_t wid_64, to, y;
 
       /* as many 64 bits as the texels are of: what is beside them in the line
        * stays, and more than a line go on into the next */
@@ -332,12 +331,11 @@ static void load_tile_tmem(uint32_t tile, uint32_t ul_s, uint32_t ul_t, uint32_t
          return;
       if (line_n && height > (BMASK + 1 - offs - (wid_64 << 3)) / line_n + 1)
          height = (BMASK + 1 - offs - (wid_64 << 3)) / line_n + 1;
-      if (height == 0)
-         return;
 
-      dst    = ((uint8_t*)g_gdp.tmem) + (g_gdp.tile[tile].tmem << 3);
-      end    = ((uint8_t*)g_gdp.tmem) + 4096;
-      loadTile((uint32_t *)gfx_info.RDRAM, (uint32_t *)dst, wid_64, g_gdp.tile[tile].line, height, line_n, offs, (uint32_t *)end);
+      /* (none past TMEM's end) */
+      to = g_gdp.tile[tile].tmem;
+      for (y = 0; y < height && to < 512; y++, to += g_gdp.tile[tile].line, offs += line_n)
+         rdp_load_words((uint8_t*)g_gdp.tmem + (to << 3), gfx_info.RDRAM, offs, MIN(wid_64, 512 - to), y & 1);
    }
 }
 
