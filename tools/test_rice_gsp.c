@@ -59,7 +59,7 @@ uint32_t dwPDCIAddr;
 static int combined, clipped[MAX_VERTS], fogged[MAX_VERTS], prepared, constants, blended, drawn, ambients;
 static uint32_t lit, ambient, tris[16][3];
 static float xyz[4], dir[5], look[4];
-static int viewport[5];
+static float viewport[5];
 static XVECTOR4 litNormal;
 
 void UpdateCombinedMatrix(void) { combined++; }
@@ -83,7 +83,7 @@ static int textures;
 void PrepareTextures(void) { textures++; }
 void RiceRender_SetCombinerAndBlender(void) { blended++; }
 bool RiceRender_DrawTriangles(void) { drawn++; return true; }
-void RiceRender_SetViewport(int l, int t, int r, int b, int z)
+void RiceRender_SetViewport(float l, float t, float r, float b, int z)
 { viewport[0] = l; viewport[1] = t; viewport[2] = r; viewport[3] = b; viewport[4] = z; }
 
 static void w32(uint32_t a, uint32_t v) { *(uint32_t *)&ram[a] = v; }
@@ -371,6 +371,13 @@ static void viewport_(void)
    viewport[0] = 99;
    ricegSPViewport(0x5000);
    CHECK(viewport[0] == 1 && viewport[2] == 321 && viewport[1] == 1 && viewport[3] == 241);
+   /* and parts of a pixel */
+   w16(0x5000 + 0, 321);
+   w16(0x5000 + 8, 323);
+   ricegSPViewport(0x5000);
+   CHECK(viewport[0] == 0.5f && viewport[2] == 161.0f);
+   w16(0x5000 + 0, 640);
+   w16(0x5000 + 8, 644);
    /* within RDRAM */
    viewport[0] = 99;
    ricegSPViewport(RAM - 16);

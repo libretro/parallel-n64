@@ -296,16 +296,17 @@ void glide64gSPViewport(uint32_t v)
 {
    int16_t *rdram     = (int16_t*)(gfx_info.RDRAM  + RSP_SegmentToPhysical( v ));
 
-   int16_t scale_y = rdram[0] >> 2;
-   int16_t scale_x = rdram[1] >> 2;
+   /* in quarters of a pixel */
+   float scale_y   = rdram[0] * 0.25f;
+   float scale_x   = rdram[1] * 0.25f;
    int16_t scale_z = rdram[3];
-   int16_t trans_x = rdram[5] >> 2;
-   int16_t trans_y = rdram[4] >> 2;
+   float trans_x   = rdram[5] * 0.25f;
+   float trans_y   = rdram[4] * 0.25f;
    int16_t trans_z = rdram[7];
    if (settings.correct_viewport)
    {
-      scale_x = abs(scale_x);
-      scale_y = abs(scale_y);
+      scale_x = fabsf(scale_x);
+      scale_y = fabsf(scale_y);
    }
    gSP.viewport.vscale[0] = scale_x * rdp.scale_x;
    gSP.viewport.vscale[1] = -scale_y * rdp.scale_y;

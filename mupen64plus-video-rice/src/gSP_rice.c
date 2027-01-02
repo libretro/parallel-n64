@@ -275,9 +275,7 @@ void ricegSPViewport(uint32_t v)
    uint8_t *rdram_u8 = (uint8_t*)gfx_info.RDRAM;
    short scale[2];
    short trans[2];
-   int nCenterX, nCenterY, nWidth, nHeight;
-   int nLeft, nTop, nRight, nBottom;
-   int maxZ;
+   float nCenterX, nCenterY, nWidth, nHeight;
 
    if( v + 16 >= g_dwRamSize )
       return;
@@ -293,10 +291,11 @@ void ricegSPViewport(uint32_t v)
    gRSP.fViewScaleZ = *(short *)(rdram_u8 + ((v+(2*2))^0x2));
    gRSP.fViewTransZ = *(short *)(rdram_u8 + ((v+(6*2))^0x2));
 
-   nCenterX = trans[0]/4;
-   nCenterY = trans[1]/4;
-   nWidth   = scale[0]/4;
-   nHeight  = scale[1]/4;
+   /* in quarters of a pixel */
+   nCenterX = trans[0]/4.0f;
+   nCenterY = trans[1]/4.0f;
+   nWidth   = scale[0]/4.0f;
+   nHeight  = scale[1]/4.0f;
 
    /* Check for some strange games */
    if( nWidth < 0 )
@@ -304,12 +303,5 @@ void ricegSPViewport(uint32_t v)
    if( nHeight < 0 )
       nHeight = -nHeight;
 
-   nLeft   = nCenterX - nWidth;
-   nTop    = nCenterY - nHeight;
-   nRight  = nCenterX + nWidth;
-   nBottom = nCenterY + nHeight;
-
-   maxZ = 0x3FF;
-
-   RiceRender_SetViewport(nLeft, nTop, nRight, nBottom, maxZ);
+   RiceRender_SetViewport(nCenterX - nWidth, nCenterY - nHeight, nCenterX + nWidth, nCenterY + nHeight, 0x3FF);
 }

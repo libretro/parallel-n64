@@ -173,7 +173,8 @@ typedef struct
     uint32_t  numVertices;
     uint32_t  maxVertexID;
 
-    int     nVPLeftN, nVPTopN, nVPRightN, nVPBottomN, nVPWidthN, nVPHeightN, maxZ;
+    float   nVPLeftN, nVPTopN, nVPRightN, nVPBottomN, nVPWidthN, nVPHeightN;
+    int     maxZ;
     int     clip_ratio_negx,    clip_ratio_negy,    clip_ratio_posx,    clip_ratio_posy;
     int     clip_ratio_left,    clip_ratio_top, clip_ratio_right,   clip_ratio_bottom;
     int     real_clip_scissor_left, real_clip_scissor_top,  real_clip_scissor_right,    real_clip_scissor_bottom;
@@ -296,7 +297,8 @@ void RiceRender_SetCombinerAndBlender(void);
 /* for what is no triangle: it has no shade, and so no fog */
 void RiceRender_SetRectCombinerAndBlender(void);
 bool RiceRender_DrawTriangles(void);
-void RiceRender_SetViewport(int nLeft, int nTop, int nRight, int nBottom, int maxZ);
+/* where it starts and where it ends, in the N64's pixels */
+void RiceRender_SetViewport(float nLeft, float nTop, float nRight, float nBottom, int maxZ);
 #ifdef __cplusplus
 }
 #endif

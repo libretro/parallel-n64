@@ -419,6 +419,16 @@ static uint32_t run_init(void)
    memset(gRSPn64lights, 0x55, sizeof(gRSPn64lights));
    memset(&gRSP, 0x5A, sizeof(gRSP));
    InitRenderBase();
+#ifndef RICE_RB_GOLDEN
+   /* (the viewport in whole pixels, as the C++ had it) */
+   {
+      int vp[6];
+      vp[0] = (int)gRSP.nVPLeftN;  vp[1] = (int)gRSP.nVPTopN;
+      vp[2] = (int)gRSP.nVPRightN; vp[3] = (int)gRSP.nVPBottomN;
+      vp[4] = (int)gRSP.nVPWidthN; vp[5] = (int)gRSP.nVPHeightN;
+      memcpy(&gRSP.nVPLeftN, vp, sizeof(vp));
+   }
+#endif
    /* (without what a flat triangle's colour is of, which the C++ did not have) */
    fold(&gRSP, offsetof(RSP_Options, flatVertex));
    CHECK(gRSP.flatVertex == 0 && !gRSP.bGeometryGBI2 && gRSP.clipRatio == 1);

@@ -1298,11 +1298,9 @@ void DLParser_SetCImg(Gfx *gfx)
             /* right half screen */
             gRDP.scissor.left = 160;
             gRDP.scissor.right = 320;
-            gRSP.nVPLeftN = 160;
-            gRSP.nVPRightN = 320;
+            RiceRender_SetViewport(160, 0, 320, 240, 0xFFFF);
             RiceGL_UpdateClipRectangle();
             RiceRender_UpdateScissor();
-            RiceRender_SetViewport(160, 0, 320, 240, 0xFFFF);
         }
     }
 

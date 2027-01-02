@@ -16,6 +16,7 @@ along with this program; if not, write to the Free Software
 Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 /* Rice's GL render state (RiceGLState.h). C89. */
+#include <math.h>
 #include <stdint.h>
 
 #include <retro_miscellaneous.h>
@@ -230,30 +231,31 @@ void RiceGL_UpdateScissorWithClipRatio(void)
 
 void RiceGL_UpdateClipRectangle(void)
 {
-    int halfx, halfy, centerx, centery;
+    float halfx, halfy, centerx, centery;
 
-    windowSetting.vpLeftW = (int)(gRSP.nVPLeftN * windowSetting.fMultX);
-    windowSetting.vpTopW = (int)(gRSP.nVPTopN  * windowSetting.fMultY);
-    windowSetting.vpRightW = (int)(gRSP.nVPRightN* windowSetting.fMultX);
-    windowSetting.vpBottomW = (int)(gRSP.nVPBottomN* windowSetting.fMultY);
-    windowSetting.vpWidthW = (int)((gRSP.nVPRightN - gRSP.nVPLeftN + 1) * windowSetting.fMultX);
-    windowSetting.vpHeightW = (int)((gRSP.nVPBottomN - gRSP.nVPTopN + 1) * windowSetting.fMultY);
+    /* the nearest pixels of the display to its edges */
+    windowSetting.vpLeftW = (int)floorf(gRSP.nVPLeftN * windowSetting.fMultX + 0.5f);
+    windowSetting.vpTopW = (int)floorf(gRSP.nVPTopN * windowSetting.fMultY + 0.5f);
+    windowSetting.vpRightW = (int)floorf((gRSP.nVPLeftN + gRSP.nVPWidthN) * windowSetting.fMultX + 0.5f);
+    windowSetting.vpBottomW = (int)floorf((gRSP.nVPTopN + gRSP.nVPHeightN) * windowSetting.fMultY + 0.5f);
+    windowSetting.vpWidthW = MAX(windowSetting.vpRightW - windowSetting.vpLeftW, 1);
+    windowSetting.vpHeightW = MAX(windowSetting.vpBottomW - windowSetting.vpTopW, 1);
 
     gRSP.vtxXMul = windowSetting.vpWidthW/2.0f;
     gRSP.vtxXAdd = gRSP.vtxXMul + windowSetting.vpLeftW;
     gRSP.vtxYMul = -windowSetting.vpHeightW/2.0f;
     gRSP.vtxYAdd = windowSetting.vpHeightW/2.0f + windowSetting.vpTopW;
 
-    halfx = gRSP.nVPWidthN/2;
-    halfy = gRSP.nVPHeightN/2;
+    halfx = gRSP.nVPWidthN/2.0f;
+    halfy = gRSP.nVPHeightN/2.0f;
     centerx = gRSP.nVPLeftN+halfx;
     centery = gRSP.nVPTopN+halfy;
 
-    /* the clip rectangle, by the scissor */
-    gRSP.clip_ratio_left = centerx - halfx * gRSP.clip_ratio_negx;
-    gRSP.clip_ratio_top = centery - halfy * gRSP.clip_ratio_negy;
-    gRSP.clip_ratio_right = centerx + halfx * gRSP.clip_ratio_posx;
-    gRSP.clip_ratio_bottom = centery + halfy * gRSP.clip_ratio_posy;
+    /* the clip rectangle, by the scissor: the pixels it has any of */
+    gRSP.clip_ratio_left = (int)floorf(centerx - halfx * gRSP.clip_ratio_negx);
+    gRSP.clip_ratio_top = (int)floorf(centery - halfy * gRSP.clip_ratio_negy);
+    gRSP.clip_ratio_right = (int)ceilf(centerx + halfx * gRSP.clip_ratio_posx);
+    gRSP.clip_ratio_bottom = (int)ceilf(centery + halfy * gRSP.clip_ratio_posy);
 
     RiceGL_UpdateScissorWithClipRatio();
 }

@@ -23,6 +23,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <math.h>
 #include <stdint.h>
 
+#include <retro_miscellaneous.h>
+
 #include "../../Graphics/RDP/rdp_blender.h"
 #include "../../Graphics/RDP/rdp_texrect.h"
 #include "../../Graphics/RDP/rdp_yuv.h"
@@ -653,7 +655,7 @@ void RiceRender_SetTextureEnableAndScale(int dwTile, bool bEnable, float fScaleX
     }
 }
 
-void RiceRender_SetViewport(int nLeft, int nTop, int nRight, int nBottom, int maxZ)
+void RiceRender_SetViewport(float nLeft, float nTop, float nRight, float nBottom, int maxZ)
 {
     static float MultX = 0, MultY = 0;
 
@@ -670,8 +672,9 @@ void RiceRender_SetViewport(int nLeft, int nTop, int nRight, int nBottom, int ma
     gRSP.nVPTopN = nTop;
     gRSP.nVPRightN = nRight;
     gRSP.nVPBottomN = nBottom;
-    gRSP.nVPWidthN = nRight - nLeft + 1;
-    gRSP.nVPHeightN = nBottom - nTop + 1;
+    /* (one without a size is divided by all the same) */
+    gRSP.nVPWidthN = MAX(nRight - nLeft, 1.0f);
+    gRSP.nVPHeightN = MAX(nBottom - nTop, 1.0f);
 
     RiceGL_UpdateClipRectangle();
     RiceGL_ViewportN64();
