@@ -3,6 +3,8 @@
 high or wide, from a pixel's start and from a quarter, a half and three quarters
 in: textured, in one cycle and in copy mode, and of one color, in one cycle and
 in fill mode; and textured ones that are a pixel short of their tile. Games draw the last line of a picture that does not fit TMEM so.
+Then one over the whole picture whose texture coordinates stay where they are: in
+one color, half transparent, as Ogre Battle 64 fades to black, and of one texel.
 
 Drawn are the pixels of which the rectangle has the corner the RDP looks at, and
 no others: angrylion is the reference, pixel by pixel, with what is around them.
@@ -31,7 +33,10 @@ ONE += [(0, 0, 15 * 4, 15 * 4), (0, 0, 16 * 4, 15 * 4), (0, 0, 15 * 4, 16 * 4)]
 COPY = [(part, 0, LONG, size) for size in (0, 1, 2, 3, 4, 5, 6, 8) for part in range(4) if size or part < 3]
 COPY += [(0, 0, 14 * 4, 14 * 4), (0, 0, 15 * 4, 14 * 4), (0, 0, 14 * 4, 15 * 4)]
 
-SCENES = (("one cycle", ONE), ("copy", COPY), ("one color", ONE), ("fill", COPY))
+WHOLE = [(0, 0, LONG, size) for size in (8, 15 * 4, 16 * 4)]
+
+SCENES = (("one cycle", ONE), ("copy", COPY), ("one color", ONE), ("fill", COPY),
+          ("faded", WHOLE), ("under one texel", WHOLE))
 
 
 def texel(s, t):
@@ -47,16 +52,21 @@ def scene(copy, cases):
     out, last = start(), (SIZE - 1) * 4 << 12 | (SIZE - 1) * 4
     out += [0x3d100000 | (SIZE - 1), TEXELS & 0x1fffffff] + settile(0, 2, 4, 0, 6) + SYNC
     out += [0x34000000, 6 << 24 | last] + SYNC + settile(0, 2, 4, 0, 0, 0, 4 << 14 | 4 << 4) + [0x32000000, last]
-    out += SYNC + [0x2f000000 | (0, 2, 0, 3)[copy] << 20 | 6 << 9 | 0xf0, 0]
-    if copy >= 2:
+    out += SYNC + [0x2f000000 | (0, 2, 0, 3, 0, 0)[copy] << 20 | 6 << 9 | 0xf0, 0]
+    if copy in (2, 3):
         # the primitive color, and two pixels of the fill color
         out += [0x3cffffff, 0xfffdf6fb, 0x3a000000, 0xff8442ff, 0x37000000, 0xfc11fc11]
     for n, (y_part, x_part, width, height) in enumerate(cases):
         x, y = (4 * v + part for v, part in zip(at(n), (x_part, y_part)))
-        if copy >= 2:
+        if copy in (2, 3):
             out += [0x36 << 24 | (x + width) << 12 | (y + height), x << 12 | y]
         else:
-            out += [0x24 << 24 | (x + width) << 12 | (y + height), x << 12 | y, 0, (0x1000 if copy else 0x400) << 16 | 0x400]
+            out += [0x24 << 24 | (x + width) << 12 | (y + height), x << 12 | y, 0, (0x1000 if copy == 1 else 0x400) << 16 | 0x400]
+    if copy == 4:
+        # the primitive color by its alpha, over what is there
+        out += SYNC + [0x3cffffff, 0xfffdf6fb, 0x3a000000, 0x00000080, 0x2f0000f0, 0x005041c8]
+    if copy >= 4:
+        out += SYNC + [0x244fc3bc, 0, 0, 0]
     return out + SYNC + [0x29000000, 0]
 
 
@@ -107,7 +117,7 @@ def main():
                     drawn = cells(got, api, cases)
                     want.setdefault(copy, drawn)
                     for (y_part, x_part, width, height), mine, its in zip(cases, drawn, want[copy]):
-                        if gfx not in ("angrylion", "rice") and not (gfx == "glide64" and copy >= 2) and (y_part | x_part | width | height) & 3:
+                        if gfx not in ("angrylion", "rice") and not (gfx == "glide64" and copy in (2, 3)) and (y_part | x_part | width | height) & 3:
                             continue
                         bad = sum(any(abs(c - d) > NEAR for c, d in zip(p, q)) for p, q in zip(mine, its))
                         if bad:

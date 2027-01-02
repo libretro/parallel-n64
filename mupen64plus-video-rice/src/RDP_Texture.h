@@ -1043,10 +1043,6 @@ void DLParser_SetTImg(Gfx *gfx)
 
 void DLParser_TexRect(Gfx *gfx)
 {
-   float t0v1;
-   float t0u1;
-   float t0v0;
-   float t0u0;
    uint32_t cycletype;
    float fDTDY;
    float fDSDX;
@@ -1180,31 +1176,8 @@ void DLParser_TexRect(Gfx *gfx)
       fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
    }
 
-
-
-   t0u0 = (fS0-gRDP.tilesinfo[tileno].hilite_sl) * gRDP.tilesinfo[tileno].fShiftScaleS;
-   t0v0 = (fT0-gRDP.tilesinfo[tileno].hilite_tl) * gRDP.tilesinfo[tileno].fShiftScaleT;
-   t0u1 = t0u0 + (fDSDX * (lr_x - ul_x)) * gRDP.tilesinfo[tileno].fShiftScaleS;
-   t0v1 = t0v0 + (fDTDY * (lr_y - ul_y)) * gRDP.tilesinfo[tileno].fShiftScaleT;
-
-   if( 
-         ul_x ==0  && 
-         ul_y == 0 &&
-         lr_x == windowSetting.fViWidth-1 && 
-         lr_y == windowSetting.fViHeight-1 &&
-         t0u0 == 0 && 
-         t0v0 == 0 && 
-         t0u1 == 0 && 
-         t0v1==0 )
-   {
-      /* Using TextRect to clear the screen */
-   }
-   else
-   {
-      RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
-
-      status.dwNumTrisRendered += 2;
-   }
+   RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
+   status.dwNumTrisRendered += 2;
 
    ForceMainTextureIndex(curTile);
 }

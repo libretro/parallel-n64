@@ -1098,10 +1098,6 @@ void DLParser_RSP_Last_Legion_0x00(Gfx *gfx)
 
 void DLParser_TexRect_Last_Legion(Gfx *gfx)
 {
-   float t0v1;
-   float t0u1;
-   float t0v0;
-   float t0u0;
    uint32_t cycletype;
    float fDTDY;
    float fDSDX;
@@ -1187,25 +1183,8 @@ void DLParser_TexRect_Last_Legion(Gfx *gfx)
         dwYH++;
     }
 
-
-
-
-    t0u0 = (fS0-gRDP.tilesinfo[tileno].hilite_sl) * gRDP.tilesinfo[tileno].fShiftScaleS;
-    t0v0 = (fT0-gRDP.tilesinfo[tileno].hilite_tl) * gRDP.tilesinfo[tileno].fShiftScaleT;
-    t0u1 = t0u0 + (fDSDX * (dwXH - dwXL))*gRDP.tilesinfo[tileno].fShiftScaleS;
-    t0v1 = t0v0 + (fDTDY * (dwYH - dwYL))*gRDP.tilesinfo[tileno].fShiftScaleT;
-
-    if( dwXL==0 && dwYL==0 && dwXH==windowSetting.fViWidth-1 && dwYH==windowSetting.fViHeight-1 &&
-        t0u0 == 0 && t0v0==0 && t0u1==0 && t0v1==0 )
-    {
-        /* Using TextRect to clear the screen */
-    }
-    else
-    {
-        RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
-
-        status.dwNumTrisRendered += 2;
-    }
+    RiceRender_TexRect(dwXL, dwYL, dwXH, dwYH, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
+    status.dwNumTrisRendered += 2;
 
     ForceMainTextureIndex(curTile);
 }
