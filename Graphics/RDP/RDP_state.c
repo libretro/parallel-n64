@@ -3,6 +3,7 @@
 #include <boolean.h>
 
 #include "RDP_state.h"
+#include "rdp_load.h"
 #include "../RSP/RSP_state.h"
 
 #include "../GBI.h"
@@ -164,6 +165,11 @@ int32_t gdp_set_tile(uint32_t w0, uint32_t w1)
    g_gdp.tile[tilenum].format  = (w0 & 0x00E00000) >> (53 - 32);
    /* Size of pixel/texel color element, 0 = 4b, 1 = 8b, 2 = 16b, 3 = 32b, 4 = Other */
    g_gdp.tile[tilenum].size    = (w0 & 0x00180000) >> (51 - 32);
+   if (RDP_TILE_IS_CI16(g_gdp.tile[tilenum].format, g_gdp.tile[tilenum].size))
+   {
+      g_gdp.tile[tilenum].format = G_IM_FMT_CI;
+      g_gdp.tile[tilenum].size   = G_IM_SIZ_16b;
+   }
    /* Size of tile line in 64bit words, max of 4KB. */
    g_gdp.tile[tilenum].line    = (w0 & 0x0003FE00) >> (41 - 32);
    /* Starting TMEM address for this tile in words (64bits), 4KB range. */

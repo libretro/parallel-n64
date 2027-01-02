@@ -212,6 +212,11 @@ void glide64gDPSetTile(
       uint32_t masks,
       uint32_t shifts )
 {
+   if (RDP_TILE_IS_CI16(fmt, siz))
+   {
+      fmt = G_IM_FMT_CI;
+      siz = G_IM_SIZ_16b;
+   }
    g_gdp.tile[tile].format   = fmt;
    g_gdp.tile[tile].size     = siz;
    g_gdp.tile[tile].line     = line;

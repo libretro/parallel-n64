@@ -33,8 +33,7 @@ PALETTES = ("", " with a palette's kind and no palette", " by RGBA", " by IA")  
 CELLS = [(pal, fmt, size) for pal in range(4) for fmt in range(5) for size in range(4)
          if (size < 3 or (fmt == 0 and not pal)) and (fmt != 1 or (size == 2 and not pal))]
 # the formats there are none of, which are I, and the others of 32 bits: of a 64-bit
-# word that two are loaded to, the second's are there. (ParaLLEl's alone, those: the
-# other renderers load them as RGBA's, to both halves of TMEM and over the palette.)
+# word that two are loaded to, the second's are there
 OTHERS = [(pal, fmt, size) for pal in range(4) for fmt in (2, 3, 4, 5, 6, 7) for size in range(4)
           if fmt > 4 or size == 3]
 
@@ -131,8 +130,6 @@ def main():
         for api, host, gfx, options in runs:
             wrong = []
             for which in range(len(LISTS)):
-                if which == 3 and gfx not in ("angrylion", "parallel"):
-                    continue
                 got = run(host, a.core, roms[which], tmp, gfx, options)
                 if isinstance(got, str):
                     wrong.append(got)

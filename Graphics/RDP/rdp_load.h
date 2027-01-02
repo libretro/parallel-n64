@@ -33,6 +33,11 @@
 /* the 16 bits of TMEM that texel @s of a line is in, for a tile of @size */
 #define RDP_LOAD_SHORT(size, s) ((size) == 0 ? (s) >> 2 : (size) == 1 ? (s) >> 1 : (s))
 
+/* Of tiles of 32 bits only RGBA's have their halves apart in TMEM, and YUV's a way
+ * of their own. One of another format is loaded and read as if it were of CI and 16
+ * bits: of each 128 bits loaded the last 64 are left there. */
+#define RDP_TILE_IS_CI16(format, size) ((size) == 3 && (format) > 1)
+
 /* the 64 bits at @address, that are not of a tile's texels in order */
 static INLINE void rdp_load_apart(uint8_t *tmem, const uint8_t *rdram, uint32_t address,
       uint32_t size, uint32_t from, uint32_t to, uint32_t odd)

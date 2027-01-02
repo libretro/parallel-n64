@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <retro_miscellaneous.h>
 
 #include "Render.h"
+#include "../../Graphics/RDP/rdp_load.h"
 #include "../../Graphics/RDP/rdp_texrect.h"
 
 extern uint32_t g_TxtLoadBy;
@@ -900,6 +901,11 @@ void DLParser_SetTile(Gfx *gfx)
 
     tile->format   = gfx->settile.fmt;
     tile->size     = gfx->settile.siz;
+    if (RDP_TILE_IS_CI16(tile->format, tile->size))
+    {
+        tile->format = G_IM_FMT_CI;
+        tile->size   = G_IM_SIZ_16b;
+    }
     tile->line     = gfx->settile.line;
     tile->tmem     = gfx->settile.tmem;
 
