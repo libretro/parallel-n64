@@ -165,6 +165,8 @@ unsigned rdp_decode_tile(const uint32_t *words, rdp_tile_meta_t *meta)
 	meta->stride = ((words[0] >> 9) & 511) << 3;
 	meta->size = (uint8_t)((words[0] >> 19) & 3);
 	meta->fmt = (uint8_t)((words[0] >> 21) & 7);
+	if (meta->fmt > RDP_TEXTURE_FORMAT_I)
+		meta->fmt = RDP_TEXTURE_FORMAT_I; /* (5 to 7 are that too) */
 	meta->palette = (uint8_t)((words[1] >> 20) & 15);
 	meta->shift_s = (uint8_t)((words[1] >> 0) & 15);
 	meta->mask_s = (uint8_t)((words[1] >> 4) & 15);

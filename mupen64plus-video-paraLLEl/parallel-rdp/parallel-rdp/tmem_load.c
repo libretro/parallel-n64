@@ -231,6 +231,7 @@ enum rdp_load_result rdp_load_upload_info(const rdp_load_tile_info_t *info, cons
 {
 	unsigned mode = info->mode;
 	uint32_t upload_x, upload_y;
+	rdp_tile_meta_t whole;
 
 	memset(upload, 0, sizeof(*upload));
 
@@ -242,12 +243,18 @@ enum rdp_load_result rdp_load_upload_info(const rdp_load_tile_info_t *info, cons
 	if (info->size == RDP_TEXTURE_SIZE_4)
 		return RDP_LOAD_CRASHES;
 
-	/* 32bpp tile uploads must use the RGBA texture format, unsupported
-	 * otherwise; nor TLUT uploads to 32bpp tiles. */
-	if (meta->size == RDP_TEXTURE_SIZE_32 && meta->fmt != RDP_TEXTURE_FORMAT_RGBA)
-		return RDP_LOAD_SKIPPED;
+	/* No TLUT uploads to 32bpp tiles. */
 	if (mode == RDP_UPLOAD_TLUT && meta->size == RDP_TEXTURE_SIZE_32)
 		return RDP_LOAD_SKIPPED;
+
+	/* RGBA alone has its halves apart in TMEM: a 32bpp tile of another
+	 * format is written to as one of 16. */
+	if (meta->size == RDP_TEXTURE_SIZE_32 && meta->fmt != RDP_TEXTURE_FORMAT_RGBA)
+	{
+		whole = *meta;
+		whole.size = RDP_TEXTURE_SIZE_16;
+		meta = &whole;
+	}
 
 	/* A 32-bit texture into an 8 or 4-bit tile, or a 16-bit one into a
 	 * 4-bit tile, creates insane results: unsupported. */

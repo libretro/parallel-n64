@@ -8,8 +8,7 @@
  *   number of lines, and none at all when one line is too much.
  * - The upload: its size in 64-bit TMEM words by the tile's texel size,
  *   where it reads RDRAM and writes TMEM, and the loads not done: YUV
- *   other than 16 bit, 32-bit tiles other than RGBA, a 4-bit texture
- *   (which crashes the RDP), mismatched sizes, a TLUT of more than one
+ *   other than 16 bit, a 4-bit texture (which crashes the RDP), mismatched sizes, a TLUT of more than one
  *   line or into a 32-bit tile.
  * - Load block: a dT that never steps is a tile load; otherwise its line
  *   length bounds, from an even or uneven dT, and its stride. */
@@ -216,7 +215,8 @@ static void test_tile_upload(void)
 	CHECK(upload(0) == RDP_LOAD_CRASHES, "a 4-bit image crashes the RDP");
 	tile(RDP_TEXTURE_FORMAT_IA, RDP_TEXTURE_SIZE_32, 0, 64);
 	info.size = RDP_TEXTURE_SIZE_32;
-	CHECK(upload(0) == RDP_LOAD_SKIPPED, "a 32-bit tile other than RGBA");
+	CHECK(upload(0) == RDP_LOAD_OK && up.tmem_size == RDP_TEXTURE_SIZE_16 && up.vram_size == RDP_TEXTURE_SIZE_32,
+			"a 32-bit tile other than RGBA is written to as one of 16");
 	tile(RDP_TEXTURE_FORMAT_RGBA, RDP_TEXTURE_SIZE_8, 0, 64);
 	CHECK(upload(0) == RDP_LOAD_SKIPPED, "a 32-bit image into an 8-bit tile");
 	meta.size = RDP_TEXTURE_SIZE_4;

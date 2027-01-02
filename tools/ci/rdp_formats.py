@@ -27,12 +27,16 @@ SYNC = [0x27000000, 0]
 TEXEL = 8           # across and down
 ACROSS = 9
 NEAR = 18           # of 255: some keep the texture's four bits, all the image's five
-FORMATS = ("RGBA", "YUV", "CI", "IA", "I")
+FORMATS = ("RGBA", "YUV", "CI", "IA", "I", "format 5, ", "format 6, ", "format 7, ")
 PALETTES = ("", " with a palette's kind and no palette", " by RGBA", " by IA")  # as the mode has them
-# 32 bits are RGBA's alone, and 16 YUV's (rdp_yuv.py has more of it): what the RDP
-# makes of others there, angrylion and ParaLLEl do not agree on
+# 32 bits are RGBA's alone, and 16 YUV's (rdp_yuv.py has more of it)
 CELLS = [(pal, fmt, size) for pal in range(4) for fmt in range(5) for size in range(4)
          if (size < 3 or (fmt == 0 and not pal)) and (fmt != 1 or (size == 2 and not pal))]
+# the formats there are none of, which are I, and the others of 32 bits: of a 64-bit
+# word that two are loaded to, the second's are there. (ParaLLEl's alone, those: the
+# other renderers load them as RGBA's, to both halves of TMEM and over the palette.)
+OTHERS = [(pal, fmt, size) for pal in range(4) for fmt in (2, 3, 4, 5, 6, 7) for size in range(4)
+          if fmt > 4 or size == 3]
 
 
 def name(cell):
@@ -63,10 +67,20 @@ TEXEL_0, TEXEL_1 = [[15, 15, 31, 1], [7, 7, 7, 1]] * 2, [[15, 15, 31, 2], [7, 7,
 USUAL, SMALL = (175, -43, -89, 222, 114, 42), (60, -20, -40, 70, 0, 0)
 LISTS = [
     ("", TEXEL_0, 0, 6 << 9, USUAL),
+    (" without a palette", TEXEL_0, 0, 6 << 9, USUAL),
+    (" with a palette", TEXEL_0, 0, 6 << 9, USUAL),
+    (" alone", TEXEL_0, 0, 6 << 9, USUAL),
     (" alpha", [[6, 15, 8, 7], [7, 7, 7, 1]] * 2, 0, 6 << 9, USUAL),
     (" converted", TEXEL_0, 0, 0, SMALL),
     (" converted in the second cycle", TEXEL_1, 1 << 20 | 5 << 9, 1 << 20 | 5 << 9, SMALL),
 ]
+
+
+def cells_of(which):
+    """of a list: those of the others are in three, the last of 32 bits"""
+    if which == 3:
+        return [c for c in OTHERS if c[2] == 3]
+    return CELLS if which not in (1, 2) else [c for c in OTHERS if c[2] < 3 and (c[0] > 1) == (which == 2)]
 
 
 def scene(which):
@@ -78,7 +92,7 @@ def scene(which):
     # tile 7: a YUV texture; and the palette, by tile 5
     out += [0x3d300007, TEXELS & 0x1fffffff] + settile(1, 2, 1, 0, 7) + SYNC + [0x34000000, 7 << 24 | 7 * 4 << 12 | 7 * 4] + SYNC
     palette = None
-    for k, (pal, fmt, size) in enumerate(CELLS):
+    for k, (pal, fmt, size) in enumerate(cells_of(which)):
         out += SYNC + load(fmt, size)
         if pal and palette is None: # past the loads that fill both halves of TMEM
             out += [0x3d100000, PALETTE & 0x1fffffff] + settile(0, 0, 0, 256, 5) + SYNC + [0x30000000, 5 << 24 | 255 * 4 << 12] + SYNC
@@ -117,13 +131,15 @@ def main():
         for api, host, gfx, options in runs:
             wrong = []
             for which in range(len(LISTS)):
+                if which == 3 and gfx not in ("angrylion", "parallel"):
+                    continue
                 got = run(host, a.core, roms[which], tmp, gfx, options)
                 if isinstance(got, str):
                     wrong.append(got)
                     continue
                 frame, w, h = got
                 cells = []
-                for k in range(len(CELLS)):
+                for k in range(len(cells_of(which))):
                     pixels = []
                     for t in range(TEXEL):
                         for s in range(TEXEL):
@@ -135,7 +151,7 @@ def main():
                 if want[which] is None:
                     want[which] = cells
                     continue
-                for k, cell in enumerate(CELLS):
+                for k, cell in enumerate(cells_of(which)):
                     bad = [n for n in range(TEXEL * TEXEL)
                            if any(abs(p - q) > NEAR for p, q in zip(cells[k][n], want[which][k][n]))]
                     if bad:

@@ -187,6 +187,12 @@ static void test_tile(void)
 	w[1] = (5u << 24) | (9u << 20) | (7u << 14) | (3u << 10) | (6u << 4) | 2u;
 	CHECK(rdp_decode_tile(w, &m) == 5, "tile 5");
 	CHECK(m.fmt == 2 && m.size == 1 && m.stride == 0x1ff * 8 && m.offset == 0x101 * 8, "format, size, stride, offset");
+	w[0] = (4u << 21) | (1u << 19);
+	CHECK(rdp_decode_tile(w, &m) == 5 && m.fmt == 4, "I");
+	w[0] = (5u << 21) | (1u << 19);
+	CHECK(rdp_decode_tile(w, &m) == 5 && m.fmt == 4 && m.size == 1, "5 is I too");
+	w[0] = (7u << 21) | (3u << 19);
+	CHECK(rdp_decode_tile(w, &m) == 5 && m.fmt == 4 && m.size == 3, "and so is 7");
 	CHECK(m.palette == 9 && m.mask_t == 7 && m.shift_t == 3 && m.mask_s == 6 && m.shift_s == 2, "palette, masks, shifts");
 	CHECK(m.flags == 0, "no flags");
 
