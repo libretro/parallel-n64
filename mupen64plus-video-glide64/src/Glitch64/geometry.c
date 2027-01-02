@@ -26,7 +26,6 @@
 #include "glitch64_vk.h"
 #include "../Glide64/rdp.h"
 
-/* TODO: get rid of glitch_vbo */
 /* TODO: try glDrawElements */
 /* TODO: investigate triangle degeneration to allow caching GL_TRIANGLE_STRIP */
 
@@ -37,66 +36,14 @@
 static grVertex vbuf_data[VERTEX_BUFFER_SIZE];
 static GLenum     vbuf_primitive = GL_TRIANGLES;
 static unsigned   vbuf_length    = 0;
-static bool       vbuf_use_vbo   = false;
 static bool       vbuf_enabled   = false;
-static GLuint     vbuf_vbo       = 0;
-static size_t     vbuf_vbo_size  = 0;
 static bool       vbuf_drawing   = false;
 
-extern retro_environment_t environ_cb;
-
-void vbo_init(void)
+static void batch_reset(void)
 {
-   struct retro_variable var = { "mupen64-vcache-vbo", 0 };
-   vbuf_use_vbo = false;
-   vbuf_length = 0;
-
-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-      vbuf_use_vbo = (strcmp(var.value, "enabled") == 0);
-
-   if (vbuf_use_vbo)
-   {
-      glGenBuffers(1, &vbuf_vbo);
-
-      if (!vbuf_vbo)
-      {
-         log_cb(RETRO_LOG_ERROR, "Failed to create the VBO.");
-         vbuf_use_vbo = false;
-      }
-      else
-         log_cb(RETRO_LOG_INFO, "Vertex cache VBO enabled.\n");
-   }
-}
-
-void vbo_free(void)
-{
-   if (vbuf_vbo)
-      glDeleteBuffers(1, &vbuf_vbo);
-
-   vbuf_vbo      = 0;
-   vbuf_vbo_size = 0;
-
    vbuf_length  = 0;
    vbuf_enabled = false;
    vbuf_drawing = false;
-}
-
-static void vbo_buffer_data(void *data, size_t size)
-{
-   if (vbuf_vbo)
-   {
-      if (size > vbuf_vbo_size)
-      {
-         glBufferData(GL_ARRAY_BUFFER, size, data, GL_DYNAMIC_DRAW);
-
-         if (size > VERTEX_BUFFER_SIZE)
-            log_cb(RETRO_LOG_INFO, "Extending vertex cache VBO.\n");
-
-         vbuf_vbo_size = size;
-      }
-      else
-         glBufferSubData(GL_ARRAY_BUFFER, 0, size, data);
-   }
 }
 
 static void vbo_draw(void)
@@ -107,17 +54,7 @@ static void vbo_draw(void)
    /* avoid infinite loop in sgl*BindBuffer */
    vbuf_drawing = true;
 
-   if (vbuf_vbo)
-   {
-      glBindBuffer(GL_ARRAY_BUFFER, vbuf_vbo);
-
-      glBufferSubData(GL_ARRAY_BUFFER, 0, vbuf_length * sizeof(grVertex), vbuf_data);
-
-      glDrawArrays(vbuf_primitive, 0, vbuf_length);
-      glBindBuffer(GL_ARRAY_BUFFER, 0);
-   }
-   else
-      glDrawArrays(vbuf_primitive, 0, vbuf_length);
+   glDrawArrays(vbuf_primitive, 0, vbuf_length);
 
    vbuf_length = 0;
    vbuf_drawing = false;
@@ -131,10 +68,6 @@ void glitch64_flush(void)
 
 static void vbo_enable(void)
 {
-   const void *vp   = NULL;
-   const void *vc   = NULL;
-   const void *tc0  = NULL;
-   const void *tc1  = NULL;
    bool was_drawing = vbuf_drawing;
 
    if (vbuf_enabled)
@@ -142,36 +75,14 @@ static void vbo_enable(void)
 
    vbuf_drawing = true;
 
-   if (vbuf_vbo)
-   {
-      glBindBuffer(GL_ARRAY_BUFFER, vbuf_vbo);
-      if (vbuf_vbo_size < VERTEX_BUFFER_SIZE * sizeof(grVertex))
-         vbo_buffer_data(NULL, VERTEX_BUFFER_SIZE * sizeof(grVertex));
-
-      vp  = (void*)offsetof(grVertex, x);
-      vc  = (void*)offsetof(grVertex, b);
-      tc0 = (void*)offsetof(grVertex, coord[2]);
-      tc1 = (void*)offsetof(grVertex, coord[0]);
-   }
-   else
-   {
-      vp  = &vbuf_data->x;
-      vc  = &vbuf_data->b;
-      tc0 = &vbuf_data->coord[2];
-      tc1 = &vbuf_data->coord[0];
-   }
-
    glEnableVertexAttribArray(POSITION_ATTR);
    glEnableVertexAttribArray(COLOUR_ATTR);
    glEnableVertexAttribArray(TEXCOORD_0_ATTR);
    glEnableVertexAttribArray(TEXCOORD_1_ATTR);
-   glVertexAttribPointer(POSITION_ATTR,   4, GL_FLOAT,         false,  sizeof(grVertex), (void*)vp);
-   glVertexAttribPointer(COLOUR_ATTR,     4, GL_UNSIGNED_BYTE, true,   sizeof(grVertex), (void*)vc);
-   glVertexAttribPointer(TEXCOORD_0_ATTR, 2, GL_FLOAT,         false, sizeof(grVertex), (void*)tc0);
-   glVertexAttribPointer(TEXCOORD_1_ATTR, 2, GL_FLOAT,         false, sizeof(grVertex), (void*)tc1);
-
-   if (vbuf_vbo)
-      glBindBuffer(GL_ARRAY_BUFFER, 0);
+   glVertexAttribPointer(POSITION_ATTR,   4, GL_FLOAT,         false,  sizeof(grVertex), &vbuf_data->x);
+   glVertexAttribPointer(COLOUR_ATTR,     4, GL_UNSIGNED_BYTE, true,   sizeof(grVertex), &vbuf_data->b);
+   glVertexAttribPointer(TEXCOORD_0_ATTR, 2, GL_FLOAT,         false, sizeof(grVertex), &vbuf_data->coord[2]);
+   glVertexAttribPointer(TEXCOORD_1_ATTR, 2, GL_FLOAT,         false, sizeof(grVertex), &vbuf_data->coord[0]);
 
    vbuf_enabled = true;
 
@@ -345,10 +256,10 @@ void init_geometry()
    depth_func_set = GL_LESS;
    depth_mask_set = -1;
    depth_bias_set = -1;
-   vbo_init();
+   batch_reset();
 }
 
 void free_geometry()
 {
-   vbo_free();
+   batch_reset();
 }
