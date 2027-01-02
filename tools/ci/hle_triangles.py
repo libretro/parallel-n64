@@ -5,7 +5,8 @@ Each cell is a quad with a colour of its own at each vertex, drawn as two
 triangles: smooth, flat (each of its first vertex's colour, whatever another
 triangle made of that vertex before, but with its own alpha), one of each in
 either order, by one command, and so with lights; across the edges of the
-screen, in front of the eye and behind it; and with two textures, from tiles 0 and 1 and from 7 and 0. Then the ground, from
+screen, in front of the eye and behind it; and with two textures, from tiles 0 and 1 and from 7 and 0, and after a rectangle with nothing
+in it by another tile. Then the ground, from
 ahead of the eye to behind it, alone and in fog (F3DEX2). The middle of each
 triangle is what angrylion draws there. (But where the RSP cuts a flat one to
 the screen its colour is of the cut one's first corner, wherever that is: the
@@ -39,7 +40,7 @@ GROUND = ((-300, -110, -1.0), (300, -110, -1.0), (320, -110, 3.0), (-320, -110, 
 
 def add(what, *triangles, **at):
     n = sum("x" not in c for c in CELLS)
-    cell = {"what": what, "tris": triangles, "w": 1.0, "tile": None, "alpha": False, "pair": False}
+    cell = {"what": what, "tris": triangles, "w": 1.0, "tile": None, "alpha": False, "pair": False, "after": False}
     if "x" not in at:
         cell["place"] = (24 + n % 6 * 46, 20 + n // 6 * 44)
     cell.update(at)
@@ -66,6 +67,8 @@ for mode, what in ((SMOOTH, "smooth"), (0, "flat")):
     add(what + ", in perspective", (mode, FIRST), (mode, (2, 3, 0)), w=2.0)
 for tile in (0, 7):
     add("the second texture after tile %d" % tile, (SMOOTH, FIRST), (SMOOTH, SECOND), tile=tile)
+# (by another tile, and no pixel of it drawn)
+add("the second texture after an empty rectangle", (SMOOTH, FIRST), (SMOOTH, SECOND), tile=0, after=True)
 
 
 # what is drawn: the cells; the ground, and that in fog; the ground through the
@@ -550,6 +553,10 @@ def scene(ex2, ground):
             cmd(0xF5100400, second << 24 | 0x000C003F)
             cmd(0xF2018000, second << 24 | 0x3401C)
             texture(1, first)
+            if cell["after"]:
+                cmd(0xE4000000 | 400 << 12 | 400, 4 << 24 | 400 << 12 | 400)
+                cmd(0xE1000000 if ex2 else 0xB4000000, 0)
+                cmd(0xF1000000 if ex2 else 0xB3000000, 0x04000400)
         # (vertices are lit as they are loaded)
         geometry(SMOOTH | lit)
         cmd(0x01004008 if ex2 else 0x04000000 | 4 << 10 | 63, VERTICES + 64 * n)

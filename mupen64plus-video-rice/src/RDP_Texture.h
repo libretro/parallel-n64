@@ -1041,27 +1041,43 @@ void DLParser_SetTImg(Gfx *gfx)
 #define RECT_START(at) rdp_rect_start(at, gRDP.otherMode.cycle_type, gRDP.otherMode.aa_en)
 #define RECT_END(at)   rdp_rect_end(at, gRDP.otherMode.cycle_type, gRDP.otherMode.aa_en)
 
+/* A texture rectangle of these four words */
+static void TexRect_Draw(uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3)
+{
+   const uint32_t cycletype = gRDP.otherMode.cycle_type;
+   const uint32_t lr_x      = RECT_END((w0 >> 12) & 0x0FFF);
+   const uint32_t lr_y      = RECT_END(w0 & 0x0FFF);
+   const uint32_t ul_x      = RECT_START((w1 >> 12) & 0x0FFF);
+   const uint32_t ul_y      = RECT_START(w1 & 0x0FFF);
+   const uint32_t curTile   = gRSP.curTile;
+   float fS0                = (int16_t)(w2 >> 16) / 32.0f;
+   float fT0                = (int16_t)(w2 & 0xFFFF) / 32.0f;
+   float fDSDX              = (int16_t)(w3 >> 16) / 1024.0f;
+   const float fDTDY        = (int16_t)(w3 & 0xFFFF) / 1024.0f;
+
+   if( (int)ul_x >= gRDP.scissor.right || (int)ul_y >= gRDP.scissor.bottom || (int)lr_x < gRDP.scissor.left || (int)lr_y < gRDP.scissor.top )
+      return;
+
+   if (cycletype < G_CYC_COPY)
+   {
+      /* T is that of the line the rectangle starts in, S of the first pixel
+       * that is all in it */
+      if (lr_x <= ul_x || lr_y <= ul_y)
+         return;
+      fS0 += fDSDX * ((int)ul_x - (int)((((w1 >> 12) & 0x0FFF) + 3) >> 2));
+      fT0 += fDTDY * ((int)ul_y - (int)((w1 & 0x0FFF) >> 2));
+   }
+   else if (cycletype == G_CYC_COPY)
+      fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
+
+   ForceMainTextureIndex((w1 >> 24) & 0x07);
+   RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
+   status.dwNumTrisRendered += 2;
+   ForceMainTextureIndex(curTile);
+}
+
 void DLParser_TexRect(Gfx *gfx)
 {
-   uint32_t cycletype;
-   float fDTDY;
-   float fDSDX;
-   float fT0;
-   float fS0;
-   uint32_t curTile;
-   short s16DTDY;
-   short s16DSDX;
-   short s16T;
-   short s16S;
-   uint16_t uDTDY;
-   uint16_t uDSDX;
-   uint16_t uT;
-   uint16_t uS;
-   uint32_t ul_y;
-   uint32_t ul_x;
-   uint32_t tileno;
-   uint32_t lr_y;
-   uint32_t lr_x;
    uint32_t dwHalf2;
    uint32_t dwHalf1;
    uint32_t dwCmd3;
@@ -1127,59 +1143,24 @@ void DLParser_TexRect(Gfx *gfx)
    if( !status.bN64IsDrawingTextureBuffer && !RiceImage_Wanted() && g_CI.dwAddr == g_ZI.dwAddr )
       return;
 
-   lr_x = RECT_END((gfx->words.w0 >> 12) & 0x0FFF);
-   lr_y = RECT_END(gfx->words.w0 & 0x0FFF);
-   tileno = ((gfx->words.w1)>>24)&0x07;
-   ul_x = RECT_START((gfx->words.w1 >> 12) & 0x0FFF);
-   ul_y = RECT_START(gfx->words.w1 & 0x0FFF);
-   uS = (uint16_t)(  dwCmd2>>16)&0xFFFF;
-   uT = (uint16_t)(  dwCmd2    )&0xFFFF;
-   uDSDX = (uint16_t)((  dwCmd3>>16)&0xFFFF);
-   uDTDY = (uint16_t)((  dwCmd3    )&0xFFFF);
+   TexRect_Draw(gfx->words.w0, gfx->words.w1, dwCmd2, dwCmd3);
+}
 
+/* Factor 5's and The Last Legion's: its other two words are the next command */
+void DLParser_TexRect_Last_Legion(Gfx *gfx)
+{
+   const uint32_t *next = (const uint32_t*)((const uint8_t*)gfx_info.RDRAM + __RSP.PC[__RSP.PCi]);
 
-   if( (int)ul_x >= gRDP.scissor.right || (int)ul_y >= gRDP.scissor.bottom || (int)lr_x < gRDP.scissor.left || (int)lr_y < gRDP.scissor.top )
-   {
-      /* Clipping */
-      return;
-   }
+   if( !status.bCIBufferIsRendered )
+      RiceFB_Begin();
 
-   s16S = *(short*)(&uS);
-   s16T = *(short*)(&uT);
+   status.primitiveType = PRIM_TEXTRECT;
+   __RSP.PC[__RSP.PCi] += 8;
 
-   s16DSDX = *(short*)(&uDSDX);
-   s16DTDY = *(short*)(&uDTDY);
+   if (g_CI.dwSize == G_IM_SIZ_8b)
+      coverage_texrect(gfx->words.w0, gfx->words.w1, next[0], next[1]);
 
-   curTile = gRSP.curTile;
-   ForceMainTextureIndex(tileno);
-
-   fS0 = s16S / 32.0f;
-   fT0 = s16T / 32.0f;
-
-   fDSDX = s16DSDX / 1024.0f;
-   fDTDY = s16DTDY / 1024.0f;
-
-   cycletype = gRDP.otherMode.cycle_type;
-
-   if (cycletype < G_CYC_COPY)
-   {
-      /* T is that of the line the rectangle starts in, S of the first pixel
-       * that is all in it */
-      if (lr_x <= ul_x || lr_y <= ul_y)
-         return;
-      fS0 += fDSDX * ((int)ul_x - (int)((((gfx->words.w1 >> 12) & 0x0FFF) + 3) >> 2));
-      fT0 += fDTDY * ((int)ul_y - (int)((gfx->words.w1 & 0x0FFF) >> 2));
-   }
-
-   if (cycletype == G_CYC_COPY)
-   {
-      fDSDX /= 4.0f;  /* In copy mode 4 pixels are copied at once. */
-   }
-
-   RiceRender_TexRect(ul_x, ul_y, lr_x, lr_y, fS0, fT0, fDSDX, fDTDY, false, 0xFFFFFFFF);
-   status.dwNumTrisRendered += 2;
-
-   ForceMainTextureIndex(curTile);
+   TexRect_Draw(gfx->words.w0, gfx->words.w1, next[0], next[1]);
 }
 
 

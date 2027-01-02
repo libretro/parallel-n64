@@ -5,6 +5,7 @@ in: textured, in one cycle and in copy mode, and of one color, in one cycle and
 in fill mode; and textured ones that are a pixel short of their tile. Games draw the last line of a picture that does not fit TMEM so.
 Then one over the whole picture whose texture coordinates stay where they are: in
 one color, half transparent, as Ogre Battle 64 fades to black, and of one texel.
+Rice has another reader of the command for The Last Legion's and Factor 5's microcode.
 
 Drawn are the pixels of which the rectangle has the corner the RDP looks at, and
 no others: angrylion is the reference, pixel by pixel, with what is around them.
@@ -13,12 +14,13 @@ looked at: a part of a pixel is drawn as some of their own, smaller, pixels.
 
   rdp_rects.py --core parallel_n64_libretro.so --host ./lrhost [--gl ./lrhost_gl] [--vk ./lrhost_vk]
 """
-import argparse, os, sys, tempfile
+import argparse, os, struct, sys, tempfile, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cpu_fpu  # noqa: E402
+import gliden64_hle_dl as hle  # noqa: E402
 from rdp_copies import SYNC, TEXELS, settile, start  # noqa: E402
-from rdp_flips import F3DEX, cartridge, draw  # noqa: E402
+from rdp_flips import F3DEX, HLE_TEXELS, cartridge, display_list, draw  # noqa: E402
 from s2dex_images import MICROCODES  # noqa: E402
 
 SIZE = 16                       # of the texture
@@ -70,6 +72,32 @@ def scene(copy, cases):
     return out + SYNC + [0x29000000, 0]
 
 
+def of_crc(first, crc):
+    """0x1000 bytes of a microcode that begins with the word @first, Rice's checksum
+    of whose first 0x800, in the host's words, is @crc"""
+    entry = lambda n: zlib.crc32(bytes([n]), 0xFFFFFFFF) ^ 0xFFFFFFFF
+    of = {entry(n) >> 24: n for n in range(256)}
+    data = struct.pack("<I", first).ljust(0x7FC, b"\0")
+    have, want = zlib.crc32(data) ^ 0xFFFFFFFF, crc ^ 0xFFFFFFFF
+    for _ in range(4):
+        n = of[want >> 24]
+        want = (want ^ entry(n)) << 8 & 0xFFFFFFFF | n
+    return (struct.pack(">I", first).ljust(0x7FC, b"\0") + struct.pack(">I", want ^ have)).ljust(0x1000, b"\0")
+
+
+def other_reader(path, words, texels):
+    """by the microcode of The Last Legion as Rice knows it: a rectangle's last two
+    words are one command"""
+    out, words = [], iter(display_list(words, True))
+    for word in words:
+        out += [word, next(words)]
+        if word >> 24 == 0xE4:
+            out += [(next(words), next(words))[1], (next(words), next(words))[1]]
+    hle.cartridge(path, False, "RDP RECTS", control=0x3302, areas={
+        hle.DL: struct.pack(">%dI" % len(out), *out), hle.UCODE: of_crc(0x09000000, 0xA486BED3),
+        hle.UDATA: b"\0" * 0x800, HLE_TEXELS: texels})
+
+
 def cells(got, api, cases):
     """each cell's pixels, the first of a renderer's several to one"""
     frame, w, h = got
@@ -106,9 +134,11 @@ def main():
             for kind, microcode in (("rdp", None), ("f3dex", F3DEX), ("s2dex", MICROCODES[0])):
                 roms[copy, kind] = os.path.join(tmp, "%s%d.z64" % (kind, copy))
                 cartridge(roms[copy, kind], scene(copy, cases), texels, microcode, True)
+            roms[copy, "other"] = os.path.join(tmp, "other%d.z64" % copy)
+            other_reader(roms[copy, "other"], scene(copy, cases), texels)
         for api, host, gfx, options in runs:
-            for listed in (False, True):
-                kind, wrong = "rdp" if not listed else "s2dex" if gfx == "gliden64" else "f3dex", []
+            for kind in ("rdp", "s2dex" if gfx == "gliden64" else "f3dex") + (("other",) if gfx == "rice" else ()):
+                listed, wrong = kind != "rdp", []
                 for copy, (drawn_as, cases) in enumerate(SCENES):
                     got = draw(host, a.core, roms[copy, kind], tmp, api, gfx, options, listed)
                     if isinstance(got, str):
@@ -123,7 +153,7 @@ def main():
                         if bad:
                             wrong.append("%s %.2f by %.2f at %.2f, %.2f (%d pixels)" % (
                                 drawn_as, width / 4, height / 4, x_part / 4, y_part / 4, bad))
-                print("%s %-9s %-12s %s" % (api, gfx, "display list" if listed else "RDP list",
+                print("%s %-9s %-12s %s" % (api, gfx, "RDP list" if not listed else "its other" if kind == "other" else "display list",
                                             "WRONG: %d: %s" % (len(wrong), "; ".join(wrong[:None if a.all else 3])) if wrong else "ok"))
                 failed += bool(wrong)
     print("%d failed" % failed)
