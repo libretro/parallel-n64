@@ -55,47 +55,50 @@ typedef struct cheat {
     char *name;
     int enabled;
     int was_enabled;
+    int of_game;   /* from the ROM database, not the player */
     struct list_head cheat_codes;
     struct list_head list;
 } cheat_t;
 
 /* private functions */
-static uint16_t read_address_16bit(struct r4300_core* r4300, uint32_t address)
+
+/* Where @address' halfword (@size 2) or byte (@size 1) is in RDRAM: bit 24 is
+ * the code's, for 16 bits. NULL past the RDRAM there is. */
+static void* cheat_memory(struct r4300_core* r4300, uint32_t address, unsigned size)
 {
-    return *(uint16_t*)(((unsigned char*)r4300->rdram->dram + ((address & 0xFFFFFF)^S16)));
+    address &= UINT32_C(0xffffff) & ~(uint32_t)(size - 1);
+    if (address >= r4300->rdram->dram_size)
+        return NULL;
+    return (unsigned char*)r4300->rdram->dram + (address ^ (size == 2 ? S16 : S8));
 }
 
-static uint8_t read_address_8bit(struct r4300_core* r4300, uint32_t address)
+static uint32_t cheat_read(struct r4300_core* r4300, uint32_t address, unsigned size)
 {
-    return *(uint8_t*)(((unsigned char*)r4300->rdram->dram + ((address & 0xFFFFFF)^S8)));
+    const void* p = cheat_memory(r4300, address, size);
+
+    if (p == NULL)
+        return 0;
+    return size == 2 ? *(const uint16_t*)p : *(const uint8_t*)p;
 }
 
-static void update_address_16bit(struct r4300_core* r4300, uint32_t address, uint16_t new_value)
+static void cheat_write(struct r4300_core* r4300, uint32_t address, uint32_t value, unsigned size)
 {
-    *(uint16_t*)(((unsigned char*)r4300->rdram->dram + ((address & 0xFFFFFF)^S16))) = new_value;
-    /* mask out bit 24 which is used by GS codes to specify 8/16 bits */
-    address &= 0xfeffffff;
-    invalidate_r4300_cached_code(r4300, address, 2);
-}
+    void* p = cheat_memory(r4300, address, size);
 
-static void update_address_8bit(struct r4300_core* r4300, uint32_t address, uint8_t new_value)
-{
-    *(uint8_t*)(((unsigned char*)r4300->rdram->dram + ((address & 0xFFFFFF)^S8))) = new_value;
-    invalidate_r4300_cached_code(r4300, address, 1);
-}
+    /* A code is written at every VI. What is there already is not written
+     * again: it would throw away the page's compiled code each time. */
+    if (p == NULL || cheat_read(r4300, address, size) == value)
+        return;
 
-static int address_equal_to_8bit(struct r4300_core* r4300, uint32_t address, uint8_t value)
-{
-    uint8_t value_read;
-    value_read = *(uint8_t*)(((unsigned char*)r4300->rdram->dram + ((address & 0xFFFFFF)^S8)));
-    return value_read == value;
-}
+    if (size == 2)
+        *(uint16_t*)p = (uint16_t)value;
+    else
+        *(uint8_t*)p = (uint8_t)value;
 
-static int address_equal_to_16bit(struct r4300_core* r4300, uint32_t address, uint16_t value)
-{
-    uint16_t value_read;
-    value_read = *(unsigned short *)(((unsigned char*)r4300->rdram->dram + ((address & 0xFFFFFF)^S16)));
-    return value_read == value;
+    /* whatever the code's type says, the program runs from either of these */
+    address &= UINT32_C(0xffffff);
+    invalidate_r4300_cached_code(r4300, R4300_KSEG0 + address, size);
+    invalidate_r4300_cached_code(r4300, R4300_KSEG1 + address, size);
 }
 
 /* individual application - returns 0 if we are supposed to skip the next cheat
@@ -112,9 +115,9 @@ static int execute_cheat(struct r4300_core* r4300, uint32_t address, uint32_t va
     case 0xF0000000:
         /* if pointer to old value is valid and uninitialized, write current value to it */
         if (old_value && (*old_value == CHEAT_CODE_MAGIC_VALUE)) {
-            *old_value = read_address_8bit(r4300, address);
+            *old_value = cheat_read(r4300, address, 1);
         }
-        update_address_8bit(r4300, address, (uint8_t)value);
+        cheat_write(r4300, address, (uint8_t)value, 1);
         return 1;
     case 0x81000000:
     case 0x89000000:
@@ -123,22 +126,22 @@ static int execute_cheat(struct r4300_core* r4300, uint32_t address, uint32_t va
     case 0xF1000000:
         /* if pointer to old value is valid and uninitialized, write current value to it */
         if (old_value && (*old_value == CHEAT_CODE_MAGIC_VALUE)) {
-            *old_value = read_address_16bit(r4300, address);
+            *old_value = cheat_read(r4300, address, 2);
         }
-        update_address_16bit(r4300, address, (uint16_t)value);
+        cheat_write(r4300, address, (uint16_t)value, 2);
         return 1;
     case 0xD0000000:
     case 0xD8000000:
-        return address_equal_to_8bit(r4300, address, (uint8_t)value);
+        return cheat_read(r4300, address, 1) == (uint8_t)value;
     case 0xD1000000:
     case 0xD9000000:
-        return address_equal_to_16bit(r4300, address, (uint16_t)value);
+        return cheat_read(r4300, address, 2) == (uint16_t)value;
     case 0xD2000000:
     case 0xDB000000:
-        return !(address_equal_to_8bit(r4300, address, (uint8_t)value));
+        return cheat_read(r4300, address, 1) != (uint8_t)value;
     case 0xD3000000:
     case 0xDA000000:
-        return !(address_equal_to_16bit(r4300, address, (uint16_t)value));
+        return cheat_read(r4300, address, 2) != (uint16_t)value;
     case 0xEE000000:
         /* most likely, this doesnt do anything. */
         execute_cheat(r4300, 0xF1000318, 0x0040, NULL);
@@ -149,19 +152,23 @@ static int execute_cheat(struct r4300_core* r4300, uint32_t address, uint32_t va
     }
 }
 
-static cheat_t *find_or_create_cheat(struct cheat_ctx* ctx, const char *name)
+static cheat_t *find_cheat(struct cheat_ctx* ctx, const char *name)
 {
     cheat_t *cheat;
-    int found = 0;
 
     list_for_each_entry_t(cheat, &ctx->active_cheats, cheat_t, list) {
-        if (strcmp(cheat->name, name) == 0) {
-            found = 1;
-            break;
-        }
+        if (strcmp(cheat->name, name) == 0)
+            return cheat;
     }
 
-    if (found)
+    return NULL;
+}
+
+static cheat_t *find_or_create_cheat(struct cheat_ctx* ctx, const char *name)
+{
+    cheat_t *cheat = find_cheat(ctx, name);
+
+    if (cheat != NULL)
     {
         /* delete any pre-existing cheat codes */
         cheat_code_t *code, *safe;
@@ -180,6 +187,7 @@ static cheat_t *find_or_create_cheat(struct cheat_ctx* ctx, const char *name)
         cheat->name = strdup(name);
         cheat->enabled = 0;
         cheat->was_enabled = 0;
+        cheat->of_game = 0;
         INIT_LIST_HEAD(&cheat->cheat_codes);
         list_add_tail(&cheat->list, &ctx->active_cheats);
     }
@@ -307,7 +315,7 @@ void cheat_apply_cheats(struct cheat_ctx* ctx, struct r4300_core* r4300, int ent
 }
 
 
-void cheat_delete_all(struct cheat_ctx* ctx)
+static void cheat_delete(struct cheat_ctx* ctx, int of_game)
 {
     cheat_t *cheat, *safe_cheat;
     cheat_code_t *code, *safe_code;
@@ -316,6 +324,9 @@ void cheat_delete_all(struct cheat_ctx* ctx)
         return;
 
     list_for_each_entry_safe_t(cheat, safe_cheat, &ctx->active_cheats, cheat_t, list) {
+        if (cheat->of_game && !of_game)
+            continue;
+
         free(cheat->name);
 
         list_for_each_entry_safe_t(code, safe_code, &cheat->cheat_codes, cheat_code_t, list) {
@@ -325,6 +336,17 @@ void cheat_delete_all(struct cheat_ctx* ctx)
         list_del(&cheat->list);
         free(cheat);
     }
+}
+
+void cheat_delete_all(struct cheat_ctx* ctx)
+{
+    cheat_delete(ctx, 1);
+}
+
+/* the player's: what the ROM database has for the game stays */
+void cheat_delete_added(struct cheat_ctx* ctx)
+{
+    cheat_delete(ctx, 0);
 }
 
 int cheat_set_enabled(struct cheat_ctx* ctx, const char* name, int enabled)
@@ -394,6 +416,38 @@ int cheat_add_new(struct cheat_ctx* ctx, const char* name, m64p_cheat_code* code
     }
 
     return 1;
+}
+
+int cheat_parse_codes(const char* line, m64p_cheat_code* codes, int max)
+{
+    uint32_t number = 0;
+    int digits = 0, numbers = 0;
+
+    for (; numbers < 2 * max; ++line)
+    {
+        int c = *line;
+
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))
+        {
+            number = (number << 4) | (uint32_t)(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+            ++digits;
+            continue;
+        }
+        if (digits)
+        {
+            if (numbers & 1)
+                codes[numbers >> 1].value = (int)number;
+            else
+                codes[numbers >> 1].address = number;
+            ++numbers;
+            number = 0;
+            digits = 0;
+        }
+        if (c == '\0')
+            break;
+    }
+
+    return numbers / 2;
 }
 
 static char *strtok_compat(char *str, const char *delim, char **saveptr)
@@ -492,6 +546,7 @@ int cheat_add_hacks(struct cheat_ctx* ctx, const char* rom_cheats)
             continue;
 
         cheat_add_new(ctx, cheatname, hack, num_codes);
+        find_cheat(ctx, cheatname)->of_game = 1;
         free(hack);
         i++;
     }

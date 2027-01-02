@@ -47,6 +47,10 @@ void cheat_uninit(struct cheat_ctx* ctx);
 int cheat_add_new(struct cheat_ctx* ctx, const char* name, m64p_cheat_code* code_list, int num_codes);
 int cheat_set_enabled(struct cheat_ctx* ctx, const char* name, int enabled);
 void cheat_delete_all(struct cheat_ctx* ctx);
+void cheat_delete_added(struct cheat_ctx* ctx);
+/* @line's codes, at most @max of them, in @codes: hexadecimal numbers, whatever
+ * is between them, an address, its value, the next address... Returns how many. */
+int cheat_parse_codes(const char* line, m64p_cheat_code* codes, int max);
 int cheat_add_hacks(struct cheat_ctx* ctx, const char* rom_cheats);
 
 #endif

@@ -178,8 +178,6 @@ void aleck64_e90_gl_destroy(void);
 #define aleck64_e90_gl_destroy() ((void)0)
 #endif
 
-#define ISHEXDEC ((codeLine[cursor]>='0') && (codeLine[cursor]<='9')) || ((codeLine[cursor]>='a') && (codeLine[cursor]<='f')) || ((codeLine[cursor]>='A') && (codeLine[cursor]<='F'))
-
 /* Forward declarations.
  * inputGetKeys_default_descriptor lives in
  * mupen64plus-core/src/plugin/emulate_game_controller_via_libretro.c
@@ -5363,53 +5361,17 @@ unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 
 void retro_cheat_reset(void)
 {
-	cheat_delete_all(&g_cheat_ctx);
+   cheat_delete_added(&g_cheat_ctx);
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char* codeLine)
 {
-	char name[256];
-	m64p_cheat_code mupenCode[256];
-	int matchLength=0,partCount=0;
-	uint32_t codeParts[256];
-	int cursor;
+   char name[32];
+   m64p_cheat_code codes[256];
 
-	//Generate a name
-	sprintf(name, "cheat_%u",index);
-
-	//Break the code into Parts
-	for (cursor=0;;cursor++)
-   {
-      if (ISHEXDEC)
-         matchLength++;
-      else
-      {
-         if (matchLength)
-         {
-            char *codePartS = (char*)calloc(matchLength, sizeof(*codePartS));
-
-            strncpy(codePartS,codeLine+cursor-matchLength,matchLength);
-            codePartS[matchLength]=0;
-            codeParts[partCount++]=strtoul(codePartS,NULL,16);
-            matchLength=0;
-
-            free(codePartS);
-         }
-      }
-      if (!codeLine[cursor])
-         break;
-   }
-
-	//Assign the parts to mupenCode
-	for (cursor=0;2*cursor+1<partCount;cursor++)
-   {
-      mupenCode[cursor].address=codeParts[2*cursor];
-      mupenCode[cursor].value=codeParts[2*cursor+1];
-   }
-
-	//Assign to mupenCode
-	cheat_add_new(&g_cheat_ctx, name,mupenCode,partCount/2);
-	cheat_set_enabled(&g_cheat_ctx, name, enabled);
+   snprintf(name, sizeof(name), "cheat_%u", index);
+   cheat_add_new(&g_cheat_ctx, name, codes, cheat_parse_codes(codeLine, codes, 256));
+   cheat_set_enabled(&g_cheat_ctx, name, enabled);
 }
 
 

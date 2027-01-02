@@ -1892,6 +1892,12 @@ test_gb_save_batch$(EXE_EXT): tools/test_gb_save_batch.c $(CORE_DIR)/src/backend
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
 		$^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
 
+# the cheat engine on an RDRAM of its own, counting the code thrown away
+test_cheats$(EXE_EXT): tools/test_cheats.c $(CORE_DIR)/src/main/cheat.c
+	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
+		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
+		$^ -o $@ $(CHECK_LDFLAGS) $(CHECK_SANITIZE)
+
 test_gb_cart_banks$(EXE_EXT): tools/test_gb_cart_banks.c $(TEST_GB_CART_SRCS)
 	$(CC) $(CHECK_CFLAGS) $(CHECK_SANITIZE) -I$(CORE_DIR)/src -I$(CORE_DIR)/src/api \
 		-I$(CORE_DIR)/custom -I$(LIBRETRO_COMM_DIR)/include -I$(ROOT_DIR)/libretro \
@@ -3232,6 +3238,7 @@ CORE_CHECKS += test_sp_dma_row$(EXE_EXT)
 CORE_CHECKS += test_kigold_guest$(EXE_EXT)
 CORE_CHECKS += test_gb_cart_clock$(EXE_EXT)
 CORE_CHECKS += test_gb_save_batch$(EXE_EXT)
+CORE_CHECKS += test_cheats$(EXE_EXT)
 CORE_CHECKS += test_gln64_scale$(EXE_EXT)
 CORE_CHECKS += test_rsp_othermode$(EXE_EXT) test_rsp_s2dex$(EXE_EXT) test_rdp_texrect$(EXE_EXT)
 CORE_CHECKS += test_gliden64_states$(EXE_EXT) test_gliden64_folded$(EXE_EXT) test_gliden64_config$(EXE_EXT) test_gliden64_texrect_bounds$(EXE_EXT)

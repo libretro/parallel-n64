@@ -545,17 +545,8 @@ void dynarec_init_block(struct r4300_core* r4300, uint32_t address)
     r4300->recomp.code_length = 0;
     r4300->recomp.inst_pointer = &b->code;
 
-    if (b->jumps_table)
-    {
-        free(b->jumps_table);
-        b->jumps_table = NULL;
-    }
-    if (b->riprel_table)
-    {
-        free(b->riprel_table);
-        b->riprel_table = NULL;
-    }
-    init_assembler(r4300, NULL, 0, NULL, 0);
+    /* its tables, where it has them, emptied */
+    init_assembler(r4300, b->jumps_table, 0, b->riprel_table, 0);
     init_cache(r4300, b->block);
 
     if (!already_exist)
