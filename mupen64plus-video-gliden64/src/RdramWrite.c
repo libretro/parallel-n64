@@ -2,6 +2,14 @@
 
 #include <retro_inline.h>
 
+#if !defined(MSB_FIRST) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+#define RDRAM_WRITE_SSE2 1
+#include <emmintrin.h>
+#elif !defined(MSB_FIRST) && (defined(__ARM_NEON) || defined(__ARM_NEON__) || defined(_M_ARM64))
+#define RDRAM_WRITE_NEON 1
+#include <arm_neon.h>
+#endif
+
 #include "Types.h"
 #include "N64.h"
 #include "GBI.h"
@@ -120,7 +128,90 @@ u16 gli_depth_to_n64(f32 _z)
 }
 
 DEFINE_WRITE(gli_rdram_write_rgba32, u32, u32, 0, 0, to_rgba32)
-DEFINE_WRITE(gli_rdram_write_rgba16, u32, u16, 1, 0, to_rgba16)
+
+/* @n pixels of a row, the first at @at of @dst: not those nothing was drawn to */
+static void row_rgba16(const u32 *_src, u16 *_dst, u32 _at, u32 _n)
+{
+	u32 x = 0, c;
+
+	if ((_at & 1) != 0 && _n != 0) {
+		if (_src[0] != 0)
+			_dst[_at ^ 1] = to_rgba16(_src[0]);
+		x = 1;
+	}
+	while (x < _n) {
+		const u32 end = _n - x < 8 ? _n : x + 8;
+#if defined(RDRAM_WRITE_SSE2)
+		if (end - x == 8) {
+			const __m128i r = _mm_set1_epi32(0xF8), g = _mm_set1_epi32(0xF800), b = _mm_set1_epi32(0xF80000);
+			const __m128i zero = _mm_setzero_si128(), one = _mm_set1_epi32(1);
+			__m128i lo = _mm_loadu_si128((const __m128i *)(_src + x));
+			__m128i hi = _mm_loadu_si128((const __m128i *)(_src + x + 4));
+			if (_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi32(lo, zero), _mm_cmpeq_epi32(hi, zero))) == 0) {
+#define TO_16(v) _mm_or_si128( \
+	_mm_or_si128(_mm_slli_epi32(_mm_and_si128(v, r), 8), _mm_srli_epi32(_mm_and_si128(v, g), 5)), \
+	_mm_or_si128(_mm_srli_epi32(_mm_and_si128(v, b), 18), _mm_andnot_si128(_mm_cmpeq_epi32(_mm_srli_epi32(v, 24), zero), one)))
+				lo = TO_16(lo);
+				hi = TO_16(hi);
+#undef TO_16
+				/* (packed as signed: their sign is their upper bit) */
+				lo = _mm_srai_epi32(_mm_slli_epi32(lo, 16), 16);
+				hi = _mm_srai_epi32(_mm_slli_epi32(hi, 16), 16);
+				lo = _mm_packs_epi32(lo, hi);
+				lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(lo, 0xB1), 0xB1);
+				_mm_storeu_si128((__m128i *)(_dst + _at + x), lo);
+				x = end;
+				continue;
+			}
+		}
+#elif defined(RDRAM_WRITE_NEON)
+		if (end - x == 8) {
+			const uint8x8x4_t v = vld4_u8((const uint8_t *)(_src + x));
+			const uint8x8_t none = vceq_u8(vorr_u8(vorr_u8(v.val[0], v.val[1]), vorr_u8(v.val[2], v.val[3])), vdup_n_u8(0));
+			if (vget_lane_u64(vreinterpret_u64_u8(none), 0) == 0) {
+				uint16x8_t to = vshll_n_u8(v.val[0], 8);
+				to = vsriq_n_u16(to, vshll_n_u8(v.val[1], 8), 5);
+				to = vsriq_n_u16(to, vshll_n_u8(v.val[2], 8), 10);
+				to = vsriq_n_u16(to, vshll_n_u8(vtst_u8(v.val[3], v.val[3]), 8), 15);
+				vst1q_u16(_dst + _at + x, vrev32q_u16(to));
+				x = end;
+				continue;
+			}
+		}
+#endif
+		for (; x < end; ++x) {
+			c = _src[x];
+			if (c != 0)
+				_dst[(_at + x) ^ 1] = to_rgba16(c);
+		}
+	}
+}
+
+/* (WRITE_BODY's, a row at a time) */
+void gli_rdram_write_rgba16(const u32 *_src, const gli_rdram_write *_w)
+{
+	u16 *dst = (u16 *)(RDRAM + _w->startAddress);
+	u32 numPixels = _w->numPixels;
+	u32 chunkStart = ((_w->startAddress - _w->bufferAddress) >> (_w->size - 1)) % _w->width;
+	u32 numStored = 0, y = 0, dsty = 0;
+	if (chunkStart % 2 != 0) {
+		--chunkStart;
+		--dst;
+		++numPixels;
+	}
+	if (chunkStart > 0) {
+		numStored = _w->width - chunkStart;
+		row_rgba16(_src + chunkStart, dst, 0, numStored);
+		++y;
+		dst += numStored;
+	}
+	for (; y < _w->height && numStored < numPixels; ++y, ++dsty) {
+		const u32 n = numPixels - numStored < _w->width ? numPixels - numStored : _w->width;
+		row_rgba16(_src + y * _w->srcStride, dst, dsty * _w->width, n);
+		numStored += n;
+	}
+}
+
 void gli_rdram_write_rgba16_dithered(const u32 *_src, const gli_rdram_write *_w, int _magicSquare)
 {
 	const u8 *pattern = dither_patterns[_magicSquare != 0];
