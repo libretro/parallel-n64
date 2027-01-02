@@ -426,6 +426,10 @@ static void rendered(const SPVertex *_vertices, const u16 *_elements, u32 _count
 		struct FrameBuffer *pCurrentDepthBuffer = gli_fb_find(gDP.depthImageAddress);
 		if (pCurrentDepthBuffer != NULL)
 			gli_fb_set_dirty(gli_fb_of(pCurrentDepthBuffer));
+	} else if (config.frameBufferEmulation.copyDepthToRDRAM == cdCopyFromVRam && gDP.otherMode.depthUpdate != 0) {
+		struct DepthBuffer *depth = gli_depth_current_buffer();
+		if (depth != NULL)
+			depth->m_drawn = true;
 	}
 }
 

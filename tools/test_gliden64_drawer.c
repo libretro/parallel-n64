@@ -154,6 +154,8 @@ struct FrameBuffer *gli_fb_find(u32 _a)
 	return NULL;
 }
 void gli_fb_set_changed(f32 _maxY) { changedMaxY = _maxY; say("fb-changed"); }
+static DepthBuffer drawnDepth;
+struct DepthBuffer *gli_depth_current_buffer(void) { return &drawnDepth; }
 void gli_fb_set_dirty(gli_fb *_fb) { check(_fb == &buffers[1].fb, "the depth image's buffer dirtied"); dirtied++; }
 void gli_fb_remove(u32 _a) { removedAt = (int)_a; say("fb-remove"); }
 bool gli_fb_copy_depth(u32 _a) { (void)_a; copyDepths++; say("copy-depth"); return copyDepthOk != 0; }
@@ -594,7 +596,12 @@ static void test_triangles(void)
 	quiet();
 	add_triangles(3, 2);
 	gli_drawer_draw_triangles();
-	check(dirtied == 1, "no software depth: not");
+	check(dirtied == 1 && !drawnDepth.m_drawn, "no software depth: not");
+	config.frameBufferEmulation.copyDepthToRDRAM = cdCopyFromVRam;
+	quiet();
+	add_triangles(3, 2);
+	gli_drawer_draw_triangles();
+	check(dirtied == 1 && drawnDepth.m_drawn, "depth copied from the GPU: drawn to since");
 	config.frameBufferEmulation.copyDepthToRDRAM = cdSoftwareRender;
 	gDP.depthImageAddress = 0x300000;
 	quiet();

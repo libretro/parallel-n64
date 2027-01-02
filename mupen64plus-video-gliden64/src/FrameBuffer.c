@@ -1027,6 +1027,21 @@ void gli_fb_full_sync(bool _lle)
 	}
 }
 
+/* A texture is loaded from a depth image: what the GPU has drawn there since
+ * the last copy goes to RDRAM first. (Rendered in software it is there.) */
+static void depth_for_texture(FrameBuffer *_pBuffer)
+{
+	struct DepthBuffer *depth;
+	if (config.frameBufferEmulation.copyDepthToRDRAM != cdCopyFromVRam)
+		return;
+	depth = gli_depth_find(_pBuffer->fb.m_startAddress);
+	if (depth == NULL || !depth->m_drawn)
+		return;
+	gli_depth_mark_cleared(depth, true); /* (one that is not is not copied) */
+	if (gli_d2r_copy_now(_pBuffer->fb.m_startAddress))
+		gli_fb_save_rdram(&_pBuffer->fb);
+}
+
 bool gli_fb_check_texture(u32 _address, u32 _width, u32 _bytes)
 {
 	FrameBuffer *pBuffer;
@@ -1039,6 +1054,8 @@ bool gli_fb_check_texture(u32 _address, u32 _width, u32 _bytes)
 	pBuffer = list_find(_address);
 	if (pBuffer != NULL && pBuffer->fb.m_readable) {
 		int remove;
+		if (pBuffer->fb.m_isDepthBuffer && pBuffer != s_pCurrent)
+			depth_for_texture(pBuffer);
 		bRes = gli_fb_texture_use(&pBuffer->fb, s_pCurrent != NULL ? &s_pCurrent->fb : NULL,
 			_address, _width, _bytes, g_window.buffersSwapCount, &remove) != 0;
 		if (remove)

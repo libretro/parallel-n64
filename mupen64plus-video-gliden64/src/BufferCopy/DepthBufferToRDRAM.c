@@ -351,7 +351,7 @@ static bool copy(u32 _startAddress, u32 _endAddress, bool _sync)
 	return 1;
 }
 
-bool gli_d2r_copy_to_rdram(u32 _address)
+static bool copy_all(u32 _address, bool _sync)
 {
 	gli_fb *cur;
 	u32 endAddress;
@@ -367,7 +367,20 @@ bool gli_d2r_copy_to_rdram(u32 _address)
 	cur = gli_fb_of(d2r.pCurFrameBuffer);
 	endAddress = cur->m_pDepthBuffer->m_address + cur->m_width * cur->m_height * 2;
 
-	return copy(cur->m_pDepthBuffer->m_address, endAddress, d2r.numSlots == 1);
+	if (!copy(cur->m_pDepthBuffer->m_address, endAddress, _sync))
+		return 0;
+	cur->m_pDepthBuffer->m_drawn = false;
+	return 1;
+}
+
+bool gli_d2r_copy_to_rdram(u32 _address)
+{
+	return copy_all(_address, d2r.numSlots == 1);
+}
+
+bool gli_d2r_copy_now(u32 _address)
+{
+	return copy_all(_address, 1);
 }
 
 bool gli_d2r_copy_chunk_to_rdram(u32 _startAddress)

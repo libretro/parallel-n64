@@ -21,6 +21,7 @@ typedef struct DepthBuffer
 	u32 m_address;
 	u32 m_width;
 	bool m_cleared;
+	bool m_drawn; /* to, on the GPU, since all of it was copied to RDRAM (cdCopyFromVRam) */
 
 	struct gli_tex *m_pDepthBufferTexture;
 

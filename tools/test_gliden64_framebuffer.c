@@ -275,6 +275,8 @@ static DepthBuffer depth;
 static gli_tex depthTexture;
 static DepthBuffer *currentDepth;
 DepthBuffer *gli_depth_current_buffer(void) { return currentDepth; }
+DepthBuffer *gli_depth_find(u32 _address) { return depth.m_address == _address ? &depth : NULL; }
+void gli_depth_mark_cleared(DepthBuffer *_d, bool _cleared) { _d->m_cleared = _cleared; }
 void gli_depth_init_image_texture(DepthBuffer *_d, const gli_fb *_b) { (void)_d; (void)_b; say("depth-image"); }
 void gli_depth_init_texture(DepthBuffer *_d, const gli_fb *_b) { (void)_d; (void)_b; say("depth-texture"); }
 static u32 depthAttachFbo, depthAttachTarget, depthBindFbo;
@@ -306,6 +308,7 @@ static int d2rResult;
 void gli_d2r_init(void) { say("d2r-init"); }
 void gli_d2r_destroy(void) { say("d2r-destroy"); }
 bool gli_d2r_copy_to_rdram(u32 _address) { sayn("d2r", _address); return d2rResult; }
+bool gli_d2r_copy_now(u32 _address) { sayn("d2r-now", _address); return d2rResult; }
 bool gli_d2r_copy_chunk_to_rdram(u32 _address) { sayn("d2r-chunk", _address); return 1; }
 static const struct FrameBuffer *r2cbBuffer;
 static int r2cbAlpha;
@@ -1248,6 +1251,32 @@ static void test_check_texture(void)
 	check(usedCurrent == NULL, "none current");
 	clear_log();
 	check(!gli_fb_check_texture(0x900000, 64, 2) && !has("tex-use"), "none there");
+	/* from a depth image: what the GPU has drawn there is copied first */
+	b->fb.m_isDepthBuffer = 1;
+	depth.m_address = 0x200000;
+	depth.m_drawn = true;
+	depth.m_cleared = false;
+	d2rResult = 1;
+	config.frameBufferEmulation.copyDepthToRDRAM = cdSoftwareRender;
+	clear_log();
+	gli_fb_check_texture(0x200000, 64, 2);
+	check(!has("d2r-now") && has("tex-use"), "a depth image, rendered in software: there already");
+	config.frameBufferEmulation.copyDepthToRDRAM = cdCopyFromVRam;
+	clear_log();
+	gli_fb_check_texture(0x200000, 64, 2);
+	check(has("d2r-now") && before("d2r-now", "tex-use") && depth.m_cleared, "on the GPU: copied first");
+	depth.m_drawn = false;
+	clear_log();
+	gli_fb_check_texture(0x200000, 64, 2);
+	check(!has("d2r-now"), "not drawn to since: not again");
+	depth.m_drawn = true;
+	gli_fb_set_current(b);
+	clear_log();
+	gli_fb_check_texture(0x200000, 64, 2);
+	check(!has("d2r-now"), "the one drawn to: not");
+	config.frameBufferEmulation.copyDepthToRDRAM = cdDisable;
+	depth.m_address = 0;
+	depth.m_drawn = depth.m_cleared = false;
 	g_window.buffersSwapCount = 9;
 }
 

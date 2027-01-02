@@ -9,7 +9,9 @@ triangles and by texture rectangles, by tiles and by one block, a part of it
 drawn to nothing's alpha, a part by triangles, one drawn by the frame before,
 and a texture of the cartridge's loaded where one of them was in TMEM. And
 what is drawn to an image of 8 bits, which no picture is, is not in this one;
-but the texels copied to it are in RDRAM, for a texture. So is a cleared depth.
+but the texels copied to it are in RDRAM, for a texture. So is a cleared depth,
+and one that has been drawn to since, each quarter at its own distance: as a depth, by
+GLideN64 rendered in software or copied from the GPU. (The others have it not in RDRAM.)
 
 By F3DEX and by F3DEX2. angrylion is the reference, by the middle of each
 quarter of each.
@@ -32,6 +34,7 @@ COPIED = 0x370000
 GREYS = hle.TEX + 0x800
 DEPTH = 0x380000
 NEAR = 14                           # of 255
+NEAR_DEPTH = 0x40                   # of 16 bits
 SYNC = [0xE7000000, 0]
 ROWS = 12                           # of a strip
 
@@ -54,10 +57,10 @@ class Scene:
     def fill(self, x0, y0, x1, y1, colour):
         self.out(*SYNC + [0xEF300000, 0, 0xF7000000, colour, 0xF6000000 | 4 * (x1 - 1) << 12 | 4 * (y1 - 1), 4 * x0 << 12 | 4 * y0])
 
-    def corners(self, x0, y0, x1, y1, st, colour):
+    def corners(self, x0, y0, x1, y1, st, colour, z=0):
         at = VERTICES + len(self.vertices)
         for x, y, s, t in ((x0, y0, 0, 1), (x1, y0, 2, 1), (x1, y1, 2, 3), (x0, y1, 0, 3)):
-            self.vertices += struct.pack(">hhhHhhBBBB", x - 160, 120 - y, 0, 0, st[s], st[t], *colour)
+            self.vertices += struct.pack(">hhhHhhBBBB", x - 160, 120 - y, z, 0, st[s], st[t], *colour)
         self.out(*load(self.ex2, at, 4, 0) + square(self.ex2, 0))
 
     def image(self, address, width, height, colours, see_through=False):
@@ -124,7 +127,8 @@ THINGS = [("in strips", 10, 10, 128, 48), ("another in its place", 160, 10, 120,
           ("with nothing in a quarter", 160, 70, 128, 48), ("by a block", 10, 130, 32, 32), ("a texture after it", 60, 130, 32, 32),
           ("the frame before's", 160, 130, 96, 48), ("triangles of 8 bits", 100, 130, 48, 24), ("a rectangle of 8 bits", 10, 186, 48, 24),
           ("a flipped one of 8 bits", 70, 186, 48, 24), ("a fill of 8 bits", 130, 186, 48, 24),
-          ("texels copied", 190, 186, 32, 32), ("texels drawn", 230, 186, 32, 32), ("half of 16 bits", 270, 146, 32, 32), ("a cleared depth", 270, 186, 32, 32)]
+          ("texels copied", 190, 186, 32, 32), ("texels drawn", 230, 186, 32, 32), ("half of 16 bits", 270, 146, 32, 32), ("a cleared depth", 270, 186, 32, 32),
+          ("a drawn depth", 290, 70, 24, 24)]
 
 
 def scene(ex2):
@@ -199,6 +203,16 @@ def scene(ex2):
                    0xE6000000, 0, 0xF4000000, 0x07000000 | 4 * (width - 1) << 12 | 4 * (height - 1)])
     s.tile(8, width, height)
     s.rectangle(x, y, x + width, y + height, 0x04000400)
+    # and one drawn to, by what nothing is seen of: a square in the picture's corner
+    x, y, width, height = names["a drawn depth"]
+    s.out(*SYNC + [0xFE000000, DEPTH, 0xEF000CF0, 0x00504A70, 0xFCFFFFFF, 0xFFFDF6FB, 0xFA000000, 0, 0xD9FFFFFF if ex2 else 0xB7000000, 1])
+    for k, z in enumerate((-1, 0, 1, -1)):
+        x0, y0 = width // 2 * (k & 1), height // 2 * (k >> 1)
+        s.corners(x0, y0, x0 + width // 2, y0 + height // 2, (0, 0, 0, 0), WHITE + (255,), z)
+    s.out(*SYNC + [0xD9FFFFFE if ex2 else 0xB6000000, 0 if ex2 else 1, 0xFE000000, IMAGE, 0xEF000CF0, 0x0F0A4000, 0xFCFFFFFF, 0xFFFCF279, 0xFD100000 | 319, DEPTH,
+                   0xF5100000 | 6 << 9, 0x07000000, 0xE6000000, 0, 0xF4000000, 0x07000000 | 4 * (width - 1) << 12 | 4 * (height - 1)])
+    s.tile(6, width, height)
+    s.rectangle(x, y, x + width, y + height, 0x04000400)
     s.image(BEFORE, 96, 48, (BLUE, WHITE, PINK, GREEN))
     s.picture()
     s.out(*SYNC + [0xE9000000, 0, 0xDF000000 if ex2 else 0xB8000000, 0])
@@ -225,6 +239,11 @@ def cartridge(path, ex2):
         VERTICES: s.vertices.ljust(LIST - VERTICES, b"\0") + struct.pack(">%dI" % len(s.words), *s.words)})
 
 
+def depth_of(colour):
+    """the 16 bits a pixel is of"""
+    return sum(v >> 3 << shift for v, shift in zip(colour, (11, 6, 1)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
@@ -235,7 +254,8 @@ def main():
     a = ap.parse_args()
     runs = [("sw", a.host, "angrylion", [])]
     runs += [(api, host, gfx, options) for api, host in (("gl", a.gl), ("vk", a.vk)) if host
-             for gfx, options in (("gliden64", ["parallel-n64-gliden64-EnableFBEmulation=True"]), ("glide64", []), ("gln64", []),
+             for gfx, options in (("gliden64", ["parallel-n64-gliden64-EnableFBEmulation=True", "parallel-n64-gliden64-EnableCopyDepthToRDRAM=Software"]),
+                                  ("gliden64", ["parallel-n64-gliden64-EnableFBEmulation=True", "parallel-n64-gliden64-EnableCopyDepthToRDRAM=FromMem"]), ("glide64", []), ("gln64", []),
                                   ("rice", ["parallel-n64-rice-API=" + {"gl": "opengl", "vk": "vulkan"}[api]]))]
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -259,7 +279,8 @@ def main():
                         if len(set(want)) < 9:
                             wrong.append("angrylion draws too little")
                     wrong += ["%s is %02x%02x%02x, not %02x%02x%02x" % ((name,) + g + w) for (name, _, _), g, w in zip(places(), got, want)
-                              if max(abs(p - q) for p, q in zip(g, w)) > NEAR]
+                              if (gfx in ("angrylion", "gliden64") and abs(depth_of(g) - depth_of(w)) > NEAR_DEPTH
+                                  if name.startswith("a drawn depth") else max(abs(p - q) for p, q in zip(g, w)) > NEAR)]
                 except RuntimeError as e:
                     wrong.append(str(e))
                 print("%s %-9s %-6s %s" % (api, gfx, "F3DEX2" if ex2 else "F3DEX",
