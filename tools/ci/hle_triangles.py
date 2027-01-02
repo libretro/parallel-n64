@@ -138,9 +138,10 @@ def placed_scene(ex2):
 
 
 # two triangles of one command over each other, with no depth: which is over
-# which, for one command and two, and for four corners
+# which, for one command and two, and for four corners; then a quad of one color,
+# by the command that is a line in L3DEX
 PAIRS = 16
-PAIRED = ("a pair", "two pairs", "a quad")
+PAIRED = ("a pair", "two pairs", "a quad", "a quad from vertex 0, one half", "a quad from vertex 0, the other")
 # Turbo3D's: squares it is given where they go on the screen, wound either way,
 # over ones it transforms: (w of the one behind, how much farther, wound the other way)
 TURBO = 17
@@ -162,7 +163,10 @@ def pairs_scene(ex2):
             for px, py in ((x, y), (x + 30, y), (x + 30, y + 30), (x, y + 30)):
                 vertices.append(struct.pack(">hhhHhhBBBB", 2 * (px - 160), 2 * (120 - py), 256, 0, 0, 0, *colour))
         out += [0x01010020 if ex2 else 0x04000000 | 16 << 10 | 255, VERTICES + 256 * i]
-        if what == "a quad":
+        if "vertex 0" in what:
+            # (0xB5: with this vertex its word is a line's)
+            out += pair(FIRST, SECOND) if ex2 else [0xB5000000, 0 << 25 | 1 << 17 | 2 << 9 | 3 << 1]
+        elif what == "a quad":
             # (F3DEX2's is a pair by another name)
             out += [0x07000000 | pair((0, 1, 2), (4, 5, 6))[0] & 0xFFFFFF, pair((0, 1, 2), (4, 5, 6))[1]] if ex2 else pair((0, 1, 2), (4, 5, 6))
         else:
@@ -611,7 +615,7 @@ def points(ground):
         if ground in (BRANCH, BRANCH_W):
             return [("the vertex at w %.1f, less than %d" % (w, v), branch_place(i)[0] + 16, branch_place(i)[1] + 16) for i, (_, w, v) in enumerate(branches(ground))]
         if ground == PAIRS:
-            return [(what, branch_place(i)[0] + 22, branch_place(i)[1] + 9) for i, what in enumerate(PAIRED)]
+            return [(what, branch_place(i)[0] + (9 if "other" in what else 22), branch_place(i)[1] + (22 if "other" in what else 9)) for i, what in enumerate(PAIRED)]
         if ground in (CULLED, CULLED_095):
             return [("the list by vertices %s" % what, branch_place(i)[0] + 15, branch_place(i)[1] + 15) for i, (what, _, _) in enumerate(CULLS)]
         if ground == REJECT:

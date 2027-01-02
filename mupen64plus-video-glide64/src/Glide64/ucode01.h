@@ -63,7 +63,9 @@ static void uc1_tri2(uint32_t w0, uint32_t w1)
 
 static void uc1_line3d(uint32_t w0, uint32_t w1)
 {
-   if (!settings.force_quad3d && ((w1 & 0xFF000000) == 0) && ((w0 & 0x00FFFFFF) == 0))
+   /* (a quad whose first vertex is number 0 looks like a line) */
+   if (rdp.draws_lines > 0 || ((rdp.draws_lines || settings.force_line3d) && !settings.force_quad3d
+            && (w1 & 0xFF000000) == 0 && (w0 & 0x00FFFFFF) == 0))
    {
       uint32_t mode = (rdp.flags & G_CULL_BOTH) >> CULLSHIFT;
       rdp.flags    |= G_CULL_BOTH;

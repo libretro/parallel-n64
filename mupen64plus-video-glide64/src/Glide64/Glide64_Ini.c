@@ -76,6 +76,7 @@ void ReadSpecialSettings (const char * name)
       settings.alt_tex_size = 0;
       settings.force_microcheck = 0;
       settings.force_quad3d = 0;
+      settings.force_line3d = 0;
       settings.force_calc_sphere = 0;
       settings.depth_bias = 20;
       settings.increase_texrect_edge = 0;
@@ -1530,6 +1531,7 @@ void ReadSpecialSettings (const char * name)
    }
    else if (strstr(name, (const char *)"Body Harvest"))
    {
+      settings.force_line3d = 1;
       //depthmode = 1
       smart_read = 1;
 #ifdef HAVE_HWFBE

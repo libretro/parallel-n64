@@ -198,6 +198,7 @@ typedef struct
    int stipple_mode;  //used for dithered alpha emulation
    int force_microcheck; //check microcode each frame, for mixed F3DEX-S2DEX games
    int force_quad3d; //force 0xb5 command to be quad, not line 3d
+   int force_line3d; //or line 3d, whatever the microcode's name
    int clip_zmin; //enable near z clipping
    int adjust_aspect; //adjust screen aspect for wide screen mode
    int force_calc_sphere; //use spheric mapping only, Ridge Racer 64
@@ -331,6 +332,7 @@ struct RDP
    float clip_ratio;    /* of the guard band (rsp_clip.h) */
    int no_near_clip;    /* the microcode cuts nothing at the near plane */
    int culls_as_f3d;    /* gSPCullDisplayList's vertices are Fast3D's (rsp_clip.h) */
+   int draws_lines;     /* 0xb5 is a line: 1, a quad: 0, or -1 (rsp_clip.h) */
    int branch_by_w;     /* and branches by w (rsp_branch.h) */
 
    int updatescreen;

@@ -57,6 +57,10 @@ int rsp_ucode_is_t3dux(const void *rdram, uint32_t size, uint32_t data);
  * each, and the end is past the last */
 int rsp_ucode_culls_as_f3d(const void *rdram, uint32_t size, uint32_t data);
 
+/* Whether its command 0xB5 draws lines: 1 for L3DEX, 0 for the others that say
+ * their name, which draw a quad by it, and -1 for one that does not */
+int rsp_ucode_draws_lines(const void *rdram, uint32_t size, uint32_t data);
+
 #ifdef __cplusplus
 }
 #endif

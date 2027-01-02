@@ -139,6 +139,13 @@ int rsp_ucode_culls_as_f3d(const void *rdram, uint32_t size, uint32_t data)
    return 1;
 }
 
+int rsp_ucode_draws_lines(const void *rdram, uint32_t size, uint32_t data)
+{
+   const uint8_t *bytes = (const uint8_t*)rdram;
+   const uint32_t at = ucode_name(bytes, size, data & 0x1fffffff);
+   return at ? bytes[at ^ 3] == 'L' : -1;
+}
+
 int rsp_ucode_is_t3dux(const void *rdram, uint32_t size, uint32_t data)
 {
    static const char name[] = "T3DUX";
