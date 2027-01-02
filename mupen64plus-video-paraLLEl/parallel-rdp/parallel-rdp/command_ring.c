@@ -28,6 +28,7 @@
 #include <rthreads/rthreads.h>
 #include <rthreads/retro_eventcount.h>
 #include "command_ring.h"
+#include "rdp_worker.h"
 #include "thread_id.h"
 
 /* RDP_PROCESSOR_IDLE, rdp_processor.h */
@@ -160,7 +161,9 @@ rdp_command_ring_t *rdp_command_ring_new(rdp_command_ring_run_t run, void *user,
 		retro_eventcount_free(&cr->work_ec);
 		goto fail;
 	}
-	cr->thr = sthread_create(command_ring_thread, cr);
+	/* A pipeline that the builder has not got to is built where it is first
+	 * used, which is on this thread. */
+	cr->thr = sthread_create_with_stack_size(command_ring_thread, cr, RDP_WORKER_COMPILES);
 	if (!cr->thr)
 	{
 		retro_eventcount_free(&cr->work_ec);

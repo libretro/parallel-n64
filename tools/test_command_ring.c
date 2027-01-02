@@ -4,11 +4,23 @@
  * it lies in the ring or copied out because it wraps, and its words stay
  * as they were for as long as it runs (the space it takes is not handed
  * back to the producer before then). The processor is a stand-in that
- * checks each command twice, before and after a stretch of work. */
+ * checks each command twice, before and after a stretch of work.
+ *
+ * The thread has a stack for a driver that compiles on it, also where the
+ * platform's own default is a console's 128 KB. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "command_ring.h"
+#include "rdp_worker.h"
+
+#if defined(__GLIBC__)
+#include <pthread.h>
+#define HAVE_SMALL_DEFAULT
+#endif
 
 #define RING_WORDS 64u
 #define COMMANDS   200000u
@@ -53,6 +65,42 @@ static void run_command(void *user, unsigned num_words, const uint32_t *words)
 	mismatches += check(seq, num_words, words);
 }
 
+#ifdef HAVE_SMALL_DEFAULT
+static size_t stack_size;
+
+static void measure_stack(void *user, unsigned num_words, const uint32_t *words)
+{
+	pthread_attr_t attr;
+	(void)user;
+	(void)num_words;
+	(void)words;
+	if (pthread_getattr_np(pthread_self(), &attr) != 0)
+		return;
+	pthread_attr_getstacksize(&attr, &stack_size);
+	pthread_attr_destroy(&attr);
+}
+
+/* as on the Switch: every thread that does not say gets 128 KB */
+static int check_stack(void)
+{
+	static const uint32_t word = 0x3fu << 24;
+	rdp_command_ring_t *ring;
+	pthread_attr_t attr;
+	int err;
+
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 128 * 1024);
+	err = pthread_setattr_default_np(&attr);
+	pthread_attr_destroy(&attr);
+	if (err || !(ring = rdp_command_ring_new(measure_stack, NULL, RING_WORDS)))
+		return 0;
+	rdp_command_ring_enqueue(ring, 1, &word);
+	rdp_command_ring_drain(ring);
+	rdp_command_ring_free(ring);
+	return stack_size >= RDP_WORKER_COMPILES;
+}
+#endif
+
 int main(void)
 {
 	rdp_command_ring_t *ring;
@@ -79,6 +127,14 @@ int main(void)
 		        next_seq, COMMANDS, mismatches);
 		return 1;
 	}
+#ifdef HAVE_SMALL_DEFAULT
+	if (!check_stack())
+	{
+		fprintf(stderr, "test_command_ring: FAIL: the thread has a stack of %u KB\n",
+		        (unsigned)(stack_size / 1024));
+		return 1;
+	}
+#endif
 	printf("test_command_ring: ok\n");
 	return 0;
 }
