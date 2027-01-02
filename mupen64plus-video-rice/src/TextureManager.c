@@ -43,17 +43,27 @@ static TxtrCacheEntry m_blackTextureEntry;
 
 /* ---- the entries ---- */
 
+/* those let go, for the next textures, until the clean-up */
+static TxtrCacheEntry *m_pSpareEntries;
+
 static TxtrCacheEntry *TxtrCacheEntry_New(void)
 {
+   TxtrCacheEntry *pEntry = m_pSpareEntries;
+
    /* no texture, render texture 0 */
-   return (TxtrCacheEntry *)calloc(1, sizeof(TxtrCacheEntry));
+   if (!pEntry)
+      return (TxtrCacheEntry *)calloc(1, sizeof(TxtrCacheEntry));
+   m_pSpareEntries = pEntry->pNext;
+   memset(pEntry, 0, sizeof(*pEntry));
+   return pEntry;
 }
 
 static void TxtrCacheEntry_Delete(TxtrCacheEntry *pEntry)
 {
    /* from COGLTexture_New */
    CTexture_Delete(pEntry->pTexture);
-   free(pEntry);
+   pEntry->pNext   = m_pSpareEntries;
+   m_pSpareEntries = pEntry;
 }
 
 static bool TCacheEntryIsLoaded(TxtrCacheEntry *pEntry)
@@ -61,7 +71,9 @@ static bool TCacheEntryIsLoaded(TxtrCacheEntry *pEntry)
    int i;
    for (i = 0; i < MAX_TEXTURES; i++)
    {
-      if (g_textures[i].pTextureEntry == pEntry)
+      /* a tile set to no entry still has the last one's texture */
+      if (g_textures[i].pTextureEntry == pEntry
+            || (pEntry->pTexture && g_textures[i].m_pCTexture == pEntry->pTexture))
          return true;
    }
 
@@ -104,8 +116,7 @@ static void RemoveTexture(TxtrCacheEntry *pEntry)
 
    while (pCurr)
    {
-      /* the attributes match */
-      if (TxtrInfo_Equal(&pCurr->ti, &pEntry->ti))
+      if (pCurr == pEntry)
       {
          if (pPrev != NULL)
             pPrev->pNext = pCurr->pNext;
@@ -164,6 +175,14 @@ bool TextureManager_CleanUp(void)
 
    CTexture_Delete(m_blackTextureEntry.pTexture);
    memset(&m_blackTextureEntry, 0, sizeof(TxtrCacheEntry));
+
+   COGLTexture_FreeSpares();
+   while (m_pSpareEntries)
+   {
+      TxtrCacheEntry *pNext = m_pSpareEntries->pNext;
+      free(m_pSpareEntries);
+      m_pSpareEntries = pNext;
+   }
 
    return true;
 }

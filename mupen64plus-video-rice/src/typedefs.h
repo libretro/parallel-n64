@@ -40,7 +40,6 @@ typedef struct _COORDRECT
 #define RGBA_GETBLUE(rgb)       ((rgb) & 0xff)
 
 typedef XMATRIX Matrix;
-typedef void* LPRICETEXTURE ;
 
 typedef struct 
 {
@@ -302,7 +301,6 @@ struct COGLTexture;
 struct TxtrCacheEntry;
 
 typedef struct {
-    LPRICETEXTURE m_lpsTexturePtr;
     struct CTexture *m_pCTexture;
     
     uint32_t m_dwTileWidth;

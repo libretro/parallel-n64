@@ -58,7 +58,6 @@ void RiceRender_Start(void)
 
         for (i = 0; i < MAX_TEXTURES; i++)
         {
-            g_textures[i].m_lpsTexturePtr = NULL;
             g_textures[i].m_pCTexture = NULL;
 
             /* the values do not matter until a texture is set */

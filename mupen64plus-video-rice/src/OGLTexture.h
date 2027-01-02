@@ -38,6 +38,9 @@ typedef struct COGLTexture
  * way; NULL where its pixels could not be had */
 CTexture *COGLTexture_New(uint32_t dwWidth, uint32_t dwHeight, TextureUsage usage);
 
+/* the textures let go that were kept for the next ones, freed */
+void COGLTexture_FreeSpares(void);
+
 #define COGLTexture_Name(tex) (((COGLTexture *)(tex))->m_dwTextureName)
 
 /* from RiceConfig.c: the options a texture is made and put on the GPU

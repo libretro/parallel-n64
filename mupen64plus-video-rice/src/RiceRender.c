@@ -368,20 +368,15 @@ void RiceRender_SetCurrentTexture(int tile, CTexture *handler,
 
     if (handler != NULL)
     {
-        LPRICETEXTURE tex = CTexture_GetTexture(handler);
-        if (texture->m_lpsTexturePtr != tex)
-        {
-            /* an enhanced texture is drawn at the size of the entry's */
-            const CTexture *sized = handler->m_bIsEnhancedTexture
-                  ? entry->pTexture : handler;
+        /* an enhanced texture is drawn at the size of the entry's */
+        const CTexture *sized = handler->m_bIsEnhancedTexture
+              ? entry->pTexture : handler;
 
-            texture->m_pCTexture     = handler;
-            texture->m_lpsTexturePtr = tex;
-            texture->m_dwTileWidth   = width;
-            texture->m_dwTileHeight  = height;
-            texture->m_fTexWidth     = (float)sized->m_dwCreatedTextureWidth;
-            texture->m_fTexHeight    = (float)sized->m_dwCreatedTextureHeight;
-        }
+        texture->m_pCTexture    = handler;
+        texture->m_dwTileWidth  = width;
+        texture->m_dwTileHeight = height;
+        texture->m_fTexWidth    = (float)sized->m_dwCreatedTextureWidth;
+        texture->m_fTexHeight   = (float)sized->m_dwCreatedTextureHeight;
     }
 }
 

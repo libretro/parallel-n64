@@ -112,13 +112,17 @@ static void test_textures(void)
    memset(t, 0, sizeof(*t));
    RiceRender_SetCurrentTexture(1, &a, 30, 15, &ea);
    CHECK(t->pTextureEntry == &ea);
-   CHECK(t->m_pCTexture == &a && t->m_lpsTexturePtr == &pa);
+   CHECK(t->m_pCTexture == &a);
    CHECK(t->m_dwTileWidth == 30 && t->m_dwTileHeight == 15);
    CHECK(t->m_fTexWidth == 32.0f && t->m_fTexHeight == 16.0f);
 
-   /* the same texture again: only the entry is taken */
-   RiceRender_SetCurrentTexture(1, &a, 5, 6, &eb);
-   CHECK(t->pTextureEntry == &eb);
+   /* another texture in the memory of one let go: taken, as any other */
+   b.m_pTexture = &pa;
+   RiceRender_SetCurrentTexture(1, &b, 5, 6, &eb);
+   CHECK(t->pTextureEntry == &eb && t->m_pCTexture == &b);
+   CHECK(t->m_dwTileWidth == 5 && t->m_dwTileHeight == 6 && t->m_fTexWidth == 8.0f);
+   b.m_pTexture = &pb;
+   RiceRender_SetCurrentTexture(1, &a, 30, 15, &ea);
    CHECK(t->m_dwTileWidth == 30 && t->m_dwTileHeight == 15);
 
    /* no texture: only the entry */
@@ -130,7 +134,7 @@ static void test_textures(void)
    b.m_bIsEnhancedTexture = true;
    eb.pTexture = &big;
    RiceRender_SetCurrentTexture(1, &b, 9, 10, &eb);
-   CHECK(t->m_pCTexture == &b && t->m_lpsTexturePtr == &pb);
+   CHECK(t->m_pCTexture == &b);
    CHECK(t->m_dwTileWidth == 9 && t->m_dwTileHeight == 10);
    CHECK(t->m_fTexWidth == 128.0f && t->m_fTexHeight == 64.0f);
 

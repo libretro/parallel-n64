@@ -100,9 +100,8 @@ static void unset_texture(unsigned index)
     for (i = 0; i < 8; i++)
         if (g_textures[i].pTextureEntry == &textures[index].entry || g_textures[i].m_pCTexture == &textures[index].texture.base)
         {
-            g_textures[i].pTextureEntry   = NULL;
-            g_textures[i].m_pCTexture     = NULL;
-            g_textures[i].m_lpsTexturePtr = NULL;
+            g_textures[i].pTextureEntry = NULL;
+            g_textures[i].m_pCTexture   = NULL;
         }
     gRDP.textureIsChanged = true;
 }
@@ -232,8 +231,6 @@ TxtrCacheEntry *RiceImage_Texture(uint32_t t)
     /* (Rice has a tile's first texels in lrs and lrt) */
     entry->ti.WidthToLoad  = tile->uls >= tile->lrs ? tile->uls - tile->lrs + 1 : image->width;
     entry->ti.HeightToLoad = tile->ult >= tile->lrt ? tile->ult - tile->lrt + 1 : image->height;
-    /* set anew: of another size than the tile's that had it last */
-    g_textures[t & 7].m_lpsTexturePtr = NULL;
     return entry;
 }
 

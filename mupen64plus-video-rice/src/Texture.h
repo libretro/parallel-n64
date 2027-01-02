@@ -60,7 +60,7 @@ typedef struct CTextureOps
 {
     /* the pixels put on the GPU */
     void (*upload)(CTexture *tex);
-    /* the backend's part let go */
+    /* the texture let go: freed with its pixels, or kept for a next one */
     void (*release)(CTexture *tex);
 } CTextureOps;
 
@@ -99,12 +99,11 @@ struct CTexture
  * the same, nothing more */
 void CTexture_Init(CTexture *tex, const CTextureOps *ops, uint32_t dwWidth, uint32_t dwHeight,
       TextureUsage usage);
-/* @tex let go, and freed */
+/* @tex let go, by its backend */
 void CTexture_Delete(CTexture *tex);
 
 uint32_t   CTexture_GetPixelSize(const CTexture *tex);
 TextureFmt CTexture_GetSurfaceFormat(const CTexture *tex);
-#define CTexture_GetTexture(tex) ((tex)->m_pTexture)
 
 /* @di where @tex's pixels are, to write; false where there are none */
 bool CTexture_StartUpdate(CTexture *tex, DrawInfo *di);

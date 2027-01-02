@@ -45,11 +45,8 @@ void CTexture_Init(CTexture *tex, const CTextureOps *ops, uint32_t dwWidth, uint
 
 void CTexture_Delete(CTexture *tex)
 {
-    if (!tex)
-        return;
-    tex->ops->release(tex);
-    free(tex->m_pTexture);
-    free(tex);
+    if (tex)
+        tex->ops->release(tex);
 }
 
 TextureFmt CTexture_GetSurfaceFormat(const CTexture *tex)

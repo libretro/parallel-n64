@@ -160,9 +160,12 @@ static void count_release(CTexture *tex)
       ok &= past[i] == (uint8_t)(i * 37 + 11);
    CHECK(ok);   /* nothing written past the pixels */
    releases++;
+   free(tex->m_pTexture);
+   free(tex);
 }
 static const CTextureOps counting = { count_upload, count_release };
 
+void COGLTexture_FreeSpares(void) { }
 CTexture *COGLTexture_New(uint32_t width, uint32_t height, TextureUsage usage)
 {
    CTexture *tex = (CTexture *)malloc(sizeof(*tex));
@@ -886,6 +889,14 @@ static void more_cache(void)
    TextureManager_PurgeOldTextures();
    CHECK(releases == 1);                               /* bucket 0's too */
    g_textures[MAX_TEXTURES - 1].pTextureEntry = NULL;
+   /* set to no entry, but the tile has the texture still */
+   {
+      const int before = releases;
+      g_textures[MAX_TEXTURES - 1].m_pCTexture = b->pTexture;
+      TextureManager_PurgeOldTextures();
+      CHECK(releases == before);
+      g_textures[MAX_TEXTURES - 1].m_pCTexture = NULL;
+   }
    TextureManager_PurgeOldTextures();
    CHECK(releases == 2);
 

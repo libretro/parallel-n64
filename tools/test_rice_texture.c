@@ -88,7 +88,7 @@ static void context(void)
 
 static int uploads, releases;
 static void count_upload(CTexture *tex) { (void)tex; uploads++; }
-static void count_release(CTexture *tex) { (void)tex; releases++; }
+static void count_release(CTexture *tex) { releases++; free(tex->m_pTexture); free(tex); }
 static const CTextureOps counting = { count_upload, count_release };
 
 static void base(void)
@@ -108,7 +108,7 @@ static void base(void)
    CHECK(!tex->m_bHoldUpload && !tex->m_bUploadPending);
    CHECK(tex->m_pTexture == NULL && tex->m_dwTextureFmt == TEXTURE_FMT_A8R8G8B8);
    CHECK(CTexture_GetSurfaceFormat(tex) == TEXTURE_FMT_UNKNOWN);
-   CHECK(CTexture_GetTexture(tex) == NULL);
+   CHECK(tex->m_pTexture == NULL);
    /* no pixels: nothing to write */
    CHECK(!CTexture_StartUpdate(tex, &di));
 
@@ -171,7 +171,7 @@ void RiceGLTex_BindToLoad(GLuint texture) { glBindTexture(GL_TEXTURE_2D, texture
 
 static void gl(void)
 {
-   CTexture *tex;
+   CTexture *tex, *other, *many[300];
    GLuint name;
    GLint fmt = 0, min = 0, mag = 0, w = 0, h = 0;
    DrawInfo di;
@@ -236,7 +236,45 @@ static void gl(void)
    CHECK(w == 2);
    mipmap = 0;
 
+   /* let go: kept for the next of its size and format, none of what was
+    * set on it with it, and its name told to be another texture's */
+   CTexture_HoldUpload(tex, true);
+   CTexture_EndUpdate(tex);
    CTexture_Delete(tex);
+   CHECK(glIsTexture(name));
+   other = COGLTexture_New(8, 8, AS_NORMAL);
+   CHECK(COGLTexture_Name(other) != name);
+   quality = 2;
+   CTexture_Delete(other);
+   other = COGLTexture_New(8, 4, AS_NORMAL);
+   CHECK(COGLTexture_Name(other) != name);
+   CTexture_Delete(other);
+   quality = 0;
+   forgets = 0;
+   other = COGLTexture_New(7, 4, AS_RENDER_TARGET);
+   CHECK(other == tex && COGLTexture_Name(tex) == name && forgets == 1 && forgotten == name);
+   CHECK(tex->m_dwWidth == 7 && tex->m_dwHeight == 4 && tex->m_Usage == AS_RENDER_TARGET);
+   CHECK(tex->m_dwCreatedTextureWidth == 8 && tex->m_dwCreatedTextureHeight == 4);
+   CHECK(!tex->m_bHoldUpload && !tex->m_bUploadPending && tex->m_pTexture == (void *)px);
+   CHECK(fabs(tex->m_fXScale - 8.0 / 7.0) < 1e-6);
+   px[5] = 0x12345678u;
+   CTexture_EndUpdate(tex);
+   glBindTexture(GL_TEXTURE_2D, name);
+   glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, got);
+   CHECK(!memcmp(got, px, sizeof(got)));
+   /* more than are kept: the oldest gone */
+   CTexture_Delete(tex);
+   for (i = 0; i < 300; i++)
+      many[i] = COGLTexture_New(16, 16, AS_NORMAL);
+   for (i = 0; i < 300; i++)
+      CTexture_Delete(many[i]);
+   CHECK(!glIsTexture(name));
+   /* all gone */
+   tex  = COGLTexture_New(16, 16, AS_NORMAL);
+   name = COGLTexture_Name(tex);
+   CTexture_Delete(tex);
+   CHECK(glIsTexture(name));
+   COGLTexture_FreeSpares();
    CHECK(!glIsTexture(name));
 
    /* GL's format as the options say: 16 bits where asked, or by default
