@@ -902,6 +902,36 @@ static void test_lines(void)
 }
 #endif
 
+#ifndef RICE_RB_GOLDEN
+/* a filtered texture's coordinates have half a texel added */
+static void test_half_texel(void)
+{
+   float point[4];
+   gRDP.otherMode.cycle_type = G_CYC_1CYCLE;
+   rice_combiner.tex1Enabled = true;
+   gRSP.curTile = 0;
+   g_textures[0].m_fTexWidth  = 32.0f;
+   g_textures[0].m_fTexHeight = 64.0f;
+   g_textures[1].m_fTexWidth  = 16.0f;
+   g_textures[1].m_fTexHeight = 8.0f;
+   gRDP.tilesinfo[0].fhilite_sl = 4.0f;
+   gRDP.tilesinfo[0].fhilite_tl = 2.0f;
+   gRDP.tilesinfo[1].fhilite_sl = 1.0f;
+   gRDP.tilesinfo[1].fhilite_tl = 0.0f;
+   rice_render.filter = FILTER_POINT;
+   InitVertexTextureConstants();
+   memcpy(point, &gRSP.tex0OffsetX, sizeof(point));
+   CHECK(point[0] == 4.0f / 32 && point[1] == 2.0f / 64 && point[2] == 1.0f / 16 && point[3] == 0.0f);
+   rice_render.filter = FILTER_LINEAR;
+   InitVertexTextureConstants();
+   CHECK(gRSP.tex0OffsetX == 3.5f / 32 && gRSP.tex0OffsetY == 1.5f / 64 && gRSP.tex1OffsetX == 0.5f / 16 && gRSP.tex1OffsetY == -0.5f / 8);
+   gRDP.otherMode.cycle_type = G_CYC_COPY;
+   InitVertexTextureConstants();
+   CHECK(memcmp(point, &gRSP.tex0OffsetX, sizeof(point)) == 0);
+   gRDP.otherMode.cycle_type = G_CYC_1CYCLE;
+}
+#endif
+
 int main(void)
 {
    static uint32_t (*const parts[])(void) = {
@@ -933,6 +963,7 @@ int main(void)
    }
 #ifndef RICE_RB_GOLDEN
    test_lines();
+   test_half_texel();
 #endif
    if (failures)
    {

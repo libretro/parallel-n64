@@ -257,12 +257,15 @@ void InitVertexTextureConstants(void)
 
     float scaleX = gRSP.fTexScaleX;
     float scaleY = gRSP.fTexScaleY;
+    /* filtered, a texel is at its first corner for the RDP, and at its middle
+     * for the GPU; point sampled, both take the one a coordinate is in */
+    const float half = rice_render.filter != FILTER_POINT && gRDP.otherMode.cycle_type != G_CYC_COPY ? 0.5f : 0.0f;
 
     gRSP.tex0scaleX = scaleX * tile0->fShiftScaleS/tex0->m_fTexWidth;
     gRSP.tex0scaleY = scaleY * tile0->fShiftScaleT/tex0->m_fTexHeight;
 
-    gRSP.tex0OffsetX = tile0->fhilite_sl/tex0->m_fTexWidth;
-    gRSP.tex0OffsetY = tile0->fhilite_tl/tex0->m_fTexHeight;
+    gRSP.tex0OffsetX = (tile0->fhilite_sl - half)/tex0->m_fTexWidth;
+    gRSP.tex0OffsetY = (tile0->fhilite_tl - half)/tex0->m_fTexHeight;
 
     if( rice_combiner.tex1Enabled )
     {
@@ -272,8 +275,8 @@ void InitVertexTextureConstants(void)
         gRSP.tex1scaleX = scaleX * tile1->fShiftScaleS/tex1->m_fTexWidth;
         gRSP.tex1scaleY = scaleY * tile1->fShiftScaleT/tex1->m_fTexHeight;
 
-        gRSP.tex1OffsetX = tile1->fhilite_sl/tex1->m_fTexWidth;
-        gRSP.tex1OffsetY = tile1->fhilite_tl/tex1->m_fTexHeight;
+        gRSP.tex1OffsetX = (tile1->fhilite_sl - half)/tex1->m_fTexWidth;
+        gRSP.tex1OffsetY = (tile1->fhilite_tl - half)/tex1->m_fTexHeight;
     }
 
     gRSP.texGenXRatio = tile0->fShiftScaleS;
