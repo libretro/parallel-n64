@@ -32,6 +32,7 @@
 #include "device/r4300/cached_interp.h"
 #include "device/r4300/cp0.h"
 #include "device/r4300/cp1.h"
+#include "device/r4300/fpu.h"
 #include "device/r4300/interrupt.h"
 #include "device/r4300/recomp.h"
 #include "device/rdram/rdram.h"
@@ -54,7 +55,6 @@
 
 
 /* These are constants with addresses so that FLDCW can read them */
-static const uint16_t trunc_mode = 0xf3f;
 static const uint16_t round_mode = 0x33f;
 static const uint16_t ceil_mode  = 0xb3f;
 static const uint16_t floor_mode = 0x73f;
@@ -5150,6 +5150,70 @@ void gen_CTC1(struct r4300_core* r4300)
 
 /* CP1 computational instructions */
 
+/* The address of the FPU register @reg, of 64 bits or not, in @to */
+static void genfpr_address(struct r4300_core* r4300, int to, unsigned int reg, int wide)
+{
+    mov_xreg64_m64rel(to, wide
+            ? (unsigned long long *)&r4300_cp1_regs_double(&r4300->cp1)[reg]
+            : (unsigned long long *)&r4300_cp1_regs_simple(&r4300->cp1)[reg]);
+}
+
+/* C.cond, by the bits of its condition: 1 for unordered, 2 for equal, 4 for less
+ * than, and 8 for one that is an invalid operation with a NaN */
+static void gencompare(struct r4300_core* r4300, unsigned int cond, int wide)
+{
+    unsigned int* fcr31 = (unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1));
+    static const unsigned char predicate[4] = { 0, 0, 1, 2 };   /* (none), EQ, LT, LE */
+
+    gencheck_cop1_unusable(r4300);
+    genfpr_address(r4300, RAX, r4300->recomp.dst->f.cf.fs, wide);
+    genfpr_address(r4300, RCX, r4300->recomp.dst->f.cf.ft, wide);
+
+    /* a mask each of what holds, without a branch: none for a NaN but the second */
+    if (cond & 6)
+    {
+        sse_scalar_xmm_preg64(wide, 0x10, 0, RAX);   /* movss xmm0, [rax] */
+        sse_scalar_xmm_preg64(wide, 0xC2, 0, RCX);   /* cmpss xmm0, [rcx], ... */
+        put8(predicate[(cond >> 1) & 3]);
+        movd_reg32_xmm(EBX, 0);
+    }
+    if (cond & 9)
+    {
+        sse_scalar_xmm_preg64(wide, 0x10, 1, RAX);
+        sse_scalar_xmm_preg64(wide, 0xC2, 1, RCX);
+        put8(3);                                     /* UNORD */
+        movd_reg32_xmm(EDX, 1);
+    }
+
+    mov_xreg32_m32rel(EAX, fcr31);
+    and_eax_imm32(~FCR31_CMP_BIT);
+    if (cond & 6)
+    {
+        and_reg32_imm32(EBX, FCR31_CMP_BIT);
+        or_reg32_reg32(EAX, EBX);
+    }
+    if (cond & 9)
+    {
+        and_reg32_imm32(EDX, ((cond & 1) ? FCR31_CMP_BIT : 0)
+                | ((cond & 8) ? FCR31_CAUSE_INVALIDOP_BIT | FCR31_FLAG_INVALIDOP_BIT : 0));
+        or_reg32_reg32(EAX, EDX);
+    }
+    mov_m32rel_xreg32(fcr31, EAX);
+}
+
+/* TRUNC.W and TRUNC.L: that of SSE needs no rounding mode set and put back */
+static void gentruncate(struct r4300_core* r4300, int wide, int to_long)
+{
+    gencheck_cop1_unusable(r4300);
+    genfpr_address(r4300, RAX, r4300->recomp.dst->f.cf.fs, wide);
+    genfpr_address(r4300, RCX, r4300->recomp.dst->f.cf.fd, to_long);
+    cvtt_reg_preg64(wide, to_long, EBX, RAX);
+    if (to_long)
+        mov_preg64pimm8_reg64(RCX, 0, RBX);
+    else
+        mov_preg64_reg32(RCX, EBX);
+}
+
 void gen_CP1_ABS_S(struct r4300_core* r4300)
 {
 #if defined(COUNT_INSTR)
@@ -5438,13 +5502,7 @@ void gen_CP1_TRUNC_W_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_W_S
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_W_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&trunc_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentruncate(r4300, 0, 0);
 #endif
 }
 
@@ -5456,13 +5514,7 @@ void gen_CP1_TRUNC_W_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_W_D
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_W_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&trunc_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentruncate(r4300, 1, 0);
 #endif
 }
 
@@ -5474,13 +5526,7 @@ void gen_CP1_TRUNC_L_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_L_S
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_L_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&trunc_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentruncate(r4300, 0, 1);
 #endif
 }
 
@@ -5492,13 +5538,7 @@ void gen_CP1_TRUNC_L_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_L_D
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_L_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&trunc_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentruncate(r4300, 1, 1);
 #endif
 }
 
@@ -5888,8 +5928,7 @@ void gen_CP1_C_F_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_F_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_F_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000);
+    gencompare(r4300, 0, 0);
 #endif
 }
 
@@ -5901,8 +5940,7 @@ void gen_CP1_C_F_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_F_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_F_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000);
+    gencompare(r4300, 0, 1);
 #endif
 }
 
@@ -5914,17 +5952,7 @@ void gen_CP1_C_UN_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_UN_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_UN_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(13);
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
-    jmp_imm_short(11); // 2
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
+    gencompare(r4300, 1, 0);
 #endif
 }
 
@@ -5936,17 +5964,7 @@ void gen_CP1_C_UN_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_UN_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_UN_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(13);
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
-    jmp_imm_short(11); // 2
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
+    gencompare(r4300, 1, 1);
 #endif
 }
 
@@ -5958,18 +5976,7 @@ void gen_CP1_C_EQ_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_EQ_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_EQ_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(15); // unordered: clear
-    jne_rj(13);
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 2, 0);
 #endif
 }
 
@@ -5981,18 +5988,7 @@ void gen_CP1_C_EQ_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_EQ_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_EQ_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(15); // unordered: clear
-    jne_rj(13); // 2
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 2, 1);
 #endif
 }
 
@@ -6004,18 +6000,7 @@ void gen_CP1_C_UEQ_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_UEQ_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_UEQ_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(2); // unordered: set
-    jne_rj(13);
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 3, 0);
 #endif
 }
 
@@ -6027,18 +6012,7 @@ void gen_CP1_C_UEQ_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_UEQ_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_UEQ_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(2); // unordered: set
-    jne_rj(13);
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 3, 1);
 #endif
 }
 
@@ -6050,18 +6024,7 @@ void gen_CP1_C_OLT_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_OLT_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_OLT_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(15); // unordered: clear
-    jae_rj(13);
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 4, 0);
 #endif
 }
 
@@ -6073,18 +6036,7 @@ void gen_CP1_C_OLT_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_OLT_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_OLT_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(15); // unordered: clear
-    jae_rj(13); // 2
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 4, 1);
 #endif
 }
 
@@ -6096,18 +6048,7 @@ void gen_CP1_C_ULT_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_ULT_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_ULT_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(2); // unordered: set
-    jae_rj(13);
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 5, 0);
 #endif
 }
 
@@ -6119,18 +6060,7 @@ void gen_CP1_C_ULT_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_ULT_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_ULT_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(2); // unordered: set
-    jae_rj(13); // 2
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 5, 1);
 #endif
 }
 
@@ -6142,18 +6072,7 @@ void gen_CP1_C_OLE_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_OLE_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_OLE_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(15); // unordered: clear
-    ja_rj(13);
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 6, 0);
 #endif
 }
 
@@ -6165,18 +6084,7 @@ void gen_CP1_C_OLE_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_OLE_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_OLE_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(15); // unordered: clear
-    ja_rj(13); // 2
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 6, 1);
 #endif
 }
 
@@ -6188,18 +6096,7 @@ void gen_CP1_C_ULE_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_ULE_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_ULE_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(2); // unordered: set
-    ja_rj(13);
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 7, 0);
 #endif
 }
 
@@ -6211,18 +6108,7 @@ void gen_CP1_C_ULE_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_C_ULE_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_ULE_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fucomip_fpreg(1);
-    ffree_fpreg(0);
-    jp_rj(2); // unordered: set
-    ja_rj(13); // 2
-    or_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), 0x800000); // 11
-    jmp_imm_short(11); // 2
-    and_m32rel_imm32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), ~0x800000); // 11
+    gencompare(r4300, 7, 1);
 #endif
 }
 
@@ -6231,8 +6117,11 @@ void gen_CP1_C_SF_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_SF_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_SF_S, 0);
+#else
+    gencompare(r4300, 8, 0);
+#endif
 }
 
 void gen_CP1_C_SF_D(struct r4300_core* r4300)
@@ -6240,8 +6129,11 @@ void gen_CP1_C_SF_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_SF_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_SF_D, 0);
+#else
+    gencompare(r4300, 8, 1);
+#endif
 }
 
 void gen_CP1_C_NGLE_S(struct r4300_core* r4300)
@@ -6249,8 +6141,11 @@ void gen_CP1_C_NGLE_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGLE_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGLE_S, 0);
+#else
+    gencompare(r4300, 9, 0);
+#endif
 }
 
 void gen_CP1_C_NGLE_D(struct r4300_core* r4300)
@@ -6258,8 +6153,11 @@ void gen_CP1_C_NGLE_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGLE_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGLE_D, 0);
+#else
+    gencompare(r4300, 9, 1);
+#endif
 }
 
 void gen_CP1_C_SEQ_S(struct r4300_core* r4300)
@@ -6267,8 +6165,11 @@ void gen_CP1_C_SEQ_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_SEQ_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_SEQ_S, 0);
+#else
+    gencompare(r4300, 10, 0);
+#endif
 }
 
 void gen_CP1_C_SEQ_D(struct r4300_core* r4300)
@@ -6276,8 +6177,11 @@ void gen_CP1_C_SEQ_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_SEQ_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_SEQ_D, 0);
+#else
+    gencompare(r4300, 10, 1);
+#endif
 }
 
 void gen_CP1_C_NGL_S(struct r4300_core* r4300)
@@ -6285,8 +6189,11 @@ void gen_CP1_C_NGL_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGL_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGL_S, 0);
+#else
+    gencompare(r4300, 11, 0);
+#endif
 }
 
 void gen_CP1_C_NGL_D(struct r4300_core* r4300)
@@ -6294,8 +6201,11 @@ void gen_CP1_C_NGL_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGL_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGL_D, 0);
+#else
+    gencompare(r4300, 11, 1);
+#endif
 }
 
 void gen_CP1_C_LT_S(struct r4300_core* r4300)
@@ -6303,8 +6213,11 @@ void gen_CP1_C_LT_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_LT_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_LT_S, 0);
+#else
+    gencompare(r4300, 12, 0);
+#endif
 }
 
 void gen_CP1_C_LT_D(struct r4300_core* r4300)
@@ -6312,8 +6225,11 @@ void gen_CP1_C_LT_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_LT_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_LT_D, 0);
+#else
+    gencompare(r4300, 12, 1);
+#endif
 }
 
 void gen_CP1_C_NGE_S(struct r4300_core* r4300)
@@ -6321,8 +6237,11 @@ void gen_CP1_C_NGE_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGE_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGE_S, 0);
+#else
+    gencompare(r4300, 13, 0);
+#endif
 }
 
 void gen_CP1_C_NGE_D(struct r4300_core* r4300)
@@ -6330,8 +6249,11 @@ void gen_CP1_C_NGE_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGE_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGE_D, 0);
+#else
+    gencompare(r4300, 13, 1);
+#endif
 }
 
 void gen_CP1_C_LE_S(struct r4300_core* r4300)
@@ -6339,8 +6261,11 @@ void gen_CP1_C_LE_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_LE_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_LE_S, 0);
+#else
+    gencompare(r4300, 14, 0);
+#endif
 }
 
 void gen_CP1_C_LE_D(struct r4300_core* r4300)
@@ -6348,8 +6273,11 @@ void gen_CP1_C_LE_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_LE_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_LE_D, 0);
+#else
+    gencompare(r4300, 14, 1);
+#endif
 }
 
 void gen_CP1_C_NGT_S(struct r4300_core* r4300)
@@ -6357,8 +6285,11 @@ void gen_CP1_C_NGT_S(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGT_S
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGT_S, 0);
+#else
+    gencompare(r4300, 15, 0);
+#endif
 }
 
 void gen_CP1_C_NGT_D(struct r4300_core* r4300)
@@ -6366,6 +6297,9 @@ void gen_CP1_C_NGT_D(struct r4300_core* r4300)
 #if defined(COUNT_INSTR)
     inc_m32rel(&instr_count[118]);
 #endif
-    /* NaN operands raise Invalid Operation, which the interpreter models */
+#ifdef INTERPRET_CP1_C_NGT_D
     gencallinterp(r4300, (unsigned long long)cached_interp_C_NGT_D, 0);
+#else
+    gencompare(r4300, 15, 1);
+#endif
 }

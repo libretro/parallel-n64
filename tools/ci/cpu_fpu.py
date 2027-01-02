@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The FPU's results, cause and flag bits, condition and traps, on the interpreters.
 
+The Hacktarux recompiler compiles the FPU without its exceptions: it has the
+comparisons and truncations to get right, those that have none.
+
 A cartridge runs FPU instructions on corner and random operands, in every
 rounding mode, with and without FCR31's FS and enables, and with Status' FR
 bit set and clear, then stores what each left in its destination, FCR31 and
@@ -17,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cpu_run_length import EPC, STATUS, VI, addiu, bne, jr, li, lui, lw, mfc0, mtc0, ori, sw  # noqa: E402
 from gliden64_hle_dl import mips  # noqa: E402
 
-CPUS = ("pure_interpreter", "cached_interpreter")
+COMPILED = "dynamic_recompiler"
+CPUS = ("pure_interpreter", "cached_interpreter", COMPILED)
 CODE, DATA, OUT = 0x80010000, 0x80180000, 0x80300000
 IN, TO, K0, K1 = 20, 21, 26, 27
 CAUSE, ERET = 13, 0x42000018
@@ -229,6 +233,31 @@ def case(rng):
     return fmt, fn, registers, fcr, full, 2 + rng.getrandbits(1), 4 + rng.getrandbits(1), 6 + rng.getrandbits(1)
 
 
+def compiled_case(rng):
+    """a comparison, of any two, or a truncation that fits"""
+    while True:
+        fmt, fn, registers, fcr, _, fs, ft, fd = case(rng)
+        if fmt not in KIND:
+            continue
+        fn = rng.choice((9, 13) + tuple(range(0x30, 0x40)))
+        fcr &= 3 | CONDITION
+        x, y = registers[fs - 2], registers[ft - 2]
+        if fn < 0x30 and operation(fmt, fn, x, y, 0)[1] & E:
+            continue
+        return fmt, fn, registers, fcr, True, fs, ft, fd
+
+
+def compiled_expected(fmt, fn, a, b, fcr):
+    """as expected's: nothing is inexact, and an invalid operation is one of those that
+    signal NaNs, any of them"""
+    result, _, condition = operation(fmt, fn, a, b, fcr)
+    if condition is None:
+        return result, fcr, False
+    unordered = max(unpack(fmt, v & (1 << WIDTH[fmt]) - 1)[0] for v in (a, b)) > 2
+    fcr = fcr & ~CONDITION | condition * CONDITION
+    return None, fcr | (0x10040 if unordered and fn & 8 else 0), False
+
+
 def image(path, name, blocks, handler, entry):
     """A cartridge that has the PI copy every (address, bytes) of @blocks to RDRAM, puts @handler
     where exceptions go and jumps to @entry"""
@@ -289,9 +318,11 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         rom, ram = os.path.join(tmp, "fpu.z64"), os.path.join(tmp, "ram")
         for first in range(0, a.cases, 6000):
-            cases = [case(rng) for _ in range(min(6000, a.cases - first))]
-            cartridge(rom, cases)
+            count = min(6000, a.cases - first)
+            interpreted, compiled = ([make(rng) for _ in range(count)] for make in (case, compiled_case))
             for cpu in a.cpu or CPUS:
+                cases, wanted = (compiled, compiled_expected) if cpu == COMPILED else (interpreted, expected)
+                cartridge(rom, cases)
                 if os.path.exists(ram):
                     os.remove(ram)
                 p = subprocess.run([os.path.abspath(a.host), os.path.abspath(a.core), rom, "20",
@@ -312,11 +343,14 @@ def main():
                 for k, (fmt, fn, registers, fcr, full, fs, ft, fd) in enumerate(cases):
                     f6h, f6l, f7h, f7l, status, cause = left[6 * k:6 * k + 6]
                     x, y = registers[(fs if full else fs & ~1) - 2], registers[ft - 2]
-                    result, want_fcr, traps = expected(fmt, fn, x, y, fcr)
+                    result, want_fcr, traps = wanted(fmt, fn, x, y, fcr)
                     want = list(OLD) + [want_fcr, 15 << 2 if traps else 0]
                     if result is not None:
                         want[fd - 6] = result
                     got = [f6h << 32 | f6l, f7h << 32 | f7l, status, cause & 0x7c]
+                    if cpu == COMPILED and fn == 13:
+                        # which leaves the upper half as it was
+                        got[fd - 6], want[fd - 6] = got[fd - 6] & 0xffffffff, want[fd - 6] & 0xffffffff
                     if got != want:
                         wrong += 1
                         if wrong <= 8:

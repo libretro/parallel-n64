@@ -455,12 +455,6 @@ static osal_inline void jb_rj(unsigned char saut)
     put8(saut);
 }
 
-static osal_inline void jp_rj(unsigned char saut)
-{
-    put8(0x7A);
-    put8(saut);
-}
-
 static osal_inline void jns_rj(unsigned char saut)
 {
     put8(0x79);
@@ -1220,22 +1214,38 @@ static osal_inline void fabs_(void)
     put8(0xE1);
 }
 
-static osal_inline void fcomip_fpreg(int fpreg)
+/* @op of SSE's on one number at the address in @reg64, of 64 bits or of 32 */
+static osal_inline void sse_scalar_xmm_preg64(int wide, unsigned char op, int xmm, int reg64)
 {
-    put8(0xDF);
-    put8(0xF0 + fpreg);
+    put8(wide ? 0xF2 : 0xF3);
+    put8(0x0F);
+    put8(op);
+    put8((xmm << 3) | reg64);
 }
 
-static osal_inline void fucomip_fpreg(int fpreg)
+static osal_inline void movd_reg32_xmm(int reg32, int xmm)
 {
-    put8(0xDF);
-    put8(0xE8 + fpreg);
+    put8(0x66);
+    put8(0x0F);
+    put8(0x7E);
+    put8((xmm << 3) | reg32 | 0xC0);
 }
 
-static osal_inline void ffree_fpreg(int fpreg)
+/* cvttss2si or, where @wide, cvttsd2si, to a register of 64 bits where @to_long */
+static osal_inline void cvtt_reg_preg64(int wide, int to_long, int reg, int reg64)
 {
-    put8(0xDD);
-    put8(0xC0 + fpreg);
+    put8(wide ? 0xF2 : 0xF3);
+    if (to_long)
+        put8(0x48);
+    put8(0x0F);
+    put8(0x2C);
+    put8((reg << 3) | reg64);
+}
+
+static osal_inline void or_reg32_reg32(int reg1, int reg2)
+{
+    put8(0x09);
+    put8((reg2 << 3) | reg1 | 0xC0);
 }
 
 #endif /* M64P_DEVICE_R4300_X86_64_ASSEMBLE_H */
