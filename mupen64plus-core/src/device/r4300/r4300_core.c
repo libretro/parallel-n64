@@ -214,6 +214,9 @@ void run_r4300(struct r4300_core* r4300)
                 new_dynarec_cleanup();
 #endif
             free_blocks(&r4300->cached_interp);
+#ifdef HAVE_DYNAREC_HACKTARUX
+            dyna_jump_out_free();
+#endif
             r4300->recomp.dyna_setup_started = 0; /* next ROM boots from start_address */
             l_dyna_inited = 0; /* allow re-init for the next ROM */
         }

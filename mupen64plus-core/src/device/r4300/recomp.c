@@ -51,8 +51,6 @@
 
 #include "hacktarux_dynarec/regcache.h"
 
-static void *malloc_exec(size_t size);
-static void free_exec(void *ptr, size_t length);
 
 /* defined in <arch>/assemble.c */
 void init_assembler(struct r4300_core* r4300, void *block_jumps_table, int block_jumps_number, void *block_riprel_table, int block_riprel_number);
@@ -1155,7 +1153,7 @@ int dynarec_write_aligned_dword(void)
 /**********************************************************************
  ************** allocate memory with executable bit set ***************
  **********************************************************************/
-static void *malloc_exec(size_t size)
+void *malloc_exec(size_t size)
 {
 #if defined(WIN32)
     return VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -1198,7 +1196,7 @@ void *realloc_exec(void *ptr, size_t oldsize, size_t newsize)
 /**********************************************************************
  **************** frees memory with executable bit set ****************
  **********************************************************************/
-static void free_exec(void *ptr, size_t length)
+void free_exec(void *ptr, size_t length)
 {
 #if defined(WIN32)
     VirtualFree(ptr, 0, MEM_RELEASE);

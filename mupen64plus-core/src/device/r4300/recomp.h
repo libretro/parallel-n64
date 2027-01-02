@@ -35,7 +35,10 @@ void recompile_opcode(struct r4300_core* r4300);
 void dyna_jump(void);
 void dyna_start(void (*code)(void));
 void dyna_stop(struct r4300_core* r4300);
+void dyna_jump_out_free(void);
+void *malloc_exec(size_t size);
 void *realloc_exec(void *ptr, size_t oldsize, size_t newsize);
+void free_exec(void *ptr, size_t length);
 
 void dynarec_jump_to(struct r4300_core* r4300, uint32_t address);
 

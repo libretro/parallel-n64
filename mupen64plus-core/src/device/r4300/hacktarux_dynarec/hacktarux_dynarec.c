@@ -46,6 +46,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #if !defined(offsetof)
 #   define offsetof(TYPE,MEMBER) ((unsigned int) &((TYPE*)0)->MEMBER)
@@ -207,6 +208,119 @@ static void gencheck_interrupt_reg(struct r4300_core* r4300) // addr is in EAX
     call_reg64(RAX);
 
     jump_end_rel8(r4300);
+}
+
+/* Jumps to an address that is not of this block, in EBX, go through one piece of
+ * code they share: it is dynarec_jump_to for an address in KSEG0 or KSEG1 whose
+ * page is compiled and valid. The rest still go there, from it. A return to
+ * elsewhere than it was called from, as dynarec_jump_to's is, is one the CPU
+ * never expects. RAX has the instruction after the jump. */
+#define JUMP_OUT_SIZE 4096
+static unsigned char* s_jump_out;   /* NULL before the first */
+
+void dyna_jump_out_free(void)
+{
+    if (s_jump_out != NULL)
+        free_exec(s_jump_out, JUMP_OUT_SIZE);
+    s_jump_out = NULL;
+}
+
+static void make_jump_out(struct r4300_core* r4300)
+{
+    unsigned char code[256], *at = code, *slow[6], *wrap;
+    unsigned char* exec;
+    uintptr_t call = (uintptr_t)dynarec_jump_to_recomp_address;
+    int n = 0, i;
+    int32_t rel;
+
+#define OP1(a)          (*at++ = (a))
+#define OP2(a, b)       (OP1(a), OP1(b))
+#define OP3(a, b, c)    (OP2(a, b), OP1(c))
+#define OP4(a, b, c, d) (OP2(a, b), OP2(c, d))
+#define IMM32(x)        (rel = (int32_t)(x), memcpy(at, &rel, 4), at += 4)
+#define IMM64(x)        (memcpy(at, &(x), 8), at += 8)
+/* (RDX has @r4300) */
+#define FIELD(x)        IMM32((const char*)&(x) - (const char*)r4300)
+#define TO_SLOW(cc)     (OP2(0x0f, cc), slow[n++] = at, at += 4)
+#define HERE(from)      (rel = (int32_t)(at - ((from) + 4)), memcpy(from, &rel, 4))
+
+    OP2(0x48, 0xba); IMM64(r4300);                                        /* mov rdx, r4300 */
+
+    /* as cached_interpreter_jump_to and dyna_jump: what is not for here */
+    OP2(0x89, 0xd9);                                                      /* mov ecx, ebx */
+    OP2(0x81, 0xe1); IMM32(0xc0000003);                                   /* and ecx, 0xc0000003 */
+    OP2(0x81, 0xf9); IMM32(0x80000000);                                   /* cmp ecx, 0x80000000 */
+    TO_SLOW(0x85);                                                        /* jne */
+    OP2(0x83, 0xba); FIELD(r4300->skip_jump); OP1(0);                     /* cmp dword [skip_jump], 0 */
+    TO_SLOW(0x85);
+    OP2(0x83, 0xba); FIELD(*r4300_stop(r4300)); OP1(1);                   /* cmp dword [stop], 1 */
+    TO_SLOW(0x84);                                                        /* je */
+
+    /* its page, there and at its other address: both valid */
+    OP2(0x89, 0xd9);                                                      /* mov ecx, ebx */
+    OP3(0xc1, 0xe9, 12);                                                  /* shr ecx, 12 */
+    OP3(0x80, 0xbc, 0x0a); FIELD(r4300->cached_interp.invalid_code); OP1(0);   /* cmp byte [invalid_code + rcx], 0 */
+    TO_SLOW(0x85);
+    OP2(0x81, 0xf1); IMM32(0x20000);                                      /* xor ecx, 0x20000 */
+    OP3(0x80, 0xbc, 0x0a); FIELD(r4300->cached_interp.invalid_code); OP1(0);
+    TO_SLOW(0x85);
+    OP2(0x81, 0xf1); IMM32(0x20000);
+
+    OP4(0x48, 0x8b, 0xbc, 0xca); FIELD(r4300->cached_interp.blocks);      /* mov rdi, [blocks + rcx*8] */
+    OP3(0x48, 0x89, 0xba); FIELD(r4300->cached_interp.actual);            /* mov [actual], rdi */
+    OP2(0x89, 0xd9);                                                      /* mov ecx, ebx */
+    OP2(0x81, 0xe1); IMM32(0xfff);                                        /* and ecx, 0xfff */
+    OP2(0x69, 0xc9); IMM32(sizeof(struct precomp_instr) / 4);             /* imul ecx, ecx, (an instruction's) / 4 */
+    OP3(0x48, 0x03, 0x8f); IMM32(offsetof(struct precomp_block, block));  /* add rcx, [rdi + block] */
+    OP3(0x48, 0x89, 0x8a); FIELD(*r4300_pc_struct(r4300));                /* mov [pc], rcx */
+    OP2(0x83, 0xb9); IMM32(offsetof(struct precomp_instr, reg_cache_infos.need_map)); OP1(0);   /* cmp dword [rcx + need_map], 0 */
+    OP2(0x0f, 0x85); wrap = at; at += 4;                                  /* jne */
+    OP2(0x8b, 0x81); IMM32(offsetof(struct precomp_instr, local_addr));   /* mov eax, [rcx + local_addr] */
+    OP3(0x48, 0x03, 0x87); IMM32(offsetof(struct precomp_block, code));   /* add rax, [rdi + code] */
+    OP2(0xff, 0xe0);                                                      /* jmp rax */
+    HERE(wrap);
+    OP3(0x48, 0x8d, 0x81); IMM32(offsetof(struct precomp_instr, reg_cache_infos.jump_wrapper));   /* lea rax, [rcx + jump_wrapper] */
+    OP2(0xff, 0xe0);
+
+    for (i = 0; i < n; i++)
+        HERE(slow[i]);
+    OP3(0x48, 0x89, 0x82); FIELD(*r4300_pc_struct(r4300));                /* mov [pc], rax */
+    OP2(0x89, 0x9a); FIELD(r4300->recomp.jump_to_address);                /* mov [jump_to_address], ebx */
+    OP2(0x48, 0xb8); IMM64(call);                                         /* mov rax, dynarec_jump_to_recomp_address */
+    OP2(0xff, 0xd0);                                                      /* call rax: never returns here */
+
+#undef OP1
+#undef OP2
+#undef OP3
+#undef OP4
+#undef IMM32
+#undef IMM64
+#undef FIELD
+#undef TO_SLOW
+#undef HERE
+
+    exec = (unsigned char*)malloc_exec(JUMP_OUT_SIZE);
+    if (exec != NULL)
+        memcpy(exec, code, at - code);
+    s_jump_out = exec;
+}
+
+static void genjump_out(struct r4300_core* r4300)
+{
+    if (s_jump_out == NULL)
+        make_jump_out(r4300);
+
+    mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1));
+    if (s_jump_out != NULL)
+    {
+        mov_reg64_imm64(RCX, (unsigned long long) s_jump_out);
+        jmp_reg64(RCX);
+        return;
+    }
+    mov_m32rel_xreg32(&r4300->recomp.jump_to_address, EBX);
+    mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX);
+    mov_reg64_imm64(RAX, (unsigned long long) dynarec_jump_to_recomp_address);
+    call_reg64(RAX);  /* will never return from call */
 }
 
 /* The return address of a jump or branch, there for its delay slot to read
@@ -2400,11 +2514,8 @@ static void gentest_out(struct r4300_core* r4300)
 
     mov_m32rel_imm32((void*)(&r4300->cp0.last_addr), r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
     gencheck_interrupt_out(r4300, r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
-    mov_m32rel_imm32(&r4300->recomp.jump_to_address, r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
-    mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1));
-    mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX);
-    mov_reg64_imm64(RAX, (unsigned long long) dynarec_jump_to_recomp_address);
-    call_reg64(RAX);
+    mov_reg32_imm32(EBX, r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
+    genjump_out(r4300);
     jump_end_rel32(r4300);
 
     mov_m32rel_imm32((void*)(&r4300->cp0.last_addr), r4300->recomp.dst->addr + 4);
@@ -2463,12 +2574,8 @@ static void gentestl_out(struct r4300_core* r4300)
     gendelayslot(r4300);
     mov_m32rel_imm32((void*)(&r4300->cp0.last_addr), r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
     gencheck_interrupt_out(r4300, r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
-    mov_m32rel_imm32(&r4300->recomp.jump_to_address, r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
-
-    mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1));
-    mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX);
-    mov_reg64_imm64(RAX, (unsigned long long) dynarec_jump_to_recomp_address);
-    call_reg64(RAX);
+    mov_reg32_imm32(EBX, r4300->recomp.dst->addr + (r4300->recomp.dst-1)->f.i.immediate*4);
+    genjump_out(r4300);
 
     jump_end_rel32(r4300);
 
@@ -2531,11 +2638,8 @@ void gen_J_OUT(struct r4300_core* r4300)
 
     mov_m32rel_imm32((void*)(&r4300->cp0.last_addr), naddr);
     gencheck_interrupt_out(r4300, naddr);
-    mov_m32rel_imm32(&r4300->recomp.jump_to_address, naddr);
-    mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1));
-    mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX);
-    mov_reg64_imm64(RAX, (unsigned long long) dynarec_jump_to_recomp_address);
-    call_reg64(RAX);
+    mov_reg32_imm32(EBX, naddr);
+    genjump_out(r4300);
 #endif
 }
 
@@ -2617,11 +2721,8 @@ void gen_JAL_OUT(struct r4300_core* r4300)
 
     mov_m32rel_imm32((void*)(&r4300->cp0.last_addr), naddr);
     gencheck_interrupt_out(r4300, naddr);
-    mov_m32rel_imm32(&r4300->recomp.jump_to_address, naddr);
-    mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1));
-    mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX);
-    mov_reg64_imm64(RAX, (unsigned long long) dynarec_jump_to_recomp_address);
-    call_reg64(RAX);
+    mov_reg32_imm32(EBX, naddr);
+    genjump_out(r4300);
 #endif
 }
 
@@ -2691,11 +2792,7 @@ void gen_JR(struct r4300_core* r4300)
 
     jump_start_rel32(r4300);
 
-    mov_m32rel_xreg32(&r4300->recomp.jump_to_address, EBX);
-    mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1));
-    mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX);
-    mov_reg64_imm64(RAX, (unsigned long long) dynarec_jump_to_recomp_address);
-    call_reg64(RAX);  /* will never return from call */
+    genjump_out(r4300);
 
     jump_end_rel32(r4300);
 
@@ -2761,11 +2858,7 @@ void gen_JALR(struct r4300_core* r4300)
 
     jump_start_rel32(r4300);
 
-    mov_m32rel_xreg32(&r4300->recomp.jump_to_address, EBX);
-    mov_reg64_imm64(RAX, (unsigned long long) (r4300->recomp.dst+1));
-    mov_m64rel_xreg64((unsigned long long *)(&(*r4300_pc_struct(r4300))), RAX);
-    mov_reg64_imm64(RAX, (unsigned long long) dynarec_jump_to_recomp_address);
-    call_reg64(RAX);  /* will never return from call */
+    genjump_out(r4300);
 
     jump_end_rel32(r4300);
 

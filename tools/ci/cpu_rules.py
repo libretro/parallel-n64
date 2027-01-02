@@ -95,6 +95,15 @@ CASES = [
                     for w in li(3, i) + li(4, 0xA0211000 + 4 * (1278 + k)) + [sw(3, 0, 4)]] +
         [ori(1, 0, 1), ori(2, 0, 0)] + li(4, 0x80211000) + [jr(4), 0],
         {0: 3}),
+    # from page to page and back, the page called written over in between, and
+    # both through their other addresses
+    ("calls into a page that changes",
+        lambda at: [w for to, code in ((0xA0213000, [addiu(2, 2, 1), jr(RA), 0]),
+                                       (0xA0212000, [or_(6, RA, 0), jal(0x80213000), 0, jal(0x80213000), 0, jr(6), 0]))
+                    for k, i in enumerate(code) for w in li(3, i) + li(4, to + 4 * k) + [sw(3, 0, 4)]] +
+        [ori(2, 0, 0)] + li(1, 0x80212000) + [jalr(RA, 1), 0] + li(3, addiu(2, 2, 16)) + li(4, 0xA0213000) +
+        [sw(3, 0, 4), jalr(RA, 1), 0] + li(1, 0xA0212000) + [jalr(RA, 1), 0, sd(2, 0)],
+        {0: 2 + 32 + 32}),
 ]
 
 
