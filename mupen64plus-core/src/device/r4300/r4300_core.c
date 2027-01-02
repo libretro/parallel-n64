@@ -122,15 +122,8 @@ void poweron_r4300(struct r4300_core* r4300)
 
 
 extern int frame_break;
-void run_r4300(struct r4300_core* r4300)
+static void run_r4300_slice(struct r4300_core* r4300)
 {
-#ifdef OSAL_SSE
-    //Save FTZ/DAZ mode
-    unsigned int daz = _MM_GET_DENORMALS_ZERO_MODE();
-    unsigned int ftz = _MM_GET_FLUSH_ZERO_MODE();
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_OFF);
-#endif
-
     *r4300_stop(r4300) = 0;
 
     /* clear instruction counters */
@@ -272,10 +265,27 @@ void run_r4300(struct r4300_core* r4300)
     if (r4300->emumode == EMUMODE_DYNAREC)
         instr_counters_print();
 #endif
+}
+
+void run_r4300(struct r4300_core* r4300)
+{
 #ifdef OSAL_SSE
-    //Restore FTZ/DAZ mode
-    _MM_SET_DENORMALS_ZERO_MODE(daz);
-    _MM_SET_FLUSH_ZERO_MODE(ftz);
+    /* The frontend's MXCSR is not the game's, which has its own rounding mode and
+     * flushes results too small. Code of the Hacktarux JIT goes by it; the others
+     * set what they need. */
+    const unsigned int host = _mm_getcsr();
+    unsigned int game = 0x9f80;
+#ifdef HAVE_DYNAREC_HACKTARUX
+    if (r4300->emumode >= 2 && r4300_jit_backend == R4300_JIT_HACKTARUX)
+        game = r4300->cp1.mxcsr;
+#endif
+    _mm_setcsr(game);
+#endif
+
+    run_r4300_slice(r4300);
+
+#ifdef OSAL_SSE
+    _mm_setcsr(host);
 #endif
 }
 

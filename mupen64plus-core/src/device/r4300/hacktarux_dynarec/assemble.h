@@ -1090,137 +1090,61 @@ static osal_inline void movsxd_reg64_reg32(int reg64, int reg32)
     put8((reg64 << 3) | reg32 | 0xC0);
 }
 
-static osal_inline void fldcw_m16rel(unsigned short *m16)
+static osal_inline void ldmxcsr_m32rel(const unsigned int *m32)
 {
-    int offset = rel_r15_offset(m16, "fldcw_m16rel");
+    int offset = rel_r15_offset((void*)m32, "ldmxcsr_m32rel");
 
     put8(0x41);
-    put8(0xD9);
-    put8(0xAF);
+    put8(0x0F);
+    put8(0xAE);
+    put8(0x97);
     put32(offset);
 }
 
-static osal_inline void fld_preg64_dword(int reg64)
+/* @op of SSE2's, which is after @prefix and 0F, on register @reg and the number at
+ * @m64, or where that is NULL at the address in RAX; an integer is of 64 bits where
+ * @to_long */
+static osal_inline void sse_reg_mrel(unsigned char prefix, int to_long, unsigned char op, int reg, const void *m64)
 {
-    put8(0xD9);
-    put8(reg64);
-}
+    unsigned char rex = (to_long ? 0x48 : 0) | (m64 ? 0x41 : 0);
 
-static osal_inline void fdiv_preg64_dword(int reg64)
-{
-    put8(0xD8);
-    put8(0x30 + reg64);
-}
-
-static osal_inline void fstp_preg64_dword(int reg64)
-{
-    put8(0xD9);
-    put8(0x18 + reg64);
-}
-
-static osal_inline void fchs(void)
-{
-    put8(0xD9);
-    put8(0xE0);
-}
-
-static osal_inline void fstp_preg64_qword(int reg64)
-{
-    put8(0xDD);
-    put8(0x18 + reg64);
-}
-
-static osal_inline void fadd_preg64_dword(int reg64)
-{
-    put8(0xD8);
-    put8(reg64);
-}
-
-static osal_inline void fsub_preg64_dword(int reg64)
-{
-    put8(0xD8);
-    put8(0x20 + reg64);
-}
-
-static osal_inline void fmul_preg64_dword(int reg64)
-{
-    put8(0xD8);
-    put8(0x08 + reg64);
-}
-
-static osal_inline void fistp_preg64_dword(int reg64)
-{
-    put8(0xDB);
-    put8(0x18 + reg64);
-}
-
-static osal_inline void fistp_preg64_qword(int reg64)
-{
-    put8(0xDF);
-    put8(0x38 + reg64);
-}
-
-static osal_inline void fld_preg64_qword(int reg64)
-{
-    put8(0xDD);
-    put8(reg64);
-}
-
-static osal_inline void fild_preg64_qword(int reg64)
-{
-    put8(0xDF);
-    put8(0x28+reg64);
-}
-
-static osal_inline void fild_preg64_dword(int reg64)
-{
-    put8(0xDB);
-    put8(reg64);
-}
-
-static osal_inline void fadd_preg64_qword(int reg64)
-{
-    put8(0xDC);
-    put8(reg64);
-}
-
-static osal_inline void fdiv_preg64_qword(int reg64)
-{
-    put8(0xDC);
-    put8(0x30 + reg64);
-}
-
-static osal_inline void fsub_preg64_qword(int reg64)
-{
-    put8(0xDC);
-    put8(0x20 + reg64);
-}
-
-static osal_inline void fmul_preg64_qword(int reg64)
-{
-    put8(0xDC);
-    put8(0x08 + reg64);
-}
-
-static osal_inline void fsqrt(void)
-{
-    put8(0xD9);
-    put8(0xFA);
-}
-
-static osal_inline void fabs_(void)
-{
-    put8(0xD9);
-    put8(0xE1);
-}
-
-/* @op of SSE's on one number at the address in @reg64, of 64 bits or of 32 */
-static osal_inline void sse_scalar_xmm_preg64(int wide, unsigned char op, int xmm, int reg64)
-{
-    put8(wide ? 0xF2 : 0xF3);
+    put8(prefix);
+    if (rex)
+        put8(rex);
     put8(0x0F);
     put8(op);
-    put8((xmm << 3) | reg64);
+    if (m64)
+    {
+        int offset = rel_r15_offset((void*)m64, "sse_reg_mrel");
+        put8(0x87 | (reg << 3));
+        put32(offset);
+    }
+    else
+        put8(reg << 3);
+}
+
+/* and with register @rm for the number */
+static osal_inline void sse_reg_reg(unsigned char prefix, int to_long, unsigned char op, int reg, int rm)
+{
+    put8(prefix);
+    if (to_long)
+        put8(0x48);
+    put8(0x0F);
+    put8(op);
+    put8((reg << 3) | rm | 0xC0);
+}
+
+/* all 64 bits of the register */
+static osal_inline void movq_m64rel_xmm(void *m64, int xmm)
+{
+    int offset = rel_r15_offset(m64, "movq_m64rel_xmm");
+
+    put8(0x66);
+    put8(0x41);
+    put8(0x0F);
+    put8(0xD6);
+    put8(0x87 | (xmm << 3));
+    put32(offset);
 }
 
 static osal_inline void movd_reg32_xmm(int reg32, int xmm)
@@ -1231,15 +1155,21 @@ static osal_inline void movd_reg32_xmm(int reg32, int xmm)
     put8((xmm << 3) | reg32 | 0xC0);
 }
 
-/* cvttss2si or, where @wide, cvttsd2si, to a register of 64 bits where @to_long */
-static osal_inline void cvtt_reg_preg64(int wide, int to_long, int reg, int reg64)
+static osal_inline void xorps_xmm_xmm(int xmm1, int xmm2)
 {
-    put8(wide ? 0xF2 : 0xF3);
-    if (to_long)
-        put8(0x48);
     put8(0x0F);
-    put8(0x2C);
-    put8((reg << 3) | reg64);
+    put8(0x57);
+    put8((xmm1 << 3) | xmm2 | 0xC0);
+}
+
+/* clears bit @bit, or where @flip has it the other way */
+static osal_inline void btr_reg64_imm8(int flip, int reg64, unsigned char bit)
+{
+    put8(0x48);
+    put8(0x0F);
+    put8(0xBA);
+    put8((flip ? 0xF8 : 0xF0) + reg64);
+    put8(bit);
 }
 
 static osal_inline void or_reg32_reg32(int reg1, int reg2)

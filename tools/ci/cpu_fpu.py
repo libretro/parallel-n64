@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The FPU's results, cause and flag bits, condition and traps, on the interpreters.
 
-The Hacktarux recompiler compiles the FPU without its exceptions: it has the
-comparisons and truncations to get right, those that have none.
+The Hacktarux recompiler compiles the FPU without its exceptions, and sets no
+cause or flag but of comparisons: it has the results to get right of what is no
+invalid or unimplemented operation.
 
 A cartridge runs FPU instructions on corner and random operands, in every
 rounding mode, with and without FCR31's FS and enables, and with Status' FR
@@ -234,24 +235,23 @@ def case(rng):
 
 
 def compiled_case(rng):
-    """a comparison, of any two, or a truncation that fits"""
+    """one that is no invalid or unimplemented operation, or a comparison of any two"""
     while True:
-        fmt, fn, registers, fcr, _, fs, ft, fd = case(rng)
-        if fmt not in KIND:
+        fmt, fn, registers, fcr, full, fs, ft, fd = case(rng)
+        fcr &= 3 | CONDITION | FS
+        x, y = registers[(fs if full else fs & ~1) - 2], registers[ft - 2]
+        if fn < 0x30 and operation(fmt, fn, x, y, fcr)[1] & (E | V):
             continue
-        fn = rng.choice((9, 13) + tuple(range(0x30, 0x40)))
-        fcr &= 3 | CONDITION
-        x, y = registers[fs - 2], registers[ft - 2]
-        if fn < 0x30 and operation(fmt, fn, x, y, 0)[1] & E:
-            continue
-        return fmt, fn, registers, fcr, True, fs, ft, fd
+        return fmt, fn, registers, fcr, full, fs, ft, fd
 
 
 def compiled_expected(fmt, fn, a, b, fcr):
-    """as expected's: nothing is inexact, and an invalid operation is one of those that
-    signal NaNs, any of them"""
-    result, _, condition = operation(fmt, fn, a, b, fcr)
+    """as expected's, without the cause and flags but for an invalid operation of the
+    comparisons that signal NaNs, any of them; and what is too small is always 0"""
+    result, cause, condition = operation(fmt, fn, a, b, fcr)
     if condition is None:
+        if cause & U:
+            result &= 1 << WIDTH[{0x20: S, 0x21: D}.get(fn, fmt)] - 1
         return result, fcr, False
     unordered = max(unpack(fmt, v & (1 << WIDTH[fmt]) - 1)[0] for v in (a, b)) > 2
     fcr = fcr & ~CONDITION | condition * CONDITION
@@ -348,9 +348,9 @@ def main():
                     if result is not None:
                         want[fd - 6] = result
                     got = [f6h << 32 | f6l, f7h << 32 | f7l, status, cause & 0x7c]
-                    if cpu == COMPILED and fn == 13:
-                        # which leaves the upper half as it was
-                        got[fd - 6], want[fd - 6] = got[fd - 6] & 0xffffffff, want[fd - 6] & 0xffffffff
+                    if cpu == COMPILED and fn < 0x30:
+                        # the last of a page is run as the interpreters do, and has them
+                        got[2] &= ~0xf03c
                     if got != want:
                         wrong += 1
                         if wrong <= 8:

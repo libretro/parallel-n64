@@ -540,7 +540,7 @@ int savestates_load_m64p(const unsigned char *data, size_t size)
    *r4300_cp1_fcr0(&g_dev.r4300.cp1) = GETDATA(curr, uint32_t);
    FCR31 = GETDATA(curr, uint32_t);
    *r4300_cp1_fcr31(&g_dev.r4300.cp1) = FCR31;
-   update_x86_rounding_mode(&g_dev.r4300.cp1);
+   g_dev.r4300.cp1.mxcsr = cp1_mxcsr(FCR31);
 
    for (i = 0; i < 32; i++)
    {

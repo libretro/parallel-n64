@@ -54,10 +54,8 @@
 #endif
 
 
-/* These are constants with addresses so that FLDCW can read them */
-static const uint16_t round_mode = 0x33f;
-static const uint16_t ceil_mode  = 0xb3f;
-static const uint16_t floor_mode = 0x73f;
+/* MXCSR for ROUND, in memory as LDMXCSR wants it */
+static const uint32_t nearest_mxcsr = 0x1f80;
 
 static const unsigned int precomp_instr_size = sizeof(struct precomp_instr);
 
@@ -5124,39 +5122,48 @@ void gen_CTC1(struct r4300_core* r4300)
         return;
     }
     mov_xreg32_m32rel(EAX, (unsigned int*)r4300->recomp.dst->f.r.rt);
+    and_eax_imm32(0x0183ffff);
     mov_m32rel_xreg32((unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1)), EAX);
-    and_eax_imm32(3);
 
-    cmp_eax_imm32(0);
-    jne_rj(13);
-    mov_m32rel_imm32((unsigned int*)&r4300->cp1.rounding_mode, 0x33F); // 11
-    jmp_imm_short(51); // 2
-
-    cmp_eax_imm32(1); // 5
-    jne_rj(13); // 2
-    mov_m32rel_imm32((unsigned int*)&r4300->cp1.rounding_mode, 0xF3F); // 11
-    jmp_imm_short(31); // 2
-
-    cmp_eax_imm32(2); // 5
-    jne_rj(13); // 2
-    mov_m32rel_imm32((unsigned int*)&r4300->cp1.rounding_mode, 0xB3F); // 11
-    jmp_imm_short(11); // 2
-
-    mov_m32rel_imm32((unsigned int*)&r4300->cp1.rounding_mode, 0x73F); // 11
-
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    /* cp1_mxcsr(), in code */
+    mov_reg32_reg32(EBX, EAX);
+    neg_reg32(EBX);
+    and_reg32_imm32(EBX, 3);
+    shl_reg32_imm8(EBX, 13);
+    shr_reg32_imm8(EAX, 24 - 15);
+    and_eax_imm32(0x8000);
+    or_reg32_reg32(EAX, EBX);
+    or_reg32_imm32(EAX, 0x1f80);
+    cmp_xreg32_m32rel(EAX, (unsigned int*)&r4300->cp1.mxcsr);
+    je_rj(0);
+    jump_start_rel8(r4300);
+    mov_m32rel_xreg32((unsigned int*)&r4300->cp1.mxcsr, EAX);
+    ldmxcsr_m32rel(&r4300->cp1.mxcsr);
+    jump_end_rel8(r4300);
 #endif
 }
 
 /* CP1 computational instructions */
 
-/* The address of the FPU register @reg, of 64 bits or not, in @to */
-static void genfpr_address(struct r4300_core* r4300, int to, unsigned int reg, int wide)
+/* As the interpreters do (CP1_FS, CP1_FT and CP1_FD in mips_instructions.def), a
+ * result is all 64 bits of its register, and only the first operand's register
+ * loses the lowest bit of its number without Status' FR bit. The address of any
+ * other is known here. */
+#define FPR_FT(r4300) (&(r4300)->cp1.regs[(r4300)->recomp.dst->f.cf.ft])
+#define FPR_FD(r4300) (&(r4300)->cp1.regs[(r4300)->recomp.dst->f.cf.fd])
+
+/* The address of the first operand, or NULL with it in RAX */
+static const cp1_reg* genfpr_fs(struct r4300_core* r4300)
 {
-    mov_xreg64_m64rel(to, wide
-            ? (unsigned long long *)&r4300_cp1_regs_double(&r4300->cp1)[reg]
-            : (unsigned long long *)&r4300_cp1_regs_simple(&r4300->cp1)[reg]);
+    const unsigned int fs = r4300->recomp.dst->f.cf.fs;
+    if (!(fs & 1))
+        return &r4300->cp1.regs[fs];
+    mov_xreg64_m64rel(RAX, (unsigned long long *)&r4300->cp1.regs_double[fs]);
+    return NULL;
 }
+
+/* The prefix of SSE's for one number, of 64 bits or not */
+#define SSE_SCALAR(wide) ((wide) ? 0xF2 : 0xF3)
 
 /* C.cond, by the bits of its condition: 1 for unordered, 2 for equal, 4 for less
  * than, and 8 for one that is an invalid operation with a NaN */
@@ -5164,23 +5171,23 @@ static void gencompare(struct r4300_core* r4300, unsigned int cond, int wide)
 {
     unsigned int* fcr31 = (unsigned int*)&(*r4300_cp1_fcr31(&r4300->cp1));
     static const unsigned char predicate[4] = { 0, 0, 1, 2 };   /* (none), EQ, LT, LE */
+    const cp1_reg* fs;
 
     gencheck_cop1_unusable(r4300);
-    genfpr_address(r4300, RAX, r4300->recomp.dst->f.cf.fs, wide);
-    genfpr_address(r4300, RCX, r4300->recomp.dst->f.cf.ft, wide);
+    fs = genfpr_fs(r4300);
 
     /* a mask each of what holds, without a branch: none for a NaN but the second */
     if (cond & 6)
     {
-        sse_scalar_xmm_preg64(wide, 0x10, 0, RAX);   /* movss xmm0, [rax] */
-        sse_scalar_xmm_preg64(wide, 0xC2, 0, RCX);   /* cmpss xmm0, [rcx], ... */
+        sse_reg_mrel(SSE_SCALAR(wide), 0, 0x10, 0, fs);              /* movss xmm0, fs */
+        sse_reg_mrel(SSE_SCALAR(wide), 0, 0xC2, 0, FPR_FT(r4300));   /* cmpss xmm0, ft, ... */
         put8(predicate[(cond >> 1) & 3]);
         movd_reg32_xmm(EBX, 0);
     }
     if (cond & 9)
     {
-        sse_scalar_xmm_preg64(wide, 0x10, 1, RAX);
-        sse_scalar_xmm_preg64(wide, 0xC2, 1, RCX);
+        sse_reg_mrel(SSE_SCALAR(wide), 0, 0x10, 1, fs);
+        sse_reg_mrel(SSE_SCALAR(wide), 0, 0xC2, 1, FPR_FT(r4300));
         put8(3);                                     /* UNORD */
         movd_reg32_xmm(EDX, 1);
     }
@@ -5201,17 +5208,105 @@ static void gencompare(struct r4300_core* r4300, unsigned int cond, int wide)
     mov_m32rel_xreg32(fcr31, EAX);
 }
 
-/* TRUNC.W and TRUNC.L: that of SSE needs no rounding mode set and put back */
-static void gentruncate(struct r4300_core* r4300, int wide, int to_long)
+/* ADD, SUB, MUL and DIV. MXCSR has the game's rounding mode (cp1_mxcsr()). */
+static void genarithmetic(struct r4300_core* r4300, unsigned char op, int wide)
 {
     gencheck_cop1_unusable(r4300);
-    genfpr_address(r4300, RAX, r4300->recomp.dst->f.cf.fs, wide);
-    genfpr_address(r4300, RCX, r4300->recomp.dst->f.cf.fd, to_long);
-    cvtt_reg_preg64(wide, to_long, EBX, RAX);
-    if (to_long)
-        mov_preg64pimm8_reg64(RCX, 0, RBX);
+    sse_reg_mrel(SSE_SCALAR(wide), 0, 0x10, 0, genfpr_fs(r4300));    /* movss: the rest is 0 */
+    sse_reg_mrel(SSE_SCALAR(wide), 0, op, 0, FPR_FT(r4300));
+    movq_m64rel_xmm(FPR_FD(r4300), 0);
+}
+
+/* SQRT, and CVT to floating point from that or, for 2A, an integer */
+static void gentofloat(struct r4300_core* r4300, unsigned char op, int wide, int from_long)
+{
+    gencheck_cop1_unusable(r4300);
+    xorps_xmm_xmm(0, 0);
+    sse_reg_mrel(SSE_SCALAR(wide), from_long, op, 0, genfpr_fs(r4300));
+    movq_m64rel_xmm(FPR_FD(r4300), 0);
+}
+
+/* To an integer: CVT, as MXCSR has it, and for @mode ROUND, TRUNC, CEIL or FLOOR */
+enum { CVT = -1, ROUND, TRUNC, CEIL, FLOOR };
+
+static void gentointeger(struct r4300_core* r4300, int mode, int wide, int to_long)
+{
+    const int prefix = SSE_SCALAR(wide);
+    const cp1_reg* fs;
+
+    gencheck_cop1_unusable(r4300);
+    fs = genfpr_fs(r4300);
+    if (mode == ROUND)
+        ldmxcsr_m32rel(&nearest_mxcsr);
+    sse_reg_mrel(prefix, to_long, mode >= TRUNC ? 0x2C : 0x2D, EBX, fs);
+    if (mode == ROUND)
+        ldmxcsr_m32rel(&r4300->cp1.mxcsr);
+    else if (mode > TRUNC)
+    {
+        /* what was cut off is one more or less where that was the wrong way, which
+         * is quicker to see than to set MXCSR twice: xmm0 is the integer again
+         * (exactly: it has no more bits than the operand) and xmm1 the operand */
+        const int less = mode == FLOOR, more = !less;
+        sse_reg_mrel(prefix, 0, 0x10, 1, fs);
+        xorps_xmm_xmm(0, 0);
+        sse_reg_reg(prefix, to_long, 0x2A, 0, EBX);      /* cvtsi2ss xmm0, ebx */
+        sse_reg_reg(prefix, 0, 0xC2, less, more);        /* cmpltss */
+        put8(1);
+        movd_reg32_xmm(EDX, less);                       /* a mask: 0 or -1 */
+        if (!to_long)
+        {
+            if (less)
+                add_reg32_reg32(EBX, EDX);
+            else
+                sub_reg32_reg32(EBX, EDX);
+        }
+        else
+        {
+            movsxd_reg64_reg32(RDX, EDX);
+            if (less)
+                add_reg64_reg64(RBX, RDX);
+            else
+                sub_reg64_reg64(RBX, RDX);
+        }
+    }
+    mov_m64rel_xreg64((unsigned long long *)FPR_FD(r4300), RBX);
+}
+
+/* The first operand in RBX */
+static void genfpr_load(struct r4300_core* r4300, int wide)
+{
+    const cp1_reg* fs = genfpr_fs(r4300);
+    if (wide)
+    {
+        if (fs)
+            mov_xreg64_m64rel(RBX, (unsigned long long *)fs);
+        else
+            mov_reg64_preg64(RBX, RAX);
+    }
     else
-        mov_preg64_reg32(RCX, EBX);
+    {
+        if (fs)
+            mov_xreg32_m32rel(EBX, (unsigned int *)fs);
+        else
+            mov_reg32_preg64(EBX, RAX);
+    }
+}
+
+/* MOV, which has all 64 bits in any format */
+static void genfpr_mov(struct r4300_core* r4300)
+{
+    gencheck_cop1_unusable(r4300);
+    genfpr_load(r4300, 1);
+    mov_m64rel_xreg64((unsigned long long *)FPR_FD(r4300), RBX);
+}
+
+/* ABS, and NEG where @flip */
+static void genfpr_sign(struct r4300_core* r4300, int flip, int wide)
+{
+    gencheck_cop1_unusable(r4300);
+    genfpr_load(r4300, wide);
+    btr_reg64_imm8(flip, RBX, wide ? 63 : 31);
+    mov_m64rel_xreg64((unsigned long long *)FPR_FD(r4300), RBX);
 }
 
 void gen_CP1_ABS_S(struct r4300_core* r4300)
@@ -5222,12 +5317,7 @@ void gen_CP1_ABS_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ABS_S
     gencallinterp(r4300, (unsigned long long)cached_interp_ABS_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fabs_();
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    genfpr_sign(r4300, 0, 0);
 #endif
 }
 
@@ -5239,12 +5329,7 @@ void gen_CP1_ABS_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ABS_D
     gencallinterp(r4300, (unsigned long long)cached_interp_ABS_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fabs_();
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    genfpr_sign(r4300, 0, 1);
 #endif
 }
 
@@ -5256,13 +5341,7 @@ void gen_CP1_ADD_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ADD_S
     gencallinterp(r4300, (unsigned long long)cached_interp_ADD_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fadd_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    genarithmetic(r4300, 0x58, 0);
 #endif
 }
 
@@ -5274,13 +5353,7 @@ void gen_CP1_ADD_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ADD_D
     gencallinterp(r4300, (unsigned long long)cached_interp_ADD_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fadd_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    genarithmetic(r4300, 0x58, 1);
 #endif
 }
 
@@ -5292,13 +5365,7 @@ void gen_CP1_DIV_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_DIV_S
     gencallinterp(r4300, (unsigned long long)cached_interp_DIV_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fdiv_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    genarithmetic(r4300, 0x5E, 0);
 #endif
 }
 
@@ -5310,13 +5377,7 @@ void gen_CP1_DIV_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_DIV_D
     gencallinterp(r4300, (unsigned long long)cached_interp_DIV_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fdiv_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    genarithmetic(r4300, 0x5E, 1);
 #endif
 }
 
@@ -5328,11 +5389,7 @@ void gen_CP1_MOV_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_MOV_S
     gencallinterp(r4300, (unsigned long long)cached_interp_MOV_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    mov_reg32_preg64(EBX, RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    mov_preg64_reg32(RAX, EBX);
+    genfpr_mov(r4300);
 #endif
 }
 
@@ -5344,13 +5401,7 @@ void gen_CP1_MOV_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_MOV_D
     gencallinterp(r4300, (unsigned long long)cached_interp_MOV_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    mov_reg32_preg64(EBX, RAX);
-    mov_reg32_preg64pimm32(ECX, RAX, 4);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    mov_preg64_reg32(RAX, EBX);
-    mov_preg64pimm32_reg32(RAX, 4, ECX);
+    genfpr_mov(r4300);
 #endif
 }
 
@@ -5362,13 +5413,7 @@ void gen_CP1_MUL_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_MUL_S
     gencallinterp(r4300, (unsigned long long)cached_interp_MUL_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fmul_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    genarithmetic(r4300, 0x59, 0);
 #endif
 }
 
@@ -5380,13 +5425,7 @@ void gen_CP1_MUL_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_MUL_D
     gencallinterp(r4300, (unsigned long long)cached_interp_MUL_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fmul_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    genarithmetic(r4300, 0x59, 1);
 #endif
 }
 
@@ -5398,12 +5437,7 @@ void gen_CP1_NEG_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_NEG_S
     gencallinterp(r4300, (unsigned long long)cached_interp_NEG_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fchs();
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    genfpr_sign(r4300, 1, 0);
 #endif
 }
 
@@ -5415,12 +5449,7 @@ void gen_CP1_NEG_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_NEG_D
     gencallinterp(r4300, (unsigned long long)cached_interp_NEG_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fchs();
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    genfpr_sign(r4300, 1, 1);
 #endif
 }
 
@@ -5432,12 +5461,7 @@ void gen_CP1_SQRT_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_SQRT_S
     gencallinterp(r4300, (unsigned long long)cached_interp_SQRT_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    fsqrt();
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    gentofloat(r4300, 0x51, 0, 0);
 #endif
 }
 
@@ -5449,12 +5473,7 @@ void gen_CP1_SQRT_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_SQRT_D
     gencallinterp(r4300, (unsigned long long)cached_interp_SQRT_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    fsqrt();
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    gentofloat(r4300, 0x51, 1, 0);
 #endif
 }
 
@@ -5466,13 +5485,7 @@ void gen_CP1_SUB_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_SUB_S
     gencallinterp(r4300, (unsigned long long)cached_interp_SUB_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fsub_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    genarithmetic(r4300, 0x5C, 0);
 #endif
 }
 
@@ -5484,13 +5497,7 @@ void gen_CP1_SUB_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_SUB_D
     gencallinterp(r4300, (unsigned long long)cached_interp_SUB_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.ft]));
-    fsub_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    genarithmetic(r4300, 0x5C, 1);
 #endif
 }
 
@@ -5502,7 +5509,7 @@ void gen_CP1_TRUNC_W_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_W_S
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_W_S, 0);
 #else
-    gentruncate(r4300, 0, 0);
+    gentointeger(r4300, TRUNC, 0, 0);
 #endif
 }
 
@@ -5514,7 +5521,7 @@ void gen_CP1_TRUNC_W_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_W_D
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_W_D, 0);
 #else
-    gentruncate(r4300, 1, 0);
+    gentointeger(r4300, TRUNC, 1, 0);
 #endif
 }
 
@@ -5526,7 +5533,7 @@ void gen_CP1_TRUNC_L_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_L_S
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_L_S, 0);
 #else
-    gentruncate(r4300, 0, 1);
+    gentointeger(r4300, TRUNC, 0, 1);
 #endif
 }
 
@@ -5538,7 +5545,7 @@ void gen_CP1_TRUNC_L_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_TRUNC_L_D
     gencallinterp(r4300, (unsigned long long)cached_interp_TRUNC_L_D, 0);
 #else
-    gentruncate(r4300, 1, 1);
+    gentointeger(r4300, TRUNC, 1, 1);
 #endif
 }
 
@@ -5550,13 +5557,7 @@ void gen_CP1_ROUND_W_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ROUND_W_S
     gencallinterp(r4300, (unsigned long long)cached_interp_ROUND_W_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&round_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, ROUND, 0, 0);
 #endif
 }
 
@@ -5568,13 +5569,7 @@ void gen_CP1_ROUND_W_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ROUND_W_D
     gencallinterp(r4300, (unsigned long long)cached_interp_ROUND_W_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&round_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, ROUND, 1, 0);
 #endif
 }
 
@@ -5586,13 +5581,7 @@ void gen_CP1_ROUND_L_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ROUND_L_S
     gencallinterp(r4300, (unsigned long long)cached_interp_ROUND_L_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&round_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, ROUND, 0, 1);
 #endif
 }
 
@@ -5604,13 +5593,7 @@ void gen_CP1_ROUND_L_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_ROUND_L_D
     gencallinterp(r4300, (unsigned long long)cached_interp_ROUND_L_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&round_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, ROUND, 1, 1);
 #endif
 }
 
@@ -5622,13 +5605,7 @@ void gen_CP1_CEIL_W_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CEIL_W_S
     gencallinterp(r4300, (unsigned long long)cached_interp_CEIL_W_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&ceil_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, CEIL, 0, 0);
 #endif
 }
 
@@ -5640,13 +5617,7 @@ void gen_CP1_CEIL_W_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CEIL_W_D
     gencallinterp(r4300, (unsigned long long)cached_interp_CEIL_W_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&ceil_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, CEIL, 1, 0);
 #endif
 }
 
@@ -5658,13 +5629,7 @@ void gen_CP1_CEIL_L_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CEIL_L_S
     gencallinterp(r4300, (unsigned long long)cached_interp_CEIL_L_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&ceil_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, CEIL, 0, 1);
 #endif
 }
 
@@ -5676,13 +5641,7 @@ void gen_CP1_CEIL_L_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CEIL_L_D
     gencallinterp(r4300, (unsigned long long)cached_interp_CEIL_L_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&ceil_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, CEIL, 1, 1);
 #endif
 }
 
@@ -5694,13 +5653,7 @@ void gen_CP1_FLOOR_W_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_FLOOR_W_S
     gencallinterp(r4300, (unsigned long long)cached_interp_FLOOR_W_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&floor_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, FLOOR, 0, 0);
 #endif
 }
 
@@ -5712,13 +5665,7 @@ void gen_CP1_FLOOR_W_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_FLOOR_W_D
     gencallinterp(r4300, (unsigned long long)cached_interp_FLOOR_W_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&floor_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, FLOOR, 1, 0);
 #endif
 }
 
@@ -5730,13 +5677,7 @@ void gen_CP1_FLOOR_L_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_FLOOR_L_S
     gencallinterp(r4300, (unsigned long long)cached_interp_FLOOR_L_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&floor_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, FLOOR, 0, 1);
 #endif
 }
 
@@ -5748,13 +5689,7 @@ void gen_CP1_FLOOR_L_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_FLOOR_L_D
     gencallinterp(r4300, (unsigned long long)cached_interp_FLOOR_L_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    fldcw_m16rel((unsigned short*)&floor_mode);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
-    fldcw_m16rel((unsigned short*)&r4300->cp1.rounding_mode);
+    gentointeger(r4300, FLOOR, 1, 1);
 #endif
 }
 
@@ -5766,11 +5701,7 @@ void gen_CP1_CVT_S_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_S_D
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_S_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    gentofloat(r4300, 0x5A, 1, 0);
 #endif
 }
 
@@ -5782,11 +5713,7 @@ void gen_CP1_CVT_S_W(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_S_W
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_S_W, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fild_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    gentofloat(r4300, 0x2A, 0, 0);
 #endif
 }
 
@@ -5798,11 +5725,7 @@ void gen_CP1_CVT_S_L(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_S_L
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_S_L, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fild_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_dword(RAX);
+    gentofloat(r4300, 0x2A, 0, 1);
 #endif
 }
 
@@ -5814,11 +5737,7 @@ void gen_CP1_CVT_D_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_D_S
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_D_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    gentofloat(r4300, 0x5A, 0, 0);
 #endif
 }
 
@@ -5830,11 +5749,7 @@ void gen_CP1_CVT_D_W(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_D_W
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_D_W, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fild_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    gentofloat(r4300, 0x2A, 1, 0);
 #endif
 }
 
@@ -5846,11 +5761,7 @@ void gen_CP1_CVT_D_L(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_D_L
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_D_L, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fild_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fstp_preg64_qword(RAX);
+    gentofloat(r4300, 0x2A, 1, 1);
 #endif
 }
 
@@ -5862,11 +5773,7 @@ void gen_CP1_CVT_W_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_W_S
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_W_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
+    gentointeger(r4300, CVT, 0, 0);
 #endif
 }
 
@@ -5878,11 +5785,7 @@ void gen_CP1_CVT_W_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_W_D
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_W_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_dword(RAX);
+    gentointeger(r4300, CVT, 1, 0);
 #endif
 }
 
@@ -5894,11 +5797,7 @@ void gen_CP1_CVT_L_S(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_L_S
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_L_S, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_simple(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_dword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
+    gentointeger(r4300, CVT, 0, 1);
 #endif
 }
 
@@ -5910,11 +5809,7 @@ void gen_CP1_CVT_L_D(struct r4300_core* r4300)
 #ifdef INTERPRET_CP1_CVT_L_D
     gencallinterp(r4300, (unsigned long long)cached_interp_CVT_L_D, 0);
 #else
-    gencheck_cop1_unusable(r4300);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fs]));
-    fld_preg64_qword(RAX);
-    mov_xreg64_m64rel(RAX, (unsigned long long *)(&(r4300_cp1_regs_double(&r4300->cp1))[r4300->recomp.dst->f.cf.fd]));
-    fistp_preg64_qword(RAX);
+    gentointeger(r4300, CVT, 1, 1);
 #endif
 }
 

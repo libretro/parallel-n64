@@ -1652,7 +1652,11 @@ DECLARE_INSTRUCTION(CTC1)
         /* FS, C, cause, enables, flags and rounding mode; the rest reads 0 */
         uint32_t fcr31 = (uint32_t)rrt32 & UINT32_C(0x0183ffff);
         (*r4300_cp1_fcr31(&r4300->cp1)) = fcr31;
-        update_x86_rounding_mode(&r4300->cp1);
+        r4300->cp1.mxcsr = cp1_mxcsr(fcr31);
+#ifdef HAVE_DYNAREC_HACKTARUX
+        /* (when the recompiler has this run here) */
+        _mm_setcsr(r4300->cp1.mxcsr);
+#endif
         /* a cause with its enable set, or unimplemented, traps at once */
         if ((fcr31 & UINT32_C(0x00020000))
          || ((fcr31 >> 12) & (fcr31 >> 7) & UINT32_C(0x1f)))
@@ -1788,13 +1792,13 @@ CP1_INSTRUCTION(CVT_D_W, fpu_cvt_d_w(CP1_FCR31, (uint32_t)CP1_FS, CP1_FD))
 CP1_INSTRUCTION(CVT_D_L, fpu_cvt_d_l(CP1_FCR31, CP1_FS, CP1_FD))
 
 /* CP1 relational instructions. The Hacktarux recompiler has these run here as
- * well: with its own registers, and like all it compiles without exceptions. */
+ * well: like all that it compiles without exceptions. */
 #define CP1_COMPARE(name, cond, compiled) \
 CP1_INSTRUCTION(name##_S, r4300->emumode == EMUMODE_DYNAREC \
-    ? (compiled##_s(CP1_FCR31, r4300->cp1.regs_simple[cffs], r4300->cp1.regs_simple[cfft]), 1) \
+    ? (compiled##_s(CP1_FCR31, (const float*)r4300->cp1.regs_double[cffs], (const float*)&r4300->cp1.regs[cfft]), 1) \
     : fpu_compare_s(CP1_FCR31, cond, (uint32_t)CP1_FS, (uint32_t)CP1_FT)) \
 CP1_INSTRUCTION(name##_D, r4300->emumode == EMUMODE_DYNAREC \
-    ? (compiled##_d(CP1_FCR31, r4300->cp1.regs_double[cffs], r4300->cp1.regs_double[cfft]), 1) \
+    ? (compiled##_d(CP1_FCR31, (const double*)r4300->cp1.regs_double[cffs], (const double*)&r4300->cp1.regs[cfft]), 1) \
     : fpu_compare_d(CP1_FCR31, cond, CP1_FS, CP1_FT))
 
 CP1_COMPARE(C_F, 0, c_f)
