@@ -3040,7 +3040,7 @@ vkr_renderer *vkr_create_d3d11(const struct retro_hw_render_interface_d3d11 *d3d
             raster_state(r, c, t, 0, 0.f, 0.f);
    }
 
-   r->worker = rdp_worker_new(NULL, shader_work, r);
+   r->worker = rdp_worker_new(NULL, shader_work, r, 0);
    if (!r->worker)
       goto fail;
    end_turn(r);

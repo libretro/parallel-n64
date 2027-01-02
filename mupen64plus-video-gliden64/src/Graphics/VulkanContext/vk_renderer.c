@@ -5702,7 +5702,7 @@ vkr_renderer *vkr_create_lent(const struct retro_hw_render_interface_vulkan *vk,
       d->layout = VK_IMAGE_LAYOUT_GENERAL;
    }
 
-   r->worker = rdp_worker_new(NULL, pipeline_work, r);
+   r->worker = rdp_worker_new(NULL, pipeline_work, r, RDP_WORKER_COMPILES);
    if (!r->worker)
       goto fail;
    create_depth_resolve_pass(r);

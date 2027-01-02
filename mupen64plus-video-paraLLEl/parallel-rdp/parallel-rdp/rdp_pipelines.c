@@ -205,7 +205,7 @@ bool rdp_pipeline_builder_init(rdp_pipeline_builder_t *b, granite_device_t *devi
 
 	rdp_pipeline_builder_free(b);
 	b->device = device;
-	if (!(b->worker = rdp_worker_new(worker_start, worker_work, b)))
+	if (!(b->worker = rdp_worker_new(worker_start, worker_work, b, RDP_WORKER_COMPILES)))
 		return false;
 
 	/* All a miss needs, so that it allocates nothing mid-game. Without

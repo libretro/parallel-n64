@@ -90,7 +90,7 @@ bool rdp_timeline_init(rdp_timeline_t *t, granite_device_t *device)
 	t->device = device;
 	retro_atomic_size_init(&t->done, 0);
 	mpsc_stack_init(&t->returned);
-	t->worker = rdp_worker_new(NULL, work, t);
+	t->worker = rdp_worker_new(NULL, work, t, 0);
 	return t->worker != NULL;
 }
 

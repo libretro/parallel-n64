@@ -38,6 +38,8 @@
  * Without lock-free atomics there is no thread at all: rdp_worker_push()
  * runs the work on the calling thread. */
 
+#include <stddef.h>
+
 #include <boolean.h>
 #include <retro_common_api.h>
 #include <queues/mpsc_stack.h>
@@ -55,8 +57,15 @@ typedef void (*rdp_worker_work_t)(void *user, mpsc_stack_node_t *item);
 /* rdp_worker_wait()'s condition, evaluated on the waiting thread. */
 typedef bool (*rdp_worker_pred_t)(void *ctx);
 
+/* The stack of a worker whose work calls into a driver that compiles: one
+ * that does so on the calling thread, as Mesa's do, goes far deeper than what
+ * a console's thread has by default (128 KB on the Switch and the Switch 2),
+ * and macOS gives one 512 KB. */
+#define RDP_WORKER_COMPILES ((size_t)4 * 1024 * 1024)
+
+/* @stack is the thread's, in bytes; 0 is the platform's own default. */
 rdp_worker_t *rdp_worker_new(rdp_worker_start_t start,
-      rdp_worker_work_t work, void *user);
+      rdp_worker_work_t work, void *user, size_t stack);
 
 /* Any thread. */
 void rdp_worker_push(rdp_worker_t *w, mpsc_stack_node_t *item);

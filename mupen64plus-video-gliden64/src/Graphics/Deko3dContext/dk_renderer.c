@@ -3138,7 +3138,7 @@ vkr_renderer *vkr_create_deko3d(const struct retro_hw_render_interface_deko3d *d
    if (!r->images[r->dummy_storage].dkr_s.dkr_made)
       goto fail;
 
-   r->worker = rdp_worker_new(NULL, shader_work, r);
+   r->worker = rdp_worker_new(NULL, shader_work, r, 0);
    if (!r->worker)
       goto fail;
    return r;

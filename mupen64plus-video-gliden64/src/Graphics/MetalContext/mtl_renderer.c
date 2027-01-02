@@ -3371,7 +3371,7 @@ vkr_renderer *vkr_create_metal(const struct retro_hw_render_interface_metal *met
       end_pass(r);
    }
 
-   r->worker = rdp_worker_new(NULL, pipeline_work, r);
+   r->worker = rdp_worker_new(NULL, pipeline_work, r, 0);
    if (!r->worker)
       goto end;
    prewarm(r, (const uint8_t*)cache, cache_size);

@@ -4907,7 +4907,7 @@ vkr_renderer *vkr_create_d3d12(const struct retro_hw_render_interface_d3d12 *d3d
    r->dummy_storage = make_dummy(r, VKR_FMT_R32F, 1);
    r->dummy_ms = r->cfg.msaa ? make_dummy(r, VKR_FMT_RGBA8, (unsigned)r->cfg.msaa) : 0;
 
-   r->worker = rdp_worker_new(NULL, pipeline_work, r);
+   r->worker = rdp_worker_new(NULL, pipeline_work, r, 0);
    if (!r->worker)
       goto fail;
    prewarm(r, cached_states, cached.n_states);

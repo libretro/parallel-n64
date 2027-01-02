@@ -98,9 +98,10 @@ static void rdp_worker_loop(void *data)
 }
 
 rdp_worker_t *rdp_worker_new(rdp_worker_start_t start,
-      rdp_worker_work_t work, void *user)
+      rdp_worker_work_t work, void *user, size_t stack)
 {
    rdp_worker_t *w = (rdp_worker_t*)calloc(1, sizeof(*w));
+   (void)stack; /* (no thread without lock-free atomics) */
    if (!w)
       return NULL;
 
@@ -113,7 +114,7 @@ rdp_worker_t *rdp_worker_new(rdp_worker_start_t start,
 #if defined(RETRO_ATOMIC_LOCK_FREE)
    if (     retro_eventcount_init(&w->work_ec)
          && retro_eventcount_init(&w->done_ec))
-      w->thread = sthread_create(rdp_worker_loop, w);
+      w->thread = sthread_create_with_stack_size(rdp_worker_loop, w, stack);
 #endif
 
    if (!w->thread)
