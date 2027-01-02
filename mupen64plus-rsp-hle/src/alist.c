@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "alist.h"
+#include "alist_simd.h"
 #include "resample_hq.h"
 #include "arithmetics.h"
 #include "audio.h"
@@ -52,7 +53,7 @@ static void swap(int16_t **a, int16_t **b)
 
 static int16_t* sample(struct hle_t* hle, unsigned pos)
 {
-    return (int16_t*)hle->alist_buffer + ((pos ^ S) & 0xfff);
+    return (int16_t*)hle->alist_buffer + ((pos ^ S) & 0x7ff);
 }
 
 /* DMEM address of the state staging buffer shared by the plain audio
@@ -97,6 +98,25 @@ static void alist_envmix_mix(size_t n, int16_t** dst, const int16_t* gains, int1
         sample_mix(dst[i], src, gains[i]);
 }
 
+#ifdef ALIST_SIMD
+/* Whether eight samples at each of these may be taken together: none of them
+ * is among the seven after another's, where one that was just written would be
+ * read again */
+static bool envmix_apart(uint16_t dl, uint16_t dr, uint16_t wl, uint16_t wr, uint16_t in)
+{
+    const int at[5] = { dl, dr, wl, wr, in };
+    int i, j;
+
+    for (i = 1; i < 5; ++i)
+        for (j = 0; j < i; ++j) {
+            const int apart = at[i] - at[j];
+            if (apart != 0 && apart > -16 && apart < 16)
+                return false;
+        }
+    return true;
+}
+#endif
+
 /* The naudio ENVMIXER routes the input samples through vmulf before the
  * accumulating mix: src' = vmulf(src, +-0x7fff), with the sign selected by
  * the LSB of the dry (resp. wet) gain. vmulf(x, 0x7fff) is not the
@@ -104,7 +124,7 @@ static void alist_envmix_mix(size_t n, int16_t** dst, const int16_t* gains, int1
  * for bit-exact output. */
 static int16_t alist_envmix_premix(int16_t src, int16_t phase)
 {
-    return clamp_s16((((int32_t)src * phase) * 2 + 0x8000) >> 16);
+    return clamp_s16((int_fast32_t)((((int64_t)src * phase) * 2 + 0x8000) >> 16));
 }
 
 static int16_t ramp_step(struct ramp_t* ramp)
@@ -177,8 +197,19 @@ void alist_set_address(struct hle_t* hle, uint32_t so, uint32_t *segments, size_
 void alist_clear(struct hle_t* hle, uint16_t dmem, uint32_t count)
 {
     while(count != 0) {
-        *alist_u8(hle, dmem++) = 0;
-        --count;
+        const uint32_t at   = dmem & 0xfff;
+        const uint32_t room = 0x1000 - at;
+        uint32_t run        = 1;
+
+        if ((at & 3) == 0 && count >= 4) {
+            /* whole words, as far as DMEM goes */
+            run = (count < room ? count : room) & ~3u;
+            memset(hle->alist_buffer + at, 0, run);
+        }
+        else
+            *alist_u8(hle, dmem) = 0;
+        dmem  += run;
+        count -= run;
     }
 }
 
@@ -1284,7 +1315,39 @@ void alist_envmix_lin(
         int16_t dry_mask = (dry & 1) ? -1 : 0;
         int16_t wet_mask = (wet & 1) ? -1 : 0;
 
-        for (m = 0; m < blocks; ++m) {
+        m = 0;
+#ifdef ALIST_SIMD
+        if (!ALIST_SIMD_OFF && envmix_apart(dmem_dl, dmem_dr, dmem_wl, dmem_wr, dmemi)) {
+            const v16 vdry = v16_set1(dry), vwet = v16_set1(wet);
+
+            for (; m < blocks; ++m) {
+                const int add = !init || m != 0;
+                const v16 l = v16_swap(v16_ramp(lane[0], rt[0], tgt[0], add));
+                const v16 r = v16_swap(v16_ramp(lane[1], rt[1], tgt[1], add));
+                v16 in_left = v16_load(in + 8*m), in_right = in_left;
+
+                switch (input_mode) {
+                case ALIST_ENVMIX_IN_VMULF:
+                    in_left  = v16_mulf(in_left,  v16_set1((m == 0) ? dry_scale0 : dry_phase));
+                    in_right = v16_mulf(in_right, v16_set1((m == 0) ? wet_scale0 : wet_phase));
+                    break;
+                case ALIST_ENVMIX_IN_VXOR:
+                    in_left  = v16_xor(in_left,  v16_set1(dry_mask));
+                    in_right = v16_xor(in_right, v16_set1(wet_mask));
+                    break;
+                default:
+                    break;
+                }
+
+                v16_store(dl + 8*m, v16_mix(v16_load(dl + 8*m), in_left,  v16_mulf(l, vdry)));
+                v16_store(dr + 8*m, v16_mix(v16_load(dr + 8*m), in_right, v16_mulf(r, vdry)));
+                v16_store(wl + 8*m, v16_mix(v16_load(wl + 8*m), in_left,  v16_mulf(l, vwet)));
+                v16_store(wr + 8*m, v16_mix(v16_load(wr + 8*m), in_right, v16_mulf(r, vwet)));
+            }
+        }
+#endif
+
+        for (; m < blocks; ++m) {
             int c;
             int16_t l_vol[8], r_vol[8];
 
@@ -1415,11 +1478,31 @@ void alist_envmix_nead(
         /* F-Zero X commits at entry: with the second wet lane zero it
          * runs a dry-only loop */
         bool skip_wet = wet_bypass && (v[5] == 0);
+#ifdef ALIST_SIMD
+        const bool simd = !ALIST_SIMD_OFF && envmix_apart(dmem_dl, dmem_dr, dmem_wl, dmem_wr, dmemi);
+#endif
 
     while (count != 0) {
         for (half = 0; half < halves; ++half) {
             unsigned lane = (halves == 2) ? half : 0;
-            for (i = 0; i < 8; ++i) {
+            i = 0;
+#ifdef ALIST_SIMD
+            if (simd) {
+                const v16 s = v16_load(in);
+                const v16 e = v16_set1((int16_t)v[4 + lane]);
+                const v16 l = v16_xor(v16_mulhu(s, v16_set1((int16_t)v[0 + lane])), v16_set1(xors[0]));
+                const v16 r = v16_xor(v16_mulhu(s, v16_set1((int16_t)v[2 + lane])), v16_set1(xors[1]));
+
+                v16_store(dl, v16_adds(v16_load(dl), l));
+                v16_store(dr, v16_adds(v16_load(dr), r));
+                if (!skip_wet) {
+                    v16_store(wl, v16_adds(v16_load(wl), v16_xor(v16_mulhu(l, e), v16_set1(xors[2]))));
+                    v16_store(wr, v16_adds(v16_load(wr), v16_xor(v16_mulhu(r, e), v16_set1(xors[3]))));
+                }
+                i = 8;
+            }
+#endif
+            for (; i < 8; ++i) {
                 int16_t s = in[i^S];
                 int16_t l = (int16_t)(((int32_t)s * v[0 + lane]) >> 16) ^ xors[0];
                 int16_t r = (int16_t)(((int32_t)s * v[2 + lane]) >> 16) ^ xors[1];
@@ -1463,6 +1546,20 @@ void alist_mix(struct hle_t* hle, uint16_t dmemo, uint16_t dmemi, uint16_t count
     uint16_t o = dmemo, i = dmemi;
 
     count >>= 1;
+
+#ifdef ALIST_SIMD
+    /* (a source just behind has what is written on the way) */
+    const unsigned behind = ((o & 0xffe) - (i & 0xffe)) & 0xffe;
+
+    if (!ALIST_SIMD_OFF && (behind == 0 || behind >= 16)) {
+        const v16 g = v16_set1(gain);
+
+        for (; count >= 8 && (o & 0xffe) <= 0xff0 && (i & 0xffe) <= 0xff0; count -= 8, o += 16, i += 16) {
+            uint8_t* const to = hle->alist_buffer + (o & 0xffe);
+            v16_store(to, v16_mix(v16_load(to), v16_load(hle->alist_buffer + (i & 0xffe)), g));
+        }
+    }
+#endif
 
     while(count != 0) {
         sample_mix((int16_t*)(hle->alist_buffer + (o & 0xffe)),
@@ -1791,6 +1888,60 @@ void alist_resample(
     alist_resample_save(hle, address, ipos, pitch_accu);
 }
 
+#ifdef ALIST_SIMD
+/* Eight samples of RESAMPLE, all of them read before any is written: each from
+ * four, every product clamped and then every sum */
+static void resample_eight(struct hle_t* hle, uint16_t* ipos, uint32_t* pitch_accu,
+        uint32_t pitch, uint16_t opos)
+{
+    uint64_t win[8], taps[8];
+    uint16_t pos = *ipos;
+    uint32_t accu = *pitch_accu;
+    v16 q[4], out;
+    unsigned k;
+
+    for (k = 0; k < 8; ++k) {
+        const unsigned at = pos & 0x7ff;
+
+        /* the last of the four lowest, as the words have them */
+        if (at < 0x7fa) {
+            const uint8_t* const from = hle->alist_buffer + ((at & ~1u) << 1);
+            uint32_t w[3];
+            memcpy(w, from, sizeof(w));
+            win[k] = (uint64_t)w[0] << 32 | w[1];
+            if (at & 1)
+                win[k] = win[k] << 16 | w[2] >> 16;
+        }
+        else {
+            unsigned i;
+            win[k] = 0;
+            for (i = 0; i < 4; ++i)
+                win[k] = win[k] << 16 | (uint16_t)*sample(hle, pos + i);
+        }
+        memcpy(&taps[k], RESAMPLE_LUT + ((accu & 0xfc00) >> 8), sizeof(taps[k]));
+        accu += pitch;
+        pos  += accu >> 16;
+        accu &= 0xffff;
+    }
+    *ipos       = pos;
+    *pitch_accu = accu;
+
+    for (k = 0; k < 4; ++k)
+        q[k] = v16_mulf(v16_load(win + 2*k), v16_reverse(v16_load(taps + 2*k)));
+    out = v16_pairs(v16_pairs(q[0], q[1]), v16_pairs(q[2], q[3]));
+
+    opos &= 0x7ff;
+    if (!(opos & 1) && opos <= 0x7f8)
+        v16_store(hle->alist_buffer + 2*opos, v16_swap(out));
+    else {
+        int16_t one[8];
+        v16_store(one, out);
+        for (k = 0; k < 8; ++k)
+            *sample(hle, opos + k) = one[k];
+    }
+}
+#endif
+
 void alist_resample_audio(
         struct hle_t* hle,
         uint16_t slab,
@@ -1821,6 +1972,9 @@ void alist_resample_audio(
     uint16_t residue;
     uint16_t aligned;
     unsigned i;
+#ifdef ALIST_SIMD
+    const bool simd = !ALIST_SIMD_OFF && !resample_hq_enabled();
+#endif
 
     /* The microcode tests its remaining count after the first SQV, so a
      * zero count still produces one 16-byte block. */
@@ -1869,6 +2023,15 @@ void alist_resample_audio(
          * not let a stored lane feed a later lane of the same block. */
         int16_t block[8];
         unsigned lane, batch = count < 8 ? count : 8;
+
+#ifdef ALIST_SIMD
+        if (simd && batch == 8) {
+            resample_eight(hle, &ipos, &pitch_accu, pitch, opos);
+            opos  += 8;
+            count -= 8;
+            continue;
+        }
+#endif
 
         for (lane = 0; lane < batch; ++lane) {
             const int16_t* lut = RESAMPLE_LUT + ((pitch_accu & 0xfc00) >> 8);
@@ -2056,6 +2219,9 @@ void alist_resample_naudio(
     uint16_t ipos;
     uint16_t opos = dmemo >> 1;
     unsigned i, b;
+#ifdef ALIST_SIMD
+    const bool simd = !ALIST_SIMD_OFF && !resample_hq_enabled();
+#endif
 
     ipos = (dmemi >> 1) - 4;
 
@@ -2079,6 +2245,15 @@ void alist_resample_naudio(
         uint32_t accu_snap = pitch_accu;
         uint16_t ipos_snap = ipos;
         unsigned n = (count < 8) ? count : 8;
+
+#ifdef ALIST_SIMD
+        if (simd && n == 8) {
+            resample_eight(hle, &ipos, &pitch_accu, pitch, opos);
+            opos  += 8;
+            count -= 8;
+            continue;
+        }
+#endif
 
         for (b = 0; b < n; ++b) {
             p[b]      = (uint16_t)((pitch_accu & 0xfc00) >> 8);

@@ -49,6 +49,23 @@ static void test_clamp_low(void)
           "VMADN: an in-range ACC[47:16] passes the low half through");
 }
 
+/* any bytes of DMEM, in the order the RSP has them, and round its end */
+static void test_clear(void)
+{
+    static struct hle_t hle;
+    unsigned at, count, i;
+    int ok = 1;
+
+    for (at = 0xfe0; at < 0xff0; ++at)
+        for (count = 0; count < 70; ++count) {
+            memset(hle.alist_buffer, 0xaa, sizeof(hle.alist_buffer));
+            alist_clear(&hle, (uint16_t)at, count);
+            for (i = 0; i < 0x1000; ++i)
+                ok &= hle.alist_buffer[i ^ S8] == (((i - at) & 0xfff) < count ? 0 : 0xaa);
+        }
+    CHECK(ok, "a clear of any bytes");
+}
+
 static void test_nead_clearbuff(void)
 {
     static struct hle_t hle;
@@ -206,6 +223,7 @@ static void test_nead_s8dec(void)
 int main(void)
 {
     test_clamp_low();
+    test_clear();
     test_nead_clearbuff();
     test_nead_multiply();
     test_nead_indexed();
