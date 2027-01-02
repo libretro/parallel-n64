@@ -120,6 +120,9 @@ void new_dynarec_unmap_pages(uint32_t start_address, uint32_t end_address);
 void new_dynarec_map_pages(uint32_t start_address, uint32_t end_address);
 void new_dynarec_init(void);
 void new_dyna_start(void);
+#if NEW_DYNAREC == NEW_DYNAREC_X86
+void new_dyna_start_x86(void);
+#endif
 void new_dynarec_cleanup(void);
 #ifdef HAVE_LIBNX
 int new_dynarec_prepare(void);

@@ -2668,6 +2668,61 @@ static int sra_has_upper(struct regstat *i_regs,int i)
   return get_reg(i_regs->regmap,rs1[i]|64)>=0&&!((i_regs->was32>>rs1[i])&1);
 }
 
+#if NEW_DYNAREC == NEW_DYNAREC_ARM || NEW_DYNAREC == NEW_DYNAREC_X86
+/* What hosts of 32 bits have no instruction for, the 64-bit integers, and all of
+ * it on those without a VFP or SSE2: by the interpreters' functions, on a copy of
+ * FCR31, as what is compiled has no exceptions. Comparisons leave theirs in the
+ * hot state. */
+static void fpu_insn(u_int insn,uint32_t fcr31)
+{
+  const cp1_reg *source=(const cp1_reg*)g_dev.r4300.new_dynarec_hot_state.cp1_regs_double[(insn>>11)&0x1f];
+  uint64_t fs=(uint64_t)source->dword;
+  uint64_t ft=(uint64_t)g_dev.r4300.cp1.regs[(insn>>16)&0x1f].dword;
+  int64_t *fd=&g_dev.r4300.cp1.regs[(insn>>6)&0x1f].dword;
+  uint32_t fn=insn&0x3f,fmt=(insn>>21)&0x1f,host=fpu_host_control();
+  int wide=fmt==0x11;
+
+  if(fn>=0x30) {
+    if(wide) fpu_compare_d(&fcr31,fn&15,fs,ft);
+    else fpu_compare_s(&fcr31,fn&15,(uint32_t)fs,(uint32_t)ft);
+    g_dev.r4300.new_dynarec_hot_state.cp1_fcr31=fcr31;
+  }
+  else if(fn>=0x24||(fn>=0x08&&fn<0x10)) {
+    uint32_t mode=fn>=0x24?fcr31&3:fn&3;
+    if(fn==0x25||fn<0x0c) {
+      if(wide) fpu_to_l_d(&fcr31,mode,fs,fd);
+      else fpu_to_l_s(&fcr31,mode,(uint32_t)fs,fd);
+    }
+    else if(wide) fpu_to_w_d(&fcr31,mode,fs,fd);
+    else fpu_to_w_s(&fcr31,mode,(uint32_t)fs,fd);
+  }
+  else switch(fmt<<8|fn) {
+    case 0x1000: fpu_add_s(&fcr31,(uint32_t)fs,(uint32_t)ft,fd);break;
+    case 0x1001: fpu_sub_s(&fcr31,(uint32_t)fs,(uint32_t)ft,fd);break;
+    case 0x1002: fpu_mul_s(&fcr31,(uint32_t)fs,(uint32_t)ft,fd);break;
+    case 0x1003: fpu_div_s(&fcr31,(uint32_t)fs,(uint32_t)ft,fd);break;
+    case 0x1004: fpu_sqrt_s(&fcr31,(uint32_t)fs,fd);break;
+    case 0x1005: fpu_abs_s(&fcr31,(uint32_t)fs,fd);break;
+    case 0x1007: fpu_neg_s(&fcr31,(uint32_t)fs,fd);break;
+    case 0x1100: fpu_add_d(&fcr31,fs,ft,fd);break;
+    case 0x1101: fpu_sub_d(&fcr31,fs,ft,fd);break;
+    case 0x1102: fpu_mul_d(&fcr31,fs,ft,fd);break;
+    case 0x1103: fpu_div_d(&fcr31,fs,ft,fd);break;
+    case 0x1104: fpu_sqrt_d(&fcr31,fs,fd);break;
+    case 0x1105: fpu_abs_d(&fcr31,fs,fd);break;
+    case 0x1107: fpu_neg_d(&fcr31,fs,fd);break;
+    case 0x1006: case 0x1106: fpu_mov(fs,fd);break;
+    case 0x1120: fpu_cvt_s_d(&fcr31,fs,fd);break;
+    case 0x1420: fpu_cvt_s_w(&fcr31,(uint32_t)fs,fd);break;
+    case 0x1520: fpu_cvt_s_l(&fcr31,fs,fd);break;
+    case 0x1021: fpu_cvt_d_s(&fcr31,(uint32_t)fs,fd);break;
+    case 0x1421: fpu_cvt_d_w(&fcr31,(uint32_t)fs,fd);break;
+    case 0x1521: fpu_cvt_d_l(&fcr31,fs,fd);break;
+  }
+  fpu_host_set_control(host);
+}
+#endif
+
 #if NEW_DYNAREC == NEW_DYNAREC_X86
 #include "x86/assem_x86.c"
 #elif NEW_DYNAREC == NEW_DYNAREC_X64

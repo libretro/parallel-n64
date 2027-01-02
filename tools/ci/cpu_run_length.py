@@ -27,11 +27,20 @@ T0, T1, T2, T3, T4, S0, S1, S2, S3, K0 = 8, 9, 10, 11, 12, 16, 17, 18, 19, 26
 COUNT, STATUS, EPC = 9, 12, 14
 
 
-def on_arm(core):
-    """whether the core at this path is one for ARM: its one recompiler is the Ari64 one"""
+def machine(core):
+    """what the core at this path is for, by ELF's number, or 0"""
     with open(core, "rb") as f:
         head = f.read(20)
-    return head[:4] == b"\x7fELF" and head[18] in (40, 183)
+    return head[18] if head[:4] == b"\x7fELF" else 0
+
+
+def on_arm(core):
+    return machine(core) in (40, 183)
+
+
+def only_ari64(core):
+    """whether the Ari64 recompiler is the core's only one: on ARM and 32-bit x86"""
+    return machine(core) in (3, 40, 183)
 
 
 def lui(rt, imm): return mips(0x0f, 0, rt, imm)

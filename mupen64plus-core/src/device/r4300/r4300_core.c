@@ -181,7 +181,9 @@ static void run_r4300_slice(struct r4300_core* r4300)
 
         if (!hacktarux)
         {
-#ifdef NEW_DYNAREC
+#if defined(NEW_DYNAREC) && NEW_DYNAREC == NEW_DYNAREC_X86
+            new_dyna_start_x86();
+#elif defined(NEW_DYNAREC)
             new_dyna_start();
 #endif
         }
